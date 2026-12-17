@@ -14,13 +14,20 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #41 textbook cases — done (PR #55)
 - #43 MacNeal–Harder + Cook — done (PR #57)
 - #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
-- building: #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
+- #59 automatic mesh resolves thin walls — done (PR #60)
+- building: #45 speed (PR #62), #46 FieldCraft, #63 CLI script import, #64 solver memory (Opus)
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: the automatic mesh resolves thin walls — size capped at thinnest wall / 2.5 from
+  CAD face pairs (parallel planes, coaxial cylinder and bore), guarded at ~25 000 elements
+  (~36 k Tet10 nodes, owner decision) with a plain-English note when the guard keeps it
+  coarser; notes travel on `FeMesh.notes` (CLI prints them, app shows them on hover).
+  MacNeal–Harder straight-bar twist default mesh 8.4 % → 0.65 %; most default results
+  improve; thin plates now mesh with 15–25× more elements (LE1 default ~8 s) — #59 / PR #60.
 - M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 −109.0 to −109.6 MPa vs −108, 1–1.5 %, after PR #61
   ended the flanges at the mid-surface width) and LE3 (hemisphere,
   ux at A: Tet10 fine 183.4 mm vs 185, 0.87 %) as solid models, tracked not gated (owner

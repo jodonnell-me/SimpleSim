@@ -13,6 +13,7 @@ mod ffi;
 mod fit;
 mod import;
 mod session;
+mod thickness;
 mod volume;
 
 #[doc(hidden)]
@@ -21,7 +22,9 @@ pub mod testing;
 pub use build::{Solid, build_step};
 pub use import::{ImportedPart, import_cad};
 pub use session::{is_available, library_path};
-pub use volume::{auto_size, mesh_part};
+pub use volume::{
+    COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
+};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

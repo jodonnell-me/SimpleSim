@@ -31,32 +31,39 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label(&app.status_note);
             }
         }
-        if let Some(checks) = current_checks(app) {
+        if let Some((checks, notes)) = current_checks(app) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                show_checks(&checks, ui, dark);
+                show_checks(&checks, &notes, ui, dark);
             });
         }
     });
 }
 
-/// The checks of the latest run, but only while that run matches the project. Results
-/// that are out of date show no checks (they are hidden in the results tab too).
-fn current_checks(app: &SimpleSimApp) -> Option<SolveChecks> {
+/// The checks and mesh notes of the latest run, but only while that run matches the
+/// project. Results that are out of date show none (they are hidden in the results tab too).
+fn current_checks(app: &SimpleSimApp) -> Option<(SolveChecks, Vec<String>)> {
     if app.results.freshness() != Freshness::Current {
         return None;
     }
-    app.results.results().map(|r| r.checks)
+    app.results
+        .results()
+        .map(|r| (r.checks, r.mesh.notes.clone()))
 }
 
 /// The solve-checks line: one short line, with every check on hover.
-fn show_checks(checks: &SolveChecks, ui: &mut Ui, dark: bool) {
+fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) {
     let text = RichText::new(checks_text(checks));
     let text = if checks.all_ok() {
         text
     } else {
         text.color(attention_color(dark)).strong()
     };
-    ui.label(text).on_hover_text(checks_hover(checks));
+    let mut hover = checks_hover(checks);
+    for note in notes {
+        hover.push('\n');
+        hover.push_str(note);
+    }
+    ui.label(text).on_hover_text(hover);
 }
 
 /// The line shown after a run: "Checks: all OK", or "Checks: ⚠ 1 warning" (or "N warnings").

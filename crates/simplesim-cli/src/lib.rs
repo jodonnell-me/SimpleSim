@@ -272,6 +272,9 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             mesh.nodes.len(),
             results.mesh_seconds
         );
+        for note in &mesh.notes {
+            let _ = writeln!(text, "Note: {note}");
+        }
         let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
         let _ = writeln!(
             text,

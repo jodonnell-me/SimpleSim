@@ -25,7 +25,8 @@ Project { format_version, name, display_units }
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
-├─ edge_groups[]     EdgeGroup { id, name, part, section, edges[] }   (2D studies)
+├─ sections[]        Section { id, name, part, source, axes, axis? }   (2D studies)
+├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
 └─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
                        mesh_cell, fixture_cell, load_cell, solver_settings, status }
 ```
@@ -45,14 +46,28 @@ Project { format_version, name, display_units }
 
 ### 2D and axisymmetric
 ```
-dimension = solid_3d | plane_stress { thickness } | plane_strain | axisymmetric
+Study.dimension = solid_3d | plane_stress { thickness } | plane_strain | axisymmetric
 Section { id, name, part, source: plane { origin, normal } | flat_face { face },
-          in-plane axes, axis (axisymmetric: the symmetry axis, a line in the plane) }
+          axes (in-plane u and v directions in world coordinates),
+          axis? (axisymmetric only: the symmetry axis, a line in the section plane) }
 ```
+- `dimension` (and the plane-stress thickness) lives **only on the study**. Sections are a
+  project-level collection, so several studies can share one; a study points at one by id
+  (`section` is empty for 3D studies). Edge groups point at a section.
 - The 2D shape is the part cut by a plane, or one of its flat faces. Axisymmetric
   sections must lie entirely on one side of the axis.
-- Internally a 2D section uses its own (u, v) coordinates; axisymmetric uses (r, z) with
-  r ≥ 0. Results map back to 3D for display (and can be spun around the axis).
+- Internally a 2D section uses its own in-plane (u, v) coordinates. Axisymmetric uses
+  (r, a): r is the distance from the axis (r ≥ 0) and a is the position **along the
+  symmetry axis** — in-plane, not the world Z. Results map back to world coordinates for
+  display (and can be spun around the axis).
+- **Loads in 2D:**
+  - Axisymmetric forces are entered as the **total around the full circle**.
+  - Plane stress uses the study's thickness; plane strain is per unit thickness (1 mm).
+  - Pressures and stresses stay per unit area (MPa) and are never rescaled.
+  - Gravity is a body load on the whole section; in axisymmetric studies it can only act
+    along the axis.
+  - A displacement fixture's (x, y, z) becomes (u, v) in 2D, (r, a) in axisymmetric.
+- 3D-only items (no 2D equivalent): torque, bearing load, fixed hinge, remote load/mass.
 
 ### Materials
 - `E` Young's modulus, `ν` Poisson's ratio, `ρ` density, yield and ultimate strength.
@@ -133,8 +148,6 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
 - Mesh and results are **not saved by default** (small files; draft re-runs are quick).
   Shipped examples include results so they open instantly.
 - Camera and panel layout are not saved; projects open to an isometric, fit view.
-- Axisymmetric forces are entered as the total around the full circle; plane stress uses
-  the study's thickness. Units stay mm, N, MPa.
 - `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

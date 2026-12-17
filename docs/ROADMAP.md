@@ -42,11 +42,13 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] 2D shape from the part: cut with a plane, or use a flat face; axis check for
       axisymmetric
 - [ ] 2D mesh (Gmsh triangles): Tri3 draft, Tri6 high quality
-- [ ] Edge picking and edge groups; fixed, roller, force, pressure and gravity on edges
+- [ ] Edge picking and edge groups; fixed, roller, force and pressure on edges; gravity
+      on the whole section
 - [ ] Results: 2D plots; hoop stress for axisymmetric; option to spin the result into 3D
 - [ ] Benchmarks: NAFEMS LE1 (plane stress), Lamé thick cylinder (axisymmetric and plane
       strain), Kirsch plate with hole (plane stress)
 - [ ] Every later milestone builds its loads, supports and results for 3D and 2D together
+      where they apply (torque, bearing, hinge and remote load are 3D only)
 
 ## M5 — Studies
 - [ ] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag

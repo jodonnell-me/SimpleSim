@@ -11,14 +11,19 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #38 app: roller editor, checks line — done (PR #53)
 - #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
 - #42 NAFEMS LE1/LE10 — done (PR #52)
-- in review / building: #41 textbook cases (PR #55)
-- then #43 MacNeal–Harder + Cook, #44 LE5/LE3 (tracked), #45 speed models, #46 FieldCraft
-  comparison; release 0.3.0.
+- #41 textbook cases — done (PR #55)
+- building: #43 MacNeal–Harder + Cook, #44 LE5/LE3, #45 speed, #46 FieldCraft
+- then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: textbook cases, all gated (Tet10 fine): Lamé thick cylinder (hoop 0.23 %, bore 0.01 %),
+  Kirsch plate with a hole (0.89 %), thick sphere (hoop 0.54 %, bore 0.04 %), shaft in
+  torsion (twist 0.001 %, shear 0.40 %); the bench takes force balance from the solver
+  checks. Textbook section numbers were written from memory and are marked "to be checked
+  against the book" — #41 / PR #55.
 - M3: `simplesim-bench save --case NAME --out case.ssim [--draft] [--size …]` saves a
   benchmark as a project the app opens and runs (cases with a bench-only line support, such
   as LE10, are refused).

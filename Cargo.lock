@@ -313,11 +313,11 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "simplesim-app"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "simplesim-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -339,15 +339,15 @@ dependencies = [
 
 [[package]]
 name = "simplesim-mcp"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "simplesim-mesh"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "simplesim-solver"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "syn"

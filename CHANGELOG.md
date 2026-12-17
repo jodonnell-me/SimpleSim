@@ -2,6 +2,8 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
+## v0.0.2 — M0 Foundations (2026-12-17)
+- Projects save as `.ssim` files: one file holding the setup and the original CAD file, so it opens on any PC. Saving can't damage the old file if the PC crashes mid-save.
+- Every change can be undone and redone, without limit.
 - New command-line tool `simplesim-cli` can create a project, add parts, materials, studies, fixtures and loads from a script, and save it.
 - Project set up: plans, documents and an empty Rust workspace. Nothing to run yet.

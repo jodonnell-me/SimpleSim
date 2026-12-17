@@ -283,8 +283,12 @@ fn cmd_run(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let mut session = Session::new(file::open(input).map_err(file_error)?);
     for (index, step) in steps.into_iter().enumerate() {
         let number = index + 1;
-        let (description, created) = apply_step(&mut session, step, script_dir)
-            .map_err(|message| CliError::Failed(format!("error in step {number}: {message}")))?;
+        let (description, created) =
+            apply_step(&mut session, step, script_dir).map_err(|message| {
+                CliError::Failed(format!(
+                    "error in step {number}: {message} Nothing was saved."
+                ))
+            })?;
         let ids = if created.is_empty() {
             String::new()
         } else {

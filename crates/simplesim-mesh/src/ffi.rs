@@ -1,0 +1,179 @@
+//! The Gmsh C API (`gmshc.h`), loaded from the shared library at run time.
+//!
+//! Adapted from FEASolver's `fea-gmsh` (same owner, GPL). Only the functions SimpleSim
+//! needs are bound. Every Gmsh function takes a trailing `int *ierr` that is set
+//! non-zero on error. Arrays that Gmsh returns are allocated by Gmsh and must be
+//! released with `gmshFree`.
+//!
+//! This module is one of the two places in SimpleSim where `unsafe` is allowed
+//! (the other is the safe wrapper in `lib.rs` that calls it).
+
+#![allow(unsafe_code)]
+
+use std::ffi::{c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
+
+use libloading::Library;
+
+type Ierr = *mut c_int;
+
+/// Function table. The `Library` must outlive the function pointers, so it is kept here.
+pub struct Api {
+    pub path: PathBuf,
+    _lib: Library,
+    pub free: unsafe extern "C" fn(*mut c_void),
+    pub initialize: unsafe extern "C" fn(c_int, *mut *mut c_char, c_int, c_int, Ierr),
+    pub finalize: unsafe extern "C" fn(Ierr),
+    pub open: unsafe extern "C" fn(*const c_char, Ierr),
+    pub clear: unsafe extern "C" fn(Ierr),
+    pub write: unsafe extern "C" fn(*const c_char, Ierr),
+    pub option_set_number: unsafe extern "C" fn(*const c_char, f64, Ierr),
+    pub option_set_string: unsafe extern "C" fn(*const c_char, *const c_char, Ierr),
+    pub option_get_string: unsafe extern "C" fn(*const c_char, *mut *mut c_char, Ierr),
+    pub get_entities: unsafe extern "C" fn(*mut *mut c_int, *mut usize, c_int, Ierr),
+    pub get_type: unsafe extern "C" fn(c_int, c_int, *mut *mut c_char, Ierr),
+    #[allow(clippy::type_complexity)]
+    pub get_bounding_box: unsafe extern "C" fn(
+        c_int,
+        c_int,
+        *mut f64,
+        *mut f64,
+        *mut f64,
+        *mut f64,
+        *mut f64,
+        *mut f64,
+        Ierr,
+    ),
+    pub mesh_generate: unsafe extern "C" fn(c_int, Ierr),
+    #[allow(clippy::type_complexity)]
+    pub mesh_get_nodes: unsafe extern "C" fn(
+        *mut *mut usize,
+        *mut usize,
+        *mut *mut f64,
+        *mut usize,
+        *mut *mut f64,
+        *mut usize,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        Ierr,
+    ),
+    #[allow(clippy::type_complexity)]
+    pub mesh_get_elements_by_type: unsafe extern "C" fn(
+        c_int,
+        *mut *mut usize,
+        *mut usize,
+        *mut *mut usize,
+        *mut usize,
+        c_int,
+        usize,
+        usize,
+        Ierr,
+    ),
+    pub get_normal: unsafe extern "C" fn(c_int, *const f64, usize, *mut *mut f64, *mut usize, Ierr),
+    pub get_value:
+        unsafe extern "C" fn(c_int, c_int, *const f64, usize, *mut *mut f64, *mut usize, Ierr),
+    #[allow(clippy::type_complexity)]
+    pub get_parametrization_bounds: unsafe extern "C" fn(
+        c_int,
+        c_int,
+        *mut *mut f64,
+        *mut usize,
+        *mut *mut f64,
+        *mut usize,
+        Ierr,
+    ),
+    pub is_inside: unsafe extern "C" fn(c_int, c_int, *const f64, usize, c_int, Ierr) -> c_int,
+    pub occ_get_mass: unsafe extern "C" fn(c_int, c_int, *mut f64, Ierr),
+    pub occ_get_center_of_mass:
+        unsafe extern "C" fn(c_int, c_int, *mut f64, *mut f64, *mut f64, Ierr),
+    pub occ_add_box: unsafe extern "C" fn(f64, f64, f64, f64, f64, f64, c_int, Ierr) -> c_int,
+    #[allow(clippy::type_complexity)]
+    pub occ_add_cylinder:
+        unsafe extern "C" fn(f64, f64, f64, f64, f64, f64, f64, c_int, f64, Ierr) -> c_int,
+    pub occ_synchronize: unsafe extern "C" fn(Ierr),
+    pub logger_start: unsafe extern "C" fn(Ierr),
+    pub logger_get: unsafe extern "C" fn(*mut *mut *mut c_char, *mut usize, Ierr),
+    pub logger_stop: unsafe extern "C" fn(Ierr),
+    pub last_error: unsafe extern "C" fn(*mut *mut c_char, Ierr),
+}
+
+impl Api {
+    /// Load the library at `path` and resolve every function.
+    ///
+    /// # Safety
+    /// `path` must be a Gmsh 4.x shared library: the symbols are trusted to have the
+    /// signatures in `gmshc.h`.
+    pub unsafe fn load(path: &Path) -> Result<Api, String> {
+        // SAFETY: loading a shared library runs its initialisers; the caller promises
+        // `path` is a Gmsh library.
+        let lib = unsafe { Library::new(path) }.map_err(|e| format!("{}: {e}", path.display()))?;
+        macro_rules! sym {
+            ($name:literal) => {
+                // SAFETY: the symbol is looked up by name; its type is the one declared
+                // in `gmshc.h` (the field type this is assigned to).
+                *unsafe { lib.get(concat!($name, "\0").as_bytes()) }
+                    .map_err(|e| format!("{}: missing {}: {e}", path.display(), $name))?
+            };
+        }
+        Ok(Api {
+            path: path.to_path_buf(),
+            free: sym!("gmshFree"),
+            initialize: sym!("gmshInitialize"),
+            finalize: sym!("gmshFinalize"),
+            open: sym!("gmshOpen"),
+            clear: sym!("gmshClear"),
+            write: sym!("gmshWrite"),
+            option_set_number: sym!("gmshOptionSetNumber"),
+            option_set_string: sym!("gmshOptionSetString"),
+            option_get_string: sym!("gmshOptionGetString"),
+            get_entities: sym!("gmshModelGetEntities"),
+            get_type: sym!("gmshModelGetType"),
+            get_bounding_box: sym!("gmshModelGetBoundingBox"),
+            mesh_generate: sym!("gmshModelMeshGenerate"),
+            mesh_get_nodes: sym!("gmshModelMeshGetNodes"),
+            mesh_get_elements_by_type: sym!("gmshModelMeshGetElementsByType"),
+            get_normal: sym!("gmshModelGetNormal"),
+            get_value: sym!("gmshModelGetValue"),
+            get_parametrization_bounds: sym!("gmshModelGetParametrizationBounds"),
+            is_inside: sym!("gmshModelIsInside"),
+            occ_get_mass: sym!("gmshModelOccGetMass"),
+            occ_get_center_of_mass: sym!("gmshModelOccGetCenterOfMass"),
+            occ_add_box: sym!("gmshModelOccAddBox"),
+            occ_add_cylinder: sym!("gmshModelOccAddCylinder"),
+            occ_synchronize: sym!("gmshModelOccSynchronize"),
+            logger_start: sym!("gmshLoggerStart"),
+            logger_get: sym!("gmshLoggerGet"),
+            logger_stop: sym!("gmshLoggerStop"),
+            last_error: sym!("gmshLoggerGetLastError"),
+            _lib: lib,
+        })
+    }
+}
+
+/// File names the Gmsh shared library may have, newest supported first.
+pub fn library_names() -> Vec<String> {
+    let versions = ["4.15", "4.14", "4.13", "4.12", "4.11"];
+    let mut names: Vec<String> = if cfg!(windows) {
+        versions.iter().map(|v| format!("gmsh-{v}.dll")).collect()
+    } else if cfg!(target_os = "macos") {
+        versions
+            .iter()
+            .map(|v| format!("libgmsh.{v}.dylib"))
+            .collect()
+    } else {
+        versions.iter().map(|v| format!("libgmsh.so.{v}")).collect()
+    };
+    names.push(
+        if cfg!(windows) {
+            "gmsh.dll"
+        } else if cfg!(target_os = "macos") {
+            "libgmsh.dylib"
+        } else {
+            "libgmsh.so"
+        }
+        .to_string(),
+    );
+    names
+}

@@ -314,3 +314,63 @@ fn example_script_builds_the_bracket_project() {
     assert_eq!(project.parts[0].step.bytes.as_slice(), source.as_slice());
     assert!(project.validate().is_empty());
 }
+
+/// True if Gmsh is usable; otherwise prints a note (or panics when it is required).
+fn gmsh_ready() -> bool {
+    if simplesim_mesh::is_available() {
+        return true;
+    }
+    if std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1") {
+        panic!("Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded");
+    }
+    eprintln!("SKIPPED: the Gmsh library is not available");
+    false
+}
+
+fn bracket_step() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../simplesim-mesh/tests/data/bracket.step")
+}
+
+#[test]
+fn import_makes_a_project_with_faces_and_a_study() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("bracket.ssim");
+    let o = cli(&["import", s(&bracket_step()), s(&project)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stdout(&o).contains("faces"), "{}", stdout(&o));
+    let p = simplesim_core::file::open(&project).unwrap();
+    assert_eq!(p.parts.len(), 1);
+    assert!(p.parts[0].faces.len() > 10);
+    assert_eq!(p.parts[0].name, "bracket");
+    assert_eq!(p.studies.len(), 1);
+    assert_eq!(p.studies[0].part, Some(p.parts[0].id));
+    // Refuses to overwrite.
+    let again = cli(&["import", s(&bracket_step()), s(&project)]);
+    assert_eq!(code(&again), 1);
+}
+
+#[test]
+fn import_of_a_bad_file_fails_in_plain_english() {
+    let dir = TempDir::new().unwrap();
+    let bad = dir.path().join("notes.txt");
+    fs::write(&bad, "hello").unwrap();
+    let o = cli(&["import", s(&bad), s(&dir.path().join("x.ssim"))]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("STEP and IGES"), "{}", stderr(&o));
+    assert!(!dir.path().join("x.ssim").exists());
+    let usage = cli(&["import", s(&bad)]);
+    assert_eq!(code(&usage), 2);
+}
+
+#[test]
+fn gmsh_reports_its_version() {
+    if !gmsh_ready() {
+        return;
+    }
+    let o = cli(&["gmsh"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stdout(&o).contains("Gmsh 4.13.1"), "{}", stdout(&o));
+}

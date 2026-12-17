@@ -15,7 +15,8 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #43 MacNeal–Harder + Cook — done (PR #57)
 - #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
 - #59 automatic mesh resolves thin walls — done (PR #60)
-- building: #45 speed (PR #62), #46 FieldCraft, #63 CLI script import, #64 solver memory (Opus)
+- #63 CLI script `import_step` now reads the part's faces — done (PR #67)
+- building: #45 speed (PR #62), #46 FieldCraft, #64 solver memory (Opus)
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on

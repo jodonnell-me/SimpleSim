@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- The automatic mesh now puts 2–3 elements through thin walls, so thin parts give much more accurate results by default (runs on thin parts take longer). If a part is too big for that, a note says so and suggests a smaller element size.
 - NAFEMS LE5 (Z-section) and LE3 (hemisphere) thin-shell tests run as solid models and are shown on the scoreboard for information.
 - MacNeal–Harder benchmark set (straight, curved and twisted beams, nearly incompressible thick cylinder) and Cook's membrane added to the scoreboard; high quality meshes stay accurate even for rubber-like materials (Poisson's ratio 0.4999).
 - Textbook benchmarks: thick cylinder (Lamé), plate with a hole (Kirsch), thick sphere and shaft in torsion all agree with the formulas to within 1 % at high quality.

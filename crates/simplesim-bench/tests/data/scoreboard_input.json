@@ -1,0 +1,742 @@
+{
+  "schema_version": 2,
+  "level": "pr",
+  "simplesim_version": "0.1.0",
+  "records": [
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 100,
+      "elements": 200,
+      "equations": 300,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.515,
+          "reference": -0.5,
+          "error": 0.03,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 76.57499999999999,
+          "reference": 75.0,
+          "error": 0.021,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 120,
+      "elements": 240,
+      "equations": 360,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.506,
+          "reference": -0.5,
+          "error": 0.012,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 75.9,
+          "reference": 75.0,
+          "error": 0.012,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 140,
+      "elements": 280,
+      "equations": 420,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.502,
+          "reference": -0.5,
+          "error": 0.004,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 75.3,
+          "reference": 75.0,
+          "error": 0.004,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 160,
+      "elements": 320,
+      "equations": 480,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.511,
+          "reference": -0.5,
+          "error": 0.022,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 76.425,
+          "reference": 75.0,
+          "error": 0.019,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet4",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 50,
+      "elements": 100,
+      "equations": 150,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.605,
+          "reference": -0.5,
+          "error": 0.21,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 97.5,
+          "reference": 75.0,
+          "error": 0.3,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet4",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 70,
+      "elements": 140,
+      "equations": 210,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.575,
+          "reference": -0.5,
+          "error": 0.15,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 91.5,
+          "reference": 75.0,
+          "error": 0.22,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet4",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 90,
+      "elements": 180,
+      "equations": 270,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.55,
+          "reference": -0.5,
+          "error": 0.1,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 86.25,
+          "reference": 75.0,
+          "error": 0.15,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet4",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 110,
+      "elements": 220,
+      "equations": 330,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.56,
+          "reference": -0.5,
+          "error": 0.12,
+          "source": "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., cantilever tip deflection"
+        },
+        {
+          "name": "bending stress at L/2 (SX)",
+          "component": "sxx",
+          "value": 88.5,
+          "reference": 75.0,
+          "error": 0.18,
+          "source": "Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet10",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 100,
+      "elements": 200,
+      "equations": 300,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.1500000000000004,
+          "reference": 3.0,
+          "error": 0.05,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet10",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 120,
+      "elements": 240,
+      "equations": 360,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.12,
+          "reference": 3.0,
+          "error": 0.04,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet10",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 140,
+      "elements": 280,
+      "equations": 420,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.09,
+          "reference": 3.0,
+          "error": 0.03,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet10",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 160,
+      "elements": 320,
+      "equations": 480,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.06,
+          "reference": 3.0,
+          "error": 0.02,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet4",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 50,
+      "elements": 100,
+      "equations": 150,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.3600000000000003,
+          "reference": 3.0,
+          "error": 0.12,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet4",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 70,
+      "elements": 140,
+      "equations": 210,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.3000000000000003,
+          "reference": 3.0,
+          "error": 0.1,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet4",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 90,
+      "elements": 180,
+      "equations": 270,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.2700000000000005,
+          "reference": 3.0,
+          "error": 0.09,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "cantilever-stress",
+      "element": "Tet4",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 110,
+      "elements": 220,
+      "equations": 330,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip stress (SX)",
+          "component": "sxx",
+          "value": 3.24,
+          "reference": 3.0,
+          "error": 0.08,
+          "source": "Test sheet, tracked quantity"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet10",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 100,
+      "elements": 200,
+      "equations": 300,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.18,
+          "reference": 2.0,
+          "error": 0.09,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet10",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 120,
+      "elements": 240,
+      "equations": 360,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.14,
+          "reference": 2.0,
+          "error": 0.07,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet10",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 140,
+      "elements": 280,
+      "equations": 420,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.04,
+          "reference": 2.0,
+          "error": 0.02,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet10",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 160,
+      "elements": 320,
+      "equations": 480,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.12,
+          "reference": 2.0,
+          "error": 0.06,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet4",
+      "size": "coarse",
+      "size_mm": 10.0,
+      "nodes": 50,
+      "elements": 100,
+      "equations": 150,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.4,
+          "reference": 2.0,
+          "error": 0.2,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet4",
+      "size": "medium",
+      "size_mm": 6.0,
+      "nodes": 70,
+      "elements": 140,
+      "equations": 210,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.36,
+          "reference": 2.0,
+          "error": 0.18,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    },
+    {
+      "case": "demo",
+      "element": "Tet4",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 300,
+      "elements": 600,
+      "equations": 900,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": null,
+      "measures": [],
+      "failure": "the solver stopped: out of memory"
+    },
+    {
+      "case": "demo",
+      "element": "Tet4",
+      "size": "auto",
+      "size_mm": null,
+      "nodes": 110,
+      "elements": 220,
+      "equations": 330,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip (UX)",
+          "component": "ux",
+          "value": 2.3,
+          "reference": 2.0,
+          "error": 0.15,
+          "source": "Demo source, section 1"
+        }
+      ],
+      "failure": null
+    }
+  ],
+  "gates": [
+    {
+      "case": "cantilever",
+      "measure": "tip deflection (UZ)",
+      "gated": true,
+      "checks": [
+        {
+          "name": "fine mesh within 1.0000 %",
+          "passed": true,
+          "detail": "error 0.4000 %"
+        },
+        {
+          "name": "default mesh within 5.0000 %",
+          "passed": true,
+          "detail": "error 2.2000 %"
+        },
+        {
+          "name": "error falls from coarse to medium",
+          "passed": true,
+          "detail": "3.0000 % to 1.2000 %"
+        },
+        {
+          "name": "error falls from medium to fine",
+          "passed": true,
+          "detail": "1.2000 % to 0.4000 %"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "case": "cantilever",
+      "measure": "bending stress at L/2 (SX)",
+      "gated": true,
+      "checks": [
+        {
+          "name": "fine mesh within 3.0000 %",
+          "passed": true,
+          "detail": "error 0.4000 %"
+        },
+        {
+          "name": "default mesh within 5.0000 %",
+          "passed": true,
+          "detail": "error 1.9000 %"
+        },
+        {
+          "name": "error falls from coarse to medium",
+          "passed": true,
+          "detail": "2.1000 % to 1.2000 %"
+        },
+        {
+          "name": "error falls from medium to fine",
+          "passed": true,
+          "detail": "1.2000 % to 0.4000 %"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "case": "cantilever-stress",
+      "measure": "tip stress (SX)",
+      "gated": false,
+      "checks": [],
+      "passed": true
+    },
+    {
+      "case": "demo",
+      "measure": "tip (UX)",
+      "gated": true,
+      "checks": [
+        {
+          "name": "fine mesh within 1.0000 %",
+          "passed": false,
+          "detail": "error 2.0000 %"
+        },
+        {
+          "name": "default mesh within 5.0000 %",
+          "passed": false,
+          "detail": "error 6.0000 %"
+        },
+        {
+          "name": "error falls from coarse to medium",
+          "passed": true,
+          "detail": "9.0000 % to 7.0000 %"
+        },
+        {
+          "name": "error falls from medium to fine",
+          "passed": true,
+          "detail": "7.0000 % to 2.0000 %"
+        }
+      ],
+      "passed": false
+    }
+  ],
+  "info": {
+    "generated_on": "2026-12-17",
+    "commit": "0123456789abcdef0123",
+    "os": "linux x86_64",
+    "cpus": 4
+  },
+  "speed": [
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "fine",
+      "equations": 12345,
+      "mesh_seconds": 0.5,
+      "solve_seconds": 1.25,
+      "peak_memory_mb": null
+    },
+    {
+      "case": "cantilever",
+      "element": "Tet4",
+      "size": "coarse",
+      "equations": 900,
+      "mesh_seconds": 0.02,
+      "solve_seconds": 0.01,
+      "peak_memory_mb": 45.0
+    }
+  ],
+  "draft_vs_high": [
+    {
+      "case": "demo",
+      "measure": "peak von Mises",
+      "unit": "MPa",
+      "draft": 108.0,
+      "high": 205.0
+    }
+  ]
+}

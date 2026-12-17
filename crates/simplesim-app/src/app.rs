@@ -504,6 +504,20 @@ mod tests {
     }
 
     #[test]
+    fn roller_button_opens_the_support_editor_as_a_roller() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        app.pending_action = Some(Action::AddRoller);
+        app.handle_pending_action();
+        assert_eq!(app.pending_action, None);
+        let editor = app.setup.editor.as_ref().unwrap();
+        assert_eq!(editor.title(), "Roller support");
+        assert!(matches!(
+            editor,
+            editors::Editor::Fixture(e) if e.support == editors::SupportType::Roller
+        ));
+    }
+
+    #[test]
     fn save_and_open_round_trip_through_the_app() {
         let path = temp_file("app-round-trip");
         let mut app = SimpleSimApp::with_settings(UiSettings::default());

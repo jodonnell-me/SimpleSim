@@ -1,11 +1,15 @@
 //! The progress strip at the bottom. While a run goes it shows the stage, a percentage
 //! bar, the elapsed time, the mesh counts and Cancel. Otherwise the latest note, or why
-//! the last run failed (in red).
+//! the last run failed (in red). After a run that matches the project, the right-hand end
+//! shows the solve-checks line ("Checks: all OK"); hovering lists every check.
 
-use egui::{Button, ProgressBar, RichText, Ui};
+use egui::{Align, Button, Layout, ProgressBar, RichText, Ui};
+use simplesim_core::run::SolveChecks;
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
+use crate::layout::attention_color;
+use crate::results::Freshness;
 use crate::run::{RunStatus, elapsed_text};
 
 /// Draws the strip.
@@ -15,17 +19,64 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         show_running(app, ui);
         return;
     }
-    match app.run.status.clone() {
-        RunStatus::Failed(message) => {
-            ui.label(RichText::new(message).color(failure_color(dark)).strong());
+    ui.horizontal(|ui| {
+        match app.run.status.clone() {
+            RunStatus::Failed(message) => {
+                ui.label(RichText::new(message).color(failure_color(dark)).strong());
+            }
+            RunStatus::Cancelled => {
+                ui.label("Run cancelled");
+            }
+            RunStatus::Idle | RunStatus::Running | RunStatus::Done => {
+                ui.label(&app.status_note);
+            }
         }
-        RunStatus::Cancelled => {
-            ui.label("Run cancelled");
+        if let Some(checks) = current_checks(app) {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                show_checks(&checks, ui, dark);
+            });
         }
-        RunStatus::Idle | RunStatus::Running | RunStatus::Done => {
-            ui.label(&app.status_note);
-        }
+    });
+}
+
+/// The checks of the latest run, but only while that run matches the project. Results
+/// that are out of date show no checks (they are hidden in the results tab too).
+fn current_checks(app: &SimpleSimApp) -> Option<SolveChecks> {
+    if app.results.freshness() != Freshness::Current {
+        return None;
     }
+    app.results.results().map(|r| r.checks)
+}
+
+/// The solve-checks line: one short line, with every check on hover.
+fn show_checks(checks: &SolveChecks, ui: &mut Ui, dark: bool) {
+    let text = RichText::new(checks_text(checks));
+    let text = if checks.all_ok() {
+        text
+    } else {
+        text.color(attention_color(dark)).strong()
+    };
+    ui.label(text).on_hover_text(checks_hover(checks));
+}
+
+/// The line shown after a run: "Checks: all OK", or "Checks: ⚠ 1 warning" (or "N warnings").
+pub fn checks_text(checks: &SolveChecks) -> String {
+    let warnings = checks.lines().iter().filter(|line| !line.ok).count();
+    match warnings {
+        0 => "Checks: all OK".to_owned(),
+        1 => "Checks: \u{26a0} 1 warning".to_owned(),
+        n => format!("Checks: \u{26a0} {n} warnings"),
+    }
+}
+
+/// Hover text of the checks line: every check, one per line, with its tick or warning.
+pub fn checks_hover(checks: &SolveChecks) -> String {
+    checks
+        .lines()
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The strip while a run goes: stage, bar, time, counts and Cancel.
@@ -69,5 +120,45 @@ fn failure_color(dark: bool) -> egui::Color32 {
         egui::Color32::from_rgb(255, 120, 120)
     } else {
         egui::Color32::from_rgb(180, 30, 30)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_says_all_ok_when_every_check_passes() {
+        let checks = SolveChecks {
+            residual: 0.0,
+            force_balance: 0.0,
+        };
+        assert_eq!(checks_text(&checks), "Checks: all OK");
+    }
+
+    #[test]
+    fn the_line_counts_warnings() {
+        let one = SolveChecks {
+            residual: 0.0,
+            force_balance: 0.5,
+        };
+        assert_eq!(checks_text(&one), "Checks: \u{26a0} 1 warning");
+        let two = SolveChecks {
+            residual: 1.0,
+            force_balance: 0.5,
+        };
+        assert_eq!(checks_text(&two), "Checks: \u{26a0} 2 warnings");
+    }
+
+    #[test]
+    fn hover_lists_every_check_line() {
+        let checks = SolveChecks {
+            residual: 0.0,
+            force_balance: 0.0,
+        };
+        let hover = checks_hover(&checks);
+        let lines: Vec<&str> = hover.lines().collect();
+        assert_eq!(lines.len(), checks.lines().len());
+        assert!(lines[0].contains("Forces balance"));
     }
 }

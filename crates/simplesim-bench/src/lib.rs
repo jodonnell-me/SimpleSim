@@ -7,6 +7,7 @@
 //! * [`run`]: builds a project from a case and runs it at Tet4/Tet10 and four mesh sizes.
 //! * [`sample`]: reads a result at a point from the element shape functions.
 //! * [`gate`]: the pass bands.
+//! * [`scoreboard`]: the results as Markdown (`docs/SCOREBOARD.md`).
 //! * [`cli`]: the `simplesim-bench` command line.
 
 pub mod case;
@@ -15,6 +16,7 @@ pub mod cli;
 pub mod gate;
 pub mod run;
 pub mod sample;
+pub mod scoreboard;
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

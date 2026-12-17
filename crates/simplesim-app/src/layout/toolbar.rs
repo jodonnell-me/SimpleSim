@@ -76,7 +76,7 @@ pub fn groups() -> Vec<Group> {
                         icon: icons::ANCHOR,
                         items: vec![
                             button("Fixed", icons::ANCHOR, Some(Action::AddFixed)),
-                            button("Roller", icons::ARROWS_HORIZONTAL, None),
+                            button("Roller", icons::ARROWS_HORIZONTAL, Some(Action::AddRoller)),
                             button("Hinge", icons::CIRCLE_HALF, None),
                         ],
                     },
@@ -246,7 +246,6 @@ mod tests {
             "Measure",
             "New study",
             "Remote load",
-            "Roller",
             "Torque",
         ];
         expected.sort_unstable();
@@ -277,6 +276,7 @@ mod tests {
             "Material",
             "Fixture",
             "Fixed",
+            "Roller",
             "Load",
             "Force",
             "Pressure",

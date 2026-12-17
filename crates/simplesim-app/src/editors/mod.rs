@@ -25,7 +25,7 @@ use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
-pub use fixture::FixtureEditor;
+pub use fixture::{FixtureEditor, SupportType};
 pub use load::{LoadChoice, LoadEditor};
 pub use mesh::MeshEditor;
 
@@ -58,7 +58,7 @@ impl Editor {
     /// The editor's heading.
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Fixture(_) => "Fixed support",
+            Self::Fixture(e) => e.support.title(),
             Self::Load(e) => match e.choice {
                 LoadChoice::Force => "Force",
                 LoadChoice::Pressure => "Pressure",
@@ -310,6 +310,9 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
             app.status_note = "Pick a material, then click Assign".into();
         }
         Action::AddFixed => open(app, |p, s| Editor::Fixture(FixtureEditor::new(p, s))),
+        Action::AddRoller => open(app, |p, s| {
+            Editor::Fixture(FixtureEditor::new_of(p, s, SupportType::Roller))
+        }),
         Action::AddForce => open(app, |p, s| {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Force))
         }),

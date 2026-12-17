@@ -13,7 +13,7 @@ _Last updated: 2026-12-16_
 
 ## Next
 1. Owner reviews the documents; open points are in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md).
-2. Model NAFEMS LE1, LE10, LE5, LE3 in SolidCraft for the owner to look at.
+2. NAFEMS LE1 and LE10 models are in `verification/models/` (done); LE5 and LE3 wait for confirmed dimensions.
 3. Start M0: data model types, commands + undo, `.ssim` save/open, headless CLI.
 
 ## Blockers

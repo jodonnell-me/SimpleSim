@@ -1,14 +1,80 @@
-//! SimpleSim meshing: STEP/IGES import and tetrahedral meshing through the Gmsh C API, loaded at run time.
+//! SimpleSim meshing: STEP/IGES import and tetrahedral meshing through the Gmsh C API,
+//! loaded at run time.
 //!
-//! See `docs/ROADMAP.md` for what this crate will contain and when.
+//! The Gmsh shared library is loaded when first needed, so SimpleSim builds and runs
+//! without it; only CAD import needs it. See [`session`](crate) for where it is searched
+//! for (`SIMPLESIM_GMSH`, next to the program, `third_party/gmsh/lib`, the system path).
+//!
+//! Gmsh keeps global state and is not thread-safe, so every call goes through one
+//! process-wide lock.
+
+mod ffi;
+mod fit;
+mod import;
+mod session;
+
+#[doc(hidden)]
+pub mod testing;
+
+pub use import::{ImportedPart, import_cad};
+pub use session::{is_available, library_path};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Why a mesh or CAD operation failed. Messages are written for the user.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum MeshError {
+    /// The Gmsh library (needed to read CAD files) could not be loaded.
+    #[error(
+        "SimpleSim could not find the Gmsh library it needs to read CAD files. Reinstall \
+         SimpleSim or run scripts/fetch-gmsh. Tried: {0}"
+    )]
+    NotFound(String),
+    /// Gmsh reported a problem.
+    #[error("The CAD reader reported a problem: {0}")]
+    Gmsh(String),
+    /// The input (file, name or settings) cannot be used.
+    #[error("{0}")]
+    Input(String),
+    /// The user cancelled the operation.
+    #[error("Cancelled.")]
+    Cancelled,
+}
+
+/// Gmsh's version string, e.g. "4.13.1".
+pub fn version() -> Result<String, MeshError> {
+    session::Session::new()?.option_string("General.Version")
+}
+
+/// Convert the six mid-edge nodes of a Gmsh 10-node tetrahedron (Gmsh nodes 4 to 9, edge
+/// order 0-1, 1-2, 2-0, 0-3, 2-3, 3-1) into SimpleSim's order
+/// ([`simplesim_core::run::TET_EDGES`]: 0-1, 1-2, 0-2, 0-3, 1-3, 2-3).
+///
+/// Source: Gmsh reference manual, "Node ordering" (second-order tetrahedron); the two
+/// last Gmsh edges are the other way round compared with VTK.
+pub fn tet10_mids_from_gmsh<T: Copy>(g: [T; 6]) -> [T; 6] {
+    [g[0], g[1], g[2], g[3], g[5], g[4]]
+}
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn version_is_set() {
         assert!(!super::VERSION.is_empty());
+    }
+
+    #[test]
+    fn tet10_edge_order_is_converted() {
+        use simplesim_core::run::TET_EDGES;
+        // Gmsh edges by node pair, in Gmsh order.
+        let gmsh_edges = [[0, 1], [1, 2], [2, 0], [0, 3], [2, 3], [3, 1]];
+        let ours = super::tet10_mids_from_gmsh(gmsh_edges);
+        for (o, e) in ours.iter().zip(TET_EDGES) {
+            let (mut a, mut b) = (*o, e);
+            a.sort();
+            b.sort();
+            assert_eq!(a, b);
+        }
     }
 }

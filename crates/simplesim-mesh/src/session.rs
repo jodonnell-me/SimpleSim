@@ -1,0 +1,494 @@
+//! Safe wrapper over the Gmsh C API: library search, the process-wide lock, and one
+//! method per Gmsh call SimpleSim needs.
+//!
+//! Adapted from FEASolver's `fea-gmsh`. This is the only module (besides `ffi`) that
+//! contains `unsafe`; each block says why it is sound.
+//!
+//! The library is searched for in this order:
+//! 1. `SIMPLESIM_GMSH`: the library file, or a folder containing it;
+//! 2. next to the executable, or in a `gmsh` or `gmsh/lib` folder there (how a packaged
+//!    SimpleSim ships it);
+//! 3. `third_party/gmsh/lib` in the source tree (where `scripts/fetch-gmsh.*` puts it),
+//!    found from the executable's folder or from where the crate was compiled;
+//! 4. the system's library search path.
+
+#![allow(unsafe_code)]
+
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use crate::MeshError;
+use crate::ffi::{Api, library_names};
+
+static API: OnceLock<Result<Api, String>> = OnceLock::new();
+/// The process-wide Gmsh lock. The flag says whether Gmsh has been initialised.
+static LOCK: Mutex<bool> = Mutex::new(false);
+
+fn candidates() -> Vec<PathBuf> {
+    let names = library_names();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(v) = std::env::var_os("SIMPLESIM_GMSH") {
+        let p = PathBuf::from(v);
+        if p.is_file() {
+            out.push(p);
+        } else {
+            dirs.push(p.clone());
+            dirs.push(p.join("lib"));
+        }
+    }
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        dirs.push(exe_dir.join("gmsh").join("lib"));
+        dirs.push(exe_dir.join("gmsh"));
+        // A development build in <repo>/target/<profile>[/deps]: find the source tree
+        // from the executable, which still works after the repository is moved.
+        for up in exe_dir.ancestors().skip(1).take(3) {
+            dirs.push(up.join("third_party").join("gmsh").join("lib"));
+        }
+        dirs.push(exe_dir);
+    }
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
+        dirs.push(root.join("third_party").join("gmsh").join("lib"));
+    }
+    for d in &dirs {
+        for n in &names {
+            let p = d.join(n);
+            if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+    // Bare names: let the operating system search its library path.
+    out.extend(names.iter().map(PathBuf::from));
+    out
+}
+
+fn api() -> Result<&'static Api, MeshError> {
+    API.get_or_init(|| {
+        let mut tried = Vec::new();
+        for c in candidates() {
+            // SAFETY: the candidates are files named like the Gmsh library.
+            match unsafe { Api::load(&c) } {
+                Ok(api) => return Ok(api),
+                Err(e) => tried.push(e),
+            }
+        }
+        Err(tried.join("; "))
+    })
+    .as_ref()
+    .map_err(|e| MeshError::NotFound(e.clone()))
+}
+
+/// Whether the Gmsh library can be loaded.
+pub fn is_available() -> bool {
+    api().is_ok()
+}
+
+/// Path of the loaded Gmsh library.
+pub fn library_path() -> Result<PathBuf, MeshError> {
+    Ok(api()?.path.clone())
+}
+
+/// Turn a Gmsh error code into an error carrying Gmsh's last error message.
+fn check(api: &Api, ierr: c_int) -> Result<(), MeshError> {
+    if ierr == 0 {
+        return Ok(());
+    }
+    let mut msg: *mut c_char = std::ptr::null_mut();
+    let mut e2: c_int = 0;
+    // SAFETY: Gmsh allocates the string; `take_string` copies and frees it.
+    let text = unsafe {
+        (api.last_error)(&mut msg, &mut e2);
+        take_string(api, msg)
+    };
+    Err(MeshError::Gmsh(if text.is_empty() {
+        format!("error code {ierr}")
+    } else {
+        text
+    }))
+}
+
+/// Copy a Gmsh-allocated C string and free it.
+///
+/// # Safety
+/// `p` is null or a NUL-terminated string allocated by Gmsh.
+unsafe fn take_string(api: &Api, p: *mut c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: see the function's contract.
+    let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    // SAFETY: `p` came from Gmsh, whose allocator `gmshFree` matches.
+    unsafe { (api.free)(p.cast()) };
+    s
+}
+
+fn cstr(s: &str) -> Result<CString, MeshError> {
+    CString::new(s).map_err(|_| MeshError::Input(format!("text contains a NUL byte: {s:?}")))
+}
+
+/// Exclusive access to the (global) Gmsh model. Dropping it releases the lock.
+pub struct Session {
+    api: &'static Api,
+    _guard: MutexGuard<'static, bool>,
+}
+
+impl Session {
+    /// Take the Gmsh lock, loading and initialising Gmsh the first time.
+    pub fn new() -> Result<Session, MeshError> {
+        let api = api()?;
+        let mut guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let first = !*guard;
+        if first {
+            let mut ierr: c_int = 0;
+            // SAFETY: no arguments, don't read config files, don't run the GUI.
+            unsafe { (api.initialize)(0, std::ptr::null_mut(), 0, 0, &mut ierr) };
+            check(api, ierr)?;
+            *guard = true;
+        }
+        let mut s = Session { api, _guard: guard };
+        if first {
+            s.set_number("General.Terminal", 0.0)?;
+        }
+        Ok(s)
+    }
+
+    fn check(&self, ierr: c_int) -> Result<(), MeshError> {
+        check(self.api, ierr)
+    }
+
+    fn take_string(&self, p: *mut c_char) -> String {
+        // SAFETY: every caller passes a pointer Gmsh just returned (or null).
+        unsafe { take_string(self.api, p) }
+    }
+
+    /// Copy a Gmsh-allocated array and free it.
+    ///
+    /// # Safety
+    /// `p` is null or points to `n` valid `T`s allocated by Gmsh.
+    unsafe fn take_vec<T: Copy>(&self, p: *mut T, n: usize) -> Vec<T> {
+        if p.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: see the function's contract.
+        let v = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+        // SAFETY: `p` came from Gmsh.
+        unsafe { (self.api.free)(p.cast()) };
+        v
+    }
+
+    /// Shut Gmsh down and start it afresh. Needed after a failed STEP read: the
+    /// OpenCASCADE STEP parser keeps its error state and refuses every later file
+    /// until Gmsh is re-initialised.
+    pub fn reset(&mut self) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter; no model data is kept.
+        unsafe { (self.api.finalize)(&mut ierr) };
+        self.check(ierr)?;
+        // SAFETY: as in `Session::new`.
+        unsafe { (self.api.initialize)(0, std::ptr::null_mut(), 0, 0, &mut ierr) };
+        self.check(ierr)?;
+        self.set_number("General.Terminal", 0.0)
+    }
+
+    /// Remove the current model.
+    pub fn clear(&mut self) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.clear)(&mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Open a file (CAD or mesh).
+    pub fn open(&mut self, path: &Path) -> Result<(), MeshError> {
+        let p = cstr(&path.to_string_lossy())?;
+        let mut ierr = 0;
+        // SAFETY: `p` is a valid C string for the duration of the call.
+        unsafe { (self.api.open)(p.as_ptr(), &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Write the model to a file (format from the extension).
+    pub fn write(&mut self, path: &Path) -> Result<(), MeshError> {
+        let p = cstr(&path.to_string_lossy())?;
+        let mut ierr = 0;
+        // SAFETY: `p` is a valid C string for the duration of the call.
+        unsafe { (self.api.write)(p.as_ptr(), &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Set a numeric Gmsh option.
+    pub fn set_number(&mut self, name: &str, value: f64) -> Result<(), MeshError> {
+        let n = cstr(name)?;
+        let mut ierr = 0;
+        // SAFETY: `n` is a valid C string for the duration of the call.
+        unsafe { (self.api.option_set_number)(n.as_ptr(), value, &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Set a text Gmsh option.
+    pub fn set_string(&mut self, name: &str, value: &str) -> Result<(), MeshError> {
+        let (n, v) = (cstr(name)?, cstr(value)?);
+        let mut ierr = 0;
+        // SAFETY: both are valid C strings for the duration of the call.
+        unsafe { (self.api.option_set_string)(n.as_ptr(), v.as_ptr(), &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Read a text Gmsh option.
+    pub fn option_string(&mut self, name: &str) -> Result<String, MeshError> {
+        let n = cstr(name)?;
+        let mut out: *mut c_char = std::ptr::null_mut();
+        let mut ierr = 0;
+        // SAFETY: `n` is valid; Gmsh writes a new string into `out`.
+        unsafe { (self.api.option_get_string)(n.as_ptr(), &mut out, &mut ierr) };
+        let s = self.take_string(out);
+        self.check(ierr)?;
+        Ok(s)
+    }
+
+    /// Model entities of dimension `dim` (-1: all) as (dim, tag) pairs.
+    pub fn entities(&mut self, dim: i32) -> Result<Vec<(i32, i32)>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: Gmsh fills `p` with an array of `n` ints.
+        unsafe { (self.api.get_entities)(&mut p, &mut n, dim, &mut ierr) };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.chunks_exact(2).map(|c| (c[0], c[1])).collect())
+    }
+
+    /// Gmsh's name for the kind of entity ("Plane", "Cylinder", ...).
+    pub fn entity_type(&mut self, dim: i32, tag: i32) -> Result<String, MeshError> {
+        let (mut p, mut ierr) = (std::ptr::null_mut(), 0);
+        // SAFETY: Gmsh writes a new string into `p`.
+        unsafe { (self.api.get_type)(dim, tag, &mut p, &mut ierr) };
+        let s = self.take_string(p);
+        self.check(ierr)?;
+        Ok(s)
+    }
+
+    /// Bounding box (min, max) of an entity, or of the whole model with (-1, -1).
+    pub fn bounding_box(&mut self, dim: i32, tag: i32) -> Result<([f64; 3], [f64; 3]), MeshError> {
+        let mut b = [0.0f64; 6];
+        let mut ierr = 0;
+        let [x0, y0, z0, x1, y1, z1] = &mut b;
+        // SAFETY: six distinct valid f64 out-parameters.
+        unsafe { (self.api.get_bounding_box)(dim, tag, x0, y0, z0, x1, y1, z1, &mut ierr) };
+        self.check(ierr)?;
+        Ok(([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
+    }
+
+    /// Generate a mesh up to dimension `dim`.
+    pub fn generate(&mut self, dim: i32) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.mesh_generate)(dim, &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// All mesh nodes: (tags, coordinates).
+    pub fn nodes(&mut self) -> Result<(Vec<usize>, Vec<[f64; 3]>), MeshError> {
+        let (mut tags, mut nt) = (std::ptr::null_mut(), 0usize);
+        let (mut xyz, mut nx) = (std::ptr::null_mut(), 0usize);
+        let (mut par, mut np) = (std::ptr::null_mut(), 0usize);
+        let mut ierr = 0;
+        // SAFETY: Gmsh fills the three arrays and their lengths; we free each below.
+        unsafe {
+            (self.api.mesh_get_nodes)(
+                &mut tags, &mut nt, &mut xyz, &mut nx, &mut par, &mut np, -1, -1, 0, 0, &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let (tags, xyz) = unsafe { (self.take_vec(tags, nt), self.take_vec(xyz, nx)) };
+        // SAFETY: as above (parametric coordinates are unused).
+        let _ = unsafe { self.take_vec(par, np) };
+        self.check(ierr)?;
+        Ok((
+            tags,
+            xyz.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+        ))
+    }
+
+    /// Node tags of all elements of `element_type` on entity `tag` (-1: all entities),
+    /// flattened (`nodes_per_element` per element).
+    pub fn element_nodes(&mut self, element_type: i32, tag: i32) -> Result<Vec<usize>, MeshError> {
+        let (mut et, mut ne) = (std::ptr::null_mut(), 0usize);
+        let (mut nodes, mut nn) = (std::ptr::null_mut(), 0usize);
+        let mut ierr = 0;
+        // SAFETY: Gmsh fills both arrays and their lengths; we free each below.
+        unsafe {
+            (self.api.mesh_get_elements_by_type)(
+                element_type,
+                &mut et,
+                &mut ne,
+                &mut nodes,
+                &mut nn,
+                tag,
+                0,
+                1,
+                &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let _ = unsafe { self.take_vec(et, ne) };
+        // SAFETY: as above.
+        let nodes = unsafe { self.take_vec(nodes, nn) };
+        self.check(ierr)?;
+        Ok(nodes)
+    }
+
+    /// Unit normals of surface `tag` at parametric points `uv` (u, v pairs).
+    pub fn normals(&mut self, tag: i32, uv: &[[f64; 2]]) -> Result<Vec<[f64; 3]>, MeshError> {
+        let flat: Vec<f64> = uv.iter().flatten().copied().collect();
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills `p`/`n`.
+        unsafe { (self.api.get_normal)(tag, flat.as_ptr(), flat.len(), &mut p, &mut n, &mut ierr) };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    }
+
+    /// Points of surface `tag` at parametric points `uv`.
+    pub fn surface_points(
+        &mut self,
+        tag: i32,
+        uv: &[[f64; 2]],
+    ) -> Result<Vec<[f64; 3]>, MeshError> {
+        let flat: Vec<f64> = uv.iter().flatten().copied().collect();
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_value)(2, tag, flat.as_ptr(), flat.len(), &mut p, &mut n, &mut ierr)
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    }
+
+    /// Parametric bounds of surface `tag`: ((umin, vmin), (umax, vmax)).
+    pub fn parametrization_bounds(&mut self, tag: i32) -> Result<([f64; 2], [f64; 2]), MeshError> {
+        let (mut lo, mut nlo, mut hi, mut nhi, mut ierr) = (
+            std::ptr::null_mut(),
+            0usize,
+            std::ptr::null_mut(),
+            0usize,
+            0,
+        );
+        // SAFETY: Gmsh fills both arrays and lengths; we free each below.
+        unsafe {
+            (self.api.get_parametrization_bounds)(
+                2, tag, &mut lo, &mut nlo, &mut hi, &mut nhi, &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let (lo, hi) = unsafe { (self.take_vec(lo, nlo), self.take_vec(hi, nhi)) };
+        self.check(ierr)?;
+        match (lo.as_slice(), hi.as_slice()) {
+            ([a, b, ..], [c, d, ..]) => Ok(([*a, *b], [*c, *d])),
+            _ => Err(MeshError::Gmsh(
+                "Gmsh gave no parametric bounds for a face".into(),
+            )),
+        }
+    }
+
+    /// Whether `point` is inside volume `tag`.
+    pub fn is_inside(&mut self, tag: i32, point: [f64; 3]) -> Result<bool, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: `point` is valid for 3 reads.
+        let r = unsafe { (self.api.is_inside)(3, tag, point.as_ptr(), 3, 0, &mut ierr) };
+        self.check(ierr)?;
+        Ok(r != 0)
+    }
+
+    /// Area of a CAD surface (mm² when the model is in mm).
+    pub fn occ_mass(&mut self, dim: i32, tag: i32) -> Result<f64, MeshError> {
+        let (mut m, mut ierr) = (0.0, 0);
+        // SAFETY: valid out-parameters.
+        unsafe { (self.api.occ_get_mass)(dim, tag, &mut m, &mut ierr) };
+        self.check(ierr)?;
+        Ok(m)
+    }
+
+    /// Centre of mass (centre of area for a surface) of a CAD entity.
+    pub fn occ_center_of_mass(&mut self, dim: i32, tag: i32) -> Result<[f64; 3], MeshError> {
+        let (mut x, mut y, mut z, mut ierr) = (0.0, 0.0, 0.0, 0);
+        // SAFETY: valid out-parameters.
+        unsafe { (self.api.occ_get_center_of_mass)(dim, tag, &mut x, &mut y, &mut z, &mut ierr) };
+        self.check(ierr)?;
+        Ok([x, y, z])
+    }
+
+    /// Add an OpenCASCADE box (used to build test geometry).
+    pub fn occ_add_box(&mut self, o: [f64; 3], size: [f64; 3]) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        let t = unsafe {
+            (self.api.occ_add_box)(o[0], o[1], o[2], size[0], size[1], size[2], -1, &mut ierr)
+        };
+        self.check(ierr)?;
+        Ok(t)
+    }
+
+    /// Add an OpenCASCADE cylinder (used to build test geometry).
+    pub fn occ_add_cylinder(
+        &mut self,
+        base: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+    ) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        let t = unsafe {
+            (self.api.occ_add_cylinder)(
+                base[0],
+                base[1],
+                base[2],
+                axis[0],
+                axis[1],
+                axis[2],
+                radius,
+                -1,
+                std::f64::consts::TAU,
+                &mut ierr,
+            )
+        };
+        self.check(ierr)?;
+        Ok(t)
+    }
+
+    /// Copy the OpenCASCADE model to Gmsh's model.
+    pub fn occ_synchronize(&mut self) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.occ_synchronize)(&mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Start collecting Gmsh's log messages.
+    pub fn logger_start(&mut self) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.logger_start)(&mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Messages logged since `logger_start`; stops logging.
+    pub fn logger_take(&mut self) -> Vec<String> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: Gmsh fills `p` with `n` string pointers.
+        unsafe { (self.api.logger_get)(&mut p, &mut n, &mut ierr) };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let ptrs = unsafe { self.take_vec(p, n) };
+        let lines = ptrs.into_iter().map(|s| self.take_string(s)).collect();
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.logger_stop)(&mut ierr) };
+        lines
+    }
+}

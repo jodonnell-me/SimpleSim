@@ -171,7 +171,9 @@ pub struct SolveChecks {
     /// Relative residual `|K u - f| / |f|` of the equations that were solved; OK up to
     /// [`RESIDUAL_LIMIT`] (1e-6).
     pub residual: f64,
-    /// Force imbalance `|applied + reaction|` as a fraction of the load (not a
+    /// Force imbalance `|applied + reaction|` divided by the largest of |applied|,
+    /// |reaction| and the sum of the nodal force magnitudes (so a pure torque, whose forces
+    /// cancel, is judged against the forces it really applies), as a fraction (not a
     /// percentage); OK up to [`FORCE_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %).
     pub force_balance: f64,
 }

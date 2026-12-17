@@ -151,8 +151,6 @@ impl SymCsc {
         }
     }
 
-    /// Adds `v` at (r, c). Entries above the diagonal are ignored (their mirror image
-    /// supplies them).
     /// y = K x for the symmetric matrix stored as its lower triangle.
     fn mul_vec(&self, x: &[f64]) -> Vec<f64> {
         let mut y = vec![0.0; self.n];
@@ -168,6 +166,8 @@ impl SymCsc {
         y
     }
 
+    /// Adds `v` at (r, c). Entries above the diagonal are ignored (their mirror image
+    /// supplies them).
     fn add(&mut self, r: usize, c: usize, v: f64) -> Result<(), SolveError> {
         if r < c {
             return Ok(());

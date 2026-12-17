@@ -5,8 +5,10 @@ use crate::constraints::NodeFrame;
 use simplesim_core::run::{Point, SolveChecks, bounds_of};
 
 /// A rigid motion counts as free when its eigenvalue of the 6 x 6 "restraint" matrix is
-/// below this fraction of the largest one (a scaled numerical-rank tolerance).
-const RANK_TOLERANCE: f64 = 1e-9;
+/// below this fraction of the largest one, i.e. its singular value is below 1e-6 of the
+/// largest. Deliberately tight: a false "free" verdict blocks the run, while a borderline
+/// case that slips through is caught by the check after solving.
+const RANK_TOLERANCE: f64 = 1e-12;
 
 const SLIDES: [&str; 3] = ["slide in X", "slide in Y", "slide in Z"];
 const SPINS: [&str; 3] = ["spin about X", "spin about Y", "spin about Z"];
@@ -164,5 +166,86 @@ pub(crate) fn make_checks(residual: f64, force_balance: f64) -> SolveChecks {
     SolveChecks {
         residual,
         force_balance,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::constraints::Constraints;
+
+    /// Nodes of a 1000 mm bar along X (cross-section 10 x 10 mm) plus extra nodes;
+    /// returns the frames after `setup` has added constraints.
+    fn frames_for(
+        extra: &[Point],
+        setup: impl FnOnce(&mut Constraints, &[Point]),
+    ) -> (Vec<Point>, Vec<Option<NodeFrame>>) {
+        let mut nodes: Vec<Point> = Vec::new();
+        for x in [0.0, 1000.0] {
+            for (y, z) in [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 10.0)] {
+                nodes.push([x, y, z]);
+            }
+        }
+        nodes.extend_from_slice(extra);
+        let mut c = Constraints::new(nodes.len());
+        setup(&mut c, &nodes);
+        (nodes.clone(), c.into_frames())
+    }
+
+    fn fix(c: &mut Constraints, node: usize) {
+        for k in 0..3 {
+            let mut e = [0.0; 3];
+            e[k] = 1.0;
+            c.add(node, e, 0.0, None).unwrap();
+        }
+    }
+
+    /// Roller on the x = 0 face (nodes 0..4) held only by a tiny ring of eight fixed
+    /// nodes, radius 0.25 mm, around the X axis: nothing is free.
+    #[test]
+    fn a_tiny_ring_still_holds_the_spin() {
+        let ring: Vec<Point> = (0..8)
+            .map(|i| {
+                let a = std::f64::consts::TAU * f64::from(i) / 8.0;
+                [0.0, 5.0 + 0.25 * a.cos(), 5.0 + 0.25 * a.sin()]
+            })
+            .collect();
+        let (nodes, frames) = frames_for(&ring, |c, _| {
+            for n in 0..4 {
+                c.add(n, [1.0, 0.0, 0.0], 0.0, None).unwrap();
+            }
+            for n in 8..16 {
+                fix(c, n);
+            }
+        });
+        assert_eq!(free_motion_message(&nodes, &frames), None);
+    }
+
+    /// Three fixed nodes 0.1 mm apart on a 1000 mm part hold all six motions.
+    #[test]
+    fn a_tiny_fixed_patch_holds_everything() {
+        let patch = [[0.0, 5.0, 5.0], [0.0, 5.1, 5.0], [0.0, 5.0, 5.1]];
+        let (nodes, frames) = frames_for(&patch, |c, _| {
+            for n in 8..11 {
+                fix(c, n);
+            }
+        });
+        assert_eq!(free_motion_message(&nodes, &frames), None);
+    }
+
+    /// Two fixed nodes on the X axis still let the bar spin about X.
+    #[test]
+    fn a_genuine_free_spin_is_flagged() {
+        let pins = [[0.0, 5.0, 5.0], [1000.0, 5.0, 5.0]];
+        let (nodes, frames) = frames_for(&pins, |c, _| {
+            fix(c, 8);
+            fix(c, 9);
+        });
+        let text = free_motion_message(&nodes, &frames).unwrap();
+        assert!(
+            text.contains("spin about X") && !text.contains("slide"),
+            "{text}"
+        );
     }
 }

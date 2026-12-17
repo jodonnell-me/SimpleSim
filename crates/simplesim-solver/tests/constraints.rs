@@ -341,3 +341,53 @@ fn a_bar_pinned_on_its_axis_can_spin() {
         "{text}"
     );
 }
+
+/// Checks stay OK when the applied forces cancel: a pure torque, and a study driven only
+/// by a prescribed displacement (no applied load at all).
+#[test]
+fn checks_ok_for_torque_and_prescribed_displacement() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], true, 0.0);
+    let twist = Load {
+        id: LoadId(2),
+        name: "Twist".into(),
+        suppressed: false,
+        target: Target::Faces {
+            part: PART,
+            faces: vec![X1],
+        },
+        kind: LoadKind::Torque {
+            value: 50_000.0,
+            axis: Axis {
+                origin: Vec3::new(100.0, 5.0, 5.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+            },
+        },
+    };
+    let r = run(&mesh, &[fixture("Wall", PART, &[X0])], &[twist]).unwrap();
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
+    assert!(
+        r.checks.force_balance < 1e-8,
+        "{:e}",
+        r.checks.force_balance
+    );
+    let fixtures = [
+        support("Symmetry", PART, &[X0, Y0, Z0], FixtureKind::Roller),
+        support(
+            "Stretch",
+            PART,
+            &[X1],
+            FixtureKind::Displacement {
+                x: Some(0.05),
+                y: None,
+                z: None,
+            },
+        ),
+    ];
+    let r = run(&mesh, &fixtures, &[]).unwrap();
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
+    assert!(
+        r.checks.force_balance < 1e-8,
+        "{:e}",
+        r.checks.force_balance
+    );
+}

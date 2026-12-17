@@ -1,0 +1,15 @@
+//! SimpleSim desktop app: the window shell with the M1 layout (see `docs/UI.md`).
+//!
+//! Everything the user does to the project goes through [`simplesim_core`] commands
+//! held by a [`document::Document`]. The window code lives in [`app`] and [`layout`];
+//! the parts that do not need a window (titles, statuses, summaries, file handling,
+//! the toolbar contents) are plain functions and are unit-tested.
+
+pub mod actions;
+pub mod app;
+pub mod args;
+pub mod document;
+pub mod layout;
+pub mod settings;
+pub mod status;
+pub mod summary;

@@ -1,8 +1,32 @@
-//! SimpleSim desktop app. The window arrives in milestone M1 (see docs/ROADMAP.md).
+//! SimpleSim desktop application. Usage: `simplesim [file.ssim]`.
 
-fn main() {
-    println!(
-        "SimpleSim {} (the app window arrives in milestone M1: see docs/ROADMAP.md)",
-        env!("CARGO_PKG_VERSION")
-    );
+use simplesim_app::app::SimpleSimApp;
+use simplesim_app::args::{Start, USAGE, parse, version_line};
+
+fn main() -> eframe::Result {
+    let file = match parse(std::env::args().skip(1)) {
+        Ok(Start::ShowVersion) => {
+            println!("{}", version_line(env!("CARGO_PKG_VERSION")));
+            return Ok(());
+        }
+        Ok(Start::Window(file)) => file,
+        Err(message) => {
+            eprintln!("{message}");
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    let native = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("SimpleSim")
+            .with_inner_size([1366.0, 820.0])
+            .with_min_inner_size([900.0, 560.0]),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "SimpleSim",
+        native,
+        Box::new(move |cc| Ok(Box::new(SimpleSimApp::new(cc, file)))),
+    )
 }

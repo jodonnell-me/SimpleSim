@@ -1,0 +1,77 @@
+//! The quick-access row: home, new, open, save, undo, redo, settings, the file name,
+//! the search box, and the Dark and Simple/Advanced switches.
+
+use egui::{Align, Button, Layout, RichText, TextEdit, Ui};
+use egui_phosphor::regular as icons;
+
+use crate::app::SimpleSimApp;
+use crate::layout::COMING_LATER;
+use crate::settings::UiMode;
+
+/// Draws the quick-access row.
+pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        greyed(ui, icons::HOUSE, "Home");
+        if icon(ui, icons::FILE_PLUS, "New project (Ctrl+N)", true) {
+            app.request_new();
+        }
+        if icon(ui, icons::FOLDER_OPEN, "Open project (Ctrl+O)", true) {
+            app.request_open();
+        }
+        if icon(ui, icons::FLOPPY_DISK, "Save (Ctrl+S)", true) {
+            app.save();
+        }
+        let undo_text = match app.doc.undo_description() {
+            Some(d) => format!("Undo: {d} (Ctrl+Z)"),
+            None => "Undo (Ctrl+Z)".to_owned(),
+        };
+        if icon(
+            ui,
+            icons::ARROW_COUNTER_CLOCKWISE,
+            &undo_text,
+            app.doc.can_undo(),
+        ) {
+            app.undo();
+        }
+        let redo_text = match app.doc.redo_description() {
+            Some(d) => format!("Redo: {d} (Ctrl+Y)"),
+            None => "Redo (Ctrl+Y)".to_owned(),
+        };
+        if icon(ui, icons::ARROW_CLOCKWISE, &redo_text, app.doc.can_redo()) {
+            app.redo();
+        }
+        greyed(ui, icons::GEAR, "Settings");
+        ui.separator();
+        ui.label(RichText::new(app.doc.title()).strong());
+    });
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mode = &mut app.settings.mode;
+            ui.selectable_value(mode, UiMode::Advanced, "Advanced");
+            ui.selectable_value(mode, UiMode::Simple, "Simple");
+            ui.separator();
+            ui.toggle_value(&mut app.settings.dark, "Dark");
+            ui.separator();
+            let mut search = String::new();
+            ui.add_enabled(
+                false,
+                TextEdit::singleline(&mut search)
+                    .hint_text("Search (S)")
+                    .desired_width(180.0),
+            )
+            .on_disabled_hover_text(COMING_LATER);
+        });
+    });
+}
+
+/// A toolbar icon button with a tooltip. Returns true when clicked.
+fn icon(ui: &mut Ui, glyph: &str, tooltip: &str, enabled: bool) -> bool {
+    let response = ui.add_enabled(enabled, Button::new(RichText::new(glyph).size(16.0)));
+    response.on_hover_text(tooltip).clicked()
+}
+
+/// An icon button that is not available yet.
+fn greyed(ui: &mut Ui, glyph: &str, name: &str) {
+    ui.add_enabled(false, Button::new(RichText::new(glyph).size(16.0)))
+        .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
+}

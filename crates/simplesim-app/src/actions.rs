@@ -1,0 +1,70 @@
+//! The actions that toolbar buttons start. In this issue they only set
+//! `SimpleSimApp::pending_action`; later issues handle each one.
+
+/// A toolbar action that is wired to a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Import a STEP or IGES part.
+    ImportPart,
+    /// Choose the material of the study.
+    Material,
+    /// Add a fixed support.
+    AddFixed,
+    /// Add a force load.
+    AddForce,
+    /// Add a pressure load.
+    AddPressure,
+    /// Create the mesh.
+    Mesh,
+    /// Run the study.
+    Run,
+    /// Stop the run.
+    Stop,
+    /// Show a von Mises stress plot.
+    PlotVonMises,
+    /// Show a displacement plot.
+    PlotDisplacement,
+    /// Show a factor of safety plot.
+    PlotFactorOfSafety,
+}
+
+impl Action {
+    /// Plain-English name, used in messages.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ImportPart => "Import part",
+            Self::Material => "Material",
+            Self::AddFixed => "Fixed support",
+            Self::AddForce => "Force",
+            Self::AddPressure => "Pressure",
+            Self::Mesh => "Mesh",
+            Self::Run => "Run",
+            Self::Stop => "Stop",
+            Self::PlotVonMises => "Von Mises stress plot",
+            Self::PlotDisplacement => "Displacement plot",
+            Self::PlotFactorOfSafety => "Factor of safety plot",
+        }
+    }
+
+    /// The note shown in the status strip until the action is connected.
+    pub fn not_connected_note(self) -> String {
+        format!("{} is not connected yet", self.label())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_names_the_action_in_plain_english() {
+        assert_eq!(
+            Action::ImportPart.not_connected_note(),
+            "Import part is not connected yet"
+        );
+        assert_eq!(
+            Action::AddPressure.not_connected_note(),
+            "Pressure is not connected yet"
+        );
+    }
+}

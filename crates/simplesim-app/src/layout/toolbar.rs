@@ -1,0 +1,291 @@
+//! The toolbar contents and its drawing. Commands are small icon-and-label buttons,
+//! stacked two high, in groups separated by lines (`docs/UI.md`, "Top").
+
+use egui::{Button, RichText, Ui};
+use egui_phosphor::regular as icons;
+
+use crate::actions::Action;
+use crate::app::SimpleSimApp;
+use crate::layout::COMING_LATER;
+
+/// One button. `action: None` means the button is greyed ("Coming in a later version").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolButton {
+    /// Plain-English label.
+    pub label: &'static str,
+    /// Phosphor icon.
+    pub icon: &'static str,
+    /// What the button starts, if it is active in this milestone.
+    pub action: Option<Action>,
+}
+
+/// A button, or a drop-down menu ("▾") of buttons.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// A single button.
+    Button(ToolButton),
+    /// A drop-down menu.
+    Menu {
+        /// Menu label.
+        label: &'static str,
+        /// Phosphor icon.
+        icon: &'static str,
+        /// Items of the menu.
+        items: Vec<ToolButton>,
+    },
+}
+
+/// A group of buttons: rows (top to bottom), each row a list of entries (left to right).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// The rows of the group.
+    pub rows: Vec<Vec<Entry>>,
+}
+
+const fn button(label: &'static str, icon: &'static str, action: Option<Action>) -> ToolButton {
+    ToolButton {
+        label,
+        icon,
+        action,
+    }
+}
+
+/// The toolbar, in workflow order. Active in M1: Import part, Material, Fixture ▾ (Fixed),
+/// Load ▾ (Force, Pressure), Mesh, Run, Stop, Plot ▾. Everything else is greyed.
+pub fn groups() -> Vec<Group> {
+    vec![
+        Group {
+            rows: vec![
+                vec![Entry::Button(button(
+                    "Import part",
+                    icons::UPLOAD_SIMPLE,
+                    Some(Action::ImportPart),
+                ))],
+                vec![Entry::Button(button("New study", icons::PLUS_SQUARE, None))],
+            ],
+        },
+        Group {
+            rows: vec![
+                vec![
+                    Entry::Button(button("Material", icons::DROP, Some(Action::Material))),
+                    Entry::Button(button("Face group", icons::SQUARES_FOUR, None)),
+                ],
+                vec![
+                    Entry::Menu {
+                        label: "Fixture",
+                        icon: icons::ANCHOR,
+                        items: vec![
+                            button("Fixed", icons::ANCHOR, Some(Action::AddFixed)),
+                            button("Roller", icons::ARROWS_HORIZONTAL, None),
+                            button("Hinge", icons::CIRCLE_HALF, None),
+                        ],
+                    },
+                    Entry::Menu {
+                        label: "Load",
+                        icon: icons::ARROW_LINE_DOWN,
+                        items: vec![
+                            button("Force", icons::ARROW_LINE_DOWN, Some(Action::AddForce)),
+                            button("Pressure", icons::GAUGE, Some(Action::AddPressure)),
+                            button("Gravity", icons::ARROW_FAT_LINE_DOWN, None),
+                            button("Torque", icons::ARROW_CLOCKWISE, None),
+                            button("Bearing", icons::CIRCLE, None),
+                            button("Remote load", icons::CROSSHAIR, None),
+                        ],
+                    },
+                ],
+            ],
+        },
+        Group {
+            rows: vec![
+                vec![Entry::Button(button(
+                    "Mesh",
+                    icons::GRID_FOUR,
+                    Some(Action::Mesh),
+                ))],
+                vec![
+                    Entry::Button(button("Run", icons::PLAY, Some(Action::Run))),
+                    Entry::Button(button("Stop", icons::STOP, Some(Action::Stop))),
+                ],
+            ],
+        },
+        Group {
+            rows: vec![
+                vec![Entry::Menu {
+                    label: "Plot",
+                    icon: icons::CHART_LINE,
+                    items: vec![
+                        button(
+                            "Von Mises stress",
+                            icons::PALETTE,
+                            Some(Action::PlotVonMises),
+                        ),
+                        button(
+                            "Displacement",
+                            icons::ARROWS_OUT_SIMPLE,
+                            Some(Action::PlotDisplacement),
+                        ),
+                        button(
+                            "Factor of safety",
+                            icons::SHIELD_CHECK,
+                            Some(Action::PlotFactorOfSafety),
+                        ),
+                    ],
+                }],
+                vec![Entry::Button(button("Diagram", icons::CHART_BAR, None))],
+            ],
+        },
+        Group {
+            rows: vec![
+                vec![Entry::Button(button("Measure", icons::RULER, None))],
+                vec![Entry::Button(button("Compare", icons::SIDEBAR, None))],
+            ],
+        },
+    ]
+}
+
+/// Labels of every greyed toolbar button and menu item (for tests and the status note).
+pub fn greyed_labels() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for group in groups() {
+        for row in group.rows {
+            for entry in row {
+                match entry {
+                    Entry::Button(b) if b.action.is_none() => out.push(b.label),
+                    Entry::Button(_) => {}
+                    Entry::Menu { items, .. } => {
+                        out.extend(items.iter().filter(|i| i.action.is_none()).map(|i| i.label));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Draws the toolbar. Clicking an active button sets `app.pending_action`.
+pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        for (index, group) in groups().iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.vertical(|ui| {
+                for row in &group.rows {
+                    ui.horizontal(|ui| {
+                        for entry in row {
+                            draw_entry(app, ui, entry);
+                        }
+                    });
+                }
+            });
+        }
+    });
+    ui.add_space(2.0);
+}
+
+fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
+    match entry {
+        Entry::Button(b) => {
+            let response = small_button(ui, b.icon, b.label, b.action.is_some());
+            let response = if b.action.is_some() {
+                response.on_hover_text(b.label)
+            } else {
+                response.on_disabled_hover_text(COMING_LATER)
+            };
+            if response.clicked()
+                && let Some(action) = b.action
+            {
+                app.pending_action = Some(action);
+            }
+        }
+        Entry::Menu { label, icon, items } => {
+            let enabled = items.iter().any(|i| i.action.is_some());
+            ui.add_enabled_ui(enabled, |ui| {
+                let text =
+                    RichText::new(format!("{icon} {label} {}", icons::CARET_DOWN)).size(12.0);
+                ui.menu_button(text, |ui| {
+                    for item in items {
+                        let text = RichText::new(format!("{} {}", item.icon, item.label));
+                        let clicked = ui
+                            .add_enabled(item.action.is_some(), Button::new(text))
+                            .on_disabled_hover_text(COMING_LATER)
+                            .clicked();
+                        if clicked && let Some(action) = item.action {
+                            app.pending_action = Some(action);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+    }
+}
+
+/// A toolbar-sized button: icon and label on one line, small text.
+fn small_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Response {
+    let text = RichText::new(format!("{icon} {label}")).size(12.0);
+    ui.add_enabled(enabled, Button::new(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn greyed_toolbar_buttons_are_exactly_the_coming_later_set() {
+        let mut labels = greyed_labels();
+        labels.sort_unstable();
+        let mut expected = vec![
+            "Bearing",
+            "Compare",
+            "Diagram",
+            "Face group",
+            "Gravity",
+            "Hinge",
+            "Measure",
+            "New study",
+            "Remote load",
+            "Roller",
+            "Torque",
+        ];
+        expected.sort_unstable();
+        assert_eq!(labels, expected);
+    }
+
+    #[test]
+    fn active_buttons_are_the_m1_set() {
+        let mut active = Vec::new();
+        for group in groups() {
+            for row in group.rows {
+                for entry in row {
+                    match entry {
+                        Entry::Button(b) if b.action.is_some() => active.push(b.label),
+                        Entry::Button(_) => {}
+                        Entry::Menu { label, items, .. } => {
+                            active.push(label);
+                            active.extend(
+                                items.iter().filter(|i| i.action.is_some()).map(|i| i.label),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for label in [
+            "Import part",
+            "Material",
+            "Fixture",
+            "Fixed",
+            "Load",
+            "Force",
+            "Pressure",
+            "Mesh",
+            "Run",
+            "Stop",
+            "Plot",
+        ] {
+            assert!(active.contains(&label), "{label} should be active");
+        }
+    }
+}

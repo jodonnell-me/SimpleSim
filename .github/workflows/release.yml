@@ -7,6 +7,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  GMSH_VERSION: 4.13.1
 
 jobs:
   windows:
@@ -22,14 +23,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/gmsh
-          key: gmsh-sdk-4.13.1-${{ runner.os }}
+          key: gmsh-sdk-${{ env.GMSH_VERSION }}-${{ runner.os }}
       - name: Fetch the Gmsh SDK
         if: steps.gmsh-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: ./scripts/fetch-gmsh.ps1 -Version 4.13.1
+        run: ./scripts/fetch-gmsh.ps1 -Version $env:GMSH_VERSION
       - name: Build the package
         shell: pwsh
-        run: ./scripts/package.ps1
+        run: ./scripts/package.ps1 -GmshVersion $env:GMSH_VERSION
       - name: Check the packaged programs start, find Gmsh and open a STEP file
         shell: pwsh
         run: |
@@ -38,15 +39,17 @@ jobs:
           & "$d/simplesim-cli.exe" gmsh; if ($LASTEXITCODE -ne 0) { throw "Gmsh not found in the package" }
           & "$d/simplesim-cli.exe" import "$d/examples/bracket.step" bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "STEP import failed" }
           & "$d/simplesim-cli.exe" info bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "info failed" }
-          & "$d/simplesim.exe" --version; if ($LASTEXITCODE -ne 0) { throw "app failed to start" }
+          # The app is a windowed program: wait for it and read its exit code.
+          $p = Start-Process -FilePath "$d/simplesim.exe" -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "app failed to start (exit code $($p.ExitCode))" }
       # Gmsh is GPL: its source goes alongside the binaries we redistribute.
       - name: Fetch the matching Gmsh source
         shell: pwsh
-        run: Invoke-WebRequest "https://gmsh.info/src/gmsh-4.13.1-source.tgz" -OutFile "dist/gmsh-4.13.1-source.tgz"
+        run: Invoke-WebRequest "https://gmsh.info/src/gmsh-$env:GMSH_VERSION-source.tgz" -OutFile "dist/gmsh-$env:GMSH_VERSION-source.tgz"
       - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          gh release create $tag dist/SimpleSim-windows-x64.zip dist/gmsh-4.13.1-source.tgz --title "SimpleSim $tag" --notes "Windows build of SimpleSim $tag. Unzip and run simplesim.exe. Includes the Gmsh 4.13.1 library (GPL-2.0-or-later); its source is attached."
+          gh release create $tag dist/SimpleSim-windows-x64.zip "dist/gmsh-$env:GMSH_VERSION-source.tgz" --title "SimpleSim $tag" --notes "Windows build of SimpleSim $tag. Unzip and run simplesim.exe. Includes the Gmsh $env:GMSH_VERSION library (GPL-2.0-or-later); its source is attached."

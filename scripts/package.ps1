@@ -1,5 +1,6 @@
 # Builds the Windows package: dist\SimpleSim\ and dist\SimpleSim-windows-x64.zip
 # Needs the Gmsh SDK in third_party\gmsh (scripts\fetch-gmsh.ps1).
+param([string]$GmshVersion = "4.13.1")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -28,12 +29,11 @@ foreach ($f in 'LICENSE.txt', 'CREDITS.txt') {
     $src = Join-Path $gmshDoc $f
     if (Test-Path $src) { Copy-Item $src (Join-Path $out "gmsh\$f") }
 }
-$gmshVersion = ($dlls | Select-Object -First 1).BaseName -replace '^gmsh-', ''
 Set-Content -Encoding utf8 (Join-Path $out 'gmsh\SOURCE.txt') @"
 The Gmsh library in this folder is free software under the GNU GPL, version 2 or later
 (see LICENSE.txt). SimpleSim uses it to read CAD files and make meshes.
-Its source code: https://gmsh.info/src/ . SimpleSim releases also attach the matching
-gmsh-<version>-source.tgz. Library version: $gmshVersion
+Gmsh version: $GmshVersion. Its source code is attached to every SimpleSim release as
+gmsh-$GmshVersion-source.tgz, and is also at https://gmsh.info/src/gmsh-$GmshVersion-source.tgz
 "@
 
 # A sample part to try.

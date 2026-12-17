@@ -3,16 +3,20 @@
 //! Method (Zienkiewicz & Taylor, ch. 1 and 9): K u = f with constrained degrees of
 //! freedom eliminated (rollers and prescribed movements by a nodal coordinate
 //! transformation, see `constraints`), K assembled from element matrices into a symmetric sparse
-//! matrix and factorised by sparse Cholesky (faer). Ported from FEASolver
-//! `fea-core/src/{assembly,solve,bc,results}.rs`.
+//! matrix and factorised by sparse Cholesky (faer), with the equations in nested-dissection
+//! order (see `ordering`). Ported from FEASolver `fea-core/src/{assembly,solve,bc,results}.rs`.
 
 use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
 use crate::loads::{self, EdgeMap, FaceLoad};
-use faer::linalg::solvers::Solve;
-use faer::sparse::{SparseColMat, SymbolicSparseColMat};
-use faer::{Mat, Side};
+use crate::ordering::{self, NodeGraph};
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::llt::factor::LltError;
+use faer::sparse::linalg::LltError as SparseLltError;
+use faer::sparse::linalg::cholesky::{SymmetricOrdering, factorize_symbolic_cholesky};
+use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
+use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
     FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind,
@@ -82,6 +86,11 @@ pub enum SolveError {
     /// The user pressed Cancel.
     #[error("The run was cancelled.")]
     Cancelled,
+    /// The equations need more memory than the computer can give.
+    #[error(
+        "This model is too big for the memory on this computer \u{2014} use a larger element size."
+    )]
+    TooBig,
     /// Anything else (bad mesh, numerical trouble).
     #[error("The solver could not finish: {0}")]
     Numerical(String),
@@ -149,6 +158,28 @@ impl SymCsc {
             row_idx,
             val: vec![0.0; nnz],
         }
+    }
+
+    /// The pattern of the upper triangle (the transpose of the stored lower one), compressed
+    /// sparse column with sorted rows: `(col_ptr, row_idx)`.
+    fn upper_pattern(&self) -> (Vec<usize>, Vec<usize>) {
+        let mut col_ptr = vec![0usize; self.n + 1];
+        for &r in &self.row_idx {
+            col_ptr[r + 1] += 1;
+        }
+        for i in 0..self.n {
+            col_ptr[i + 1] += col_ptr[i];
+        }
+        let mut next = col_ptr.clone();
+        let mut row_idx = vec![0usize; self.row_idx.len()];
+        // Columns of the lower triangle in increasing order give sorted upper columns.
+        for c in 0..self.n {
+            for &r in &self.row_idx[self.col_ptr[c]..self.col_ptr[c + 1]] {
+                row_idx[next[r]] = c;
+                next[r] += 1;
+            }
+        }
+        (col_ptr, row_idx)
     }
 
     /// y = K x for the symmetric matrix stored as its lower triangle.
@@ -443,16 +474,22 @@ pub fn solve_with_extra_constraints(
         }
     }
 
-    // Equation numbering: the free local columns of every node's frame.
-    let mut eq = vec![None; n_dof];
-    let mut n_eq = 0;
-    for node in 0..n_nodes {
-        let n_free = frames[node].as_ref().map_or(3, |fr| fr.n_free);
-        for k in 0..n_free {
-            eq[3 * node + k] = Some(n_eq);
-            n_eq += 1;
-        }
-    }
+    // Equation numbering: the free local columns of every node's frame, node after node
+    // in the fill-reducing elimination order (see `ordering`), so K is assembled in the
+    // order it is factorised and is never copied into another order.
+    let n_free: Vec<usize> = frames
+        .iter()
+        .map(|fr| fr.as_ref().map_or(3, |fr| fr.n_free))
+        .collect();
+    let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
+    let node_order = {
+        let graph = NodeGraph::from_elements(&conn, nn, n_nodes);
+        ordering::nested_dissection(&graph, &mesh.nodes, &active)
+    };
+    let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
+        SolveError::Numerical("internal error: the equation order is incomplete".into())
+    })?;
+    drop(node_order);
     if n_eq == 0 {
         return Err(SolveError::Numerical("every node is fixed".into()));
     }
@@ -529,7 +566,13 @@ pub fn solve_with_extra_constraints(
             }
         }
     }
-    let x = solve_cholesky(&k, &rhs)?;
+    let x = solve_cholesky(&k, &rhs).map_err(|e| {
+        factor_error(e, |row| {
+            // The equation of a failed pivot -> its node, to say where.
+            let dof = eq.iter().position(|&e| e == Some(row))?;
+            mesh.nodes.get(dof / 3).copied()
+        })
+    })?;
     // Solver accuracy: |K x - b| / |b| on the free equations.
     let kx = k.mul_vec(&x);
     let r_norm = kx
@@ -688,15 +731,263 @@ fn transform_element(
     }
 }
 
-/// Sparse Cholesky (LLT) solve of K x = b with faer.
-fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, SolveError> {
-    let symbolic =
-        SymbolicSparseColMat::new_checked(k.n, k.n, k.col_ptr.clone(), None, k.row_idx.clone());
-    let mat = SparseColMat::new(symbolic, k.val.clone());
-    let llt = mat
-        .sp_cholesky(Side::Lower)
-        .map_err(|_| SolveError::FreeToMove)?;
-    let rhs = Mat::from_fn(k.n, 1, |i, _| b[i]);
-    let x = llt.solve(&rhs);
-    Ok((0..k.n).map(|i| x[(i, 0)]).collect())
+/// Why the sparse Cholesky factorisation stopped, before it is put in words for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FactorError {
+    /// A memory request failed, or the factor has more entries than an index can count.
+    OutOfMemory,
+    /// The pivot of this row (in the permuted order) was not positive: K is not positive
+    /// definite there.
+    NotPositive {
+        /// Row in the permuted order.
+        row: usize,
+    },
+}
+
+impl From<FaerError> for FactorError {
+    fn from(_: FaerError) -> Self {
+        // Both kinds (out of memory, index overflow) mean the model is too large.
+        FactorError::OutOfMemory
+    }
+}
+
+impl From<LltError> for FactorError {
+    fn from(e: LltError) -> Self {
+        match e {
+            LltError::NonPositivePivot { index } => FactorError::NotPositive { row: index },
+        }
+    }
+}
+
+impl From<SparseLltError> for FactorError {
+    fn from(e: SparseLltError) -> Self {
+        match e {
+            SparseLltError::Numeric(n) => n.into(),
+            SparseLltError::Generic(g) => g.into(),
+        }
+    }
+}
+
+/// The user's message for a failed factorisation (CLAUDE.md rule 6: say what happened).
+/// `location` gives the position (mm) of the node behind a permuted row, when known. The
+/// free-motion check has already run, so a non-positive pivot is a loose piece or a bad
+/// mesh, not a missing fixture.
+fn factor_error(e: FactorError, location: impl Fn(usize) -> Option<Point>) -> SolveError {
+    match e {
+        FactorError::OutOfMemory => SolveError::TooBig,
+        FactorError::NotPositive { row } => {
+            let near = location(row)
+                .map(|p| format!(" near ({:.1}, {:.1}, {:.1}) mm", p[0], p[1], p[2]))
+                .unwrap_or_default();
+            SolveError::Numerical(format!(
+                "the model has no stiffness{near}. A piece of the part may be loose (not held \
+                 by a fixture and not joined to the rest), or the mesh there may be bad."
+            ))
+        }
+    }
+}
+
+/// Sparse Cholesky (LLᵀ) solve of K x = b with faer, eliminating the equations in their
+/// own order (they are numbered in the fill-reducing order, see `ordering`). K is read in
+/// place and never copied: without a permutation faer's numeric factorisation reads the
+/// lower triangle as it is. The symbolic analysis without a permutation reads the upper
+/// triangle (faer 0.24 `factorize_symbolic_cholesky`), so it is given the transposed
+/// pattern, indices only, which is dropped before the factor is allocated.
+fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
+    let n = k.n;
+    let symbolic = {
+        let (col_ptr, row_idx) = k.upper_pattern();
+        let upper = SymbolicSparseColMatRef::new_checked(n, n, &col_ptr, None, &row_idx);
+        factorize_symbolic_cholesky(
+            upper,
+            Side::Upper,
+            SymmetricOrdering::Identity,
+            Default::default(),
+        )?
+    };
+    let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
+    let mat = SparseColMatRef::new(lower, &k.val);
+    let mut l_values: Vec<f64> = Vec::new();
+    l_values
+        .try_reserve_exact(symbolic.len_val())
+        .map_err(|_| FactorError::OutOfMemory)?;
+    l_values.resize(symbolic.len_val(), 0.0);
+    let par = faer::get_global_parallelism();
+    let llt = {
+        let mut mem = MemBuffer::try_new(
+            symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
+        )
+        .map_err(|_| FactorError::OutOfMemory)?;
+        symbolic.factorize_numeric_llt(
+            &mut l_values,
+            mat,
+            Side::Lower,
+            Default::default(),
+            par,
+            MemStack::new(&mut mem),
+            Default::default(),
+        )?
+    };
+    let mut x = b.to_vec();
+    let mut mem = MemBuffer::try_new(symbolic.solve_in_place_scratch::<f64>(1, par))
+        .map_err(|_| FactorError::OutOfMemory)?;
+    llt.solve_in_place_with_conj(
+        Conj::No,
+        MatMut::from_column_major_slice_mut(&mut x, n, 1),
+        par,
+        MemStack::new(&mut mem),
+    );
+    Ok(x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grid of n³ nodes, each joined to its neighbours in the grid's cubes (8-node
+    /// elements), with the coordinates.
+    fn grid(n: usize) -> (Vec<usize>, Vec<Point>) {
+        let id = |i: usize, j: usize, k: usize| (k * n + j) * n + i;
+        let mut conn = Vec::new();
+        let mut coords = vec![[0.0; 3]; n * n * n];
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    coords[id(i, j, k)] = [i as f64, j as f64, k as f64];
+                    if i + 1 < n && j + 1 < n && k + 1 < n {
+                        for (a, b, c) in [(0, 0), (1, 0), (0, 1), (1, 1)]
+                            .iter()
+                            .flat_map(|&(a, b)| [(a, b, 0), (a, b, 1)])
+                            .collect::<Vec<_>>()
+                        {
+                            conn.push(id(i + a, j + b, k + c));
+                        }
+                    }
+                }
+            }
+        }
+        (conn, coords)
+    }
+
+    /// A symmetric positive definite matrix on the grid with equations numbered by `eq`:
+    /// a 3 × 3 block for every pair of neighbouring nodes and a diagonal that dominates
+    /// each row (Gershgorin: positive definite). The values depend on the nodes only, not
+    /// on the numbering.
+    fn grid_matrix(conn: &[usize], n_nodes: usize, eq: &[Option<usize>]) -> SymCsc {
+        let mut k = SymCsc::pattern(conn, 8, n_nodes, eq, 3 * n_nodes);
+        let graph = NodeGraph::from_elements(conn, 8, n_nodes);
+        for v in 0..n_nodes {
+            let nbrs = &graph.adj[graph.xadj[v]..graph.xadj[v + 1]];
+            let deg = nbrs.len() as f64;
+            for c in 0..3 {
+                let e = eq[3 * v + c].expect("every equation is free");
+                k.add(e, e, 1.3 * deg + 1.0 + c as f64)
+                    .expect("diagonal is in the pattern");
+                for &w in nbrs {
+                    for d in 0..3 {
+                        let f = eq[3 * w + d].expect("every equation is free");
+                        let val = if c == d { -1.0 } else { 0.1 };
+                        // Each pair is visited from both ends; keep one (lower) copy.
+                        if f > e {
+                            k.add(f, e, val).expect("pair is in the pattern");
+                        }
+                    }
+                }
+            }
+        }
+        k
+    }
+
+    #[test]
+    fn nested_dissection_gives_the_same_solution() {
+        // 4: faer picks its simplicial factorisation; 9: its supernodal one.
+        for n in [4, 9] {
+            same_solution_on_grid(n);
+        }
+    }
+
+    fn same_solution_on_grid(n: usize) {
+        let n_nodes = n * n * n;
+        let (conn, coords) = grid(n);
+        let b: Vec<f64> = (0..3 * n_nodes)
+            .map(|i| ((i * 37) % 11) as f64 - 5.0)
+            .collect();
+        let n_free = vec![3; n_nodes];
+        // Natural order, then nested dissection.
+        let natural: Vec<usize> = (0..n_nodes).collect();
+        let graph = NodeGraph::from_elements(&conn, 8, n_nodes);
+        let nd = ordering::nested_dissection(&graph, &coords, &vec![true; n_nodes]);
+        assert_ne!(nd, natural);
+        let mut solutions = Vec::new();
+        for order in [natural, nd] {
+            let (eq, n_eq) = ordering::number_equations(&order, &n_free).expect("complete");
+            let k = grid_matrix(&conn, n_nodes, &eq);
+            let mut rhs = vec![0.0; n_eq];
+            for (dof, e) in eq.iter().enumerate() {
+                rhs[e.expect("free")] = b[dof];
+            }
+            let x = solve_cholesky(&k, &rhs).expect("solves");
+            // It is the solution: K x = b.
+            for (p, q) in k.mul_vec(&x).iter().zip(&rhs) {
+                assert!((p - q).abs() < 1e-9, "{p} vs {q}");
+            }
+            let by_dof: Vec<f64> = eq.iter().map(|e| x[e.expect("free")]).collect();
+            solutions.push(by_dof);
+        }
+        let scale = solutions[0].iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (p, q) in solutions[0].iter().zip(&solutions[1]) {
+            assert!((p - q).abs() <= 1e-10 * scale, "{p} vs {q}");
+        }
+    }
+
+    #[test]
+    fn upper_pattern_is_the_transpose() {
+        let (conn, _) = grid(3);
+        let eq: Vec<Option<usize>> = (0..81).map(Some).collect();
+        let k = SymCsc::pattern(&conn, 8, 27, &eq, 81);
+        let (ptr, idx) = k.upper_pattern();
+        let mut lower = Vec::new();
+        for c in 0..k.n {
+            for &r in &k.row_idx[k.col_ptr[c]..k.col_ptr[c + 1]] {
+                lower.push((r, c));
+            }
+        }
+        let mut upper = Vec::new();
+        for c in 0..k.n {
+            let rows = &idx[ptr[c]..ptr[c + 1]];
+            assert!(rows.windows(2).all(|w| w[0] < w[1]));
+            upper.extend(rows.iter().map(|&r| (c, r)));
+        }
+        lower.sort_unstable();
+        upper.sort_unstable();
+        assert_eq!(lower, upper);
+    }
+
+    #[test]
+    fn factorisation_errors_are_told_honestly() {
+        // Running out of memory (or of index range) is "too big", never "can move freely".
+        assert_eq!(
+            factor_error(FaerError::OutOfMemory.into(), |_| None),
+            SolveError::TooBig
+        );
+        assert_eq!(
+            factor_error(FaerError::IndexOverflow.into(), |_| None),
+            SolveError::TooBig
+        );
+        assert!(
+            SolveError::TooBig
+                .to_string()
+                .starts_with("This model is too big for the memory on this computer")
+        );
+        // A non-positive pivot names where it happened.
+        let e: FactorError =
+            SparseLltError::Numeric(LltError::NonPositivePivot { index: 7 }).into();
+        assert_eq!(e, FactorError::NotPositive { row: 7 });
+        let msg = factor_error(e, |row| (row == 7).then_some([1.0, 2.26, -3.0])).to_string();
+        assert!(msg.starts_with("The solver could not finish: the model has no stiffness"));
+        assert!(msg.contains("near (1.0, 2.3, -3.0) mm"), "{msg}");
+        assert!(!msg.contains("move freely"));
+        let msg = factor_error(e, |_| None).to_string();
+        assert!(msg.contains("no stiffness. A piece"), "{msg}");
+    }
 }

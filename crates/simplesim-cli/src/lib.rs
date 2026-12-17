@@ -306,6 +306,9 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         let [rx, ry, rz] = results.reaction_total;
         let _ = writeln!(text, "Applied load total: ({ax:.6}, {ay:.6}, {az:.6}) N");
         let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
+        for line in results.checks.lines() {
+            let _ = writeln!(text, "{}", line.text);
+        }
     }
     out.write_all(text.as_bytes()).map_err(output_error)
 }

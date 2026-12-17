@@ -325,6 +325,10 @@ fn write_speed(out: &mut String, speed: &mut [SpeedRecord], previous: &[SpeedRec
     );
     let _ = writeln!(
         out,
+        "A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory yet; lower-memory solving is planned for the performance pass (M9).\n"
+    );
+    let _ = writeln!(
+        out,
         "| Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |"
     );
     let _ = writeln!(out, "|---|---|---|---|---|---|---|---|");

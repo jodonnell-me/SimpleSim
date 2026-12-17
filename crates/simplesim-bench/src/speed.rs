@@ -1,9 +1,8 @@
 //! Speed models (issue #45): how long meshing and solving take, and how much memory a run
-//! needs, on two fixed STEP models at two mesh sizes each (Tet10: about 50 k unknowns,
-//! and 276 k to 475 k). The draft (Tet4) against high quality (Tet10) peak von Mises of
-//! the bracket at the default mesh size is measured here too.
-//!
-//! The 1 M unknown size from the issue is not run: see [`SIZES_LE10`] and the pull request.
+//! needs, on two fixed STEP models at two or three mesh sizes each (Tet10: about 50 k
+//! unknowns, up to about 879 k for the bracket, and 480 k for the LE10 plate). The draft
+//! (Tet4) against high quality (Tet10) peak von Mises of the bracket at the default mesh
+//! size is measured here too.
 //!
 //! Every speed run is a child process (`simplesim-bench speed-one <model> <index>`), so
 //! the peak memory that the operating system reports for it (`VmHWM`, Linux only) belongs
@@ -24,8 +23,9 @@ use simplesim_core::{
 use std::path::{Path, PathBuf};
 
 /// The label of each speed run: index `i` of [`Model::sizes`] is labelled `LABELS[i]`
-/// ("coarse" about 50 k unknowns, "medium" 276 k to 475 k: see the size constants).
-const LABELS: [SizeLabel; 2] = [SizeLabel::Coarse, SizeLabel::Medium];
+/// ("coarse" about 50 k unknowns, "medium" about 480 k, "fine" about 880 k: see the size
+/// constants). A model with two sizes uses the first two labels.
+const LABELS: [SizeLabel; 3] = [SizeLabel::Coarse, SizeLabel::Medium, SizeLabel::Fine];
 
 /// Solve time more than this share slower than the previous nightly run is flagged
 /// (issue #45). Cloud machines vary by about ±10 %, so the flag is a warning, not a
@@ -52,9 +52,10 @@ pub struct Model {
     pub loaded: FacePick,
     /// The load on that face.
     pub load: LoadKind,
-    /// Tet10 element sizes (mm): about 50 k unknowns and, memory allowing, about 500 k.
-    /// Chosen once; the measured unknowns are written next to the constants.
-    pub sizes: [f64; 2],
+    /// Tet10 element sizes (mm), largest (fewest unknowns) first: about 50 k unknowns, then
+    /// larger models. Two or three sizes; the labels are [`LABELS`] in order. Chosen once;
+    /// the measured unknowns are written next to the constants.
+    pub sizes: &'static [f64],
 }
 
 /// The bracket of `simplesim-mesh`'s test data, the example setup of
@@ -98,26 +99,19 @@ pub fn nafems_le10() -> Model {
     }
 }
 
-/// Mesh sizes (mm) for the bracket, Tet10: 3.2 mm gives 51 456 unknowns and 1.25 mm gives
-/// 475 155 (measured here, 4 cores, 15 GB; the 1.25 mm run peaked at 6.5 GB).
-///
-/// The 1 M unknown size of the issue (about 1.0 mm here) is not run: a local run was
-/// stopped at about 12 GB of memory. Extrapolated from the 1.25 mm run, its peak would be
-/// about 13 to 14 GB (an estimate), too close to a 16 GB runner to rely on.
-const SIZES_BRACKET: [f64; 2] = [3.2, 1.25];
+/// Mesh sizes (mm) for the bracket, Tet10, measured after the solver memory fix (#64):
+/// 3.2 mm gives 51 456 unknowns (peak 0.23 GB), 1.25 mm gives 475 155 unknowns (peak
+/// 3.9 GB) and 1.0 mm gives 879 000 unknowns (peak 9.1 GB, the "~1 M" row, which fits a
+/// 16 GB runner).
+const SIZES_BRACKET: &[f64] = &[3.2, 1.25, 1.0];
 
-/// Mesh sizes (mm) for the LE10 plate, Tet10: 120 mm gives 48 684 unknowns (peak 0.4 GB) and
-/// 63 mm gives 275 715 unknowns (peak 4.6 GB, solve 88 s); both measured here.
+/// Mesh sizes (mm) for the LE10 plate, Tet10, measured after the solver memory fix (#64):
+/// 120 mm gives 48 684 unknowns (peak 0.33 GB) and 52 mm gives 480 372 unknowns (peak
+/// 6.2 GB).
 ///
-/// The medium size is chosen well below 500 k: a 52 mm run (480 372 unknowns) peaked at
-/// 11.2 GB, too close to the 16 GB of the nightly runner. Until the solver's memory is
-/// reduced (issue #64), 63 mm is the largest plate size in the nightly.
-///
-/// Not run: the 1 M unknown size. At 46 mm and 44 mm the sparse Cholesky factorisation
-/// fails, which the solver reports as "The part can move freely". Those sizes have more
-/// unknowns than 52 mm, so their memory is expected to be larger still (an estimate). Both
-/// are for the owner to decide: see the pull request.
-const SIZES_LE10: [f64; 2] = [120.0, 63.0];
+/// No plate row is near 1 M unknowns: a thick plate of that size still needs more memory
+/// than a 16 GB runner has. That is noted on the scoreboard and planned for M9.
+const SIZES_LE10: &[f64] = &[120.0, 52.0];
 
 /// Every speed model, in the order they run.
 pub fn models() -> Vec<Model> {
@@ -294,15 +288,20 @@ fn solve(built: &mut Built, element: ElementOrder, size: MeshSize) -> Result<Run
     .map_err(|e| e.to_string())
 }
 
-/// Measures one model at one of its two sizes (Tet10), in this process. `index` is 0
-/// (coarse) or 1 (medium). Used by the `speed-one` command.
+/// Measures one model at one of its sizes (Tet10), in this process. `index` counts from 0
+/// (coarse), as in [`Model::sizes`]. Used by the `speed-one` command.
 pub fn measure(name: &str, index: usize) -> Result<SpeedRecord, String> {
     let model = models()
         .into_iter()
         .find(|m| m.name == name)
         .ok_or_else(|| format!("There is no speed model called '{name}'."))?;
     let (Some(size), Some(label)) = (model.sizes.get(index), LABELS.get(index)) else {
-        return Err(format!("A size index is 0 or 1, not {index}."));
+        return Err(format!(
+            "The {} model has {} sizes (index 0 to {}), not index {index}.",
+            model.name,
+            model.sizes.len(),
+            model.sizes.len() - 1
+        ));
     };
     let mut built = build(&model)?;
     let results = solve(
@@ -362,17 +361,15 @@ pub struct Outcome {
 pub fn run_all(exe: &Path, progress: &mut dyn FnMut(&str)) -> Outcome {
     let mut out = Outcome::default();
     for model in models() {
-        for (index, label) in LABELS.iter().enumerate() {
+        for (index, size) in model.sizes.iter().enumerate() {
+            let label = LABELS[index];
             progress(&format!("{} Tet10 {}", model.name, label.name()));
             match run_child(exe, model.name, index) {
                 Ok(record) => out.speed.push(record),
-                Err(why) => out.failures.push(failed_run(
-                    model.name,
-                    "Tet10",
-                    *label,
-                    Some(model.sizes[index]),
-                    why,
-                )),
+                Err(why) => {
+                    out.failures
+                        .push(failed_run(model.name, "Tet10", label, Some(*size), why))
+                }
             }
         }
     }
@@ -562,17 +559,36 @@ mod tests {
     }
 
     #[test]
-    fn the_speed_models_have_two_decreasing_sizes() {
+    fn the_speed_models_have_two_or_three_strictly_decreasing_sizes() {
         for m in models() {
-            let [a, b] = m.sizes;
-            assert!(a > b && b > 0.0, "{}", m.name);
+            assert!((2..=3).contains(&m.sizes.len()), "{}", m.name);
+            assert!(m.sizes.windows(2).all(|w| w[0] > w[1]), "{}", m.name);
+            assert!(m.sizes.iter().all(|&s| s > 0.0), "{}", m.name);
+            assert!(m.sizes.len() <= LABELS.len(), "{}", m.name);
             assert!(repo_root().join(m.step).is_file(), "{}", m.step);
         }
     }
 
     #[test]
+    fn the_size_labels_are_unique() {
+        for (i, a) in LABELS.iter().enumerate() {
+            for b in &LABELS[i + 1..] {
+                assert_ne!(a.name(), b.name());
+            }
+        }
+    }
+
+    #[test]
+    fn the_bracket_has_a_one_million_unknown_size() {
+        // 1.0 mm is the "~1 M" row of issue #70; the plate stops at 52 mm (480 k).
+        assert_eq!(bracket().sizes, &[3.2, 1.25, 1.0]);
+        assert_eq!(nafems_le10().sizes, &[120.0, 52.0]);
+    }
+
+    #[test]
     fn an_unknown_model_or_size_is_refused_before_meshing() {
         assert!(measure("nonsense", 0).unwrap_err().contains("nonsense"));
-        assert!(measure("bracket", 2).unwrap_err().contains("0 or 1"));
+        assert!(measure("bracket", 3).unwrap_err().contains("3 sizes"));
+        assert!(measure("nafems-le10", 2).unwrap_err().contains("2 sizes"));
     }
 }

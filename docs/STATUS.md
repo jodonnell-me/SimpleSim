@@ -19,7 +19,8 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #45 speed models — done (PR #62)
 - #46 FieldCraft comparison (nightly) — done (PR #66)
 - #64 solver memory — done (PR #69, built by Opus)
-- next: ~1 M speed row (owner decision), then release 0.3.0
+- #70 ~1 M speed row (bracket 0.88 M) and LE10 medium back to 480 k — done (PR #71)
+- next: release 0.3.0
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on

@@ -1,0 +1,143 @@
+//! Units. Internally everything is mm, N, MPa, tonne (t), s. Display units are
+//! applied only at the edges (UI, MCP, import/export).
+
+use serde::{Deserialize, Serialize};
+
+/// The kind of number being converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quantity {
+    /// Length (internal mm).
+    Length,
+    /// Force (internal N).
+    Force,
+    /// Stress or pressure (internal MPa).
+    Stress,
+    /// Density (internal t/mm³).
+    Density,
+    /// Moment or torque (internal N·mm).
+    Moment,
+    /// Acceleration (internal mm/s²).
+    Acceleration,
+}
+
+/// The unit system shown to the user for a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayUnits {
+    /// mm, N, MPa (the internal system).
+    #[default]
+    MmNMpa,
+    /// Inch, pound-force, psi.
+    Ips,
+    /// Metre, newton, pascal.
+    Si,
+}
+
+// Exact factors, NIST SP 811 (2008), Appendix B.
+const MM_PER_IN: f64 = 25.4;
+const N_PER_LBF: f64 = 4.4482216152605;
+const MPA_PER_PSI: f64 = 0.006894757293168361;
+const MM_PER_M: f64 = 1000.0;
+const MPA_PER_PA: f64 = 1e-6;
+/// 1 lb/in³ = 0.45359237 kg / 16387.064 mm³ (1 kg = 1e-3 t).
+const T_PER_MM3_PER_LB_IN3: f64 = 0.45359237e-3 / 16387.064;
+/// 1 kg/m³ = 1e-3 t / 1e9 mm³.
+const T_PER_MM3_PER_KG_M3: f64 = 1e-12;
+
+impl DisplayUnits {
+    /// Size of one display unit expressed in internal units.
+    fn factor(self, q: Quantity) -> f64 {
+        use Quantity::*;
+        match (self, q) {
+            (Self::MmNMpa, _) => 1.0,
+            (Self::Ips, Length) => MM_PER_IN,
+            (Self::Ips, Force) => N_PER_LBF,
+            (Self::Ips, Stress) => MPA_PER_PSI,
+            (Self::Ips, Density) => T_PER_MM3_PER_LB_IN3,
+            (Self::Ips, Moment) => N_PER_LBF * MM_PER_IN,
+            (Self::Ips, Acceleration) => MM_PER_IN,
+            (Self::Si, Length) => MM_PER_M,
+            (Self::Si, Force) => 1.0,
+            (Self::Si, Stress) => MPA_PER_PA,
+            (Self::Si, Density) => T_PER_MM3_PER_KG_M3,
+            (Self::Si, Moment) => MM_PER_M,
+            (Self::Si, Acceleration) => MM_PER_M,
+        }
+    }
+
+    /// Converts an internal value to this display unit system.
+    pub fn to_display(self, q: Quantity, internal: f64) -> f64 {
+        internal / self.factor(q)
+    }
+
+    /// Converts a value typed in this display unit system to internal units.
+    pub fn from_display(self, q: Quantity, shown: f64) -> f64 {
+        shown * self.factor(q)
+    }
+
+    /// Short unit label, e.g. "mm", "in", "psi".
+    pub fn unit_label(self, q: Quantity) -> &'static str {
+        use Quantity::*;
+        match (self, q) {
+            (Self::MmNMpa, Length) => "mm",
+            (Self::MmNMpa, Force) => "N",
+            (Self::MmNMpa, Stress) => "MPa",
+            (Self::MmNMpa, Density) => "t/mm³",
+            (Self::MmNMpa, Moment) => "N·mm",
+            (Self::MmNMpa, Acceleration) => "mm/s²",
+            (Self::Ips, Length) => "in",
+            (Self::Ips, Force) => "lbf",
+            (Self::Ips, Stress) => "psi",
+            (Self::Ips, Density) => "lb/in³",
+            (Self::Ips, Moment) => "lbf·in",
+            (Self::Ips, Acceleration) => "in/s²",
+            (Self::Si, Length) => "m",
+            (Self::Si, Force) => "N",
+            (Self::Si, Stress) => "Pa",
+            (Self::Si, Density) => "kg/m³",
+            (Self::Si, Moment) => "N·m",
+            (Self::Si, Acceleration) => "m/s²",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel(a: f64, b: f64) -> f64 {
+        ((a - b) / b).abs()
+    }
+
+    #[test]
+    fn known_conversions() {
+        assert!(rel(DisplayUnits::Ips.from_display(Quantity::Length, 1.0), 25.4) < 1e-12);
+        assert!(
+            rel(
+                DisplayUnits::Ips.from_display(Quantity::Stress, 1000.0),
+                6.894757293168361
+            ) < 1e-12
+        );
+        assert!(rel(DisplayUnits::Si.from_display(Quantity::Length, 1.0), 1000.0) < 1e-12);
+        assert!(rel(DisplayUnits::Si.from_display(Quantity::Stress, 1e6), 1.0) < 1e-12);
+    }
+
+    #[test]
+    fn round_trip_all() {
+        let qs = [
+            Quantity::Length,
+            Quantity::Force,
+            Quantity::Stress,
+            Quantity::Density,
+            Quantity::Moment,
+            Quantity::Acceleration,
+        ];
+        for u in [DisplayUnits::MmNMpa, DisplayUnits::Ips, DisplayUnits::Si] {
+            for q in qs {
+                let x = 123.456;
+                assert!(rel(u.from_display(q, u.to_display(q, x)), x) < 1e-12);
+                assert!(!u.unit_label(q).is_empty());
+            }
+        }
+    }
+}

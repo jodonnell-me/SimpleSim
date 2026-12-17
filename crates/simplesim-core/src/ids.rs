@@ -1,0 +1,57 @@
+//! Identifier types. All object ids come from one counter, `Project::next_id`,
+//! so an id is unique across the whole project. `FaceId` and `EdgeId` are local.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+macro_rules! global_id {
+    ($($(#[$m:meta])* $name:ident),* $(,)?) => {$(
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub u64);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+    )*};
+}
+
+global_id! {
+    /// Id of a part.
+    PartId,
+    /// Id of a face group.
+    FaceGroupId,
+    /// Id of a material.
+    MaterialId,
+    /// Id of a material cell.
+    MaterialCellId,
+    /// Id of a mesh cell.
+    MeshCellId,
+    /// Id of a fixture cell.
+    FixtureCellId,
+    /// Id of a load cell.
+    LoadCellId,
+    /// Id of a 2D section.
+    SectionId,
+    /// Id of an edge group.
+    EdgeGroupId,
+    /// Id of a study.
+    StudyId,
+    /// Id of a fixture.
+    FixtureId,
+    /// Id of a load.
+    LoadId,
+}
+
+/// Id of a CAD face, local to its part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FaceId(pub u32);
+
+/// Id of an edge of a 2D section, local to that section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EdgeId(pub u32);

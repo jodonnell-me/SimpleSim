@@ -18,6 +18,7 @@ use crate::fit::{norm, sub};
 use crate::import::{TempFile, cad_extension, open_solid};
 use crate::session::Session;
 use crate::tet10_mids_from_gmsh;
+use crate::thickness;
 
 /// Share of the whole run that meshing accounts for (progress fraction 0 to this).
 const MESHING_SHARE: f64 = 0.3;
@@ -37,12 +38,64 @@ pub fn auto_size(diagonal: f64) -> f64 {
     round2(diagonal / 25.0)
 }
 
+/// Elements the automatic size should put through the thinnest wall (about 2.5, so at
+/// least two whole elements fit).
+const ELEMENTS_THROUGH_WALL: f64 = 2.5;
+/// Most elements the thin-wall rule may ask for (about 2 million Tet10 nodes).
+const MAX_AUTO_ELEMENTS: f64 = 1.4e6;
+/// Volume of a regular tetrahedron of edge 1 (1 / (6 sqrt 2)); used to estimate counts.
+const UNIT_TET_VOLUME: f64 = 0.117_851_130_197_757_92;
+
+/// The automatic element size (mm) for a part: [`auto_size`] of the diagonal, made finer
+/// where a thin wall of `thickness` mm needs it so that 2 to 3 elements fit through it.
+/// `volume` (mm3) limits the result: the size is raised again when the estimated element
+/// count would pass about 1.4 million (2 million Tet10 nodes), but never above the plain
+/// [`auto_size`]. Without a `thickness` the result is [`auto_size`].
+pub fn auto_size_for_wall(diagonal: f64, thickness: Option<f64>, volume: Option<f64>) -> f64 {
+    let base = auto_size(diagonal);
+    let Some(t) = thickness.filter(|t| *t > 0.0 && t.is_finite()) else {
+        return base;
+    };
+    let wanted = round2(t / ELEMENTS_THROUGH_WALL);
+    if wanted >= base {
+        return base;
+    }
+    let mut size = wanted;
+    if let Some(v) = volume.filter(|v| *v > 0.0 && v.is_finite()) {
+        let floor = (v / (UNIT_TET_VOLUME * MAX_AUTO_ELEMENTS)).cbrt();
+        size = size.max(round2(floor)).min(base);
+    }
+    size
+}
+
 fn round2(v: f64) -> f64 {
     if v <= 0.0 || !v.is_finite() {
         return v;
     }
     let p = 10f64.powf(v.log10().floor() - 1.0);
     (v / p).round() * p
+}
+
+/// The thinnest wall (mm) of the single solid in a STEP/IGES file, as the automatic mesh
+/// measures it, or `None` when no wall can be measured (see the thickness module notes:
+/// parallel planes and coaxial cylinders only).
+pub fn thinnest_wall(file_name: &str, bytes: &[u8]) -> Result<Option<f64>, MeshError> {
+    let ext = cad_extension(file_name, bytes)?;
+    let file = TempFile::write(&ext, bytes)?;
+    let mut s = Session::new()?;
+    let result = (|| {
+        let mut volumes = open_solid(&mut s, file.path(), false)?;
+        if volumes.is_empty() {
+            volumes = open_solid(&mut s, file.path(), true)?;
+        }
+        let [(_, volume)] = volumes.as_slice() else {
+            return Err(MeshError::Input("Expected exactly one solid body.".into()));
+        };
+        let (lo, hi) = s.bounding_box(-1, -1)?;
+        thickness::min_wall_thickness(&mut s, *volume, norm(sub(hi, lo)))
+    })();
+    let _ = s.clear();
+    result
 }
 
 fn check_cancel(control: &RunControl) -> Result<(), MeshError> {
@@ -169,7 +222,13 @@ fn mesh_in_session(
         return Err(MeshError::Input("The part has no size.".into()));
     }
     let size = match settings.size {
-        MeshSize::Auto => auto_size(diag),
+        MeshSize::Auto => {
+            // Thin walls need a finer size than the whole-part rule gives. A failed
+            // estimate only means the plain size is used.
+            let wall = thickness::min_wall_thickness(s, volume, diag).unwrap_or(None);
+            let vol = s.occ_mass(3, volume).ok();
+            auto_size_for_wall(diag, wall, vol)
+        }
         MeshSize::Value { size } => size,
     };
     let min_size = settings.min_size.unwrap_or(size / 10.0).min(size);

@@ -41,15 +41,16 @@ pub fn auto_size(diagonal: f64) -> f64 {
 /// Elements the automatic size should put through the thinnest wall (about 2.5, so at
 /// least two whole elements fit).
 const ELEMENTS_THROUGH_WALL: f64 = 2.5;
-/// Most elements the thin-wall rule may ask for (about 2 million Tet10 nodes).
-const MAX_AUTO_ELEMENTS: f64 = 1.4e6;
+/// Most elements the thin-wall rule may ask for (about 36 000 Tet10 nodes). Keeps a
+/// default run of a thin plate to seconds; ask for a smaller size by hand to go further.
+const MAX_AUTO_ELEMENTS: f64 = 2.5e4;
 /// Volume of a regular tetrahedron of edge 1 (1 / (6 sqrt 2)); used to estimate counts.
 const UNIT_TET_VOLUME: f64 = 0.117_851_130_197_757_92;
 
 /// The automatic element size (mm) for a part: [`auto_size`] of the diagonal, made finer
 /// where a thin wall of `thickness` mm needs it so that 2 to 3 elements fit through it.
 /// `volume` (mm3) limits the result: the size is raised again when the estimated element
-/// count would pass about 1.4 million (2 million Tet10 nodes), but never above the plain
+/// count would pass about 25 000 (about 36 000 Tet10 nodes), but never above the plain
 /// [`auto_size`]. Without a `thickness` the result is [`auto_size`].
 pub fn auto_size_for_wall(diagonal: f64, thickness: Option<f64>, volume: Option<f64>) -> f64 {
     let base = auto_size(diagonal);

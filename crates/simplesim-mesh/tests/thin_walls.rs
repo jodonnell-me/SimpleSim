@@ -109,12 +109,12 @@ fn a_slot_is_not_a_wall() {
 #[test]
 fn element_count_guard_raises_the_size_but_not_above_today() {
     // A 1 mm sheet 1000 x 1000: 1e6 mm3, wall rule wants 0.4 mm (about 90 million
-    // elements); the guard keeps the count near 1.4 million.
+    // elements); the guard keeps the count near 25 000.
     let diag = (1000.0f64 * 1000.0 + 1000.0 * 1000.0 + 1.0).sqrt();
     let size = auto_size_for_wall(diag, Some(1.0), Some(1.0e6));
     assert!(size > 0.4 && size <= auto_size(diag), "size {size}");
     let elements = 1.0e6 / (0.117_851 * size.powi(3));
-    assert!(elements < 1.6e6, "{elements} elements");
+    assert!(elements < 3.0e4, "{elements} elements");
     // A very small thickness never makes the size larger than today's.
     assert!(auto_size_for_wall(100.0, Some(1e-6), Some(1.0)) <= auto_size(100.0));
     // No wall: unchanged.

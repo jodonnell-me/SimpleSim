@@ -21,7 +21,8 @@ M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0
 the GitHub Releases page.
 
 ## Done
-- M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 ≈ −97 MPa vs −108, ~10 %) and LE3 (hemisphere,
+- M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 −109.0 to −109.6 MPa vs −108, 1–1.5 %, after PR #61
+  ended the flanges at the mid-surface width) and LE3 (hemisphere,
   ux at A: Tet10 fine 183.4 mm vs 185, 0.87 %) as solid models, tracked not gated (owner
   decision). LE3's 2 kN loads are the quarter-model loads. Unconfirmed points (LE5 point A,
   mid-surface sizes, torque sign; LE3 18° hole) are on the case sheets — #44 / PR #58.

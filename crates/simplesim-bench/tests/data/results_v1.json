@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "level": "pr",
+  "simplesim_version": "0.1.0",
+  "records": [
+    {
+      "case": "cantilever",
+      "element": "Tet10",
+      "size": "fine",
+      "size_mm": 4.0,
+      "nodes": 1000,
+      "elements": 2000,
+      "equations": 3000,
+      "mesh_seconds": 0.1,
+      "solve_seconds": 0.2,
+      "force_balance_error": 1e-09,
+      "measures": [
+        {
+          "name": "tip deflection (UZ)",
+          "component": "uz",
+          "value": -0.5005,
+          "reference": -0.5,
+          "error": 0.001
+        }
+      ],
+      "failure": null
+    }
+  ],
+  "gates": [
+    {
+      "case": "cantilever",
+      "measure": "tip deflection (UZ)",
+      "gated": true,
+      "checks": [
+        {
+          "name": "fine mesh within 1.0000 %",
+          "passed": true,
+          "detail": "error 0.1000 %"
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

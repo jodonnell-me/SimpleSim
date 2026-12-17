@@ -1,0 +1,72 @@
+name: Nightly benchmarks
+
+# Every night the whole benchmark suite runs: every case at every mesh size, plus the
+# slower comparisons. The scoreboard (docs/SCOREBOARD.md) is regenerated and committed to
+# main when it changed. A failed gate is shown on the scoreboard first, then fails the job.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-benchmarks
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmarks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache the Gmsh SDK
+        id: gmsh-cache
+        uses: actions/cache@v4
+        with:
+          path: third_party/gmsh
+          key: gmsh-sdk-4.13.1-Linux
+      - name: Fetch the Gmsh SDK
+        if: steps.gmsh-cache.outputs.cache-hit != 'true'
+        run: sh scripts/fetch-gmsh.sh 4.13.1
+      - name: Libraries Gmsh needs (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglu1-mesa libgl1 libxcursor1 libxinerama1 libxft2 libxrender1 libxfixes3
+      # Continues on failure so that the scoreboard is still written; the job fails at the end.
+      - name: Benchmarks, nightly level
+        id: bench
+        continue-on-error: true
+        run: cargo run --release -p simplesim-bench -- run --level nightly --json bench-nightly.json
+      - name: Scoreboard
+        if: always() && hashFiles('bench-nightly.json') != ''
+        run: cargo run --release -p simplesim-bench -- scoreboard bench-nightly.json --out docs/SCOREBOARD.md
+      - name: Commit the scoreboard when it changed
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/SCOREBOARD.md
+          if git diff --cached --quiet; then
+            echo "The scoreboard did not change."
+          else
+            git commit -m "docs: nightly benchmark scoreboard [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+      - name: Upload the nightly results
+        if: always() && hashFiles('bench-nightly.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-nightly
+          path: bench-nightly.json
+          retention-days: 90
+      - name: Fail the job when a gate failed or a run did not finish
+        if: steps.bench.outcome == 'failure'
+        run: |
+          echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
+          exit 1

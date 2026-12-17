@@ -46,3 +46,19 @@ jobs:
         env:
           # Tests that need Gmsh fail (instead of skipping) when it is missing.
           SIMPLESIM_REQUIRE_GMSH: 1
+      # Benchmarks at the pull-request level (Linux only). A failed gate fails this job.
+      # The results and a scoreboard are uploaded even when a gate fails.
+      - name: Benchmarks, pull-request level (Linux)
+        if: runner.os == 'Linux'
+        run: cargo run --release -p simplesim-bench -- run --level pr --json bench-pr.json
+      - name: Scoreboard from the pull-request benchmarks (Linux)
+        if: always() && runner.os == 'Linux' && hashFiles('bench-pr.json') != ''
+        run: cargo run --release -p simplesim-bench -- scoreboard bench-pr.json --out bench-pr/SCOREBOARD.md
+      - name: Upload the pull-request benchmarks (Linux)
+        if: always() && runner.os == 'Linux' && hashFiles('bench-pr.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-pr
+          path: |
+            bench-pr.json
+            bench-pr/SCOREBOARD.md

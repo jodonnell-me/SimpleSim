@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- NAFEMS LE5 (Z-section) and LE3 (hemisphere) thin-shell tests run as solid models and are shown on the scoreboard for information.
+- MacNeal–Harder benchmark set (straight, curved and twisted beams, nearly incompressible thick cylinder) and Cook's membrane added to the scoreboard; high quality meshes stay accurate even for rubber-like materials (Poisson's ratio 0.4999).
+- Textbook benchmarks: thick cylinder (Lamé), plate with a hole (Kirsch), thick sphere and shaft in torsion all agree with the formulas to within 1 % at high quality.
+- `simplesim-bench save --case nafems-le1 --out le1.ssim` saves a benchmark as a project you can open and run in SimpleSim.
 - NAFEMS LE1 and LE10 standard benchmarks pass at high quality (0.15 % and 0.48 % from the published answers).
 - docs/SCOREBOARD.md: an automatic accuracy scoreboard, refreshed every night from the full benchmark run.
 - Roller support: Fixture ▾ → Roller holds a flat face so it can only slide along itself (for symmetry models). Shown as a blue cone.

@@ -41,6 +41,33 @@ pub enum Solid {
         /// Radius (mm).
         radius: f64,
     },
+    /// A flat polygon pushed straight along Z: a prism with the given outline.
+    Prism {
+        /// Corners of the outline in the XY plane (mm), in order round the shape; at
+        /// least three.
+        outline: Vec<[f64; 2]>,
+        /// Z of the bottom face (mm).
+        z0: f64,
+        /// Height along +Z (mm).
+        height: f64,
+    },
+    /// A straight bar of rectangular section along +X from x = 0, centred on the X axis
+    /// and turning smoothly about it: the section at x is turned by `twist * x / length`
+    /// (a helical twist, for example the MacNeal-Harder twisted beam). Built as a smooth
+    /// loft through `sections` + 1 evenly spaced sections.
+    TwistedBar {
+        /// Length along X (mm).
+        length: f64,
+        /// Section size along Y at x = 0 (mm).
+        width: f64,
+        /// Section size along Z at x = 0 (mm).
+        thickness: f64,
+        /// Total turn from x = 0 to x = length, counter-clockwise about +X (radians).
+        twist: f64,
+        /// Number of loft intervals (at least 2; 18 gives 5 degrees per interval for a
+        /// quarter turn).
+        sections: usize,
+    },
     /// The first solid with the second removed.
     Cut(Box<Solid>, Box<Solid>),
     /// The two solids joined.
@@ -68,6 +95,32 @@ impl Solid {
     /// A ball.
     pub fn sphere(centre: [f64; 3], radius: f64) -> Solid {
         Solid::Sphere { centre, radius }
+    }
+
+    /// A prism: `outline` (corners in the XY plane, in order) from `z0` up by `height`.
+    pub fn prism(outline: Vec<[f64; 2]>, z0: f64, height: f64) -> Solid {
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        }
+    }
+
+    /// A twisted bar of rectangular section; see [`Solid::TwistedBar`].
+    pub fn twisted_bar(
+        length: f64,
+        width: f64,
+        thickness: f64,
+        twist: f64,
+        sections: usize,
+    ) -> Solid {
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        }
     }
 
     /// This solid with `tool` removed.
@@ -106,6 +159,40 @@ fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
         Solid::Box { origin, size } => s.occ_add_box(*origin, *size),
         Solid::Cylinder { base, axis, radius } => s.occ_add_cylinder(*base, *axis, *radius),
         Solid::Sphere { centre, radius } => s.occ_add_sphere(*centre, *radius),
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        } => {
+            let points: Vec<[f64; 3]> = outline.iter().map(|p| [p[0], p[1], *z0]).collect();
+            let loop_tag = s.occ_add_polygon(&points, false)?;
+            s.occ_extrude_loop(loop_tag, [0.0, 0.0, *height])
+        }
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        } => {
+            let mut wires = Vec::with_capacity(*sections + 1);
+            for k in 0..=*sections {
+                let f = k as f64 / *sections as f64;
+                let (sin, cos) = (twist * f).sin_cos();
+                let corners = [
+                    (-width / 2.0, -thickness / 2.0),
+                    (width / 2.0, -thickness / 2.0),
+                    (width / 2.0, thickness / 2.0),
+                    (-width / 2.0, thickness / 2.0),
+                ];
+                let points: Vec<[f64; 3]> = corners
+                    .iter()
+                    .map(|(y, z)| [length * f, y * cos - z * sin, y * sin + z * cos])
+                    .collect();
+                wires.push(s.occ_add_polygon(&points, true)?);
+            }
+            s.occ_loft(&wires)
+        }
         Solid::Cut(a, b) => boolean(s, 0, a, b),
         Solid::Fuse(a, b) => boolean(s, 1, a, b),
         Solid::Intersect(a, b) => boolean(s, 2, a, b),
@@ -173,6 +260,35 @@ fn check_dimensions(solid: &Solid) -> Result<(), MeshError> {
         Solid::Sphere { centre, radius } => {
             if !finite(centre) || !positive(*radius) {
                 return bad("sphere");
+            }
+        }
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        } => {
+            if outline.len() < 3
+                || !outline.iter().all(|p| finite(p))
+                || !z0.is_finite()
+                || !positive(*height)
+            {
+                return bad("prism");
+            }
+        }
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        } => {
+            if !positive(*length)
+                || !positive(*width)
+                || !positive(*thickness)
+                || !twist.is_finite()
+                || *sections < 2
+            {
+                return bad("twisted bar");
             }
         }
         Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) | Solid::Join(a, b) => {
@@ -250,6 +366,43 @@ mod tests {
         println!("fused boxes: {n} faces, area {a}");
         // 20 x 10 x 10 box: 2 (200 + 200 + 100) = 1000, however Gmsh splits the faces.
         assert!((a - 1000.0).abs() < 1e-6 * 1000.0, "area {a}");
+    }
+
+    #[test]
+    fn prism_is_an_extruded_polygon() {
+        if !gmsh() {
+            return;
+        }
+        // Cook's membrane outline, 1 thick: a trapezoid with parallel sides 44 (x = 0)
+        // and 16 (x = 48) mm long, 48 mm apart: area (44 + 16) / 2 x 48 = 1440 mm^2.
+        let outline = vec![[0.0, 0.0], [48.0, 44.0], [48.0, 60.0], [0.0, 44.0]];
+        let bytes = build_step(&Solid::prism(outline, 0.0, 1.0)).unwrap();
+        let p = import_cad("p.step", &bytes).unwrap();
+        assert_eq!(p.faces.len(), 6);
+        let area: f64 = p.faces.iter().map(|f| f.area).sum();
+        let side = |a: f64, b: f64| (a * a + b * b).sqrt();
+        let want = 2.0 * 1440.0 + 44.0 + 16.0 + side(48.0, 44.0) + side(48.0, 16.0);
+        assert!((area - want).abs() < 1e-6 * want, "area {area} want {want}");
+    }
+
+    #[test]
+    fn twisted_bar_keeps_the_end_sections() {
+        if !gmsh() {
+            return;
+        }
+        let bar = Solid::twisted_bar(1200.0, 110.0, 32.0, std::f64::consts::FRAC_PI_2, 18);
+        let p = import_cad("t.step", &build_step(&bar).unwrap()).unwrap();
+        assert_eq!(p.faces.len(), 6);
+        // The end caps are flat: root at x = 0, tip at x = 1200, each 110 x 32 mm.
+        let planes: Vec<_> = p
+            .faces
+            .iter()
+            .filter(|f| f.kind == FaceKind::Plane)
+            .collect();
+        assert_eq!(planes.len(), 2);
+        for f in planes {
+            assert!((f.area - 110.0 * 32.0).abs() < 1e-6, "{}", f.area);
+        }
     }
 
     #[test]

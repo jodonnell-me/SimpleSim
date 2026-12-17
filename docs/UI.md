@@ -43,8 +43,8 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 ## Left: work tree
 - Part → Material → Fixtures → External loads → Mesh → Results, plus Face groups and
   Diagrams/Probes folders.
-- Each item shows a status (✓ ready, ⚠ needs attention) and a one-line summary
-  ("500 N on 2 faces").
+- Each item shows a status (✓ ready, ⚠ needs attention). Its one-line summary
+  ("500 N on 2 faces") appears only when the mouse hovers over it.
 - Default: **translucent overlay** on the viewport to save room. Setting: solid,
   collapsible panel.
 - **Editing** an item swaps the tree for its editor, exactly like the SolidWorks
@@ -62,8 +62,11 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   quality". Accuracy warnings (sharp corners, thin walls) appear in Advanced mode only.
 
 ## Right: tabbed panel
-- **Results:** all plots — von Mises, principal stresses, components; displacement total
-  and X/Y/Z; strain; factor of safety; reactions vs applied loads; shear/moment diagrams.
+- **Results:** **von Mises stress is shown by default.** Every other plot (principal
+  stresses, components; displacement total and X/Y/Z; strain; factor of safety;
+  reactions vs applied loads; shear/moment diagrams) has a **checkbox**. The ticked plots
+  form a cycle: step through them with the **left/right arrow keys** or the **◀ ▶ buttons**
+  at the top of the tab.
 - **Agent + MCP:** whether an AI is connected; the AI's suggestions as pending changes
   (ghost preview in the viewport, **Apply / Reject**); a log of applied AI actions with
   undo. New suggestions show a badge on the tab and a small toast; nothing pops open.
@@ -77,6 +80,11 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   (Geometry, Material, Mesh, Fixtures, Loads, Results). Drag a cell to another study to
   **link** it, Ctrl+drag to **copy**. Linked cells are marked; right-click to unlink.
   New study menu shows future study types greyed "coming soon".
+- The study manager **scrolls left/right** and **zooms in/out** (Ctrl+wheel, or a small
+  zoom slider) so many studies fit in the small area; zoomed out, each study shows as a
+  compact block with its name and status.
+- **Active study:** light green background and a green border on its column. Other
+  states: amber marker = needs re-run, animated stripe = running, red marker = failed.
 - **Progress strip:** stage and percent, time estimate, mesh/equation counts, Cancel.
 
 ## Keys and mouse

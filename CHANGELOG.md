@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M1)
+- New command `simplesim-cli solve project.ssim`: runs a study without the window and prints the main results.
 - The SimpleSim window: toolbar, work tree, study manager, right-hand tabs, light and dark mode, open/save/undo/redo.
 - Stress solver for solid parts (draft and high-quality elements), checked against textbook answers for a bar in tension and a cantilever.
 - Automatic mesh: draft (fast) or high quality, made from the part's own CAD shape.

@@ -22,6 +22,7 @@ Usage:
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
   simplesim-cli import <part.step|part.iges> <file.ssim>
+  simplesim-cli solve <file.ssim> [--study <study name>]
   simplesim-cli gmsh
   simplesim-cli --version | help";
 
@@ -90,6 +91,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "run" => cmd_run(rest, out),
         "import" => cmd_import(rest, out),
         "gmsh" => cmd_gmsh(out),
+        "solve" => cmd_solve(rest, out),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
 }
@@ -220,6 +222,85 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         project_path.display()
     )
     .map_err(output_error)
+}
+
+/// `solve <file.ssim> [--study <name>]`: meshes and solves a study (the first one if no
+/// name is given) exactly as the app's Run button does, and prints the main results.
+/// Results are not saved in the file.
+fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, study_name) = split_args(args, Some("--study"))?;
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "solve needs one project file, e.g. simplesim-cli solve bracket.ssim".into(),
+        ));
+    };
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let study = match &study_name {
+        Some(name) => project
+            .studies
+            .iter()
+            .find(|s| &s.name == name)
+            .ok_or_else(|| {
+                CliError::Failed(format!("This project has no study called '{name}'."))
+            })?,
+        None => project
+            .studies
+            .first()
+            .ok_or_else(|| CliError::Failed("This project has no study to solve.".into()))?,
+    };
+    let control = simplesim_core::run::RunControl::new();
+    let results = simplesim_solver::run_study(
+        &project,
+        study.id,
+        |part, settings, ctl| {
+            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+        },
+        &control,
+    )
+    .map_err(|e| CliError::Failed(e.to_string()))?;
+    let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
+    let mesh = &results.mesh;
+    let mut text = String::new();
+    {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "Study: {}", study.name);
+        let _ = writeln!(
+            text,
+            "Mesh: {} {} elements, {} nodes ({:.2} s)",
+            mesh.element_count(),
+            mesh.element_name(),
+            mesh.nodes.len(),
+            results.mesh_seconds
+        );
+        let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
+        let _ = writeln!(
+            text,
+            "Maximum von Mises stress: {:.6} MPa",
+            max(&results.von_mises)
+        );
+        let _ = writeln!(
+            text,
+            "Maximum displacement: {:.6e} mm",
+            max(&results.displacement_magnitude())
+        );
+        match results.factor_of_safety() {
+            Some(fos) => {
+                let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+                let _ = writeln!(text, "Minimum factor of safety: {min:.3}");
+            }
+            None => {
+                let _ = writeln!(
+                    text,
+                    "Factor of safety: not available (the material has no yield strength)"
+                );
+            }
+        }
+        let [ax, ay, az] = results.applied_total;
+        let [rx, ry, rz] = results.reaction_total;
+        let _ = writeln!(text, "Applied load total: ({ax:.6}, {ay:.6}, {az:.6}) N");
+        let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
+    }
+    out.write_all(text.as_bytes()).map_err(output_error)
 }
 
 /// `gmsh`: says whether the Gmsh library was found, where, and its version.

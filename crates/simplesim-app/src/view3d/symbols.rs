@@ -1,6 +1,6 @@
 //! Fixture and load symbols: small green cones on fixed faces, blue cones on roller faces,
-//! red arrows for forces and red arrows normal to the face for pressure. Drawn as 3D shapes at the face centres,
-//! sized from the part's bounding box.
+//! red arrows for forces and red arrows normal to the face for pressure. Drawn as 3D
+//! shapes at the face centres, sized from the part's bounding box.
 
 use glam::Vec3;
 use simplesim_core::{

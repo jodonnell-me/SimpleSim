@@ -198,19 +198,39 @@ fn edge_face_pairs(
     pick: &FacePredicate,
 ) -> Result<Vec<(String, String)>, String> {
     let faces = facts.pick_faces(pick);
-    let pairs: Vec<(String, String)> = facts
-        .edges_between(&faces)
+    let mut pairs = Vec::new();
+    for e in facts
+        .edges
         .iter()
-        .filter_map(|e| match split_names(e).as_slice() {
-            [a, b] => Some((a.to_string(), b.to_string())),
-            _ => None,
-        })
-        .collect();
+        .filter(|e| split_names(e).iter().all(|p| faces.iter().any(|f| f == p)))
+    {
+        match split_names(e).as_slice() {
+            [a, b] => pairs.push((a.to_string(), b.to_string())),
+            _ => return Err(format!("the edge {e} does not lie between two faces")),
+        }
+    }
     if pairs.is_empty() {
         Err("no edge of the STEP file lies between the picked faces".into())
     } else {
         Ok(pairs)
     }
+}
+
+/// The nodes of the edges between the face pairs, from `shared` (the nodes two faces
+/// share). A pair that shares no node is an error: the support would be missing there.
+fn pair_nodes(
+    pairs: &[(String, String)],
+    shared: impl Fn(&str, &str) -> Result<Vec<(u32, [f64; 3])>, String>,
+) -> Result<Vec<(u32, [f64; 3])>, String> {
+    let mut nodes: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
+    for (a, b) in pairs {
+        let found = shared(a, b)?;
+        if found.is_empty() {
+            return Err(format!("the faces {a} and {b} share no mesh node"));
+        }
+        nodes.extend(found);
+    }
+    Ok(nodes.into_iter().collect())
 }
 
 /// Builds the script that defines the model and solves it (the part after meshing).
@@ -448,7 +468,7 @@ impl FieldcraftRunner {
 
     /// Finds the mesh nodes of each edge support: runs the meshing script once more, saves
     /// the model, and takes the nodes the two faces of each edge share. Not timed.
-    fn edge_nodes(&self, with_mesh: &[Value]) -> Result<EdgeNodes, String> {
+    fn edge_nodes(&self, with_mesh: &[Value], size_mm: f64) -> Result<EdgeNodes, String> {
         let mut found = EdgeNodes::new();
         let picks: Vec<(usize, &FacePredicate)> = self
             .model
@@ -463,7 +483,7 @@ impl FieldcraftRunner {
         if picks.is_empty() {
             return Ok(found);
         }
-        let saved = self.dir.join("edges.fieldcraft");
+        let saved = self.dir.join(format!("edges-{size_mm}.fieldcraft"));
         let mut script = with_mesh.to_vec();
         script.push(json!({"command": "file.save", "params": {
             "path": saved.to_string_lossy(), "results": false}}));
@@ -471,11 +491,11 @@ impl FieldcraftRunner {
         let zip = std::fs::read(&saved)
             .map_err(|e| format!("could not read {}: {e}", saved.display()))?;
         for (i, pick) in picks {
-            let mut nodes: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
-            for (a, b) in edge_face_pairs(&self.facts, pick)? {
-                nodes.extend(shared_face_nodes(&zip, &self.facts.name, &a, &b)?);
-            }
-            found.insert(i, nodes.into_iter().collect());
+            let pairs = edge_face_pairs(&self.facts, pick)?;
+            let nodes = pair_nodes(&pairs, |a, b| {
+                shared_face_nodes(&zip, &self.facts.name, a, b)
+            })?;
+            found.insert(i, nodes);
         }
         Ok(found)
     }
@@ -556,7 +576,7 @@ impl Runner for FieldcraftRunner {
         let mut with_mesh = open.clone();
         with_mesh.push(mesh);
         let (mesh_replies, t1) = self.execute_fastest("mesh", &with_mesh)?;
-        let edges = self.edge_nodes(&with_mesh)?;
+        let edges = self.edge_nodes(&with_mesh, size_mm)?;
         let mut full = with_mesh;
         full.extend(definition_script(&self.model, &self.facts, &edges)?);
         let (replies, t2) = self.execute_fastest("full", &full)?;
@@ -754,6 +774,24 @@ mod tests {
             edge_face_pairs(&facts(), &two).unwrap(),
             vec![("L".to_string(), "F".to_string())]
         );
+    }
+
+    #[test]
+    fn an_edge_between_other_than_two_faces_is_refused_by_name() {
+        let mut f = facts();
+        f.edges = vec!["L|F|B".into()];
+        let both: FacePredicate = Box::new(|_| true);
+        let why = edge_face_pairs(&f, &both).unwrap_err();
+        assert!(why.contains("L|F|B"), "{why}");
+    }
+
+    #[test]
+    fn a_face_pair_without_shared_nodes_is_refused_by_name() {
+        let pairs = vec![("A".to_string(), "B".to_string())];
+        let none = pair_nodes(&pairs, |_, _| Ok(Vec::new())).unwrap_err();
+        assert!(none.contains("A and B"), "{none}");
+        let some = pair_nodes(&pairs, |_, _| Ok(vec![(3, [0.0; 3])])).unwrap();
+        assert_eq!(some, vec![(3, [0.0; 3])]);
     }
 
     #[test]

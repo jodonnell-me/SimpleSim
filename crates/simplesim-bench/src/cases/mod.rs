@@ -4,15 +4,33 @@
 
 mod bar;
 mod cantilever;
+mod kirsch;
+mod lame;
+mod sphere;
+mod torsion;
 
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
+pub use kirsch::kirsch;
+pub use lame::lame;
+pub use sphere::{sphere, sphere_stress};
+pub use torsion::{torsion, torsion_stress};
 
 use crate::case::Case;
 
 /// Every case, in the order they are run.
 pub fn all() -> Vec<Case> {
-    vec![bar(), cantilever(), cantilever_stress()]
+    vec![
+        bar(),
+        cantilever(),
+        cantilever_stress(),
+        lame(),
+        kirsch(),
+        sphere(),
+        sphere_stress(),
+        torsion(),
+        torsion_stress(),
+    ]
 }
 
 #[cfg(test)]

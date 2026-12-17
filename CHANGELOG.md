@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M1)
+- 3D view: see the part, turn it with the middle mouse button, zoom with the wheel, F to fit; faces light up under the mouse; fixtures and loads show as green and red symbols.
 - New command `simplesim-cli solve project.ssim`: runs a study without the window and prints the main results.
 - The SimpleSim window: toolbar, work tree, study manager, right-hand tabs, light and dark mode, open/save/undo/redo.
 - Stress solver for solid parts (draft and high-quality elements), checked against textbook answers for a bar in tension and a cantilever.

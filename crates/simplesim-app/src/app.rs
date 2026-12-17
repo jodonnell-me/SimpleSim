@@ -13,6 +13,7 @@ use crate::actions::Action;
 use crate::document::Document;
 use crate::layout;
 use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
+use crate::view3d::{PartDisplays, ViewState};
 
 /// Name of the file-type filter in the open and save dialogs.
 const FILTER_NAME: &str = "SimpleSim project (*.ssim)";
@@ -79,6 +80,12 @@ pub struct SimpleSimApp {
     pub confirm: Option<Discard>,
     /// A message waiting for the user to acknowledge it.
     pub error: Option<String>,
+    /// The 3D view: camera, selection, symbols and results drawing.
+    pub view: ViewState,
+    /// The drawing of each part, read from its CAD file in the background.
+    pub parts: PartDisplays,
+    /// The graphics device the 3D view draws with (none in tests).
+    pub render_state: Option<egui_wgpu::RenderState>,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -98,6 +105,7 @@ impl SimpleSimApp {
             .and_then(|s| eframe::get_value::<UiSettings>(s, STORAGE_KEY))
             .unwrap_or_default();
         let mut app = Self::with_settings(settings);
+        app.render_state = cc.wgpu_render_state.clone();
         if let Some(path) = startup {
             app.open_path(&path);
         }
@@ -114,6 +122,9 @@ impl SimpleSimApp {
             right_tab: RightTab::default(),
             confirm: None,
             error: None,
+            view: ViewState::new(),
+            parts: PartDisplays::new(),
+            render_state: None,
             allow_close: false,
             last_title: String::new(),
         }
@@ -125,6 +136,7 @@ impl SimpleSimApp {
         match Document::open(path) {
             Ok(doc) => {
                 self.doc = doc;
+                self.view.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -169,6 +181,7 @@ impl SimpleSimApp {
         match what {
             Discard::New => {
                 self.doc = Document::new();
+                self.view.reset();
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -360,6 +373,8 @@ impl eframe::App for SimpleSimApp {
         self.intercept_close(&ctx);
         self.shortcuts(&ctx);
         self.sync_title(&ctx);
+        self.parts.sync(self.doc.project(), &ctx);
+        self.parts.poll();
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));

@@ -1,9 +1,11 @@
-//! Command-line arguments: `simplesim [file.ssim]` and `simplesim --version`.
+//! Command-line arguments: `simplesim [file.ssim]`, `simplesim --version` and
+//! `simplesim --screenshot out.bmp [file.ssim|file.step]`.
 
 use std::path::PathBuf;
 
 /// The usage line shown after a bad argument.
-pub const USAGE: &str = "usage: simplesim [--version | file.ssim]";
+pub const USAGE: &str =
+    "usage: simplesim [--version | file.ssim | --screenshot out.bmp [file.ssim|file.step]]";
 
 /// What the program should do, decided from its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +14,13 @@ pub enum Start {
     ShowVersion,
     /// Open the window, with this project file if one was given.
     Window(Option<PathBuf>),
+    /// Draw the 3D view once, off screen, write it to `out` (a BMP) and exit.
+    Screenshot {
+        /// Where to write the picture.
+        out: PathBuf,
+        /// The project (`.ssim`) or CAD file (`.step`, `.stp`, `.iges`, `.igs`) to show.
+        input: Option<PathBuf>,
+    },
 }
 
 /// Reads the arguments after the program name.
@@ -20,9 +29,20 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut file = None;
-    for arg in args {
+    let mut screenshot: Option<PathBuf> = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         if arg == "--version" || arg == "-V" {
             return Ok(Start::ShowVersion);
+        }
+        if arg == "--screenshot" {
+            let Some(out) = args.next() else {
+                return Err(format!(
+                    "--screenshot needs a file name for the picture. {USAGE}"
+                ));
+            };
+            screenshot = Some(PathBuf::from(out));
+            continue;
         }
         if arg.starts_with('-') {
             return Err(format!("Unknown option '{arg}'. {USAGE}"));
@@ -32,7 +52,10 @@ where
         }
         file = Some(PathBuf::from(arg));
     }
-    Ok(Start::Window(file))
+    match screenshot {
+        Some(out) => Ok(Start::Screenshot { out, input: file }),
+        None => Ok(Start::Window(file)),
+    }
 }
 
 /// The line printed by `--version`.
@@ -71,6 +94,32 @@ mod tests {
     #[test]
     fn version_line_has_the_name_and_number() {
         assert_eq!(version_line("0.1.0"), "SimpleSim 0.1.0");
+    }
+
+    #[test]
+    fn screenshot_takes_an_output_file_and_an_optional_input() {
+        assert_eq!(
+            parse(args(&["--screenshot", "out.bmp"])).unwrap(),
+            Start::Screenshot {
+                out: PathBuf::from("out.bmp"),
+                input: None
+            }
+        );
+        assert_eq!(
+            parse(args(&["--screenshot", "out.bmp", "part.step"])).unwrap(),
+            Start::Screenshot {
+                out: PathBuf::from("out.bmp"),
+                input: Some(PathBuf::from("part.step"))
+            }
+        );
+        assert_eq!(
+            parse(args(&["part.ssim", "--screenshot", "o.bmp"])).unwrap(),
+            Start::Screenshot {
+                out: PathBuf::from("o.bmp"),
+                input: Some(PathBuf::from("part.ssim"))
+            }
+        );
+        assert!(parse(args(&["--screenshot"])).is_err());
     }
 
     #[test]

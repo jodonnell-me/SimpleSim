@@ -20,9 +20,12 @@ eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 egui-phosphor.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
 rfd.workspace = true
 serde.workspace = true
 simplesim-core.workspace = true
+simplesim-mesh.workspace = true
 
 [lints]
 workspace = true

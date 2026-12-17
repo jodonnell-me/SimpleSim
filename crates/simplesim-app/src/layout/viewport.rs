@@ -1,40 +1,65 @@
-//! The centre: the 3D viewport placeholder, with Part info top left and the heads-up
-//! buttons along the top. The 3D drawing arrives in a later issue.
+//! The centre: the 3D view, with Part info top left and the heads-up buttons along the
+//! top drawn over it.
 
-use egui::{Button, Color32, Pos2, RichText, Ui, vec2};
+use egui::{Button, Pos2, RichText, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icons;
 
 use crate::app::SimpleSimApp;
 use crate::layout::{COMING_LATER, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
+use crate::view3d::widget::{self, ViewInput};
+use crate::view3d::{PartState, StandardView, shown_part, symbols_for};
 
-/// Heads-up buttons, in display order. All are greyed in this milestone step.
-const HEADS_UP: [(&str, &str); 9] = [
+/// Heads-up buttons that arrive in a later version, in display order.
+const LATER: [(&str, &str); 6] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
     (icons::PALETTE, "Style"),
-    (icons::EYE_SLASH, "Symbols"),
-    (icons::CUBE_TRANSPARENT, "Deformed"),
-    (icons::ARROWS_OUT_SIMPLE, "Fit"),
     (icons::CROSSHAIR, "Max/min"),
-    (icons::CUBE, "Iso"),
     (icons::CUBE_FOCUS, "View cube"),
+    (icons::CUBE_TRANSPARENT, "Transparency"),
 ];
 
-/// Draws the viewport placeholder and, in overlay mode, the work tree over it.
+/// Draws the 3D view and, in overlay mode, the work tree over it.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let area = ui.max_rect();
-    let background = if app.settings.dark {
-        Color32::from_rgb(28, 30, 34)
-    } else {
-        Color32::from_rgb(236, 238, 241)
-    };
-    ui.painter().rect_filled(area, 0.0, background);
 
+    // What to draw: the study's part (or the first part) once its drawing is ready.
+    let project = app.doc.project();
+    let id = shown_part(project, app.doc.active_study());
+    let state = id.and_then(|id| app.parts.get(id).cloned());
+    let (part, message) = match &state {
+        Some(PartState::Ready(p)) => (id.map(|id| (id, p.as_ref())), None),
+        Some(PartState::Loading) => (None, Some(("Reading the part…".to_string(), false))),
+        Some(PartState::Failed(m)) => (None, Some((m.clone(), true))),
+        None => (
+            None,
+            Some((
+                "No part yet. Use Import part to bring in a STEP or IGES file.".to_string(),
+                false,
+            )),
+        ),
+    };
+    let symbols = match (part, app.doc.active_study()) {
+        (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
+        _ => Vec::new(),
+    };
+    let input = ViewInput {
+        part,
+        symbols: &symbols,
+        dark: app.settings.dark,
+        message,
+    };
+    let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    if app.parts.is_loading() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+
+    // Heads-up row over the view.
     let header = ui
-        .vertical(|ui| {
+        .scope_builder(UiBuilder::new().max_rect(area), |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
@@ -44,25 +69,67 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     }
                 });
                 ui.add_space(12.0);
-                for (glyph, name) in HEADS_UP {
-                    ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
-                        .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
-                }
+                heads_up(app, ui);
             });
         })
         .response
         .rect;
 
-    ui.centered_and_justified(|ui| {
-        ui.label(
-            RichText::new("3D view (arrives in a later version)")
-                .size(16.0)
-                .weak(),
-        );
-    });
-
     if app.settings.tree_style == TreeStyle::Overlay {
         let anchor: Pos2 = area.left_top() + vec2(8.0, header.height() + 8.0);
         work_tree::overlay(app, &ctx, anchor);
+    }
+}
+
+/// The heads-up buttons. Active in M1: Symbols, Deformed (only with results), Fit and Iso.
+fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let symbols_icon = if app.view.show_symbols {
+        icons::EYE
+    } else {
+        icons::EYE_SLASH
+    };
+    let hint = if app.view.show_symbols {
+        "Symbols: hide the fixture and load symbols"
+    } else {
+        "Symbols: show the fixture and load symbols"
+    };
+    if ui
+        .add(Button::new(RichText::new(symbols_icon).size(14.0)))
+        .on_hover_text(hint)
+        .clicked()
+    {
+        app.view.show_symbols = !app.view.show_symbols;
+    }
+    let has_results = app.view.showing_results();
+    let deformed = ui
+        .add_enabled(
+            has_results,
+            Button::new(RichText::new(icons::CUBE_TRANSPARENT).size(14.0))
+                .selected(app.view.show_deformed),
+        )
+        .on_hover_text("Deformed shape: show the part as it bends")
+        .on_disabled_hover_text("Deformed shape: available once there are results");
+    if deformed.clicked() {
+        app.view.show_deformed = !app.view.show_deformed;
+    }
+    if ui
+        .add(Button::new(
+            RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
+        ))
+        .on_hover_text("Fit: zoom to the whole part (F)")
+        .clicked()
+    {
+        app.view.zoom_to_fit();
+    }
+    if ui
+        .add(Button::new(RichText::new(icons::CUBE).size(14.0)))
+        .on_hover_text("Isometric view (Ctrl+7)")
+        .clicked()
+    {
+        app.view.show_view(StandardView::Isometric);
+    }
+    for (glyph, name) in LATER {
+        ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
+            .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
     }
 }

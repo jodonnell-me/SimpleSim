@@ -6,10 +6,14 @@ mod bar;
 mod cantilever;
 mod nafems_le1;
 mod nafems_le10;
+mod nafems_le3;
+mod nafems_le5;
 
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use nafems_le1::nafems_le1;
+pub use nafems_le3::nafems_le3;
+pub use nafems_le5::nafems_le5;
 pub use nafems_le10::nafems_le10;
 
 use crate::case::Case;
@@ -22,6 +26,8 @@ pub fn all() -> Vec<Case> {
         cantilever_stress(),
         nafems_le1(),
         nafems_le10(),
+        nafems_le5(),
+        nafems_le3(),
     ]
 }
 

@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M1)
+- Import part from the toolbar (STEP or IGES); it is read in the background and shows as "Importing …" in the status line.
+- Starter materials (steel, stainless steel, aluminium, titanium, ABS, PLA) with their handbook sources, in the Materials tab: search, then Assign.
+- Fixed support, Force and Pressure: click faces in the 3D view, type the value, OK. Right-click a fixture or load in the work tree to edit, suppress or delete it.
+- Mesh button: choose Draft (fast) or High quality.
 - 3D view: see the part, turn it with the middle mouse button, zoom with the wheel, F to fit; faces light up under the mouse; fixtures and loads show as green and red symbols.
 - New command `simplesim-cli solve project.ssim`: runs a study without the window and prints the main results.
 - The SimpleSim window: toolbar, work tree, study manager, right-hand tabs, light and dark mode, open/save/undo/redo.

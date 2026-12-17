@@ -85,10 +85,7 @@ fn material_row(
 ) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(RichText::new(&material.name).strong());
-            ui.label(RichText::new(property_line(units, material)).weak());
-        });
+        ui.label(RichText::new(&material.name).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let assigned = current == Some(material.name.as_str());
             if assigned {
@@ -102,6 +99,7 @@ fn material_row(
             }
         });
     });
+    ui.label(RichText::new(property_line(units, material)).weak());
     ui.add_space(4.0);
     clicked
 }

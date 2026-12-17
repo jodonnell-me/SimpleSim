@@ -40,6 +40,10 @@ pub fn panel(app: &mut SimpleSimApp, ui: &mut Ui) {
 /// replaces the tree (`docs/UI.md`, "Editing an item swaps the tree for its editor").
 fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if editors::is_open(app) {
+        // Keep the same height as the tree. A shorter editor would shrink the overlay, and
+        // the tree would come back cut short.
+        let full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
+        ui.set_min_height(full);
         editors::show(app, ui);
         return;
     }

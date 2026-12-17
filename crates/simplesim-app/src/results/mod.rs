@@ -1,0 +1,482 @@
+//! Result plots: which plot is shown, the plot cycle, the probe and whether the results
+//! still match the project.
+//!
+//! The pure parts (cycle, out-of-date test) are unit-tested here; the numbers and labels
+//! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`].
+//! [`ResultsPanel::sync`] decides what the 3D view draws each frame.
+
+pub mod legend;
+pub mod plots;
+pub mod probe;
+
+use egui::{Rect, Ui};
+use simplesim_core::Project;
+use simplesim_core::run::{RunResults, study_inputs_hash};
+
+use crate::app::SimpleSimApp;
+use crate::layout::attention_color;
+use crate::view3d::{ColorMap, ViewState};
+
+pub use plots::{Plot, PlotData};
+pub use probe::Probe;
+
+/// Shown instead of the plots when the project changed since the run.
+pub const OUT_OF_DATE: &str = "Out of date – Run to update";
+
+/// Whether the results shown match the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshness {
+    /// No run yet.
+    NoResults,
+    /// The results match the project.
+    Current,
+    /// The project changed after the run (or the study is gone).
+    OutOfDate,
+}
+
+/// Compares the hash saved with a run to the project's current hash.
+pub fn freshness(run_hash: &str, current_hash: Option<&str>) -> Freshness {
+    match current_hash {
+        Some(now) if now == run_hash => Freshness::Current,
+        _ => Freshness::OutOfDate,
+    }
+}
+
+/// The plots in the cycle, which of them are ticked and which one is shown.
+///
+/// Von Mises is always ticked. The cycle runs in the order of [`Plot::ALL`], wrapping
+/// round; the arrow keys and ◀ ▶ step through the ticked plots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlotCycle {
+    ticked: [bool; 3],
+    current: Plot,
+}
+
+impl Default for PlotCycle {
+    fn default() -> Self {
+        Self {
+            ticked: [true; 3],
+            current: Plot::VonMises,
+        }
+    }
+}
+
+impl PlotCycle {
+    /// The plot being shown.
+    pub fn current(&self) -> Plot {
+        self.current
+    }
+
+    /// True if `plot` is in the cycle.
+    pub fn is_ticked(&self, plot: Plot) -> bool {
+        self.ticked[plot.index()]
+    }
+
+    /// Ticks or unticks `plot`. Von Mises stays ticked. Unticking the plot on screen
+    /// moves to the first ticked plot.
+    pub fn set_ticked(&mut self, plot: Plot, on: bool) {
+        if plot == Plot::VonMises {
+            return;
+        }
+        self.ticked[plot.index()] = on;
+        if !on && self.current == plot {
+            self.current = self
+                .ticked_plots()
+                .first()
+                .copied()
+                .unwrap_or(Plot::VonMises);
+        }
+    }
+
+    /// The ticked plots, in cycle order.
+    pub fn ticked_plots(&self) -> Vec<Plot> {
+        Plot::ALL
+            .into_iter()
+            .filter(|p| self.is_ticked(*p))
+            .collect()
+    }
+
+    /// Shows `plot` and ticks it (Plot ▾ menu).
+    pub fn select(&mut self, plot: Plot) {
+        self.current = plot;
+        self.ticked[plot.index()] = true;
+    }
+
+    /// Shows von Mises stress again (a new run).
+    pub fn reset_current(&mut self) {
+        self.current = Plot::VonMises;
+    }
+
+    /// Steps to the next (or previous) plot that is ticked and in `available`, wrapping
+    /// round. If the shown plot is not in that list, shows the first one.
+    pub fn step(&mut self, forward: bool, available: &[Plot]) {
+        let list: Vec<Plot> = Plot::ALL
+            .into_iter()
+            .filter(|p| self.is_ticked(*p) && available.contains(p))
+            .collect();
+        let n = list.len();
+        if n == 0 {
+            return;
+        }
+        self.current = match list.iter().position(|p| *p == self.current) {
+            Some(i) if forward => list[(i + 1) % n],
+            Some(i) => list[(i + n - 1) % n],
+            None => list[0],
+        };
+    }
+}
+
+/// What the 3D view is currently drawing from the results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ShownKey {
+    plot: Plot,
+    color_map: ColorMap,
+}
+
+/// The latest run's results and everything shown about them.
+#[derive(Default)]
+pub struct ResultsPanel {
+    results: Option<RunResults>,
+    freshness: Option<Freshness>,
+    plots: PlotCycle,
+    probe: Option<Probe>,
+    shown: Option<ShownKey>,
+    legend_range: [f64; 2],
+}
+
+impl ResultsPanel {
+    /// Nothing shown yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forgets the results and the probe (another project was opened or started).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The latest results, if any (they may be out of date).
+    pub fn results(&self) -> Option<&RunResults> {
+        self.results.as_ref()
+    }
+
+    /// Whether the results match the project as of the last frame.
+    pub fn freshness(&self) -> Freshness {
+        self.freshness.unwrap_or(Freshness::NoResults)
+    }
+
+    /// True while plots are drawn in the 3D view.
+    pub fn is_showing(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// The plot cycle (ticks and the shown plot).
+    pub fn plots(&self) -> &PlotCycle {
+        &self.plots
+    }
+
+    /// The plot cycle, to change ticks.
+    pub fn plots_mut(&mut self) -> &mut PlotCycle {
+        &mut self.plots
+    }
+
+    /// The probe, if one is placed.
+    pub fn probe(&self) -> Option<&Probe> {
+        self.probe.as_ref()
+    }
+
+    /// Range of the colour bar of the shown plot.
+    pub fn legend_range(&self) -> [f64; 2] {
+        self.legend_range
+    }
+
+    /// True if `plot` can be shown: the factor of safety needs a yield strength.
+    pub fn is_available(&self, plot: Plot) -> bool {
+        match plot {
+            Plot::FactorOfSafety => self
+                .results
+                .as_ref()
+                .is_some_and(|r| r.yield_strength.is_some()),
+            _ => true,
+        }
+    }
+
+    /// The plots that can be shown now.
+    pub fn available_plots(&self) -> Vec<Plot> {
+        Plot::ALL
+            .into_iter()
+            .filter(|p| self.is_available(*p))
+            .collect()
+    }
+
+    /// Shows `plot` (Plot ▾ menu). The caller checks [`ResultsPanel::is_available`].
+    pub fn select(&mut self, plot: Plot) {
+        self.plots.select(plot);
+        self.probe = None;
+    }
+
+    /// Steps through the plots (arrow keys, ◀ ▶).
+    pub fn step(&mut self, forward: bool, available: &[Plot]) {
+        self.plots.step(forward, available);
+        self.probe = None;
+    }
+
+    /// Takes new results from a finished run. The 3D view is set up on the next
+    /// [`ResultsPanel::sync`]. The deformed shape is scaled to suit the new results (the
+    /// user can then choose the true scale).
+    pub fn set_results(&mut self, results: RunResults, view: &mut ViewState) {
+        view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
+        self.results = Some(results);
+        self.plots.reset_current();
+        self.probe = None;
+        self.shown = None;
+    }
+
+    /// Places the probe at a node picked in the 3D view. Ignored without results.
+    pub fn set_probe(&mut self, node: usize, point: [f64; 3]) {
+        let Some(results) = &self.results else {
+            return;
+        };
+        if !self.is_showing() {
+            return;
+        }
+        let Some(data) = plots::plot_data(results, self.plots.current()) else {
+            return;
+        };
+        let Some(&value) = data.values.get(node) else {
+            return;
+        };
+        self.probe = Some(Probe {
+            node,
+            point,
+            text: plots::value_text(self.plots.current(), value),
+        });
+    }
+
+    /// Removes the probe (Esc).
+    pub fn clear_probe(&mut self) {
+        self.probe = None;
+    }
+
+    /// Once per frame, before drawing: checks the results against the project and makes
+    /// the 3D view show the shown plot (or the plain part when the results are out of
+    /// date or missing). Only changes the view when something changed, so the picture is
+    /// not rebuilt every frame.
+    pub fn sync(&mut self, project: &Project, view: &mut ViewState, color_map: ColorMap) {
+        let state = match &self.results {
+            None => Freshness::NoResults,
+            Some(r) => freshness(
+                &r.inputs_hash,
+                study_inputs_hash(project, r.study).as_deref(),
+            ),
+        };
+        self.freshness = Some(state);
+
+        let key = (state == Freshness::Current).then(|| ShownKey {
+            plot: self.plots.current(),
+            color_map,
+        });
+        if key == self.shown {
+            return;
+        }
+        self.shown = key;
+        self.probe = None;
+        let built = match (key, &self.results) {
+            (Some(k), Some(r)) => plots::build_view(r, k.plot, k.color_map),
+            _ => None,
+        };
+        if let Some(k) = key
+            && let Some(data) = self
+                .results
+                .as_ref()
+                .and_then(|r| plots::plot_data(r, k.plot))
+        {
+            self.legend_range = data.range;
+        }
+        view.set_results(built);
+    }
+}
+
+/// Draws what sits over the 3D view: the colour bar, the probe label and the
+/// "Out of date" note. Called from the viewport.
+pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
+    let painter = ui.painter_at(area);
+    let dark = app.settings.dark;
+    match app.results.freshness() {
+        Freshness::NoResults => {}
+        Freshness::OutOfDate => {
+            let color = attention_color(dark);
+            painter.text(
+                area.center_bottom() - egui::vec2(0.0, 12.0),
+                egui::Align2::CENTER_BOTTOM,
+                OUT_OF_DATE,
+                egui::FontId::proportional(15.0),
+                color,
+            );
+        }
+        Freshness::Current => {
+            if app.results.results().is_some() {
+                let plot = app.results.plots().current();
+                let deform = app
+                    .view
+                    .show_deformed
+                    .then(|| plots::deform_label(app.view.deform_scale));
+                legend::draw(
+                    &painter,
+                    area,
+                    plot,
+                    app.results.legend_range(),
+                    app.settings.color_map,
+                    dark,
+                    deform.as_deref(),
+                );
+            }
+            if let Some(probe) = app.results.probe() {
+                probe::draw(&painter, area, &app.view, probe, dark);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::document::Document;
+    use simplesim_core::run::FeMesh;
+    use simplesim_core::{Command, ElementOrder, MeshSettings, StudyId};
+    use std::sync::Arc;
+
+    fn dummy_results(study: StudyId, hash: &str) -> RunResults {
+        RunResults {
+            study,
+            inputs_hash: hash.to_string(),
+            mesh: Arc::new(FeMesh::default()),
+            displacement: vec![],
+            stress: vec![],
+            von_mises: vec![1.0, 2.0],
+            yield_strength: Some(250.0),
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        }
+    }
+
+    #[test]
+    fn plot_cycle_order_and_arrow_stepping() {
+        let mut cycle = PlotCycle::default();
+        let all = Plot::ALL.to_vec();
+        assert_eq!(cycle.current(), Plot::VonMises);
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::Displacement);
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::FactorOfSafety);
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::VonMises, "wraps round");
+        cycle.step(false, &all);
+        assert_eq!(cycle.current(), Plot::FactorOfSafety, "left goes back");
+    }
+
+    #[test]
+    fn unticked_plots_are_skipped_and_von_mises_stays_ticked() {
+        let mut cycle = PlotCycle::default();
+        cycle.set_ticked(Plot::Displacement, false);
+        cycle.set_ticked(Plot::VonMises, false);
+        assert!(cycle.is_ticked(Plot::VonMises));
+        let all = Plot::ALL.to_vec();
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::FactorOfSafety);
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::VonMises);
+    }
+
+    #[test]
+    fn unticking_the_shown_plot_moves_to_the_first_ticked() {
+        let mut cycle = PlotCycle::default();
+        cycle.select(Plot::FactorOfSafety);
+        cycle.set_ticked(Plot::FactorOfSafety, false);
+        assert_eq!(cycle.current(), Plot::VonMises);
+    }
+
+    #[test]
+    fn stepping_skips_plots_that_are_not_available() {
+        let mut cycle = PlotCycle::default();
+        let no_fos = [Plot::VonMises, Plot::Displacement];
+        cycle.step(true, &no_fos);
+        assert_eq!(cycle.current(), Plot::Displacement);
+        cycle.step(true, &no_fos);
+        assert_eq!(cycle.current(), Plot::VonMises);
+    }
+
+    #[test]
+    fn out_of_date_when_the_hash_differs() {
+        assert_eq!(freshness("abc", Some("abc")), Freshness::Current);
+        assert_eq!(freshness("abc", Some("xyz")), Freshness::OutOfDate);
+        assert_eq!(freshness("abc", None), Freshness::OutOfDate);
+    }
+
+    #[test]
+    fn an_edit_makes_results_out_of_date_and_undo_restores_them() {
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let hash = study_inputs_hash(doc.project(), study).unwrap();
+        let results = dummy_results(study, &hash);
+        let check = |doc: &Document| {
+            freshness(
+                &results.inputs_hash,
+                study_inputs_hash(doc.project(), results.study).as_deref(),
+            )
+        };
+        assert_eq!(check(&doc), Freshness::Current);
+
+        doc.apply(Command::SetMeshSettings {
+            study,
+            settings: MeshSettings {
+                element: ElementOrder::Quadratic,
+                ..MeshSettings::default()
+            },
+        })
+        .unwrap();
+        assert_eq!(check(&doc), Freshness::OutOfDate);
+
+        assert!(doc.undo().is_some());
+        assert_eq!(check(&doc), Freshness::Current);
+    }
+
+    #[test]
+    fn panel_shows_nothing_without_results_and_plain_part_when_out_of_date() {
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let mut view = ViewState::new();
+        let mut panel = ResultsPanel::new();
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        assert_eq!(panel.freshness(), Freshness::NoResults);
+        assert!(!view.showing_results());
+
+        let hash = study_inputs_hash(doc.project(), study).unwrap();
+        panel.set_results(dummy_results(study, &hash), &mut view);
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        assert_eq!(panel.freshness(), Freshness::Current);
+        assert!(panel.is_showing());
+
+        doc.apply(Command::SetMeshSettings {
+            study,
+            settings: MeshSettings {
+                element: ElementOrder::Quadratic,
+                ..MeshSettings::default()
+            },
+        })
+        .unwrap();
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        assert_eq!(panel.freshness(), Freshness::OutOfDate);
+        assert!(!view.showing_results(), "the plain part is drawn");
+    }
+
+    #[test]
+    fn plot_titles_have_units() {
+        assert_eq!(Plot::VonMises.legend_title(), "Von Mises stress (MPa)");
+        assert_eq!(Plot::Displacement.legend_title(), "Displacement (mm)");
+        assert_eq!(Plot::FactorOfSafety.legend_title(), "Factor of safety");
+    }
+}

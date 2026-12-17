@@ -1,0 +1,317 @@
+//! Background runs: a study is solved on a worker thread so the window stays responsive.
+//! The progress strip reads [`RunWorker::progress`]; Stop calls [`RunWorker::cancel`].
+//!
+//! [`SimpleSimApp`] glue lives here too ([`SimpleSimApp::start_run`],
+//! [`SimpleSimApp::run_frame`], keyboard shortcuts) so `app.rs` only has small hooks.
+
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use egui::{Context, Key, Modifiers};
+use simplesim_core::run::{Progress, RunControl, RunResults};
+use simplesim_core::{Command, MeshSettings, Project, StudyId};
+use simplesim_solver::{RunError, run_study};
+
+use crate::actions::Action;
+use crate::app::SimpleSimApp;
+use crate::results::Plot;
+
+/// Shown when a second run is asked for while one is still going.
+pub const ALREADY_RUNNING: &str =
+    "A run is already in progress. Wait for it to finish, or press Stop.";
+
+/// What the progress strip shows about the latest run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RunStatus {
+    /// No run yet in this project.
+    #[default]
+    Idle,
+    /// A run is going.
+    Running,
+    /// The last run finished and its results are shown.
+    Done,
+    /// The last run was cancelled; the old results were kept.
+    Cancelled,
+    /// The last run failed; the text is plain English.
+    Failed(String),
+}
+
+/// How a run ended, in plain terms for the window.
+#[derive(Debug)]
+pub enum Outcome {
+    /// Results are ready.
+    Finished(RunResults),
+    /// The user pressed Stop.
+    Cancelled,
+    /// The run failed; the text is plain English.
+    Failed(String),
+}
+
+/// A run on its worker thread.
+struct Job {
+    study: StudyId,
+    control: RunControl,
+    rx: Receiver<Result<RunResults, RunError>>,
+    started: Instant,
+}
+
+/// The background run and what the window shows about it.
+#[derive(Default)]
+pub struct RunWorker {
+    job: Option<Job>,
+    /// What the progress strip shows.
+    pub status: RunStatus,
+}
+
+impl RunWorker {
+    /// Nothing running, nothing to report.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True while a run is on its worker thread.
+    pub fn is_running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Starts `study` of a copy of `project` on a worker thread. Refused (with the
+    /// message) while another run is going.
+    pub fn start(&mut self, project: &Project, study: StudyId) -> Result<(), String> {
+        if self.is_running() {
+            return Err(ALREADY_RUNNING.into());
+        }
+        let control = RunControl::new();
+        let worker_control = control.clone();
+        let project = project.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = run_study(
+                &project,
+                study,
+                |part, settings, ctl| {
+                    simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+                },
+                &worker_control,
+            );
+            // The window may have closed the run already: nobody is listening then.
+            let _ = tx.send(result);
+        });
+        self.job = Some(Job {
+            study,
+            control,
+            rx,
+            started: Instant::now(),
+        });
+        self.status = RunStatus::Running;
+        Ok(())
+    }
+
+    /// Asks the running study to stop as soon as it can. Nothing happens when idle.
+    pub fn cancel(&self) {
+        if let Some(job) = &self.job {
+            job.control.cancel();
+        }
+    }
+
+    /// The study of the running job, if any.
+    pub fn running_study(&self) -> Option<StudyId> {
+        self.job.as_ref().map(|j| j.study)
+    }
+
+    /// Latest progress of the running job (the default while idle).
+    pub fn progress(&self) -> Progress {
+        self.job
+            .as_ref()
+            .map(|j| j.control.progress())
+            .unwrap_or_default()
+    }
+
+    /// Time since the running job started.
+    pub fn elapsed(&self) -> Option<Duration> {
+        self.job.as_ref().map(|j| j.started.elapsed())
+    }
+
+    /// Takes the finished run's outcome if it has arrived, and updates [`RunWorker::status`].
+    pub fn poll(&mut self) -> Option<Outcome> {
+        let received = self.job.as_ref()?.rx.try_recv();
+        let outcome = match received {
+            Ok(Ok(results)) => Outcome::Finished(results),
+            Ok(Err(RunError::Cancelled)) => Outcome::Cancelled,
+            Ok(Err(e)) => Outcome::Failed(e.to_string()),
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => {
+                Outcome::Failed("The run stopped unexpectedly. Try Run again.".into())
+            }
+        };
+        self.job = None;
+        self.status = match &outcome {
+            Outcome::Finished(_) => RunStatus::Done,
+            Outcome::Cancelled => RunStatus::Cancelled,
+            Outcome::Failed(message) => RunStatus::Failed(message.clone()),
+        };
+        Some(outcome)
+    }
+
+    /// Forgets the run when another project is opened or started: cancels it and clears
+    /// the status.
+    pub fn reset(&mut self) {
+        self.cancel();
+        self.job = None;
+        self.status = RunStatus::Idle;
+    }
+}
+
+/// Seconds as plain English for the progress strip: "Elapsed 12 s".
+pub fn elapsed_text(elapsed: Duration) -> String {
+    format!("Elapsed {} s", elapsed.as_secs())
+}
+
+impl SimpleSimApp {
+    /// Runs the active study (Run button, F5, and the re-run button).
+    pub fn start_run(&mut self) {
+        let Some(study) = self.doc.active_study().map(|s| s.id) else {
+            self.error = Some("There is no study to run.".into());
+            return;
+        };
+        match self.run.start(self.doc.project(), study) {
+            Ok(()) => self.status_note = "Running the study".into(),
+            Err(message) => self.error = Some(message),
+        }
+    }
+
+    /// Another project was opened or started: cancels any run and forgets the results.
+    pub fn forget_run(&mut self) {
+        self.run.reset();
+        self.results.reset();
+    }
+
+    /// Stop: cancels the run. The old results stay.
+    pub fn stop_run(&mut self) {
+        if self.run.is_running() {
+            self.run.cancel();
+            self.status_note = "Stopping the run".into();
+        } else {
+            self.status_note = "Nothing is running".into();
+        }
+    }
+
+    /// The "Re-run at high quality" button: switches the active study's mesh to Tet10
+    /// (through a command, so it can be undone) and runs it.
+    pub fn rerun_high_quality(&mut self) {
+        let Some(study) = self.doc.active_study().map(|s| s.id) else {
+            return;
+        };
+        let current = self
+            .doc
+            .project()
+            .study(study)
+            .and_then(|s| self.doc.project().mesh_cell(s.mesh_cell))
+            .map(|c| c.settings.clone())
+            .unwrap_or_default();
+        let settings = MeshSettings {
+            element: simplesim_core::ElementOrder::Quadratic,
+            ..current
+        };
+        match self.doc.apply(Command::SetMeshSettings { study, settings }) {
+            Ok(_) => self.start_run(),
+            Err(e) => self.error = Some(format!("Could not change the mesh. {e}")),
+        }
+    }
+
+    /// Handles the run and results toolbar actions.
+    pub fn run_action(&mut self, action: Action) {
+        match action {
+            Action::Run => self.start_run(),
+            Action::Stop => self.stop_run(),
+            Action::PlotVonMises => self.select_plot(Plot::VonMises),
+            Action::PlotDisplacement => self.select_plot(Plot::Displacement),
+            Action::PlotFactorOfSafety => self.select_plot(Plot::FactorOfSafety),
+            _ => {}
+        }
+    }
+
+    /// Plot ▾ menu: show `plot` (and tick it in the cycle).
+    fn select_plot(&mut self, plot: Plot) {
+        if !self.results.is_available(plot) {
+            self.status_note = format!("{} needs a yield strength for the material", plot.label());
+            return;
+        }
+        self.results.select(plot);
+    }
+
+    /// Keyboard shortcuts for runs and results: F5 runs, the arrow keys step through the
+    /// ticked plots, Esc clears the probe. Called after the dialog check.
+    pub fn run_shortcuts(&mut self, ctx: &Context) {
+        let f5 = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5));
+        if f5 {
+            self.start_run();
+        }
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let right = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight));
+        let left = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
+        if (right || left) && self.results.is_showing() {
+            let available = self.results.available_plots();
+            self.results.step(right, &available);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.results.clear_probe();
+        }
+    }
+
+    /// Once per frame: collects a finished run, keeps the progress strip ticking, passes
+    /// probe clicks to the results and updates the 3D view to match the results.
+    pub fn run_frame(&mut self, ctx: &Context) {
+        if let Some(outcome) = self.run.poll() {
+            match outcome {
+                Outcome::Finished(results) => {
+                    self.results.set_results(results, &mut self.view);
+                    self.status_note = "Run finished".into();
+                }
+                // The old results stay on screen.
+                Outcome::Cancelled => self.status_note = "Run cancelled".into(),
+                Outcome::Failed(message) => {
+                    self.status_note = "The run failed".into();
+                    self.error = Some(message);
+                }
+            }
+        }
+        if self.run.is_running() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
+        // Probe clicks come from the 3D view; keep every other event for the editors.
+        for event in self.view.take_events() {
+            match event {
+                crate::view3d::ViewEvent::NodeProbe { node, point } => {
+                    self.results.set_probe(node, point);
+                }
+                other => self.view.push_event(other),
+            }
+        }
+
+        let color_map = self.settings.color_map;
+        self.results
+            .sync(self.doc.project(), &mut self.view, color_map);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_new_worker_is_idle() {
+        let mut w = RunWorker::new();
+        assert!(!w.is_running());
+        assert_eq!(w.status, RunStatus::Idle);
+        assert!(w.poll().is_none());
+    }
+
+    #[test]
+    fn elapsed_is_plain_english() {
+        assert_eq!(elapsed_text(Duration::from_secs(12)), "Elapsed 12 s");
+    }
+}

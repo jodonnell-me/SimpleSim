@@ -12,6 +12,8 @@ use egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, RichText, Theme, Viewpor
 use crate::actions::Action;
 use crate::document::Document;
 use crate::layout;
+use crate::results::ResultsPanel;
+use crate::run::RunWorker;
 use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
 use crate::view3d::{PartDisplays, ViewState};
 
@@ -82,6 +84,10 @@ pub struct SimpleSimApp {
     pub error: Option<String>,
     /// The 3D view: camera, selection, symbols and results drawing.
     pub view: ViewState,
+    /// The background run and its progress.
+    pub run: RunWorker,
+    /// The latest results: plots, probe and whether they are out of date.
+    pub results: ResultsPanel,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
     /// The graphics device the 3D view draws with (none in tests).
@@ -123,6 +129,8 @@ impl SimpleSimApp {
             confirm: None,
             error: None,
             view: ViewState::new(),
+            run: RunWorker::new(),
+            results: ResultsPanel::new(),
             parts: PartDisplays::new(),
             render_state: None,
             allow_close: false,
@@ -137,6 +145,7 @@ impl SimpleSimApp {
             Ok(doc) => {
                 self.doc = doc;
                 self.view.reset();
+                self.forget_run();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -149,11 +158,18 @@ impl SimpleSimApp {
         }
     }
 
-    /// Runs the toolbar action that was clicked this frame. In this issue none of them
-    /// is connected yet: the progress strip says so. Later issues replace the body.
+    /// Runs the toolbar action that was clicked this frame. Run, Stop and the plot
+    /// actions are handled in [`crate::run`]; the others say they are not connected yet.
     pub fn handle_pending_action(&mut self) {
         if let Some(action) = self.pending_action.take() {
-            self.status_note = action.not_connected_note();
+            match action {
+                Action::Run
+                | Action::Stop
+                | Action::PlotVonMises
+                | Action::PlotDisplacement
+                | Action::PlotFactorOfSafety => self.run_action(action),
+                _ => self.status_note = action.not_connected_note(),
+            }
         }
     }
 
@@ -182,6 +198,7 @@ impl SimpleSimApp {
             Discard::New => {
                 self.doc = Document::new();
                 self.view.reset();
+                self.forget_run();
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -281,6 +298,7 @@ impl SimpleSimApp {
         if take(Key::Y) {
             self.redo();
         }
+        self.run_shortcuts(ctx);
     }
 
     /// Catches the window's close button while there are unsaved changes.
@@ -375,6 +393,7 @@ impl eframe::App for SimpleSimApp {
         self.sync_title(&ctx);
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
+        self.run_frame(&ctx);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));

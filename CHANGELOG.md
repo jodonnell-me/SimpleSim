@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M1)
+- Run a study in the background (Run button or F5) with a progress bar, elapsed time and Cancel. Results show von Mises stress, displacement and factor of safety plots (step with the arrow keys), a colour legend, the deformed shape and a probe that reads the value where you click. Viridis or Rainbow colours. Results are hidden with "Out of date – Run to update" when the project changes. A draft mesh can be re-run at high quality.
 - 3D view: see the part, turn it with the middle mouse button, zoom with the wheel, F to fit; faces light up under the mouse; fixtures and loads show as green and red symbols.
 - New command `simplesim-cli solve project.ssim`: runs a study without the window and prints the main results.
 - The SimpleSim window: toolbar, work tree, study manager, right-hand tabs, light and dark mode, open/save/undo/redo.

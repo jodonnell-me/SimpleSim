@@ -53,6 +53,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         message,
     };
     let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    crate::results::draw_overlays(app, ui, area);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }

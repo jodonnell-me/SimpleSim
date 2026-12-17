@@ -11,8 +11,8 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Ok(Start::Window(file)) => file,
-        Ok(Start::Screenshot { out, input }) => {
-            return match simplesim_app::screenshot::run(&out, input.as_deref()) {
+        Ok(Start::Screenshot { out, input, run }) => {
+            return match simplesim_app::screenshot::run(&out, input.as_deref(), run) {
                 Ok(()) => Ok(()),
                 Err(message) => {
                     eprintln!("{message}");

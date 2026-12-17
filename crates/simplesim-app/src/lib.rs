@@ -10,6 +10,8 @@ pub mod app;
 pub mod args;
 pub mod document;
 pub mod layout;
+pub mod results;
+pub mod run;
 pub mod screenshot;
 pub mod settings;
 pub mod status;

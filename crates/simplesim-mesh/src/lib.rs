@@ -8,6 +8,7 @@
 //! Gmsh keeps global state and is not thread-safe, so every call goes through one
 //! process-wide lock.
 
+mod build;
 mod ffi;
 mod fit;
 mod import;
@@ -17,6 +18,7 @@ mod volume;
 #[doc(hidden)]
 pub mod testing;
 
+pub use build::{Solid, build_step};
 pub use import::{ImportedPart, import_cad};
 pub use session::{is_available, library_path};
 pub use volume::{auto_size, mesh_part};

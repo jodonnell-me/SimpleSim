@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- New benchmark tool `simplesim-bench`: runs textbook test cases through the real mesher and solver and checks the answers against the published values.
 - The solver can now handle roller (symmetry) supports on flat faces, set movements per direction and a torque on faces. (The app's Fixture menu gets Roller in a later step.)
 
 ## v0.1.0 — M1 First usable build (2026-12-17)

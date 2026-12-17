@@ -15,7 +15,7 @@
 | Fine | within 1 % | within 3 % |
 | Default (automatic) | within 5 % | within 5 % |
 
-Every case also runs at three mesh sizes; the error must fall as the mesh gets finer.
+Every case also runs at three mesh sizes; the error must fall as the mesh gets finer. A result already within 1e-6 relative error counts as exact (round-off) and is exempt from "error must fall"; the bands above are unchanged.
 
 ## The suite
 1. **Element checks** (round-off accuracy): patch test, rigid-body motion, symmetry.

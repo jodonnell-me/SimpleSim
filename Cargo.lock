@@ -182,6 +182,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
+dependencies = [
+ "paste",
+]
+
+[[package]]
 name = "ar_archive_writer"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3602,6 +3611,20 @@ dependencies = [
  "simplesim-core",
  "simplesim-mesh",
  "simplesim-solver",
+]
+
+[[package]]
+name = "simplesim-bench"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "serde",
+ "serde_json",
+ "simplesim-core",
+ "simplesim-mesh",
+ "simplesim-solver",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

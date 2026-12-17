@@ -8,14 +8,20 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #36 solver: roller, prescribed displacement, torque — done (PR #48)
 - #39 bench crate (`simplesim-bench`): geometry builder, runner, gates, bar + cantilever — done (PR #49)
 - #37 solve checks — done (PR #50)
-- then #41 textbook cases, #42 NAFEMS LE1/LE10, #40 scoreboard + PR run +
-  nightly, #38 app (roller editor, checks line), #43 MacNeal–Harder + Cook, #44 LE5/LE3
-  (tracked), #45 speed models, #46 FieldCraft comparison; release 0.3.0.
+- #38 app: roller editor, checks line — done (PR #53)
+- in review / building: #40 scoreboard + PR run + nightly (PR #51), #42 NAFEMS LE1/LE10
+  (PR #52), "error falls" rule change (owner decision), #41 textbook cases
+- then #43 MacNeal–Harder + Cook, #44 LE5/LE3 (tracked), #45 speed models, #46 FieldCraft
+  comparison; release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: app — Roller in the toolbar Fixture ▾ menu (same editor as Fixed, one undo step, blue
+  cone symbol); after a run the status strip shows "Checks: all OK" / "Checks: ⚠ N warning(s)"
+  with each check on hover (Simple and Advanced) — #38 / PR #53. This also covers the roller
+  half of the M2 box "Roller fixture, gravity load" (gravity is still M2).
 - M3: solve checks on every run — free-moving part found before solving and named in plain
   English ("The part can slide in Y … — add a fixture or roller."), solver residual and force
   balance (`simplesim_core::run::SolveChecks`, `RunResults.checks`; `simplesim-cli solve` prints

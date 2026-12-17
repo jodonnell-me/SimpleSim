@@ -10,6 +10,8 @@ pub enum Action {
     Material,
     /// Add a fixed support.
     AddFixed,
+    /// Add a roller support.
+    AddRoller,
     /// Add a force load.
     AddForce,
     /// Add a pressure load.
@@ -35,6 +37,7 @@ impl Action {
             Self::ImportPart => "Import part",
             Self::Material => "Material",
             Self::AddFixed => "Fixed support",
+            Self::AddRoller => "Roller support",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::Mesh => "Mesh",

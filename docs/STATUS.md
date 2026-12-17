@@ -14,13 +14,21 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #41 textbook cases — done (PR #55)
 - #43 MacNeal–Harder + Cook — done (PR #57)
 - #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
-- building: #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
+- #59 automatic mesh resolves thin walls — done (PR #60)
+- #63 CLI script `import_step` now reads the part's faces — done (PR #67)
+- building: #45 speed (PR #62), #46 FieldCraft, #64 solver memory (Opus)
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: the automatic mesh resolves thin walls — size capped at thinnest wall / 2.5 from
+  CAD face pairs (parallel planes, coaxial cylinder and bore), guarded at ~25 000 elements
+  (~36 k Tet10 nodes, owner decision) with a plain-English note when the guard keeps it
+  coarser; notes travel on `FeMesh.notes` (CLI prints them, app shows them on hover).
+  MacNeal–Harder straight-bar twist default mesh 8.4 % → 0.65 %; most default results
+  improve; thin plates now mesh with 15–25× more elements (LE1 default ~8 s) — #59 / PR #60.
 - M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 −109.0 to −109.6 MPa vs −108, 1–1.5 %, after PR #61
   ended the flanges at the mid-surface width) and LE3 (hemisphere,
   ux at A: Tet10 fine 183.4 mm vs 185, 0.87 %) as solid models, tracked not gated (owner
@@ -140,6 +148,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner: a task that fails review twice moves to an Opus agent (docs/WORKFLOW.md). The solver memory fix #64 goes to Opus directly. Owner (M3): fix solver memory in M3 so the ~1 M-unknown speed model fits (#64); the automatic-mesh guard stays at ~36 k nodes with a plain-English note when it keeps the mesh coarser than thin walls need (#59). |
 | 2026-12-17 | Owner (M3): MacNeal–Harder curved beam in-plane is gated against the closed-form curved-beam value 0.08856 (SimpleSim and two hand calculations agree to 0.05 %); the remembered paper value 0.08734 is recorded as unverified. Straight-bar twist uses Saint-Venant theory (0.0341) instead of the unverified paper value 0.03208. The default mesh must resolve thin walls (2–3 elements through the thickness), accepting slower runs on thin parts (#59). |
 | 2026-12-17 | M3 (Claude): force balance = size of (applied + reactions) divided by the largest of the applied size, the reactions size and the sum of nodal force sizes (so a pure torque or a movement-only study is judged fairly); OK below 0.1 %. Solver residual OK below 1e-6. Free-motion rank limit 1e-6 on singular values (a borderline case falls to the after-solve check instead of blocking a run). |
 | 2026-12-17 | M3 (Claude): a result within 1e-6 relative error counts as exact and is exempt from "error must fall" (bands unchanged). |

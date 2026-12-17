@@ -112,7 +112,7 @@ fn straight_measure(name: &str, component: Component, at: [f64; 3], reference: f
 /// shrinking, which makes the real 3D bar a little stiffer than the textbook value near
 /// the wall; at L / h = 30 that effect is a few hundredths of a percent.
 pub fn macneal_harder_extension() -> Case {
-    straight(
+    let mut c = straight(
         "mh-straight-extension",
         "MacNeal-Harder straight cantilever pulled along its length: tip movement in X.",
         tip_force(straight_tip(), Vec3::new(FORCE, 0.0, 0.0)).remove(0),
@@ -123,7 +123,9 @@ pub fn macneal_harder_extension() -> Case {
             // u = F L / (E A) = 1e4 * 600 / (1e7 * 200) = 3.0e-3 mm.
             FORCE * STRAIGHT[0] / (STRAIGHT_E * STRAIGHT[1] * STRAIGHT[2]),
         ),
-    )
+    );
+    c.level = Level::Nightly;
+    c
 }
 
 /// Straight cantilever, tip shear in the deep direction (Y, "in-plane"). Paper target
@@ -150,7 +152,7 @@ pub fn macneal_harder_in_plane_shear() -> Case {
 /// target 0.4321 (from memory, to be checked), times 100 = 43.21 mm. Beam theory:
 /// 0.4320 bending plus 0.0001 shear.
 pub fn macneal_harder_out_of_plane_shear() -> Case {
-    straight(
+    let mut c = straight(
         "mh-straight-out-of-plane",
         "MacNeal-Harder straight cantilever, tip load across the thin side: tip movement in Z.",
         tip_force(straight_tip(), Vec3::new(0.0, 0.0, FORCE)).remove(0),
@@ -160,7 +162,9 @@ pub fn macneal_harder_out_of_plane_shear() -> Case {
             [STRAIGHT[0], STRAIGHT[1] / 2.0, STRAIGHT[2] / 2.0],
             0.4321 * S,
         ),
-    )
+    );
+    c.level = Level::Nightly;
+    c
 }
 
 /// Torsion constant of a solid rectangle, Saint-Venant series: with sides `2a >= 2b`,

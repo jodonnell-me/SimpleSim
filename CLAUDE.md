@@ -9,6 +9,7 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
   2. GUI layout or look changes that differ from [docs/UI.md](docs/UI.md),
   3. new dependencies or licences.
 - Agent roles and the build → review → merge loop: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+  A task that fails review twice moves to an Opus agent (owner decision 2026-12-17).
 
 ## Working with the owner
 - **Ask before assuming.** The owner prefers many clear, multiple-choice questions when

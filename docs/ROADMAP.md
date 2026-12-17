@@ -36,14 +36,14 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] Space-bar view cube; S-key shortcut box with pinned tools
 - [ ] Measure tool
 - [ ] Face groups; Ctrl-click and Alt-click selection
-- [ ] Roller fixture, gravity load
+- [ ] Roller fixture (done in M3), gravity load
 - [ ] Full material library (metals, plastics, 3D printing) and user materials
 
 ## M3 — Trust (accuracy and speed proof)
-- [ ] Benchmark suite: analytical, NAFEMS LE1/LE10/LE5/LE3, MacNeal–Harder, Cook's membrane
-- [ ] Automatic scoreboard (`docs/SCOREBOARD.md`), nightly full run
-- [ ] FieldCraft speed/accuracy comparison
-- [ ] Solve checks: force balance, residual, free-moving part detection
+- [x] Benchmark suite: analytical, NAFEMS LE1/LE10/LE5/LE3, MacNeal–Harder, Cook's membrane
+- [x] Automatic scoreboard (`docs/SCOREBOARD.md`), nightly full run
+- [x] FieldCraft speed/accuracy comparison
+- [x] Solve checks: force balance, residual, free-moving part detection
 
 ## M4 — 2D and axisymmetric
 - [ ] New study types: plane stress (with thickness), plane strain, axisymmetric

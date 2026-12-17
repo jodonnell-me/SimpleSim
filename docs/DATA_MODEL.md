@@ -122,6 +122,7 @@ status = up_to_date | needs_re_run | running | failed
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 
 ### Runs (results)
+Code: `simplesim_core::run` (`FeMesh`, `RunResults`, `RunControl`, `study_inputs_hash`).
 ```
 Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timings }
 ```

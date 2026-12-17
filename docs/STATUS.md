@@ -6,6 +6,9 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: Windows package bundles Gmsh 4.13.1 (licence + source note; releases attach the
+  Gmsh source); `simplesim-cli import` and `simplesim-cli gmsh`; the latest-build check
+  opens `bracket.step` from the packaged build — #25.
 - M1: Gmsh wrapper and STEP/IGES import (`simplesim_mesh::import_cad`): one solid per
   part, face facts (type, area, centre, outward normal, fitted cylinder axis/radius) and
   stable fingerprints, coarse display mesh with CAD edges — #15 / PR #22.

@@ -17,13 +17,36 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Cache the Gmsh SDK
+        id: gmsh-cache
+        uses: actions/cache@v4
+        with:
+          path: third_party/gmsh
+          key: gmsh-sdk-4.13.1-${{ runner.os }}
+      - name: Fetch the Gmsh SDK
+        if: steps.gmsh-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/fetch-gmsh.ps1 -Version 4.13.1
       - name: Build the package
         shell: pwsh
         run: ./scripts/package.ps1
+      - name: Check the packaged programs start, find Gmsh and open a STEP file
+        shell: pwsh
+        run: |
+          $d = "./dist/SimpleSim"
+          & "$d/simplesim-cli.exe" --version; if ($LASTEXITCODE -ne 0) { throw "cli failed" }
+          & "$d/simplesim-cli.exe" gmsh; if ($LASTEXITCODE -ne 0) { throw "Gmsh not found in the package" }
+          & "$d/simplesim-cli.exe" import "$d/examples/bracket.step" bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "STEP import failed" }
+          & "$d/simplesim-cli.exe" info bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "info failed" }
+          & "$d/simplesim.exe" --version; if ($LASTEXITCODE -ne 0) { throw "app failed to start" }
+      # Gmsh is GPL: its source goes alongside the binaries we redistribute.
+      - name: Fetch the matching Gmsh source
+        shell: pwsh
+        run: Invoke-WebRequest "https://gmsh.info/src/gmsh-4.13.1-source.tgz" -OutFile "dist/gmsh-4.13.1-source.tgz"
       - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          gh release create $tag dist/SimpleSim-windows-x64.zip --title "SimpleSim $tag" --notes "Windows build of SimpleSim $tag. Unzip and run simplesim.exe."
+          gh release create $tag dist/SimpleSim-windows-x64.zip dist/gmsh-4.13.1-source.tgz --title "SimpleSim $tag" --notes "Windows build of SimpleSim $tag. Unzip and run simplesim.exe. Includes the Gmsh 4.13.1 library (GPL-2.0-or-later); its source is attached."

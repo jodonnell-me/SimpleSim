@@ -21,6 +21,8 @@ Usage:
   simplesim-cli new <file.ssim> [--name <project name>]
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
+  simplesim-cli import <part.step|part.iges> <file.ssim>
+  simplesim-cli gmsh
   simplesim-cli --version | help";
 
 /// Why the command line stopped early.
@@ -86,6 +88,8 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "new" => cmd_new(rest, out),
         "info" => cmd_info(rest, out),
         "run" => cmd_run(rest, out),
+        "import" => cmd_import(rest, out),
+        "gmsh" => cmd_gmsh(out),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
 }
@@ -151,6 +155,78 @@ fn cmd_new(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     });
     file::save(&Project::new(name.clone()), path).map_err(file_error)?;
     writeln!(out, "Created {} (project '{name}')", path.display()).map_err(output_error)
+}
+
+/// `import <part> <file.ssim>`: reads a STEP/IGES part through Gmsh (faces and all),
+/// makes a new project with that part and one static study, and saves it.
+fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    let [part_path, project_path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "import needs a CAD file and a project file, e.g. simplesim-cli import bracket.step bracket.ssim"
+                .into(),
+        ));
+    };
+    let part_path = Path::new(part_path);
+    let project_path = Path::new(project_path);
+    if project_path.exists() {
+        return Err(CliError::Failed(format!(
+            "File already exists: {}",
+            project_path.display()
+        )));
+    }
+    let bytes = std::fs::read(part_path)
+        .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", part_path.display())))?;
+    let file_name = part_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step")
+        .to_string();
+    let name = part_path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Part")
+        .to_string();
+    let imported = simplesim_mesh::import_cad(&file_name, &bytes)
+        .map_err(|e| CliError::Failed(e.to_string()))?;
+    let faces = imported.faces.len();
+    let mut session = Session::new(Project::new(name.clone()));
+    let failed = |e: simplesim_core::CommandError| CliError::Failed(e.to_string());
+    let part = session
+        .apply(Command::AddPart {
+            name: name.clone(),
+            step: StepFile::new(file_name, bytes),
+            faces: imported.faces,
+        })
+        .map_err(failed)?
+        .created
+        .first()
+        .copied()
+        .ok_or_else(|| CliError::Failed("The part was not added.".into()))?;
+    session
+        .apply(Command::NewStudy {
+            name: "Study 1".into(),
+            dimension: Dimension::Solid3d,
+            part: Some(simplesim_core::PartId(part)),
+            section: None,
+        })
+        .map_err(failed)?;
+    file::save(session.project(), project_path).map_err(file_error)?;
+    writeln!(
+        out,
+        "Imported {} ({faces} faces) into {}",
+        part_path.display(),
+        project_path.display()
+    )
+    .map_err(output_error)
+}
+
+/// `gmsh`: says whether the Gmsh library was found, where, and its version.
+fn cmd_gmsh(out: &mut impl Write) -> Result<(), CliError> {
+    let path = simplesim_mesh::library_path().map_err(|e| CliError::Failed(e.to_string()))?;
+    let version = simplesim_mesh::version().map_err(|e| CliError::Failed(e.to_string()))?;
+    writeln!(out, "Gmsh {version} found at {}", path.display()).map_err(output_error)
 }
 
 fn cmd_info(args: &[String], out: &mut impl Write) -> Result<(), CliError> {

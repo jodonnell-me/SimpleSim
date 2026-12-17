@@ -27,6 +27,25 @@ the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
 | [MCP](docs/MCP.md) | The AI assistant's tools |
 | [OPEN_QUESTIONS](docs/OPEN_QUESTIONS.md) | Decisions still to make |
 
+## Command line
+
+`simplesim-cli` works on `.ssim` projects without the window (for scripts and tests):
+
+```
+simplesim-cli new <file.ssim> [--name <project name>]
+simplesim-cli info <file.ssim>
+simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
+simplesim-cli --version | help
+```
+
+- `new` creates an empty project. It will not overwrite an existing file.
+- `info` prints the project's parts, materials, studies and any problems.
+- `run` applies each step of a JSON script in order and saves the result (to `--out` if
+  given). If a step fails, nothing is saved. See `crates/simplesim-cli/examples/` for an
+  example script.
+
+Exit codes: 0 success, 1 a command or file error, 2 a usage error.
+
 ## For developers
 
 ```sh

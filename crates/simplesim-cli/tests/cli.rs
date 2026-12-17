@@ -1,0 +1,316 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Runs the real `simplesim-cli` binary and checks its output, exit codes and files.
+
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use tempfile::TempDir;
+
+/// Bytes of the STEP stub used as the part's CAD file.
+const STEP_BYTES: &[u8] = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+
+fn cli(args: &[&str]) -> Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_simplesim-cli"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn s(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+fn code(output: &Output) -> i32 {
+    output.status.code().unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+/// Writes a script file and returns its path.
+fn write_script(dir: &Path, steps: &Value) -> PathBuf {
+    let path = dir.join("steps.json");
+    fs::write(&path, serde_json::to_string_pretty(steps).unwrap()).unwrap();
+    path
+}
+
+/// Writes the STEP stub into `dir` and returns its path.
+fn write_step(dir: &Path) -> PathBuf {
+    let path = dir.join("bracket.step");
+    fs::write(&path, STEP_BYTES).unwrap();
+    path
+}
+
+fn steel() -> Value {
+    json!({
+        "id": 0,
+        "name": "Steel",
+        "youngs_modulus": 200000,
+        "poisson_ratio": 0.3,
+        "density": 7.85e-9,
+        "yield_strength": 250,
+        "ultimate_strength": 400,
+        "notes": "",
+        "source": { "type": "user" }
+    })
+}
+
+/// Creates an empty project file in `dir` and returns its path.
+fn new_project(dir: &Path, file: &str) -> PathBuf {
+    let path = dir.join(file);
+    let output = cli(&["new", s(&path)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    path
+}
+
+#[test]
+fn new_creates_a_project_that_opens_with_the_given_name() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("bracket.ssim");
+    let output = cli(&["new", s(&file), "--name", "Bracket arm"]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let project = simplesim_core::file::open(&file).unwrap();
+    assert_eq!(project.name, "Bracket arm");
+
+    let again = cli(&["new", s(&file)]);
+    assert_eq!(code(&again), 1);
+    assert!(
+        stderr(&again).contains("File already exists"),
+        "{}",
+        stderr(&again)
+    );
+}
+
+#[test]
+fn new_without_name_uses_the_file_name() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("arm.ssim");
+    assert_eq!(code(&cli(&["new", s(&file)])), 0);
+    assert_eq!(simplesim_core::file::open(&file).unwrap().name, "arm");
+}
+
+#[test]
+fn run_builds_a_full_setup_and_keeps_the_step_bytes() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "bracket.ssim");
+    write_step(dir.path());
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "step": "import_step", "name": "Bracket", "path": "bracket.step" },
+            { "command": "add_material", "material": steel() },
+            { "command": "new_study", "name": "Static 1", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+            { "command": "set_study_material", "study": 3, "material": 2 },
+            { "command": "add_fixture", "study": 3, "name": "Base", "target": { "type": "body" }, "kind": { "type": "fixed" } },
+            { "command": "add_load", "study": 3, "name": "Push", "target": { "type": "body" },
+              "kind": { "type": "force", "direction": { "type": "vector", "force": { "x": 0, "y": 0, "z": -100 } }, "distribution": "total" } }
+        ]),
+    );
+
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(stdout(&output).contains("ok: Add part 'Bracket' (new ids: 1)"));
+
+    let project = simplesim_core::file::open(&project_file).unwrap();
+    assert_eq!(project.parts.len(), 1);
+    assert_eq!(project.parts[0].name, "Bracket");
+    assert_eq!(project.parts[0].step.file_name, "bracket.step");
+    assert_eq!(project.parts[0].step.bytes.as_slice(), STEP_BYTES);
+    assert_eq!(project.materials[0].name, "Steel");
+    assert_eq!(project.studies.len(), 1);
+    let study = &project.studies[0];
+    assert_eq!(study.name, "Static 1");
+    assert_eq!(study.part, Some(project.parts[0].id));
+    let material_cell = project.material_cell(study.material_cell).unwrap();
+    assert_eq!(material_cell.material, Some(project.materials[0].id));
+    assert_eq!(
+        project
+            .fixture_cell(study.fixture_cell)
+            .unwrap()
+            .fixtures
+            .len(),
+        1
+    );
+    assert_eq!(project.load_cell(study.load_cell).unwrap().loads.len(), 1);
+    assert!(project.validate().is_empty());
+}
+
+#[test]
+fn undo_and_redo_steps_change_the_saved_project() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "undo.ssim");
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "command": "set_project_name", "name": "A" },
+            { "command": "set_project_name", "name": "B" },
+            { "step": "undo" },
+            { "step": "undo" },
+            { "step": "redo" }
+        ]),
+    );
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(stdout(&output).contains("ok: Undo:"));
+    assert!(stdout(&output).contains("ok: Redo:"));
+    assert_eq!(simplesim_core::file::open(&project_file).unwrap().name, "A");
+}
+
+#[test]
+fn undo_with_nothing_to_undo_fails_and_saves_nothing() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "empty.ssim");
+    let before = fs::read(&project_file).unwrap();
+    let script = write_script(dir.path(), &json!([{ "step": "undo" }]));
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 1);
+    assert!(stderr(&output).contains("error in step 1: There is nothing to undo."));
+    assert_eq!(fs::read(&project_file).unwrap(), before);
+}
+
+#[test]
+fn a_failing_step_stops_the_run_and_leaves_the_file_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "fail.ssim");
+    write_step(dir.path());
+    // Step 3 deletes the part that study 2 uses, so it must be refused.
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "step": "import_step", "name": "Bracket", "path": "bracket.step" },
+            { "command": "new_study", "name": "Static 1", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+            { "command": "delete", "id": 1 }
+        ]),
+    );
+    let before = fs::read(&project_file).unwrap();
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 1);
+    let errors = stderr(&output);
+    assert!(errors.contains("error in step 3:"), "{errors}");
+    assert!(errors.contains("is used by study 'Static 1'"), "{errors}");
+    assert_eq!(fs::read(&project_file).unwrap(), before);
+}
+
+#[test]
+fn out_writes_a_new_file_and_leaves_the_input_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let input = new_project(dir.path(), "input.ssim");
+    let other = dir.path().join("other.ssim");
+    let before = fs::read(&input).unwrap();
+    let script = write_script(
+        dir.path(),
+        &json!([{ "command": "add_material", "material": steel() }]),
+    );
+    let output = cli(&["run", s(&input), s(&script), "--out", s(&other)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert_eq!(fs::read(&input).unwrap(), before);
+    let saved = simplesim_core::file::open(&other).unwrap();
+    assert_eq!(saved.materials.len(), 1);
+    assert_eq!(saved.materials[0].name, "Steel");
+}
+
+#[test]
+fn info_prints_the_project_part_and_study_names() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "info.ssim");
+    write_step(dir.path());
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "command": "set_project_name", "name": "Bracket arm" },
+            { "step": "import_step", "name": "Bracket", "path": "bracket.step" },
+            { "command": "new_study", "name": "Static 1", "dimension": { "type": "solid3d" }, "part": 1, "section": null }
+        ]),
+    );
+    assert_eq!(code(&cli(&["run", s(&project_file), s(&script)])), 0);
+    let output = cli(&["info", s(&project_file)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("Project: Bracket arm"), "{text}");
+    assert!(
+        text.contains("Bracket (0 faces, STEP file bracket.step)"),
+        "{text}"
+    );
+    assert!(text.contains("Static 1"), "{text}");
+    assert!(text.contains("Problems: none"), "{text}");
+}
+
+#[test]
+fn usage_errors_exit_with_code_2_and_show_usage() {
+    let unknown = cli(&["frobnicate"]);
+    assert_eq!(code(&unknown), 2);
+    assert!(stderr(&unknown).contains("Usage:"));
+
+    let missing = cli(&["new"]);
+    assert_eq!(code(&missing), 2);
+    assert!(stderr(&missing).contains("Usage:"));
+
+    let short_run = cli(&["run", "only-one.ssim"]);
+    assert_eq!(code(&short_run), 2);
+    assert!(stderr(&short_run).contains("Usage:"));
+}
+
+#[test]
+fn no_arguments_and_help_print_usage_and_succeed() {
+    let none = cli(&[]);
+    assert_eq!(code(&none), 0);
+    assert!(stdout(&none).contains("Usage:"));
+
+    let help = cli(&["help"]);
+    assert_eq!(code(&help), 0);
+    assert!(stdout(&help).contains("simplesim-cli run"));
+}
+
+#[test]
+fn version_prints_the_name_and_version() {
+    let output = cli(&["--version"]);
+    assert_eq!(code(&output), 0);
+    assert_eq!(
+        stdout(&output),
+        format!("simplesim-cli {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn unknown_script_step_is_reported_before_anything_runs() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "unknown.ssim");
+    let before = fs::read(&project_file).unwrap();
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "command": "set_project_name", "name": "Changed" },
+            { "step": "explode" }
+        ]),
+    );
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 1);
+    assert!(stderr(&output).contains("Step 2 is not a known command"));
+    assert_eq!(fs::read(&project_file).unwrap(), before);
+}
+
+#[test]
+fn example_script_builds_the_bracket_project() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "example.ssim");
+    let out_file = dir.path().join("bracket_out.ssim");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let script = examples.join("bracket_setup.json");
+
+    let output = cli(&["run", s(&project_file), s(&script), "--out", s(&out_file)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+
+    let project = simplesim_core::file::open(&out_file).unwrap();
+    assert_eq!(project.name, "Bracket");
+    assert_eq!(project.parts[0].name, "Bracket");
+    assert_eq!(project.studies[0].name, "Static 1");
+    let source = fs::read(examples.join("bracket.step")).unwrap();
+    assert_eq!(project.parts[0].step.bytes.as_slice(), source.as_slice());
+    assert!(project.validate().is_empty());
+}

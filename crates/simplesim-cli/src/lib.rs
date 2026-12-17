@@ -1,0 +1,384 @@
+//! Headless SimpleSim command line: create, inspect and change `.ssim` projects.
+//!
+//! All the logic is here so it can be tested; `main.rs` only calls [`run`]. Every change
+//! goes through [`simplesim_core::Session::apply`], so the command line has no features
+//! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
+
+use serde::Deserialize;
+use serde_json::Value;
+use simplesim_core::file::{self, FileError};
+use simplesim_core::model::{Dimension, Project, StepFile, StudyStatus};
+use simplesim_core::{Command, DisplayUnits, Session};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// The version of this command line, from Cargo.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The usage text, shown by `help`, with no arguments, and after a usage error.
+pub const USAGE: &str = "\
+Usage:
+  simplesim-cli new <file.ssim> [--name <project name>]
+  simplesim-cli info <file.ssim>
+  simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
+  simplesim-cli --version | help";
+
+/// Why the command line stopped early.
+enum CliError {
+    /// The arguments were wrong. Exit code 2, with the usage text.
+    Usage(String),
+    /// A command or a file failed. Exit code 1; nothing was saved.
+    Failed(String),
+}
+
+/// One step of a script: a core command or a command-line step.
+enum Step {
+    /// A core [`Command`] as serialized by serde.
+    Core(Command),
+    /// Reads a STEP file (path relative to the script's folder) and adds it as a part.
+    Import {
+        /// Part name.
+        name: String,
+        /// File path, relative to the script's folder.
+        path: String,
+    },
+    /// Undoes the last change.
+    Undo,
+    /// Redoes the last undone change.
+    Redo,
+}
+
+/// The steps that only the command line understands (they have a `"step"` key).
+#[derive(Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+enum CliStep {
+    ImportStep { name: String, path: String },
+    Undo,
+    Redo,
+}
+
+/// Runs the command line.
+///
+/// `args` are the arguments after the program name. Returns the exit code: `0` on
+/// success, `1` when a command or file failed (nothing was saved), `2` on a usage error.
+/// Normal output goes to `out`; errors, in plain English, go to `err`.
+pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
+    match dispatch(args, out) {
+        Ok(()) => 0,
+        Err(CliError::Usage(message)) => {
+            let _ = writeln!(err, "{message}\n\n{USAGE}");
+            2
+        }
+        Err(CliError::Failed(message)) => {
+            let _ = writeln!(err, "{message}");
+            1
+        }
+    }
+}
+
+fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let Some((command, rest)) = args.split_first() else {
+        return show_usage(out);
+    };
+    match command.as_str() {
+        "help" | "--help" | "-h" => show_usage(out),
+        "--version" => writeln!(out, "simplesim-cli {VERSION}").map_err(output_error),
+        "new" => cmd_new(rest, out),
+        "info" => cmd_info(rest, out),
+        "run" => cmd_run(rest, out),
+        other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
+    }
+}
+
+fn show_usage(out: &mut impl Write) -> Result<(), CliError> {
+    writeln!(out, "{USAGE}").map_err(output_error)
+}
+
+fn output_error(error: std::io::Error) -> CliError {
+    CliError::Failed(format!("Could not write the output: {error}"))
+}
+
+fn file_error(error: FileError) -> CliError {
+    CliError::Failed(error.to_string())
+}
+
+/// Splits `args` into positional arguments and the value of `flag` (if given).
+/// Any other `--` option is a usage error.
+fn split_args(
+    args: &[String],
+    flag: Option<&str>,
+) -> Result<(Vec<String>, Option<String>), CliError> {
+    let mut positional = Vec::new();
+    let mut value = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match flag {
+            Some(name) if arg.as_str() == name => {
+                let Some(next) = rest.next() else {
+                    return Err(CliError::Usage(format!("{name} needs a value.")));
+                };
+                value = Some(next.clone());
+            }
+            _ if arg.starts_with("--") => {
+                return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
+            }
+            _ => positional.push(arg.clone()),
+        }
+    }
+    Ok((positional, value))
+}
+
+fn cmd_new(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, name) = split_args(args, Some("--name"))?;
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "new needs one file name, e.g. simplesim-cli new my-part.ssim".into(),
+        ));
+    };
+    let path = Path::new(path);
+    if path.exists() {
+        return Err(CliError::Failed(format!(
+            "File already exists: {}",
+            path.display()
+        )));
+    }
+    let name = name.unwrap_or_else(|| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Untitled project")
+            .to_string()
+    });
+    file::save(&Project::new(name.clone()), path).map_err(file_error)?;
+    writeln!(out, "Created {} (project '{name}')", path.display()).map_err(output_error)
+}
+
+fn cmd_info(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "info needs one file, e.g. simplesim-cli info my-part.ssim".into(),
+        ));
+    };
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    out.write_all(summary(&project).as_bytes())
+        .map_err(output_error)
+}
+
+/// The plain-English text shown by `info`.
+fn summary(project: &Project) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    let _ = writeln!(text, "Project: {}", project.name);
+    let _ = writeln!(text, "Display units: {}", units_name(project.display_units));
+    let _ = writeln!(text, "File version: {}", project.format_version);
+
+    let _ = writeln!(text, "Parts:");
+    if project.parts.is_empty() {
+        let _ = writeln!(text, "  (none)");
+    }
+    for part in &project.parts {
+        let _ = writeln!(
+            text,
+            "  {}: {} ({} faces, STEP file {})",
+            part.id,
+            part.name,
+            part.faces.len(),
+            part.step.file_name
+        );
+    }
+
+    let _ = writeln!(text, "Materials:");
+    if project.materials.is_empty() {
+        let _ = writeln!(text, "  (none)");
+    }
+    for material in &project.materials {
+        let _ = writeln!(text, "  {}: {}", material.id, material.name);
+    }
+
+    let _ = writeln!(text, "Studies:");
+    if project.studies.is_empty() {
+        let _ = writeln!(text, "  (none)");
+    }
+    for study in &project.studies {
+        let part = study
+            .part
+            .and_then(|id| project.part(id))
+            .map_or_else(|| "none chosen".to_string(), |p| format!("'{}'", p.name));
+        let material = project
+            .material_cell(study.material_cell)
+            .and_then(|cell| cell.material)
+            .and_then(|id| project.material(id))
+            .map_or_else(|| "none chosen".to_string(), |m| format!("'{}'", m.name));
+        let fixtures = project
+            .fixture_cell(study.fixture_cell)
+            .map_or(0, |cell| cell.fixtures.len());
+        let loads = project
+            .load_cell(study.load_cell)
+            .map_or(0, |cell| cell.loads.len());
+        let _ = writeln!(text, "  {}: {}", study.id, study.name);
+        let _ = writeln!(
+            text,
+            "     Type: {}. Part: {part}. Material: {material}.",
+            dimension_name(&study.dimension)
+        );
+        let _ = writeln!(
+            text,
+            "     Fixtures: {fixtures}. Loads: {loads}. Status: {}.",
+            status_name(study.status)
+        );
+    }
+
+    let problems = project.validate();
+    if problems.is_empty() {
+        let _ = writeln!(text, "Problems: none");
+    } else {
+        let _ = writeln!(text, "Problems:");
+        for problem in &problems {
+            let _ = writeln!(text, "  - {}", problem.message);
+        }
+    }
+    text
+}
+
+fn units_name(units: DisplayUnits) -> &'static str {
+    match units {
+        DisplayUnits::MmNMpa => "mm, N, MPa",
+        DisplayUnits::Ips => "inch, pound-force, psi",
+        DisplayUnits::Si => "m, N, Pa",
+    }
+}
+
+fn dimension_name(dimension: &Dimension) -> &'static str {
+    match dimension {
+        Dimension::Solid3d => "3D solid",
+        Dimension::PlaneStress { .. } => "2D plane stress",
+        Dimension::PlaneStrain => "2D plane strain",
+        Dimension::Axisymmetric => "2D axisymmetric",
+    }
+}
+
+fn status_name(status: StudyStatus) -> &'static str {
+    match status {
+        StudyStatus::UpToDate => "up to date",
+        StudyStatus::NeedsReRun => "needs re-run",
+        StudyStatus::Running => "running",
+        StudyStatus::Failed => "last run failed",
+    }
+}
+
+fn cmd_run(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, out_path) = split_args(args, Some("--out"))?;
+    let [input, script] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "run needs a project file and a script, e.g. simplesim-cli run my-part.ssim steps.json"
+                .into(),
+        ));
+    };
+    let input = Path::new(input);
+    let script_path = Path::new(script);
+    let steps = read_script(script_path)?;
+    let script_dir = script_path.parent().unwrap_or_else(|| Path::new(""));
+
+    let mut session = Session::new(file::open(input).map_err(file_error)?);
+    for (index, step) in steps.into_iter().enumerate() {
+        let number = index + 1;
+        let (description, created) = apply_step(&mut session, step, script_dir)
+            .map_err(|message| CliError::Failed(format!("error in step {number}: {message}")))?;
+        let ids = if created.is_empty() {
+            String::new()
+        } else {
+            let list: Vec<String> = created.iter().map(u64::to_string).collect();
+            format!(" (new ids: {})", list.join(", "))
+        };
+        writeln!(out, "ok: {description}{ids}").map_err(output_error)?;
+    }
+
+    let target = out_path.map_or_else(|| input.to_path_buf(), PathBuf::from);
+    file::save(session.project(), &target).map_err(file_error)?;
+    writeln!(out, "Saved {}", target.display()).map_err(output_error)
+}
+
+/// Reads the script and checks every step before anything is run.
+fn read_script(path: &Path) -> Result<Vec<Step>, CliError> {
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        CliError::Failed(format!(
+            "Could not read the script '{}': {error}",
+            path.display()
+        ))
+    })?;
+    let values: Vec<Value> = serde_json::from_str(&text).map_err(|error| {
+        CliError::Failed(format!(
+            "The script '{}' must be a JSON list of steps: {error}",
+            path.display()
+        ))
+    })?;
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            parse_step(value).map_err(|reason| {
+                CliError::Failed(format!(
+                    "Step {} is not a known command: {reason}",
+                    index + 1
+                ))
+            })
+        })
+        .collect()
+}
+
+fn parse_step(value: Value) -> Result<Step, String> {
+    if value.get("step").is_some() {
+        let step = serde_json::from_value::<CliStep>(value).map_err(|e| e.to_string())?;
+        Ok(match step {
+            CliStep::ImportStep { name, path } => Step::Import { name, path },
+            CliStep::Undo => Step::Undo,
+            CliStep::Redo => Step::Redo,
+        })
+    } else {
+        serde_json::from_value::<Command>(value)
+            .map(Step::Core)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Runs one step. Returns its description and the ids it created, or the reason it failed.
+fn apply_step(
+    session: &mut Session,
+    step: Step,
+    script_dir: &Path,
+) -> Result<(String, Vec<u64>), String> {
+    match step {
+        Step::Core(command) => {
+            let outcome = session.apply(command).map_err(|e| e.to_string())?;
+            Ok((outcome.description, outcome.created))
+        }
+        Step::Import { name, path } => {
+            let file_path = script_dir.join(&path);
+            let bytes = std::fs::read(&file_path).map_err(|error| {
+                format!(
+                    "Could not read the STEP file '{}': {error}",
+                    file_path.display()
+                )
+            })?;
+            let file_name = Path::new(&path)
+                .file_name()
+                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+            let command = Command::AddPart {
+                name,
+                step: StepFile::new(file_name, bytes),
+                faces: Vec::new(),
+            };
+            let outcome = session.apply(command).map_err(|e| e.to_string())?;
+            Ok((outcome.description, outcome.created))
+        }
+        Step::Undo => session
+            .undo()
+            .map(|description| (format!("Undo: {description}"), Vec::new()))
+            .ok_or_else(|| "There is nothing to undo.".to_string()),
+        Step::Redo => session
+            .redo()
+            .map(|description| (format!("Redo: {description}"), Vec::new()))
+            .ok_or_else(|| "There is nothing to redo.".to_string()),
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "simplesim-cli"
-description = "Headless command line: run studies, benchmarks and the MCP server"
+description = "Headless SimpleSim command line: create, inspect and change projects"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,12 @@ name = "simplesim-cli"
 path = "src/main.rs"
 
 [dependencies]
+simplesim-core = { path = "../simplesim-core" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -318,6 +318,12 @@ version = "0.0.1"
 [[package]]
 name = "simplesim-cli"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "simplesim-core",
+ "tempfile",
+]
 
 [[package]]
 name = "simplesim-core"

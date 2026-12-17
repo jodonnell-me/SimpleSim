@@ -3,7 +3,7 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M0 — Foundations is done** (tagged v0.0.2). Next is M1 — First usable build.
+**M0 — Foundations is done** (version 0.0.2; the git tag `v0.0.2` could not be made from the cloud session — make it from the GitHub Releases page or a local session). Next is M1 — First usable build.
 
 ## Done
 - M0: data model types in `simplesim-core` (units, Z-up, ids, 2D sections and edge

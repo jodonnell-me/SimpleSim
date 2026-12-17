@@ -236,3 +236,158 @@ fn torque_on_bar_end() {
         assert!((local[1] + local[2]).abs() < 1e-6 * local[1].abs());
     }
 }
+
+/// Issue #37. A bar held by one fixed face: every check passes and the numbers are at
+/// rounding level (the reaction balances the 10 kN pull, residual of the Cholesky solve).
+#[test]
+fn checks_are_ok_for_a_fixed_bar() {
+    for quadratic in [false, true] {
+        let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], quadratic, 0.3);
+        let fixtures = [fixture("Wall", PART, &[X0])];
+        let loads = [force("Pull", PART, &[X1], [10_000.0, 0.0, 0.0])];
+        let r = run(&mesh, &fixtures, &loads).unwrap();
+        assert!(r.checks.all_ok());
+        assert!(r.checks.residual < 1e-9, "residual {:e}", r.checks.residual);
+        assert!(
+            r.checks.force_balance < 1e-9,
+            "balance {:e}",
+            r.checks.force_balance
+        );
+        assert!(r.checks.lines()[0].text.contains("Forces balance"));
+    }
+}
+
+/// A roller on x = 0 only leaves slides in Y and Z and a spin about X free; the run
+/// stops before the equations are solved (the progress never reaches "Solving").
+#[test]
+fn one_roller_leaves_the_part_free() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], false, 0.0);
+    let mat = steel();
+    let fixtures = [support("Wall", PART, &[X0], FixtureKind::Roller)];
+    let loads = [force("Pull", PART, &[X1], [10_000.0, 0.0, 0.0])];
+    let control = RunControl::new();
+    let err = solve(
+        &SolveInput {
+            mesh: &mesh,
+            material: &mat,
+            fixtures: &fixtures,
+            loads: &loads,
+            face_groups: &[],
+        },
+        &control,
+    )
+    .unwrap_err();
+    let SolveError::FreeMotion(text) = &err else {
+        panic!("expected FreeMotion, got {err:?}");
+    };
+    assert!(text.contains("slide in Y"), "{text}");
+    assert!(text.contains("slide in Z"), "{text}");
+    assert!(text.contains("spin about X"), "{text}");
+    assert!(!text.contains("slide in X"), "{text}");
+    assert!(text.ends_with("add a fixture or roller."), "{text}");
+    assert_eq!(err.to_string(), *text);
+    assert_eq!(
+        control.progress().stage,
+        simplesim_core::run::Stage::Assembling
+    );
+}
+
+/// A fixed face holds everything; so do three rollers on x = 0, y = 0, z = 0.
+#[test]
+fn three_rollers_and_a_fixed_face_hold_the_part() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], false, 0.0);
+    let loads = [force("Pull", PART, &[X1], [10_000.0, 0.0, 0.0])];
+    let rollers = [support("R", PART, &[X0, Y0, Z0], FixtureKind::Roller)];
+    assert!(run(&mesh, &rollers, &loads).unwrap().checks.all_ok());
+    // Two rollers leave only the slide along their common edge direction (Z) free.
+    let two = [support("R", PART, &[X0, Y0], FixtureKind::Roller)];
+    let SolveError::FreeMotion(text) = run(&mesh, &two, &loads).unwrap_err() else {
+        panic!("expected FreeMotion");
+    };
+    assert!(text.contains("slide in Z"), "{text}");
+    assert!(
+        !text.contains("slide in X") && !text.contains("slide in Y"),
+        "{text}"
+    );
+}
+
+/// A spin that the supports allow is named: a bar held at one point on its axis can
+/// still spin about the axis.
+#[test]
+fn a_bar_pinned_on_its_axis_can_spin() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], false, 0.0);
+    let mat = steel();
+    let a = nearest(&mesh, [0.0, 5.0, 5.0]);
+    let b = nearest(&mesh, [100.0, 5.0, 5.0]);
+    let extra = [(a, 0), (a, 1), (a, 2), (b, 1), (b, 2)];
+    let loads = [force("Pull", PART, &[X1], [1.0, 0.0, 0.0])];
+    let err = simplesim_solver::solve_with_extra_constraints(
+        &SolveInput {
+            mesh: &mesh,
+            material: &mat,
+            fixtures: &[],
+            loads: &loads,
+            face_groups: &[],
+        },
+        &extra,
+        &RunControl::new(),
+    )
+    .unwrap_err();
+    let SolveError::FreeMotion(text) = err else {
+        panic!("expected FreeMotion");
+    };
+    assert!(
+        text.contains("spin about X") && !text.contains("slide"),
+        "{text}"
+    );
+}
+
+/// Checks stay OK when the applied forces cancel: a pure torque, and a study driven only
+/// by a prescribed displacement (no applied load at all).
+#[test]
+fn checks_ok_for_torque_and_prescribed_displacement() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [6, 2, 2], true, 0.0);
+    let twist = Load {
+        id: LoadId(2),
+        name: "Twist".into(),
+        suppressed: false,
+        target: Target::Faces {
+            part: PART,
+            faces: vec![X1],
+        },
+        kind: LoadKind::Torque {
+            value: 50_000.0,
+            axis: Axis {
+                origin: Vec3::new(100.0, 5.0, 5.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+            },
+        },
+    };
+    let r = run(&mesh, &[fixture("Wall", PART, &[X0])], &[twist]).unwrap();
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
+    assert!(
+        r.checks.force_balance < 1e-8,
+        "{:e}",
+        r.checks.force_balance
+    );
+    let fixtures = [
+        support("Symmetry", PART, &[X0, Y0, Z0], FixtureKind::Roller),
+        support(
+            "Stretch",
+            PART,
+            &[X1],
+            FixtureKind::Displacement {
+                x: Some(0.05),
+                y: None,
+                z: None,
+            },
+        ),
+    ];
+    let r = run(&mesh, &fixtures, &[]).unwrap();
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
+    assert!(
+        r.checks.force_balance < 1e-8,
+        "{:e}",
+        r.checks.force_balance
+    );
+}

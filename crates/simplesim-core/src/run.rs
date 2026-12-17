@@ -151,6 +151,89 @@ pub fn tet_volume(nodes: &[Point], t: &[usize; 4]) -> f64 {
     (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0
 }
 
+/// Largest relative residual `|K u - f| / |f|` that counts as an accurate solve.
+pub const RESIDUAL_LIMIT: f64 = 1e-6;
+/// Largest force imbalance (fraction of the load) that counts as balanced.
+pub const FORCE_BALANCE_LIMIT: f64 = 1e-3;
+
+/// One line of the solve checks, ready to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckLine {
+    /// True if the check passed (shown with a tick), false for a warning.
+    pub ok: bool,
+    /// Plain-English text, starting with the tick or warning sign.
+    pub text: String,
+}
+
+/// What was checked after solving. Not saved with the project.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SolveChecks {
+    /// Relative residual `|K u - f| / |f|` of the equations that were solved; OK up to
+    /// [`RESIDUAL_LIMIT`] (1e-6).
+    pub residual: f64,
+    /// Force imbalance `|applied + reaction|` divided by the largest of |applied|,
+    /// |reaction| and the sum of the nodal force magnitudes (so a pure torque, whose forces
+    /// cancel, is judged against the forces it really applies), as a fraction (not a
+    /// percentage); OK up to [`FORCE_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %).
+    pub force_balance: f64,
+}
+
+impl SolveChecks {
+    /// True if the forces balance. (A value that is not a number is not OK.)
+    pub fn balance_ok(&self) -> bool {
+        self.force_balance <= FORCE_BALANCE_LIMIT
+    }
+
+    /// True if the solver answer is accurate.
+    pub fn residual_ok(&self) -> bool {
+        self.residual <= RESIDUAL_LIMIT
+    }
+
+    /// True if every check passed.
+    pub fn all_ok(&self) -> bool {
+        self.balance_ok() && self.residual_ok()
+    }
+
+    /// One plain-English line per check: force balance first, then solver accuracy.
+    pub fn lines(&self) -> Vec<CheckLine> {
+        let balance = if self.balance_ok() {
+            CheckLine {
+                ok: true,
+                text: format!(
+                    "\u{2713} Forces balance ({:.3} %)",
+                    self.force_balance * 100.0
+                ),
+            }
+        } else {
+            CheckLine {
+                ok: false,
+                text: format!(
+                    "\u{26a0} Forces do not balance ({:.3} % off). Check the loads and supports.",
+                    self.force_balance * 100.0
+                ),
+            }
+        };
+        let accuracy = if self.residual_ok() {
+            CheckLine {
+                ok: true,
+                text: format!(
+                    "\u{2713} Solver answer is accurate (residual {:.0e})",
+                    self.residual
+                ),
+            }
+        } else {
+            CheckLine {
+                ok: false,
+                text: format!(
+                    "\u{26a0} The solver answer is not accurate (residual {:.0e}). Check the mesh for very thin or bad elements.",
+                    self.residual
+                ),
+            }
+        };
+        vec![balance, accuracy]
+    }
+}
+
 /// Results of one run of a study. Per-node values are indexed like `mesh.nodes`.
 #[derive(Debug, Clone)]
 pub struct RunResults {
@@ -174,6 +257,8 @@ pub struct RunResults {
     pub reaction_total: Point,
     /// Sum of the applied loads (N).
     pub applied_total: Point,
+    /// The checks made after solving.
+    pub checks: SolveChecks,
     /// Time spent meshing (s).
     pub mesh_seconds: f64,
     /// Time spent solving (s).
@@ -461,6 +546,7 @@ mod tests {
             yield_strength: Some(250.0),
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
+            checks: SolveChecks::default(),
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
         };
@@ -468,6 +554,44 @@ mod tests {
         assert_eq!(r.displacement_magnitude(), vec![5.0, 0.0]);
         r.yield_strength = None;
         assert_eq!(r.factor_of_safety(), None);
+    }
+
+    #[test]
+    fn solve_check_wording() {
+        let ok = SolveChecks {
+            residual: 3e-12,
+            force_balance: 0.0,
+        };
+        assert!(ok.all_ok());
+        let lines = ok.lines();
+        assert_eq!(lines[0].text, "\u{2713} Forces balance (0.000 %)");
+        assert!(
+            lines[1]
+                .text
+                .starts_with("\u{2713} Solver answer is accurate")
+        );
+        assert!(lines.iter().all(|l| l.ok));
+        let bad = SolveChecks {
+            residual: 3e-4,
+            force_balance: 0.01,
+        };
+        assert!(!bad.all_ok());
+        let lines = bad.lines();
+        assert!(
+            !lines[0].ok
+                && lines[0]
+                    .text
+                    .starts_with("\u{26a0} Forces do not balance (1.000 % off)")
+        );
+        assert_eq!(
+            lines[1].text,
+            "\u{26a0} The solver answer is not accurate (residual 3e-4). Check the mesh for very thin or bad elements."
+        );
+        let nan = SolveChecks {
+            residual: f64::NAN,
+            force_balance: f64::NAN,
+        };
+        assert!(!nan.all_ok());
     }
 
     #[test]

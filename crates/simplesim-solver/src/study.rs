@@ -113,6 +113,7 @@ pub fn run_study(
         von_mises,
         reaction_total,
         applied_total,
+        checks,
         ..
     } = solve(
         &SolveInput {
@@ -139,6 +140,7 @@ pub fn run_study(
         yield_strength: material.yield_strength,
         reaction_total,
         applied_total,
+        checks,
         mesh_seconds,
         solve_seconds,
     })

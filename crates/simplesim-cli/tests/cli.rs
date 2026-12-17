@@ -508,6 +508,11 @@ fn solve_runs_a_study_and_balances_forces() {
             .unwrap();
         assert!(!vm_line.contains(" 0.000000 MPa"), "{text}");
         assert!(text.contains("Minimum factor of safety"), "{text}");
+        assert!(text.contains("\u{2713} Forces balance ("), "{text}");
+        assert!(
+            text.contains("\u{2713} Solver answer is accurate"),
+            "{text}"
+        );
     }
 }
 

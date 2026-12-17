@@ -371,7 +371,15 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
          \"Not reached\" means no size got that close; \"at most\" means the coarsest size was \
          already inside the target. The last column is FieldCraft's time divided by SimpleSim's: \
          above 1 means SimpleSim is faster. Both ran on the same machine, one after the other. \
-         Cloud machines vary by about 10 %, so read this as a trend.\n",
+         Cloud machines vary by about 10 %, so read this as a trend. Each size is run twice and \
+         the faster time of each part is kept. SimpleSim's times are its own mesh and solve \
+         timers; FieldCraft is started afresh for each script, so its mesh time is the \
+         time of a script that opens the file and meshes, minus one that only opens the file, \
+         and its solve time is a script that also defines the model, solves and probes, minus \
+         the meshing one (it includes defining the model and a few milliseconds of output). \
+         Threads: FieldCraft's solver uses all cores by default (its FIELDCRAFT_THREADS setting \
+         is not set here); SimpleSim's solver (faer) also uses all cores; the meshers are each \
+         program's own default.\n",
         cell(&c.fieldcraft_commit.chars().take(12).collect::<String>()),
         cell(&c.fieldcraft_version)
     );
@@ -383,12 +391,10 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
     for m in &c.models {
         for target in TARGETS {
             let ss = m.simplesim.time_to(target);
+            let ss_text = m.simplesim.cell_text(target);
             let (fc_text, ratio) = match &m.fieldcraft {
-                Some(f) => {
-                    let fc = f.time_to(target);
-                    (fc.text(), ratio_text(ss, fc))
-                }
-                None => ("could not run".to_string(), "-".to_string()),
+                Some(f) => (f.cell_text(target), ratio_text(ss, f.time_to(target))),
+                None => (m.fieldcraft_cell(target), "-".to_string()),
             };
             let _ = writeln!(
                 out,
@@ -398,8 +404,8 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
                 m.reference.value,
                 cell(&m.unit),
                 target_text(target),
-                ss.text(),
-                fc_text,
+                cell(&ss_text),
+                cell(&fc_text),
                 ratio
             );
         }
@@ -508,6 +514,7 @@ mod tests {
                     },
                     simplesim: series(1.0),
                     fieldcraft: Some(series(2.0)),
+                    fieldcraft_error: None,
                     note: "Same STEP file.".into(),
                 },
                 ModelComparison {
@@ -520,6 +527,7 @@ mod tests {
                     },
                     simplesim: series(1.0),
                     fieldcraft: None,
+                    fieldcraft_error: Some("no line support".into()),
                     note: "FieldCraft has no line support.".into(),
                 },
             ],
@@ -543,12 +551,39 @@ mod tests {
         );
         // A model FieldCraft could not run says so, and never shows a made-up number.
         assert!(
-            text.contains("| nafems-le10 | stress in Y at D | -5.380000 MPa | 5 % | 4.00 s | could not run | - |"),
+            text.contains("| nafems-le10 | stress in Y at D | -5.380000 MPa | 5 % | 4.00 s | could not run: no line support | - |"),
             "{text}"
         );
         assert!(text.contains("FieldCraft has no line support."));
         // Without a comparison the section is left out.
         assert!(!render_with(&[], None).contains("FieldCraft comparison"));
+    }
+
+    #[test]
+    fn failed_fieldcraft_runs_are_named_in_the_table_not_just_not_reached() {
+        let mut c = tiny_comparison();
+        // Nothing ran: the first reason is in the cell.
+        c.models[0].fieldcraft = Some(ToolSeries {
+            points: Vec::new(),
+            problems: vec!["element size 8 mm: FieldCraft stopped: out of memory".into()],
+        });
+        // Some ran, one failed, and the target was never reached.
+        let mut partial = c.models[1].simplesim.clone();
+        partial.points.truncate(1);
+        partial.problems = vec!["a".into(), "b".into()];
+        c.models[1].fieldcraft = Some(partial);
+        c.models[1].fieldcraft_error = None;
+        let text = render_with(&[], Some(&c));
+        assert!(
+            text.contains(
+                "| could not run: element size 8 mm: FieldCraft stopped: out of memory | - |"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| not reached (2 runs failed) | - |"),
+            "{text}"
+        );
     }
 
     #[test]

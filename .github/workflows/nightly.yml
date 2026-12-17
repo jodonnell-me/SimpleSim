@@ -49,9 +49,9 @@ jobs:
         run: cargo run --release -p simplesim-bench -- run --level nightly --json bench-nightly.json
       # FieldCraft comparison (issue #46). Both steps continue on failure so that the
       # scoreboard is still written; the job fails at the end when either did not finish.
-      - name: Cache the FieldCraft build
+      - name: Restore the FieldCraft build
         id: fc-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: fieldcraft-bin
           key: fieldcraft-cli-${{ env.FIELDCRAFT_COMMIT }}-${{ runner.os }}
@@ -64,12 +64,26 @@ jobs:
           # One crate of FieldCraft's dependencies needs about 6 GB to compile: few jobs.
           CARGO_BUILD_JOBS: 2
         run: |
-          git clone https://github.com/tangency-labs/fieldcraft "$RUNNER_TEMP/fieldcraft"
-          git -C "$RUNNER_TEMP/fieldcraft" checkout "$FIELDCRAFT_COMMIT"
-          # FieldCraft has its own rust-toolchain.toml; rustup installs that Rust.
-          (cd "$RUNNER_TEMP/fieldcraft" && cargo build --release -p fieldcraft-cli)
+          # Only the pinned commit is fetched, not the whole history.
+          mkdir "$RUNNER_TEMP/fieldcraft"
+          cd "$RUNNER_TEMP/fieldcraft"
+          git init -q
+          git remote add origin https://github.com/tangency-labs/fieldcraft
+          git fetch --depth 1 origin "$FIELDCRAFT_COMMIT"
+          git checkout -q FETCH_HEAD
+          # FieldCraft has its own rust-toolchain.toml; install the Rust it names first.
+          rustup toolchain install
+          cargo build --release -p fieldcraft-cli
+          cd "$GITHUB_WORKSPACE"
           mkdir -p fieldcraft-bin
           cp "$RUNNER_TEMP/fieldcraft/target/release/fieldcraft-cli" fieldcraft-bin/
+      # Saved right after the build, so that a later failure cannot lose a build that took hours.
+      - name: Save the FieldCraft build
+        if: always() && steps.fc-build.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: fieldcraft-bin
+          key: fieldcraft-cli-${{ env.FIELDCRAFT_COMMIT }}-${{ runner.os }}
       - name: FieldCraft comparison, time to accuracy
         id: fc-run
         if: always() && hashFiles('bench-nightly.json') != '' && hashFiles('fieldcraft-bin/fieldcraft-cli') != ''

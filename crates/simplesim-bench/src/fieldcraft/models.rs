@@ -145,7 +145,15 @@ fn le10() -> Model {
                benchmark case (no movement across the two symmetry planes, none in X or Y on the \
                outer face, none in Z on the line where the outer face meets the mid-plane); the \
                part is the same STEP file with its faces split at the mid-plane so that line \
-               exists. Reference -5.38 MPa (NAFEMS). Both programs read the stress at the point D.",
+               exists. Reference -5.38 MPa (NAFEMS). Both programs read the stress at the point D, but \
+               they get a point stress differently: SimpleSim interpolates the stress field of \
+               the element that holds the point, FieldCraft extrapolates the element stresses to \
+               the mesh node at the point (probe points are checked to be that node). That \
+               alone can make the two disagree by a fraction of a percent at a given mesh. \
+               \"High quality\" for FieldCraft means its default mesh options: second-order \
+               (Tet10) elements, quality improvement on, curvature angle 22.5 degrees, geometry \
+               tolerance 1e-3 of the part diagonal; only the element size is set. The number of \
+               unknowns of every run is in the table of runs.",
         fieldcraft,
     }
 }

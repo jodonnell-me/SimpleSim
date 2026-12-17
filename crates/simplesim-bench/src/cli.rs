@@ -238,7 +238,18 @@ fn cmd_fieldcraft(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
         fieldcraft::merge_into(&comparison, Path::new(path)).map_err(Failure::Other)?;
         let _ = writeln!(out, "Comparison added to {path}");
     }
-    Ok(0)
+    // The results are written either way (so that the scoreboard shows what happened), but
+    // a comparison with a missing program, a failed run or an empty series fails the step.
+    let failures = comparison.failures();
+    if failures.is_empty() {
+        Ok(0)
+    } else {
+        let _ = writeln!(out, "\nThe comparison is incomplete:");
+        for f in &failures {
+            let _ = writeln!(out, "  - {f}");
+        }
+        Ok(1)
+    }
 }
 
 fn cmd_run(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {

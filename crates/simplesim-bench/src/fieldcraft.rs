@@ -115,6 +115,9 @@ pub struct ModelComparison {
     /// FieldCraft's runs (Tet10); `None` when FieldCraft could not run the model the
     /// same way (the `note` says why).
     pub fieldcraft: Option<ToolSeries>,
+    /// Why FieldCraft has no series (`fieldcraft` is `None`); shown in the table cell.
+    #[serde(default)]
+    pub fieldcraft_error: Option<String>,
     /// How the two runs were set up, and anything that differs between them.
     pub note: String,
 }
@@ -185,8 +188,7 @@ const ERROR_FLOOR: f64 = 1e-12;
 /// law in the element size, error ~ C h^p (P. J. Roache, *Verification and Validation in
 /// Computational Science and Engineering*, Hermosa, 1998, on grid convergence), and the
 /// time follows a power law in the element size too, so error against time is a straight
-/// line in log-log axes. A
-/// tool that never gets there gives [`TimeToError::NotReached`].
+/// line in log-log axes. A tool that never gets there gives [`TimeToError::NotReached`].
 pub fn time_to_error(runs: &[(f64, f64)], target: f64) -> TimeToError {
     let mut runs: Vec<(f64, f64)> = runs
         .iter()
@@ -220,6 +222,64 @@ impl ToolSeries {
     /// Time to reach `target`.
     pub fn time_to(&self, target: f64) -> TimeToError {
         time_to_error(&self.runs(), target)
+    }
+}
+
+impl ToolSeries {
+    /// Text for a table cell: the time to `target`, or, when it was not reached and runs
+    /// failed, why (so that a failed run is never shown as plain "not reached").
+    pub fn cell_text(&self, target: f64) -> String {
+        let time = self.time_to(target);
+        if time != TimeToError::NotReached || self.problems.is_empty() {
+            return time.text();
+        }
+        if self.points.is_empty() {
+            let first = self.problems.first().map_or("", String::as_str);
+            format!("could not run: {first}")
+        } else {
+            format!("not reached ({} runs failed)", self.problems.len())
+        }
+    }
+}
+
+impl ModelComparison {
+    /// Table cell for FieldCraft's time to `target`, with the reason when it did not run.
+    pub fn fieldcraft_cell(&self, target: f64) -> String {
+        match (&self.fieldcraft, &self.fieldcraft_error) {
+            (Some(f), _) => f.cell_text(target),
+            (None, Some(why)) => format!("could not run: {why}"),
+            (None, None) => "could not run".to_string(),
+        }
+    }
+}
+
+impl Comparison {
+    /// Plain-English list of what did not work: a model one of the programs could not run,
+    /// a run that failed or a program with no finished run. Empty when everything ran.
+    pub fn failures(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for m in &self.models {
+            let mut series = vec![("SimpleSim", Some(&m.simplesim))];
+            series.push(("FieldCraft", m.fieldcraft.as_ref()));
+            for (name, s) in series {
+                match s {
+                    None => out.push(format!(
+                        "{} ({name}): could not run: {}",
+                        m.model,
+                        m.fieldcraft_error.as_deref().unwrap_or("no reason given")
+                    )),
+                    Some(s) => {
+                        if s.points.is_empty() {
+                            out.push(format!("{} ({name}): no run finished", m.model));
+                        }
+                        for p in &s.problems {
+                            out.push(format!("{} ({name}): {p}", m.model));
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -264,6 +324,122 @@ pub fn run_series(
     series
 }
 
+/// Runs one model in both programs. A set-up or reference run that fails is recorded as
+/// that model's problem (the other models still run), never as made-up numbers.
+fn run_model(
+    cli: &Path,
+    scratch: &Path,
+    model: models::Model,
+    progress: &mut dyn FnMut(&str),
+) -> ModelComparison {
+    let name = model.name;
+    let case_reference = || ReferenceInfo {
+        value: model.case.measures[0].reference,
+        source: model.case.measures[0].source.clone(),
+    };
+    let unavailable = |why: &str| ReferenceInfo {
+        value: 0.0,
+        source: format!("not available: {why}"),
+    };
+    let mut note = model.note.to_string();
+    let mut sim = match simplesim::SimpleSimRunner::new(&model.case, model.measures.clone()) {
+        Ok(sim) => sim,
+        Err(e) => {
+            let reference = match model.reference {
+                models::Reference::Case => case_reference(),
+                models::Reference::FineSimpleSim(_) => unavailable("SimpleSim did not start"),
+            };
+            return ModelComparison {
+                model: name.into(),
+                quantity: model.quantity.into(),
+                unit: model.unit.into(),
+                reference,
+                simplesim: ToolSeries {
+                    points: Vec::new(),
+                    problems: vec![format!("SimpleSim could not set the model up: {e}")],
+                },
+                fieldcraft: None,
+                fieldcraft_error: Some("not run: SimpleSim could not set the model up".into()),
+                note,
+            };
+        }
+    };
+    let reference = match model.reference {
+        models::Reference::Case => Ok(case_reference()),
+        models::Reference::FineSimpleSim(size) => {
+            progress(&format!("{name}: SimpleSim reference at {size} mm"));
+            // The reference is a value, not a timing: one run is enough.
+            sim.repeats = 1;
+            let r = sim.run(size);
+            sim.repeats = simplesim::REPEATS;
+            r.map(|r| ReferenceInfo {
+                value: r.value,
+                source: format!(
+                    "SimpleSim, Tet10, element size {size} mm ({} unknowns); not a published value",
+                    r.equations
+                ),
+            })
+            .map_err(|e| format!("the reference run failed: {e}"))
+        }
+    };
+    let reference = match reference {
+        Ok(r) => r,
+        Err(why) => {
+            return ModelComparison {
+                model: name.into(),
+                quantity: model.quantity.into(),
+                unit: model.unit.into(),
+                reference: unavailable(&why),
+                simplesim: ToolSeries {
+                    points: Vec::new(),
+                    problems: vec![why],
+                },
+                fieldcraft: None,
+                fieldcraft_error: Some("not run: there is no reference to measure against".into()),
+                note,
+            };
+        }
+    };
+    progress(&format!("{name}: SimpleSim"));
+    let simplesim = run_series(&mut sim, &model.sizes, reference.value, &mut |s| {
+        progress(&format!("{name}: SimpleSim, {s}"));
+    });
+    let mut fieldcraft_error = None;
+    let fieldcraft = match model.fieldcraft {
+        Err(why) => {
+            note.push_str(&format!(" FieldCraft could not run this model: {why}"));
+            fieldcraft_error = Some(why);
+            None
+        }
+        Ok(fc_model) => {
+            let dir = scratch.join(name);
+            match program::FieldcraftRunner::new(cli, &dir, name, fc_model) {
+                Err(why) => {
+                    note.push_str(&format!(" FieldCraft could not run this model: {why}"));
+                    fieldcraft_error = Some(why);
+                    None
+                }
+                Ok(mut runner) => Some(run_series(
+                    &mut runner,
+                    &model.sizes,
+                    reference.value,
+                    &mut |s| progress(&format!("{name}: FieldCraft, {s}")),
+                )),
+            }
+        }
+    };
+    ModelComparison {
+        model: name.into(),
+        quantity: model.quantity.into(),
+        unit: model.unit.into(),
+        reference,
+        simplesim,
+        fieldcraft,
+        fieldcraft_error,
+        note,
+    }
+}
+
 /// Runs the whole comparison: every model (or only `only`) with SimpleSim and with the
 /// `fieldcraft-cli` program at `cli`. A model FieldCraft cannot run the same way is
 /// recorded with the reason, never with made-up numbers.
@@ -288,63 +464,7 @@ pub fn run_comparison(
         if only.is_some_and(|n| n != model.name) {
             continue;
         }
-        let name = model.name;
-        let mut sim = simplesim::SimpleSimRunner::new(&model.case, model.measures.clone())
-            .map_err(|e| format!("{name}: {e}"))?;
-        let reference = match model.reference {
-            models::Reference::Case => ReferenceInfo {
-                value: model.case.measures[0].reference,
-                source: model.case.measures[0].source.clone(),
-            },
-            models::Reference::FineSimpleSim(size) => {
-                progress(&format!("{name}: SimpleSim reference at {size} mm"));
-                let r = sim
-                    .run(size)
-                    .map_err(|e| format!("{name}: the reference run failed: {e}"))?;
-                ReferenceInfo {
-                    value: r.value,
-                    source: format!(
-                        "SimpleSim, Tet10, element size {size} mm ({} unknowns); not a published value",
-                        r.equations
-                    ),
-                }
-            }
-        };
-        progress(&format!("{name}: SimpleSim"));
-        let simplesim = run_series(&mut sim, &model.sizes, reference.value, &mut |s| {
-            progress(&format!("{name}: SimpleSim, {s}"));
-        });
-        let mut note = model.note.to_string();
-        let fieldcraft = match model.fieldcraft {
-            Err(why) => {
-                note.push_str(&format!(" FieldCraft could not run this model: {why}"));
-                None
-            }
-            Ok(fc_model) => {
-                let dir = scratch.join(name);
-                match program::FieldcraftRunner::new(cli, &dir, name, fc_model) {
-                    Err(why) => {
-                        note.push_str(&format!(" FieldCraft could not run this model: {why}"));
-                        None
-                    }
-                    Ok(mut runner) => Some(run_series(
-                        &mut runner,
-                        &model.sizes,
-                        reference.value,
-                        &mut |s| progress(&format!("{name}: FieldCraft, {s}")),
-                    )),
-                }
-            }
-        };
-        models_out.push(ModelComparison {
-            model: name.into(),
-            quantity: model.quantity.into(),
-            unit: model.unit.into(),
-            reference,
-            simplesim,
-            fieldcraft,
-            note,
-        });
+        models_out.push(run_model(cli, &scratch, model, progress));
     }
     let _ = std::fs::remove_dir_all(&scratch);
     if models_out.is_empty() {
@@ -364,17 +484,14 @@ pub fn summary(comparison: &Comparison) -> String {
     let mut t = String::new();
     for m in &comparison.models {
         for target in TARGETS {
-            let ss = m.simplesim.time_to(target);
-            let fc = m
-                .fieldcraft
-                .as_ref()
-                .map_or("could not run".to_string(), |f| f.time_to(target).text());
+            let ss = m.simplesim.cell_text(target);
+            let fc = m.fieldcraft_cell(target);
             let _ = writeln!(
                 t,
                 "{:<12} {:>3.0} %  SimpleSim {:<16} FieldCraft {}",
                 m.model,
                 100.0 * target,
-                ss.text(),
+                ss,
                 fc
             );
         }
@@ -582,6 +699,48 @@ mod tests {
     }
 
     #[test]
+    fn a_target_not_reached_names_the_failed_runs() {
+        let sizes = [8.0, 4.0];
+        let mut ok = run_series(&mut Mock { fail_at: None }, &sizes, 100.0, &mut |_| {});
+        // Reached or not, with no failures it is plain text.
+        assert_eq!(ok.cell_text(0.001), "not reached");
+        ok.problems.push("size 2 mm: boom".into());
+        assert_eq!(ok.cell_text(0.001), "not reached (1 runs failed)");
+        // A target that was reached is still shown as a time.
+        assert!(ok.cell_text(0.2).ends_with(" s"), "{}", ok.cell_text(0.2));
+        let none = run_series(&mut Mock { fail_at: Some(8.0) }, &[8.0], 100.0, &mut |_| {});
+        assert_eq!(
+            none.cell_text(0.05),
+            "could not run: element size 8 mm: the mesher refused"
+        );
+    }
+
+    #[test]
+    fn failures_list_missing_programs_runs_and_empty_series() {
+        let mut c = sample_comparison();
+        assert!(c.failures().is_empty());
+        c.models[0].fieldcraft = None;
+        c.models[0].fieldcraft_error = Some("no face matches".into());
+        assert_eq!(
+            c.models[0].fieldcraft_cell(0.05),
+            "could not run: no face matches"
+        );
+        assert!(summary(&c).contains("could not run: no face matches"));
+        let f = c.failures();
+        assert_eq!(f.len(), 1);
+        assert!(
+            f[0].contains("FieldCraft") && f[0].contains("no face matches"),
+            "{f:?}"
+        );
+        c.models[0].simplesim.points.clear();
+        c.models[0]
+            .simplesim
+            .problems
+            .push("size 8 mm: boom".into());
+        assert_eq!(c.failures().len(), 3);
+    }
+
+    #[test]
     fn a_failed_run_is_reported_and_left_out() {
         let sizes = [8.0, 4.0, 2.0];
         let series = run_series(&mut Mock { fail_at: Some(4.0) }, &sizes, 100.0, &mut |_| {});
@@ -612,6 +771,7 @@ mod tests {
                 },
                 simplesim: series.clone(),
                 fieldcraft: Some(series),
+                fieldcraft_error: None,
                 note: String::new(),
             }],
         }

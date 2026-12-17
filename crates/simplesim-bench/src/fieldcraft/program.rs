@@ -6,7 +6,8 @@
 //! started fresh each time: script 0 opens the STEP file; script 1 also meshes; script 2
 //! also defines the model, solves and probes. Mesh time is script 1 minus script 0 and
 //! solve time is script 2 minus script 1 (it includes the few milliseconds of defining
-//! the model). The process start and the STEP import are in neither.
+//! the model). The process start and the STEP import are in neither. Each script is run
+//! [`REPEATS`] times at every size and its fastest time is used.
 
 use super::{RawRun, Runner};
 use serde_json::{Value, json};
@@ -63,7 +64,7 @@ pub struct FieldcraftModel {
 pub enum Reading {
     /// Displacement component 0, 1 or 2 (x, y, z).
     Displacement(usize),
-    /// Stress component 0 to 5 (xx, yy, zz, xy, yz, zx).
+    /// Stress component 0 to 5 in FieldCraft's order: xx, yy, zz, xy, xz, yz.
     Stress(usize),
 }
 
@@ -135,6 +136,22 @@ impl BodyFacts {
             vertices,
             edges: names("edges"),
         })
+    }
+
+    /// The length of the diagonal of the box around the vertices (mm); 0 with no vertices.
+    pub fn diagonal(&self) -> f64 {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for (_, p) in &self.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if self.vertices.is_empty() {
+            return 0.0;
+        }
+        (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt()
     }
 
     /// The corner points of face `face`: the vertices whose name lists it.
@@ -266,8 +283,15 @@ fn held_condition(name: &str, set: &str, held: &[bool; 3]) -> Value {
         "name": name, "type": "displacement", "target": {"set": set}, "values": values}})
 }
 
-/// The probed value: the mean of the readings at the probe points.
-pub fn probed_value(reply: &Value, reading: Reading, count: usize) -> Result<f64, String> {
+/// The probed value: the mean of the readings at the probe points. Each probe is answered
+/// at the node nearest the point; the run fails when that node is farther than
+/// `max_distance` (mm), so that a reading from the wrong place is never used.
+pub fn probed_value(
+    reply: &Value,
+    reading: Reading,
+    count: usize,
+    max_distance: f64,
+) -> Result<f64, String> {
     let nodes = reply
         .get("nodes")
         .and_then(Value::as_array)
@@ -284,6 +308,16 @@ pub fn probed_value(reply: &Value, reading: Reading, count: usize) -> Result<f64
     };
     let mut sum = 0.0;
     for n in nodes {
+        let distance = n
+            .get("distance")
+            .and_then(Value::as_f64)
+            .ok_or("the probe reply does not say how far the node is from the point")?;
+        if distance.is_nan() || distance > max_distance {
+            return Err(format!(
+                "the nearest FieldCraft node is {distance:.3e} mm from the probe point \
+                 (more than {max_distance:.1e} mm), so the point is not a mesh node"
+            ));
+        }
         sum += n
             .get(key)
             .and_then(|v| v.get(index))
@@ -292,6 +326,12 @@ pub fn probed_value(reply: &Value, reading: Reading, count: usize) -> Result<f64
     }
     Ok(sum / count as f64)
 }
+
+/// How many times each script is run at each size; the fastest time is kept.
+pub const REPEATS: usize = 2;
+
+/// A probe point must be within this fraction of the part's diagonal of the node read.
+pub const PROBE_TOLERANCE: f64 = 1e-6;
 
 /// Runs `fieldcraft-cli` on one model.
 pub struct FieldcraftRunner {
@@ -337,7 +377,18 @@ impl FieldcraftRunner {
         ]
     }
 
-    /// Runs a script; returns the step replies and the wall time (s).
+    /// Runs a script [`REPEATS`] times; returns the last replies and the fastest wall time.
+    fn execute_fastest(&self, tag: &str, script: &[Value]) -> Result<(Vec<Value>, f64), String> {
+        let (mut replies, mut best) = self.execute(tag, script)?;
+        for _ in 1..REPEATS {
+            let (r, t) = self.execute(tag, script)?;
+            replies = r;
+            best = best.min(t);
+        }
+        Ok((replies, best))
+    }
+
+    /// Runs a script once; returns the step replies and the wall time (s).
     fn execute(&self, tag: &str, script: &[Value]) -> Result<(Vec<Value>, f64), String> {
         let path = self.dir.join(format!("script-{tag}.json"));
         let text = serde_json::to_string(script).map_err(|e| e.to_string())?;
@@ -398,20 +449,27 @@ impl Runner for FieldcraftRunner {
         let body = self.facts.name.clone();
         let mesh = json!({"command": "mesh.tet.generate", "params": {
             "body": body, "size": size_mm, "order": "quadratic"}});
-        let (_, t0) = self.execute("open", &open)?;
+        let (_, t0) = self.execute_fastest("open", &open)?;
         let mut with_mesh = open.clone();
         with_mesh.push(mesh);
-        let (mesh_replies, t1) = self.execute("mesh", &with_mesh)?;
+        let (mesh_replies, t1) = self.execute_fastest("mesh", &with_mesh)?;
         let mut full = with_mesh;
         full.extend(definition_script(&self.model, &self.facts)?);
-        let (replies, t2) = self.execute("full", &full)?;
+        let (replies, t2) = self.execute_fastest("full", &full)?;
         let probe = replies.last().ok_or("FieldCraft gave no reply")?;
-        let value = probed_value(probe, self.model.reading, self.model.probes.len())?;
+        let max_distance = PROBE_TOLERANCE * self.facts.diagonal();
+        let value = probed_value(
+            probe,
+            self.model.reading,
+            self.model.probes.len(),
+            max_distance,
+        )?;
         let nodes = mesh_replies
             .last()
-            .and_then(|r| r.get("nodes").or_else(|| r.get("node_count")))
+            .and_then(|r| r.get("nodes"))
             .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
+            .ok_or("the mesh reply does not give the number of nodes")?
+            as usize;
         Ok(RawRun {
             nodes,
             equations: 3 * nodes,
@@ -449,6 +507,11 @@ mod tests {
 
     fn plane_x(x: f64) -> FacePredicate {
         Box::new(move |pts| pts.len() >= 3 && pts.iter().all(|p| (p[0] - x).abs() < 1e-6))
+    }
+
+    #[test]
+    fn the_diagonal_is_that_of_the_box_round_the_vertices() {
+        assert!((facts().diagonal() - 300.0_f64.sqrt()).abs() < 1e-12);
     }
 
     #[test]
@@ -509,15 +572,24 @@ mod tests {
     #[test]
     fn probe_values_are_averaged_and_counted() {
         let reply = json!({"nodes": [
-            {"displacement": [0.0, 0.0, -1.0], "stress": [0.0, 4.0, 0.0, 0.0, 0.0, 0.0]},
-            {"displacement": [0.0, 0.0, -3.0], "stress": [0.0, 6.0, 0.0, 0.0, 0.0, 0.0]}]});
+            {"distance": 0.0, "displacement": [0.0, 0.0, -1.0], "stress": [0.0, 4.0, 0.0, 0.0, 0.0, 0.0]},
+            {"distance": 1e-9, "displacement": [0.0, 0.0, -3.0], "stress": [0.0, 6.0, 0.0, 0.0, 0.0, 0.0]}]});
         assert_eq!(
-            probed_value(&reply, Reading::Displacement(2), 2).unwrap(),
+            probed_value(&reply, Reading::Displacement(2), 2, 1e-4).unwrap(),
             -2.0
         );
-        assert_eq!(probed_value(&reply, Reading::Stress(1), 2).unwrap(), 5.0);
-        assert!(probed_value(&reply, Reading::Stress(1), 3).is_err());
-        assert!(probed_value(&json!({}), Reading::Stress(1), 1).is_err());
+        assert_eq!(
+            probed_value(&reply, Reading::Stress(1), 2, 1e-4).unwrap(),
+            5.0
+        );
+        assert!(probed_value(&reply, Reading::Stress(1), 3, 1e-4).is_err());
+        assert!(probed_value(&json!({}), Reading::Stress(1), 1, 1e-4).is_err());
+        // A node away from the point is refused, and so is a reply without a distance.
+        let far = json!({"nodes": [{"distance": 0.5, "stress": [0.0, 4.0, 0.0, 0.0, 0.0, 0.0]}]});
+        let why = probed_value(&far, Reading::Stress(1), 1, 1e-4).unwrap_err();
+        assert!(why.contains("not a mesh node"), "{why}");
+        let none = json!({"nodes": [{"stress": [0.0, 4.0, 0.0, 0.0, 0.0, 0.0]}]});
+        assert!(probed_value(&none, Reading::Stress(1), 1, 1e-4).is_err());
     }
 
     #[test]

@@ -71,14 +71,6 @@ M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers
 styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
 roller fixture and gravity; full material library (open question 3).
 
-Waiting for the owner (asked in the M1 summary):
-- Draft mesh as the default: on bracket.step the draft mesh's peak stress is about half
-  the high-quality mesh's (108 vs 205 MPa), so it under-estimates stress and
-  over-estimates the factor of safety. Keep the draft default with its warning, or change
-  the default?
-- Legend position: bottom right of the 3D view (docs/UI.md sketch shows it on the left,
-  where the work tree overlay sits). Keep right, or move left?
-
 Smaller follow-ups for M2: live arrow preview while placing a load; mouse settings
 (FEASolver's Settings > Mouse not ported); greyed-out results look instead of hiding them;
 cache the inputs hash per undo step; `simplesim --screenshot` does not draw the legend.
@@ -89,6 +81,8 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner: keep the draft mesh (Tet4) as the default, with its "Draft mesh – approximate" warning and "Re-run at high quality" button (on bracket.step draft peak stress is ~108 MPa vs ~205 MPa high quality). |
+| 2026-12-17 | Owner: the results legend stays at the bottom right of the 3D view (docs/UI.md updated). |
 | 2026-12-17 | Merges pin the PR head sha (`-f sha=…`): one squash merge (#24) had taken an older head; PR #30 restored the lost commit. |
 | 2026-12-17 | Deformed-shape scale rounds to 1, 2, 2.5 or 5 × 10ⁿ ("Shown 250× larger", as in docs/UI.md). Factor of safety colour range 0–10, shown "≥ 10" above. |
 | 2026-12-17 | Results are hidden (not greyed) with "Out of date – Run to update" when the inputs hash changes, and while a set-up editor is open. Study status (✓ up to date / needs re-run / running / failed) is derived from the results held in memory, not saved. |

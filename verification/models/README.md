@@ -5,11 +5,19 @@ Each case has the SolidCraft design (`.sc`), a STEP export (`.step`, millimetres
 picture (`.png`). Units below are mm, N, MPa like SimpleSim. Z is up.
 
 Reference values are **provisional** until checked against at least two published
-sources (M3). The NAFEMS document itself (*The Standard NAFEMS Benchmarks*, 1990) is
-copyrighted; dimensions and targets here are as reproduced in public verification manuals.
-**Sources still to be cited** (M3): each target will name the manual and section it was
-checked against (candidates: Code_Aster validation test documents, the CalculiX test
-suite, the Ansys Verification Manual).
+sources (M3). The NAFEMS document itself (*The Standard NAFEMS Benchmarks*, TNSB Rev. 3,
+NAFEMS, 1990) is copyrighted and only referenced; dimensions and targets here are as
+reproduced in public verification manuals.
+
+**Sources for LE1 and LE10** (cited on the case sheets in
+`crates/simplesim-bench/src/cases/nafems_le1.rs` and `nafems_le10.rs`): Abaqus Benchmarks
+Manual (LE1 section 4.2.1; LE10 section 4.2.10), COMSOL Application Library ("Elliptic
+Membrane", "Thick Plate"), Altair OptiStruct verification problems OS-V 0010 (LE1) and
+OS-V 0060 (LE10). The section numbers come from secondary listings; the manuals were not
+open when this was written, so each should be checked against the manual itself.
+Published LE10 solid-element results for comparison: Abaqus C3D20 fine mesh -5.64 MPa,
+COMSOL -5.57 MPa (the 3D answer lies above -5.38 MPa in size because the line support is
+singular near D).
 
 ## NAFEMS LE1 — elliptic membrane
 
@@ -21,9 +29,11 @@ suite, the Ansys Verification Manual).
 - **Volume:** π/4 × (3250·2750 − 2000·1000) × 100 = 5.44870 × 10⁸ mm³
   (SolidCraft measures 5.44870 × 10⁸).
 - **Material:** E = 210 000 MPa, ν = 0.3.
-- **Supports:** face x = 0: no movement in X. Face y = 0: no movement in Y. Plane stress:
-  also stop movement in Z on the mid-plane (z = 50) so the part can't drift (a single
-  fixed point would cause a local stress spike).
+- **Supports:** rollers on the face x = 0 and on the face y = 0 (no movement across the
+  face, free sliding in it). Plane stress: a roller on the **bottom face z = 0** also
+  stops movement in Z, so the part can't drift. This gives generalised plane stress
+  (uniform through the thickness) and avoids a single fixed point (which would cause a
+  local stress spike). It replaces the earlier idea of a mid-plane (z = 50) constraint.
 - **Load:** outward traction of 10 MPa on the outer curved face.
 - **Target:** stress in Y (σyy) at point D = (2000, 0) = **92.7 MPa**.
 
@@ -36,10 +46,22 @@ suite, the Ansys Verification Manual).
 - **Volume:** π/4 × (3250·2750 − 2000·1000) × 600 = 3.26922 × 10⁹ mm³
   (SolidCraft measures 3.26922 × 10⁹).
 - **Material:** E = 210 000 MPa, ν = 0.3.
-- **Supports:** face x = 0: no movement in X. Face y = 0: no movement in Y. Outer curved
-  face: no movement in X and Y. The outer face's mid-plane edge (z = 0): no movement in Z.
+- **Supports:** face x = 0: no movement in X (roller). Face y = 0: no movement in Y
+  (roller). Outer curved face: no movement in X and Y. The line where the outer face
+  meets the mid-plane (z = 0, NAFEMS line EE'): no movement in Z. The outer face has no
+  CAD edge at z = 0, so the benchmark uses `nafems_le10_split.step` (below) and holds
+  the mesh nodes on that edge with a bench-only constraint; the app has no line support.
 - **Load:** 1 MPa pressure pushing down on the top face (z = +300).
 - **Target:** stress in Y (σyy) at point D = (2000, 0, 300) = **−5.38 MPa**.
+
+## nafems_le10_split.step — LE10 with faces split at z = 0
+
+The same part as `nafems_le10.step` with each face that crosses the mid-plane split in
+two there (10 faces instead of 6; area and volume are identical). It exists only so Gmsh
+puts mesh nodes exactly on the line EE'. Made with
+`simplesim_mesh::testing::split_step_at_z(&nafems_le10_step, 0.0)`; the test
+`crates/simplesim-bench/tests/nafems_le.rs` checks the file against a fresh split. The
+original `nafems_le10.step` is unchanged.
 
 ## Still to model
 - **LE5** (Z-section cantilever) and **LE3** (hemisphere): after their dimensions and

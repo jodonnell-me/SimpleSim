@@ -13,13 +13,18 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #42 NAFEMS LE1/LE10 — done (PR #52)
 - #41 textbook cases — done (PR #55)
 - #43 MacNeal–Harder + Cook — done (PR #57)
-- building: #44 LE5/LE3 (PR #58), #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
+- #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
+- building: #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 ≈ −97 MPa vs −108, ~10 %) and LE3 (hemisphere,
+  ux at A: Tet10 fine 183.4 mm vs 185, 0.87 %) as solid models, tracked not gated (owner
+  decision). LE3's 2 kN loads are the quarter-model loads. Unconfirmed points (LE5 point A,
+  mid-surface sizes, torque sign; LE3 18° hole) are on the case sheets — #44 / PR #58.
 - M3: MacNeal–Harder solid variants (straight bar ×4, curved beam ×2, twisted beam ×2, thick
   cylinder ν = 0.49/0.499/0.4999) and Cook's membrane, all gated; Tet10 shows no locking at
   ν = 0.4999. Geometry built in Rust (`Solid::prism`, `Solid::twisted_bar`). The straight-bar

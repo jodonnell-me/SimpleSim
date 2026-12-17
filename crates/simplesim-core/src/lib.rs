@@ -2,6 +2,7 @@
 //!
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
+pub mod file;
 pub mod geom;
 pub mod ids;
 pub mod model;

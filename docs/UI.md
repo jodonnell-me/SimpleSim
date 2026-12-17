@@ -58,6 +58,10 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   with scale, zoom to fit, max/min markers, isometric view, view cube (top right).
 - **Triad** (bottom left), Z up.
 - **Probe is always on** in results: click the model to read the value there.
+- After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
+  "Checks: ⚠ 1 warning"); hovering lists each check (forces balance, solver accuracy).
+  A part that can move freely stops the run before solving, with a plain-English message
+  such as "The part can slide in X — add a fixture or roller."
 - Simple mode, draft results: one small line "Draft mesh – approximate · Re-run at high
   quality". Accuracy warnings (sharp corners, thin walls) appear in Advanced mode only.
 

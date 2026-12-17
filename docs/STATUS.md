@@ -3,9 +3,16 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M1 — First usable build is done** (version 0.1.0). The owner makes the git tags
-`v0.1.0` (and the missing `v0.0.2`) on the GitHub Releases page; the Release workflow then
-builds the Windows download with Gmsh and its source attached.
+**M3 — Trust (accuracy and speed proof) has started** (M2 is not done yet; M3 builds the
+roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–#46:
+- #36 solver: roller, prescribed displacement, torque — in progress
+- #39 bench crate (`simplesim-bench`): geometry builder, runner, gates, bar + cantilever — in progress
+- then #37 solve checks, #41 textbook cases, #42 NAFEMS LE1/LE10, #40 scoreboard + PR run +
+  nightly, #38 app (roller editor, checks line), #43 MacNeal–Harder + Cook, #44 LE5/LE3
+  (tracked), #45 speed models, #46 FieldCraft comparison; release 0.3.0.
+
+M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
+the GitHub Releases page.
 
 ## Done
 - M1: Run in the background (Run / F5) with progress, counts and Cancel; Results tab with
@@ -81,6 +88,11 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner (M3): FieldCraft (MIT/Apache) runs in the nightly CI only, from a pinned commit, never shipped. Comparison = time to reach 1 % and 5 % error, Tet10, on the cantilever, NAFEMS LE10 and bracket.step (bracket reference from a very fine mesh), 4–5 mesh sizes each. |
+| 2026-12-17 | Owner (M3): NAFEMS LE5 and LE3 (thin-shell tests) are built as solid models and shown on the scoreboard as "tracked", not gated, until shell elements exist. Unconfirmed details (LE5 point A side, mid-surface sizes; LE3 18° hole) are written on the case sheets. |
+| 2026-12-17 | Owner (M3): solve checks show as one status-strip line ("Checks: all OK"), details on hover. |
+| 2026-12-17 | Owner (M3): version numbers follow milestones — M3 releases as 0.3.0; M2 becomes 0.2.0 when done. |
+| 2026-12-17 | M3: the nightly workflow commits the regenerated `docs/SCOREBOARD.md` to `main` as github-actions[bot] (generated file only). No new Rust dependencies for M3. |
 | 2026-12-17 | Owner: keep the draft mesh (Tet4) as the default, with its "Draft mesh – approximate" warning and "Re-run at high quality" button (on bracket.step draft peak stress is ~108 MPa vs ~205 MPa high quality). |
 | 2026-12-17 | Owner: the results legend stays at the bottom right of the 3D view (docs/UI.md updated). |
 | 2026-12-17 | Merges pin the PR head sha (`-f sha=…`): one squash merge (#24) had taken an older head; PR #30 restored the lost commit. |

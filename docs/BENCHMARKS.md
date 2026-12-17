@@ -15,7 +15,7 @@
 | Fine | within 1 % | within 3 % |
 | Default (automatic) | within 5 % | within 5 % |
 
-Every case also runs at three mesh sizes; the error must fall as the mesh gets finer. A result already within 1e-6 relative error counts as exact (round-off) and is exempt from "error must fall"; the bands above are unchanged.
+Every case also runs at three mesh sizes; the error must fall as the mesh gets finer. While an error is above the fine-mesh band (1 % displacement, 3 % stress) this is strict. Once an error is already inside the band, a rise of up to a quarter of the band (0.25 percentage points for displacement, 0.75 for stress) from one size to the next is not a failure, because a point value moves by a few tenths of a percent between meshes even when it is accurate (owner decision 2026-12-17). A result already within 1e-6 relative error counts as exact (round-off) and is exempt from "error must fall"; the bands above are unchanged.
 
 ## The suite
 1. **Element checks** (round-off accuracy): patch test, rigid-body motion, symmetry.

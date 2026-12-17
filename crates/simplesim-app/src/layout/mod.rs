@@ -7,6 +7,7 @@ use crate::status::Health;
 
 pub mod materials_tab;
 pub mod quick_access;
+pub mod results_tab;
 pub mod right_panel;
 pub mod status_strip;
 pub mod study_manager;

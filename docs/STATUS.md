@@ -6,6 +6,12 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: Run in the background (Run / F5) with progress, counts and Cancel; Results tab with
+  von Mises (default), displacement and factor of safety in a ◀ ▶ cycle, legend with units
+  (FoS clamped at ≥ 10), Viridis / Rainbow, deformed shape with "Shown N× larger", probe,
+  "Out of date – Run to update" from the inputs hash, study status derived from the
+  results, Draft → "Re-run at high quality"; results are hidden while a set-up editor is
+  open so clicks pick faces — #21 / PR #32.
 - M1: set-up in the app: Import part (background Gmsh read; one undo step), starter
   materials (`simplesim_core::materials::starter_materials`, six with sources) in the
   Materials tab, Fixed / Force / Pressure editors that replace the work tree (✓ OK / ✗ Cancel,

@@ -13,6 +13,8 @@ use crate::actions::Action;
 use crate::document::Document;
 use crate::editors;
 use crate::layout;
+use crate::results::ResultsPanel;
+use crate::run::RunWorker;
 use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
 use crate::view3d::{PartDisplays, ViewState};
 
@@ -83,6 +85,10 @@ pub struct SimpleSimApp {
     pub error: Option<String>,
     /// The 3D view: camera, selection, symbols and results drawing.
     pub view: ViewState,
+    /// The background run and its progress.
+    pub run: RunWorker,
+    /// The latest results: plots, probe and whether they are out of date.
+    pub results: ResultsPanel,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
@@ -127,6 +133,8 @@ impl SimpleSimApp {
             confirm: None,
             error: None,
             view: ViewState::new(),
+            run: RunWorker::new(),
+            results: ResultsPanel::new(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             render_state: None,
@@ -142,6 +150,7 @@ impl SimpleSimApp {
             Ok(doc) => {
                 self.doc = doc;
                 self.view.reset();
+                self.forget_run();
                 self.setup.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
@@ -155,13 +164,23 @@ impl SimpleSimApp {
         }
     }
 
-    /// Runs the toolbar action that was clicked this frame. Actions that are not connected
-    /// yet say so in the progress strip.
+    /// Runs the toolbar action that was clicked this frame. Run, Stop and the plot
+    /// actions are handled in [`crate::run`], set-up actions by the editors; anything else
+    /// says it is not connected yet.
     pub fn handle_pending_action(&mut self) {
-        if let Some(action) = self.pending_action.take()
-            && !editors::handle_action(self, action)
-        {
-            self.status_note = action.not_connected_note();
+        if let Some(action) = self.pending_action.take() {
+            match action {
+                Action::Run
+                | Action::Stop
+                | Action::PlotVonMises
+                | Action::PlotDisplacement
+                | Action::PlotFactorOfSafety => self.run_action(action),
+                _ => {
+                    if !editors::handle_action(self, action) {
+                        self.status_note = action.not_connected_note();
+                    }
+                }
+            }
         }
     }
 
@@ -190,6 +209,7 @@ impl SimpleSimApp {
             Discard::New => {
                 self.doc = Document::new();
                 self.view.reset();
+                self.forget_run();
                 self.setup.reset();
                 self.status_note = "Started a new project".into();
             }
@@ -292,6 +312,7 @@ impl SimpleSimApp {
         if take(Key::Y) {
             self.redo();
         }
+        self.run_shortcuts(ctx);
     }
 
     /// Catches the window's close button while there are unsaved changes.
@@ -386,6 +407,7 @@ impl eframe::App for SimpleSimApp {
         self.sync_title(&ctx);
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
+        self.run_frame(&ctx);
         editors::frame(self, &ctx);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
@@ -470,17 +492,6 @@ mod tests {
         app.handle_pending_action();
         assert_eq!(app.pending_action, None);
         assert_eq!(app.right_tab, RightTab::Materials);
-    }
-
-    #[test]
-    fn actions_without_an_editor_yet_say_so() {
-        let mut app = SimpleSimApp::with_settings(UiSettings::default());
-        app.pending_action = Some(Action::PlotVonMises);
-        app.handle_pending_action();
-        assert_eq!(
-            app.status_note,
-            "Von Mises stress plot is not connected yet"
-        );
     }
 
     #[test]

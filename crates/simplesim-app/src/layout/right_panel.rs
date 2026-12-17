@@ -5,6 +5,7 @@ use egui::{RichText, Ui};
 
 use crate::app::{RightTab, SimpleSimApp};
 use crate::layout::materials_tab;
+use crate::layout::results_tab;
 
 /// Draws the tab bar and the chosen tab.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -15,7 +16,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     });
     ui.separator();
     ui.add_space(6.0);
-    if app.right_tab == RightTab::Materials {
+    if app.right_tab == RightTab::Results {
+        results_tab::show(app, ui);
+    } else if app.right_tab == RightTab::Materials {
         materials_tab::show(app, ui);
     } else {
         ui.label(RichText::new(placeholder(app.right_tab)).weak());

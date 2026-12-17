@@ -53,6 +53,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         message,
     };
     let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    crate::results::draw_overlays(app, ui, area);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -64,7 +65,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
-                    for line in part_info(app.doc.project(), app.doc.active_study()) {
+                    for line in part_info(
+                        app.doc.project(),
+                        app.doc.active_study(),
+                        &app.run,
+                        &app.results,
+                    ) {
                         ui.label(line);
                     }
                 });

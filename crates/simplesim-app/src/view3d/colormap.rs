@@ -6,6 +6,7 @@
 //!   (`fea-gui/src/colormap.rs`).
 
 use egui::Color32;
+use serde::{Deserialize, Serialize};
 
 use super::viridis_table::VIRIDIS;
 
@@ -13,7 +14,7 @@ use super::viridis_table::VIRIDIS;
 pub const TABLE_SIZE: usize = 256;
 
 /// A colour map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ColorMap {
     /// Viridis (default): dark purple to yellow.
     #[default]

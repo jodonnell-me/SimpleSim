@@ -1,8 +1,11 @@
 //! Statuses for the work tree and the study manager: is each part of the study ready
 //! (✓) or does it need attention (⚠). Pure functions of the project and the study.
 
-use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyStatus};
+use simplesim_core::run::{RunResults, study_inputs_hash};
+use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyId};
 
+use crate::results::ResultsPanel;
+use crate::run::RunWorker;
 use crate::summary::{fixture_summary, fmt_number, load_summary};
 
 /// Whether an item is ready or needs attention.
@@ -49,18 +52,80 @@ pub struct TreeRow {
     pub children: Vec<TreeChild>,
 }
 
+/// The status of a study as the window shows it. Derived from the run and the results in
+/// the window; nothing is written into the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiStudyStatus {
+    /// The results match the study as it is now.
+    UpToDate,
+    /// The study changed since its results, or it has never run.
+    NeedsReRun,
+    /// The study is being run now.
+    Running,
+    /// The last run of this study failed.
+    Failed,
+}
+
 /// Plain-English study status.
-pub fn study_status_text(status: StudyStatus) -> &'static str {
+pub fn ui_status_text(status: UiStudyStatus) -> &'static str {
     match status {
-        StudyStatus::UpToDate => "Results up to date",
-        StudyStatus::NeedsReRun => "Needs re-run",
-        StudyStatus::Running => "Running",
-        StudyStatus::Failed => "Last run failed",
+        UiStudyStatus::UpToDate => "Results up to date",
+        UiStudyStatus::NeedsReRun => "Needs re-run",
+        UiStudyStatus::Running => "Running",
+        UiStudyStatus::Failed => "Last run failed",
     }
 }
 
+/// The status of `study` from what is known about runs: which study is running, which
+/// study's last run failed, and the latest results (with the study they belong to).
+/// Running wins over Failed, Failed over up to date, and anything else needs a re-run.
+pub fn ui_status(
+    project: &Project,
+    study: &Study,
+    running: Option<StudyId>,
+    failed: Option<StudyId>,
+    results: Option<&RunResults>,
+) -> UiStudyStatus {
+    if running == Some(study.id) {
+        return UiStudyStatus::Running;
+    }
+    if failed == Some(study.id) {
+        return UiStudyStatus::Failed;
+    }
+    let up_to_date = results
+        .filter(|r| r.study == study.id)
+        .zip(study_inputs_hash(project, study.id))
+        .is_some_and(|(r, now)| r.inputs_hash == now);
+    if up_to_date {
+        UiStudyStatus::UpToDate
+    } else {
+        UiStudyStatus::NeedsReRun
+    }
+}
+
+/// [`ui_status`] for the window's current run and results.
+pub fn derived_status(
+    project: &Project,
+    study: &Study,
+    run: &RunWorker,
+    results: &ResultsPanel,
+) -> UiStudyStatus {
+    ui_status(
+        project,
+        study,
+        run.running_study(),
+        run.failed_study(),
+        results.results(),
+    )
+}
+
 /// The three lines of "Part info" in the viewport: part, material and study status.
-pub fn part_info(project: &Project, study: Option<&Study>) -> [String; 3] {
+pub fn part_info(
+    project: &Project,
+    study: Option<&Study>,
+    run: &RunWorker,
+    results: &ResultsPanel,
+) -> [String; 3] {
     let part = study
         .and_then(|s| s.part)
         .and_then(|id| project.part(id))
@@ -71,7 +136,7 @@ pub fn part_info(project: &Project, study: Option<&Study>) -> [String; 3] {
         .and_then(|m| project.material(m))
         .map_or_else(|| "none chosen".to_owned(), |m| m.name.clone());
     let status = study
-        .map(|s| study_status_text(s.status).to_owned())
+        .map(|s| ui_status_text(derived_status(project, s, run, results)).to_owned())
         .unwrap_or_else(|| "no study".to_owned());
     [
         format!("Part: {part}"),
@@ -121,12 +186,24 @@ pub fn mesh_health(_project: &Project, _study: Option<&Study>) -> Health {
 }
 
 /// True when the results match the set-up.
-pub fn results_health(_project: &Project, study: Option<&Study>) -> Health {
-    Health::from_bool(study.is_some_and(|s| s.status == StudyStatus::UpToDate))
+pub fn results_health(
+    project: &Project,
+    study: Option<&Study>,
+    run: &RunWorker,
+    results: &ResultsPanel,
+) -> Health {
+    Health::from_bool(
+        study.is_some_and(|s| derived_status(project, s, run, results) == UiStudyStatus::UpToDate),
+    )
 }
 
 /// The rows of the work tree for the active study, in display order.
-pub fn tree_rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
+pub fn tree_rows(
+    project: &Project,
+    study: Option<&Study>,
+    run: &RunWorker,
+    results: &ResultsPanel,
+) -> Vec<TreeRow> {
     let part_name = study
         .and_then(|s| s.part)
         .and_then(|id| project.part(id))
@@ -228,9 +305,9 @@ pub fn tree_rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
         },
         TreeRow {
             title: "Results",
-            health: results_health(project, study),
+            health: results_health(project, study, run, results),
             summary: study
-                .map(|s| study_status_text(s.status).to_owned())
+                .map(|s| ui_status_text(derived_status(project, s, run, results)).to_owned())
                 .unwrap_or_else(|| "No study yet".into()),
             children: Vec::new(),
         },
@@ -254,14 +331,22 @@ pub fn tree_rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
 }
 
 /// The cells of a study column in the study manager: name and status.
-pub fn study_cells(project: &Project, study: &Study) -> Vec<(&'static str, Health)> {
+pub fn study_cells(
+    project: &Project,
+    study: &Study,
+    run: &RunWorker,
+    results: &ResultsPanel,
+) -> Vec<(&'static str, Health)> {
     vec![
         ("Geometry", part_health(project, Some(study))),
         ("Material", material_health(project, Some(study))),
         ("Mesh", mesh_health(project, Some(study))),
         ("Fixtures", fixtures_health(project, Some(study))),
         ("Loads", loads_health(project, Some(study))),
-        ("Results", results_health(project, Some(study))),
+        (
+            "Results",
+            results_health(project, Some(study), run, results),
+        ),
     ]
 }
 
@@ -289,7 +374,7 @@ mod tests {
 
     fn statuses(project: &Project) -> Vec<(&'static str, Health)> {
         let study = project.studies.first();
-        tree_rows(project, study)
+        tree_rows(project, study, &RunWorker::new(), &ResultsPanel::new())
             .into_iter()
             .map(|r| (r.title, r.health))
             .collect()
@@ -302,7 +387,10 @@ mod tests {
     #[test]
     fn tree_has_the_eight_rows_in_order() {
         let project = Project::new("p");
-        let titles: Vec<&str> = tree_rows(&project, None).iter().map(|r| r.title).collect();
+        let titles: Vec<&str> = tree_rows(&project, None, &RunWorker::new(), &ResultsPanel::new())
+            .iter()
+            .map(|r| r.title)
+            .collect();
         assert_eq!(
             titles,
             vec![
@@ -321,7 +409,7 @@ mod tests {
     #[test]
     fn part_info_says_none_yet_for_an_empty_study() {
         let project = Project::new("p");
-        let lines = part_info(&project, None);
+        let lines = part_info(&project, None, &RunWorker::new(), &ResultsPanel::new());
         assert_eq!(lines[0], "Part: none yet");
         assert_eq!(lines[1], "Material: none chosen");
         assert_eq!(lines[2], "Study: no study");
@@ -426,7 +514,12 @@ mod tests {
         assert_eq!(health_of(&list, "Mesh"), Health::Ready);
         assert_eq!(health_of(&list, "Results"), Health::NeedsAttention);
 
-        let rows = tree_rows(session.project(), session.project().studies.first());
+        let rows = tree_rows(
+            session.project(),
+            session.project().studies.first(),
+            &RunWorker::new(),
+            &ResultsPanel::new(),
+        );
         let fixtures = rows.iter().find(|r| r.title == "Fixtures").unwrap();
         assert_eq!(fixtures.children[0].summary, "Fixed on 1 face");
         let loads = rows.iter().find(|r| r.title == "External loads").unwrap();
@@ -470,5 +563,107 @@ mod tests {
             fixtures_health(&project, project.studies.first()),
             Health::NeedsAttention
         );
+    }
+}
+
+#[cfg(test)]
+mod derived_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::document::Document;
+    use simplesim_core::run::FeMesh;
+    use simplesim_core::{Command, ElementOrder, MeshSettings};
+    use std::sync::Arc;
+
+    fn results_for(study: StudyId, hash: &str) -> RunResults {
+        RunResults {
+            study,
+            inputs_hash: hash.to_string(),
+            mesh: Arc::new(FeMesh::default()),
+            displacement: vec![],
+            stress: vec![],
+            von_mises: vec![],
+            yield_strength: None,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_four_states() {
+        let doc = Document::new();
+        let project = doc.project();
+        let study = doc.active_study().unwrap();
+        let hash = study_inputs_hash(project, study.id).unwrap();
+        let results = results_for(study.id, &hash);
+
+        assert_eq!(
+            ui_status(project, study, None, None, None),
+            UiStudyStatus::NeedsReRun
+        );
+        assert_eq!(
+            ui_status(project, study, Some(study.id), None, None),
+            UiStudyStatus::Running
+        );
+        assert_eq!(
+            ui_status(project, study, None, Some(study.id), None),
+            UiStudyStatus::Failed
+        );
+        assert_eq!(
+            ui_status(project, study, None, None, Some(&results)),
+            UiStudyStatus::UpToDate
+        );
+    }
+
+    #[test]
+    fn results_of_another_study_do_not_count() {
+        let doc = Document::new();
+        let project = doc.project();
+        let study = doc.active_study().unwrap();
+        let hash = study_inputs_hash(project, study.id).unwrap();
+        let other = results_for(StudyId(study.id.0 + 100), &hash);
+        assert_eq!(
+            ui_status(project, study, None, None, Some(&other)),
+            UiStudyStatus::NeedsReRun
+        );
+    }
+
+    #[test]
+    fn edit_then_undo_moves_between_needs_re_run_and_up_to_date() {
+        let mut doc = Document::new();
+        let id = doc.active_study().unwrap().id;
+        let hash = study_inputs_hash(doc.project(), id).unwrap();
+        let results = results_for(id, &hash);
+        let state = |doc: &Document| {
+            let study = doc.project().study(id).unwrap();
+            ui_status(doc.project(), study, None, None, Some(&results))
+        };
+        assert_eq!(state(&doc), UiStudyStatus::UpToDate);
+
+        doc.apply(Command::SetMeshSettings {
+            study: id,
+            settings: MeshSettings {
+                element: ElementOrder::Quadratic,
+                ..MeshSettings::default()
+            },
+        })
+        .unwrap();
+        assert_eq!(state(&doc), UiStudyStatus::NeedsReRun);
+
+        assert!(doc.undo().is_some());
+        assert_eq!(state(&doc), UiStudyStatus::UpToDate);
+    }
+
+    #[test]
+    fn status_text_is_plain_english() {
+        assert_eq!(
+            ui_status_text(UiStudyStatus::UpToDate),
+            "Results up to date"
+        );
+        assert_eq!(ui_status_text(UiStudyStatus::NeedsReRun), "Needs re-run");
+        assert_eq!(ui_status_text(UiStudyStatus::Running), "Running");
+        assert_eq!(ui_status_text(UiStudyStatus::Failed), "Last run failed");
     }
 }

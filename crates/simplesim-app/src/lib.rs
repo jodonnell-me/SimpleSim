@@ -12,6 +12,8 @@ pub mod document;
 pub mod editors;
 pub mod import;
 pub mod layout;
+pub mod results;
+pub mod run;
 pub mod screenshot;
 pub mod settings;
 pub mod status;

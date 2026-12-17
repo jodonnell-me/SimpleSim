@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::view3d::ColorMap;
+
 /// Storage key used by eframe.
 pub const STORAGE_KEY: &str = "simplesim_ui";
 
@@ -43,6 +45,9 @@ pub struct UiSettings {
     pub right_width: f32,
     /// Height of the study manager (points).
     pub study_height: f32,
+    /// Colour map of the result plots (Viridis or Rainbow), remembered between runs.
+    #[serde(default)]
+    pub color_map: ColorMap,
 }
 
 impl Default for UiSettings {
@@ -55,6 +60,7 @@ impl Default for UiSettings {
             tree_width: 260.0,
             right_width: 320.0,
             study_height: 170.0,
+            color_map: ColorMap::default(),
         }
     }
 }

@@ -1,11 +1,11 @@
 //! Command-line arguments: `simplesim [file.ssim]`, `simplesim --version` and
-//! `simplesim --screenshot out.bmp [file.ssim|file.step]`.
+//! `simplesim --screenshot out.bmp [--run] [file.ssim|file.step]`.
 
 use std::path::PathBuf;
 
 /// The usage line shown after a bad argument.
 pub const USAGE: &str =
-    "usage: simplesim [--version | file.ssim | --screenshot out.bmp [file.ssim|file.step]]";
+    "usage: simplesim [--version | file.ssim | --screenshot out.bmp [--run] [file.ssim|file.step]]";
 
 /// What the program should do, decided from its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum Start {
         out: PathBuf,
         /// The project (`.ssim`) or CAD file (`.step`, `.stp`, `.iges`, `.igs`) to show.
         input: Option<PathBuf>,
+        /// Solve the project first (`--run`) and draw the von Mises results.
+        run: bool,
     },
 }
 
@@ -30,10 +32,15 @@ where
 {
     let mut file = None;
     let mut screenshot: Option<PathBuf> = None;
+    let mut run = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--version" || arg == "-V" {
             return Ok(Start::ShowVersion);
+        }
+        if arg == "--run" {
+            run = true;
+            continue;
         }
         if arg == "--screenshot" {
             let Some(out) = args.next() else {
@@ -53,7 +60,12 @@ where
         file = Some(PathBuf::from(arg));
     }
     match screenshot {
-        Some(out) => Ok(Start::Screenshot { out, input: file }),
+        Some(out) => Ok(Start::Screenshot {
+            out,
+            input: file,
+            run,
+        }),
+        None if run => Err(format!("--run needs --screenshot. {USAGE}")),
         None => Ok(Start::Window(file)),
     }
 }
@@ -102,24 +114,40 @@ mod tests {
             parse(args(&["--screenshot", "out.bmp"])).unwrap(),
             Start::Screenshot {
                 out: PathBuf::from("out.bmp"),
-                input: None
+                input: None,
+                run: false,
             }
         );
         assert_eq!(
             parse(args(&["--screenshot", "out.bmp", "part.step"])).unwrap(),
             Start::Screenshot {
                 out: PathBuf::from("out.bmp"),
-                input: Some(PathBuf::from("part.step"))
+                input: Some(PathBuf::from("part.step")),
+                run: false,
             }
         );
         assert_eq!(
             parse(args(&["part.ssim", "--screenshot", "o.bmp"])).unwrap(),
             Start::Screenshot {
                 out: PathBuf::from("o.bmp"),
-                input: Some(PathBuf::from("part.ssim"))
+                input: Some(PathBuf::from("part.ssim")),
+                run: false,
             }
         );
         assert!(parse(args(&["--screenshot"])).is_err());
+    }
+
+    #[test]
+    fn run_asks_for_a_solve_before_the_screenshot() {
+        assert_eq!(
+            parse(args(&["--screenshot", "o.bmp", "--run", "p.ssim"])).unwrap(),
+            Start::Screenshot {
+                out: PathBuf::from("o.bmp"),
+                input: Some(PathBuf::from("p.ssim")),
+                run: true,
+            }
+        );
+        assert!(parse(args(&["--run", "p.ssim"])).is_err());
     }
 
     #[test]

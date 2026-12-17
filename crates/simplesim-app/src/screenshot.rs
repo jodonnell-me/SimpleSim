@@ -196,8 +196,19 @@ fn load(input: Option<&Path>) -> Result<Loaded, String> {
     })
 }
 
-/// Makes the screenshot and writes it to `out`.
-pub fn run(out: &Path, input: Option<&Path>) -> Result<(), String> {
+/// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first
+/// and the von Mises results are drawn (the legend is drawn by the window, not here).
+pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> {
+    if solve
+        && !input.is_some_and(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ssim"))
+        })
+    {
+        return Err(
+            "--run needs a project file (.ssim) with a material, a fixture and a load.".into(),
+        );
+    }
     let loaded = load(input)?;
     let display = loaded
         .part
@@ -219,8 +230,30 @@ pub fn run(out: &Path, input: Option<&Path>) -> Result<(), String> {
         dark: false,
         message,
     };
-    let (device, queue) = headless_device()?;
     let mut view = ViewState::new();
+    if solve {
+        let study = loaded
+            .doc
+            .active_study()
+            .ok_or("The project has no study.")?
+            .id;
+        let control = simplesim_core::run::RunControl::new();
+        let results = simplesim_solver::run_study(
+            loaded.doc.project(),
+            study,
+            |part, settings, ctl| {
+                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+            },
+            &control,
+        )
+        .map_err(|e| e.to_string())?;
+        view.set_results(crate::results::plots::build_view(
+            &results,
+            crate::results::Plot::VonMises,
+            crate::view3d::ColorMap::Viridis,
+        ));
+    }
+    let (device, queue) = headless_device()?;
     let image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
     std::fs::write(out, bmp_bytes(&image))
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))
@@ -371,7 +404,7 @@ mod tests {
         let step =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../simplesim-mesh/tests/data/bracket.step");
         let out = std::env::temp_dir().join(format!("simplesim-shot-{}.bmp", std::process::id()));
-        run(&out, Some(&step)).unwrap();
+        run(&out, Some(&step), false).unwrap();
         let bmp = std::fs::read(&out).unwrap();
         let _ = std::fs::remove_file(&out);
         assert_eq!(&bmp[..2], b"BM");

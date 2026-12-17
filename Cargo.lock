@@ -3601,6 +3601,7 @@ dependencies = [
  "serde",
  "simplesim-core",
  "simplesim-mesh",
+ "simplesim-solver",
 ]
 
 [[package]]

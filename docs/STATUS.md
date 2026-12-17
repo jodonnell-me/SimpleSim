@@ -12,13 +12,19 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
 - #42 NAFEMS LE1/LE10 — done (PR #52)
 - #41 textbook cases — done (PR #55)
-- building: #43 MacNeal–Harder + Cook, #44 LE5/LE3, #45 speed, #46 FieldCraft
+- #43 MacNeal–Harder + Cook — done (PR #57)
+- building: #44 LE5/LE3 (PR #58), #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: MacNeal–Harder solid variants (straight bar ×4, curved beam ×2, twisted beam ×2, thick
+  cylinder ν = 0.49/0.499/0.4999) and Cook's membrane, all gated; Tet10 shows no locking at
+  ν = 0.4999. Geometry built in Rust (`Solid::prism`, `Solid::twisted_bar`). The straight-bar
+  twist fails the default (Auto) band (8.4 %) until #59 lands. Paper reference values were
+  written from memory and are marked "to be checked" — #43 / PR #57.
 - M3: textbook cases, all gated (Tet10 fine): Lamé thick cylinder (hoop 0.23 %, bore 0.01 %),
   Kirsch plate with a hole (0.89 %), thick sphere (hoop 0.54 %, bore 0.04 %), shaft in
   torsion (twist 0.001 %, shear 0.40 %); the bench takes force balance from the solver
@@ -128,6 +134,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner (M3): MacNeal–Harder curved beam in-plane is gated against the closed-form curved-beam value 0.08856 (SimpleSim and two hand calculations agree to 0.05 %); the remembered paper value 0.08734 is recorded as unverified. Straight-bar twist uses Saint-Venant theory (0.0341) instead of the unverified paper value 0.03208. The default mesh must resolve thin walls (2–3 elements through the thickness), accepting slower runs on thin parts (#59). |
 | 2026-12-17 | M3 (Claude): force balance = size of (applied + reactions) divided by the largest of the applied size, the reactions size and the sum of nodal force sizes (so a pure torque or a movement-only study is judged fairly); OK below 0.1 %. Solver residual OK below 1e-6. Free-motion rank limit 1e-6 on singular values (a borderline case falls to the after-solve check instead of blocking a run). |
 | 2026-12-17 | M3 (Claude): a result within 1e-6 relative error counts as exact and is exempt from "error must fall" (bands unchanged). |
 | 2026-12-17 | Owner (M3): "error must fall" stays strict while the error is above the fine-mesh band; once the earlier error is inside the band (1 % displacement / 3 % stress), a rise of up to a quarter of the band (0.25 / 0.75 percentage points) to the next size is allowed. Point stresses below ~1 % move ±0.3 % with the mesh. Bands unchanged. The cantilever stress is gated again (PR #54). |

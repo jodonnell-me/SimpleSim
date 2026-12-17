@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M1)
+- SimpleSim can read STEP and IGES parts (through Gmsh 4.13.1), and works out each face's type, size and position.
+
 ## v0.0.2 — M0 Foundations (2026-12-17)
 - Projects save as `.ssim` files: one file holding the setup and the original CAD file, so it opens on any PC. Saving can't damage the old file if the PC crashes mid-save.
 - Every change can be undone and redone, without limit.

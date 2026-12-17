@@ -29,7 +29,8 @@ the GitHub Releases page.
 - M3: benchmark crate `simplesim-bench` (`simplesim-bench run --level pr|nightly --json`):
   cases built through commands, Gmsh OCC geometry builder (`simplesim_mesh::{Solid, build_step}`),
   Tet4/Tet10 point sampling, gates as docs/BENCHMARKS.md; cases bar (rollers, ν 0.3),
-  cantilever tip (gated, Tet10 fine 0.75 %), cantilever stress (recorded only: errors
+  cantilever tip (gated, Tet10 fine 0.75 %), cantilever stress (gated again since the owner's
+  "small rise inside the band" rule, PR #54; it had been recorded only: errors
   0.002–0.3 % are mesh noise, so "error must fall" cannot hold; the M1 solver test still
   gates it at 5 %) — #39 / PR #49.
 - M3: solver supports rollers on flat faces of any direction, prescribed displacement
@@ -109,7 +110,8 @@ None.
 | Date | Decision |
 |---|---|
 | 2026-12-17 | M3 (Claude): force balance = size of (applied + reactions) divided by the largest of the applied size, the reactions size and the sum of nodal force sizes (so a pure torque or a movement-only study is judged fairly); OK below 0.1 %. Solver residual OK below 1e-6. Free-motion rank limit 1e-6 on singular values (a borderline case falls to the after-solve check instead of blocking a run). |
-| 2026-12-17 | M3 (Claude): a result within 1e-6 relative error counts as exact and is exempt from "error must fall" (bands unchanged). The cantilever stress at L/2 is recorded, not gated, in the bench (mesh-noise-level errors); to mention in the M3 summary. |
+| 2026-12-17 | M3 (Claude): a result within 1e-6 relative error counts as exact and is exempt from "error must fall" (bands unchanged). |
+| 2026-12-17 | Owner (M3): "error must fall" stays strict while the error is above the fine-mesh band; once the earlier error is inside the band (1 % displacement / 3 % stress), a rise of up to a quarter of the band (0.25 / 0.75 percentage points) to the next size is allowed. Point stresses below ~1 % move ±0.3 % with the mesh. Bands unchanged. The cantilever stress is gated again (PR #54). |
 | 2026-12-17 | Owner (M3): FieldCraft (MIT/Apache) runs in the nightly CI only, from a pinned commit, never shipped. Comparison = time to reach 1 % and 5 % error, Tet10, on the cantilever, NAFEMS LE10 and bracket.step (bracket reference from a very fine mesh), 4–5 mesh sizes each. |
 | 2026-12-17 | Owner (M3): NAFEMS LE5 and LE3 (thin-shell tests) are built as solid models and shown on the scoreboard as "tracked", not gated, until shell elements exist. Unconfirmed details (LE5 point A side, mid-surface sizes; LE3 18° hole) go on the case sheets made in #44. |
 | 2026-12-17 | Owner (M3): solve checks show as one status-strip line ("Checks: all OK"), details on hover. |

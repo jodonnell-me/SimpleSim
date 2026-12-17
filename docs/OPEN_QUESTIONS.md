@@ -8,10 +8,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
    measured for the speed goal (Claude proposes in M3).
 3. **Built-in material list.** Exact materials and data sources for v1 (Claude proposes in M2).
 4. **Icons.** Icon set for the two-row toolbar (Claude proposes in M1; owner approves look).
-5. **Example tour scripts.** Wording and steps for each guided tour (M7).
+5. **Example tour scripts.** Wording and steps for each guided tour (M8).
 6. **Gmsh version.** Pin 4.13.1 like FEASolver unless a newer one is needed (M1).
-7. **2D and axisymmetric studies.** Not yet planned. Plane stress, plane strain and
-   axisymmetric studies solve thin plates and round parts (shafts, pressure vessels,
-   bushings) far faster than 3D. Needs: a 2D section of the part, a 2D mesh (Gmsh),
-   triangle elements, and 2D/axisymmetric loads and supports. Owner to decide where it
-   goes on the roadmap (Claude recommends: first item after 1.0).
+7. **2D section workflow.** Exactly how the user picks the 2D section (plane through the
+   part, flat face, which side of the axis) — Claude proposes a mock-up in M4.

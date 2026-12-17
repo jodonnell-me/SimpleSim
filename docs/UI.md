@@ -79,7 +79,8 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Study manager**, like Ansys Workbench: each study is a column of cells
   (Geometry, Material, Mesh, Fixtures, Loads, Results). Drag a cell to another study to
   **link** it, Ctrl+drag to **copy**. Linked cells are marked; right-click to unlink.
-  New study menu shows future study types greyed "coming soon".
+  New study menu: Static (3D), Static 2D — plane stress, plane strain, axisymmetric;
+  future study types greyed "coming soon".
 - The study manager **scrolls left/right** and **zooms in/out** (Ctrl+wheel, or a small
   zoom slider) so many studies fit in the small area; zoomed out, each study shows as a
   compact block with its name and status.
@@ -100,6 +101,14 @@ SolidWorks defaults, all rebindable in Settings:
 - On a face: add fixture here, add load here, measure, add to face group, hide.
 - On a tree item: edit, rename, suppress, delete, copy to another study.
 - Anywhere: **Ask AI about this** (sends the item to the Agent tab).
+
+## 2D studies
+- Creating a 2D study asks for the section: a plane through the part (placed like the
+  section view) or a flat face; axisymmetric also asks for the axis. The viewport shows the
+  2D shape flat, face-on.
+- Picking selects **edges** instead of faces; the work tree and editors say "edges".
+- Results: same plots, plus hoop stress for axisymmetric; a heads-up button spins an
+  axisymmetric result into 3D (full or a wedge) for viewing.
 
 ## Measure tool
 Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and mass.

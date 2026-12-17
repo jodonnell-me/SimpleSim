@@ -35,7 +35,15 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    geometry is built from published dimensions (in SolidCraft, exported to STEP in
    `verification/models/`) and targets are taken from public verification manuals
    (e.g. Code_Aster, CalculiX, Ansys verification manual).
-4. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
+4. **2D cases** (M4), same pass bands (Tri6 gated, Tri3 tracked):
+   - NAFEMS LE1 as a true plane-stress model: same 100 mm thickness and same 92.7 MPa
+     target as the 3D case.
+   - Lamé thick cylinder as axisymmetric and as plane strain.
+   - Kirsch plate with a hole as plane stress. The textbook factor of 3 is for an infinite
+     plate, so the target uses the published finite-width correction (Peterson's *Stress
+     Concentration Factors*), or a plate wide enough (≥ 20 hole diameters) that the
+     correction is below 0.5 %. The case sheet states which.
+5. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
    membrane**.
 
 ## Speed

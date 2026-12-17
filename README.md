@@ -18,7 +18,7 @@ the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
 | Document | What it covers |
 |---|---|
 | [VISION](docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](docs/ROADMAP.md) | Milestones M0–M8 to version 1.0 |
+| [ROADMAP](docs/ROADMAP.md) | Milestones M0–M9 to version 1.0 |
 | [STATUS](docs/STATUS.md) | What is done, in progress and next |
 | [DATA_MODEL](docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
 | [UI](docs/UI.md) | Window layout, toolbar, keys, panels |

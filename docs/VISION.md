@@ -22,7 +22,8 @@ design be better. The owner first, others later.
 When these conflict, accuracy wins. Accuracy trade-offs always go to the owner.
 
 ## Scope of version 1.0
-- **Static stress** only, made excellent. Solid elements (Tet4 draft, Tet10 high quality).
+- **Static stress** only, made excellent. Solid elements (Tet4 draft, Tet10 high quality),
+  plus **2D**: plane stress, plane strain and axisymmetric (Tri3 draft, Tri6 high quality).
 - One body per study; several parts and studies per project.
 - STEP/IGES import; meshing by Gmsh.
 - AI assistant (via MCP) that reads the model and **suggests** changes the user applies.

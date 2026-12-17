@@ -25,8 +25,10 @@ Project { format_version, name, display_units }
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
-└─ studies[]         Study { id, name, kind, part, material_cell, mesh_cell,
-                       fixture_cell, load_cell, solver_settings, status }
+├─ sections[]        Section { id, name, part, source, axes, axis? }   (2D studies)
+├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
+└─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
+                       mesh_cell, fixture_cell, load_cell, solver_settings, status }
 ```
 
 ### Parts and faces
@@ -36,9 +38,36 @@ Project { format_version, name, display_units }
   again after the part is re-imported or swapped.
 - v1: one body per part.
 
-### Face groups
+### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
   controls target a face group or a plain list of faces.
+- In 2D studies loads and supports act on **edges** of the 2D section, so the same idea
+  applies to edge groups. Edges get fingerprints like faces.
+
+### 2D and axisymmetric
+```
+Study.dimension = solid_3d | plane_stress { thickness } | plane_strain | axisymmetric
+Section { id, name, part, source: plane { origin, normal } | flat_face { face },
+          axes (in-plane u and v directions in world coordinates),
+          axis? (axisymmetric only: the symmetry axis, a line in the section plane) }
+```
+- `dimension` (and the plane-stress thickness) lives **only on the study**. Sections are a
+  project-level collection, so several studies can share one; a study points at one by id
+  (`section` is empty for 3D studies). Edge groups point at a section.
+- The 2D shape is the part cut by a plane, or one of its flat faces. Axisymmetric
+  sections must lie entirely on one side of the axis.
+- Internally a 2D section uses its own in-plane (u, v) coordinates. Axisymmetric uses
+  (r, a): r is the distance from the axis (r ≥ 0) and a is the position **along the
+  symmetry axis** — in-plane, not the world Z. Results map back to world coordinates for
+  display (and can be spun around the axis).
+- **Loads in 2D:**
+  - Axisymmetric forces are entered as the **total around the full circle**.
+  - Plane stress uses the study's thickness; plane strain is per unit thickness (1 mm).
+  - Pressures and stresses stay per unit area (MPa) and are never rescaled.
+  - Gravity is a body load on the whole section; in axisymmetric studies it can only act
+    along the axis.
+  - A displacement fixture's (x, y, z) becomes (u, v) in 2D, (r, a) in axisymmetric.
+- 3D-only items (no 2D equivalent): torque, bearing load, fixed hinge, remote load/mass.
 
 ### Materials
 - `E` Young's modulus, `ν` Poisson's ratio, `ρ` density, yield and ultimate strength.
@@ -63,6 +92,7 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
 Fixture { id, name, suppressed, target, kind }
 kind = fixed | roller (slides in the face plane) | hinge (rotates about a cylinder axis)
      | displacement { x?, y?, z? } | elastic { stiffness per area }
+target = faces / face group (3D) or edges / edge group (2D)
 ```
 
 ### Loads
@@ -76,7 +106,8 @@ Every item has a user-editable **name** and a **suppress** switch (temporarily o
 
 ### Mesh settings
 ```
-MeshSettings { element: tet4 (draft, default) | tet10 (high quality),
+MeshSettings { element: tet4 (draft, default) | tet10 (high quality)
+                        (2D: tri3 draft | tri6 high quality),
                size: auto | value, min_size, curvature (elements per circle),
                controls[]: { faces | sphere | box, size, growth } }
 ```

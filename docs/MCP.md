@@ -1,6 +1,6 @@
 # MCP: tools for AI assistants
 
-> **Stub.** Tools arrive in M6. This page will list every tool, its arguments and replies.
+> **Stub.** Tools arrive in M7. This page will list every tool, its arguments and replies.
 
 ## How it will work
 - **In the app:** an AI assistant (Claude Desktop, Claude Code, …) connects to the running

@@ -72,9 +72,10 @@ styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Al
 roller fixture and gravity; full material library (open question 3).
 
 Waiting for the owner (asked in the M1 summary):
-- Draft (Tet4) default mesh: on bracket.step its peak von Mises is about half the Tet10
-  value (108 vs 205 MPa), i.e. it under-estimates stress and over-estimates the factor of
-  safety. Keep the draft default with its warning, or change the default?
+- Draft mesh as the default: on bracket.step the draft mesh's peak stress is about half
+  the high-quality mesh's (108 vs 205 MPa), so it under-estimates stress and
+  over-estimates the factor of safety. Keep the draft default with its warning, or change
+  the default?
 - Legend position: bottom right of the 3D view (docs/UI.md sketch shows it on the left,
   where the work tree overlay sits). Keep right, or move left?
 

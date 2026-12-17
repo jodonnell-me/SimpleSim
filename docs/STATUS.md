@@ -10,7 +10,8 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #37 solve checks — done (PR #50)
 - #38 app: roller editor, checks line — done (PR #53)
 - #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
-- in review / building: #42 NAFEMS LE1/LE10 (PR #52), #41 textbook cases
+- #42 NAFEMS LE1/LE10 — done (PR #52)
+- in review / building: #41 textbook cases (PR #55)
 - then #43 MacNeal–Harder + Cook, #44 LE5/LE3 (tracked), #45 speed models, #46 FieldCraft
   comparison; release 0.3.0.
 
@@ -18,6 +19,11 @@ M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0
 the GitHub Releases page.
 
 ## Done
+- M3: NAFEMS LE1 (σyy at D = 92.7 MPa; Tet10 fine 0.15 %) and LE10 (σyy at D = −5.38 MPa;
+  Tet10 fine 0.48 %, uz held only on the outer mid-plane line via
+  `verification/models/nafems_le10_split.step`) gated in the nightly run. Published solid
+  results for LE10 (Abaqus −5.64, COMSOL −5.57) sit further from the target than ours;
+  reason not established — #42 / PR #52.
 - M3: automatic scoreboard `simplesim-bench scoreboard results.json --out docs/SCOREBOARD.md`
   (accuracy, Tet4 recorded, speed and draft-vs-high sections when present; JSON schema 2,
   reads 1); every PR runs the pr-level bench on Linux and uploads the scoreboard; nightly

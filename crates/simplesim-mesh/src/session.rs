@@ -484,11 +484,13 @@ impl Session {
     }
 
     /// Boolean operation of two OpenCASCADE solids: removes both inputs and returns the
-    /// tags of the resulting solids (`kind` 0 = cut, 1 = fuse, 2 = intersect).
+    /// tags of the resulting solids (`kind` 0 = cut, 1 = fuse, 2 = intersect, 3 = fragment:
+    /// every piece of both shapes).
     pub fn occ_boolean(&mut self, kind: u8, object: i32, tool: i32) -> Result<Vec<i32>, MeshError> {
         let op = match kind {
             0 => self.api.occ_cut,
             1 => self.api.occ_fuse,
+            3 => self.api.occ_fragment,
             _ => self.api.occ_intersect,
         };
         let obj = [3, object];

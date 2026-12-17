@@ -1,0 +1,41 @@
+name: Latest build
+
+# Every push to main builds the Windows package and replaces the rolling "latest"
+# pre-release. `Update SimpleSim.cmd` downloads it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: latest-build
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the package
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Check the packaged programs start
+        shell: pwsh
+        run: |
+          ./dist/SimpleSim/simplesim-cli.exe
+          ./dist/SimpleSim/simplesim.exe
+      - name: Replace the "latest" pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>$null
+          $notes = "Newest build of main ($env:GITHUB_SHA). Not a stable release. Unzip and run simplesim.exe."
+          gh release create latest dist/SimpleSim-windows-x64.zip --prerelease --title "Latest build" --notes $notes --target $env:GITHUB_SHA

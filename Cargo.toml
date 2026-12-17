@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/jodonnell-me/SimpleSim"
+authors = ["SimpleSim contributors"]
+rust-version = "1.85"
+
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+# Index loops are the clearest form for small dense FE matrices.
+needless_range_loop = "allow"
+
+# Dependencies are optimised even in debug builds: the solver is unusably slow otherwise.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.test]
+opt-level = 2
+
+[profile.release]
+lto = "thin"

@@ -1,0 +1,58 @@
+# Benchmarks: how accuracy and speed are proven
+
+> **Draft for owner review.** Reference values below are provisional until each is
+> checked against at least two published sources (built in M3).
+
+## Rules
+- Never loosen a tolerance or edit an expected value to make a test pass.
+- Every reference value cites its source (book, page or document section).
+- Accuracy gates apply to **Tet10** (high quality). **Tet4** (draft) errors are measured and
+  shown on the scoreboard but don't block changes.
+
+## Pass bands (Tet10)
+| Mesh | Displacement | Stress |
+|---|---|---|
+| Fine | within 1 % | within 3 % |
+| Default (automatic) | within 5 % | within 5 % |
+
+Every case also runs at three mesh sizes; the error must fall as the mesh gets finer.
+
+## The suite
+1. **Element checks** (round-off accuracy): patch test, rigid-body motion, symmetry.
+2. **Textbook answers:** cantilever, axial bar, thick-walled cylinder (Lamé), plate with a
+   hole (Kirsch), thick sphere under pressure, shaft in torsion.
+3. **NAFEMS standard benchmarks** (modelled with solids):
+
+| Case | Model | Load | Target (provisional) |
+|---|---|---|---|
+| LE1 | Quarter elliptic membrane, inner ellipse 2 × 1 m, outer 3.25 × 2.75 m, 0.1 m thick | 10 MPa outward on outer edge | σyy at D (2, 0) = 92.7 MPa |
+| LE10 | Same outline as a solid plate 0.6 m thick | 1 MPa on top face | σyy at D, top = −5.38 MPa |
+| LE5 | Z-section cantilever, 10 m long | Torque by flange shear forces at free end | σxx on web ≈ −108 MPa (to confirm) |
+| LE3 | Hemisphere R 10 m, 0.04 m thick, 18° hole | ±2 kN point loads at equator | uₓ at load = 0.185 m (thin-solid stress test) |
+| LE11 | Solid cylinder/sphere, temperature gradient | Thermal | σzz = −105 MPa (after thermal lands) |
+
+   Material for LE1/LE10/LE5: E = 210 GPa, ν = 0.3. The NAFEMS document is copyrighted;
+   geometry is built from published dimensions (in SolidCraft, exported to STEP in
+   `verification/models/`) and targets are taken from public verification manuals
+   (e.g. Code_Aster, CalculiX, Ansys verification manual).
+4. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
+   membrane**.
+
+## Speed
+- Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
+  peak memory.
+- Goal: **faster than FieldCraft at the same accuracy** (time to reach a given error), and
+  never more than 15 % slower than our previous build.
+- FieldCraft (github.com/tangency-labs/fieldcraft, Rust, MIT/Apache) runs headless
+  (`fieldcraft-cli run script.json`) on the same STEP files in CI.
+- Cloud machines vary by about ±10 %, so speed results are trends, not exact numbers.
+
+## Where it runs
+- **Every pull request** (GitHub Actions, Windows + Linux): element checks, textbook cases,
+  small NAFEMS meshes.
+- **Nightly:** full suite including ~1 M DOF models and FieldCraft; regenerates
+  `docs/SCOREBOARD.md`.
+
+## Background: other standard sets
+Ansys Verification Manual, Abaqus Benchmarks, Code_Aster and CalculiX test suites hold
+hundreds more cases with reference answers, to draw on as features grow.

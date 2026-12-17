@@ -1,0 +1,18 @@
+[package]
+name = "simplesim-cli"
+description = "Headless command line: run studies, benchmarks and the MCP server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "simplesim-cli"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

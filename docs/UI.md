@@ -1,0 +1,117 @@
+# User interface
+
+> **Draft for owner review.** Layout and look changes need the owner's OK.
+> Owner sketches: [whiteboard layout](ui/layout-sketch.jpeg) ·
+> [SolidWorks toolbar reference](ui/solidworks-toolbar.png).
+
+## Layout
+
+```
+┌ ⌂ 🗋 📂 💾 ↶ ↷ ⚙            SimpleSim – Bracket.ssim        [Search (S)]  Dark  Simple ┐
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
+│ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
+├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
+│ Work tree    │ Part info     [scale][section][style][sym] │ [Results][Agent][Props][Mat] │
+│ ▸ Part       │ [deformed][fit][max/min]      [iso] [cube] │                              │
+│ ▸ Material   │                                            │  tab content                 │
+│ ▸ Fixtures   │              3D viewport                   │                              │
+│ ▸ Loads      │                                            │                              │
+│ ▸ Mesh       │                                            │                              │
+│ ▸ Results    │   legend                                   │                              │
+│ ▸ Face groups│ z                                          │                              │
+│ ▸ Diagrams   │ └ x  (triad)                               │                              │
+├──────────────┴────────────────────────────────────────────┴──────────────────────────────┤
+│ Study manager:  [1 Geometry|Material|Mesh|Fixtures|Loads|Results] ──link──▶ [2 …]        │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ ▰▰▰▰▱▱▱ Solving 60% · about 4 s left · 120 000 equations · [Cancel]                     │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Resizable:** drag the right panel's edge left/right, the study manager's edge up/down,
+and the left tree's edge when it is a solid panel. Sizes are remembered per user.
+
+## Top
+- **Quick-access row:** home (start page), new, open, save, undo, redo, settings; the file
+  name; the **search bar** (finds commands); **Dark** and **Simple/Advanced** switches.
+- **Toolbar:** one bar, **no tabs and no big pictures**. Commands are small icon + label,
+  **stacked two high**, grouped left to right in workflow order:
+  `Import part / New study | Material, Face group / Fixture ▾, Load ▾ | Mesh / Run, Stop |
+  Plot ▾ / Diagram | Measure / Compare`.
+  Simple mode hides advanced commands. Studies are not tabs: they live in the study manager.
+
+## Left: work tree
+- Part → Material → Fixtures → External loads → Mesh → Results, plus Face groups and
+  Diagrams/Probes folders.
+- Each item shows a status (✓ ready, ⚠ needs attention) and a one-line summary
+  ("500 N on 2 faces").
+- Default: **translucent overlay** on the viewport to save room. Setting: solid,
+  collapsible panel.
+- **Editing** an item swaps the tree for its editor, exactly like the SolidWorks
+  PropertyManager: ✓ OK / ✗ Cancel at the top, a selection box that fills as faces are
+  clicked in the viewport, and a live preview of arrows and symbols.
+
+## Centre: 3D viewport
+- **Part info** (top left): part name, material, study status.
+- **Heads-up buttons** (top): scale readout/options, section view, display style (shaded /
+  with edges / wireframe / mesh), show/hide load and fixture symbols, deformed shape on/off
+  with scale, zoom to fit, max/min markers, isometric view, view cube (top right).
+- **Triad** (bottom left), Z up.
+- **Probe is always on** in results: click the model to read the value there.
+- Simple mode, draft results: one small line "Draft mesh – approximate · Re-run at high
+  quality". Accuracy warnings (sharp corners, thin walls) appear in Advanced mode only.
+
+## Right: tabbed panel
+- **Results:** all plots — von Mises, principal stresses, components; displacement total
+  and X/Y/Z; strain; factor of safety; reactions vs applied loads; shear/moment diagrams.
+- **Agent + MCP:** whether an AI is connected; the AI's suggestions as pending changes
+  (ghost preview in the viewport, **Apply / Reject**); a log of applied AI actions with
+  undo. New suggestions show a badge on the tab and a small toast; nothing pops open.
+  A built-in chat comes after 1.0.
+- **Properties:** details of the selected item.
+- **Materials:** searchable library, click to assign, edit/create (copy a built-in one),
+  property details with sources, favourites.
+
+## Bottom
+- **Study manager**, like Ansys Workbench: each study is a column of cells
+  (Geometry, Material, Mesh, Fixtures, Loads, Results). Drag a cell to another study to
+  **link** it, Ctrl+drag to **copy**. Linked cells are marked; right-click to unlink.
+  New study menu shows future study types greyed "coming soon".
+- **Progress strip:** stage and percent, time estimate, mesh/equation counts, Cancel.
+
+## Keys and mouse
+SolidWorks defaults, all rebindable in Settings:
+- Middle-drag rotate, Ctrl+middle-drag pan, wheel zoom, F zoom to fit.
+- Ctrl+1…7 standard views. Ctrl+N/O/S new/open/save. Ctrl+Z/Y undo/redo.
+- **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
+  Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
+- **Space** — orientation popup with a clickable view cube (faces, edges, corners).
+- Ctrl-click to add/remove faces; Alt-click hides a face while picking.
+
+## Right-click menus
+- On a face: add fixture here, add load here, measure, add to face group, hide.
+- On a tree item: edit, rename, suppress, delete, copy to another study.
+- Anywhere: **Ask AI about this** (sends the item to the Agent tab).
+
+## Measure tool
+Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and mass.
+
+## Results display
+- Default plots in the Results folder: von Mises stress, displacement, factor of safety
+  (max von Mises criterion).
+- **Colour-blind-safe** colour map by default; rainbow optional. Legend with units.
+- Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
+- Max/min pins and a hot-spot list (click to fly there). Section cuts, iso/clip by value.
+- **Shear and moment diagrams** between two picked points: the part is cut into slices
+  along the line; each slice's shear (3 directions), axial force, bending (2) and torque are
+  plotted against position.
+- **Compare:** 2–4 studies side by side, linked camera, same colour scale.
+
+## New users
+- Start page: recent projects, new from STEP, example project cards.
+- Guided tour overlay on each example, pointing at each button in turn.
+- Plain-English hover tooltips everywhere (can be turned off), with "learn more" links to
+  offline help pages.
+
+## Look
+Light mode by default, dark mode switch (remembered). Functional, uncluttered.

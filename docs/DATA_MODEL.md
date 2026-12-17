@@ -1,0 +1,122 @@
+# Data model
+
+> **Draft for owner review.** Nothing is built yet. Changes after M0 need a file-format
+> version bump and a migration.
+
+## Units and axes
+- Internally every number is an f64 in **mm, N, MPa (N/mm²)**, with mass in tonnes (t),
+  density in t/mm³ and time in seconds. This is a consistent set: no conversion factors in
+  the solver.
+- **Z is up**; gravity points in −Z by default.
+- The user picks display units per project: **mm-N-MPa** (default), **IPS** (in, lbf, psi)
+  or **SI** (m, N, Pa). Conversion happens only at the edges: the UI, MCP tools and
+  import/export. MCP numbers always carry their unit (`{"value": 50, "unit": "mm"}`).
+
+## Structure
+
+```
+Project { format_version, name, display_units }
+├─ parts[]           Part { id, name, step (embedded file + hash), faces[] }
+│                     Face { id, kind (plane | cylinder | cone | sphere | other),
+│                            area, centroid, normal or axis, radius, fingerprint }
+├─ face_groups[]     FaceGroup { id, name, part, faces[] }
+├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, notes, source }
+├─ material_cells[]  { id, name, material }          ┐  Project-level "cells".
+├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
+├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
+├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
+└─ studies[]         Study { id, name, kind, part, material_cell, mesh_cell,
+                       fixture_cell, load_cell, solver_settings, status }
+```
+
+### Parts and faces
+- A part is one STEP/IGES file, **embedded** in the project so it opens on any PC.
+- Every CAD face gets geometric facts (type, area, centre, normal/axis, radius) and a
+  **fingerprint** built from them. Fingerprints let fixtures and loads find "the same face"
+  again after the part is re-imported or swapped.
+- v1: one body per part.
+
+### Face groups
+- A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
+  controls target a face group or a plain list of faces.
+
+### Materials
+- `E` Young's modulus, `ν` Poisson's ratio, `ρ` density, yield and ultimate strength.
+- `source`: built-in or user. Built-in materials carry a source note for every value.
+- User materials live in the user's personal library (shared by all projects) and are
+  **copied into** each project that uses them, so the project is self-contained.
+- Built-in groups: metals (steels, stainless, aluminium, titanium), plastics, 3D-printing
+  materials (with a note that printed parts are weaker across layers).
+
+### Cells, linking and copying (the study manager)
+The bottom study manager shows each study as a column of cells, like Ansys Workbench:
+Geometry → Material → Mesh → Fixtures → Loads → Results.
+- **Drag** a cell onto another study = **link**: both studies point at the same cell.
+  Editing it changes both, and both become "needs re-run".
+- **Ctrl+drag** = **copy**: a new cell with a new id; afterwards independent.
+- Right-click **Unlink** on a linked cell = copy it for this study only.
+- Geometry works the same way: a study points at a part; swapping the part keeps fixtures
+  and loads where face-group names or fingerprints match, and lists the rest for review.
+
+### Fixtures
+```
+Fixture { id, name, suppressed, target, kind }
+kind = fixed | roller (slides in the face plane) | hinge (rotates about a cylinder axis)
+     | displacement { x?, y?, z? } | elastic { stiffness per area }
+```
+
+### Loads
+```
+Load { id, name, suppressed, target, kind }
+kind = force { vector or normal, total | per face } | pressure { value }
+     | gravity { acceleration } | torque { value, axis } | bearing { force }
+     | remote { point, force, moment, mass? }
+```
+Every item has a user-editable **name** and a **suppress** switch (temporarily off).
+
+### Mesh settings
+```
+MeshSettings { element: tet4 (draft, default) | tet10 (high quality),
+               size: auto | value, min_size, curvature (elements per circle),
+               controls[]: { faces | sphere | box, size, growth } }
+```
+Pressing Run with no settings meshes automatically at draft quality, as fast as possible.
+
+### Studies
+```
+Study { id, name, kind: static_stress, part, material_cell, mesh_cell,
+        fixture_cell, load_cell, solver_settings, status }
+status = up_to_date | needs_re_run | running | failed
+```
+Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
+
+### Runs (results)
+```
+Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timings }
+```
+- Held in memory. The latest run per study is kept; no run history in v1.
+- `inputs_hash` tells whether results still match the setup. After any change: re-run
+  automatically in the background if the last run took 10 s or less; otherwise grey the
+  results and show "Out of date – Run to update".
+- `checks`: automatic sanity checks on every solve (force balance, solver residual,
+  free-moving part detection before solving).
+
+## Commands and undo
+Every change is a **Command** (e.g. `AddFixture`, `SetMaterial`, `LinkCell`) run by the
+session. The GUI, MCP and command line all use the same commands. Unlimited undo/redo,
+including AI changes. In the app, AI changes arrive as **pending** commands that the user
+applies or rejects. Commands are serializable so they can be logged and tested.
+
+## The `.ssim` file
+A zip file:
+```
+project.json            readable setup: everything above except mesh and results
+parts/<part-id>.step    original CAD files, embedded
+runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in Save As/Export
+```
+- Mesh and results are **not saved by default** (small files; draft re-runs are quick).
+  Shipped examples include results so they open instantly.
+- Camera and panel layout are not saved; projects open to an isometric, fit view.
+- `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
+- Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
+  offers to restore it after a crash. The app asks before closing with unsaved changes.

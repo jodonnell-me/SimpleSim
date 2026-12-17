@@ -1,0 +1,70 @@
+# Roadmap to version 1.0
+
+> **Draft for owner review.** Usable first, simplest things first. Every milestone ends
+> in a build the owner can use. Most early work is porting FEASolver code onto the new
+> data model and commands.
+
+## M0 — Foundations
+- [x] Repository, licence, CI (Windows + Linux), "latest build" download, agent setup
+- [ ] Data model types (`simplesim-core`), with units (mm, N, MPa) and Z-up
+- [ ] Commands + unlimited undo/redo
+- [ ] `.ssim` save/open (format version 1), crash-safe writes
+- [ ] Headless command line: open a project, run commands
+
+## M1 — First usable build
+Final window layout (adjustable later), only the M1 buttons active.
+- [ ] Open a STEP/IGES part (Gmsh), see it in the viewport, orbit/pan/zoom
+- [ ] Pick faces; fixed fixture, force, pressure
+- [ ] Pick a material from a starter list
+- [ ] Automatic mesh: Tet4 draft (default), Tet10 high quality option
+- [ ] Run in the background with progress and Cancel
+- [ ] Plots: von Mises, displacement, factor of safety; deformed shape; legend; probe
+- [ ] Save/open project
+- [ ] Resizable right and bottom panels; light/dark
+
+## M2 — Everyday tools
+- [ ] Section view, max/min markers, display styles, symbols on/off
+- [ ] Space-bar view cube; S-key shortcut box with pinned tools
+- [ ] Measure tool
+- [ ] Face groups; Ctrl-click and Alt-click selection
+- [ ] Roller fixture, gravity load
+- [ ] Full material library (metals, plastics, 3D printing) and user materials
+
+## M3 — Trust (accuracy and speed proof)
+- [ ] Benchmark suite: analytical, NAFEMS LE1/LE10/LE5/LE3, MacNeal–Harder, Cook's membrane
+- [ ] Automatic scoreboard (`docs/SCOREBOARD.md`), nightly full run
+- [ ] FieldCraft speed/accuracy comparison
+- [ ] Solve checks: force balance, residual, free-moving part detection
+
+## M4 — Studies
+- [ ] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag
+- [ ] Compare studies side by side
+- [ ] Automatic re-run after changes (when the last run took ≤10 s)
+
+## M5 — Full static feature set
+- [ ] Fixtures: hinge, prescribed displacement, elastic support
+- [ ] Loads: torque, bearing, remote load/mass
+- [ ] Mesh controls (size slider, local faces, sphere/box), mesh quality plot
+- [ ] Strain, reactions, shear/moment diagrams, iso/clip, hot-spot list
+- [ ] Export VTU (ParaView), CSV, PNG
+- [ ] STEP re-import keeping fixtures and loads
+
+## M6 — AI assistant
+- [ ] MCP server in the app: read the model, suggest changes (Apply / Reject)
+- [ ] Agent tab: status, suggestions, log with undo; "Ask AI about this"
+- [ ] Headless MCP with full access (for automated testing)
+
+## M7 — Examples and help
+- [ ] Six examples: bracket, plate with hole, shaft in torsion, pressure tube,
+      two-study compare, NAFEMS LE10
+- [ ] Start page, guided tours, tooltips, offline help pages
+- [ ] Simple / Advanced mode
+
+## M8 — Release 1.0
+- [ ] Polish pass, performance pass
+- [ ] Autosave and crash recovery verified
+- [ ] Portable Windows zip, tagged v1.0
+
+## After 1.0
+PDF report · multibody (bonded) · built-in AI chat · thermal · frequency · buckling ·
+shells and beams · nonlinear and contact · CFD.

@@ -1,0 +1,48 @@
+# CLAUDE.md — rules for AI agents working on SimpleSim
+
+Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is next.
+
+## Who is who
+- **Owner** = project manager, not a programmer. Talk in plain English, no jargon.
+- **Claude (Opus)** handles all code, git, reviews and merges. Ask the owner only about:
+  1. accuracy trade-offs (anything that could make results less accurate),
+  2. GUI layout or look changes that differ from [docs/UI.md](docs/UI.md),
+  3. new dependencies or licences.
+- Agent roles and the build → review → merge loop: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+
+## Hard rules
+1. All code we write is **Rust**. Dependencies may be any language (e.g. Gmsh, C++).
+2. Licence is GPL-2.0-or-later. New dependencies need a GPL-compatible licence and owner OK.
+3. Every user action is an undoable **Command** in `simplesim-core`. GUI, MCP and CLI all go
+   through commands. No GUI-only features.
+4. Internal units are **mm, N, MPa** (mass t, time s), f64, **Z-up**. Convert only at the
+   edges (UI, MCP, file import/export).
+5. Never weaken a benchmark: never loosen a tolerance or edit an expected value. Every
+   reference value cites its source. Details: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+6. Never hide or change results silently.
+7. No network use by the app (no telemetry, no update checks). MCP is local only.
+8. User-facing text is plain English: "Displacement in X (UX)", "The part can move freely —
+   add a fixture". Simple mode stays uncluttered.
+9. Library code: no `unwrap()`/`expect()`; document public items; `unsafe` only in the
+   Gmsh wrapper, with a `// SAFETY:` comment.
+10. A file-format change bumps `format_version`, adds a migration and a test with an old file.
+
+## Done means
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo test --workspace` pass (CI runs them on Windows and Linux).
+- Reviewer approved. `docs/STATUS.md` updated. User-visible changes noted in `CHANGELOG.md`.
+
+## Git
+- Never commit straight to `main`. Branch `feat/…`, `fix/…`, `docs/…`, `chore/…`.
+- Conventional Commit titles (`feat: add pressure load`). One topic per PR.
+- After merging, sync the owner's local copy at `c:\dev\SimpleSim` (`git pull`).
+
+## Porting from FEASolver
+`c:\dev\FEASolver` (same owner, GPL) has working solver, Gmsh and viewer code. Port it
+piece by piece onto SimpleSim's data model and commands, with tests. Don't copy its file
+format or structure wholesale.
+
+## Key documents
+[VISION](docs/VISION.md) · [ROADMAP](docs/ROADMAP.md) · [DATA_MODEL](docs/DATA_MODEL.md) ·
+[UI](docs/UI.md) · [BENCHMARKS](docs/BENCHMARKS.md) · [MCP](docs/MCP.md) ·
+[OPEN_QUESTIONS](docs/OPEN_QUESTIONS.md)

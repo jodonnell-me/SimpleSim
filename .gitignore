@@ -1,0 +1,22 @@
+# Rust build output
+/target/
+
+# Gmsh SDK (fetched by scripts/fetch-gmsh.*, never committed)
+/third_party/gmsh/
+
+# Packaged builds and the owner's downloaded app
+/dist/
+/app/
+
+# Full-size originals of owner images (downscaled copies live in docs/ui/)
+/docs/ui/originals/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local Claude settings
+.claude/settings.local.json

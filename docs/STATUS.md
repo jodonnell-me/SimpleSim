@@ -3,9 +3,13 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M0 — Foundations is done** (version 0.0.2; the git tag `v0.0.2` could not be made from the cloud session — make it from the GitHub Releases page or a local session). Next is M1 — First usable build.
+**M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: setup — owner decisions recorded, workspace dependencies, Gmsh 4.13.1 in CI
+  (`scripts/fetch-gmsh.*`; `scripts/fetch-gmsh-pypi.sh` for cloud sessions that cannot
+  reach gmsh.info), `simplesim_core::run` (DisplayMesh, FeMesh, RunResults, RunControl,
+  study inputs hash).
 - M0: data model types in `simplesim-core` (units, Z-up, ids, 2D sections and edge
   groups, project checks) — #5 / PR #9.
 - M0: `.ssim` save/open — zip with `project.json` + embedded STEP files, format
@@ -40,6 +44,10 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner approved M1 libraries: Gmsh 4.13.1 SDK (GPL-2.0-or-later with an extra-permission exception; bundled, source published with releases), libloading (ISC), eframe/egui/egui-wgpu 0.38 + wgpu (MIT/Apache), glam (MIT/Apache), bytemuck (MIT/Apache/Zlib), faer (MIT), rfd (MIT), egui-phosphor (MIT/Apache), approx (tests, MIT/Apache). |
+| 2026-12-17 | Minimum Rust raised from 1.85 to 1.95 (needed by egui 0.38; owner OK). |
+| 2026-12-17 | Gmsh pinned at 4.13.1 (open question 6). Toolbar icons: Phosphor (open question 4). Result colour scale: Viridis by default, with a toggle for rainbow. |
+| 2026-12-17 | Runs (mesh + results) live in `simplesim_core::run`, not in project.json. Results are out of date when `study_inputs_hash` no longer matches the run's hash; renames don't count. Tet10 mid-edge nodes are stored in VTK order (`TET_EDGES`). |
 | 2026-12-17 | Owner approved M0 libraries: serde, serde_json, zip, thiserror, sha2, tempfile (tests only). All MIT or MIT/Apache. |
 | 2026-12-17 | `zip` pinned to version 2 (MIT, deflate only): newer versions need a newer Rust than the workspace minimum (1.85). |
 | 2026-12-17 | Undo uses whole-project snapshots (simple, always exact); heavy data (faces, STEP bytes) is shared so snapshots stay cheap. All object ids come from one project counter, so an id is unique across kinds. |

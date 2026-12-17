@@ -116,7 +116,7 @@ Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
-- **Colour-blind-safe** colour map by default; rainbow optional. Legend with units.
+- **Colour-blind-safe** colour map by default (Viridis); a toggle switches to rainbow. Legend with units.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
 - Max/min pins and a hot-spot list (click to fly there). Section cuts, iso/clip by value.
 - **Shear and moment diagrams** between two picked points: the part is cut into slices

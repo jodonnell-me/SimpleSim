@@ -7,6 +7,7 @@ pub mod file;
 pub mod geom;
 pub mod ids;
 pub mod model;
+pub mod run;
 pub mod session;
 pub mod units;
 pub mod validate;

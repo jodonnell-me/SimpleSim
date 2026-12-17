@@ -214,17 +214,33 @@ pub fn von_mises(s: &[f64; 6]) -> f64 {
         .sqrt()
 }
 
-/// Resolves a target to a sorted list of face ids (face groups expanded). Other
-/// targets (edges, body) are returned unchanged as `None`.
-fn resolved_faces(project: &Project, target: &Target) -> Option<Vec<FaceId>> {
-    let mut faces = match target {
-        Target::Faces { faces, .. } => faces.clone(),
-        Target::FaceGroup { group } => project.face_group(*group)?.faces.clone(),
-        _ => return None,
+/// What a target means for a run: face targets as a sorted face list (face groups
+/// expanded, order and duplicates ignored); other targets as they are.
+#[derive(Serialize)]
+enum TargetKey<'a> {
+    Faces(Vec<FaceId>),
+    Other(&'a Target),
+}
+
+fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
+    let faces = match target {
+        Target::Faces { faces, .. } => Some(faces.clone()),
+        Target::FaceGroup { group } => Some(
+            project
+                .face_group(*group)
+                .map(|g| g.faces.clone())
+                .unwrap_or_default(),
+        ),
+        _ => None,
     };
-    faces.sort();
-    faces.dedup();
-    Some(faces)
+    match faces {
+        Some(mut f) => {
+            f.sort();
+            f.dedup();
+            TargetKey::Faces(f)
+        }
+        None => TargetKey::Other(target),
+    }
 }
 
 /// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension, section,
@@ -240,12 +256,8 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         part_sha256: Option<&'a str>,
         material: Option<(f64, f64, f64, Option<f64>)>,
         mesh: &'a crate::model::MeshSettings,
-        fixtures: Vec<(
-            &'a Target,
-            Option<Vec<FaceId>>,
-            &'a crate::model::FixtureKind,
-        )>,
-        loads: Vec<(&'a Target, Option<Vec<FaceId>>, &'a crate::model::LoadKind)>,
+        fixtures: Vec<(TargetKey<'a>, &'a crate::model::FixtureKind)>,
+        loads: Vec<(TargetKey<'a>, &'a crate::model::LoadKind)>,
     }
     let s = project.study(study)?;
     let material = project
@@ -281,14 +293,14 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
             .fixtures
             .iter()
             .filter(|f| !f.suppressed)
-            .map(|f| (&f.target, resolved_faces(project, &f.target), &f.kind))
+            .map(|f| (target_key(project, &f.target), &f.kind))
             .collect(),
         loads: project
             .load_cell(s.load_cell)?
             .loads
             .iter()
             .filter(|l| !l.suppressed)
-            .map(|l| (&l.target, resolved_faces(project, &l.target), &l.kind))
+            .map(|l| (target_key(project, &l.target), &l.kind))
             .collect(),
     };
     let json = serde_json::to_vec(&inputs).ok()?;

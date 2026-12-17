@@ -105,8 +105,8 @@ SolidWorks defaults, all rebindable in Settings:
 Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and mass.
 
 ## Results display
-- Default plots in the Results folder: von Mises stress, displacement, factor of safety
-  (max von Mises criterion).
+- Von Mises stress is shown when results open. Displacement and factor of safety (max von
+  Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
 - **Colour-blind-safe** colour map by default; rainbow optional. Legend with units.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
 - Max/min pins and a hot-spot list (click to fly there). Section cuts, iso/clip by value.

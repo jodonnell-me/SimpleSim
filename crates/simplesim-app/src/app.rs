@@ -259,6 +259,10 @@ impl SimpleSimApp {
 
     /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y.
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        // While a question or message is on screen, the shortcuts must not act behind it.
+        if self.confirm.is_some() || self.error.is_some() {
+            return;
+        }
         let take = |key: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)))
         };

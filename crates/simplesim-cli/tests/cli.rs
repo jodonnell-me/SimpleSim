@@ -374,3 +374,152 @@ fn gmsh_reports_its_version() {
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stdout(&o).contains("Gmsh 4.13.1"), "{}", stdout(&o));
 }
+
+/// A 100 × 20 × 10 mm steel box, fixed at x = 0, 1000 N in +X on the x = 100 face.
+fn box_project(dir: &Path, quadratic: bool) -> PathBuf {
+    use simplesim_core::*;
+    let bytes = simplesim_mesh::testing::box_step([100.0, 20.0, 10.0]).unwrap();
+    let part = simplesim_mesh::import_cad("box.step", &bytes).unwrap();
+    let face_with_normal = |nx: f64| {
+        part.faces
+            .iter()
+            .find(|f| f.normal.is_some_and(|n| (n.x - nx).abs() < 1e-9))
+            .unwrap()
+            .id
+    };
+    let (min_x, max_x) = (face_with_normal(-1.0), face_with_normal(1.0));
+    let mut s = Session::new(Project::new("Box"));
+    let part_id = PartId(
+        s.apply(Command::AddPart {
+            name: "Box".into(),
+            step: StepFile::new("box.step", bytes),
+            faces: part.faces.clone(),
+        })
+        .unwrap()
+        .created[0],
+    );
+    let study = StudyId(
+        s.apply(Command::NewStudy {
+            name: "Study 1".into(),
+            dimension: Dimension::Solid3d,
+            part: Some(part_id),
+            section: None,
+        })
+        .unwrap()
+        .created[0],
+    );
+    let steel = MaterialId(
+        s.apply(Command::AddMaterial {
+            material: Material {
+                id: MaterialId(0),
+                name: "Steel".into(),
+                youngs_modulus: 200_000.0,
+                poisson_ratio: 0.3,
+                density: 7.85e-9,
+                yield_strength: Some(250.0),
+                ultimate_strength: None,
+                notes: String::new(),
+                source: MaterialSource::User,
+            },
+        })
+        .unwrap()
+        .created[0],
+    );
+    s.apply(Command::SetStudyMaterial {
+        study,
+        material: Some(steel),
+    })
+    .unwrap();
+    s.apply(Command::AddFixture {
+        study,
+        name: "Wall".into(),
+        target: Target::Faces {
+            part: part_id,
+            faces: vec![min_x],
+        },
+        kind: FixtureKind::Fixed,
+    })
+    .unwrap();
+    s.apply(Command::AddLoad {
+        study,
+        name: "Pull".into(),
+        target: Target::Faces {
+            part: part_id,
+            faces: vec![max_x],
+        },
+        kind: LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: Vec3::new(1000.0, 0.0, 0.0),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    })
+    .unwrap();
+    if quadratic {
+        s.apply(Command::SetMeshSettings {
+            study,
+            settings: MeshSettings {
+                element: ElementOrder::Quadratic,
+                ..MeshSettings::default()
+            },
+        })
+        .unwrap();
+    }
+    let path = dir.join(if quadratic { "box10.ssim" } else { "box4.ssim" });
+    simplesim_core::file::save(s.project(), &path).unwrap();
+    path
+}
+
+/// Reads "Label: (x, y, z) N" from the solve output.
+fn vector_line(text: &str, label: &str) -> [f64; 3] {
+    let line = text.lines().find(|l| l.starts_with(label)).unwrap();
+    let inside = &line[line.find('(').unwrap() + 1..line.find(')').unwrap()];
+    let v: Vec<f64> = inside
+        .split(',')
+        .map(|x| x.trim().parse().unwrap())
+        .collect();
+    [v[0], v[1], v[2]]
+}
+
+#[test]
+fn solve_runs_a_study_and_balances_forces() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    for quadratic in [false, true] {
+        let path = box_project(dir.path(), quadratic);
+        let o = cli(&["solve", s(&path)]);
+        assert_eq!(code(&o), 0, "{}", stderr(&o));
+        let text = stdout(&o);
+        assert!(
+            text.contains(if quadratic { "Tet10" } else { "Tet4" }),
+            "{text}"
+        );
+        let applied = vector_line(&text, "Applied load total");
+        let reaction = vector_line(&text, "Reaction total");
+        assert!((applied[0] - 1000.0).abs() < 1e-6, "{text}");
+        for k in 0..3 {
+            assert!((applied[k] + reaction[k]).abs() < 1e-3, "{text}");
+        }
+        let vm_line = text
+            .lines()
+            .find(|l| l.starts_with("Maximum von Mises"))
+            .unwrap();
+        assert!(!vm_line.contains(" 0.000000 MPa"), "{text}");
+        assert!(text.contains("Minimum factor of safety"), "{text}");
+    }
+}
+
+#[test]
+fn solve_explains_what_is_missing() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("empty.ssim");
+    assert_eq!(code(&cli(&["new", s(&path)])), 0);
+    let o = cli(&["solve", s(&path)]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("no study"), "{}", stderr(&o));
+    let o = cli(&["solve", s(&path), "--study", "Nope"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("Nope"), "{}", stderr(&o));
+}

@@ -41,21 +41,7 @@ pub struct ImportedPart {
 /// * `fingerprint`: kind, area, centroid and normal / axis / radius rounded to 1e-6
 ///   relative, so re-importing the same file gives the same text.
 pub fn import_cad(file_name: &str, bytes: &[u8]) -> Result<ImportedPart, MeshError> {
-    let ext = Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    if !matches!(ext.as_str(), "step" | "stp" | "iges" | "igs") {
-        return Err(MeshError::Input(format!(
-            "SimpleSim opens STEP and IGES files (.step, .stp, .iges, .igs), not \"{file_name}\"."
-        )));
-    }
-    if bytes.is_empty() {
-        return Err(MeshError::Input(format!(
-            "The file \"{file_name}\" is empty."
-        )));
-    }
+    let ext = cad_extension(file_name, bytes)?;
     let file = TempFile::write(&ext, bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;
@@ -82,6 +68,27 @@ pub fn import_cad(file_name: &str, bytes: &[u8]) -> Result<ImportedPart, MeshErr
         }
         other => other,
     })
+}
+
+/// The lower-case extension of a STEP/IGES file name, or an error in plain English when
+/// the name has another extension or the file is empty.
+pub(crate) fn cad_extension(file_name: &str, bytes: &[u8]) -> Result<String, MeshError> {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "step" | "stp" | "iges" | "igs") {
+        return Err(MeshError::Input(format!(
+            "SimpleSim opens STEP and IGES files (.step, .stp, .iges, .igs), not \"{file_name}\"."
+        )));
+    }
+    if bytes.is_empty() {
+        return Err(MeshError::Input(format!(
+            "The file \"{file_name}\" is empty."
+        )));
+    }
+    Ok(ext)
 }
 
 /// A temporary file, removed when dropped.
@@ -127,7 +134,11 @@ impl Drop for TempFile {
     }
 }
 
-fn open_solid(s: &mut Session, path: &Path, heal: bool) -> Result<Vec<(i32, i32)>, MeshError> {
+pub(crate) fn open_solid(
+    s: &mut Session,
+    path: &Path,
+    heal: bool,
+) -> Result<Vec<(i32, i32)>, MeshError> {
     s.clear()?;
     // Gmsh options persist, so set every one we rely on.
     s.set_string("Geometry.OCCTargetUnit", "MM")?;

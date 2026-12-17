@@ -18,6 +18,7 @@ pub mod fieldcraft;
 pub mod gate;
 pub mod run;
 pub mod sample;
+pub mod save;
 pub mod scoreboard;
 
 /// Crate version, from Cargo.

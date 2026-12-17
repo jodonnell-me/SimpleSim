@@ -13,11 +13,15 @@
 //!
 //! * This file: the data (written to JSON, read by the scoreboard), the interpolation, and
 //!   [`run_series`], which drives any [`Runner`] so that the logic is tested with a mock.
-//! * `models`: the three models and the real SimpleSim and FieldCraft runners.
+//! * [`models`]: the three models; [`simplesim`] and [`program`]: the two real runners.
 
 use crate::run::relative_error;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+pub mod models;
+pub mod program;
+pub mod simplesim;
 
 /// The two accuracy targets of the comparison, as relative errors: 5 % and 1 %.
 pub const TARGETS: [f64; 2] = [0.05, 0.01];
@@ -260,6 +264,132 @@ pub fn run_series(
     series
 }
 
+/// Runs the whole comparison: every model (or only `only`) with SimpleSim and with the
+/// `fieldcraft-cli` program at `cli`. A model FieldCraft cannot run the same way is
+/// recorded with the reason, never with made-up numbers.
+pub fn run_comparison(
+    cli: &Path,
+    commit: &str,
+    only: Option<&str>,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Comparison, String> {
+    let version = std::process::Command::new(cli)
+        .arg("--version")
+        .env("FIELDCRAFT_TELEMETRY", "0")
+        .output()
+        .map_err(|e| format!("Could not start {}: {e}", cli.display()))?;
+    if !version.status.success() {
+        return Err(format!("{} --version failed.", cli.display()));
+    }
+    let version = String::from_utf8_lossy(&version.stdout).trim().to_string();
+    let scratch = std::env::temp_dir().join(format!("simplesim-fieldcraft-{}", std::process::id()));
+    let mut models_out = Vec::new();
+    for model in models::all() {
+        if only.is_some_and(|n| n != model.name) {
+            continue;
+        }
+        let name = model.name;
+        let mut sim = simplesim::SimpleSimRunner::new(&model.case, model.measures.clone())
+            .map_err(|e| format!("{name}: {e}"))?;
+        let reference = match model.reference {
+            models::Reference::Case => ReferenceInfo {
+                value: model.case.measures[0].reference,
+                source: model.case.measures[0].source.clone(),
+            },
+            models::Reference::FineSimpleSim(size) => {
+                progress(&format!("{name}: SimpleSim reference at {size} mm"));
+                let r = sim
+                    .run(size)
+                    .map_err(|e| format!("{name}: the reference run failed: {e}"))?;
+                ReferenceInfo {
+                    value: r.value,
+                    source: format!(
+                        "SimpleSim, Tet10, element size {size} mm ({} unknowns); not a published value",
+                        r.equations
+                    ),
+                }
+            }
+        };
+        progress(&format!("{name}: SimpleSim"));
+        let simplesim = run_series(&mut sim, &model.sizes, reference.value, &mut |s| {
+            progress(&format!("{name}: SimpleSim, {s}"));
+        });
+        let mut note = model.note.to_string();
+        let fieldcraft = match model.fieldcraft {
+            Err(why) => {
+                note.push_str(&format!(" FieldCraft could not run this model: {why}"));
+                None
+            }
+            Ok(fc_model) => {
+                let dir = scratch.join(name);
+                match program::FieldcraftRunner::new(cli, &dir, name, fc_model) {
+                    Err(why) => {
+                        note.push_str(&format!(" FieldCraft could not run this model: {why}"));
+                        None
+                    }
+                    Ok(mut runner) => Some(run_series(
+                        &mut runner,
+                        &model.sizes,
+                        reference.value,
+                        &mut |s| progress(&format!("{name}: FieldCraft, {s}")),
+                    )),
+                }
+            }
+        };
+        models_out.push(ModelComparison {
+            model: name.into(),
+            quantity: model.quantity.into(),
+            unit: model.unit.into(),
+            reference,
+            simplesim,
+            fieldcraft,
+            note,
+        });
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    if models_out.is_empty() {
+        return Err("No model matched.".into());
+    }
+    Ok(Comparison {
+        schema_version: SCHEMA_VERSION,
+        fieldcraft_commit: commit.into(),
+        fieldcraft_version: version,
+        models: models_out,
+    })
+}
+
+/// A short text summary of `comparison` for the terminal.
+pub fn summary(comparison: &Comparison) -> String {
+    use std::fmt::Write as _;
+    let mut t = String::new();
+    for m in &comparison.models {
+        for target in TARGETS {
+            let ss = m.simplesim.time_to(target);
+            let fc = m
+                .fieldcraft
+                .as_ref()
+                .map_or("could not run".to_string(), |f| f.time_to(target).text());
+            let _ = writeln!(
+                t,
+                "{:<12} {:>3.0} %  SimpleSim {:<16} FieldCraft {}",
+                m.model,
+                100.0 * target,
+                ss.text(),
+                fc
+            );
+        }
+        let problems = m
+            .simplesim
+            .problems
+            .iter()
+            .chain(m.fieldcraft.iter().flat_map(|f| f.problems.iter()));
+        for p in problems {
+            let _ = writeln!(t, "    {p}");
+        }
+    }
+    t
+}
+
 /// Writes the comparison under [`JSON_KEY`] in the JSON object stored at `path` (the
 /// bench results file), keeping every other key as it is. A file that does not exist yet
 /// is created.
@@ -391,7 +521,10 @@ mod tests {
 
     #[test]
     fn nonsense_runs_are_ignored() {
-        let got = time_to_error(&[(f64::NAN, 0.0), (0.0, 0.0), (1.0, 0.2), (2.0, 0.02)], 0.05);
+        let got = time_to_error(
+            &[(f64::NAN, 0.0), (0.0, 0.0), (1.0, 0.2), (2.0, 0.02)],
+            0.05,
+        );
         let t = got.seconds().unwrap();
         assert!(t > 1.0 && t < 2.0, "{t}");
     }

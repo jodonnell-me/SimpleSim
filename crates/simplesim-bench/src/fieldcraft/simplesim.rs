@@ -10,21 +10,22 @@ use simplesim_core::ElementOrder;
 pub struct SimpleSimRunner {
     case: Case,
     prepared: Prepared,
-    measure: usize,
+    /// The measures whose values are averaged (one, or the four tip corners).
+    measures: Vec<usize>,
 }
 
 impl SimpleSimRunner {
-    /// Builds the project of `case` (through the same commands as the app) and picks the
-    /// measure at index `measure` as the quantity to read.
-    pub fn new(case: &Case, measure: usize) -> Result<SimpleSimRunner, String> {
-        if measure >= case.measures.len() {
-            return Err(format!("case '{}' has no measure {measure}", case.name));
+    /// Builds the project of `case` (through the same commands as the app). The quantity
+    /// read is the mean of the measures at indices `measures`.
+    pub fn new(case: &Case, measures: Vec<usize>) -> Result<SimpleSimRunner, String> {
+        if measures.is_empty() || measures.iter().any(|&m| m >= case.measures.len()) {
+            return Err(format!("case '{}' has no such measure", case.name));
         }
         let prepared = prepare(case).map_err(|e| e.to_string())?;
         Ok(SimpleSimRunner {
             case: case.clone(),
             prepared,
-            measure,
+            measures,
         })
     }
 }
@@ -42,11 +43,15 @@ impl Runner for SimpleSimRunner {
         if let Some(why) = record.failure {
             return Err(why);
         }
-        let value = record
-            .measures
-            .get(self.measure)
-            .and_then(|m| m.value)
-            .ok_or("the quantity could not be read")?;
+        let mut sum = 0.0;
+        for &i in &self.measures {
+            sum += record
+                .measures
+                .get(i)
+                .and_then(|m| m.value)
+                .ok_or("the quantity could not be read")?;
+        }
+        let value = sum / self.measures.len() as f64;
         Ok(RawRun {
             nodes: record.nodes,
             equations: record.equations,

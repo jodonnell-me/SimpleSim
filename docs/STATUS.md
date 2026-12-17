@@ -11,14 +11,35 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #38 app: roller editor, checks line — done (PR #53)
 - #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
 - #42 NAFEMS LE1/LE10 — done (PR #52)
-- in review / building: #41 textbook cases (PR #55)
-- then #43 MacNeal–Harder + Cook, #44 LE5/LE3 (tracked), #45 speed models, #46 FieldCraft
-  comparison; release 0.3.0.
+- #41 textbook cases — done (PR #55)
+- #43 MacNeal–Harder + Cook — done (PR #57)
+- #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
+- building: #45 speed, #46 FieldCraft, #59 automatic mesh resolves thin walls
+- then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: FieldCraft time-to-accuracy comparison (nightly only): `simplesim-bench fieldcraft --cli <fieldcraft-cli> --merge bench-nightly.json` runs the cantilever, NAFEMS LE10 and a bracket at 5 element sizes in both programs (Tet10), finds the time (mesh + solve) to 5 % and 1 % error by log-log interpolation and adds it to the results file; the scoreboard shows it as "FieldCraft comparison". FieldCraft is built in the nightly workflow from pinned commit 78e74b97ba11 (cached), never a Cargo dependency. The example `crates/simplesim-cli/examples/bracket.step` is an empty stub, so the bracket is `crates/simplesim-mesh/tests/data/bracket.step` — #46.
+- M3: NAFEMS LE5 (Z-section, σxx at A: Tet10 −109.0 to −109.6 MPa vs −108, 1–1.5 %, after PR #61
+  ended the flanges at the mid-surface width) and LE3 (hemisphere,
+  ux at A: Tet10 fine 183.4 mm vs 185, 0.87 %) as solid models, tracked not gated (owner
+  decision). LE3's 2 kN loads are the quarter-model loads. Unconfirmed points (LE5 point A,
+  mid-surface sizes, torque sign; LE3 18° hole) are on the case sheets — #44 / PR #58.
+- M3: MacNeal–Harder solid variants (straight bar ×4, curved beam ×2, twisted beam ×2, thick
+  cylinder ν = 0.49/0.499/0.4999) and Cook's membrane, all gated; Tet10 shows no locking at
+  ν = 0.4999. Geometry built in Rust (`Solid::prism`, `Solid::twisted_bar`). The straight-bar
+  twist fails the default (Auto) band (8.4 %) until #59 lands. Paper reference values were
+  written from memory and are marked "to be checked" — #43 / PR #57.
+- M3: textbook cases, all gated (Tet10 fine): Lamé thick cylinder (hoop 0.23 %, bore 0.01 %),
+  Kirsch plate with a hole (0.89 %), thick sphere (hoop 0.54 %, bore 0.04 %), shaft in
+  torsion (twist 0.001 %, shear 0.40 %); the bench takes force balance from the solver
+  checks. Textbook section numbers were written from memory and are marked "to be checked
+  against the book" — #41 / PR #55.
+- M3: `simplesim-bench save --case NAME --out case.ssim [--draft] [--size …]` saves a
+  benchmark as a project the app opens and runs (cases with a bench-only line support, such
+  as LE10, are refused).
 - M3: NAFEMS LE1 (σyy at D = 92.7 MPa; Tet10 fine 0.15 %) and LE10 (σyy at D = −5.38 MPa;
   Tet10 fine 0.48 %, uz held only on the outer mid-plane line via
   `verification/models/nafems_le10_split.step`) gated in the nightly run. Published solid
@@ -120,6 +141,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner (M3): MacNeal–Harder curved beam in-plane is gated against the closed-form curved-beam value 0.08856 (SimpleSim and two hand calculations agree to 0.05 %); the remembered paper value 0.08734 is recorded as unverified. Straight-bar twist uses Saint-Venant theory (0.0341) instead of the unverified paper value 0.03208. The default mesh must resolve thin walls (2–3 elements through the thickness), accepting slower runs on thin parts (#59). |
 | 2026-12-17 | M3 (Claude): force balance = size of (applied + reactions) divided by the largest of the applied size, the reactions size and the sum of nodal force sizes (so a pure torque or a movement-only study is judged fairly); OK below 0.1 %. Solver residual OK below 1e-6. Free-motion rank limit 1e-6 on singular values (a borderline case falls to the after-solve check instead of blocking a run). |
 | 2026-12-17 | M3 (Claude): a result within 1e-6 relative error counts as exact and is exempt from "error must fall" (bands unchanged). |
 | 2026-12-17 | Owner (M3): "error must fall" stays strict while the error is above the fine-mesh band; once the earlier error is inside the band (1 % displacement / 3 % stress), a rise of up to a quarter of the band (0.25 / 0.75 percentage points) to the next size is allowed. Point stresses below ~1 % move ±0.3 % with the mesh. Bands unchanged. The cantilever stress is gated again (PR #54). |

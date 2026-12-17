@@ -18,6 +18,7 @@ Usage:
   simplesim-bench fieldcraft --cli PATH-TO-fieldcraft-cli [--commit HASH] [--model NAME]
                              [--merge results.json] [--json comparison.json]
   simplesim-bench list
+  simplesim-bench save --case NAME --out case.ssim [--draft] [--size coarse|medium|fine|auto]
   simplesim-bench --version | help
 
 Exit code: 0 when every gate passes, 1 when a gate fails or a run cannot finish,
@@ -53,6 +54,10 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
             0
         }
         "run" => match cmd_run(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
+        "save" => match cmd_save(rest, out) {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
@@ -141,6 +146,45 @@ fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
     Ok(0)
 }
 
+fn cmd_save(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let (mut case, mut path, mut size) = (None, None, crate::run::SizeLabel::Medium);
+    let mut order = simplesim_core::ElementOrder::Quadratic;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))
+        };
+        match a.as_str() {
+            "--case" => case = Some(value("--case")?),
+            "--out" => path = Some(value("--out")?),
+            "--draft" => order = simplesim_core::ElementOrder::Linear,
+            "--size" => {
+                let v = value("--size")?;
+                size = crate::run::SizeLabel::ALL
+                    .into_iter()
+                    .find(|s| s.name() == v)
+                    .ok_or_else(|| {
+                        Failure::Usage(format!(
+                            "Size must be coarse, medium, fine or auto, not '{v}'."
+                        ))
+                    })?;
+            }
+            other => return Err(Failure::Usage(format!("Unknown option '{other}'."))),
+        }
+    }
+    let name = case.ok_or_else(|| Failure::Usage("--case is needed.".into()))?;
+    let path = path.ok_or_else(|| Failure::Usage("--out is needed.".into()))?;
+    let case = cases::all()
+        .into_iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| Failure::Other(format!("There is no case called '{name}'.")))?;
+    crate::save::save_case(&case, Path::new(&path), order, size).map_err(Failure::Other)?;
+    let _ = writeln!(out, "Saved '{name}' to {path}");
+    Ok(0)
+}
+
 /// `fieldcraft --cli PATH ...`: runs the FieldCraft time-to-accuracy comparison (nightly
 /// only) and stores it under the `fieldcraft` key of the results file given to `--merge`
 /// (and/or writes it alone to `--json`). The scoreboard picks it up from there.
@@ -162,7 +206,8 @@ fn cmd_fieldcraft(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
             other => return Err(Failure::Usage(format!("Unknown option '{other}'."))),
         }
     }
-    let cli = cli.ok_or_else(|| Failure::Usage("--cli needs the path to fieldcraft-cli.".into()))?;
+    let cli =
+        cli.ok_or_else(|| Failure::Usage("--cli needs the path to fieldcraft-cli.".into()))?;
     if merge.is_none() && json.is_none() {
         return Err(Failure::Usage(
             "Give --merge (a results file to add the comparison to) or --json (a file to write it to).".into(),

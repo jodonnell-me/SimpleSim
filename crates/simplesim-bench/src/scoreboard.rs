@@ -438,7 +438,11 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
                     cell(&m.model),
                     name,
                     p.size_mm,
-                    p.equations,
+                    if p.equations == 0 {
+                        "-".to_string()
+                    } else {
+                        p.equations.to_string()
+                    },
                     p.mesh_seconds,
                     p.solve_seconds,
                     p.value,
@@ -533,7 +537,10 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(text.contains("| 1 % | 20.00 s | 40.00 s | 2.0 x |"), "{text}");
+        assert!(
+            text.contains("| 1 % | 20.00 s | 40.00 s | 2.0 x |"),
+            "{text}"
+        );
         // A model FieldCraft could not run says so, and never shows a made-up number.
         assert!(
             text.contains("| nafems-le10 | stress in Y at D | -5.380000 MPa | 5 % | 4.00 s | could not run | - |"),

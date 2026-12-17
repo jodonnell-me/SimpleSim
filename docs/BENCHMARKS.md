@@ -55,7 +55,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
   error); faster is a plus. Never more than 15 % slower than our previous build.
 - FieldCraft (github.com/tangency-labs/fieldcraft, Rust, MIT/Apache) runs headless
   (`fieldcraft-cli run script.json`) on the same STEP files in the nightly CI only, built
-  from a pinned commit. "Same accuracy" = time (mesh + solve) for each tool to reach 5 %
+  from a pinned commit (the nightly workflow's `FIELDCRAFT_COMMIT`). "Same accuracy" = time (mesh + solve) for each tool to reach 5 %
   and 1 % error, Tet10, interpolated between 4–5 mesh sizes, on the cantilever, NAFEMS
   LE10 and bracket.step (reference: a very fine SimpleSim mesh).
 - Cloud machines vary by about ±10 %, so speed results are trends, not exact numbers.

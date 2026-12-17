@@ -1,0 +1,33 @@
+//! The benchmark cases. To add one, write a function that returns a [`Case`] in a new
+//! file here and list it in [`all`]. Every reference value needs a source (book and page
+//! or document section); never edit an expected value or a tolerance to make a case pass.
+
+mod bar;
+mod cantilever;
+
+pub use bar::bar;
+pub use cantilever::cantilever;
+
+use crate::case::Case;
+
+/// Every case, in the order they are run.
+pub fn all() -> Vec<Case> {
+    vec![bar(), cantilever()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_case_is_well_formed_and_names_are_unique() {
+        let cases = all();
+        let mut names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
+        for c in &cases {
+            assert!(c.check().is_ok(), "{:?}", c.check());
+        }
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), cases.len(), "duplicate case names");
+    }
+}

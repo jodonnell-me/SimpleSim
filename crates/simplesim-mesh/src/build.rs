@@ -218,7 +218,8 @@ mod tests {
         assert_eq!(n, 7);
         assert!((a - want).abs() < 1e-6 * want, "area {a} want {want}");
         // Two touching boxes fuse into one box.
-        let two = Solid::cuboid([0.0; 3], [10.0; 3]).fuse(Solid::cuboid([10.0, 0.0, 0.0], [10.0; 3]));
+        let two =
+            Solid::cuboid([0.0; 3], [10.0; 3]).fuse(Solid::cuboid([10.0, 0.0, 0.0], [10.0; 3]));
         let (n, a) = area_sum(&build_step(&two).unwrap());
         println!("fused boxes: {n} faces, area {a}");
         // 20 x 10 x 10 box: 2 (200 + 200 + 100) = 1000, however Gmsh splits the faces.

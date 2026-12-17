@@ -12,7 +12,7 @@ SimpleSim is checked against known answers: textbook formulas and published benc
 
 ## Summary
 
-Gated quantities that pass their bands: 2 of 3. The others are marked ✗ below.
+Gated quantities that pass their bands: 2 of 3. The others are marked ✗ below. 1 run did not finish; see below.
 
 ## Accuracy
 

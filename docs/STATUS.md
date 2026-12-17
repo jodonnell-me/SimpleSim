@@ -9,8 +9,8 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #39 bench crate (`simplesim-bench`): geometry builder, runner, gates, bar + cantilever — done (PR #49)
 - #37 solve checks — done (PR #50)
 - #38 app: roller editor, checks line — done (PR #53)
-- in review / building: #40 scoreboard + PR run + nightly (PR #51), #42 NAFEMS LE1/LE10
-  (PR #52), "error falls" rule change (owner decision), #41 textbook cases
+- #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
+- in review / building: #42 NAFEMS LE1/LE10 (PR #52), #41 textbook cases
 - then #43 MacNeal–Harder + Cook, #44 LE5/LE3 (tracked), #45 speed models, #46 FieldCraft
   comparison; release 0.3.0.
 
@@ -18,6 +18,11 @@ M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0
 the GitHub Releases page.
 
 ## Done
+- M3: automatic scoreboard `simplesim-bench scoreboard results.json --out docs/SCOREBOARD.md`
+  (accuracy, Tet4 recorded, speed and draft-vs-high sections when present; JSON schema 2,
+  reads 1); every PR runs the pr-level bench on Linux and uploads the scoreboard; nightly
+  workflow (03:17 UTC + manual) runs the full suite and commits docs/SCOREBOARD.md from
+  main only — #40 / PR #51.
 - M3: app — Roller in the toolbar Fixture ▾ menu (same editor as Fixed, one undo step, blue
   cone symbol); after a run the status strip shows "Checks: all OK" / "Checks: ⚠ N warning(s)"
   with each check on hover (Simple and Advanced) — #38 / PR #53. This also covers the roller

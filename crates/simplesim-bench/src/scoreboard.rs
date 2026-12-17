@@ -109,7 +109,7 @@ pub fn render(reports: &[Report]) -> String {
         "SimpleSim is checked against known answers: textbook formulas and published benchmark results, with the source of each reference shown. A gated quantity must stay inside its pass band (docs/BENCHMARKS.md). A tracked quantity is measured and shown, but not yet held to a band.\n"
     );
     write_run_information(&mut out, reports);
-    write_summary(&mut out, &gates);
+    write_summary(&mut out, &gates, failures.len());
     write_accuracy(&mut out, &rows, &gates);
     write_draft_mesh(&mut out, &rows);
     write_speed(&mut out, &mut speed);
@@ -160,7 +160,11 @@ fn write_run_information(out: &mut String, reports: &[Report]) {
     out.push('\n');
 }
 
-fn write_summary(out: &mut String, gates: &BTreeMap<(String, String), MeasureGate>) {
+fn write_summary(
+    out: &mut String,
+    gates: &BTreeMap<(String, String), MeasureGate>,
+    unfinished: usize,
+) {
     let gated = gates.values().filter(|g| g.gated).count();
     let passing = gates.values().filter(|g| g.gated && g.passed).count();
     let line = if gated == 0 {
@@ -171,6 +175,11 @@ fn write_summary(out: &mut String, gates: &BTreeMap<(String, String), MeasureGat
         format!(
             "Gated quantities that pass their bands: {passing} of {gated}. The others are marked ✗ below."
         )
+    };
+    let line = match unfinished {
+        0 => line,
+        1 => format!("{line} 1 run did not finish; see below."),
+        n => format!("{line} {n} runs did not finish; see below."),
     };
     let _ = writeln!(out, "## Summary\n\n{line}\n");
 }

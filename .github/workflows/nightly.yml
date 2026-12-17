@@ -46,7 +46,8 @@ jobs:
         if: always() && hashFiles('bench-nightly.json') != ''
         run: cargo run --release -p simplesim-bench -- scoreboard bench-nightly.json --out docs/SCOREBOARD.md
       - name: Commit the scoreboard when it changed
-        if: always()
+        # Only from main: a manual run on another branch must not push that branch to main.
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -55,7 +55,8 @@ fn coarse_meshes_run_and_give_the_right_kind_of_answer() {
             let (value, error) = (m.value.unwrap(), m.error.unwrap());
             assert!(value * m.reference > 0.0, "{}: wrong sign {value}", r.case);
             if r.element == "Tet10" {
-                assert!(error < 0.5, "{}: Tet10 error {error}", r.case);
+                // A sanity bound for the coarsest mesh, not a gate (the gates run nightly).
+                assert!(error < 0.25, "{}: Tet10 error {error}", r.case);
             }
         }
     }

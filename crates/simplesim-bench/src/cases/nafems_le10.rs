@@ -45,7 +45,7 @@ pub fn line_support(mesh: &FeMesh) -> Vec<(usize, usize)> {
 /// Case sheet
 ///
 /// * Geometry: `verification/models/nafems_le10_split.step`: the unchanged
-///   `nafems_le10.step` with its faces split at the mid-plane z = 0 (area and volume are
+///   `nafems_le10.step` with its faces split at the mid-plane z = 0 (the total face area is
 ///   identical; only extra CAD edges are added, so the line EE' can be supported).
 /// * Supports, as in NAFEMS: the face x = 0 has no movement in X; the face y = 0 has no
 ///   movement in Y; the outer curved face has no movement in X or Y; and the line EE'
@@ -61,9 +61,10 @@ pub fn line_support(mesh: &FeMesh) -> Vec<(usize, usize)> {
 ///   copied). Section numbers come from secondary listings; the manuals were not
 ///   available when this sheet was written.
 /// * Known published solid results for comparison (secondary listings): Abaqus C3D20
-///   fine mesh -5.64 MPa, COMSOL -5.57 MPa. Solid models land above the target in
-///   magnitude because the line support is singular near D, so the stress there keeps
-///   changing as the mesh is refined. This case is gated at the same bands as every
+///   fine mesh -5.64 MPa, COMSOL -5.57 MPa. Those are larger in magnitude than the
+///   target and than our fine Tet10 result (about -5.35); the reason is not established
+///   (D is about 1.25 m from the line support, so its singularity is not an obvious
+///   explanation). This case is gated at the same bands as every
 ///   other (docs/BENCHMARKS.md); a failure is reported, never tuned away.
 pub fn nafems_le10() -> Case {
     Case {

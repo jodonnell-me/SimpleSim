@@ -16,8 +16,8 @@ Membrane", "Thick Plate"), Altair OptiStruct verification problems OS-V 0010 (LE
 OS-V 0060 (LE10). The section numbers come from secondary listings; the manuals were not
 open when this was written, so each should be checked against the manual itself.
 Published LE10 solid-element results for comparison: Abaqus C3D20 fine mesh -5.64 MPa,
-COMSOL -5.57 MPa (the 3D answer lies above -5.38 MPa in size because the line support is
-singular near D).
+COMSOL -5.57 MPa. These are larger in magnitude than the target and than our fine Tet10
+result (about -5.35 MPa); the reason is not established.
 
 ## NAFEMS LE1 — elliptic membrane
 
@@ -57,7 +57,7 @@ singular near D).
 ## nafems_le10_split.step — LE10 with faces split at z = 0
 
 The same part as `nafems_le10.step` with each face that crosses the mid-plane split in
-two there (10 faces instead of 6; area and volume are identical). It exists only so Gmsh
+two there (10 faces instead of 6; total face area is identical). It exists only so Gmsh
 puts mesh nodes exactly on the line EE'. Made with
 `simplesim_mesh::testing::split_step_at_z(&nafems_le10_step, 0.0)`; the test
 `crates/simplesim-bench/tests/nafems_le.rs` checks the file against a fresh split. The

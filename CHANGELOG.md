@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- docs/SCOREBOARD.md: an automatic accuracy scoreboard, refreshed every night from the full benchmark run.
+- Roller support: Fixture ▾ → Roller holds a flat face so it can only slide along itself (for symmetry models). Shown as a blue cone.
+- After a run the status line shows "Checks: all OK" (or how many warnings); hover to see each check.
+- Every run now checks itself: a part that can move freely is caught before solving, with a message saying how it can move ("The part can spin about Z — add a fixture or roller."); after solving, force balance and solver accuracy are checked (`simplesim-cli solve` prints them).
 - New benchmark tool `simplesim-bench`: runs textbook test cases through the real mesher and solver and checks the answers against the published values.
 - The solver can now handle roller (symmetry) supports on flat faces, set movements per direction and a torque on faces. (The app's Fixture menu gets Roller in a later step.)
 

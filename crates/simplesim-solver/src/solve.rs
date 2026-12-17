@@ -6,13 +6,14 @@
 //! matrix and factorised by sparse Cholesky (faer). Ported from FEASolver
 //! `fea-core/src/{assembly,solve,bc,results}.rs`.
 
+use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
 use crate::loads::{self, EdgeMap, FaceLoad};
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, SymbolicSparseColMat};
 use faer::{Mat, Side};
-use simplesim_core::run::{FeMesh, Point, RunControl, Stage, TET_EDGES, von_mises};
+use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
     FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind,
     Material, Target,
@@ -54,6 +55,8 @@ pub struct SolvedFields {
     /// order; zero for suppressed ones. Where supports share a node, each constrained
     /// direction counts for the support that introduced it first.
     pub support_reactions: Vec<Point>,
+    /// What was checked after solving: residual and force balance.
+    pub checks: SolveChecks,
 }
 
 /// Why a solve did not produce results. The texts are shown to the user.
@@ -68,6 +71,11 @@ pub enum SolveError {
     /// The supports leave the part free to move.
     #[error("The part can move freely \u{2014} add a fixture.")]
     FreeToMove,
+    /// Found before solving: the supports leave these rigid-body motions free. Holds
+    /// the full message, e.g. "The part can slide in Y and spin about X \u{2014} add a
+    /// fixture or roller."
+    #[error("{0}")]
+    FreeMotion(String),
     /// A fixture or load acts on faces that do not exist in the mesh. Holds its name.
     #[error("'{0}' does not touch any face of the part. Pick its faces again.")]
     EmptyTarget(String),
@@ -141,6 +149,21 @@ impl SymCsc {
             row_idx,
             val: vec![0.0; nnz],
         }
+    }
+
+    /// y = K x for the symmetric matrix stored as its lower triangle.
+    fn mul_vec(&self, x: &[f64]) -> Vec<f64> {
+        let mut y = vec![0.0; self.n];
+        for c in 0..self.n {
+            for p in self.col_ptr[c]..self.col_ptr[c + 1] {
+                let (r, v) = (self.row_idx[p], self.val[p]);
+                y[r] += v * x[c];
+                if r != c {
+                    y[c] += v * x[r];
+                }
+            }
+        }
+        y
     }
 
     /// Adds `v` at (r, c). Entries above the diagonal are ignored (their mirror image
@@ -340,6 +363,12 @@ pub fn solve_with_extra_constraints(
     }
     let frames = cons.into_frames();
 
+    // Before any equations are built: do the supports hold the part against all six
+    // rigid-body motions? (The check after solving below stays as a backstop.)
+    if let Some(message) = checks::free_motion_message(&mesh.nodes, &frames) {
+        return Err(SolveError::FreeMotion(message));
+    }
+
     // Loads.
     let mut f = vec![0.0; n_dof];
     for load in input.loads.iter().filter(|l| !l.suppressed) {
@@ -501,6 +530,16 @@ pub fn solve_with_extra_constraints(
         }
     }
     let x = solve_cholesky(&k, &rhs)?;
+    // Solver accuracy: |K x - b| / |b| on the free equations.
+    let kx = k.mul_vec(&x);
+    let r_norm = kx
+        .iter()
+        .zip(&rhs)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        .sqrt();
+    let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
+    let residual = checks::relative_residual(r_norm, b_norm);
     let mut u = vec![0.0; n_dof];
     for node in 0..n_nodes {
         let mut q = [0.0; 3];
@@ -574,6 +613,11 @@ pub fn solve_with_extra_constraints(
     // Each constrained direction e carries the reaction (e . (internal - applied)) e.
     let mut reaction_total = [0.0; 3];
     let mut support_reactions = vec![[0.0; 3]; input.fixtures.len()];
+    // Sum of the nodal force magnitudes, the scale the force balance is judged against.
+    let mut force_scale: f64 = f
+        .chunks(3)
+        .map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt())
+        .sum();
     for (node, fr) in frames.iter().enumerate() {
         let Some(fr) = fr else { continue };
         let r = [
@@ -583,6 +627,7 @@ pub fn solve_with_extra_constraints(
         ];
         for kk in fr.n_free..3 {
             let c = dot3(fr.t[kk], r);
+            force_scale += c.abs();
             for i in 0..3 {
                 reaction_total[i] += c * fr.t[kk][i];
                 if let Some(o) = fr.owner[kk] {
@@ -599,6 +644,10 @@ pub fn solve_with_extra_constraints(
         reaction_total,
         applied_total,
         support_reactions,
+        checks: checks::make_checks(
+            residual,
+            checks::force_balance(applied_total, reaction_total, force_scale),
+        ),
     })
 }
 

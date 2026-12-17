@@ -15,8 +15,13 @@ use simplesim_solver::{SolveInput, SolvedFields};
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// Version of the JSON written by [`Report`]. Bumped when a field changes meaning.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Version of the JSON written by [`Report`]. Bumped when a field changes meaning or is
+/// added. Version 2 adds `source`, `info`, `speed` and `draft_vs_high`; version 1 files
+/// still read (the new fields take their defaults).
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The oldest version [`Report`] can be read from.
+pub const OLDEST_SCHEMA_VERSION: u32 = 1;
 
 /// How close (as a share of an element) a point may be to the mesh and still be read.
 /// Surface points have round-off and, on curved faces, a little geometric error.
@@ -112,6 +117,9 @@ pub struct MeasureResult {
     pub value: Option<f64>,
     /// The reference value.
     pub reference: f64,
+    /// Where the reference value comes from (empty in version 1 files).
+    #[serde(default)]
+    pub source: String,
     /// `|value - reference| / |reference|` (the absolute difference when the reference
     /// is zero).
     pub error: Option<f64>,
@@ -160,6 +168,66 @@ pub struct Report {
     pub records: Vec<RunRecord>,
     /// The gate result of every measured quantity.
     pub gates: Vec<MeasureGate>,
+    /// When, where and on what commit the run was made. Set by the command line; absent
+    /// in version 1 files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<RunInfo>,
+    /// Speed of each run (issue #45). Empty until the speed models run; the scoreboard
+    /// shows its section only when there are records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed: Vec<SpeedRecord>,
+    /// Draft (Tet4, default mesh) against high quality (Tet10, default mesh) values of
+    /// the same quantity. Empty until those cases run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_vs_high: Vec<DraftVsHigh>,
+}
+
+/// Where and when a run was made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunInfo {
+    /// The day of the run, UTC, as `YYYY-MM-DD`.
+    pub generated_on: String,
+    /// The git commit that was run (`unknown` when it could not be found).
+    pub commit: String,
+    /// Operating system and processor type, e.g. `linux x86_64`.
+    pub os: String,
+    /// Number of logical processors.
+    pub cpus: usize,
+}
+
+/// The speed of one run: how long meshing and solving took and how big the system was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedRecord {
+    /// Case name (the model).
+    pub case: String,
+    /// "Tet4" or "Tet10".
+    pub element: String,
+    /// Which mesh size.
+    pub size: SizeLabel,
+    /// Number of equations (degrees of freedom).
+    pub equations: usize,
+    /// Time spent meshing (s).
+    pub mesh_seconds: f64,
+    /// Time spent solving (s).
+    pub solve_seconds: f64,
+    /// Peak memory (MB); `None` when it was not measured.
+    pub peak_memory_mb: Option<f64>,
+}
+
+/// One quantity read from a draft (Tet4) run and from a high quality (Tet10) run at the
+/// default mesh size.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftVsHigh {
+    /// Case name.
+    pub case: String,
+    /// Measure name.
+    pub measure: String,
+    /// Unit of the values, e.g. "MPa" or "mm".
+    pub unit: String,
+    /// The draft value.
+    pub draft: f64,
+    /// The high quality value.
+    pub high: f64,
 }
 
 impl Report {
@@ -604,6 +672,7 @@ pub fn run_once(
             component: m.component,
             value,
             reference: m.reference,
+            source: m.source.clone(),
             error: value.map(|v| relative_error(v, m.reference)),
         });
     }
@@ -681,6 +750,9 @@ pub fn run_cases(cases: &[Case], level: Level, progress: &mut dyn FnMut(&str)) -
         simplesim_version: env!("CARGO_PKG_VERSION").to_string(),
         records,
         gates,
+        info: None,
+        speed: Vec::new(),
+        draft_vs_high: Vec::new(),
     }
 }
 
@@ -702,6 +774,9 @@ mod tests {
             level: Level::Pr,
             simplesim_version: "0".into(),
             records: Vec::new(),
+            info: None,
+            speed: Vec::new(),
+            draft_vs_high: Vec::new(),
             gates: vec![MeasureGate {
                 case: "demo".into(),
                 measure: "tip".into(),

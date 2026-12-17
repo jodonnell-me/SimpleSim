@@ -38,19 +38,20 @@ pub fn cantilever() -> Case {
 }
 
 /// The same cantilever, measuring the bending stress in the top fibre at mid-length
-/// against the flexure formula. **Not gated**: the Tet10 error of a stress read at one
-/// surface point is only 0.02 to 0.3 %, which is below the noise that comes from how
-/// Gmsh happens to place elements (it differs between machines), so "the error must fall
-/// from mesh to mesh" cannot be asked of it. It is recorded on every run. (The axial
-/// bar gates stress; the pass bands themselves are untouched.)
+/// against the flexure formula. Gated at the stress bands. The Tet10 error of a stress
+/// read at one surface point is only 0.02 to 0.3 %, and it moves by that much from mesh
+/// to mesh with where Gmsh happens to place elements (it differs between machines), so a
+/// strict "error must fall" would pass or fail by luck. Since the owner decision of
+/// 2026-12-17 a rise of up to 0.75 percentage points is allowed once the error is inside
+/// the 3 % stress band (see `gate.rs`), which makes this case meaningful to gate. The
+/// pass bands themselves are untouched.
 pub fn cantilever_stress() -> Case {
     let mut c = base();
     c.name = "cantilever-stress".into();
     c.description = "The same beam: bending stress in the top fibre at mid-length \
-                     (recorded, not gated)."
+                     (stress bands)."
         .into();
     c.measures.remove(0);
-    c.gated = false;
     c
 }
 

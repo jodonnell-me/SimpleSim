@@ -902,3 +902,86 @@ fn descriptions_are_plain_english() {
     assert_eq!(del.describe_in(s.project()), "Delete study 'Static 1'");
     assert_eq!(del.description(), "Delete item 3");
 }
+
+#[test]
+fn a_group_undoes_and_redoes_as_one_step() {
+    let mut s = Session::new(Project::new("P"));
+    let (part, study) = s
+        .apply_group("Import part 'Bracket'", |g| {
+            let part = PartId(g.apply(add_part())?.created[0]);
+            let study = StudyId(
+                g.apply(Command::NewStudy {
+                    name: "Study 1".into(),
+                    dimension: Dimension::Solid3d,
+                    part: Some(part),
+                    section: None,
+                })?
+                .created[0],
+            );
+            assert!(g.project().part(part).is_some());
+            Ok((part, study))
+        })
+        .unwrap();
+    let after = s.project().clone();
+    assert_eq!(s.undo_description(), Some("Import part 'Bracket'"));
+    assert!(s.is_modified());
+    assert_eq!(s.undo().as_deref(), Some("Import part 'Bracket'"));
+    assert!(s.project().parts.is_empty() && s.project().studies.is_empty());
+    assert!(!s.can_undo());
+    assert!(!s.is_modified());
+    assert_eq!(s.redo().as_deref(), Some("Import part 'Bracket'"));
+    assert_eq!(s.project(), &after);
+    assert_eq!(s.project().study(study).and_then(|st| st.part), Some(part));
+    assert_eq!(s.history().count(), 2);
+}
+
+#[test]
+fn a_failing_group_changes_nothing() {
+    let mut s = Session::new(Project::new("P"));
+    let before = s.project().clone();
+    let r = s.apply_group("Broken", |g| {
+        g.apply(add_part())?;
+        g.apply(Command::SetStudyPart {
+            study: StudyId(999),
+            part: None,
+        })
+    });
+    assert!(r.is_err());
+    assert_eq!(s.project(), &before);
+    assert!(!s.can_undo());
+    // An empty group adds no undo step.
+    s.apply_group("Nothing", |_| Ok(())).unwrap();
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn a_one_command_group_keeps_its_label_and_groups_track_saves_and_redo() {
+    let mut s = Session::new(Project::new("P"));
+    s.apply_group("Import part 'Bracket'", |g| g.apply(add_part()))
+        .unwrap();
+    s.undo();
+    assert_eq!(s.redo_description(), Some("Import part 'Bracket'"));
+    assert_eq!(s.redo().as_deref(), Some("Import part 'Bracket'"));
+    assert_eq!(s.undo_description(), Some("Import part 'Bracket'"));
+
+    // Saved, then a group: modified; undoing it: not modified.
+    s.mark_saved();
+    assert!(!s.is_modified());
+    s.apply_group("Rename twice", |g| {
+        g.apply(Command::SetProjectName { name: "A".into() })?;
+        g.apply(Command::SetProjectName { name: "B".into() })
+    })
+    .unwrap();
+    assert!(s.is_modified());
+    s.undo();
+    assert!(!s.is_modified());
+    assert!(s.can_redo());
+
+    // A new group clears the redo stack.
+    s.apply_group("Rename", |g| {
+        g.apply(Command::SetProjectName { name: "C".into() })
+    })
+    .unwrap();
+    assert!(!s.can_redo());
+    assert_eq!(s.project().name, "C");
+}

@@ -1,0 +1,450 @@
+//! Statuses for the work tree and the study manager: is each part of the study ready
+//! (✓) or does it need attention (⚠). Pure functions of the project and the study.
+
+use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyStatus};
+
+use crate::summary::{fixture_summary, fmt_number, load_summary};
+
+/// Whether an item is ready or needs attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    /// Ready (✓).
+    Ready,
+    /// Needs attention (⚠).
+    NeedsAttention,
+}
+
+impl Health {
+    /// Ready when `ok` is true.
+    pub fn from_bool(ok: bool) -> Self {
+        if ok {
+            Self::Ready
+        } else {
+            Self::NeedsAttention
+        }
+    }
+}
+
+/// One item listed under a work tree row (a fixture, a load, a face group).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeChild {
+    /// The item's name.
+    pub name: String,
+    /// One-line summary, shown on hover.
+    pub summary: String,
+}
+
+/// One row of the work tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    /// Row title, for example "Fixtures".
+    pub title: &'static str,
+    /// ✓ or ⚠.
+    pub health: Health,
+    /// One-line summary, shown on hover.
+    pub summary: String,
+    /// Items listed under the row.
+    pub children: Vec<TreeChild>,
+}
+
+/// Plain-English study status.
+pub fn study_status_text(status: StudyStatus) -> &'static str {
+    match status {
+        StudyStatus::UpToDate => "Results up to date",
+        StudyStatus::NeedsReRun => "Needs re-run",
+        StudyStatus::Running => "Running",
+        StudyStatus::Failed => "Last run failed",
+    }
+}
+
+/// The three lines of "Part info" in the viewport: part, material and study status.
+pub fn part_info(project: &Project, study: Option<&Study>) -> [String; 3] {
+    let part = study
+        .and_then(|s| s.part)
+        .and_then(|id| project.part(id))
+        .map_or_else(|| "none yet".to_owned(), |p| p.name.clone());
+    let material = study
+        .and_then(|s| project.material_cell(s.material_cell))
+        .and_then(|c| c.material)
+        .and_then(|m| project.material(m))
+        .map_or_else(|| "none chosen".to_owned(), |m| m.name.clone());
+    let status = study
+        .map(|s| study_status_text(s.status).to_owned())
+        .unwrap_or_else(|| "no study".to_owned());
+    [
+        format!("Part: {part}"),
+        format!("Material: {material}"),
+        format!("Study: {status}"),
+    ]
+}
+
+/// True if the study has a part.
+pub fn part_health(project: &Project, study: Option<&Study>) -> Health {
+    let ok = study
+        .and_then(|s| s.part)
+        .and_then(|id| project.part(id))
+        .is_some();
+    Health::from_bool(ok)
+}
+
+/// True if the study's material cell holds a material.
+pub fn material_health(project: &Project, study: Option<&Study>) -> Health {
+    let ok = study
+        .and_then(|s| project.material_cell(s.material_cell))
+        .and_then(|c| c.material)
+        .and_then(|m| project.material(m))
+        .is_some();
+    Health::from_bool(ok)
+}
+
+/// True if the study has at least one fixture that is not switched off.
+pub fn fixtures_health(project: &Project, study: Option<&Study>) -> Health {
+    let ok = study
+        .and_then(|s| project.fixture_cell(s.fixture_cell))
+        .is_some_and(|c| c.fixtures.iter().any(|f| !f.suppressed));
+    Health::from_bool(ok)
+}
+
+/// True if the study has at least one load that is not switched off.
+pub fn loads_health(project: &Project, study: Option<&Study>) -> Health {
+    let ok = study
+        .and_then(|s| project.load_cell(s.load_cell))
+        .is_some_and(|c| c.loads.iter().any(|l| !l.suppressed));
+    Health::from_bool(ok)
+}
+
+/// The mesh always has a default, so it is always ready.
+pub fn mesh_health(_project: &Project, _study: Option<&Study>) -> Health {
+    Health::Ready
+}
+
+/// True when the results match the set-up.
+pub fn results_health(_project: &Project, study: Option<&Study>) -> Health {
+    Health::from_bool(study.is_some_and(|s| s.status == StudyStatus::UpToDate))
+}
+
+/// The rows of the work tree for the active study, in display order.
+pub fn tree_rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
+    let part_name = study
+        .and_then(|s| s.part)
+        .and_then(|id| project.part(id))
+        .map(|p| p.name.clone());
+    let material_name = study
+        .and_then(|s| project.material_cell(s.material_cell))
+        .and_then(|c| c.material)
+        .and_then(|m| project.material(m))
+        .map(|m| m.name.clone());
+
+    let fixtures: Vec<TreeChild> = study
+        .and_then(|s| project.fixture_cell(s.fixture_cell))
+        .map(|c| {
+            c.fixtures
+                .iter()
+                .map(|f| TreeChild {
+                    name: f.name.clone(),
+                    summary: fixture_summary(project, f),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let loads: Vec<TreeChild> = study
+        .and_then(|s| project.load_cell(s.load_cell))
+        .map(|c| {
+            c.loads
+                .iter()
+                .map(|l| TreeChild {
+                    name: l.name.clone(),
+                    summary: load_summary(project, l),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mesh_summary = study
+        .and_then(|s| project.mesh_cell(s.mesh_cell))
+        .map(|c| {
+            let size = match c.settings.size {
+                MeshSize::Auto => "Automatic size".to_owned(),
+                MeshSize::Value { size } => format!("Element size {} mm", fmt_number(size)),
+            };
+            let kind = match c.settings.element {
+                ElementOrder::Linear => "draft",
+                ElementOrder::Quadratic => "high quality",
+            };
+            format!("{size}, {kind}")
+        })
+        .unwrap_or_else(|| "Automatic size, draft".into());
+    let face_groups: Vec<TreeChild> = project
+        .face_groups
+        .iter()
+        .map(|g| TreeChild {
+            name: g.name.clone(),
+            summary: format!("{} faces", g.faces.len()),
+        })
+        .collect();
+
+    vec![
+        TreeRow {
+            title: "Part",
+            health: part_health(project, study),
+            summary: part_name.unwrap_or_else(|| "No part yet".into()),
+            children: Vec::new(),
+        },
+        TreeRow {
+            title: "Material",
+            health: material_health(project, study),
+            summary: material_name.unwrap_or_else(|| "No material chosen".into()),
+            children: Vec::new(),
+        },
+        TreeRow {
+            title: "Fixtures",
+            health: fixtures_health(project, study),
+            summary: if fixtures.is_empty() {
+                "No fixtures yet".into()
+            } else {
+                format!("{} fixtures", fixtures.len())
+            },
+            children: fixtures,
+        },
+        TreeRow {
+            title: "External loads",
+            health: loads_health(project, study),
+            summary: if loads.is_empty() {
+                "No loads yet".into()
+            } else {
+                format!("{} loads", loads.len())
+            },
+            children: loads,
+        },
+        TreeRow {
+            title: "Mesh",
+            health: mesh_health(project, study),
+            summary: mesh_summary,
+            children: Vec::new(),
+        },
+        TreeRow {
+            title: "Results",
+            health: results_health(project, study),
+            summary: study
+                .map(|s| study_status_text(s.status).to_owned())
+                .unwrap_or_else(|| "No study yet".into()),
+            children: Vec::new(),
+        },
+        TreeRow {
+            title: "Face groups",
+            health: Health::Ready,
+            summary: if face_groups.is_empty() {
+                "No face groups yet".into()
+            } else {
+                format!("{} face groups", face_groups.len())
+            },
+            children: face_groups,
+        },
+        TreeRow {
+            title: "Diagrams and probes",
+            health: Health::Ready,
+            summary: "None yet".into(),
+            children: Vec::new(),
+        },
+    ]
+}
+
+/// The cells of a study column in the study manager: name and status.
+pub fn study_cells(project: &Project, study: &Study) -> Vec<(&'static str, Health)> {
+    vec![
+        ("Geometry", part_health(project, Some(study))),
+        ("Material", material_health(project, Some(study))),
+        ("Mesh", mesh_health(project, Some(study))),
+        ("Fixtures", fixtures_health(project, Some(study))),
+        ("Loads", loads_health(project, Some(study))),
+        ("Results", results_health(project, Some(study))),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use simplesim_core::{
+        Command, Dimension, Face, FaceId, FaceKind, FixtureKind, Material, MaterialId,
+        MaterialSource, PartId, Session, StepFile, Target, Vec3,
+    };
+
+    fn face(id: u32) -> Face {
+        Face {
+            id: FaceId(id),
+            kind: FaceKind::Plane,
+            area: 10.0,
+            centroid: Vec3::new(0.0, 0.0, 0.0),
+            normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+            axis: None,
+            radius: None,
+            fingerprint: format!("plane {id}"),
+        }
+    }
+
+    fn statuses(project: &Project) -> Vec<(&'static str, Health)> {
+        let study = project.studies.first();
+        tree_rows(project, study)
+            .into_iter()
+            .map(|r| (r.title, r.health))
+            .collect()
+    }
+
+    fn health_of(list: &[(&'static str, Health)], title: &str) -> Health {
+        list.iter().find(|(t, _)| *t == title).unwrap().1
+    }
+
+    #[test]
+    fn part_info_says_none_yet_for_an_empty_study() {
+        let project = Project::new("p");
+        let lines = part_info(&project, None);
+        assert_eq!(lines[0], "Part: none yet");
+        assert_eq!(lines[1], "Material: none chosen");
+        assert_eq!(lines[2], "Study: no study");
+    }
+
+    #[test]
+    fn empty_project_needs_attention_except_mesh() {
+        let mut session = Session::new(Project::new("p"));
+        session
+            .apply(Command::NewStudy {
+                name: "Study 1".into(),
+                dimension: Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+        let list = statuses(session.project());
+        assert_eq!(health_of(&list, "Part"), Health::NeedsAttention);
+        assert_eq!(health_of(&list, "Material"), Health::NeedsAttention);
+        assert_eq!(health_of(&list, "Fixtures"), Health::NeedsAttention);
+        assert_eq!(health_of(&list, "External loads"), Health::NeedsAttention);
+        assert_eq!(health_of(&list, "Mesh"), Health::Ready);
+        assert_eq!(health_of(&list, "Results"), Health::NeedsAttention);
+    }
+
+    #[test]
+    fn full_set_up_is_ready_except_results_until_run() {
+        let mut session = Session::new(Project::new("p"));
+        session
+            .apply(Command::NewStudy {
+                name: "Study 1".into(),
+                dimension: Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+        let study = session.project().studies[0].id;
+        let part = session
+            .apply(Command::AddPart {
+                name: "Bracket".into(),
+                step: StepFile::new("b.step", b"x".to_vec()),
+                faces: vec![face(1), face(2)],
+            })
+            .unwrap()
+            .created[0];
+        session
+            .apply(Command::SetStudyPart {
+                study,
+                part: Some(PartId(part)),
+            })
+            .unwrap();
+        let material = session
+            .apply(Command::AddMaterial {
+                material: Material {
+                    id: MaterialId(0),
+                    name: "Steel".into(),
+                    youngs_modulus: 200_000.0,
+                    poisson_ratio: 0.3,
+                    density: 7.85e-9,
+                    yield_strength: Some(250.0),
+                    ultimate_strength: None,
+                    notes: String::new(),
+                    source: MaterialSource::User,
+                },
+            })
+            .unwrap()
+            .created[0];
+        session
+            .apply(Command::SetStudyMaterial {
+                study,
+                material: Some(MaterialId(material)),
+            })
+            .unwrap();
+        session
+            .apply(Command::AddFixture {
+                study,
+                name: "Base".into(),
+                target: Target::Faces {
+                    part: PartId(part),
+                    faces: vec![FaceId(1)],
+                },
+                kind: FixtureKind::Fixed,
+            })
+            .unwrap();
+        session
+            .apply(Command::AddLoad {
+                study,
+                name: "Push".into(),
+                target: Target::Faces {
+                    part: PartId(part),
+                    faces: vec![FaceId(2)],
+                },
+                kind: simplesim_core::LoadKind::Pressure { value: 1.0 },
+            })
+            .unwrap();
+
+        let list = statuses(session.project());
+        assert_eq!(health_of(&list, "Part"), Health::Ready);
+        assert_eq!(health_of(&list, "Material"), Health::Ready);
+        assert_eq!(health_of(&list, "Fixtures"), Health::Ready);
+        assert_eq!(health_of(&list, "External loads"), Health::Ready);
+        assert_eq!(health_of(&list, "Mesh"), Health::Ready);
+        assert_eq!(health_of(&list, "Results"), Health::NeedsAttention);
+
+        let rows = tree_rows(session.project(), session.project().studies.first());
+        let fixtures = rows.iter().find(|r| r.title == "Fixtures").unwrap();
+        assert_eq!(fixtures.children[0].summary, "Fixed on 1 face");
+        let loads = rows.iter().find(|r| r.title == "External loads").unwrap();
+        assert_eq!(loads.children[0].summary, "Pressure 1 MPa on 1 face");
+    }
+
+    #[test]
+    fn switching_off_the_only_fixture_needs_attention() {
+        let mut session = Session::new(Project::new("p"));
+        session
+            .apply(Command::NewStudy {
+                name: "Study 1".into(),
+                dimension: Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+        let study = session.project().studies[0].id;
+        let fixture = session
+            .apply(Command::AddFixture {
+                study,
+                name: "Base".into(),
+                target: Target::Body,
+                kind: FixtureKind::Fixed,
+            })
+            .unwrap()
+            .created[0];
+        let project = session.project().clone();
+        assert_eq!(
+            fixtures_health(&project, project.studies.first()),
+            Health::Ready
+        );
+        session
+            .apply(Command::SetSuppressed {
+                id: fixture,
+                suppressed: true,
+            })
+            .unwrap();
+        let project = session.project().clone();
+        assert_eq!(
+            fixtures_health(&project, project.studies.first()),
+            Health::NeedsAttention
+        );
+    }
+}

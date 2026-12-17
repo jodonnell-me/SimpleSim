@@ -1,0 +1,508 @@
+//! The application: window state, the commands behind the buttons, the "Save changes?"
+//! and error dialogs, and the top-level layout.
+//!
+//! Every change to the project goes through [`Document::apply`] (simplesim-core
+//! commands). Toolbar buttons that are not connected yet set [`SimpleSimApp::pending_action`];
+//! [`SimpleSimApp::handle_pending_action`] is where later issues handle them.
+
+use std::path::{Path, PathBuf};
+
+use egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, RichText, Theme, ViewportCommand};
+
+use crate::actions::Action;
+use crate::document::Document;
+use crate::layout;
+use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
+
+/// Name of the file-type filter in the open and save dialogs.
+const FILTER_NAME: &str = "SimpleSim project (*.ssim)";
+
+/// The right panel's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightTab {
+    /// Results and plots.
+    #[default]
+    Results,
+    /// The AI assistant.
+    Agent,
+    /// Details of the selected item.
+    Properties,
+    /// The material library.
+    Materials,
+}
+
+impl RightTab {
+    /// All tabs, in display order.
+    pub const ALL: [RightTab; 4] = [
+        Self::Results,
+        Self::Agent,
+        Self::Properties,
+        Self::Materials,
+    ];
+
+    /// Tab title.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Results => "Results",
+            Self::Agent => "Agent",
+            Self::Properties => "Properties",
+            Self::Materials => "Materials",
+        }
+    }
+}
+
+/// Something that would throw away unsaved changes. It waits for the "Save changes?"
+/// answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discard {
+    /// Start a new project.
+    New,
+    /// Open another project.
+    Open,
+    /// Close the window.
+    Close,
+}
+
+/// The whole application state.
+pub struct SimpleSimApp {
+    /// The open project and its undo history.
+    pub doc: Document,
+    /// Remembered window settings.
+    pub settings: UiSettings,
+    /// The toolbar action clicked this frame, waiting to be handled.
+    pub pending_action: Option<Action>,
+    /// The one-line note in the progress strip.
+    pub status_note: String,
+    /// The tab chosen in the right panel.
+    pub right_tab: RightTab,
+    /// A change that waits for the "Save changes?" answer.
+    pub confirm: Option<Discard>,
+    /// A message waiting for the user to acknowledge it.
+    pub error: Option<String>,
+    /// Set once the user has chosen to close without saving.
+    allow_close: bool,
+    /// The window title last sent to the window.
+    last_title: String,
+}
+
+impl SimpleSimApp {
+    /// Builds the app, applies the font set-up and the saved settings, and opens
+    /// `startup` if one was given on the command line.
+    pub fn new(cc: &eframe::CreationContext<'_>, startup: Option<PathBuf>) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        cc.egui_ctx.set_fonts(fonts);
+
+        let settings = cc
+            .storage
+            .and_then(|s| eframe::get_value::<UiSettings>(s, STORAGE_KEY))
+            .unwrap_or_default();
+        let mut app = Self::with_settings(settings);
+        if let Some(path) = startup {
+            app.open_path(&path);
+        }
+        app
+    }
+
+    /// An app with a new, empty project and the given settings (no window needed).
+    pub fn with_settings(settings: UiSettings) -> Self {
+        Self {
+            doc: Document::new(),
+            settings: settings.clamped(),
+            pending_action: None,
+            status_note: "Ready".into(),
+            right_tab: RightTab::default(),
+            confirm: None,
+            error: None,
+            allow_close: false,
+            last_title: String::new(),
+        }
+    }
+
+    /// Opens a project file, or shows a plain-English error. Callers check for unsaved
+    /// changes first.
+    pub fn open_path(&mut self, path: &Path) {
+        match Document::open(path) {
+            Ok(doc) => {
+                self.doc = doc;
+                self.status_note = format!("Opened {}", self.doc.display_name());
+            }
+            Err(e) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.error = Some(format!("Could not open '{name}'. {e}"));
+            }
+        }
+    }
+
+    /// Runs the toolbar action that was clicked this frame. In this issue none of them
+    /// is connected yet: the progress strip says so. Later issues replace the body.
+    pub fn handle_pending_action(&mut self) {
+        if let Some(action) = self.pending_action.take() {
+            self.status_note = action.not_connected_note();
+        }
+    }
+
+    /// New project (Ctrl+N), after the "Save changes?" question if needed.
+    pub fn request_new(&mut self) {
+        self.request_discard(Discard::New);
+    }
+
+    /// Open project (Ctrl+O), after the "Save changes?" question if needed.
+    pub fn request_open(&mut self) {
+        self.request_discard(Discard::Open);
+    }
+
+    /// Does `what` now if there are no unsaved changes, otherwise asks first.
+    fn request_discard(&mut self, what: Discard) {
+        if self.doc.is_modified() {
+            self.confirm = Some(what);
+        } else {
+            self.perform(what, None);
+        }
+    }
+
+    /// Carries out a discard. `ctx` is needed only to close the window.
+    fn perform(&mut self, what: Discard, ctx: Option<&egui::Context>) {
+        match what {
+            Discard::New => {
+                self.doc = Document::new();
+                self.status_note = "Started a new project".into();
+            }
+            Discard::Open => {
+                if let Some(path) = pick_open_path() {
+                    self.open_path(&path);
+                }
+            }
+            Discard::Close => {
+                self.allow_close = true;
+                if let Some(ctx) = ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    /// Save (Ctrl+S). Asks for a file name first if the project has none. Returns true
+    /// when the project was saved.
+    pub fn save(&mut self) -> bool {
+        if self.doc.path().is_none() {
+            return self.save_as();
+        }
+        match self.doc.save() {
+            Ok(saved) => {
+                self.status_note = format!("Saved {}", self.doc.display_name());
+                saved
+            }
+            Err(e) => {
+                self.error = Some(format!("Could not save '{}'. {e}", self.doc.display_name()));
+                false
+            }
+        }
+    }
+
+    /// Save As: always asks for a file name. Returns true when the project was saved.
+    pub fn save_as(&mut self) -> bool {
+        match pick_save_path(&self.doc.display_name()) {
+            Some(path) => self.save_to(&path),
+            None => false,
+        }
+    }
+
+    /// Saves the project to `path`, or shows a plain-English error. Returns true when
+    /// the project was saved.
+    pub fn save_to(&mut self, path: &Path) -> bool {
+        match self.doc.save_to(path) {
+            Ok(()) => {
+                self.status_note = format!("Saved {}", self.doc.display_name());
+                true
+            }
+            Err(e) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.error = Some(format!("Could not save '{name}'. {e}"));
+                false
+            }
+        }
+    }
+
+    /// Undo (Ctrl+Z).
+    pub fn undo(&mut self) {
+        if let Some(desc) = self.doc.undo() {
+            self.status_note = format!("Undid: {desc}");
+        }
+    }
+
+    /// Redo (Ctrl+Y).
+    pub fn redo(&mut self) {
+        if let Some(desc) = self.doc.redo() {
+            self.status_note = format!("Redid: {desc}");
+        }
+    }
+
+    /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let take = |key: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)))
+        };
+        if take(Key::N) {
+            self.request_new();
+        }
+        if take(Key::O) {
+            self.request_open();
+        }
+        if take(Key::S) {
+            self.save();
+        }
+        if take(Key::Z) {
+            self.undo();
+        }
+        if take(Key::Y) {
+            self.redo();
+        }
+    }
+
+    /// Catches the window's close button while there are unsaved changes.
+    fn intercept_close(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && self.doc.is_modified() && !self.allow_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.confirm = Some(Discard::Close);
+        }
+    }
+
+    /// Keeps the window title in step with the file name and the `*`.
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let title = self.doc.title();
+        if title != self.last_title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+    }
+
+    /// The "Save changes?" question and the error message.
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(what) = self.confirm {
+            let question = format!("Save changes to \"{}\"?", self.doc.display_name());
+            let mut choice = None;
+            let modal = Modal::new(Id::unique("save changes question")).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new(question).strong().size(16.0));
+                ui.add_space(4.0);
+                ui.label("Your changes will be lost if you don't save them.");
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Save").strong()).clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Don't save").clicked() {
+                        choice = Some(false);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = None;
+                        self.confirm = None;
+                    }
+                });
+            });
+            if modal.should_close() {
+                self.confirm = None;
+            }
+            match choice {
+                Some(true) => {
+                    self.confirm = None;
+                    // If the save failed or was cancelled, the project is still modified:
+                    // do not throw it away.
+                    if self.save() && !self.doc.is_modified() {
+                        self.perform(what, Some(ctx));
+                    }
+                }
+                Some(false) => {
+                    self.confirm = None;
+                    self.perform(what, Some(ctx));
+                }
+                None => {}
+            }
+        }
+
+        if let Some(message) = self.error.clone() {
+            let mut dismissed = false;
+            let modal = Modal::new(Id::unique("error message")).show(ctx, |ui| {
+                ui.set_width(360.0);
+                ui.label(RichText::new(&message).size(15.0));
+                ui.add_space(10.0);
+                if ui.button("OK").clicked() {
+                    dismissed = true;
+                }
+            });
+            if dismissed || modal.should_close() {
+                self.error = None;
+            }
+        }
+    }
+}
+
+impl eframe::App for SimpleSimApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        ctx.set_theme(if self.settings.dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        });
+        self.intercept_close(&ctx);
+        self.shortcuts(&ctx);
+        self.sync_title(&ctx);
+
+        egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
+        egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
+        egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(self, ui));
+        let study = egui::Panel::bottom("study_manager")
+            .resizable(true)
+            .default_size(self.settings.study_height)
+            .show(ui, |ui| layout::study_manager::show(self, ui));
+        self.settings.study_height = study.response.rect.height();
+        let right = egui::Panel::right("right_panel")
+            .resizable(true)
+            .default_size(self.settings.right_width)
+            .show(ui, |ui| layout::right_panel::show(self, ui));
+        self.settings.right_width = right.response.rect.width();
+
+        if self.settings.tree_style == TreeStyle::Panel {
+            let mut open = self.settings.tree_open;
+            let tree = egui::Panel::left("work_tree")
+                .resizable(true)
+                .default_size(self.settings.tree_width)
+                .show_collapsible(ui, &mut open, |ui| layout::work_tree::panel(self, ui));
+            self.settings.tree_open = open;
+            if let Some(tree) = tree {
+                self.settings.tree_width = tree.response.rect.width();
+            }
+        }
+
+        egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
+
+        self.dialogs(&ctx);
+        self.handle_pending_action();
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, STORAGE_KEY, &self.settings);
+    }
+}
+
+/// Asks for a project file to open.
+fn pick_open_path() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter(FILTER_NAME, &["ssim"])
+        .pick_file()
+}
+
+/// Asks where to save, with `.ssim` added if the name has no extension.
+fn pick_save_path(suggested: &str) -> Option<PathBuf> {
+    let mut path = rfd::FileDialog::new()
+        .add_filter(FILTER_NAME, &["ssim"])
+        .set_file_name(suggested)
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("ssim");
+    }
+    Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use simplesim_core::Command;
+
+    fn temp_file(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("simplesim-app-{}-{name}.ssim", std::process::id()))
+    }
+
+    fn modify(app: &mut SimpleSimApp) {
+        app.doc
+            .apply(Command::SetProjectName {
+                name: "Changed".into(),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn pending_action_sets_the_not_connected_note() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        assert_eq!(app.status_note, "Ready");
+        app.pending_action = Some(Action::ImportPart);
+        app.handle_pending_action();
+        assert_eq!(app.pending_action, None);
+        assert_eq!(app.status_note, "Import part is not connected yet");
+    }
+
+    #[test]
+    fn save_and_open_round_trip_through_the_app() {
+        let path = temp_file("app-round-trip");
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        modify(&mut app);
+        assert!(app.save_to(&path));
+        assert!(!app.doc.is_modified());
+        assert!(app.status_note.starts_with("Saved "));
+
+        let mut reopened = SimpleSimApp::with_settings(UiSettings::default());
+        reopened.open_path(&path);
+        assert!(reopened.error.is_none());
+        assert_eq!(reopened.doc.project(), app.doc.project());
+        assert!(!reopened.doc.is_modified());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn opening_a_missing_file_shows_a_plain_message() {
+        let path = temp_file("app-missing");
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        app.open_path(&path);
+        let message = app.error.clone().unwrap();
+        assert!(
+            message.starts_with("Could not open 'simplesim-app-"),
+            "{message}"
+        );
+        assert!(message.contains("Could not access the file"));
+    }
+
+    #[test]
+    fn new_asks_first_when_there_are_unsaved_changes() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        modify(&mut app);
+        app.request_new();
+        assert_eq!(app.confirm, Some(Discard::New));
+        assert_eq!(app.doc.project().name, "Changed");
+
+        app.confirm = None;
+        app.perform(Discard::New, None);
+        assert_eq!(app.doc.project().name, "Untitled");
+        assert!(!app.doc.is_modified());
+    }
+
+    #[test]
+    fn undo_and_redo_report_what_changed() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        modify(&mut app);
+        app.undo();
+        assert!(app.status_note.starts_with("Undid: "));
+        assert_eq!(app.doc.project().name, "Untitled");
+        app.redo();
+        assert!(app.status_note.starts_with("Redid: "));
+        assert_eq!(app.doc.project().name, "Changed");
+    }
+
+    #[test]
+    fn saved_settings_are_clamped_on_start() {
+        let app = SimpleSimApp::with_settings(UiSettings {
+            right_width: 5000.0,
+            ..UiSettings::default()
+        });
+        assert_eq!(app.settings.right_width, 640.0);
+    }
+}

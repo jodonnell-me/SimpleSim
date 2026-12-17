@@ -1,0 +1,28 @@
+//! The right panel: tabs for Results, Agent, Properties and Materials. Only placeholder
+//! text in this milestone step.
+
+use egui::{RichText, Ui};
+
+use crate::app::{RightTab, SimpleSimApp};
+
+/// Draws the tab bar and the chosen tab.
+pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        for tab in RightTab::ALL {
+            ui.selectable_value(&mut app.right_tab, tab, tab.label());
+        }
+    });
+    ui.separator();
+    ui.add_space(6.0);
+    ui.label(RichText::new(placeholder(app.right_tab)).weak());
+}
+
+/// What each tab says until it is built.
+pub fn placeholder(tab: RightTab) -> &'static str {
+    match tab {
+        RightTab::Results => "Results and plots appear here after a run.",
+        RightTab::Agent => "AI assistant arrives in a later version.",
+        RightTab::Properties => "Details of the selected item appear here.",
+        RightTab::Materials => "The material library arrives in a later version.",
+    }
+}

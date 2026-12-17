@@ -8,11 +8,21 @@ repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "simplesim"
 path = "src/main.rs"
 
 [dependencies]
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-phosphor.workspace = true
+rfd.workspace = true
+serde.workspace = true
+simplesim-core.workspace = true
 
 [lints]
 workspace = true

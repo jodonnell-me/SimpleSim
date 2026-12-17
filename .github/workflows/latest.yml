@@ -48,6 +48,20 @@ jobs:
           # The app is a windowed program: wait for it and read its exit code.
           $p = Start-Process -FilePath "$d/simplesim.exe" -ArgumentList "--version" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "app failed to start (exit code $($p.ExitCode))" }
+      - name: Check the packaged app opens a STEP file and draws it
+        shell: pwsh
+        run: |
+          $d = "./dist/SimpleSim"
+          $p = Start-Process -FilePath "$d/simplesim.exe" -ArgumentList "--screenshot","bracket.bmp","$d/examples/bracket.step" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "the app could not open and draw bracket.step (exit code $($p.ExitCode))" }
+          if (-not (Test-Path bracket.bmp)) { throw "no picture written" }
+          if ((Get-Item bracket.bmp).Length -lt 1MB) { throw "the picture is too small to be a full frame" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bracket-screenshot
+          path: bracket.bmp
+          if-no-files-found: ignore
       # Gmsh is GPL: its source goes alongside the binaries we redistribute.
       - name: Fetch the matching Gmsh source
         shell: pwsh

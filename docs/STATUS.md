@@ -3,7 +3,9 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
+**M1 — First usable build is done** (version 0.1.0). The owner makes the git tags
+`v0.1.0` (and the missing `v0.0.2`) on the GitHub Releases page; the Release workflow then
+builds the Windows download with Gmsh and its source attached.
 
 ## Done
 - M1: Run in the background (Run / F5) with progress, counts and Cancel; Results tab with
@@ -65,17 +67,21 @@ _Last updated: 2026-12-17_
   Linux, "latest build" workflow, `Update SimpleSim.cmd`, agent definitions.
 
 ## Next
-M1 — First usable build (see [ROADMAP](ROADMAP.md)). Suggested order of issues:
-1. Gmsh wrapper in `simplesim-mesh`: fetch/pin Gmsh (open question 6), import STEP/IGES,
-   fill `Part.faces` with face facts and fingerprints (port from FEASolver).
-2. Window shell in `simplesim-app` (egui + wgpu), layout per docs/UI.md, light/dark,
-   resizable panels; Open/Save via the core file module and commands.
-3. Viewport: show the part, orbit/pan/zoom, face picking.
-4. Fixed fixture, force, pressure from picked faces; starter material list.
-5. Automatic Tet4/Tet10 mesh; solver port (Tet4, Tet10) with benchmark tests.
-6. Background run with progress and Cancel; von Mises, displacement, factor-of-safety
-   plots, deformed shape, legend, probe.
-LE5 and LE3 benchmark models still wait for confirmed dimensions (M3).
+M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
+styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
+roller fixture and gravity; full material library (open question 3).
+
+Waiting for the owner (asked in the M1 summary):
+- Draft mesh as the default: on bracket.step the draft mesh's peak stress is about half
+  the high-quality mesh's (108 vs 205 MPa), so it under-estimates stress and
+  over-estimates the factor of safety. Keep the draft default with its warning, or change
+  the default?
+- Legend position: bottom right of the 3D view (docs/UI.md sketch shows it on the left,
+  where the work tree overlay sits). Keep right, or move left?
+
+Smaller follow-ups for M2: live arrow preview while placing a load; mouse settings
+(FEASolver's Settings > Mouse not ported); greyed-out results look instead of hiding them;
+cache the inputs hash per undo step; `simplesim --screenshot` does not draw the legend.
 
 ## Blockers
 None.
@@ -83,6 +89,9 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Merges pin the PR head sha (`-f sha=…`): one squash merge (#24) had taken an older head; PR #30 restored the lost commit. |
+| 2026-12-17 | Deformed-shape scale rounds to 1, 2, 2.5 or 5 × 10ⁿ ("Shown 250× larger", as in docs/UI.md). Factor of safety colour range 0–10, shown "≥ 10" above. |
+| 2026-12-17 | Results are hidden (not greyed) with "Out of date – Run to update" when the inputs hash changes, and while a set-up editor is open. Study status (✓ up to date / needs re-run / running / failed) is derived from the results held in memory, not saved. |
 | 2026-12-17 | Automatic mesh size kept as in FEASolver (bounding diagonal / 25, 12 elements per circle): bracket.step gives ~1.9 k Tet4 nodes in 0.2 s. A finer default would be an accuracy/speed trade-off for the owner; revisit with the M3 benchmarks. |
 | 2026-12-17 | Owner approved M1 libraries: Gmsh 4.13.1 SDK (GPL-2.0-or-later with an extra-permission exception; bundled, source published with releases), libloading (ISC), eframe/egui/egui-wgpu 0.38 + wgpu (MIT/Apache), glam (MIT/Apache), bytemuck (MIT/Apache/Zlib), faer (MIT), rfd (MIT), egui-phosphor (MIT/Apache), approx (tests, MIT/Apache). |
 | 2026-12-17 | Minimum Rust raised from 1.85 to 1.95 (needed by egui 0.38; owner OK). |

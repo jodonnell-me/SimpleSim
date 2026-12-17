@@ -270,6 +270,7 @@ mod tests {
             yield_strength,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
+            checks: Default::default(),
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
         }

@@ -20,6 +20,7 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #46 FieldCraft comparison (nightly) — done (PR #66)
 - #64 solver memory — done (PR #69, built by Opus)
 - #70 ~1 M speed row (bracket 0.88 M) and LE10 medium back to 480 k — done (PR #71)
+- #73 FieldCraft LE10 line support (FieldCraft's tet mesh tags no edges; the line's nodes are read from FieldCraft's saved mesh and held as a node set) — done (PR #74)
 - next: release 0.3.0
 - then release 0.3.0.
 

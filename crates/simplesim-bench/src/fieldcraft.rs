@@ -19,6 +19,7 @@ use crate::run::relative_error;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod mesh_file;
 pub mod models;
 pub mod program;
 pub mod simplesim;

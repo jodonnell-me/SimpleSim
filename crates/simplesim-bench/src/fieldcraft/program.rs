@@ -9,8 +9,10 @@
 //! the model). The process start and the STEP import are in neither. Each script is run
 //! [`REPEATS`] times at every size and its fastest time is used.
 
+use super::mesh_file::shared_face_nodes;
 use super::{RawRun, Runner};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -185,8 +187,42 @@ impl BodyFacts {
     }
 }
 
+/// The mesh nodes (label and point in mm) of each edge support, by the support's index in
+/// [`FieldcraftModel::supports`]. FieldCraft's tet mesher does not tag B-rep edges, so an
+/// edge cannot be named in a set after meshing; its nodes are listed by label instead.
+pub type EdgeNodes = BTreeMap<usize, Vec<(u32, [f64; 3])>>;
+
+/// The faces whose shared edges carry the edge support `s`, as pairs of face names.
+fn edge_face_pairs(
+    facts: &BodyFacts,
+    pick: &FacePredicate,
+) -> Result<Vec<(String, String)>, String> {
+    let faces = facts.pick_faces(pick);
+    let pairs: Vec<(String, String)> = facts
+        .edges_between(&faces)
+        .iter()
+        .filter_map(|e| match split_names(e).as_slice() {
+            [a, b] => Some((a.to_string(), b.to_string())),
+            _ => None,
+        })
+        .collect();
+    if pairs.is_empty() {
+        Err("no edge of the STEP file lies between the picked faces".into())
+    } else {
+        Ok(pairs)
+    }
+}
+
 /// Builds the script that defines the model and solves it (the part after meshing).
-pub fn definition_script(model: &FieldcraftModel, facts: &BodyFacts) -> Result<Vec<Value>, String> {
+/// `edges` has the nodes of every [`Support::HeldOnEdgesBetween`]. After the solve, each
+/// edge support's nodes are probed by position and must be the same nodes (the mesh of the
+/// run that found them was the same mesh), so a different mesh is an error, not a wrong
+/// support.
+pub fn definition_script(
+    model: &FieldcraftModel,
+    facts: &BodyFacts,
+    edges: &EdgeNodes,
+) -> Result<Vec<Value>, String> {
     let mut steps = vec![
         json!({"command": "model.material.create", "params": {
             "name": "Mat", "density": model.density,
@@ -229,16 +265,13 @@ pub fn definition_script(model: &FieldcraftModel, facts: &BodyFacts) -> Result<V
                 face_set(&mut steps, &set, &pick(p, "held support")?);
                 steps.push(held_condition(&name, &set, held));
             }
-            Support::HeldOnEdgesBetween(p, held) => {
-                let edges = facts.edges_between(&pick(p, "edge support")?);
-                if edges.is_empty() {
-                    return Err("no edge of the STEP file lies between the picked faces".into());
-                }
-                let geometry: Vec<Value> = edges
-                    .iter()
-                    .map(|e| json!({"body": facts.name, "edge": e}))
-                    .collect();
-                steps.push(json!({"command": "model.set.create", "params": {"name": set, "geometry": geometry}}));
+            Support::HeldOnEdgesBetween(_, held) => {
+                let nodes = edges
+                    .get(&i)
+                    .filter(|n| !n.is_empty())
+                    .ok_or("the edge support has no mesh nodes")?;
+                let labels: Vec<u32> = nodes.iter().map(|n| n.0).collect();
+                steps.push(json!({"command": "model.set.create", "params": {"name": set, "nodes": labels}}));
                 steps.push(held_condition(&name, &set, held));
             }
         }
@@ -265,6 +298,10 @@ pub fn definition_script(model: &FieldcraftModel, facts: &BodyFacts) -> Result<V
         "name": "Load", "procedure": {"type": "static"},
         "boundary_conditions": conditions, "loads": loads}}));
     steps.push(json!({"command": "solve.static", "params": {}}));
+    for nodes in edges.values() {
+        let at: Vec<[f64; 3]> = nodes.iter().map(|n| n.1).collect();
+        steps.push(json!({"command": "solve.probe", "params": {"step": "Load", "at": at}}));
+    }
     steps.push(json!({"command": "solve.probe", "params": {"step": "Load", "at": model.probes}}));
     Ok(steps)
 }
@@ -327,6 +364,38 @@ pub fn probed_value(
     Ok(sum / count as f64)
 }
 
+/// Checks the replies of the position probes that follow the solve: each probed point must
+/// be answered by the node that was expected there, at the point.
+pub fn check_edge_nodes(
+    replies: &[Value],
+    edges: &EdgeNodes,
+    max_distance: f64,
+) -> Result<(), String> {
+    for (reply, nodes) in replies.iter().zip(edges.values()) {
+        let found = reply
+            .get("nodes")
+            .and_then(Value::as_array)
+            .ok_or("the edge-support check has no nodes")?;
+        if found.len() != nodes.len() {
+            return Err("the edge-support check gave the wrong number of nodes".into());
+        }
+        for (f, (label, _)) in found.iter().zip(nodes) {
+            let same = f.get("node").and_then(Value::as_u64) == Some(u64::from(*label));
+            let near = f
+                .get("distance")
+                .and_then(Value::as_f64)
+                .is_some_and(|d| d <= max_distance);
+            if !same || !near {
+                return Err(format!(
+                    "node {label} of the edge support is not where the first mesh had it: \
+                     the mesh is not the same from run to run"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// How many times each script is run at each size; the fastest time is kept.
 pub const REPEATS: usize = 2;
 
@@ -375,6 +444,40 @@ impl FieldcraftRunner {
             json!({"command": "model.units", "params": {"system": "mm-t-s-N-MPa"}}),
             json!({"command": "geometry.open", "params": {"path": self.step_path.to_string_lossy()}}),
         ]
+    }
+
+    /// Finds the mesh nodes of each edge support: runs the meshing script once more, saves
+    /// the model, and takes the nodes the two faces of each edge share. Not timed.
+    fn edge_nodes(&self, with_mesh: &[Value]) -> Result<EdgeNodes, String> {
+        let mut found = EdgeNodes::new();
+        let picks: Vec<(usize, &FacePredicate)> = self
+            .model
+            .supports
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                Support::HeldOnEdgesBetween(p, _) => Some((i, p)),
+                _ => None,
+            })
+            .collect();
+        if picks.is_empty() {
+            return Ok(found);
+        }
+        let saved = self.dir.join("edges.fieldcraft");
+        let mut script = with_mesh.to_vec();
+        script.push(json!({"command": "file.save", "params": {
+            "path": saved.to_string_lossy(), "results": false}}));
+        self.execute("edges", &script)?;
+        let zip = std::fs::read(&saved)
+            .map_err(|e| format!("could not read {}: {e}", saved.display()))?;
+        for (i, pick) in picks {
+            let mut nodes: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
+            for (a, b) in edge_face_pairs(&self.facts, pick)? {
+                nodes.extend(shared_face_nodes(&zip, &self.facts.name, &a, &b)?);
+            }
+            found.insert(i, nodes.into_iter().collect());
+        }
+        Ok(found)
     }
 
     /// Runs a script [`REPEATS`] times; returns the last replies and the fastest wall time.
@@ -453,11 +556,17 @@ impl Runner for FieldcraftRunner {
         let mut with_mesh = open.clone();
         with_mesh.push(mesh);
         let (mesh_replies, t1) = self.execute_fastest("mesh", &with_mesh)?;
+        let edges = self.edge_nodes(&with_mesh)?;
         let mut full = with_mesh;
-        full.extend(definition_script(&self.model, &self.facts)?);
+        full.extend(definition_script(&self.model, &self.facts, &edges)?);
         let (replies, t2) = self.execute_fastest("full", &full)?;
         let probe = replies.last().ok_or("FieldCraft gave no reply")?;
         let max_distance = PROBE_TOLERANCE * self.facts.diagonal();
+        let checks_end = replies.len() - 1;
+        let checks = replies
+            .get(checks_end.saturating_sub(edges.len())..checks_end)
+            .ok_or("FieldCraft gave too few replies")?;
+        check_edge_nodes(checks, &edges, max_distance)?;
         let value = probed_value(
             probe,
             self.model.reading,
@@ -551,7 +660,7 @@ mod tests {
             probes: vec![[10.0, 0.0, 10.0]],
             reading: Reading::Displacement(2),
         };
-        let script = definition_script(&model, &facts()).unwrap();
+        let script = definition_script(&model, &facts(), &EdgeNodes::new()).unwrap();
         let text = serde_json::to_string(&script).unwrap();
         assert!(text.contains(r#""face":"L""#) && text.contains(r#""face":"R""#));
         assert!(text.contains(r#""vector":[0.0,0.0,-1000.0]"#), "{text}");
@@ -563,9 +672,87 @@ mod tests {
         let mut bad = model;
         bad.loads = vec![Load::Pressure(plane_x(3.0), 1.0)];
         assert!(
-            definition_script(&bad, &facts())
+            definition_script(&bad, &facts(), &EdgeNodes::new())
                 .unwrap_err()
                 .contains("pressure")
+        );
+    }
+
+    fn edge_model() -> FieldcraftModel {
+        FieldcraftModel {
+            step: Vec::new(),
+            youngs_modulus: 200_000.0,
+            poisson_ratio: 0.3,
+            density: 7.85e-9,
+            supports: vec![
+                Support::Held(plane_x(0.0), [true, true, false]),
+                Support::HeldOnEdgesBetween(plane_x(0.0), [false, false, true]),
+            ],
+            loads: Vec::new(),
+            probes: vec![[10.0, 0.0, 10.0]],
+            reading: Reading::Displacement(2),
+        }
+    }
+
+    #[test]
+    fn an_edge_support_is_a_node_list_never_an_edge_name() {
+        // FieldCraft's tet mesh has no edge tags, so a set on `edge` is "not on the mesh".
+        let mut edges = EdgeNodes::new();
+        edges.insert(1, vec![(7, [0.0, 0.0, 0.0]), (9, [0.0, 5.0, 0.0])]);
+        let script = definition_script(&edge_model(), &facts(), &edges).unwrap();
+        let text = serde_json::to_string(&script).unwrap();
+        assert!(!text.contains("\"edge\""), "{text}");
+        let set = script
+            .iter()
+            .find(|s| s["params"]["name"] == "support1-set")
+            .unwrap();
+        assert_eq!(set["params"]["nodes"], json!([7, 9]));
+        // Only uz is held, and the line is checked by position after the solve.
+        let held = script
+            .iter()
+            .find(|s| s["params"]["name"] == "support1")
+            .unwrap();
+        assert_eq!(
+            held["params"]["values"],
+            json!([null, null, 0.0, null, null, null])
+        );
+        let n = script.len();
+        assert_eq!(script[n - 2]["command"], "solve.probe");
+        assert_eq!(
+            script[n - 2]["params"]["at"],
+            json!([[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]])
+        );
+        assert_eq!(script[n - 1]["params"]["at"], json!([[10.0, 0.0, 10.0]]));
+        // Without the nodes the script is refused rather than leaving the part free.
+        assert!(definition_script(&edge_model(), &facts(), &EdgeNodes::new()).is_err());
+    }
+
+    #[test]
+    fn the_edge_check_refuses_other_nodes() {
+        let mut edges = EdgeNodes::new();
+        edges.insert(1, vec![(7, [0.0, 0.0, 0.0])]);
+        let good = json!({"nodes": [{"node": 7, "distance": 0.0}]});
+        assert!(check_edge_nodes(&[good], &edges, 1e-4).is_ok());
+        for bad in [
+            json!({"nodes": [{"node": 8, "distance": 0.0}]}),
+            json!({"nodes": [{"node": 7, "distance": 0.5}]}),
+            json!({"nodes": [{"node": 7}]}),
+            json!({"nodes": []}),
+        ] {
+            assert!(check_edge_nodes(&[bad], &edges, 1e-4).is_err());
+        }
+    }
+
+    #[test]
+    fn edges_come_from_the_picked_faces() {
+        // One face picked: no edge lies between picked faces.
+        assert!(edge_face_pairs(&facts(), &plane_x(0.0)).is_err());
+        // The left and front faces are picked; they meet along the edge L|F.
+        let two: FacePredicate =
+            Box::new(|pts| pts.iter().all(|p| p[0].abs() < 1e-6 || p[1].abs() < 1e-6));
+        assert_eq!(
+            edge_face_pairs(&facts(), &two).unwrap(),
+            vec![("L".to_string(), "F".to_string())]
         );
     }
 

@@ -6,6 +6,11 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: set-up in the app: Import part (background Gmsh read; one undo step), starter
+  materials (`simplesim_core::materials::starter_materials`, six with sources) in the
+  Materials tab, Fixed / Force / Pressure editors that replace the work tree (✓ OK / ✗ Cancel,
+  faces picked in the 3D view), Draft / High quality mesh choice, work tree Edit / Suppress /
+  Delete — #20 / PR #31.
 - M1: grouped undo in core (`Session::apply_group`): several commands, one undo step,
   all or nothing.
 - M1: 3D viewport (wgpu): shaded part with CAD edges, orbit/pan/zoom (middle/right drag,

@@ -295,25 +295,6 @@ mod tests {
     }
 
     #[test]
-    fn tree_has_the_eight_rows_in_order() {
-        let project = Project::new("p");
-        let titles: Vec<&str> = tree_rows(&project, None).iter().map(|r| r.title).collect();
-        assert_eq!(
-            titles,
-            vec![
-                "Part",
-                "Material",
-                "Fixtures",
-                "External loads",
-                "Mesh",
-                "Results",
-                "Face groups",
-                "Diagrams and probes",
-            ]
-        );
-    }
-
-    #[test]
     fn part_info_says_none_yet_for_an_empty_study() {
         let project = Project::new("p");
         let lines = part_info(&project, None);

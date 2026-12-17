@@ -6,6 +6,10 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: app window shell (`simplesim`): docs/UI.md layout with only M1 buttons active
+  (Phosphor icons), translucent work tree with ✓/⚠, resizable right and bottom panels,
+  study manager columns, light/dark remembered, New/Open/Save/Undo/Redo with the
+  unsaved-changes question, `simplesim --version` — #17 / PR #24.
 - M1: linear static solver (`simplesim_solver::{solve, run_study}`), Tet4 and Tet10,
   faer sparse Cholesky; fixed fixture, force (vector/normal, total/per face) and pressure
   as consistent loads. Benchmarks: patch tests (1e-8), bar in tension (0.1 %), cantilever

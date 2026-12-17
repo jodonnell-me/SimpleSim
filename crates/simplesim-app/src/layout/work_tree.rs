@@ -14,7 +14,6 @@ const OVERLAY_WIDTH: f32 = 230.0;
 /// Draws the work tree as an overlay whose top-left corner is at `anchor`.
 pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
     let fill = translucent(ctx.global_style().visuals.panel_fill);
-    // `Id::unique` hashes its text, so this id is the same every frame.
     Area::new(Id::unique("work_tree_overlay"))
         .fixed_pos(anchor)
         .order(Order::Middle)
@@ -49,9 +48,8 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     let dark = app.settings.dark;
     let rows = tree_rows(app.doc.project(), app.doc.active_study());
     ScrollArea::vertical()
-        .id_salt("work_tree_rows")
-        .max_height(f32::INFINITY)
-        .auto_shrink([false, false])
+        .max_height(480.0)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
             for row in &rows {
                 draw_row(ui, row, dark);

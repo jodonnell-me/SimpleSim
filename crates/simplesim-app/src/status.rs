@@ -31,6 +31,8 @@ impl Health {
 /// One item listed under a work tree row (a fixture, a load, a face group).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeChild {
+    /// Global id of the fixture or load, if the item can be edited from the tree.
+    pub id: Option<u64>,
     /// The item's name.
     pub name: String,
     /// One-line summary, shown on hover.
@@ -218,6 +220,7 @@ pub fn tree_rows(
             c.fixtures
                 .iter()
                 .map(|f| TreeChild {
+                    id: Some(f.id.0),
                     name: f.name.clone(),
                     summary: fixture_summary(project, f),
                 })
@@ -230,6 +233,7 @@ pub fn tree_rows(
             c.loads
                 .iter()
                 .map(|l| TreeChild {
+                    id: Some(l.id.0),
                     name: l.name.clone(),
                     summary: load_summary(project, l),
                 })
@@ -254,6 +258,7 @@ pub fn tree_rows(
         .face_groups
         .iter()
         .map(|g| TreeChild {
+            id: None,
             name: g.name.clone(),
             summary: format!("{} faces", g.faces.len()),
         })

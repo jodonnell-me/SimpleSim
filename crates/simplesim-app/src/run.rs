@@ -330,8 +330,9 @@ impl SimpleSimApp {
         }
 
         let color_map = self.settings.color_map;
+        let hidden = crate::editors::is_open(self);
         self.results
-            .sync(self.doc.project(), &mut self.view, color_map);
+            .sync(self.doc.project(), &mut self.view, color_map, hidden);
     }
 }
 

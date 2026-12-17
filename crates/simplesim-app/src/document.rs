@@ -109,6 +109,16 @@ impl Document {
         self.session.apply(cmd)
     }
 
+    /// Applies several commands as one undoable step, labelled `description`. If any of
+    /// them fails, nothing is kept (see [`simplesim_core::Session::apply_group`]).
+    pub fn apply_group<T>(
+        &mut self,
+        description: impl Into<String>,
+        f: impl FnOnce(&mut simplesim_core::session::Group) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        self.session.apply_group(description, f)
+    }
+
     /// Undoes the last command; returns its description.
     pub fn undo(&mut self) -> Option<String> {
         self.session.undo()

@@ -262,7 +262,15 @@ impl ResultsPanel {
     /// the 3D view show the shown plot (or the plain part when the results are out of
     /// date or missing). Only changes the view when something changed, so the picture is
     /// not rebuilt every frame.
-    pub fn sync(&mut self, project: &Project, view: &mut ViewState, color_map: ColorMap) {
+    /// `hidden`: draw the plain part instead (while a set-up editor is open, so clicks pick
+    /// faces rather than probe results).
+    pub fn sync(
+        &mut self,
+        project: &Project,
+        view: &mut ViewState,
+        color_map: ColorMap,
+        hidden: bool,
+    ) {
         let state = match &self.results {
             None => Freshness::NoResults,
             Some(r) => freshness(
@@ -272,7 +280,7 @@ impl ResultsPanel {
         };
         self.freshness = Some(state);
 
-        let key = (state == Freshness::Current).then(|| ShownKey {
+        let key = (state == Freshness::Current && !hidden).then(|| ShownKey {
             plot: self.plots.current(),
             color_map,
         });
@@ -300,6 +308,9 @@ impl ResultsPanel {
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
 pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
+    if crate::editors::is_open(app) {
+        return;
+    }
     let painter = ui.painter_at(area);
     let dark = app.settings.dark;
     match app.results.freshness() {
@@ -450,15 +461,21 @@ mod tests {
         let study = doc.active_study().unwrap().id;
         let mut view = ViewState::new();
         let mut panel = ResultsPanel::new();
-        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis, false);
         assert_eq!(panel.freshness(), Freshness::NoResults);
         assert!(!view.showing_results());
 
         let hash = study_inputs_hash(doc.project(), study).unwrap();
         panel.set_results(dummy_results(study, &hash), &mut view);
-        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis, false);
         assert_eq!(panel.freshness(), Freshness::Current);
         assert!(panel.is_showing());
+
+        // While a set-up editor is open the plain part is drawn (clicks pick faces).
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis, true);
+        assert!(!view.showing_results());
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis, false);
+        assert!(view.showing_results());
 
         doc.apply(Command::SetMeshSettings {
             study,
@@ -468,7 +485,7 @@ mod tests {
             },
         })
         .unwrap();
-        panel.sync(doc.project(), &mut view, ColorMap::Viridis);
+        panel.sync(doc.project(), &mut view, ColorMap::Viridis, false);
         assert_eq!(panel.freshness(), Freshness::OutOfDate);
         assert!(!view.showing_results(), "the plain part is drawn");
     }

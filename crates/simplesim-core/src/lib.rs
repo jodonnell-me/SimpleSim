@@ -6,6 +6,7 @@ pub mod command;
 pub mod file;
 pub mod geom;
 pub mod ids;
+pub mod materials;
 pub mod model;
 pub mod run;
 pub mod session;

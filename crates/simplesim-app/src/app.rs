@@ -11,6 +11,7 @@ use egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, RichText, Theme, Viewpor
 
 use crate::actions::Action;
 use crate::document::Document;
+use crate::editors;
 use crate::layout;
 use crate::results::ResultsPanel;
 use crate::run::RunWorker;
@@ -90,6 +91,9 @@ pub struct SimpleSimApp {
     pub results: ResultsPanel,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
+    /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
+    /// the Materials tab's search.
+    pub setup: editors::Setup,
     /// The graphics device the 3D view draws with (none in tests).
     pub render_state: Option<egui_wgpu::RenderState>,
     /// Set once the user has chosen to close without saving.
@@ -132,6 +136,7 @@ impl SimpleSimApp {
             run: RunWorker::new(),
             results: ResultsPanel::new(),
             parts: PartDisplays::new(),
+            setup: editors::Setup::default(),
             render_state: None,
             allow_close: false,
             last_title: String::new(),
@@ -146,6 +151,7 @@ impl SimpleSimApp {
                 self.doc = doc;
                 self.view.reset();
                 self.forget_run();
+                self.setup.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -159,7 +165,8 @@ impl SimpleSimApp {
     }
 
     /// Runs the toolbar action that was clicked this frame. Run, Stop and the plot
-    /// actions are handled in [`crate::run`]; the others say they are not connected yet.
+    /// actions are handled in [`crate::run`], set-up actions by the editors; anything else
+    /// says it is not connected yet.
     pub fn handle_pending_action(&mut self) {
         if let Some(action) = self.pending_action.take() {
             match action {
@@ -168,7 +175,11 @@ impl SimpleSimApp {
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
                 | Action::PlotFactorOfSafety => self.run_action(action),
-                _ => self.status_note = action.not_connected_note(),
+                _ => {
+                    if !editors::handle_action(self, action) {
+                        self.status_note = action.not_connected_note();
+                    }
+                }
             }
         }
     }
@@ -199,6 +210,7 @@ impl SimpleSimApp {
                 self.doc = Document::new();
                 self.view.reset();
                 self.forget_run();
+                self.setup.reset();
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -263,6 +275,7 @@ impl SimpleSimApp {
     /// Undo (Ctrl+Z).
     pub fn undo(&mut self) {
         if let Some(desc) = self.doc.undo() {
+            self.setup.close_editor();
             self.status_note = format!("Undid: {desc}");
         }
     }
@@ -270,6 +283,7 @@ impl SimpleSimApp {
     /// Redo (Ctrl+Y).
     pub fn redo(&mut self) {
         if let Some(desc) = self.doc.redo() {
+            self.setup.close_editor();
             self.status_note = format!("Redid: {desc}");
         }
     }
@@ -394,6 +408,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        editors::frame(self, &ctx);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
@@ -470,13 +485,22 @@ mod tests {
     }
 
     #[test]
-    fn pending_action_sets_the_not_connected_note() {
+    fn material_button_opens_the_materials_tab() {
         let mut app = SimpleSimApp::with_settings(UiSettings::default());
         assert_eq!(app.status_note, "Ready");
-        app.pending_action = Some(Action::ImportPart);
+        app.pending_action = Some(Action::Material);
         app.handle_pending_action();
         assert_eq!(app.pending_action, None);
-        assert_eq!(app.status_note, "Import part is not connected yet");
+        assert_eq!(app.right_tab, RightTab::Materials);
+    }
+
+    #[test]
+    fn fixed_support_button_opens_the_editor_with_a_default_name() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        app.pending_action = Some(Action::AddFixed);
+        app.handle_pending_action();
+        assert!(app.setup.editor.is_some());
+        assert_eq!(app.setup.editor.as_ref().unwrap().title(), "Fixed support");
     }
 
     #[test]

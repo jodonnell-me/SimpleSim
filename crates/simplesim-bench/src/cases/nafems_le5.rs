@@ -28,23 +28,27 @@ const END_FORCE: f64 = 600_000.0;
 /// the web to y = +1000 at z = +1000 and the lower one to y = -1000 at z = -1000. The
 /// solid adds half the thickness on each side of those lines: a flange is 100 mm thick
 /// (z = 950 to 1050 for the upper one) and the web is 100 mm thick (y = -50 to 50) and
-/// meets the flanges along their faces at z = +-950.
+/// meets the flanges along their faces at z = +-950. Each flange ends exactly at its
+/// mid-surface width, y = +1000 (upper) or -1000 (lower), so the flange tip face is at
+/// the end of the 1 m mid-line. (The first version made the flanges 50 mm longer, to
+/// y = +-1050, which put the measure point 50 mm inside the tip; fixed in
+/// `fix/le5-flange-width`.)
 fn section() -> Solid {
     let web_half = HALF_WEB - T / 2.0;
     let web = Solid::cuboid([0.0, -T / 2.0, -web_half], [LENGTH, T, 2.0 * web_half]);
-    let upper = Solid::cuboid([0.0, -T / 2.0, web_half], [LENGTH, FLANGE + T, T]);
+    let upper = Solid::cuboid([0.0, -T / 2.0, web_half], [LENGTH, FLANGE + T / 2.0, T]);
     let lower = Solid::cuboid(
-        [0.0, -(FLANGE + T / 2.0), -(web_half + T)],
-        [LENGTH, FLANGE + T, T],
+        [0.0, -FLANGE, -(web_half + T)],
+        [LENGTH, FLANGE + T / 2.0, T],
     );
     // `join` keeps the seams, so the end face stays in three pieces.
     web.join(upper).join(lower)
 }
 
-/// Centre of area of the free end face of the upper flange (mm): y from -50 to 1050.
-const UPPER_END: [f64; 3] = [LENGTH, FLANGE / 2.0, HALF_WEB];
-/// Centre of area of the free end face of the lower flange (mm): y from -1050 to 50.
-const LOWER_END: [f64; 3] = [LENGTH, -FLANGE / 2.0, -HALF_WEB];
+/// Centre of area of the free end face of the upper flange (mm): y from -50 to 1000.
+const UPPER_END: [f64; 3] = [LENGTH, (FLANGE - T / 2.0) / 2.0, HALF_WEB];
+/// Centre of area of the free end face of the lower flange (mm): y from -1000 to 50.
+const LOWER_END: [f64; 3] = [LENGTH, -(FLANGE - T / 2.0) / 2.0, -HALF_WEB];
 
 /// NAFEMS LE5: a Z-section cantilever 10 m long, fixed at x = 0, twisted by a torque of
 /// 1.2 MN m about X, applied as two 0.6 MN shear forces on the flange ends. Steel
@@ -74,6 +78,10 @@ const LOWER_END: [f64; 3] = [LENGTH, -FLANGE / 2.0, -HALF_WEB];
 ///   on, and whether it is at the flange tip or at the web junction. The warping stress
 ///   is largest at the flange tips and zero at the web, so the tip was chosen before any
 ///   result was looked at; the choice is a guess, not a fit.
+/// * Result history: with the first geometry (flanges 50 mm too long, point 50 mm
+///   inside the tip) the Tet10 error was about 10 %; with the flanges ending at the
+///   mid-surface width the point is on the tip and the Tet10 error is 1.0 to 1.5 %.
+///   Reported as measured; the reference was not changed.
 /// * Reference: -108 MPa for sigma_xx at A, quoted for the Abaqus Benchmarks Manual
 ///   (section 4.2.5), the Ansys Verification Manual (VMFEBSTA-LE5) and Altair OptiStruct
 ///   verification OS-V 0040. SECONDARY LISTING, UNVERIFIED: those manuals could not be

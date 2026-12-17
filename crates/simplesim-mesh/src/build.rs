@@ -196,18 +196,34 @@ fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
         Solid::Cut(a, b) => boolean(s, 0, a, b),
         Solid::Fuse(a, b) => boolean(s, 1, a, b),
         Solid::Intersect(a, b) => boolean(s, 2, a, b),
-        Solid::Join(a, b) => {
-            // Keep the seam: by default a fuse merges faces that lie on the same surface.
-            s.set_number("Geometry.OCCUnionUnify", 0.0)?;
-            boolean(s, 1, a, b)
-        }
+        Solid::Join(a, b) => join(s, a, b),
     }
+}
+
+/// A fuse that keeps the seam faces. By default Gmsh merges faces of a fuse that lie on
+/// the same surface; the option is switched off only for this one fuse (after both parts
+/// are built, so a join inside a part cannot switch it back on early) and put back
+/// afterwards, so no other operation in the tree is affected.
+fn join(s: &mut Session, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
+    let ta = add(s, a)?;
+    let tb = add(s, b)?;
+    s.set_number("Geometry.OCCUnionUnify", 0.0)?;
+    let out = s.occ_boolean(1, ta, tb);
+    let restore = s.set_number("Geometry.OCCUnionUnify", 1.0);
+    let out = out?;
+    restore?;
+    single(out)
 }
 
 fn boolean(s: &mut Session, kind: u8, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
     let ta = add(s, a)?;
     let tb = add(s, b)?;
     let out = s.occ_boolean(kind, ta, tb)?;
+    single(out)
+}
+
+/// The one solid a boolean must leave.
+fn single(out: Vec<i32>) -> Result<i32, MeshError> {
     match out.as_slice() {
         [one] => Ok(*one),
         [] => Err(MeshError::Input(

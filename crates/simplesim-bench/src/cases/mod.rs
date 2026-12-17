@@ -4,8 +4,10 @@
 
 mod bar;
 mod cantilever;
+mod cook;
 mod kirsch;
 mod lame;
+mod macneal_harder;
 mod nafems_le1;
 mod nafems_le10;
 mod sphere;
@@ -13,8 +15,15 @@ mod torsion;
 
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
+pub use cook::cook;
 pub use kirsch::kirsch;
 pub use lame::lame;
+pub use macneal_harder::{
+    macneal_harder_curved_in_plane, macneal_harder_curved_out_of_plane,
+    macneal_harder_cylinder_049, macneal_harder_cylinder_0499, macneal_harder_cylinder_04999,
+    macneal_harder_extension, macneal_harder_in_plane_shear, macneal_harder_out_of_plane_shear,
+    macneal_harder_twist, macneal_harder_twisted_in_plane, macneal_harder_twisted_out_of_plane,
+};
 pub use nafems_le1::nafems_le1;
 pub use nafems_le10::nafems_le10;
 pub use sphere::sphere;
@@ -30,6 +39,18 @@ pub fn all() -> Vec<Case> {
         cantilever_stress(),
         nafems_le1(),
         nafems_le10(),
+        macneal_harder_extension(),
+        macneal_harder_in_plane_shear(),
+        macneal_harder_out_of_plane_shear(),
+        macneal_harder_twist(),
+        macneal_harder_curved_in_plane(),
+        macneal_harder_curved_out_of_plane(),
+        macneal_harder_twisted_in_plane(),
+        macneal_harder_twisted_out_of_plane(),
+        macneal_harder_cylinder_049(),
+        macneal_harder_cylinder_0499(),
+        macneal_harder_cylinder_04999(),
+        cook(),
         lame(),
         kirsch(),
         sphere(),

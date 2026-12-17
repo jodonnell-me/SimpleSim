@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- MacNeal–Harder benchmark set (straight, curved and twisted beams, nearly incompressible thick cylinder) and Cook's membrane added to the scoreboard; high quality meshes stay accurate even for rubber-like materials (Poisson's ratio 0.4999).
 - Textbook benchmarks: thick cylinder (Lamé), plate with a hole (Kirsch), thick sphere and shaft in torsion all agree with the formulas to within 1 % at high quality.
 - `simplesim-bench save --case nafems-le1 --out le1.ssim` saves a benchmark as a project you can open and run in SimpleSim.
 - NAFEMS LE1 and LE10 standard benchmarks pass at high quality (0.15 % and 0.48 % from the published answers).

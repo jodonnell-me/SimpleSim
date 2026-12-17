@@ -17,7 +17,7 @@ pub use command::{CellKind, Command, CommandError, Outcome};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use model::*;
-pub use session::Session;
+pub use session::{Group, Session};
 pub use units::{DisplayUnits, Quantity};
 pub use validate::Problem;
 

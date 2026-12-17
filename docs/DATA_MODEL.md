@@ -140,7 +140,9 @@ including AI changes. In the app, AI changes arrive as **pending** commands that
 applies or rejects. Commands are serializable so they can be logged and tested.
 
 Undo uses snapshots of the project (cheap: faces and STEP bytes are `Arc`-shared). Commands
-carry no new ids; ids are allocated on apply and returned in `Outcome::created`. A command
+carry no new ids; ids are allocated on apply and returned in `Outcome::created`. One user
+action made of several commands (e.g. import = add part + set the study's part) runs as a
+**group** (`Session::apply_group`): all or nothing, and one undo step. A command
 that would leave the project invalid is refused and changes nothing.
 
 | Group | Commands |

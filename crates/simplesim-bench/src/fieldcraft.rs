@@ -93,10 +93,52 @@ pub struct ToolSeries {
 /// Where a model's reference value comes from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReferenceInfo {
-    /// The reference value (mm or MPa).
-    pub value: f64,
-    /// Where it comes from.
+    /// The reference value (mm or MPa); `None` when there is none because the model could
+    /// not be set up or the reference run failed (then `source` says why). Never stored
+    /// as a stand-in number.
+    #[serde(default)]
+    pub value: Option<f64>,
+    /// Where it comes from, or why there is no reference.
     pub source: String,
+}
+
+/// The start of `source` in files written before the reference value could be missing:
+/// they stored `value: 0.0` with this source. [`read_from`] reads those as no value.
+const OLD_NOT_AVAILABLE: &str = "not available: ";
+
+impl ReferenceInfo {
+    /// A reference with a value.
+    pub fn known(value: f64, source: impl Into<String>) -> Self {
+        Self {
+            value: Some(value),
+            source: source.into(),
+        }
+    }
+
+    /// No reference; `why` says why, in plain English.
+    pub fn unavailable(why: impl Into<String>) -> Self {
+        Self {
+            value: None,
+            source: why.into(),
+        }
+    }
+
+    /// The value with its unit, e.g. "-5.380000 MPa", or "not available (why)".
+    pub fn value_text(&self, unit: &str) -> String {
+        match self.value {
+            Some(v) => format!("{v:.6} {unit}"),
+            None => format!("not available ({})", self.source),
+        }
+    }
+
+    /// The value with its unit and where it comes from, e.g. "-5.380000 MPa (NAFEMS)",
+    /// or "not available (why)".
+    pub fn full_text(&self, unit: &str) -> String {
+        match self.value {
+            Some(_) => format!("{} ({})", self.value_text(unit), self.source),
+            None => self.value_text(unit),
+        }
+    }
 }
 
 /// One model compared across the two tools.
@@ -333,21 +375,24 @@ fn run_model(
     progress: &mut dyn FnMut(&str),
 ) -> ModelComparison {
     let name = model.name;
-    let case_reference = || ReferenceInfo {
-        value: model.case.measures[0].reference,
-        source: model.case.measures[0].source.clone(),
-    };
-    let unavailable = |why: &str| ReferenceInfo {
-        value: 0.0,
-        source: format!("not available: {why}"),
+    let case_reference = || {
+        (
+            model.case.measures[0].reference,
+            model.case.measures[0].source.clone(),
+        )
     };
     let mut note = model.note.to_string();
     let mut sim = match simplesim::SimpleSimRunner::new(&model.case, model.measures.clone()) {
         Ok(sim) => sim,
         Err(e) => {
             let reference = match model.reference {
-                models::Reference::Case => case_reference(),
-                models::Reference::FineSimpleSim(_) => unavailable("SimpleSim did not start"),
+                models::Reference::Case => {
+                    let (value, source) = case_reference();
+                    ReferenceInfo::known(value, source)
+                }
+                models::Reference::FineSimpleSim(_) => {
+                    ReferenceInfo::unavailable("SimpleSim could not set the model up")
+                }
             };
             return ModelComparison {
                 model: name.into(),
@@ -359,7 +404,7 @@ fn run_model(
                     problems: vec![format!("SimpleSim could not set the model up: {e}")],
                 },
                 fieldcraft: None,
-                fieldcraft_error: Some("not run: SimpleSim could not set the model up".into()),
+                fieldcraft_error: Some("SimpleSim could not set the model up".into()),
                 note,
             };
         }
@@ -372,36 +417,39 @@ fn run_model(
             sim.repeats = 1;
             let r = sim.run(size);
             sim.repeats = simplesim::REPEATS;
-            r.map(|r| ReferenceInfo {
-                value: r.value,
-                source: format!(
-                    "SimpleSim, Tet10, element size {size} mm ({} unknowns); not a published value",
-                    r.equations
-                ),
-            })
-            .map_err(|e| format!("the reference run failed: {e}"))
+            match r {
+                Ok(r) if r.value.is_finite() => Ok((
+                    r.value,
+                    format!(
+                        "SimpleSim, Tet10, element size {size} mm ({} unknowns); not a published value",
+                        r.equations
+                    ),
+                )),
+                Ok(_) => Err("the reference run gave a value that is not a number".to_string()),
+                Err(e) => Err(format!("the reference run failed: {e}")),
+            }
         }
     };
-    let reference = match reference {
-        Ok(r) => r,
+    let (reference_value, reference) = match reference {
+        Ok((value, source)) => (value, ReferenceInfo::known(value, source)),
         Err(why) => {
             return ModelComparison {
                 model: name.into(),
                 quantity: model.quantity.into(),
                 unit: model.unit.into(),
-                reference: unavailable(&why),
+                reference: ReferenceInfo::unavailable(why.clone()),
                 simplesim: ToolSeries {
                     points: Vec::new(),
                     problems: vec![why],
                 },
                 fieldcraft: None,
-                fieldcraft_error: Some("not run: there is no reference to measure against".into()),
+                fieldcraft_error: Some("there is no reference to measure against".into()),
                 note,
             };
         }
     };
     progress(&format!("{name}: SimpleSim"));
-    let simplesim = run_series(&mut sim, &model.sizes, reference.value, &mut |s| {
+    let simplesim = run_series(&mut sim, &model.sizes, reference_value, &mut |s| {
         progress(&format!("{name}: SimpleSim, {s}"));
     });
     let mut fieldcraft_error = None;
@@ -422,7 +470,7 @@ fn run_model(
                 Ok(mut runner) => Some(run_series(
                     &mut runner,
                     &model.sizes,
-                    reference.value,
+                    reference_value,
                     &mut |s| progress(&format!("{name}: FieldCraft, {s}")),
                 )),
             }
@@ -540,6 +588,7 @@ pub fn read_from(path: &Path) -> Result<Option<Comparison>, String> {
     };
     let comparison: Comparison = serde_json::from_value(value.clone())
         .map_err(|e| format!("Could not read the FieldCraft comparison: {e}"))?;
+    let mut comparison = comparison;
     if comparison.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "{} has FieldCraft comparison format {}, but this program reads format {}.",
@@ -547,6 +596,11 @@ pub fn read_from(path: &Path) -> Result<Option<Comparison>, String> {
             comparison.schema_version,
             SCHEMA_VERSION
         ));
+    }
+    for m in &mut comparison.models {
+        if let Some(why) = m.reference.source.strip_prefix(OLD_NOT_AVAILABLE) {
+            m.reference = ReferenceInfo::unavailable(why.to_string());
+        }
     }
     Ok(Some(comparison))
 }
@@ -765,10 +819,7 @@ mod tests {
                 model: "mock".into(),
                 quantity: "q".into(),
                 unit: "mm".into(),
-                reference: ReferenceInfo {
-                    value: 100.0,
-                    source: "test".into(),
-                },
+                reference: ReferenceInfo::known(100.0, "test"),
                 simplesim: series.clone(),
                 fieldcraft: Some(series),
                 fieldcraft_error: None,
@@ -803,6 +854,50 @@ mod tests {
         let comparison = sample_comparison();
         merge_into(&comparison, &path).unwrap();
         assert_eq!(read_from(&path).unwrap(), Some(comparison));
+    }
+
+    #[test]
+    fn a_missing_reference_is_stored_as_no_value_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.json");
+        let mut comparison = sample_comparison();
+        comparison.models[0].reference = ReferenceInfo::unavailable("the reference run failed");
+        merge_into(&comparison, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"value\": null"), "{text}");
+        assert_eq!(read_from(&path).unwrap(), Some(comparison));
+    }
+
+    #[test]
+    fn older_comparison_files_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.json");
+        // Written before the reference value could be missing: a missing reference was
+        // stored as 0.0 with a "not available: ..." source; a known one as a number.
+        std::fs::write(
+            &path,
+            r#"{"fieldcraft":{"schema_version":1,
+               "fieldcraft_commit":"78e74b97ba115d542ae92ee8635661ef78f0d266",
+               "fieldcraft_version":"fieldcraft-cli 0.0","models":[
+               {"model":"cantilever","quantity":"q","unit":"mm",
+                "reference":{"value":-1.5,"source":"a book"},
+                "simplesim":{"points":[],"problems":[]},"fieldcraft":null,"note":""},
+               {"model":"bracket","quantity":"q","unit":"mm",
+                "reference":{"value":0.0,"source":"not available: the reference run failed: x"},
+                "simplesim":{"points":[],"problems":["x"]},"fieldcraft":null,"note":""},
+               {"model":"nothing","quantity":"q","unit":"mm",
+                "reference":{"source":"no value key at all"},
+                "simplesim":{"points":[],"problems":[]},"fieldcraft":null,"note":""}]}}"#,
+        )
+        .unwrap();
+        let c = read_from(&path).unwrap().unwrap();
+        assert_eq!(c.models[0].reference, ReferenceInfo::known(-1.5, "a book"));
+        assert_eq!(
+            c.models[1].reference,
+            ReferenceInfo::unavailable("the reference run failed: x")
+        );
+        assert_eq!(c.models[2].reference.value, None);
+        assert_eq!(c.models[0].fieldcraft_error, None);
     }
 
     #[test]

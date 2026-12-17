@@ -441,11 +441,10 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
             };
             let _ = writeln!(
                 out,
-                "| {} | {} | {:.6} {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {} | {} | {} |",
                 cell(&m.model),
                 cell(&m.quantity),
-                m.reference.value,
-                cell(&m.unit),
+                cell(&m.reference.value_text(&m.unit)),
                 target_text(target),
                 cell(&ss_text),
                 cell(&fc_text),
@@ -458,11 +457,9 @@ fn write_fieldcraft(out: &mut String, c: &Comparison) {
     for m in &c.models {
         let _ = writeln!(
             out,
-            "- **{}**: reference {:.6} {} ({}). {}",
+            "- **{}**: reference {}. {}",
             cell(&m.model),
-            m.reference.value,
-            cell(&m.unit),
-            cell(&m.reference.source),
+            cell(&m.reference.full_text(&m.unit)),
             cell(&m.note)
         );
     }
@@ -551,10 +548,7 @@ mod tests {
                     model: "cantilever".into(),
                     quantity: "tip deflection (UZ)".into(),
                     unit: "mm".into(),
-                    reference: ReferenceInfo {
-                        value: 100.0,
-                        source: "a book".into(),
-                    },
+                    reference: ReferenceInfo::known(100.0, "a book"),
                     simplesim: series(1.0),
                     fieldcraft: Some(series(2.0)),
                     fieldcraft_error: None,
@@ -564,10 +558,7 @@ mod tests {
                     model: "nafems-le10".into(),
                     quantity: "stress in Y at D".into(),
                     unit: "MPa".into(),
-                    reference: ReferenceInfo {
-                        value: -5.38,
-                        source: "NAFEMS".into(),
-                    },
+                    reference: ReferenceInfo::known(-5.38, "NAFEMS"),
                     simplesim: series(1.0),
                     fieldcraft: None,
                     fieldcraft_error: Some("no line support".into()),
@@ -625,6 +616,52 @@ mod tests {
         );
         assert!(
             text.contains("| not reached (2 runs failed) | - |"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_missing_reference_is_never_shown_as_a_number() {
+        use crate::fieldcraft::{ModelComparison, ReferenceInfo};
+        let mut c = tiny_comparison();
+        // What `run_model` stores when the bracket's reference run fails.
+        let why = "the reference run failed: Gmsh could not mesh the part";
+        c.models.push(ModelComparison {
+            model: "bracket".into(),
+            quantity: "largest displacement".into(),
+            unit: "mm".into(),
+            reference: ReferenceInfo::unavailable(why),
+            simplesim: ToolSeries {
+                points: Vec::new(),
+                problems: vec![why.into()],
+            },
+            fieldcraft: None,
+            fieldcraft_error: Some("there is no reference to measure against".into()),
+            note: "Same STEP file.".into(),
+        });
+        let text = render_with(&[], Some(&c));
+        let bracket: Vec<&str> = text.lines().filter(|l| l.contains("bracket")).collect();
+        assert_eq!(bracket.len(), 4, "{text}");
+        for line in bracket {
+            assert!(!line.contains("0.000000"), "{line}");
+        }
+        assert!(
+            text.contains(&format!(
+                "| bracket | largest displacement | not available ({why}) | 5 % | could not run: {why} | could not run: there is no reference to measure against | - |"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "- **bracket**: reference not available ({why}). Same STEP file."
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("not run: not run"), "{text}");
+        assert!(!text.contains("could not run: not run"), "{text}");
+        // A known reference still shows its value and source.
+        assert!(
+            text.contains("- **nafems-le10**: reference -5.380000 MPa (NAFEMS)."),
             "{text}"
         );
     }

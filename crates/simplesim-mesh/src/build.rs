@@ -41,12 +41,44 @@ pub enum Solid {
         /// Radius (mm).
         radius: f64,
     },
+    /// A flat polygon pushed straight along Z: a prism with the given outline.
+    Prism {
+        /// Corners of the outline in the XY plane (mm), in order round the shape; at
+        /// least three.
+        outline: Vec<[f64; 2]>,
+        /// Z of the bottom face (mm).
+        z0: f64,
+        /// Height along +Z (mm).
+        height: f64,
+    },
+    /// A straight bar of rectangular section along +X from x = 0, centred on the X axis
+    /// and turning smoothly about it: the section at x is turned by `twist * x / length`
+    /// (a helical twist, for example the MacNeal-Harder twisted beam). Built as a smooth
+    /// loft through `sections` + 1 evenly spaced sections.
+    TwistedBar {
+        /// Length along X (mm).
+        length: f64,
+        /// Section size along Y at x = 0 (mm).
+        width: f64,
+        /// Section size along Z at x = 0 (mm).
+        thickness: f64,
+        /// Total turn from x = 0 to x = length, counter-clockwise about +X (radians).
+        twist: f64,
+        /// Number of loft intervals (at least 2; 18 gives 5 degrees per interval for a
+        /// quarter turn).
+        sections: usize,
+    },
     /// The first solid with the second removed.
     Cut(Box<Solid>, Box<Solid>),
     /// The two solids joined.
     Fuse(Box<Solid>, Box<Solid>),
     /// The volume the two solids share.
     Intersect(Box<Solid>, Box<Solid>),
+    /// The two solids joined like [`Solid::Fuse`], but the outer faces stay split along
+    /// the seam where the two met. Use it to "imprint" a patch on a face: join the part
+    /// cut by a tool with the part inside the tool, and the face keeps the tool's outline
+    /// as an edge, so a load can be put on the patch alone.
+    Join(Box<Solid>, Box<Solid>),
 }
 
 impl Solid {
@@ -65,6 +97,32 @@ impl Solid {
         Solid::Sphere { centre, radius }
     }
 
+    /// A prism: `outline` (corners in the XY plane, in order) from `z0` up by `height`.
+    pub fn prism(outline: Vec<[f64; 2]>, z0: f64, height: f64) -> Solid {
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        }
+    }
+
+    /// A twisted bar of rectangular section; see [`Solid::TwistedBar`].
+    pub fn twisted_bar(
+        length: f64,
+        width: f64,
+        thickness: f64,
+        twist: f64,
+        sections: usize,
+    ) -> Solid {
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        }
+    }
+
     /// This solid with `tool` removed.
     pub fn cut(self, tool: Solid) -> Solid {
         Solid::Cut(Box::new(self), Box::new(tool))
@@ -79,6 +137,20 @@ impl Solid {
     pub fn intersect(self, other: Solid) -> Solid {
         Solid::Intersect(Box::new(self), Box::new(other))
     }
+
+    /// This solid joined with `other`, keeping the faces split where they met
+    /// (see [`Solid::Join`]).
+    pub fn join(self, other: Solid) -> Solid {
+        Solid::Join(Box::new(self), Box::new(other))
+    }
+
+    /// This solid with the part of its surface inside `tool` split off as faces of their
+    /// own (an "imprint"; the shape is unchanged). A load or support can then be put on
+    /// just that patch. The tool must cut right through the wall where the patch is.
+    pub fn imprint(self, tool: Solid) -> Solid {
+        let inside = self.clone().intersect(tool.clone());
+        self.cut(tool).join(inside)
+    }
 }
 
 /// Add `solid` to Gmsh's OpenCASCADE model and return its tag.
@@ -87,16 +159,71 @@ fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
         Solid::Box { origin, size } => s.occ_add_box(*origin, *size),
         Solid::Cylinder { base, axis, radius } => s.occ_add_cylinder(*base, *axis, *radius),
         Solid::Sphere { centre, radius } => s.occ_add_sphere(*centre, *radius),
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        } => {
+            let points: Vec<[f64; 3]> = outline.iter().map(|p| [p[0], p[1], *z0]).collect();
+            let loop_tag = s.occ_add_polygon(&points, false)?;
+            s.occ_extrude_loop(loop_tag, [0.0, 0.0, *height])
+        }
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        } => {
+            let mut wires = Vec::with_capacity(*sections + 1);
+            for k in 0..=*sections {
+                let f = k as f64 / *sections as f64;
+                let (sin, cos) = (twist * f).sin_cos();
+                let corners = [
+                    (-width / 2.0, -thickness / 2.0),
+                    (width / 2.0, -thickness / 2.0),
+                    (width / 2.0, thickness / 2.0),
+                    (-width / 2.0, thickness / 2.0),
+                ];
+                let points: Vec<[f64; 3]> = corners
+                    .iter()
+                    .map(|(y, z)| [length * f, y * cos - z * sin, y * sin + z * cos])
+                    .collect();
+                wires.push(s.occ_add_polygon(&points, true)?);
+            }
+            s.occ_loft(&wires)
+        }
         Solid::Cut(a, b) => boolean(s, 0, a, b),
         Solid::Fuse(a, b) => boolean(s, 1, a, b),
         Solid::Intersect(a, b) => boolean(s, 2, a, b),
+        Solid::Join(a, b) => join(s, a, b),
     }
+}
+
+/// A fuse that keeps the seam faces. By default Gmsh merges faces of a fuse that lie on
+/// the same surface; the option is switched off only for this one fuse (after both parts
+/// are built, so a join inside a part cannot switch it back on early) and put back
+/// afterwards, so no other operation in the tree is affected.
+fn join(s: &mut Session, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
+    let ta = add(s, a)?;
+    let tb = add(s, b)?;
+    s.set_number("Geometry.OCCUnionUnify", 0.0)?;
+    let out = s.occ_boolean(1, ta, tb);
+    let restore = s.set_number("Geometry.OCCUnionUnify", 1.0);
+    let out = out?;
+    restore?;
+    single(out)
 }
 
 fn boolean(s: &mut Session, kind: u8, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
     let ta = add(s, a)?;
     let tb = add(s, b)?;
     let out = s.occ_boolean(kind, ta, tb)?;
+    single(out)
+}
+
+/// The one solid a boolean must leave.
+fn single(out: Vec<i32>) -> Result<i32, MeshError> {
     match out.as_slice() {
         [one] => Ok(*one),
         [] => Err(MeshError::Input(
@@ -124,6 +251,8 @@ pub fn build_step(solid: &Solid) -> Result<Vec<u8>, MeshError> {
         std::fs::read(file.path())
             .map_err(|e| MeshError::Input(format!("could not read back the STEP file: {e}")))
     });
+    // Options persist between uses of Gmsh: put back the default.
+    let _ = s.set_number("Geometry.OCCUnionUnify", 1.0);
     let _ = s.clear();
     result
 }
@@ -149,7 +278,36 @@ fn check_dimensions(solid: &Solid) -> Result<(), MeshError> {
                 return bad("sphere");
             }
         }
-        Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) => {
+        Solid::Prism {
+            outline,
+            z0,
+            height,
+        } => {
+            if outline.len() < 3
+                || !outline.iter().all(|p| finite(p))
+                || !z0.is_finite()
+                || !positive(*height)
+            {
+                return bad("prism");
+            }
+        }
+        Solid::TwistedBar {
+            length,
+            width,
+            thickness,
+            twist,
+            sections,
+        } => {
+            if !positive(*length)
+                || !positive(*width)
+                || !positive(*thickness)
+                || !twist.is_finite()
+                || *sections < 2
+            {
+                return bad("twisted bar");
+            }
+        }
+        Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) | Solid::Join(a, b) => {
             check_dimensions(a)?;
             check_dimensions(b)?;
         }
@@ -227,6 +385,43 @@ mod tests {
     }
 
     #[test]
+    fn prism_is_an_extruded_polygon() {
+        if !gmsh() {
+            return;
+        }
+        // Cook's membrane outline, 1 thick: a trapezoid with parallel sides 44 (x = 0)
+        // and 16 (x = 48) mm long, 48 mm apart: area (44 + 16) / 2 x 48 = 1440 mm^2.
+        let outline = vec![[0.0, 0.0], [48.0, 44.0], [48.0, 60.0], [0.0, 44.0]];
+        let bytes = build_step(&Solid::prism(outline, 0.0, 1.0)).unwrap();
+        let p = import_cad("p.step", &bytes).unwrap();
+        assert_eq!(p.faces.len(), 6);
+        let area: f64 = p.faces.iter().map(|f| f.area).sum();
+        let side = |a: f64, b: f64| (a * a + b * b).sqrt();
+        let want = 2.0 * 1440.0 + 44.0 + 16.0 + side(48.0, 44.0) + side(48.0, 16.0);
+        assert!((area - want).abs() < 1e-6 * want, "area {area} want {want}");
+    }
+
+    #[test]
+    fn twisted_bar_keeps_the_end_sections() {
+        if !gmsh() {
+            return;
+        }
+        let bar = Solid::twisted_bar(1200.0, 110.0, 32.0, std::f64::consts::FRAC_PI_2, 18);
+        let p = import_cad("t.step", &build_step(&bar).unwrap()).unwrap();
+        assert_eq!(p.faces.len(), 6);
+        // The end caps are flat: root at x = 0, tip at x = 1200, each 110 x 32 mm.
+        let planes: Vec<_> = p
+            .faces
+            .iter()
+            .filter(|f| f.kind == FaceKind::Plane)
+            .collect();
+        assert_eq!(planes.len(), 2);
+        for f in planes {
+            assert!((f.area - 110.0 * 32.0).abs() < 1e-6, "{}", f.area);
+        }
+    }
+
+    #[test]
     fn intersect_keeps_the_shared_volume() {
         if !gmsh() {
             return;
@@ -236,6 +431,29 @@ mod tests {
         let (n, area) = area_sum(&build_step(&a.intersect(b)).unwrap());
         assert_eq!(n, 6);
         assert!((area - 6.0 * 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn imprint_splits_a_face_without_changing_the_shape() {
+        if !gmsh() {
+            return;
+        }
+        // A 100 x 100 x 10 plate; a cylinder through its thickness at the corner marks a
+        // patch on the top face.
+        let plate = Solid::cuboid([0.0; 3], [100.0, 100.0, 10.0]);
+        let tool = Solid::cylinder([30.0, 30.0, -5.0], [0.0, 0.0, 20.0], 5.0);
+        let p = import_cad("p.step", &build_step(&plate.clone().imprint(tool)).unwrap()).unwrap();
+        let top: Vec<_> = p
+            .faces
+            .iter()
+            .filter(|f| f.normal.is_some_and(|n| n.z > 0.5))
+            .collect();
+        assert_eq!(top.len(), 2, "the top face should be split in two");
+        let patch = std::f64::consts::PI * 25.0;
+        assert!(top.iter().any(|f| (f.area - patch).abs() < 1e-6 * patch));
+        let total: f64 = p.faces.iter().map(|f| f.area).sum();
+        let want = 2.0 * (10000.0 + 1000.0 + 1000.0);
+        assert!((total - want).abs() < 1e-6 * want, "area {total}");
     }
 
     #[test]

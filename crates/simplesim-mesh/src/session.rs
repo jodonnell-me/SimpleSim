@@ -543,6 +543,112 @@ impl Session {
             .collect())
     }
 
+    /// Add a closed polygon wire through `points` (mm) in the OpenCASCADE model and
+    /// return its curve-loop tag, or its wire tag when `wire` is set (a loft needs wires).
+    pub fn occ_add_polygon(&mut self, points: &[[f64; 3]], wire: bool) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        let mut ids = Vec::with_capacity(points.len());
+        for p in points {
+            // SAFETY: plain call with an error out-parameter.
+            let t = unsafe { (self.api.occ_add_point)(p[0], p[1], p[2], 0.0, -1, &mut ierr) };
+            self.check(ierr)?;
+            ids.push(t);
+        }
+        let mut lines = Vec::with_capacity(points.len());
+        for i in 0..ids.len() {
+            let (a, b) = (ids[i], ids[(i + 1) % ids.len()]);
+            // SAFETY: plain call with an error out-parameter.
+            let t = unsafe { (self.api.occ_add_line)(a, b, -1, &mut ierr) };
+            self.check(ierr)?;
+            lines.push(t);
+        }
+        // SAFETY: `lines` holds `lines.len()` curve tags that outlive the call.
+        let t = unsafe {
+            if wire {
+                (self.api.occ_add_wire)(lines.as_ptr(), lines.len(), -1, 1, &mut ierr)
+            } else {
+                (self.api.occ_add_curve_loop)(lines.as_ptr(), lines.len(), -1, &mut ierr)
+            }
+        };
+        self.check(ierr)?;
+        Ok(t)
+    }
+
+    /// Fill the curve loop `loop_tag` with a plane surface and push it along `by` (mm)
+    /// into a solid; returns the solid's tag.
+    pub fn occ_extrude_loop(&mut self, loop_tag: i32, by: [f64; 3]) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        let loops = [loop_tag];
+        // SAFETY: `loops` holds one tag that outlives the call.
+        let surface = unsafe { (self.api.occ_add_plane_surface)(loops.as_ptr(), 1, -1, &mut ierr) };
+        self.check(ierr)?;
+        let dim_tags = [2, surface];
+        let mut out: *mut c_int = std::ptr::null_mut();
+        let mut out_n: usize = 0;
+        // SAFETY: `dim_tags` holds one (dim, tag) pair; empty layer arrays are allowed
+        // (null pointers with length 0); the out-pointers are filled by Gmsh.
+        unsafe {
+            (self.api.occ_extrude)(
+                dim_tags.as_ptr(),
+                dim_tags.len(),
+                by[0],
+                by[1],
+                by[2],
+                &mut out,
+                &mut out_n,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                0,
+                0,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        pairs
+            .chunks(2)
+            .find(|p| p[0] == 3)
+            .map(|p| p[1])
+            .ok_or_else(|| MeshError::Input("The extrusion produced no solid.".into()))
+    }
+
+    /// Smooth (not ruled) loft through the closed `wires`, as a solid with flat end caps;
+    /// returns the solid's tag.
+    pub fn occ_loft(&mut self, wires: &[i32]) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        let empty = cstr("")?;
+        let mut out: *mut c_int = std::ptr::null_mut();
+        let mut out_n: usize = 0;
+        // SAFETY: `wires` holds `wires.len()` wire tags that outlive the call; `empty` is
+        // a valid NUL-terminated string (Gmsh's default for both text options).
+        unsafe {
+            (self.api.occ_add_thru_sections)(
+                wires.as_ptr(),
+                wires.len(),
+                &mut out,
+                &mut out_n,
+                -1,
+                1,
+                0,
+                -1,
+                empty.as_ptr(),
+                empty.as_ptr(),
+                0,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        pairs
+            .chunks(2)
+            .find(|p| p[0] == 3)
+            .map(|p| p[1])
+            .ok_or_else(|| MeshError::Input("The loft produced no solid.".into()))
+    }
+
     /// Copy the OpenCASCADE model to Gmsh's model.
     pub fn occ_synchronize(&mut self) -> Result<(), MeshError> {
         let mut ierr = 0;

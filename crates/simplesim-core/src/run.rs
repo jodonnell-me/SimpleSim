@@ -69,6 +69,8 @@ pub struct FeMesh {
     pub mid: Vec<[usize; 6]>,
     /// Boundary triangles (corner nodes, outward normal by the right-hand rule),
     /// grouped by the CAD face they lie on. Fixtures and loads find their nodes here.
+    /// For Tet10 the triangle's mid-edge nodes are found from `tets`/`mid` through
+    /// [`TET_EDGES`] (an edge → mid-node map).
     pub face_tris: BTreeMap<FaceId, Vec<[usize; 3]>>,
 }
 
@@ -92,6 +94,61 @@ impl FeMesh {
     pub fn equation_count(&self) -> usize {
         3 * self.nodes.len()
     }
+
+    /// Checks the mesh is usable: node indices in range, one mid-node set per
+    /// tetrahedron (Tet10) or none (Tet4), and every tetrahedron with positive volume.
+    /// The mesher calls this before handing a mesh over; the solver calls it again.
+    pub fn validate(&self) -> Result<(), String> {
+        let n = self.nodes.len();
+        if self.tets.is_empty() {
+            return Err("The mesh has no elements.".into());
+        }
+        if !self.mid.is_empty() && self.mid.len() != self.tets.len() {
+            return Err(format!(
+                "The mesh is inconsistent: {} elements but {} sets of mid-edge nodes.",
+                self.tets.len(),
+                self.mid.len()
+            ));
+        }
+        let in_range = |i: &usize| *i < n;
+        let bad_index = self.tets.iter().any(|t| !t.iter().all(in_range))
+            || self.mid.iter().any(|m| !m.iter().all(in_range))
+            || self
+                .face_tris
+                .values()
+                .flatten()
+                .any(|t| !t.iter().all(in_range));
+        if bad_index {
+            return Err("The mesh refers to a node that does not exist.".into());
+        }
+        let flipped = self
+            .tets
+            .iter()
+            .filter(|t| tet_volume(&self.nodes, t) <= 0.0)
+            .count();
+        if flipped > 0 {
+            return Err(format!(
+                "The mesh has {flipped} element(s) with zero or negative volume."
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Signed volume of the tetrahedron with corners `t` (mm³): (p1−p0)·((p2−p0)×(p3−p0)) / 6.
+/// Positive is the orientation SimpleSim uses. Indices must be in range.
+pub fn tet_volume(nodes: &[Point], t: &[usize; 4]) -> f64 {
+    let p = |i: usize| nodes[t[i]];
+    let (p0, p1, p2, p3) = (p(0), p(1), p(2), p(3));
+    let a = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    let b = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    let c = [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]];
+    let cross = [
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    ];
+    (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0
 }
 
 /// Results of one run of a study. Per-node values are indexed like `mesh.nodes`.
@@ -157,18 +214,38 @@ pub fn von_mises(s: &[f64; 6]) -> f64 {
         .sqrt()
 }
 
-/// Everything a run of `study` depends on, hashed (SHA-256, hex). Renames do not
+/// Resolves a target to a sorted list of face ids (face groups expanded). Other
+/// targets (edges, body) are returned unchanged as `None`.
+fn resolved_faces(project: &Project, target: &Target) -> Option<Vec<FaceId>> {
+    let mut faces = match target {
+        Target::Faces { faces, .. } => faces.clone(),
+        Target::FaceGroup { group } => project.face_group(*group)?.faces.clone(),
+        _ => return None,
+    };
+    faces.sort();
+    faces.dedup();
+    Some(faces)
+}
+
+/// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension, section,
+/// solver settings, the part's file, the material values, mesh settings and the
+/// unsuppressed fixtures and loads (face groups resolved to their faces). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
     struct Inputs<'a> {
         dimension: &'a crate::model::Dimension,
+        section: Option<&'a crate::model::Section>,
+        solver: &'a crate::model::SolverSettings,
         part_sha256: Option<&'a str>,
         material: Option<(f64, f64, f64, Option<f64>)>,
         mesh: &'a crate::model::MeshSettings,
-        fixtures: Vec<(&'a Target, &'a crate::model::FixtureKind)>,
-        loads: Vec<(&'a Target, &'a crate::model::LoadKind)>,
-        face_groups: Vec<(&'a crate::ids::FaceGroupId, &'a Vec<FaceId>)>,
+        fixtures: Vec<(
+            &'a Target,
+            Option<Vec<FaceId>>,
+            &'a crate::model::FixtureKind,
+        )>,
+        loads: Vec<(&'a Target, Option<Vec<FaceId>>, &'a crate::model::LoadKind)>,
     }
     let s = project.study(study)?;
     let material = project
@@ -183,8 +260,16 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
                 m.yield_strength,
             )
         });
+    // Sections carry a name; hash a copy without it.
+    let section = s.section.and_then(|id| project.section(id)).map(|sec| {
+        let mut sec = sec.clone();
+        sec.name.clear();
+        sec
+    });
     let inputs = Inputs {
         dimension: &s.dimension,
+        section: section.as_ref(),
+        solver: &s.solver_settings,
         part_sha256: s
             .part
             .and_then(|p| project.part(p))
@@ -196,19 +281,14 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
             .fixtures
             .iter()
             .filter(|f| !f.suppressed)
-            .map(|f| (&f.target, &f.kind))
+            .map(|f| (&f.target, resolved_faces(project, &f.target), &f.kind))
             .collect(),
         loads: project
             .load_cell(s.load_cell)?
             .loads
             .iter()
             .filter(|l| !l.suppressed)
-            .map(|l| (&l.target, &l.kind))
-            .collect(),
-        face_groups: project
-            .face_groups
-            .iter()
-            .map(|g| (&g.id, &g.faces))
+            .map(|l| (&l.target, resolved_faces(project, &l.target), &l.kind))
             .collect(),
     };
     let json = serde_json::to_vec(&inputs).ok()?;
@@ -325,6 +405,57 @@ mod tests {
         b.cancel();
         assert!(a.is_cancelled());
         assert_eq!(a.progress().fraction, 0.5);
+    }
+
+    fn unit_tet() -> FeMesh {
+        FeMesh {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn validate_mesh() {
+        let m = unit_tet();
+        assert!((tet_volume(&m.nodes, &m.tets[0]) - 1.0 / 6.0).abs() < 1e-15);
+        assert_eq!(m.validate(), Ok(()));
+        let mut flipped = m.clone();
+        flipped.tets[0] = [0, 2, 1, 3];
+        assert!(flipped.validate().is_err());
+        let mut out_of_range = m.clone();
+        out_of_range.tets[0][3] = 9;
+        assert!(out_of_range.validate().is_err());
+        let mut bad_mid = m.clone();
+        bad_mid.mid = vec![[0; 6], [0; 6]];
+        assert!(bad_mid.validate().is_err());
+        assert!(FeMesh::default().validate().is_err());
+    }
+
+    #[test]
+    fn factor_of_safety() {
+        let mut r = RunResults {
+            study: StudyId(1),
+            inputs_hash: String::new(),
+            mesh: Arc::new(unit_tet()),
+            displacement: vec![[3.0, 4.0, 0.0], [0.0; 3]],
+            stress: vec![[0.0; 6]; 2],
+            von_mises: vec![100.0, 0.0],
+            yield_strength: Some(250.0),
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        };
+        assert_eq!(r.factor_of_safety(), Some(vec![2.5, f64::INFINITY]));
+        assert_eq!(r.displacement_magnitude(), vec![5.0, 0.0]);
+        r.yield_strength = None;
+        assert_eq!(r.factor_of_safety(), None);
     }
 
     #[test]

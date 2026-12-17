@@ -8,6 +8,7 @@
 use crate::case::Component;
 use crate::gate::MeasureGate;
 use crate::run::{DraftVsHigh, Report, SizeLabel, SpeedRecord};
+use crate::speed;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -59,8 +60,16 @@ struct Row {
     tet4: [Option<f64>; 4],
 }
 
-/// Renders the scoreboard for `reports` as Markdown.
+/// Renders the scoreboard for `reports` as Markdown, with no previous nightly run to compare
+/// the speed section with.
 pub fn render(reports: &[Report]) -> String {
+    render_with_previous(reports, &[])
+}
+
+/// Renders the scoreboard for `reports` as Markdown. `previous` holds the speed records of
+/// the previous nightly run: a speed run more than 15 % slower than its match there is
+/// flagged (issue #45).
+pub fn render_with_previous(reports: &[Report], previous: &[SpeedRecord]) -> String {
     let mut rows: BTreeMap<(String, String), Row> = BTreeMap::new();
     let mut gates: BTreeMap<(String, String), MeasureGate> = BTreeMap::new();
     let mut failures: Vec<String> = Vec::new();
@@ -112,7 +121,7 @@ pub fn render(reports: &[Report]) -> String {
     write_summary(&mut out, &gates, failures.len());
     write_accuracy(&mut out, &rows, &gates);
     write_draft_mesh(&mut out, &rows);
-    write_speed(&mut out, &mut speed);
+    write_speed(&mut out, &mut speed, previous);
     write_draft_vs_high(&mut out, &mut draft);
     if !failures.is_empty() {
         let _ = writeln!(out, "## Runs that did not finish\n");
@@ -128,9 +137,18 @@ pub fn render(reports: &[Report]) -> String {
     out
 }
 
-/// Writes the scoreboard for `reports` to `path`.
+/// Writes the scoreboard for `reports` to `path`, without a previous run (see [`render`]).
 pub fn write(reports: &[Report], path: &Path) -> Result<(), String> {
-    std::fs::write(path, render(reports))
+    write_with_previous(reports, &[], path)
+}
+
+/// Writes the scoreboard for `reports` to `path`, comparing speed with `previous`.
+pub fn write_with_previous(
+    reports: &[Report],
+    previous: &[SpeedRecord],
+    path: &Path,
+) -> Result<(), String> {
+    std::fs::write(path, render_with_previous(reports, previous))
         .map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
@@ -138,6 +156,8 @@ fn write_run_information(out: &mut String, reports: &[Report]) {
     let _ = writeln!(out, "## Run information\n");
     let _ = writeln!(out, "| Level | Day (UTC) | Commit | Machine | SimpleSim |");
     let _ = writeln!(out, "|---|---|---|---|---|");
+    // Reports from one run (the accuracy and the speed file) describe the same run: one row.
+    let mut rows: Vec<String> = Vec::new();
     for r in reports {
         let (day, commit, machine) = match &r.info {
             Some(i) => (
@@ -147,15 +167,18 @@ fn write_run_information(out: &mut String, reports: &[Report]) {
             ),
             None => ("unknown".into(), "unknown".into(), "unknown".into()),
         };
-        let _ = writeln!(
-            out,
+        rows.push(format!(
             "| {} | {} | {} | {} | {} |",
             r.level.name(),
             day,
             commit,
             machine,
             cell(&r.simplesim_version)
-        );
+        ));
+    }
+    rows.dedup();
+    for row in rows {
+        let _ = writeln!(out, "{row}");
     }
     out.push('\n');
 }
@@ -262,7 +285,7 @@ fn write_draft_mesh(out: &mut String, rows: &BTreeMap<(String, String), Row>) {
     out.push('\n');
 }
 
-fn write_speed(out: &mut String, speed: &mut [SpeedRecord]) {
+fn write_speed(out: &mut String, speed: &mut [SpeedRecord], previous: &[SpeedRecord]) {
     if speed.is_empty() {
         return;
     }
@@ -272,27 +295,39 @@ fn write_speed(out: &mut String, speed: &mut [SpeedRecord]) {
     let _ = writeln!(out, "## Speed\n");
     let _ = writeln!(
         out,
-        "How long each run took on the machine that ran it. Unknowns are the degrees of freedom of the solve.\n"
+        "How long each run took on the machine that ran it. Unknowns are the degrees of freedom of the solve. Peak memory is the most the process used (\"n/a\" outside Linux).\n"
     );
     let _ = writeln!(
         out,
-        "| Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory |"
+        "The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A \"-\" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).\n"
     );
-    let _ = writeln!(out, "|---|---|---|---|---|---|---|");
+    let _ = writeln!(
+        out,
+        "| Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |"
+    );
+    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|");
     for s in speed.iter() {
         let memory = s
             .peak_memory_mb
-            .map_or("-".to_string(), |m| format!("{m:.0} MB"));
+            .map_or("n/a".to_string(), |m| format!("{m:.0} MB"));
+        let versus = match speed::change_since(s, previous) {
+            None => "-".to_string(),
+            Some(change) if speed::is_slower(change) => {
+                format!("⚠ slower than last night ({:+.0} %)", 100.0 * change)
+            }
+            Some(change) => format!("{:+.0} %", 100.0 * change),
+        };
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {} | {:.2} | {:.2} | {} |",
+            "| {} | {} | {} | {} | {:.2} | {:.2} | {} | {} |",
             cell(&s.case),
             cell(&s.element),
             size_words(s.size),
             s.equations,
             s.mesh_seconds,
             s.solve_seconds,
-            memory
+            memory,
+            versus
         );
     }
     out.push('\n');
@@ -349,5 +384,48 @@ mod tests {
     #[test]
     fn pipes_do_not_break_a_table() {
         assert_eq!(cell("a | b"), "a / b");
+    }
+
+    fn speed(solve: f64) -> SpeedRecord {
+        SpeedRecord {
+            case: "bracket".into(),
+            element: "Tet10".into(),
+            size: SizeLabel::Fine,
+            equations: 1_000_000,
+            mesh_seconds: 3.0,
+            solve_seconds: solve,
+            peak_memory_mb: None,
+        }
+    }
+
+    fn report_with(speed: Vec<SpeedRecord>) -> Report {
+        Report {
+            schema_version: crate::run::SCHEMA_VERSION,
+            level: crate::case::Level::Nightly,
+            simplesim_version: "0.0.0".into(),
+            records: Vec::new(),
+            gates: Vec::new(),
+            info: None,
+            speed,
+            draft_vs_high: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_speed_run_more_than_15_percent_slower_is_flagged_on_the_scoreboard() {
+        // 12.0 s against 10.0 s for the same model, element and size: 20 % slower, flagged.
+        let now = report_with(vec![speed(12.0)]);
+        let before = vec![speed(10.0)];
+        let text = render_with_previous(&[now], &before);
+        assert!(text.contains("⚠ slower than last night (+20 %)"), "{text}");
+        assert!(text.contains("Peak memory"), "{text}");
+        assert!(text.contains("| n/a |"), "{text}");
+    }
+
+    #[test]
+    fn without_a_previous_run_the_comparison_column_is_a_dash() {
+        let text = render(&[report_with(vec![speed(12.0)])]);
+        assert!(text.contains("| 3.00 | 12.00 | n/a | - |"), "{text}");
+        assert!(!text.contains("slower than last night"), "{text}");
     }
 }

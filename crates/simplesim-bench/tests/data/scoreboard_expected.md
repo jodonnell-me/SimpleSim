@@ -40,7 +40,7 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 
 How long each run took on the machine that ran it. Unknowns are the degrees of freedom of the solve. Peak memory is the most the process used ("n/a" outside Linux).
 
-The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure.
+The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A "-" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).
 
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|

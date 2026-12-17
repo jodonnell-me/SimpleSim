@@ -299,7 +299,7 @@ fn write_speed(out: &mut String, speed: &mut [SpeedRecord], previous: &[SpeedRec
     );
     let _ = writeln!(
         out,
-        "The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure.\n"
+        "The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A \"-\" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).\n"
     );
     let _ = writeln!(
         out,

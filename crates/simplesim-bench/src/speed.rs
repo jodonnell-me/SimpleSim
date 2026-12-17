@@ -1,7 +1,7 @@
 //! Speed models (issue #45): how long meshing and solving take, and how much memory a run
-//! needs, on two fixed STEP models at two mesh sizes each (about 50 k and 500 k unknowns,
-//! Tet10). The draft (Tet4) against high quality (Tet10) peak von Mises of the bracket at
-//! the default mesh size is measured here too.
+//! needs, on two fixed STEP models at two mesh sizes each (Tet10: about 50 k unknowns,
+//! and 276 k to 475 k). The draft (Tet4) against high quality (Tet10) peak von Mises of
+//! the bracket at the default mesh size is measured here too.
 //!
 //! The 1 M unknown size from the issue is not run: see [`SIZES_LE10`] and the pull request.
 //!
@@ -24,7 +24,7 @@ use simplesim_core::{
 use std::path::{Path, PathBuf};
 
 /// The label of each speed run: index `i` of [`Model::sizes`] is labelled `LABELS[i]`
-/// ("coarse" about 50 k unknowns, "medium" about 500 k).
+/// ("coarse" about 50 k unknowns, "medium" 276 k to 475 k: see the size constants).
 const LABELS: [SizeLabel; 2] = [SizeLabel::Coarse, SizeLabel::Medium];
 
 /// Solve time more than this share slower than the previous nightly run is flagged
@@ -52,8 +52,8 @@ pub struct Model {
     pub loaded: FacePick,
     /// The load on that face.
     pub load: LoadKind,
-    /// Tet10 element sizes (mm): about 50 k and about 500 k unknowns. Chosen once; the
-    /// measured unknowns are written next to the constants.
+    /// Tet10 element sizes (mm): about 50 k unknowns and, memory allowing, about 500 k.
+    /// Chosen once; the measured unknowns are written next to the constants.
     pub sizes: [f64; 2],
 }
 
@@ -148,13 +148,26 @@ pub fn parse_peak_memory_mb(status: &str) -> Option<f64> {
     Some(kb / 1024.0)
 }
 
+/// Two runs are compared only when their unknowns differ by at most this share of
+/// tonight's count. A size label ("medium") can be given a new element size, as the plate
+/// medium was (52 mm, about 480 k unknowns, to 63 mm, about 276 k); comparing those solve
+/// times would flag, or hide, a change that is only the model getting larger or smaller.
+pub const SAME_SIZE_LIMIT: f64 = 0.05;
+
 /// The change in solve time since the previous run, as a share (0.20 means 20 % slower),
-/// or `None` when `previous` has no run of the same model, element and mesh size.
+/// or `None` when `previous` has no run of the same model, element and mesh size, or that
+/// run's unknowns differ from tonight's by more than [`SAME_SIZE_LIMIT`] (the mesh size
+/// was changed, so the times are not comparable).
 pub fn change_since(now: &SpeedRecord, previous: &[SpeedRecord]) -> Option<f64> {
     let before = previous
         .iter()
         .find(|p| p.case == now.case && p.element == now.element && p.size == now.size)?;
-    if before.solve_seconds <= 0.0 {
+    if now.equations == 0 || before.solve_seconds <= 0.0 {
+        return None;
+    }
+    // Counts are well below 2^52, so the conversion to f64 is exact.
+    let (n, b) = (now.equations as f64, before.equations as f64);
+    if (b - n).abs() > SAME_SIZE_LIMIT * n {
         return None;
     }
     Some(now.solve_seconds / before.solve_seconds - 1.0)
@@ -281,8 +294,8 @@ fn solve(built: &mut Built, element: ElementOrder, size: MeshSize) -> Result<Run
     .map_err(|e| e.to_string())
 }
 
-/// Measures one model at one of its three sizes (Tet10), in this process. `index` is 0
-/// (coarse), 1 (medium) or 2 (fine). Used by the `speed-one` command.
+/// Measures one model at one of its two sizes (Tet10), in this process. `index` is 0
+/// (coarse) or 1 (medium). Used by the `speed-one` command.
 pub fn measure(name: &str, index: usize) -> Result<SpeedRecord, String> {
     let model = models()
         .into_iter()
@@ -467,11 +480,15 @@ mod tests {
     use super::*;
 
     fn record(case: &str, size: SizeLabel, solve: f64) -> SpeedRecord {
+        sized(case, size, 100_000, solve)
+    }
+
+    fn sized(case: &str, size: SizeLabel, equations: usize, solve: f64) -> SpeedRecord {
         SpeedRecord {
             case: case.into(),
             element: "Tet10".into(),
             size,
-            equations: 1,
+            equations,
             mesh_seconds: 1.0,
             solve_seconds: solve,
             peak_memory_mb: None,
@@ -510,6 +527,38 @@ mod tests {
             None
         );
         assert_eq!(change_since(&faster, &[]), None);
+    }
+
+    #[test]
+    fn a_run_whose_mesh_size_changed_is_not_compared() {
+        // The plate medium moved from 52 mm (480 372 unknowns, 210 s) to 63 mm (275 715
+        // unknowns, 88 s): same model, element and label, but not the same size. Neither a
+        // false "faster" nor, the other way round, a false "slower" may be shown.
+        let last_night = vec![sized("nafems-le10", SizeLabel::Medium, 480_372, 210.0)];
+        let tonight = sized("nafems-le10", SizeLabel::Medium, 275_715, 88.0);
+        assert_eq!(change_since(&tonight, &last_night), None);
+        let reversed = vec![tonight.clone()];
+        let larger = sized("nafems-le10", SizeLabel::Medium, 480_372, 210.0);
+        assert_eq!(change_since(&larger, &reversed), None);
+
+        // Just over 5 % apart: still not compared.
+        let before = vec![sized("bracket", SizeLabel::Medium, 100_000, 10.0)];
+        let over = sized("bracket", SizeLabel::Medium, 94_000, 20.0);
+        assert_eq!(change_since(&over, &before), None);
+    }
+
+    #[test]
+    fn a_small_change_in_unknowns_still_flags_a_slower_solve() {
+        // A Gmsh update can move the unknowns a little at the same element size; within
+        // 5 % the runs are compared, and 20 % slower is flagged.
+        let before = vec![sized("bracket", SizeLabel::Medium, 475_155, 100.0)];
+        let now = sized("bracket", SizeLabel::Medium, 490_000, 120.0);
+        let change = change_since(&now, &before).unwrap();
+        assert!((change - 0.20).abs() < 1e-12);
+        assert!(is_slower(change));
+
+        let fewer = sized("bracket", SizeLabel::Medium, 460_000, 120.0);
+        assert!(is_slower(change_since(&fewer, &before).unwrap()));
     }
 
     #[test]

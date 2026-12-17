@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M3)
+- The solver can now handle roller (symmetry) supports on flat faces, set movements per direction and a torque on faces. (The app's Fixture menu gets Roller in a later step.)
+
 ## v0.1.0 — M1 First usable build (2026-12-17)
 - Import part from the toolbar (STEP or IGES); it is read in the background and shows as "Importing …" in the status line.
 - Starter materials (steel, stainless steel, aluminium, titanium, ABS, PLA) with their handbook sources, in the Materials tab: search, then Assign.

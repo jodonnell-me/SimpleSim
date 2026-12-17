@@ -16,6 +16,9 @@ use std::collections::HashMap;
 /// Edge (sorted node pair) → mid-edge node, from the tetrahedra of a Tet10 mesh.
 pub(crate) type EdgeMap = HashMap<(usize, usize), usize>;
 
+/// One quadrature point: weight, shape functions, area vector, position.
+type QuadPoint = (f64, [f64; 6], [f64; 3], [f64; 3]);
+
 /// What is applied to a set of triangles.
 #[derive(Clone, Copy)]
 pub(crate) enum FaceLoad {
@@ -25,6 +28,21 @@ pub(crate) enum FaceLoad {
     Normal(f64),
     /// A pressure (MPa); positive pushes into the face.
     Pressure(f64),
+    /// A torque (N·mm) about the line through `origin` with unit direction `axis`,
+    /// right-hand rule. Traction t = T (a × r) / J with r the offset of the point from
+    /// the axis (perpendicular to it) and J = ∫ |r|² dA over the loaded triangles, the
+    /// polar moment of the face about the axis. Then ∫ r × t · a dA = T exactly (with the
+    /// same quadrature), and the resultant force is zero for a face symmetric about the
+    /// axis. (Torque on a shaft section: Gere & Goodno, *Mechanics of Materials*, sec. 3.3,
+    /// τ = T r / J, directed tangentially.)
+    Torque {
+        /// A point on the axis (mm).
+        origin: [f64; 3],
+        /// Unit direction of the axis.
+        axis: [f64; 3],
+        /// The torque (N·mm).
+        value: f64,
+    },
 }
 
 /// Dunavant (1985) degree-4, 6-point rule on the reference triangle (area 1/2):
@@ -108,14 +126,16 @@ pub(crate) fn add_face_load(
     let nn = if edges.is_some() { 6 } else { 3 };
     let rule = tri_rule();
     // Per quadrature point: weight × N_i and the area vector, for one triangle.
-    let eval = |tri_nodes: &[usize]| -> Vec<(f64, [f64; 6], [f64; 3])> {
+    let eval = |tri_nodes: &[usize]| -> Vec<QuadPoint> {
         rule.iter()
             .map(|(l, w)| {
                 let (n, d) = tri_shape(nn, l);
                 let mut xs = [0.0; 3];
                 let mut xt = [0.0; 3];
+                let mut xq = [0.0; 3];
                 for i in 0..nn {
                     for k in 0..3 {
+                        xq[k] += n[i] * nodes[tri_nodes[i]][k];
                         xs[k] += d[i][0] * nodes[tri_nodes[i]][k];
                         xt[k] += d[i][1] * nodes[tri_nodes[i]][k];
                     }
@@ -125,7 +145,7 @@ pub(crate) fn add_face_load(
                     xs[2] * xt[0] - xs[0] * xt[2],
                     xs[0] * xt[1] - xs[1] * xt[0],
                 ];
-                (*w, n, c)
+                (*w, n, c, xq)
             })
             .collect()
     };
@@ -134,7 +154,7 @@ pub(crate) fn add_face_load(
     for tri in tris {
         let tn = tri_nodes(tri, edges)?;
         let pts = eval(&tn);
-        for (w, _, c) in &pts {
+        for (w, _, c, _) in &pts {
             area += w * (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
         }
         prepared.push((tn, pts));
@@ -142,8 +162,23 @@ pub(crate) fn add_face_load(
     if area <= 0.0 || !area.is_finite() {
         return Err(SolveError::Numerical("A loaded face has no area.".into()));
     }
+    // Torque: J = ∫ |r|² dA with the same rule as the forces below.
+    let mut polar_j = 0.0;
+    if let FaceLoad::Torque { origin, axis, .. } = load {
+        for (_, pts) in &prepared {
+            for (w, _, c, x) in pts {
+                let cl = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+                polar_j += w * cl * perp_offset(*x, origin, axis).1;
+            }
+        }
+        if polar_j <= 0.0 || !polar_j.is_finite() {
+            return Err(SolveError::Numerical(
+                "A torque needs faces that are away from its axis.".into(),
+            ));
+        }
+    }
     for (tn, pts) in &prepared {
-        for (w, n, c) in pts {
+        for (w, n, c, x) in pts {
             let cl = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
             // Force per unit of the area vector c (N per mm², signed):
             // traction t = (that) · c/|c|; force = w N t |c|.
@@ -153,6 +188,20 @@ pub(crate) fn add_face_load(
                 // pushes into the face: traction = −(mag/A) n, so force = −w N (mag/A) c
                 FaceLoad::Normal(m) => std::array::from_fn(|k| -m / area * c[k]),
                 FaceLoad::Pressure(p) => std::array::from_fn(|k| -p * c[k]),
+                // traction T (a × r)/J times |c|; a × r = a × (x − origin)
+                FaceLoad::Torque {
+                    origin,
+                    axis,
+                    value,
+                } => {
+                    let (r, _) = perp_offset(*x, origin, axis);
+                    let ar = [
+                        axis[1] * r[2] - axis[2] * r[1],
+                        axis[2] * r[0] - axis[0] * r[2],
+                        axis[0] * r[1] - axis[1] * r[0],
+                    ];
+                    std::array::from_fn(|k| value / polar_j * ar[k] * cl)
+                }
             };
             for i in 0..nn {
                 for k in 0..3 {
@@ -162,4 +211,114 @@ pub(crate) fn add_face_load(
         }
     }
     Ok(area)
+}
+
+/// The offset of `x` from the axis (perpendicular to the unit direction `axis`) and its
+/// squared length.
+fn perp_offset(x: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> ([f64; 3], f64) {
+    let d = [x[0] - origin[0], x[1] - origin[1], x[2] - origin[2]];
+    let along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+    let r = [
+        d[0] - along * axis[0],
+        d[1] - along * axis[1],
+        d[2] - along * axis[2],
+    ];
+    (r, r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    type V = [f64; 3];
+
+    fn cross(a: V, b: V) -> V {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+    fn dot(a: V, b: V) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    /// A 10 x 10 mm square centred on `c`, in the plane with unit normal `n` (given by two
+    /// in-plane unit vectors `u`, `v`), cut into 4 triangles around the centre. With
+    /// `quadratic` the mid-edge nodes are added (Tri6).
+    fn square(c: V, u: V, v: V, quadratic: bool) -> (Vec<V>, Vec<[usize; 3]>, Option<EdgeMap>) {
+        let at = |a: f64, b: f64| -> V { std::array::from_fn(|k| c[k] + a * u[k] + b * v[k]) };
+        let mut nodes = vec![
+            at(0.0, 0.0),
+            at(5.0, -5.0),
+            at(5.0, 5.0),
+            at(-5.0, 5.0),
+            at(-5.0, -5.0),
+        ];
+        let tris = vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]];
+        if !quadratic {
+            return (nodes, tris, None);
+        }
+        let mut map = EdgeMap::new();
+        for t in &tris {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let (p, q) = (t[a].min(t[b]), t[a].max(t[b]));
+                map.entry((p, q)).or_insert_with(|| {
+                    let m = std::array::from_fn(|k| 0.5 * (nodes[p][k] + nodes[q][k]));
+                    nodes.push(m);
+                    nodes.len() - 1
+                });
+            }
+        }
+        (nodes, tris, Some(map))
+    }
+
+    /// The loads of a torque T about an off-origin, tilted axis through the square's
+    /// centre: zero resultant (1e-10 T / R) and moment about the axis equal to T
+    /// (1e-10 relative), for Tri3 and Tri6.
+    #[test]
+    fn torque_is_a_pure_couple() {
+        // Tilted plane: rotate the frame (x, y, z) by 30 deg about Z, then 20 deg about X.
+        let (s3, c3) = 30.0_f64.to_radians().sin_cos();
+        let (s2, c2) = 20.0_f64.to_radians().sin_cos();
+        let u = [c3, c2 * s3, s2 * s3];
+        let v = [-s3, c2 * c3, s2 * c3];
+        let axis = cross(u, v); // plane normal; the axis is perpendicular to the plane
+        let centre = [12.0, -7.0, 30.0];
+        let t = 123_456.0;
+        for quadratic in [false, true] {
+            let (nodes, tris, edges) = square(centre, u, v, quadratic);
+            let mut f = vec![0.0; 3 * nodes.len()];
+            // Origin elsewhere on the axis, to prove only the line matters.
+            let origin: V = std::array::from_fn(|k| centre[k] + 40.0 * axis[k]);
+            add_face_load(
+                &nodes,
+                &tris,
+                edges.as_ref(),
+                FaceLoad::Torque {
+                    origin,
+                    axis,
+                    value: t,
+                },
+                &mut f,
+            )
+            .unwrap();
+            let mut force = [0.0; 3];
+            let mut moment = 0.0;
+            for (i, x) in nodes.iter().enumerate() {
+                let fi = [f[3 * i], f[3 * i + 1], f[3 * i + 2]];
+                for k in 0..3 {
+                    force[k] += fi[k];
+                }
+                let d: V = std::array::from_fn(|k| x[k] - origin[k]);
+                moment += dot(cross(d, fi), axis);
+            }
+            let radius = 5.0 * 2.0_f64.sqrt();
+            for k in 0..3 {
+                assert!(force[k].abs() < 1e-10 * t / radius, "force {force:?}");
+            }
+            assert!((moment - t).abs() < 1e-10 * t, "moment {moment} vs {t}");
+        }
+    }
 }

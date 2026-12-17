@@ -1,10 +1,12 @@
 //! Assembly, sparse solve and stress recovery for a linear static study.
 //!
 //! Method (Zienkiewicz & Taylor, ch. 1 and 9): K u = f with constrained degrees of
-//! freedom eliminated, K assembled from element matrices into a symmetric sparse
+//! freedom eliminated (rollers and prescribed movements by a nodal coordinate
+//! transformation, see `constraints`), K assembled from element matrices into a symmetric sparse
 //! matrix and factorised by sparse Cholesky (faer). Ported from FEASolver
 //! `fea-core/src/{assembly,solve,bc,results}.rs`.
 
+use crate::constraints::{self, Constraints, NodeFrame};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
 use crate::loads::{self, EdgeMap, FaceLoad};
 use faer::linalg::solvers::Solve;
@@ -25,9 +27,9 @@ pub struct SolveInput<'a> {
     pub mesh: &'a FeMesh,
     /// The material: E (MPa) and Poisson's ratio.
     pub material: &'a Material,
-    /// Supports. M1: only `FixtureKind::Fixed`; suppressed ones are skipped.
+    /// Supports: fixed, roller and prescribed displacement; suppressed ones are skipped.
     pub fixtures: &'a [Fixture],
-    /// Loads. M1: forces and pressure; suppressed ones are skipped.
+    /// Loads: forces, pressure and torque; suppressed ones are skipped.
     pub loads: &'a [Load],
     /// Face groups, to resolve `Target::FaceGroup`.
     pub face_groups: &'a [FaceGroup],
@@ -48,6 +50,10 @@ pub struct SolvedFields {
     pub reaction_total: Point,
     /// Sum of the applied loads (N).
     pub applied_total: Point,
+    /// The reaction of each entry of `SolveInput::fixtures` (N, global axes), in the same
+    /// order; zero for suppressed ones. Where supports share a node, each constrained
+    /// direction counts for the support that introduced it first.
+    pub support_reactions: Vec<Point>,
 }
 
 /// Why a solve did not produce results. The texts are shown to the user.
@@ -249,23 +255,69 @@ pub fn solve_with_extra_constraints(
         edges = Some(map);
     }
 
-    // Fixtures.
-    let mut fixed = vec![false; n_dof];
+    // Supports, as constraints n . u = g per node (see `constraints`).
+    let mut cons = Constraints::new(n_nodes);
     let mut any_fixture = false;
-    for fx in input.fixtures.iter().filter(|f| !f.suppressed) {
-        if !matches!(fx.kind, FixtureKind::Fixed) {
-            return Err(SolveError::NotSupported(format!(
-                "'{}': only fully fixed supports can be solved in this version.",
-                fx.name
-            )));
-        }
+    for (fi, fx) in input
+        .fixtures
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.suppressed)
+    {
         let faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
+        // (direction, value) applied to every node of the faces.
+        let mut per_node: Vec<([f64; 3], f64)> = Vec::new();
+        let mut roller = false;
+        match &fx.kind {
+            FixtureKind::Fixed => {
+                for k in 0..3 {
+                    let mut e = [0.0; 3];
+                    e[k] = 1.0;
+                    per_node.push((e, 0.0));
+                }
+            }
+            FixtureKind::Roller => roller = true,
+            FixtureKind::Displacement { x, y, z } => {
+                for (k, v) in [x, y, z].into_iter().enumerate() {
+                    if let Some(v) = v {
+                        let mut e = [0.0; 3];
+                        e[k] = 1.0;
+                        per_node.push((e, *v));
+                    }
+                }
+            }
+            _ => {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': this kind of support cannot be solved in this version.",
+                    fx.name
+                )));
+            }
+        }
         let mut touched = false;
         for fid in faces {
-            for tri in mesh.face_tris.get(&fid).into_iter().flatten() {
-                touched = true;
-                for n in loads::tri_nodes(tri, edges.as_ref())? {
-                    fixed[3 * n..3 * n + 3].fill(true);
+            let tris = mesh.face_tris.get(&fid).map(Vec::as_slice).unwrap_or(&[]);
+            if tris.is_empty() {
+                continue;
+            }
+            touched = true;
+            let mut face_nodes = Vec::new();
+            for tri in tris {
+                face_nodes.extend(loads::tri_nodes(tri, edges.as_ref())?);
+            }
+            face_nodes.sort_unstable();
+            face_nodes.dedup();
+            if roller {
+                let n = constraints::flat_face_normal(mesh, fid).ok_or_else(|| {
+                    SolveError::NotSupported(format!("'{}': a roller needs flat faces.", fx.name))
+                })?;
+                for &node in &face_nodes {
+                    cons.add(node, n, 0.0, Some(fi))?;
+                }
+            } else {
+                for &node in &face_nodes {
+                    for (e, v) in &per_node {
+                        cons.add(node, *e, *v, Some(fi))?;
+                    }
                 }
             }
         }
@@ -278,12 +330,15 @@ pub fn solve_with_extra_constraints(
         if node >= n_nodes || dir > 2 {
             return Err(SolveError::Numerical("bad extra constraint".into()));
         }
-        fixed[3 * node + dir] = true;
+        let mut e = [0.0; 3];
+        e[dir] = 1.0;
+        cons.add(node, e, 0.0, None)?;
         any_fixture = true;
     }
     if !any_fixture {
         return Err(SolveError::NoFixtures);
     }
+    let frames = cons.into_frames();
 
     // Loads.
     let mut f = vec![0.0; n_dof];
@@ -302,6 +357,24 @@ pub fn solve_with_extra_constraints(
                 (l, *distribution == ForceDistribution::PerFace)
             }
             LoadKind::Pressure { value } => (FaceLoad::Pressure(*value), false),
+            LoadKind::Torque { value, axis } => {
+                let d = [axis.direction.x, axis.direction.y, axis.direction.z];
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if !(len > 0.0 && len.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': the torque axis has no direction.",
+                        load.name
+                    )));
+                }
+                (
+                    FaceLoad::Torque {
+                        origin: [axis.origin.x, axis.origin.y, axis.origin.z],
+                        axis: [d[0] / len, d[1] / len, d[2] / len],
+                        value: *value,
+                    },
+                    false,
+                )
+            }
             _ => {
                 return Err(SolveError::NotSupported(format!(
                     "'{}': this kind of load cannot be solved in this version.",
@@ -341,12 +414,13 @@ pub fn solve_with_extra_constraints(
         }
     }
 
-    // Equation numbering.
+    // Equation numbering: the free local columns of every node's frame.
     let mut eq = vec![None; n_dof];
     let mut n_eq = 0;
-    for (dof, is_fixed) in fixed.iter().enumerate() {
-        if !is_fixed {
-            eq[dof] = Some(n_eq);
+    for node in 0..n_nodes {
+        let n_free = frames[node].as_ref().map_or(3, |fr| fr.n_free);
+        for k in 0..n_free {
+            eq[3 * node + k] = Some(n_eq);
             n_eq += 1;
         }
     }
@@ -356,6 +430,8 @@ pub fn solve_with_extra_constraints(
 
     // Assembly.
     let mut k = SymCsc::pattern(&conn, nn, n_nodes, &eq, n_eq);
+    let mut rhs = vec![0.0; n_eq];
+    let mut kq = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let mut ke = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let ke: &mut [f64; MAX_ND * MAX_ND] = (&mut *ke)
         .try_into()
@@ -379,13 +455,32 @@ pub fn solve_with_extra_constraints(
         element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
             SolveError::Numerical(format!("Element {e} is inverted or has no volume."))
         })?;
+        // Transform to the nodes' local frames (identity for unconstrained nodes) and
+        // move the known constrained values to the right-hand side.
+        let kref: &[f64] = if nodes.iter().any(|&n| frames[n].is_some()) {
+            transform_element(nd, nodes, &frames, &ke[..], &mut kq[..]);
+            &kq[..]
+        } else {
+            &ke[..]
+        };
+        let known = |b: usize| -> f64 {
+            match &frames[nodes[b / 3]] {
+                Some(fr) if b % 3 >= fr.n_free => fr.g[b % 3],
+                _ => 0.0,
+            }
+        };
         for a in 0..nd {
             let Some(r) = eq[3 * nodes[a / 3] + a % 3] else {
                 continue;
             };
             for b in 0..nd {
                 if let Some(c) = eq[3 * nodes[b / 3] + b % 3] {
-                    k.add(r, c, ke[a * nd + b])?;
+                    k.add(r, c, kref[a * nd + b])?;
+                } else {
+                    let g = known(b);
+                    if g != 0.0 {
+                        rhs[r] -= kref[a * nd + b] * g;
+                    }
                 }
             }
         }
@@ -394,17 +489,35 @@ pub fn solve_with_extra_constraints(
     // Right-hand side and solve.
     check_cancel(control)?;
     set_stage(control, Stage::Solving, 0.50);
-    let mut rhs = vec![0.0; n_eq];
-    for (dof, e) in eq.iter().enumerate() {
-        if let Some(e) = e {
-            rhs[*e] = f[dof];
+    for node in 0..n_nodes {
+        let fnode = [f[3 * node], f[3 * node + 1], f[3 * node + 2]];
+        for kk in 0..3 {
+            if let Some(e) = eq[3 * node + kk] {
+                rhs[e] += match &frames[node] {
+                    Some(fr) => dot3(fr.t[kk], fnode),
+                    None => fnode[kk],
+                };
+            }
         }
     }
     let x = solve_cholesky(&k, &rhs)?;
     let mut u = vec![0.0; n_dof];
-    for (dof, e) in eq.iter().enumerate() {
-        if let Some(e) = e {
-            u[dof] = x[*e];
+    for node in 0..n_nodes {
+        let mut q = [0.0; 3];
+        for (kk, qk) in q.iter_mut().enumerate() {
+            *qk = match (eq[3 * node + kk], &frames[node]) {
+                (Some(e), _) => x[e],
+                (None, Some(fr)) => fr.g[kk],
+                (None, None) => 0.0,
+            };
+        }
+        match &frames[node] {
+            Some(fr) => {
+                for c in 0..3 {
+                    u[3 * node + c] = (0..3).map(|kk| fr.t[kk][c] * q[kk]).sum();
+                }
+            }
+            None => u[3 * node..3 * node + 3].copy_from_slice(&q),
         }
     }
     // A part that can move freely gives a (nearly) singular matrix; rounding may let the
@@ -458,10 +571,24 @@ pub fn solve_with_extra_constraints(
         .collect();
     let vm = stress.iter().map(von_mises).collect();
     // Reaction at a constrained dof = internal force − applied force there.
+    // Each constrained direction e carries the reaction (e . (internal - applied)) e.
     let mut reaction_total = [0.0; 3];
-    for (dof, is_fixed) in fixed.iter().enumerate() {
-        if *is_fixed {
-            reaction_total[dof % 3] += internal[dof] - f[dof];
+    let mut support_reactions = vec![[0.0; 3]; input.fixtures.len()];
+    for (node, fr) in frames.iter().enumerate() {
+        let Some(fr) = fr else { continue };
+        let r = [
+            internal[3 * node] - f[3 * node],
+            internal[3 * node + 1] - f[3 * node + 1],
+            internal[3 * node + 2] - f[3 * node + 2],
+        ];
+        for kk in fr.n_free..3 {
+            let c = dot3(fr.t[kk], r);
+            for i in 0..3 {
+                reaction_total[i] += c * fr.t[kk][i];
+                if let Some(o) = fr.owner[kk] {
+                    support_reactions[o][i] += c * fr.t[kk][i];
+                }
+            }
         }
     }
     let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
@@ -471,7 +598,45 @@ pub fn solve_with_extra_constraints(
         von_mises: vm,
         reaction_total,
         applied_total,
+        support_reactions,
     })
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// K' = Tᵀ K T for one element, block by block: block (a, b) of K' is T_aᵀ K_ab T_b,
+/// with T the node's frame (columns `t[k]`) or the identity.
+fn transform_element(
+    nd: usize,
+    nodes: &[usize],
+    frames: &[Option<NodeFrame>],
+    ke: &[f64],
+    out: &mut [f64],
+) {
+    let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let t_of = |n: usize| frames[n].as_ref().map_or(ident, |fr| fr.t);
+    for (a, &na) in nodes.iter().enumerate() {
+        let ta = t_of(na);
+        for (b, &nb) in nodes.iter().enumerate() {
+            let tb = t_of(nb);
+            for i in 0..3 {
+                for j in 0..3 {
+                    // (Tᵀ K T)_ij = t_a[i] . (K_ab t_b[j])
+                    let mut s = 0.0;
+                    for p in 0..3 {
+                        let mut kt = 0.0;
+                        for q in 0..3 {
+                            kt += ke[(3 * a + p) * nd + 3 * b + q] * tb[j][q];
+                        }
+                        s += ta[i][p] * kt;
+                    }
+                    out[(3 * a + i) * nd + 3 * b + j] = s;
+                }
+            }
+        }
+    }
 }
 
 /// Sparse Cholesky (LLT) solve of K x = b with faer.

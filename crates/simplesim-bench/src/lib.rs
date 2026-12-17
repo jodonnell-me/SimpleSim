@@ -8,6 +8,8 @@
 //! * [`sample`]: reads a result at a point from the element shape functions.
 //! * [`gate`]: the pass bands.
 //! * [`scoreboard`]: the results as Markdown (`docs/SCOREBOARD.md`).
+//! * [`speed`]: the speed models (time, unknowns and peak memory) and the draft against
+//!   high quality comparison.
 //! * [`cli`]: the `simplesim-bench` command line.
 
 pub mod case;
@@ -17,6 +19,7 @@ pub mod gate;
 pub mod run;
 pub mod sample;
 pub mod scoreboard;
+pub mod speed;
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

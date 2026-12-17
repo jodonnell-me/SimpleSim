@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,9 +43,36 @@ jobs:
         id: bench
         continue-on-error: true
         run: cargo run --release -p simplesim-bench -- run --level nightly --json bench-nightly.json
+      # Speed models (issue #45), after the accuracy run. Their own file, merged into the same
+      # scoreboard. Continues on failure, like the accuracy run; the job fails at the end.
+      - name: Speed models, nightly level
+        id: speed
+        if: always()
+        continue-on-error: true
+        run: cargo run --release -p simplesim-bench -- speed --json bench-speed.json
+      # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
+      - name: Last night's speed results (for the 15 % check)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow=nightly.yml --branch=main --status=completed --limit=5 --json databaseId --jq '.[].databaseId'); do
+            rm -rf previous
+            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name bench-nightly --dir previous > /dev/null 2>&1 && [ -f previous/bench-speed.json ]; then
+              echo "Comparing the speed with the nightly run $id."
+              exit 0
+            fi
+          done
+          rm -rf previous
+          echo "There are no earlier nightly speed results, so the 15 % check is skipped."
       - name: Scoreboard
         if: always() && hashFiles('bench-nightly.json') != ''
-        run: cargo run --release -p simplesim-bench -- scoreboard bench-nightly.json --out docs/SCOREBOARD.md
+        run: |
+          files="bench-nightly.json"
+          if [ -f bench-speed.json ]; then files="$files bench-speed.json"; fi
+          previous=""
+          if [ -f previous/bench-speed.json ]; then previous="--previous previous/bench-speed.json"; fi
+          cargo run --release -p simplesim-bench -- scoreboard $files $previous --out docs/SCOREBOARD.md
       - name: Commit the scoreboard when it changed
         # Only from main: a manual run on another branch must not push that branch to main.
         if: always() && github.ref == 'refs/heads/main'
@@ -64,10 +92,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bench-nightly
-          path: bench-nightly.json
+          path: |
+            bench-nightly.json
+            bench-speed.json
           retention-days: 90
       - name: Fail the job when a gate failed or a run did not finish
-        if: steps.bench.outcome == 'failure'
+        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
           exit 1

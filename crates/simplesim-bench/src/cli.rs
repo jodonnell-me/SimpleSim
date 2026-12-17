@@ -3,8 +3,10 @@
 
 use crate::case::Level;
 use crate::cases;
-use crate::run::{OLDEST_SCHEMA_VERSION, Report, RunInfo, SCHEMA_VERSION, run_cases, select_cases};
-use crate::scoreboard;
+use crate::run::{
+    OLDEST_SCHEMA_VERSION, Report, RunInfo, SCHEMA_VERSION, SpeedRecord, run_cases, select_cases,
+};
+use crate::{scoreboard, speed};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,7 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const USAGE: &str = "\
 Usage:
   simplesim-bench run --level pr|nightly [--case NAME] [--json results.json]
-  simplesim-bench scoreboard results.json [more.json ...] [--out SCOREBOARD.md]
+  simplesim-bench speed [--json speed.json]
+  simplesim-bench scoreboard results.json [more.json ...] [--previous last-night.json]
+                             [--out SCOREBOARD.md]
   simplesim-bench list
   simplesim-bench --version | help
 
@@ -57,6 +61,15 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
+        "speed" => match cmd_speed(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
+        // Used by `speed`: one model at one size, its result as one JSON line.
+        "speed-one" => match cmd_speed_one(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
         other => {
             let _ = writeln!(err, "Unknown command '{other}'.\n\n{USAGE}");
             2
@@ -82,11 +95,13 @@ fn failure(e: Failure, err: &mut impl Write) -> i32 {
     }
 }
 
-/// `scoreboard FILE... [--out PATH]`: writes the Markdown scoreboard of the reports in
-/// the given JSON files (to `--out`, or to standard output).
+/// `scoreboard FILE... [--previous FILE] [--out PATH]`: writes the Markdown scoreboard of
+/// the reports in the given JSON files (to `--out`, or to standard output). The speed
+/// section compares with the speed records of `--previous`, when given.
 fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut target = None;
+    let mut previous = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -95,6 +110,12 @@ fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
                     .next()
                     .ok_or_else(|| Failure::Usage("--out needs a file name.".into()))?;
                 target = Some(PathBuf::from(v));
+            }
+            "--previous" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| Failure::Usage("--previous needs a file name.".into()))?;
+                previous = Some(PathBuf::from(v));
             }
             other if other.starts_with("--") => {
                 return Err(Failure::Usage(format!("Unknown option '{other}'.")));
@@ -110,15 +131,109 @@ fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
         .map(|f| read_json(f))
         .collect::<Result<Vec<_>, _>>()
         .map_err(Failure::Other)?;
+    let previous: Vec<SpeedRecord> = match previous {
+        Some(path) => read_json(&path).map_err(Failure::Other)?.speed,
+        None => Vec::new(),
+    };
     match target {
         Some(path) => {
-            scoreboard::write(&reports, &path).map_err(Failure::Other)?;
+            scoreboard::write_with_previous(&reports, &previous, &path).map_err(Failure::Other)?;
             let _ = writeln!(out, "Scoreboard written to {}", path.display());
         }
         None => {
-            let _ = write!(out, "{}", scoreboard::render(&reports));
+            let _ = write!(
+                out,
+                "{}",
+                scoreboard::render_with_previous(&reports, &previous)
+            );
         }
     }
+    Ok(0)
+}
+
+/// `speed [--json PATH]`: runs the speed models (each in its own process) and the draft
+/// against high quality comparison, prints a table and writes the report to `--json`.
+fn cmd_speed(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let mut json = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| Failure::Usage("--json needs a file name.".into()))?;
+                json = Some(v.clone());
+            }
+            other => return Err(Failure::Usage(format!("Unknown option '{other}'."))),
+        }
+    }
+    if !simplesim_mesh::is_available() {
+        return Err(Failure::Other(
+            "Gmsh could not be loaded, so nothing can be meshed. Run scripts/fetch-gmsh first."
+                .into(),
+        ));
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| Failure::Other(format!("Could not find this program: {e}")))?;
+    let outcome = speed::run_all(&exe, &mut |step| {
+        eprintln!("running {step} ...");
+    });
+    let report = Report {
+        schema_version: SCHEMA_VERSION,
+        level: Level::Nightly,
+        simplesim_version: crate::VERSION.to_string(),
+        records: outcome.failures.clone(),
+        gates: Vec::new(),
+        info: Some(run_info()),
+        speed: outcome.speed.clone(),
+        draft_vs_high: outcome.draft_vs_high.clone(),
+    };
+    let _ = write!(out, "{}", speed::table(&outcome.speed));
+    for row in &outcome.draft_vs_high {
+        let _ = writeln!(
+            out,
+            "{} {}: draft {:.1} {}, high quality {:.1} {}",
+            row.case, row.measure, row.draft, row.unit, row.high, row.unit
+        );
+    }
+    if let Some(path) = json {
+        write_json(&report, Path::new(&path)).map_err(Failure::Other)?;
+        let _ = writeln!(out, "Speed results written to {path}");
+    }
+    if outcome.failures.is_empty() {
+        let _ = writeln!(out, "All speed runs finished.");
+        Ok(0)
+    } else {
+        for f in &outcome.failures {
+            let _ = writeln!(
+                out,
+                "did not finish: {} {} {}: {}",
+                f.case,
+                f.element,
+                f.size.name(),
+                f.failure.as_deref().unwrap_or("unknown")
+            );
+        }
+        let _ = writeln!(out, "A speed run did not finish.");
+        Ok(1)
+    }
+}
+
+/// `speed-one MODEL INDEX`: measures one model at one size (0 coarse, 1 medium)
+/// and prints its speed record as one JSON line. Run by `speed`, one process per run.
+fn cmd_speed_one(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let [name, index] = args else {
+        return Err(Failure::Usage(
+            "speed-one needs a model name and a size index (0 or 1).".into(),
+        ));
+    };
+    let index: usize = index
+        .parse()
+        .map_err(|_| Failure::Usage(format!("'{index}' is not a size index (0 or 1).")))?;
+    let record = speed::measure(name, index).map_err(Failure::Other)?;
+    let line = serde_json::to_string(&record)
+        .map_err(|e| Failure::Other(format!("Could not write the result: {e}")))?;
+    let _ = writeln!(out, "{line}");
     Ok(0)
 }
 
@@ -316,6 +431,22 @@ mod tests {
         let (code, _, err) = go(&["scoreboard", "a.json", "--bogus"]);
         assert_eq!(code, 2, "{err}");
         let (code, _, err) = go(&["scoreboard", "missing-file.json"]);
+        assert_eq!(code, 1, "{err}");
+    }
+
+    #[test]
+    fn speed_commands_refuse_bad_arguments() {
+        for args in [
+            vec!["speed-one", "bracket"],
+            vec!["speed-one", "bracket", "fine"],
+            vec!["speed", "--json"],
+            vec!["speed", "--bogus"],
+            vec!["scoreboard", "a.json", "--previous"],
+        ] {
+            let (code, _, err) = go(&args);
+            assert_eq!(code, 2, "{args:?}: {err}");
+        }
+        let (code, _, err) = go(&["scoreboard", "a.json", "--previous", "missing.json"]);
         assert_eq!(code, 1, "{err}");
     }
 

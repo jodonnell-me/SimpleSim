@@ -239,3 +239,48 @@ pub fn bar_constraints(mesh: &FeMesh, ly: f64) -> Vec<(usize, usize)> {
     c.push((nearest(mesh, [0.0, ly, 0.0]), 2));
     c
 }
+
+/// Face ids of the box: 3 y=0, 5 z=0.
+pub const Y0: FaceId = FaceId(3);
+pub const Z0: FaceId = FaceId(5);
+
+pub type Mat3 = [[f64; 3]; 3];
+
+/// Rotation about Z by `deg` degrees (right-hand rule).
+pub fn rot_z(deg: f64) -> Mat3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+}
+
+/// Rotation about X by `deg` degrees (right-hand rule).
+pub fn rot_x(deg: f64) -> Mat3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
+}
+
+pub fn mat_mul(a: &Mat3, b: &Mat3) -> Mat3 {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+pub fn mat_vec(a: &Mat3, v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| (0..3).map(|k| a[i][k] * v[k]).sum())
+}
+
+pub fn transpose(a: &Mat3) -> Mat3 {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
+}
+
+/// Rotates every node of `mesh` by `r` about the origin. Connectivity and face ids are
+/// unchanged (a rotation keeps the orientation of every tetrahedron).
+pub fn rotate_mesh(mesh: &mut FeMesh, r: &Mat3) {
+    for p in mesh.nodes.iter_mut() {
+        *p = mat_vec(r, *p);
+    }
+}
+
+/// A fixture of the given kind.
+pub fn support(name: &str, part: PartId, faces: &[FaceId], kind: FixtureKind) -> Fixture {
+    let mut f = fixture(name, part, faces);
+    f.kind = kind;
+    f
+}

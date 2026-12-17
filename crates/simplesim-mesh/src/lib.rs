@@ -12,12 +12,14 @@ mod ffi;
 mod fit;
 mod import;
 mod session;
+mod volume;
 
 #[doc(hidden)]
 pub mod testing;
 
 pub use import::{ImportedPart, import_cad};
 pub use session::{is_available, library_path};
+pub use volume::{auto_size, mesh_part};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

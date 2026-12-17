@@ -424,6 +424,7 @@ pub(crate) mod test_data {
                     [2, 3, 4],
                 ],
             )]),
+            notes: Vec::new(),
         }
     }
 }

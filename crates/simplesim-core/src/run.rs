@@ -72,6 +72,10 @@ pub struct FeMesh {
     /// For Tet10 the triangle's mid-edge nodes are found from `tets`/`mid` through
     /// [`TET_EDGES`] (an edge → mid-node map).
     pub face_tris: BTreeMap<FaceId, Vec<[usize; 3]>>,
+    /// Plain-English notes from the mesher about this mesh (for example that the
+    /// automatic size was kept coarser than thin walls need). Empty when there is
+    /// nothing to say. Runs are not saved, so this is not part of the file format.
+    pub notes: Vec<String>,
 }
 
 impl FeMesh {

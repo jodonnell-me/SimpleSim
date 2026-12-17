@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use tempfile::TempDir;
 
-/// Bytes of the STEP stub used as the part's CAD file.
-const STEP_BYTES: &[u8] = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
-
 fn cli(args: &[&str]) -> Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_simplesim-cli"))
         .args(args)
@@ -40,10 +37,15 @@ fn write_script(dir: &Path, steps: &Value) -> PathBuf {
     path
 }
 
-/// Writes the STEP stub into `dir` and returns its path.
+/// The real bracket STEP file that ships with the examples (needs Gmsh to read).
+fn example_step() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bracket.step")
+}
+
+/// Copies the real bracket STEP file into `dir` and returns its path.
 fn write_step(dir: &Path) -> PathBuf {
     let path = dir.join("bracket.step");
-    fs::write(&path, STEP_BYTES).unwrap();
+    fs::copy(example_step(), &path).unwrap();
     path
 }
 
@@ -97,6 +99,9 @@ fn new_without_name_uses_the_file_name() {
 
 #[test]
 fn run_builds_a_full_setup_and_keeps_the_step_bytes() {
+    if !gmsh_ready() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let project_file = new_project(dir.path(), "bracket.ssim");
     write_step(dir.path());
@@ -121,7 +126,11 @@ fn run_builds_a_full_setup_and_keeps_the_step_bytes() {
     assert_eq!(project.parts.len(), 1);
     assert_eq!(project.parts[0].name, "Bracket");
     assert_eq!(project.parts[0].step.file_name, "bracket.step");
-    assert_eq!(project.parts[0].step.bytes.as_slice(), STEP_BYTES);
+    assert_eq!(
+        project.parts[0].step.bytes.as_slice(),
+        fs::read(example_step()).unwrap().as_slice()
+    );
+    assert!(project.parts[0].faces.len() > 10);
     assert_eq!(project.materials[0].name, "Steel");
     assert_eq!(project.studies.len(), 1);
     let study = &project.studies[0];
@@ -176,6 +185,9 @@ fn undo_with_nothing_to_undo_fails_and_saves_nothing() {
 
 #[test]
 fn a_failing_step_stops_the_run_and_leaves_the_file_unchanged() {
+    if !gmsh_ready() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let project_file = new_project(dir.path(), "fail.ssim");
     write_step(dir.path());
@@ -217,6 +229,9 @@ fn out_writes_a_new_file_and_leaves_the_input_unchanged() {
 
 #[test]
 fn info_prints_the_project_part_and_study_names() {
+    if !gmsh_ready() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let project_file = new_project(dir.path(), "info.ssim");
     write_step(dir.path());
@@ -233,10 +248,9 @@ fn info_prints_the_project_part_and_study_names() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.contains("Project: Bracket arm"), "{text}");
-    assert!(
-        text.contains("Bracket (0 faces, STEP file bracket.step)"),
-        "{text}"
-    );
+    assert!(text.contains("Bracket ("), "{text}");
+    assert!(!text.contains("(0 faces"), "{text}");
+    assert!(text.contains("STEP file bracket.step)"), "{text}");
     assert!(text.contains("Static 1"), "{text}");
     assert!(text.contains("Problems: none"), "{text}");
 }
@@ -297,6 +311,9 @@ fn unknown_script_step_is_reported_before_anything_runs() {
 
 #[test]
 fn example_script_builds_the_bracket_project() {
+    if !gmsh_ready() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let project_file = new_project(dir.path(), "example.ssim");
     let out_file = dir.path().join("bracket_out.ssim");
@@ -312,6 +329,7 @@ fn example_script_builds_the_bracket_project() {
     assert_eq!(project.studies[0].name, "Static 1");
     let source = fs::read(examples.join("bracket.step")).unwrap();
     assert_eq!(project.parts[0].step.bytes.as_slice(), source.as_slice());
+    assert!(project.parts[0].faces.len() > 10);
     assert!(project.validate().is_empty());
 }
 
@@ -350,6 +368,55 @@ fn import_makes_a_project_with_faces_and_a_study() {
     // Refuses to overwrite.
     let again = cli(&["import", s(&bracket_step()), s(&project)]);
     assert_eq!(code(&again), 1);
+}
+
+#[test]
+fn script_import_step_reads_the_same_faces_as_import() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let by_import = dir.path().join("import.ssim");
+    let o = cli(&["import", s(&bracket_step()), s(&by_import)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+
+    let project_file = new_project(dir.path(), "script.ssim");
+    write_step(dir.path());
+    let script = write_script(
+        dir.path(),
+        &json!([{ "step": "import_step", "name": "bracket", "path": "bracket.step" }]),
+    );
+    let o = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+
+    let by_import = simplesim_core::file::open(&by_import).unwrap();
+    let by_script = simplesim_core::file::open(&project_file).unwrap();
+    let import_faces = &by_import.parts[0].faces;
+    let script_faces = &by_script.parts[0].faces;
+    assert!(script_faces.len() > 10);
+    assert_eq!(script_faces.len(), import_faces.len());
+    assert_eq!(script_faces, import_faces);
+}
+
+#[test]
+fn script_import_of_a_bad_file_stops_and_saves_nothing() {
+    let dir = TempDir::new().unwrap();
+    let project_file = new_project(dir.path(), "bad.ssim");
+    let before = fs::read(&project_file).unwrap();
+    fs::write(dir.path().join("bracket.step"), "hello").unwrap();
+    let script = write_script(
+        dir.path(),
+        &json!([
+            { "command": "set_project_name", "name": "Changed" },
+            { "step": "import_step", "name": "Bracket", "path": "bracket.step" }
+        ]),
+    );
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 1);
+    let errors = stderr(&output);
+    assert!(errors.contains("error in step 2:"), "{errors}");
+    assert!(errors.contains("Nothing was saved."), "{errors}");
+    assert_eq!(fs::read(&project_file).unwrap(), before);
 }
 
 #[test]

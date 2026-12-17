@@ -2,6 +2,18 @@
 //!
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
+pub mod geom;
+pub mod ids;
+pub mod model;
+pub mod units;
+pub mod validate;
+
+pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
+pub use ids::*;
+pub use model::*;
+pub use units::{DisplayUnits, Quantity};
+pub use validate::Problem;
+
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -1,20 +1,29 @@
-//! Command-line arguments: `simplesim [file.ssim]`.
+//! Command-line arguments: `simplesim [file.ssim]` and `simplesim --version`.
 
 use std::path::PathBuf;
 
 /// The usage line shown after a bad argument.
-pub const USAGE: &str = "usage: simplesim [file.ssim]";
+pub const USAGE: &str = "usage: simplesim [--version | file.ssim]";
 
-/// Reads the optional project file to open at start-up.
-///
-/// `args` are the arguments after the program name. Returns `Ok(None)` when no file is
-/// given. Options are not supported yet, so anything starting with `-` is an error.
-pub fn startup_file<I>(args: I) -> Result<Option<PathBuf>, String>
+/// What the program should do, decided from its arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// Print "SimpleSim <version>" and exit without opening a window.
+    ShowVersion,
+    /// Open the window, with this project file if one was given.
+    Window(Option<PathBuf>),
+}
+
+/// Reads the arguments after the program name.
+pub fn parse<I>(args: I) -> Result<Start, String>
 where
     I: IntoIterator<Item = String>,
 {
     let mut file = None;
     for arg in args {
+        if arg == "--version" || arg == "-V" {
+            return Ok(Start::ShowVersion);
+        }
         if arg.starts_with('-') {
             return Err(format!("Unknown option '{arg}'. {USAGE}"));
         }
@@ -23,7 +32,12 @@ where
         }
         file = Some(PathBuf::from(arg));
     }
-    Ok(file)
+    Ok(Start::Window(file))
+}
+
+/// The line printed by `--version`.
+pub fn version_line(version: &str) -> String {
+    format!("SimpleSim {version}")
 }
 
 #[cfg(test)]
@@ -36,21 +50,32 @@ mod tests {
     }
 
     #[test]
-    fn no_argument_means_no_file() {
-        assert_eq!(startup_file(args(&[])), Ok(None));
+    fn no_argument_opens_the_window_with_no_file() {
+        assert_eq!(parse(args(&[])).unwrap(), Start::Window(None));
     }
 
     #[test]
     fn one_file_is_returned() {
         assert_eq!(
-            startup_file(args(&["Bracket.ssim"])).unwrap(),
-            Some(PathBuf::from("Bracket.ssim"))
+            parse(args(&["Bracket.ssim"])).unwrap(),
+            Start::Window(Some(PathBuf::from("Bracket.ssim")))
         );
     }
 
     #[test]
+    fn version_flag_is_recognised() {
+        assert_eq!(parse(args(&["--version"])).unwrap(), Start::ShowVersion);
+        assert_eq!(parse(args(&["-V"])).unwrap(), Start::ShowVersion);
+    }
+
+    #[test]
+    fn version_line_has_the_name_and_number() {
+        assert_eq!(version_line("0.1.0"), "SimpleSim 0.1.0");
+    }
+
+    #[test]
     fn options_and_extra_files_are_refused() {
-        assert!(startup_file(args(&["--fancy"])).is_err());
-        assert!(startup_file(args(&["a.ssim", "b.ssim"])).is_err());
+        assert!(parse(args(&["--fancy"])).is_err());
+        assert!(parse(args(&["a.ssim", "b.ssim"])).is_err());
     }
 }

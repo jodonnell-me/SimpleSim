@@ -1,11 +1,15 @@
 //! SimpleSim desktop application. Usage: `simplesim [file.ssim]`.
 
 use simplesim_app::app::SimpleSimApp;
-use simplesim_app::args::{USAGE, startup_file};
+use simplesim_app::args::{Start, USAGE, parse, version_line};
 
 fn main() -> eframe::Result {
-    let file = match startup_file(std::env::args().skip(1)) {
-        Ok(file) => file,
+    let file = match parse(std::env::args().skip(1)) {
+        Ok(Start::ShowVersion) => {
+            println!("{}", version_line(env!("CARGO_PKG_VERSION")));
+            return Ok(());
+        }
+        Ok(Start::Window(file)) => file,
         Err(message) => {
             eprintln!("{message}");
             eprintln!("{USAGE}");

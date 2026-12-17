@@ -350,7 +350,7 @@ fn chain(segments: &[[usize; 2]]) -> Vec<Vec<usize>> {
 }
 
 /// Parametric sample points strictly inside the bounds.
-fn sample_uv(lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
+pub(crate) fn sample_uv(lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
     let fr = [0.1, 0.3, 0.5, 0.7, 0.9];
     let mut out = Vec::new();
     for a in fr {

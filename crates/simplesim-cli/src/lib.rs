@@ -190,16 +190,15 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .filter(|n| !n.is_empty())
         .unwrap_or("Part")
         .to_string();
-    let imported = simplesim_mesh::import_cad(&file_name, &bytes)
-        .map_err(|e| CliError::Failed(e.to_string()))?;
-    let faces = imported.faces.len();
+    let imported = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
+    let faces = imported.len();
     let mut session = Session::new(Project::new(name.clone()));
     let failed = |e: simplesim_core::CommandError| CliError::Failed(e.to_string());
     let part = session
         .apply(Command::AddPart {
             name: name.clone(),
             step: StepFile::new(file_name, bytes),
-            faces: imported.faces,
+            faces: imported,
         })
         .map_err(failed)?
         .created
@@ -222,6 +221,14 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         project_path.display()
     )
     .map_err(output_error)
+}
+
+/// Reads a STEP or IGES file through Gmsh and returns its faces. Used by both `import` and
+/// a script's `import_step`, so both give the same faces. A failure is plain English.
+fn read_faces(file_name: &str, bytes: &[u8]) -> Result<Vec<simplesim_core::Face>, String> {
+    simplesim_mesh::import_cad(file_name, bytes)
+        .map(|imported| imported.faces)
+        .map_err(|e| e.to_string())
 }
 
 /// `solve <file.ssim> [--study <name>]`: meshes and solves a study (the first one if no
@@ -272,6 +279,9 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             mesh.nodes.len(),
             results.mesh_seconds
         );
+        for note in &mesh.notes {
+            let _ = writeln!(text, "Note: {note}");
+        }
         let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
         let _ = writeln!(
             text,
@@ -535,10 +545,11 @@ fn apply_step(
             let file_name = Path::new(&path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+            let faces = read_faces(&file_name, &bytes)?;
             let command = Command::AddPart {
                 name,
                 step: StepFile::new(file_name, bytes),
-                faces: Vec::new(),
+                faces,
             };
             let outcome = session.apply(command).map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))

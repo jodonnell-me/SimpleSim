@@ -9,6 +9,7 @@ mod checks;
 mod constraints;
 mod element;
 mod loads;
+pub mod ordering;
 mod solve;
 mod study;
 

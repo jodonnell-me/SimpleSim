@@ -18,13 +18,19 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #63 CLI script `import_step` now reads the part's faces — done (PR #67)
 - #45 speed models — done (PR #62)
 - #46 FieldCraft comparison (nightly) — done (PR #66)
-- building: #64 solver memory (Opus)
+- #64 solver memory — done (PR #69, built by Opus)
+- next: ~1 M speed row (owner decision), then release 0.3.0
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
 the GitHub Releases page.
 
 ## Done
+- M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
+  pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
+  solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k
+  11.2 → 6.2 GB; bracket 0.88 M runs in 9.1 GB). Honest errors: "too big for the memory on
+  this computer" and "no stiffness near (x, y, z)" instead of "can move freely" — #64 / PR #69.
 - M3: FieldCraft time-to-accuracy comparison (nightly only): `simplesim-bench fieldcraft --cli <fieldcraft-cli> --merge bench-nightly.json` runs the cantilever, NAFEMS LE10 and a bracket at 5 element sizes in both programs (Tet10), finds the time (mesh + solve) to 5 % and 1 % error by log-log interpolation and adds it to the results file; the scoreboard shows it as "FieldCraft comparison". FieldCraft is built in the nightly workflow from pinned commit 78e74b97ba11 (cached), never a Cargo dependency. The bracket is `crates/simplesim-mesh/tests/data/bracket.step`; its reference is a fine SimpleSim mesh (labelled "not a published value"). The first real FieldCraft run is the first nightly after merge — #46 / PR #66.
 - M3: speed models in the nightly run (`simplesim-bench speed`, one child process each):
   bracket.step Tet10 at ~51 k and ~475 k unknowns, NAFEMS LE10 at ~49 k and ~276 k, with mesh
@@ -156,6 +162,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Owner (M3): the ~1 M speed row is the bracket at 0.88 M unknowns (9.1 GB, fits 16 GB); the LE10 medium goes back to 480 k; the scoreboard notes that a 1 M thick plate does not fit 16 GB yet. Lower-precision or iterative solving goes to the M9 performance pass. |
 | 2026-12-17 | Owner: a task that fails review twice moves to an Opus agent (docs/WORKFLOW.md). The solver memory fix #64 goes to Opus directly. Owner (M3): fix solver memory in M3 so the ~1 M-unknown speed model fits (#64); the automatic-mesh guard stays at ~36 k nodes with a plain-English note when it keeps the mesh coarser than thin walls need (#59). |
 | 2026-12-17 | Owner (M3): MacNeal–Harder curved beam in-plane is gated against the closed-form curved-beam value 0.08856 (SimpleSim and two hand calculations agree to 0.05 %); the remembered paper value 0.08734 is recorded as unverified. Straight-bar twist uses Saint-Venant theory (0.0341) instead of the unverified paper value 0.03208. The default mesh must resolve thin walls (2–3 elements through the thickness), accepting slower runs on thin parts (#59). |
 | 2026-12-17 | M3 (Claude): force balance = size of (applied + reactions) divided by the largest of the applied size, the reactions size and the sum of nodal force sizes (so a pure torque or a movement-only study is judged fairly); OK below 0.1 %. Solver residual OK below 1e-6. Free-motion rank limit 1e-6 on singular values (a borderline case falls to the after-solve check instead of blocking a run). |

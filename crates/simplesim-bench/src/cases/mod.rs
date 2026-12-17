@@ -13,8 +13,8 @@ pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use kirsch::kirsch;
 pub use lame::lame;
-pub use sphere::{sphere, sphere_stress};
-pub use torsion::{torsion, torsion_stress};
+pub use sphere::sphere;
+pub use torsion::torsion;
 
 use crate::case::Case;
 
@@ -27,9 +27,7 @@ pub fn all() -> Vec<Case> {
         lame(),
         kirsch(),
         sphere(),
-        sphere_stress(),
         torsion(),
-        torsion_stress(),
     ]
 }
 

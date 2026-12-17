@@ -1,4 +1,8 @@
 //! Lamé thick-walled cylinder under internal pressure (plane strain).
+//!
+//! The book, section and equation numbers cited in this file are from memory (the books
+//! could not be opened when it was written) and are to be checked against the books; the
+//! formulas themselves are checked by hand in the unit tests below.
 
 use crate::case::{
     Case, Component, FacePick, FixtureSpec, Geometry, Level, LoadSpec, Location, MaterialSpec,
@@ -37,14 +41,12 @@ fn radial_at_bore(p: f64, a: f64, b: f64, e: f64, nu: f64) -> f64 {
 /// the y = 0 plane at mid-length (hoop stress is `SY` there, radial displacement `UX`),
 /// well away from any end effect because the end rollers make the answer uniform in Z.
 ///
-/// **Not gated** (recorded on every run). Both Tet10 errors are already tiny on the
-/// coarsest mesh the mesher can make (0.22 % hoop, 0.06 % radial: a single layer of
-/// quadratic elements through the wall, with 12 elements per circle from the default
-/// curvature setting, holds Lamé's smooth field almost exactly) and they stay at 0.01 to
-/// 0.6 % without a trend on finer meshes (checked on 20 mesh sizes between 4.5 and
-/// 1.0 mm). That is mesh noise from how Gmsh places elements and how nodal stresses are
-/// averaged at a surface point, so the "error must fall" rule cannot hold. The bands
-/// themselves are met (fine and default meshes are within 0.7 %). Nightly only.
+/// Gated, nightly only. Tet10 is already within 0.3 % on the coarsest mesh the mesher can
+/// make (one layer of quadratic elements, 12 elements per circle from the default
+/// curvature setting), so every size is inside the bands and the errors scatter by a few
+/// tenths of a percent (mesh noise); the "error must fall" rule accepts that through its
+/// small allowed rise once the error is inside the band. Checked with every size scaled
+/// 0.9 to 1.1.
 pub fn lame() -> Case {
     let (a, b, l, p, e, nu) = (10.0, 20.0, 10.0, 100.0, 200_000.0, 0.3);
     let ring = Solid::cylinder([0.0, 0.0, 0.0], [0.0, 0.0, l], b)
@@ -84,7 +86,7 @@ pub fn lame() -> Case {
                 component: Component::Syy,
                 location: Location::Point([a, 0.0, l / 2.0]),
                 reference: hoop_at_bore(p, a, b),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book) \
                          (thick-walled cylinder), sigma_t = p (b^2 + a^2) / (b^2 - a^2) \
                          at r = a = 166.67 MPa; Roark 8th ed., Table 13.5"
                     .into(),
@@ -94,13 +96,13 @@ pub fn lame() -> Case {
                 component: Component::Ux,
                 location: Location::Point([a, 0.0, l / 2.0]),
                 reference: radial_at_bore(p, a, b, e, nu),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28, \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book), \
                          radial displacement of a thick cylinder, with the plane-strain \
                          substitution of section 26 (eps_z = 0): 0.009533 mm"
                     .into(),
             },
         ],
-        gated: false,
+        gated: true,
         sizes: [6.0, 3.0, 1.5],
         level: Level::Nightly,
         extra_constraints: None,

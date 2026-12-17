@@ -146,8 +146,7 @@ pub struct RunRecord {
     pub mesh_seconds: f64,
     /// Time spent solving (s).
     pub solve_seconds: f64,
-    /// Force balance: `|reactions + applied loads| / |applied loads|`. This is the one
-    /// solve check available today.
+    /// Force balance from the solver's own checks (`SolveChecks::force_balance`).
     pub force_balance_error: Option<f64>,
     /// The measured quantities.
     pub measures: Vec<MeasureResult>,
@@ -445,8 +444,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
 struct Solved {
     mesh: std::sync::Arc<FeMesh>,
     fields: Fields,
-    reaction_total: [f64; 3],
-    applied_total: [f64; 3],
+    force_balance: f64,
     mesh_seconds: f64,
     solve_seconds: f64,
 }
@@ -480,8 +478,7 @@ fn solve_prepared(
                 stress: r.stress,
                 von_mises: r.von_mises,
             },
-            reaction_total: r.reaction_total,
-            applied_total: r.applied_total,
+            force_balance: r.checks.force_balance,
             mesh_seconds: r.mesh_seconds,
             solve_seconds: r.solve_seconds,
         });
@@ -521,8 +518,7 @@ fn solve_with_extra(
         displacement,
         stress,
         von_mises,
-        reaction_total,
-        applied_total,
+        checks,
         ..
     } = simplesim_solver::solve_with_extra_constraints(
         &SolveInput {
@@ -543,8 +539,7 @@ fn solve_with_extra(
             stress,
             von_mises,
         },
-        reaction_total,
-        applied_total,
+        force_balance: checks.force_balance,
         mesh_seconds,
         solve_seconds: t1.elapsed().as_secs_f64(),
     })
@@ -592,21 +587,6 @@ pub fn relative_error(value: f64, reference: f64) -> f64 {
     } else {
         (value - reference).abs() / reference.abs()
     }
-}
-
-fn force_balance(reaction: [f64; 3], applied: [f64; 3]) -> Option<f64> {
-    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    let a = norm(applied);
-    if a == 0.0 {
-        return None;
-    }
-    Some(
-        norm([
-            reaction[0] + applied[0],
-            reaction[1] + applied[1],
-            reaction[2] + applied[2],
-        ]) / a,
-    )
 }
 
 /// Runs `case` once at `order` and `size` and records the result. Never panics or fails:
@@ -657,7 +637,7 @@ pub fn run_once(
     record.equations = solved.mesh.equation_count();
     record.mesh_seconds = solved.mesh_seconds;
     record.solve_seconds = solved.solve_seconds;
-    record.force_balance_error = force_balance(solved.reaction_total, solved.applied_total);
+    record.force_balance_error = Some(solved.force_balance).filter(|v| v.is_finite());
     for m in &case.measures {
         let value = measure_value(&solved.mesh, &solved.fields, &prep.faces, m);
         let (value, failure) = match value {
@@ -792,13 +772,5 @@ mod tests {
         assert!(!report.passed());
         let t = report.table();
         assert!(t.contains("FAIL") && t.contains("fine mesh within"), "{t}");
-    }
-
-    #[test]
-    fn force_balance_is_relative_to_the_load() {
-        assert_eq!(force_balance([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), Some(0.0));
-        let e = force_balance([-0.9, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap_or(1.0);
-        assert!((e - 0.1).abs() < 1e-12);
-        assert_eq!(force_balance([0.0; 3], [0.0; 3]), None);
     }
 }

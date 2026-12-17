@@ -44,7 +44,9 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
         );
         assert!(r.nodes > 0 && r.equations == 3 * r.nodes);
         // Force balance is a solve check: reactions equal the load.
-        let fb = r.force_balance_error.unwrap();
+        let fb = r
+            .force_balance_error
+            .expect("the solver reports a force balance");
         assert!(fb < 1e-6, "{} force balance {fb}", r.case);
     }
     assert!(report.records.iter().any(|r| r.element == "Tet4"));

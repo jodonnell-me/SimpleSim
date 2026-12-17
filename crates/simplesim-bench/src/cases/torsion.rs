@@ -1,10 +1,14 @@
 //! Solid round shaft in torsion.
+//!
+//! The book, section and equation numbers cited in this file are from memory (the books
+//! could not be opened when it was written) and are to be checked against the books; the
+//! formulas themselves are checked by hand in the unit tests below.
 
 use crate::case::{
     Case, Component, FacePick, FixtureSpec, Geometry, Level, LoadSpec, Location, MaterialSpec,
     Measure,
 };
-use simplesim_core::{Axis, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Vec3};
+use simplesim_core::{Axis, FixtureKind, LoadKind, Vec3};
 use simplesim_mesh::Solid;
 use std::f64::consts::PI;
 
@@ -28,42 +32,14 @@ fn rim_movement(t: f64, r: f64, len: f64, e: f64, nu: f64) -> f64 {
 }
 
 /// Shaft of radius 10 mm and length 100 mm along Z, steel (E 200 GPa, nu 0.3), fixed at
-/// z = 0 and twisted by 100 000 N mm (right-hand about +Z) spread over the free end, plus
-/// a 1000 N pull on the same end (see the comment on the load for why).
+/// z = 0 and twisted by 100 000 N mm (right-hand about +Z) spread over the free end.
 ///
 /// Case sheet: reference - Saint-Venant torsion of a circular section (formulas above);
 /// the end torque is applied as the exact traction `T r / J` (so only the fixed end
 /// disturbs the field, and that dies out within about one radius). Measures - the sideways
 /// movement `UY` of the rim point (10, 0, 100) on the loaded end, and the shear stress
 /// `SYZ` at the surface at mid-length (10, 0, 50), ten radii from either end.
-///
-/// The twist is gated here; the shear stress is the separate, recorded-only case
-/// [`torsion_stress`].
 pub fn torsion() -> Case {
-    let mut c = base();
-    c.measures.remove(1);
-    c
-}
-
-/// The same shaft, measuring the surface shear stress at mid-length. **Not gated**: the
-/// Tet10 error of a stress read at one surface node is 2.2 % on the coarsest mesh and then
-/// 0.02 to 1.7 % with no steady trend (on neighbouring sizes the error went 0.10 % then
-/// 0.54 %), which is mesh noise from how Gmsh places elements and how nodal stresses are
-/// averaged, so "the error must fall" cannot be asked of it. It is recorded on every run;
-/// the fine mesh is within 0.5 % of the reference.
-pub fn torsion_stress() -> Case {
-    let mut c = base();
-    c.name = "torsion-stress".into();
-    c.description = "The same shaft: shear stress at the surface at mid-length (recorded, \
-                     not gated)."
-        .into();
-    c.measures.remove(0);
-    c.gated = false;
-    c.level = Level::Nightly;
-    c
-}
-
-fn base() -> Case {
     let (r, len, t, e, nu) = (10.0, 100.0, 100_000.0, 200_000.0, 0.3);
     Case {
         name: "torsion".into(),
@@ -94,21 +70,6 @@ fn base() -> Case {
                     },
                 },
             },
-            // A pure torque has no resultant force, so the runner's force-balance check
-            // (reactions against the applied force) would divide round-off by round-off.
-            // A small pull along the shaft gives it something real to balance. In linear
-            // elasticity it adds only a uniform axial stretch (no sideways rim movement
-            // UY and no shear SYZ), so the torsion answers are unchanged.
-            LoadSpec {
-                name: "Small pull".into(),
-                faces: vec![FacePick::plane([0.0, 0.0, 1.0], len)],
-                kind: LoadKind::Force {
-                    direction: ForceDirection::Vector {
-                        force: Vec3::new(0.0, 0.0, 1000.0),
-                    },
-                    distribution: ForceDistribution::Total,
-                },
-            },
         ],
         measures: vec![
             Measure {
@@ -116,7 +77,7 @@ fn base() -> Case {
                 component: Component::Uy,
                 location: Location::Point([r, 0.0, len]),
                 reference: rim_movement(t, r, len, e, nu),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101, \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101 (section number from memory, to be checked against the book), \
                          twist phi = T L / (G J), rim movement phi R = 0.08276 mm; \
                          Gere & Goodno, Mechanics of Materials, 8th ed., eq. 3-15"
                     .into(),
@@ -126,7 +87,7 @@ fn base() -> Case {
                 component: Component::Syz,
                 location: Location::Point([r, 0.0, len / 2.0]),
                 reference: shear_stress(t, r),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101, \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101 (section number from memory, to be checked against the book), \
                          tau = T R / J = 63.66 MPa; Gere & Goodno, Mechanics of Materials, \
                          8th ed., eq. 3-11"
                     .into(),
@@ -142,13 +103,6 @@ fn base() -> Case {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_two_cases_split_the_measures() {
-        assert_eq!(torsion().measures.len(), 1);
-        assert_eq!(torsion_stress().measures.len(), 1);
-        assert!(!torsion_stress().gated && torsion().gated);
-    }
 
     #[test]
     fn reference_values_match_the_hand_calculation() {

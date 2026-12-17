@@ -1,4 +1,8 @@
 //! Thick spherical shell under internal pressure.
+//!
+//! The book, section and equation numbers cited in this file are from memory (the books
+//! could not be opened when it was written) and are to be checked against the books; the
+//! formulas themselves are checked by hand in the unit tests below.
 
 use crate::case::{
     Case, Component, FacePick, FixtureSpec, Geometry, Level, LoadSpec, Location, MaterialSpec,
@@ -31,34 +35,7 @@ fn radial_at_bore(p: f64, a: f64, b: f64, e: f64, nu: f64) -> f64 {
 /// on the inner sphere; reference - Timoshenko & Goodier section 141 (formulas above).
 /// Measures are read at the inner surface on the X axis: the radial movement is `UX` and
 /// the hoop stress is `SY` (equal to the other hoop stress `SZ` by symmetry).
-///
-/// The radial movement is gated here; the hoop stress is the separate, recorded-only case
-/// [`sphere_stress`].
 pub fn sphere() -> Case {
-    let mut c = base();
-    c.measures.remove(0);
-    c
-}
-
-/// The same shell, measuring the hoop stress at the inner surface. **Not gated**: the
-/// Tet10 error of a stress read at one surface node is 0.04 to 4 % and scatters from
-/// mesh to mesh (at +-10 % changes of the mesh size the medium mesh gave 1.7 to 3.9 %),
-/// which is mesh noise from how Gmsh places elements and how nodal stresses are averaged,
-/// so "the error must fall" cannot be asked of it. It is recorded on every run, and the
-/// fine and default meshes are within 1 % of the reference.
-pub fn sphere_stress() -> Case {
-    let mut c = base();
-    c.name = "sphere-stress".into();
-    c.description = "The same hollow ball: hoop stress at the inner surface (recorded, not \
-                     gated)."
-        .into();
-    c.measures.remove(1);
-    c.gated = false;
-    c.level = Level::Nightly;
-    c
-}
-
-fn base() -> Case {
     let (a, b, p, e, nu) = (10.0, 20.0, 100.0, 200_000.0, 0.3);
     let shell = Solid::sphere([0.0; 3], b)
         .cut(Solid::sphere([0.0; 3], a))
@@ -100,7 +77,7 @@ fn base() -> Case {
                 component: Component::Syy,
                 location: Location::Point([a, 0.0, 0.0]),
                 reference: hoop_at_bore(p, a, b),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 (section number from memory, to be checked against the book) \
                          (spherical shell), sigma_t = p (b^3 + 2 a^3) / (2 (b^3 - a^3)) \
                          at r = a = 71.43 MPa"
                     .into(),
@@ -110,13 +87,13 @@ fn base() -> Case {
                 component: Component::Ux,
                 location: Location::Point([a, 0.0, 0.0]),
                 reference: radial_at_bore(p, a, b, e, nu),
-                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141, \
+                source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 (section number from memory, to be checked against the book), \
                          radial displacement of a spherical shell at r = a: 0.004000 mm"
                     .into(),
             },
         ],
         gated: true,
-        sizes: [6.0, 3.0, 1.2],
+        sizes: [6.0, 2.2, 1.4],
         level: Level::Pr,
         extra_constraints: None,
     }
@@ -125,13 +102,6 @@ fn base() -> Case {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_two_cases_split_the_measures() {
-        assert_eq!(sphere().measures.len(), 1);
-        assert_eq!(sphere_stress().measures.len(), 1);
-        assert!(!sphere_stress().gated && sphere().gated);
-    }
 
     #[test]
     fn reference_values_match_the_hand_calculation() {

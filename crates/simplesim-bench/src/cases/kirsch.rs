@@ -1,4 +1,8 @@
 //! Kirsch: a small round hole in a wide plate under tension.
+//!
+//! The book, section and equation numbers cited in this file are from memory (the books
+//! could not be opened when it was written) and are to be checked against the books; the
+//! formulas themselves are checked by hand in the unit tests below.
 
 use crate::case::{
     Case, Component, FacePick, FixtureSpec, Geometry, Level, LoadSpec, Location, MaterialSpec,
@@ -9,7 +13,7 @@ use simplesim_mesh::Solid;
 
 /// Hole-edge stress for the infinite plate: `sigma_theta = sigma (1 - 2 cos(2 theta))`
 /// at the hole edge (Kirsch 1898; Timoshenko & Goodier, *Theory of Elasticity*, 3rd ed.,
-/// section 35, eq. 3.35 form), which is `3 sigma` at `theta = 90 deg`, the point on the
+/// section 35 (section number from memory, to be checked against the book), eq. 3.35 form), which is `3 sigma` at `theta = 90 deg`, the point on the
 /// hole edge across the load direction. Units: MPa.
 fn hole_edge_stress(sigma: f64) -> f64 {
     3.0 * sigma
@@ -38,12 +42,16 @@ fn finite_width_factor(d_over_w: f64) -> f64 {
 /// factor is 3.003 (0.1 %, below the 0.5 % limit), and we compare with the infinite-plate
 /// 3.000. Measure - `SX` at the hole edge across the load (0, 2, 0).
 ///
-/// **Not gated** (recorded on every run; nightly only because the fine mesh has about
-/// 60 000 nodes). Tet10 errors fall from about 5 % to about 1 % as the mesh is refined,
-/// but a stress read at one node on the hole edge scatters by about 1 % from mesh to mesh
-/// (0.9, 1.4, 0.3, 1.6 % on neighbouring fine sizes), so the "error must fall" check
-/// fails for some sizes within 10 % of any choice. A slab thinner than the elements makes
-/// it worse (at 0.4 mm thick the default mesh was 10 % off), hence 1 mm.
+/// Gated, nightly only (the fine mesh has about 30 000 nodes). Plate thickness: the quarter
+/// is 1 mm thick (full plate 2 mm, half the hole diameter), a choice made on mesh results:
+/// at 0.4 mm the elements were thicker than the plate and the default mesh was 10 % off,
+/// while a thicker plate (2 mm quarter) gave the same answers within about 0.3 %. The
+/// midplane of a plate this thin is taken as plane stress; the effect of the finite
+/// thickness on the answer was not separated from the mesh error. The coarse size (8 mm)
+/// gives the mesher's coarsest mesh (about 17 % error) so that the next size reliably
+/// falls; errors then fall to about 1 % (a stress read at one node scatters by about
+/// 1 %, which is why the three sizes are far apart). Checked with every size scaled 0.9
+/// to 1.1.
 pub fn kirsch() -> Case {
     let (r, half, t, sigma, e, nu) = (2.0, 40.0, 1.0, 100.0, 200_000.0, 0.3);
     let quarter = Solid::cuboid([0.0, 0.0, 0.0], [half, half, t]).cut(Solid::cylinder(
@@ -89,13 +97,13 @@ pub fn kirsch() -> Case {
             location: Location::Point([0.0, r, 0.0]),
             reference: hole_edge_stress(sigma),
             source: "Kirsch (1898) via Timoshenko & Goodier, Theory of Elasticity, 3rd ed., \
-                     section 35, sigma_max = 3 sigma = 300 MPa (infinite plate); width \
-                     check: Peterson, Stress Concentration Factors, chart 4.1, 3.003 at \
+                     section 35 (section number from memory, to be checked against the book), sigma_max = 3 sigma = 300 MPa (infinite plate); width \
+                     check: Peterson, Stress Concentration Factors, chart 4.1 (chart number and polynomial from memory, to be checked against the book), 3.003 at \
                      d/W = 0.05 (0.1 % effect)"
                 .into(),
         }],
-        gated: false,
-        sizes: [3.0, 1.5, 0.9],
+        gated: true,
+        sizes: [8.0, 1.5, 0.9],
         level: Level::Nightly,
         extra_constraints: None,
     }

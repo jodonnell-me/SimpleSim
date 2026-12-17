@@ -8,7 +8,9 @@ tag `v0.3.0` on the GitHub Releases page (and the earlier `v0.1.0` / `v0.0.2` if
 missing); the Release workflow then builds the Windows download. M2 is not done yet; when it
 is, it releases as 0.2.0.
 
-M3 was GitHub milestone "M3 Trust": issues #36–#46, #59, #63, #64, #70 (PRs #47–#71).
+M3 was GitHub milestone "M3 Trust": issues #36–#46, #59, #63, #64, #70, #73 (PRs #47–#74). The
+confirming nightly run on main (run 50183481615) was green: 25 of 25 gated results inside
+their bands, the speed models up to 0.88 M unknowns (8.9 GB), and the FieldCraft comparison.
 
 ## Done
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
@@ -140,8 +142,9 @@ gravity (the roller fixture was built in M3); full material library (open questi
 Follow-ups from M3:
 - Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the
   books and manuals (the manual sites are blocked in cloud sessions).
-- First real FieldCraft numbers come from the nightly run; fix any FieldCraft script
-  mismatch it reports (`crates/simplesim-bench/src/fieldcraft/program.rs`).
+- FieldCraft comparison runs nightly on all three models. FieldCraft's mesher ignores
+  coarse element sizes on the bracket (~38 k unknowns at every size), so most rows read
+  "at most"; consider finer FieldCraft sizes so the time-to-accuracy curve is resolved.
 - Gmsh meshing is now the memory peak on ~1 M-unknown models (6.5–7.7 GB): look at it with
   the M9 performance pass, together with lower-precision or iterative solving for 1 M thick
   plates.

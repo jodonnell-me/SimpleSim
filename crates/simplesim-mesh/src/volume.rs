@@ -53,20 +53,33 @@ const UNIT_TET_VOLUME: f64 = 0.117_851_130_197_757_92;
 /// count would pass about 25 000 (about 36 000 Tet10 nodes), but never above the plain
 /// [`auto_size`]. Without a `thickness` the result is [`auto_size`].
 pub fn auto_size_for_wall(diagonal: f64, thickness: Option<f64>, volume: Option<f64>) -> f64 {
+    auto_size_detail(diagonal, thickness, volume).0
+}
+
+/// Plain-English note shown when the element-count guard keeps the automatic mesh
+/// coarser than the thin-wall rule wants.
+pub const COARSE_NOTE: &str = "The automatic mesh is coarser than this part's thin walls need \u{2014} pick a smaller element size for better accuracy.";
+/// Note for when the wall thickness could not be measured.
+pub const UNMEASURED_NOTE: &str =
+    "The automatic mesh could not measure wall thickness, so it used the standard size.";
+
+/// [`auto_size_for_wall`] plus whether the guard kept the size coarser than the wall rule
+/// wanted (the caller then adds [`COARSE_NOTE`]).
+fn auto_size_detail(diagonal: f64, thickness: Option<f64>, volume: Option<f64>) -> (f64, bool) {
     let base = auto_size(diagonal);
     let Some(t) = thickness.filter(|t| *t > 0.0 && t.is_finite()) else {
-        return base;
+        return (base, false);
     };
     let wanted = round2(t / ELEMENTS_THROUGH_WALL);
     if wanted >= base {
-        return base;
+        return (base, false);
     }
     let mut size = wanted;
     if let Some(v) = volume.filter(|v| *v > 0.0 && v.is_finite()) {
         let floor = (v / (UNIT_TET_VOLUME * MAX_AUTO_ELEMENTS)).cbrt();
         size = size.max(round2(floor)).min(base);
     }
-    size
+    (size, size > wanted * 1.0001)
 }
 
 fn round2(v: f64) -> f64 {
@@ -197,6 +210,7 @@ fn mesh_in_session(
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
+    let mut notes: Vec<String> = Vec::new();
     let mut volumes = open_solid(s, path, false)?;
     if volumes.is_empty() {
         volumes = open_solid(s, path, true)?;
@@ -224,11 +238,29 @@ fn mesh_in_session(
     }
     let size = match settings.size {
         MeshSize::Auto => {
-            // Thin walls need a finer size than the whole-part rule gives. A failed
-            // estimate only means the plain size is used.
-            let wall = thickness::min_wall_thickness(s, volume, diag).unwrap_or(None);
-            let vol = s.occ_mass(3, volume).ok();
-            auto_size_for_wall(diag, wall, vol)
+            // Thin walls need a finer size than the whole-part rule gives. When they
+            // cannot be measured the plain size is used, and the user is told.
+            match thickness::min_wall_thickness(s, volume, diag) {
+                Ok(None) => auto_size(diag),
+                Ok(Some(wall)) => match s.occ_mass(3, volume) {
+                    Ok(vol) => {
+                        let (size, capped) = auto_size_detail(diag, Some(wall), Some(vol));
+                        if capped {
+                            notes.push(COARSE_NOTE.to_owned());
+                        }
+                        size
+                    }
+                    Err(_) => {
+                        notes.push(UNMEASURED_NOTE.to_owned());
+                        auto_size(diag)
+                    }
+                },
+                Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
+                Err(_) => {
+                    notes.push(UNMEASURED_NOTE.to_owned());
+                    auto_size(diag)
+                }
+            }
         }
         MeshSize::Value { size } => size,
     };
@@ -273,7 +305,9 @@ fn mesh_in_session(
         raw_tris.push((tag, s.element_nodes(tri_type, tag)?));
     }
     check_cancel(control)?;
-    build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)
+    let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
+    mesh.notes = notes;
+    Ok(mesh)
 }
 
 /// Convert Gmsh's node tags and element lists into an [`FeMesh`]: compact node numbers
@@ -372,5 +406,6 @@ fn build_mesh(
         tets,
         mid,
         face_tris,
+        notes: Vec::new(),
     })
 }

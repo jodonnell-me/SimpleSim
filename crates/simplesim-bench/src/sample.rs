@@ -216,6 +216,7 @@ mod tests {
             tets: vec![[0, 1, 2, 3]],
             mid: vec![],
             face_tris: Default::default(),
+            notes: Vec::new(),
         }
     }
 
@@ -319,6 +320,7 @@ mod tests {
             tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
             mid: vec![],
             face_tris: Default::default(),
+            notes: Vec::new(),
         };
         let inside_first = locate(&m, [0.1, 0.1, 0.1], 1e-9).unwrap();
         assert_eq!(inside_first.element, 0);

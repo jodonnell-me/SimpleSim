@@ -3,8 +3,13 @@
 //! Tests that need Gmsh are skipped with a note when it is missing, but fail when
 //! `SIMPLESIM_REQUIRE_GMSH=1` (CI sets it).
 
+use std::sync::Arc;
+
+use simplesim_core::run::RunControl;
+use simplesim_core::{ElementOrder, MeshSettings, MeshSize, Part, PartId, StepFile};
 use simplesim_mesh::{
-    Solid, auto_size, auto_size_for_wall, build_step, is_available, testing, thinnest_wall,
+    COARSE_NOTE, Solid, auto_size, auto_size_for_wall, build_step, import_cad, is_available,
+    mesh_part, testing, thinnest_wall,
 };
 
 fn gmsh_ready() -> bool {
@@ -81,7 +86,8 @@ fn a_step_in_a_shaft_is_not_a_thin_wall() {
     if !gmsh_ready() {
         return;
     }
-    // Radius 20 and 19: both outer surfaces, so the 1 mm difference is not a wall.
+    // Radius 20 for z 0 to 100, radius 19 for z 100 to 200: two outer surfaces, so the
+    // 1 mm difference is not a wall. The planes z = 0 and z = 200 are 200 mm apart.
     let shaft = Solid::cylinder([0.0; 3], [0.0, 0.0, 100.0], 20.0).fuse(Solid::cylinder(
         [0.0, 0.0, 100.0],
         [0.0, 0.0, 100.0],
@@ -89,8 +95,33 @@ fn a_step_in_a_shaft_is_not_a_thin_wall() {
     ));
     let bytes = build_step(&shaft).expect("shaft");
     let wall = thinnest_wall("shaft.step", &bytes).expect("wall");
-    // The only wall is the shaft's own length-wise diameter, not 1 mm.
-    assert!(wall.is_none_or(|w| w > 30.0), "wall {wall:?}");
+    let wall = wall.expect("a wall");
+    assert!(
+        (wall - 100.0).abs() < 1e-6 || (wall - 200.0).abs() < 1e-6,
+        "wall {wall}"
+    );
+}
+
+#[test]
+fn a_shaft_and_a_sleeve_end_to_end_are_not_a_thin_wall() {
+    if !gmsh_ready() {
+        return;
+    }
+    // Shaft R50 for z 0 to 100 fused with a sleeve R60 with a bore of R48 for z 100 to
+    // 200: the shaft face and the bore have radii 2 mm apart but never meet along the
+    // axis. The real walls are the sleeve (12 mm) and the 100 mm length.
+    let shaft = Solid::cylinder([0.0; 3], [0.0, 0.0, 100.0], 50.0).fuse(
+        Solid::cylinder([0.0, 0.0, 100.0], [0.0, 0.0, 100.0], 60.0).cut(Solid::cylinder(
+            [0.0, 0.0, 99.0],
+            [0.0, 0.0, 102.0],
+            48.0,
+        )),
+    );
+    let bytes = build_step(&shaft).expect("shaft and sleeve");
+    let wall = thinnest_wall("sleeve.step", &bytes).expect("wall");
+    let wall = wall.expect("a wall");
+    assert!(wall >= 10.0, "wall {wall}");
+    assert!((wall - 12.0).abs() < 1e-6, "wall {wall}");
 }
 
 #[test]
@@ -122,7 +153,7 @@ fn element_count_guard_raises_the_size_but_not_above_today() {
 }
 
 #[test]
-fn bracket_wall_is_found() {
+fn bracket_wall_is_eight_millimetres_and_quick() {
     if !gmsh_ready() {
         return;
     }
@@ -131,7 +162,62 @@ fn bracket_wall_is_found() {
         "/tests/data/bracket.step"
     ))
     .expect("bracket.step");
+    let t = std::time::Instant::now();
     let wall = thinnest_wall("bracket.step", &bytes).expect("wall");
-    eprintln!("bracket thinnest wall: {wall:?}");
-    assert!(wall.is_some());
+    eprintln!(
+        "bracket thinnest wall {wall:?} in {:.3} s",
+        t.elapsed().as_secs_f64()
+    );
+    assert!((wall.expect("a wall") - 8.0).abs() < 1e-6, "wall {wall:?}");
+}
+
+fn part_of(name: &str, bytes: Vec<u8>) -> Part {
+    let imported = import_cad(name, &bytes).expect("import");
+    Part {
+        id: PartId(1),
+        name: name.into(),
+        step: StepFile {
+            file_name: name.into(),
+            sha256: String::new(),
+            size_bytes: bytes.len() as u64,
+            bytes: Arc::new(bytes),
+        },
+        faces: Arc::new(imported.faces),
+    }
+}
+
+fn auto_settings() -> MeshSettings {
+    MeshSettings {
+        element: ElementOrder::Linear,
+        size: MeshSize::Auto,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn guard_with_a_real_thin_sheet_adds_the_note() {
+    if !gmsh_ready() {
+        return;
+    }
+    // 100 x 100 x 0.5 mm: the wall rule wants 0.2 mm, which the element-count guard
+    // refuses, so the size is coarser and the mesh says so.
+    let sheet = part_of(
+        "sheet.step",
+        testing::box_step([100.0, 100.0, 0.5]).expect("sheet"),
+    );
+    let mesh = mesh_part(&sheet, &auto_settings(), &RunControl::new()).expect("mesh");
+    assert_eq!(mesh.notes, vec![COARSE_NOTE.to_owned()]);
+    assert!(mesh.notes[0].contains("pick a smaller element size"));
+}
+
+#[test]
+fn no_note_when_the_wall_rule_is_met_or_not_needed() {
+    if !gmsh_ready() {
+        return;
+    }
+    for size in [[610.0, 20.0, 10.0], [100.0, 100.0, 100.0]] {
+        let part = part_of("p.step", testing::box_step(size).expect("box"));
+        let mesh = mesh_part(&part, &auto_settings(), &RunControl::new()).expect("mesh");
+        assert!(mesh.notes.is_empty(), "{size:?}: {:?}", mesh.notes);
+    }
 }

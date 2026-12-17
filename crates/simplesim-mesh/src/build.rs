@@ -1,0 +1,254 @@
+//! Analytical test geometry built in Rust with Gmsh's OpenCASCADE kernel: boxes,
+//! cylinders, spheres and boolean cut / fuse / intersect, written out as STEP bytes.
+//!
+//! The bytes are imported with [`import_cad`](crate::import_cad) like a user's file, so
+//! benchmark parts take the same path as real parts. All lengths are in mm.
+
+use crate::MeshError;
+use crate::import::TempFile;
+use crate::session::Session;
+
+/// A solid described by its construction: primitives and booleans of them.
+///
+/// ```ignore
+/// // A plate with a through hole.
+/// let plate = Solid::cuboid([0.0; 3], [100.0, 50.0, 10.0])
+///     .cut(Solid::cylinder([50.0, 25.0, -1.0], [0.0, 0.0, 12.0], 8.0));
+/// let step_bytes = build_step(&plate)?;
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub enum Solid {
+    /// An axis-aligned box.
+    Box {
+        /// Corner with the smallest coordinates (mm).
+        origin: [f64; 3],
+        /// Extent along X, Y and Z (mm).
+        size: [f64; 3],
+    },
+    /// A circular cylinder.
+    Cylinder {
+        /// Centre of the base circle (mm).
+        base: [f64; 3],
+        /// Vector from the base to the top; its length is the height (mm).
+        axis: [f64; 3],
+        /// Radius (mm).
+        radius: f64,
+    },
+    /// A ball.
+    Sphere {
+        /// Centre (mm).
+        centre: [f64; 3],
+        /// Radius (mm).
+        radius: f64,
+    },
+    /// The first solid with the second removed.
+    Cut(Box<Solid>, Box<Solid>),
+    /// The two solids joined.
+    Fuse(Box<Solid>, Box<Solid>),
+    /// The volume the two solids share.
+    Intersect(Box<Solid>, Box<Solid>),
+}
+
+impl Solid {
+    /// An axis-aligned box with its smallest corner at `origin`.
+    pub fn cuboid(origin: [f64; 3], size: [f64; 3]) -> Solid {
+        Solid::Box { origin, size }
+    }
+
+    /// A cylinder from `base` along `axis` (the vector's length is the height).
+    pub fn cylinder(base: [f64; 3], axis: [f64; 3], radius: f64) -> Solid {
+        Solid::Cylinder { base, axis, radius }
+    }
+
+    /// A ball.
+    pub fn sphere(centre: [f64; 3], radius: f64) -> Solid {
+        Solid::Sphere { centre, radius }
+    }
+
+    /// This solid with `tool` removed.
+    pub fn cut(self, tool: Solid) -> Solid {
+        Solid::Cut(Box::new(self), Box::new(tool))
+    }
+
+    /// This solid joined with `other`.
+    pub fn fuse(self, other: Solid) -> Solid {
+        Solid::Fuse(Box::new(self), Box::new(other))
+    }
+
+    /// The volume this solid shares with `other`.
+    pub fn intersect(self, other: Solid) -> Solid {
+        Solid::Intersect(Box::new(self), Box::new(other))
+    }
+}
+
+/// Add `solid` to Gmsh's OpenCASCADE model and return its tag.
+fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
+    match solid {
+        Solid::Box { origin, size } => s.occ_add_box(*origin, *size),
+        Solid::Cylinder { base, axis, radius } => s.occ_add_cylinder(*base, *axis, *radius),
+        Solid::Sphere { centre, radius } => s.occ_add_sphere(*centre, *radius),
+        Solid::Cut(a, b) => boolean(s, 0, a, b),
+        Solid::Fuse(a, b) => boolean(s, 1, a, b),
+        Solid::Intersect(a, b) => boolean(s, 2, a, b),
+    }
+}
+
+fn boolean(s: &mut Session, kind: u8, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
+    let ta = add(s, a)?;
+    let tb = add(s, b)?;
+    let out = s.occ_boolean(kind, ta, tb)?;
+    match out.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(MeshError::Input(
+            "The shapes do not overlap in the way the operation needs: nothing is left.".into(),
+        )),
+        _ => Err(MeshError::Input(
+            "The operation left more than one separate solid.".into(),
+        )),
+    }
+}
+
+/// Build `solid` and return it as the bytes of a STEP file (millimetres).
+///
+/// Fails when a dimension is not a positive finite number, when a boolean leaves nothing
+/// or several separate solids, or when Gmsh is not available.
+pub fn build_step(solid: &Solid) -> Result<Vec<u8>, MeshError> {
+    check_dimensions(solid)?;
+    let mut s = Session::new()?;
+    s.clear()?;
+    s.set_string("Geometry.OCCTargetUnit", "MM")?;
+    let built = add(&mut s, solid).and_then(|_| s.occ_synchronize());
+    let result = built.and_then(|()| {
+        let file = TempFile::write("step", b"")?;
+        s.write(file.path())?;
+        std::fs::read(file.path())
+            .map_err(|e| MeshError::Input(format!("could not read back the STEP file: {e}")))
+    });
+    let _ = s.clear();
+    result
+}
+
+fn check_dimensions(solid: &Solid) -> Result<(), MeshError> {
+    let positive = |v: f64| v > 0.0 && v.is_finite();
+    let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
+    let bad = |what: &str| Err(MeshError::Input(format!("The {what} has a bad size.")));
+    match solid {
+        Solid::Box { origin, size } => {
+            if !finite(origin) || !size.iter().all(|v| positive(*v)) {
+                return bad("box");
+            }
+        }
+        Solid::Cylinder { base, axis, radius } => {
+            let height = axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if !finite(base) || !positive(height) || !positive(*radius) {
+                return bad("cylinder");
+            }
+        }
+        Solid::Sphere { centre, radius } => {
+            if !finite(centre) || !positive(*radius) {
+                return bad("sphere");
+            }
+        }
+        Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) => {
+            check_dimensions(a)?;
+            check_dimensions(b)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::{import_cad, is_available};
+    use simplesim_core::FaceKind;
+
+    fn gmsh() -> bool {
+        if is_available() {
+            return true;
+        }
+        assert!(
+            !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
+            "SIMPLESIM_REQUIRE_GMSH is set but Gmsh is not available"
+        );
+        eprintln!("Gmsh not available: test skipped");
+        false
+    }
+
+    fn area_sum(bytes: &[u8]) -> (usize, f64) {
+        let p = import_cad("part.step", bytes).unwrap();
+        (p.faces.len(), p.faces.iter().map(|f| f.area).sum())
+    }
+
+    #[test]
+    fn box_has_six_faces() {
+        if !gmsh() {
+            return;
+        }
+        let bytes = build_step(&Solid::cuboid([0.0; 3], [10.0, 20.0, 30.0])).unwrap();
+        let (n, a) = area_sum(&bytes);
+        assert_eq!(n, 6);
+        assert!((a - 2.0 * (200.0 + 300.0 + 600.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn sphere_area() {
+        if !gmsh() {
+            return;
+        }
+        let bytes = build_step(&Solid::sphere([1.0, 2.0, 3.0], 5.0)).unwrap();
+        let p = import_cad("s.step", &bytes).unwrap();
+        let a: f64 = p.faces.iter().map(|f| f.area).sum();
+        let want = 4.0 * std::f64::consts::PI * 25.0;
+        assert!((a - want).abs() < 1e-6 * want, "area {a}");
+        assert!(p.faces.iter().all(|f| f.kind == FaceKind::Sphere));
+    }
+
+    #[test]
+    fn cut_makes_a_hole_and_fuse_joins() {
+        if !gmsh() {
+            return;
+        }
+        let plate = Solid::cuboid([0.0; 3], [100.0, 50.0, 10.0]);
+        let hole = Solid::cylinder([50.0, 25.0, -1.0], [0.0, 0.0, 12.0], 8.0);
+        let (n, a) = area_sum(&build_step(&plate.clone().cut(hole)).unwrap());
+        let want = 2.0 * (5000.0 + 1000.0 + 500.0) - 2.0 * std::f64::consts::PI * 64.0
+            + 2.0 * std::f64::consts::PI * 8.0 * 10.0;
+        assert_eq!(n, 7);
+        assert!((a - want).abs() < 1e-6 * want, "area {a} want {want}");
+        // Two touching boxes fuse into one box.
+        let two =
+            Solid::cuboid([0.0; 3], [10.0; 3]).fuse(Solid::cuboid([10.0, 0.0, 0.0], [10.0; 3]));
+        let (n, a) = area_sum(&build_step(&two).unwrap());
+        println!("fused boxes: {n} faces, area {a}");
+        // 20 x 10 x 10 box: 2 (200 + 200 + 100) = 1000, however Gmsh splits the faces.
+        assert!((a - 1000.0).abs() < 1e-6 * 1000.0, "area {a}");
+    }
+
+    #[test]
+    fn intersect_keeps_the_shared_volume() {
+        if !gmsh() {
+            return;
+        }
+        let a = Solid::cuboid([0.0; 3], [10.0; 3]);
+        let b = Solid::cuboid([5.0, 5.0, 5.0], [10.0; 3]);
+        let (n, area) = area_sum(&build_step(&a.intersect(b)).unwrap());
+        assert_eq!(n, 6);
+        assert!((area - 6.0 * 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn bad_input_is_refused() {
+        // These do not need Gmsh: the sizes are checked first.
+        assert!(build_step(&Solid::cuboid([0.0; 3], [0.0, 1.0, 1.0])).is_err());
+        assert!(build_step(&Solid::sphere([0.0; 3], f64::NAN)).is_err());
+        if !gmsh() {
+            return;
+        }
+        let far = Solid::cuboid([0.0; 3], [1.0; 3]).intersect(Solid::cuboid([5.0; 3], [1.0; 3]));
+        assert!(build_step(&far).is_err());
+        // A failed build leaves Gmsh usable.
+        assert!(build_step(&Solid::cuboid([0.0; 3], [1.0; 3])).is_ok());
+    }
+}

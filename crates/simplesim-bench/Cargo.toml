@@ -1,0 +1,28 @@
+[package]
+name = "simplesim-bench"
+description = "Benchmark runner: measures SimpleSim's accuracy against known answers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "simplesim-bench"
+path = "src/main.rs"
+
+[dependencies]
+simplesim-core.workspace = true
+simplesim-mesh.workspace = true
+simplesim-solver.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

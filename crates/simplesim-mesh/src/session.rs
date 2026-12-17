@@ -460,6 +460,87 @@ impl Session {
         Ok(t)
     }
 
+    /// Add an OpenCASCADE sphere (a full sphere: the angle arguments are Gmsh's defaults).
+    pub fn occ_add_sphere(&mut self, centre: [f64; 3], radius: f64) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter. `angle1` and `angle2` are the
+        // latitude limits (-pi/2, pi/2) and `angle3` the longitude span (2 pi), as in
+        // the Gmsh reference manual, `gmsh.model.occ.addSphere`.
+        let t = unsafe {
+            (self.api.occ_add_sphere)(
+                centre[0],
+                centre[1],
+                centre[2],
+                radius,
+                -1,
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::FRAC_PI_2,
+                std::f64::consts::TAU,
+                &mut ierr,
+            )
+        };
+        self.check(ierr)?;
+        Ok(t)
+    }
+
+    /// Boolean operation of two OpenCASCADE solids: removes both inputs and returns the
+    /// tags of the resulting solids (`kind` 0 = cut, 1 = fuse, 2 = intersect).
+    pub fn occ_boolean(&mut self, kind: u8, object: i32, tool: i32) -> Result<Vec<i32>, MeshError> {
+        let op = match kind {
+            0 => self.api.occ_cut,
+            1 => self.api.occ_fuse,
+            _ => self.api.occ_intersect,
+        };
+        let obj = [3, object];
+        let tl = [3, tool];
+        let mut out: *mut c_int = std::ptr::null_mut();
+        let mut out_n: usize = 0;
+        let mut map: *mut *mut c_int = std::ptr::null_mut();
+        let mut map_n: *mut usize = std::ptr::null_mut();
+        let mut map_nn: usize = 0;
+        let mut ierr = 0;
+        // SAFETY: `obj` and `tl` each hold one (dim, tag) pair; the out-pointers are
+        // filled by Gmsh and released below.
+        unsafe {
+            op(
+                obj.as_ptr(),
+                obj.len(),
+                tl.as_ptr(),
+                tl.len(),
+                &mut out,
+                &mut out_n,
+                &mut map,
+                &mut map_n,
+                &mut map_nn,
+                -1,
+                1,
+                1,
+                &mut ierr,
+            )
+        };
+        // Release the map first: `map` holds `map_nn` arrays of ints.
+        if !map.is_null() {
+            for i in 0..map_nn {
+                // SAFETY: Gmsh allocated each of the `map_nn` inner arrays.
+                unsafe { (self.api.free)((*map.add(i)).cast()) };
+            }
+            // SAFETY: `map` itself came from Gmsh.
+            unsafe { (self.api.free)(map.cast()) };
+        }
+        if !map_n.is_null() {
+            // SAFETY: `map_n` came from Gmsh.
+            unsafe { (self.api.free)(map_n.cast()) };
+        }
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        Ok(pairs
+            .chunks(2)
+            .filter(|p| p[0] == 3)
+            .map(|p| p[1])
+            .collect())
+    }
+
     /// Copy the OpenCASCADE model to Gmsh's model.
     pub fn occ_synchronize(&mut self) -> Result<(), MeshError> {
         let mut ierr = 0;

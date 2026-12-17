@@ -19,6 +19,9 @@ M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0
 the GitHub Releases page.
 
 ## Done
+- M3: `simplesim-bench save --case NAME --out case.ssim [--draft] [--size …]` saves a
+  benchmark as a project the app opens and runs (cases with a bench-only line support, such
+  as LE10, are refused).
 - M3: NAFEMS LE1 (σyy at D = 92.7 MPa; Tet10 fine 0.15 %) and LE10 (σyy at D = −5.38 MPa;
   Tet10 fine 0.48 %, uz held only on the outer mid-plane line via
   `verification/models/nafems_le10_split.step`) gated in the nightly run. Published solid

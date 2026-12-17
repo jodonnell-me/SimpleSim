@@ -311,6 +311,24 @@ pub struct Prepared {
     faces: Vec<Face>,
 }
 
+impl Prepared {
+    /// The case's project, as built through commands.
+    pub fn project(&self) -> &Project {
+        self.session.project()
+    }
+
+    /// Sets the study's mesh settings (through the `SetMeshSettings` command).
+    pub fn set_mesh_settings(&mut self, settings: MeshSettings) -> Result<(), String> {
+        self.session
+            .apply(Command::SetMeshSettings {
+                study: self.study,
+                settings,
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
 fn geometry_bytes(case: &Case) -> Result<(String, Vec<u8>), BenchError> {
     let geometry_error = |message: String| BenchError::Geometry {
         case: case.name.clone(),

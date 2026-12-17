@@ -4,6 +4,7 @@ All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
 - The nightly scoreboard gets a "FieldCraft comparison": how long SimpleSim and FieldCraft (another open-source simulation program, used only in the nightly test run and never shipped) each take to reach 5 % and 1 % error on the same cantilever, NAFEMS LE10 and bracket models.
+- The scoreboard now shows speed: how long meshing and solving take on fixed models of about 50 000 and 300 000–500 000 unknowns, peak memory, and a warning when tonight is more than 15 % slower than last night.
 - Command line: a script's `import_step` step now reads the STEP file's faces, so face-picked fixtures, loads and face groups work in scripts (it gave a part with no faces before).
 - The automatic mesh now puts 2–3 elements through thin walls, so thin parts give much more accurate results by default (runs on thin parts take longer). If a part is too big for that, a note says so and suggests a smaller element size.
 - NAFEMS LE5 (Z-section) and LE3 (hemisphere) thin-shell tests run as solid models and are shown on the scoreboard for information.

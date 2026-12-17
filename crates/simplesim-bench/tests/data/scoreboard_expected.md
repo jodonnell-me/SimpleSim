@@ -38,12 +38,14 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 
 ## Speed
 
-How long each run took on the machine that ran it. Unknowns are the degrees of freedom of the solve.
+How long each run took on the machine that ran it. Unknowns are the degrees of freedom of the solve. Peak memory is the most the process used ("n/a" outside Linux).
 
-| Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory |
-|---|---|---|---|---|---|---|
-| cantilever | Tet10 | fine | 12345 | 0.50 | 1.25 | - |
-| cantilever | Tet4 | coarse | 900 | 0.02 | 0.01 | 45 MB |
+The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A "-" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).
+
+| Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
+|---|---|---|---|---|---|---|---|
+| cantilever | Tet10 | fine | 12345 | 0.50 | 1.25 | n/a | - |
+| cantilever | Tet4 | coarse | 900 | 0.02 | 0.01 | 45 MB | - |
 
 ## Draft mesh against high quality
 

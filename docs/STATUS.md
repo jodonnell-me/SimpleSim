@@ -16,7 +16,8 @@ roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–
 - #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
 - #59 automatic mesh resolves thin walls — done (PR #60)
 - #63 CLI script `import_step` now reads the part's faces — done (PR #67)
-- building: #45 speed (PR #62), #46 FieldCraft, #64 solver memory (Opus)
+- #45 speed models — done (PR #62)
+- building: #46 FieldCraft, #64 solver memory (Opus)
 - then release 0.3.0.
 
 M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
@@ -24,6 +25,11 @@ the GitHub Releases page.
 
 ## Done
 - M3: FieldCraft time-to-accuracy comparison (nightly only): `simplesim-bench fieldcraft --cli <fieldcraft-cli> --merge bench-nightly.json` runs the cantilever, NAFEMS LE10 and a bracket at 5 element sizes in both programs (Tet10), finds the time (mesh + solve) to 5 % and 1 % error by log-log interpolation and adds it to the results file; the scoreboard shows it as "FieldCraft comparison". FieldCraft is built in the nightly workflow from pinned commit 78e74b97ba11 (cached), never a Cargo dependency. The example `crates/simplesim-cli/examples/bracket.step` is an empty stub, so the bracket is `crates/simplesim-mesh/tests/data/bracket.step` — #46.
+- M3: speed models in the nightly run (`simplesim-bench speed`, one child process each):
+  bracket.step Tet10 at ~51 k and ~475 k unknowns, NAFEMS LE10 at ~49 k and ~276 k, with mesh
+  and solve time and peak memory; "⚠ slower than last night" flags a solve > 15 % slower
+  (same mesh only); draft vs high quality row on the bracket. The ~1 M row waits for the
+  solver memory fix (#64) — #45 / PR #62.
 - M3: the automatic mesh resolves thin walls — size capped at thinnest wall / 2.5 from
   CAD face pairs (parallel planes, coaxial cylinder and bore), guarded at ~25 000 elements
   (~36 k Tet10 nodes, owner decision) with a plain-English note when the guard keeps it

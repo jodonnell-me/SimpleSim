@@ -259,7 +259,7 @@ impl Session {
         // SAFETY: `p`/`n` were just set by Gmsh.
         let v = unsafe { self.take_vec(p, n) };
         self.check(ierr)?;
-        Ok(v.chunks_exact(2).map(|c| (c[0], c[1])).collect())
+        Ok(v.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect())
     }
 
     /// Gmsh's name for the kind of entity ("Plane", "Cylinder", ...).
@@ -308,10 +308,7 @@ impl Session {
         // SAFETY: as above (parametric coordinates are unused).
         let _ = unsafe { self.take_vec(par, np) };
         self.check(ierr)?;
-        Ok((
-            tags,
-            xyz.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
-        ))
+        Ok((tags, xyz.as_chunks::<3>().0.to_vec()))
     }
 
     /// Node tags of all elements of `element_type` on entity `tag` (-1: all entities),
@@ -351,7 +348,7 @@ impl Session {
         // SAFETY: `p`/`n` were just set by Gmsh.
         let v = unsafe { self.take_vec(p, n) };
         self.check(ierr)?;
-        Ok(v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+        Ok(v.as_chunks::<3>().0.to_vec())
     }
 
     /// Points of surface `tag` at parametric points `uv`.
@@ -369,7 +366,7 @@ impl Session {
         // SAFETY: `p`/`n` were just set by Gmsh.
         let v = unsafe { self.take_vec(p, n) };
         self.check(ierr)?;
-        Ok(v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+        Ok(v.as_chunks::<3>().0.to_vec())
     }
 
     /// Parametric bounds of surface `tag`: ((umin, vmin), (umax, vmax)).

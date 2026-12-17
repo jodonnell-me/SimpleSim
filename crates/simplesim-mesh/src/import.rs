@@ -198,7 +198,9 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
     for (_, curve) in s.entities(1)? {
         let seg: Vec<[usize; 2]> = s
             .element_nodes(1, curve)?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1]])
             .collect();
         for line in chain(&seg) {
@@ -224,7 +226,7 @@ fn face_triangles(
     node_xyz: &HashMap<usize, V>,
 ) -> Result<(Vec<[V; 3]>, Option<V>), MeshError> {
     let mut tris: Vec<[V; 3]> = Vec::new();
-    for c in s.element_nodes(2, tag)?.chunks_exact(3) {
+    for c in s.element_nodes(2, tag)?.as_chunks::<3>().0 {
         let pts: Option<Vec<V>> = c.iter().map(|n| node_xyz.get(n).copied()).collect();
         if let Some(p) = pts {
             tris.push([p[0], p[1], p[2]]);

@@ -25,7 +25,8 @@ An agent never reviews its own work.
 
 ## When the owner is asked
 Only for: accuracy trade-offs, GUI layout/look changes that differ from `docs/UI.md`, new
-dependencies or licences. Everything else Claude decides and records in `docs/STATUS.md`.
+dependencies or licences, or a blocker. Everything else Claude decides and records in
+`docs/STATUS.md`.
 
 ## When the owner hears from us
 Small PRs merge to `main` continuously (easier to review, problems found early). The

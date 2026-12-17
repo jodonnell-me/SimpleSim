@@ -10,7 +10,7 @@ the owner's Claude Pro usage limits (likely one to three weeks in total).
 
 | M0 | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 | Total |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1–2 h | 3–6 h | 2–4 h | 2–5 h | 3–5 h | 2–4 h | 3–6 h | 2–4 h | 2–3 h | 1–3 h | ~20–40 h |
+| 1–2 h | 3–6 h | 2–4 h | 2–5 h | 3–5 h | 2–4 h | 3–6 h | 2–4 h | 2–3 h | 1–3 h | ~21–42 h |
 
 ## M0 — Foundations
 - [x] Repository, licence, CI (Windows + Linux), "latest build" download, agent setup

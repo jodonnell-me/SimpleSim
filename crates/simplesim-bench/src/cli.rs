@@ -3,14 +3,17 @@
 
 use crate::case::Level;
 use crate::cases;
-use crate::run::{Report, run_cases, select_cases};
+use crate::run::{OLDEST_SCHEMA_VERSION, Report, RunInfo, SCHEMA_VERSION, run_cases, select_cases};
+use crate::scoreboard;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The usage text.
 pub const USAGE: &str = "\
 Usage:
   simplesim-bench run --level pr|nightly [--case NAME] [--json results.json]
+  simplesim-bench scoreboard results.json [more.json ...] [--out SCOREBOARD.md]
   simplesim-bench list
   simplesim-bench --version | help
 
@@ -48,14 +51,11 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
         }
         "run" => match cmd_run(rest, out) {
             Ok(code) => code,
-            Err(Failure::Usage(m)) => {
-                let _ = writeln!(err, "{m}\n\n{USAGE}");
-                2
-            }
-            Err(Failure::Other(m)) => {
-                let _ = writeln!(err, "{m}");
-                1
-            }
+            Err(e) => failure(e, err),
+        },
+        "scoreboard" => match cmd_scoreboard(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
         },
         other => {
             let _ = writeln!(err, "Unknown command '{other}'.\n\n{USAGE}");
@@ -67,6 +67,59 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
 enum Failure {
     Usage(String),
     Other(String),
+}
+
+fn failure(e: Failure, err: &mut impl Write) -> i32 {
+    match e {
+        Failure::Usage(m) => {
+            let _ = writeln!(err, "{m}\n\n{USAGE}");
+            2
+        }
+        Failure::Other(m) => {
+            let _ = writeln!(err, "{m}");
+            1
+        }
+    }
+}
+
+/// `scoreboard FILE... [--out PATH]`: writes the Markdown scoreboard of the reports in
+/// the given JSON files (to `--out`, or to standard output).
+fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut target = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| Failure::Usage("--out needs a file name.".into()))?;
+                target = Some(PathBuf::from(v));
+            }
+            other if other.starts_with("--") => {
+                return Err(Failure::Usage(format!("Unknown option '{other}'.")));
+            }
+            file => files.push(PathBuf::from(file)),
+        }
+    }
+    if files.is_empty() {
+        return Err(Failure::Usage("Give at least one results file.".into()));
+    }
+    let reports = files
+        .iter()
+        .map(|f| read_json(f))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Failure::Other)?;
+    match target {
+        Some(path) => {
+            scoreboard::write(&reports, &path).map_err(Failure::Other)?;
+            let _ = writeln!(out, "Scoreboard written to {}", path.display());
+        }
+        None => {
+            let _ = write!(out, "{}", scoreboard::render(&reports));
+        }
+    }
+    Ok(0)
 }
 
 fn cmd_run(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
@@ -101,9 +154,10 @@ fn cmd_run(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
                 .into(),
         ));
     }
-    let report = run_cases(&selected, level, &mut |step| {
+    let mut report = run_cases(&selected, level, &mut |step| {
         eprintln!("running {step} ...");
     });
+    report.info = Some(run_info());
     let _ = write!(out, "{}", report.table());
     if let Some(path) = json {
         write_json(&report, Path::new(&path)).map_err(Failure::Other)?;
@@ -130,11 +184,69 @@ pub fn write_json(report: &Report, path: &Path) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
-/// Reads a report written by [`write_json`].
+/// Reads a report written by [`write_json`]. Version 1 files are read too; a file from a
+/// newer SimpleSim version is refused rather than misread.
 pub fn read_json(path: &Path) -> Result<Report, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("Could not read the results: {e}"))
+    let report: Report =
+        serde_json::from_str(&text).map_err(|e| format!("Could not read the results: {e}"))?;
+    if !(OLDEST_SCHEMA_VERSION..=SCHEMA_VERSION).contains(&report.schema_version) {
+        return Err(format!(
+            "{} has results format {}, but this program reads formats {} to {}.",
+            path.display(),
+            report.schema_version,
+            OLDEST_SCHEMA_VERSION,
+            SCHEMA_VERSION
+        ));
+    }
+    Ok(report)
+}
+
+/// Where and when this run is made: today's date (UTC), the commit (from `GITHUB_SHA`,
+/// else `git rev-parse HEAD`), the operating system and the processor count.
+pub fn run_info() -> RunInfo {
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as i64);
+    let (y, m, d) = civil_from_days(days);
+    let commit = std::env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(git_head)
+        .unwrap_or_else(|| "unknown".into());
+    RunInfo {
+        generated_on: format!("{y:04}-{m:02}-{d:02}"),
+        commit: commit.trim().to_string(),
+        os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        cpus: std::thread::available_parallelism().map_or(0, |n| n.get()),
+    }
+}
+
+fn git_head() -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+/// The proleptic Gregorian date of `days` days after 1970-01-01 (Howard Hinnant's
+/// `civil_from_days`).
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
 }
 
 #[cfg(test)]
@@ -175,6 +287,36 @@ mod tests {
         assert!(out.contains("bar") && out.contains("cantilever"));
         assert_eq!(go(&["--version"]).0, 0);
         assert_eq!(go(&[]).0, 0);
+    }
+
+    #[test]
+    fn dates_come_from_days_since_1970() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(11_017), (2000, 3, 1));
+        assert_eq!(civil_from_days(20_439), (2025, 12, 17));
+    }
+
+    #[test]
+    fn a_newer_results_format_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("future.json");
+        std::fs::write(
+            &path,
+            r#"{"schema_version":99,"level":"pr","simplesim_version":"x","records":[],"gates":[]}"#,
+        )
+        .unwrap();
+        let err = read_json(&path).unwrap_err();
+        assert!(err.contains("format 99"), "{err}");
+    }
+
+    #[test]
+    fn scoreboard_needs_a_file_and_refuses_unknown_options() {
+        let (code, _, err) = go(&["scoreboard"]);
+        assert_eq!(code, 2, "{err}");
+        let (code, _, err) = go(&["scoreboard", "a.json", "--bogus"]);
+        assert_eq!(code, 2, "{err}");
+        let (code, _, err) = go(&["scoreboard", "missing-file.json"]);
+        assert_eq!(code, 1, "{err}");
     }
 
     #[test]

@@ -8,7 +8,7 @@ SimpleSim is checked against known answers: textbook formulas and published benc
 
 | Level | Day (UTC) | Commit | Machine | SimpleSim |
 |---|---|---|---|---|
-| nightly | 2026-12-17 | 5fa7bb1becb8 | linux x86_64, 4 processors | 0.1.0 |
+| nightly | 2026-12-17 | 18a14977fbea | linux x86_64, 4 processors | 0.1.0 |
 
 ## Summary
 
@@ -40,7 +40,7 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | mh-twisted-in-plane | tip deflection, in-plane (UZ) | 0.542400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.12 % | 0.07 % | 0.01 % | 0.17 % | ✓ |
 | mh-twisted-out-of-plane | tip deflection, out-of-plane (UY) | 0.175400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.11 % | 0.07 % | 0.04 % | 0.12 % | ✓ |
 | nafems-le1 | stress in Y at D (SY) | 92.700000 MPa | NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target 92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct verification OS-V 0010 (section numbers from secondary listings) | 9.20 % | 0.53 % | 0.15 % | 0.39 % | ✓ |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.59 % | 0.59 % | 0.48 % | 0.29 % | ✓ |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.55 % | 0.59 % | 0.48 % | 0.29 % | ✓ |
 | nafems-le3 | displacement in X at A (UX) | 185.000000 mm | NAFEMS LE3 (The Standard NAFEMS Benchmarks), target ux = 0.185 m = 185 mm at the loaded point A, as listed for the Abaqus Benchmarks Manual (4.2.3), the ESRD NAFEMS Benchmarks guide and Altair OS-V 0030; secondary listing, unverified (documents not read); 18 degree polar hole unconfirmed | 5.81 % | 1.08 % | 0.87 % | 47.02 % | tracked |
 | nafems-le5 | stress in X at A (SX), lower flange tip | -108.000000 MPa | NAFEMS LE5 (The Standard NAFEMS Benchmarks), target -108 MPa for sigma_xx at A, as listed for the Abaqus Benchmarks Manual (4.2.5), Ansys Verification Manual (VMFEBSTA-LE5) and Altair OS-V 0040; secondary listing, unverified (manuals not read); position of A unconfirmed | 1.05 % | 1.11 % | 1.48 % | 0.56 % | tracked |
 | sphere | bore growth (UX) | 0.004000 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 (section number from memory, to be checked against the book), radial displacement of a spherical shell at r = a: 0.004000 mm | 0.55 % | 0.19 % | 0.04 % | 0.04 % | ✓ |
@@ -88,12 +88,15 @@ How long each run took on the machine that ran it. Unknowns are the degrees of f
 
 The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A "-" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).
 
+A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory yet; lower-memory solving is planned for the performance pass (M9).
+
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|
-| bracket | Tet10 | coarse | 51456 | 1.63 | 0.84 | 277 MB | - |
-| bracket | Tet10 | medium | 475155 | 35.43 | 41.11 | 6473 MB | - |
-| nafems-le10 | Tet10 | coarse | 48684 | 2.48 | 1.33 | 417 MB | - |
-| nafems-le10 | Tet10 | medium | 275715 | 20.99 | 32.84 | 4680 MB | - |
+| bracket | Tet10 | coarse | 51456 | 1.31 | 0.69 | 231 MB | -18 % |
+| bracket | Tet10 | medium | 475155 | 30.94 | 17.65 | 3769 MB | -57 % |
+| bracket | Tet10 | fine | 879156 | 74.33 | 51.56 | 8908 MB | - |
+| nafems-le10 | Tet10 | coarse | 48684 | 2.08 | 0.92 | 334 MB | -31 % |
+| nafems-le10 | Tet10 | medium | 480372 | 33.99 | 36.45 | 6052 MB | - |
 
 ## Draft mesh against high quality
 
@@ -109,12 +112,12 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Quantity | Reference | Error target | SimpleSim | FieldCraft | FieldCraft / SimpleSim |
 |---|---|---|---|---|---|---|
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.06 s | at most 0.22 s | - |
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.07 s | 0.91 s | 12.3 x |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.28 s | could not run: element size 700 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18} | - |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.28 s | could not run: element size 700 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18} | - |
-| bracket | top corner displacement (UX) | 0.144665 mm | 5 % | at most 0.68 s | at most 12.58 s | - |
-| bracket | top corner displacement (UX) | 0.144665 mm | 1 % | at most 0.68 s | at most 12.58 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.05 s | at most 0.18 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.06 s | 0.73 s | 12.2 x |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.24 s | at most 1.73 s | - |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.24 s | not reached | - |
+| bracket | top corner displacement (UX) | 0.144665 mm | 5 % | at most 0.49 s | at most 10.08 s | - |
+| bracket | top corner displacement (UX) | 0.144665 mm | 1 % | 0.54 s | at most 10.08 s | - |
 
 ### How each model was run
 
@@ -126,37 +129,34 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Program | Element size (mm) | Unknowns | Mesh (s) | Solve (s) | Value | Error |
 |---|---|---|---|---|---|---|---|
-| cantilever | SimpleSim | 14 | 2166 | 0.05 | 0.02 | -0.996303 | 1.13 % |
-| cantilever | SimpleSim | 10 | 2994 | 0.06 | 0.02 | -0.998254 | 0.93 % |
-| cantilever | SimpleSim | 7 | 9606 | 0.20 | 0.10 | -0.999134 | 0.85 % |
-| cantilever | SimpleSim | 5 | 19794 | 0.51 | 0.27 | -0.999804 | 0.78 % |
-| cantilever | SimpleSim | 3.5 | 50172 | 1.78 | 1.01 | -1.000340 | 0.73 % |
-| cantilever | FieldCraft | 14 | 1668 | 0.61 | 0.02 | -0.993719 | 1.38 % |
-| cantilever | FieldCraft | 10 | 3177 | 0.18 | 0.04 | -0.996664 | 1.09 % |
-| cantilever | FieldCraft | 7 | 8517 | 0.96 | 0.15 | -0.999190 | 0.84 % |
-| cantilever | FieldCraft | 5 | 19329 | 1.29 | 0.45 | -0.999729 | 0.79 % |
-| cantilever | FieldCraft | 3.5 | 54363 | 2.07 | 2.59 | -1.000415 | 0.72 % |
-| nafems-le10 | SimpleSim | 700 | 2235 | 0.27 | 0.01 | -5.423898 | 0.82 % |
-| nafems-le10 | SimpleSim | 500 | 2844 | 0.37 | 0.02 | -5.427003 | 0.87 % |
-| nafems-le10 | SimpleSim | 280 | 6798 | 0.26 | 0.06 | -5.343763 | 0.67 % |
-| nafems-le10 | SimpleSim | 200 | 14391 | 0.50 | 0.20 | -5.432687 | 0.98 % |
-| nafems-le10 | SimpleSim | 140 | 33585 | 1.37 | 0.67 | -5.334375 | 0.85 % |
-| bracket | SimpleSim | 12 | 17706 | 0.52 | 0.27 | 0.142926 | 1.20 % |
-| bracket | SimpleSim | 8 | 20115 | 0.46 | 0.21 | 0.143348 | 0.91 % |
-| bracket | SimpleSim | 5.7 | 27384 | 0.69 | 0.33 | 0.143637 | 0.71 % |
-| bracket | SimpleSim | 4 | 37629 | 1.00 | 0.49 | 0.143886 | 0.54 % |
-| bracket | SimpleSim | 2.8 | 68358 | 2.23 | 1.22 | 0.144270 | 0.27 % |
-| bracket | FieldCraft | 12 | 38025 | 11.83 | 1.10 | 0.144177 | 0.34 % |
-| bracket | FieldCraft | 8 | 38367 | 15.40 | 1.03 | 0.144186 | 0.33 % |
-| bracket | FieldCraft | 5.7 | 40401 | 17.48 | 1.16 | 0.144273 | 0.27 % |
-| bracket | FieldCraft | 4 | 44886 | 12.78 | 1.35 | 0.144366 | 0.21 % |
-| bracket | FieldCraft | 2.8 | 76029 | 9.09 | 3.49 | 0.144507 | 0.11 % |
-
-Runs that did not finish:
-
-- nafems-le10 (FieldCraft): element size 700 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18}
-- nafems-le10 (FieldCraft): element size 500 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18}
-- nafems-le10 (FieldCraft): element size 280 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18}
-- nafems-le10 (FieldCraft): element size 200 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18}
-- nafems-le10 (FieldCraft): element size 140 mm: FieldCraft stopped: {"command":"solve.static","error":"invalid input: the model is not ready for analysis: error: set `support3-set`: edge F1:face:5/F1:face:9 of body nafems-le10 is not on the mesh; error: set `support3-set`: resolves to nothing on the current mesh: the mesh has no edge F1:face:5/F1:face:9 of body nafems-le10 (renamed or gone from the design: pick it again); error: boundary condition `support3`: set `support3-set` has no nodes","step":18}
+| cantilever | SimpleSim | 14 | 2166 | 0.04 | 0.01 | -0.996303 | 1.13 % |
+| cantilever | SimpleSim | 10 | 2994 | 0.05 | 0.02 | -0.998254 | 0.93 % |
+| cantilever | SimpleSim | 7 | 9606 | 0.16 | 0.08 | -0.999134 | 0.85 % |
+| cantilever | SimpleSim | 5 | 19794 | 0.41 | 0.23 | -0.999804 | 0.78 % |
+| cantilever | SimpleSim | 3.5 | 50172 | 1.48 | 0.81 | -1.000340 | 0.73 % |
+| cantilever | FieldCraft | 14 | 1668 | 0.48 | 0.01 | -0.993719 | 1.38 % |
+| cantilever | FieldCraft | 10 | 3177 | 0.15 | 0.03 | -0.996664 | 1.09 % |
+| cantilever | FieldCraft | 7 | 8517 | 0.77 | 0.13 | -0.999190 | 0.84 % |
+| cantilever | FieldCraft | 5 | 19329 | 1.04 | 0.38 | -0.999729 | 0.79 % |
+| cantilever | FieldCraft | 3.5 | 54363 | 1.71 | 2.11 | -1.000415 | 0.72 % |
+| nafems-le10 | SimpleSim | 700 | 2235 | 0.23 | 0.01 | -5.423898 | 0.82 % |
+| nafems-le10 | SimpleSim | 500 | 2844 | 0.32 | 0.02 | -5.427003 | 0.87 % |
+| nafems-le10 | SimpleSim | 280 | 6798 | 0.22 | 0.06 | -5.343763 | 0.67 % |
+| nafems-le10 | SimpleSim | 200 | 14391 | 0.43 | 0.16 | -5.432687 | 0.98 % |
+| nafems-le10 | SimpleSim | 140 | 33585 | 1.11 | 0.52 | -5.334375 | 0.85 % |
+| nafems-le10 | FieldCraft | 700 | 4737 | 1.67 | 0.06 | -5.569959 | 3.53 % |
+| nafems-le10 | FieldCraft | 500 | 4743 | 1.99 | 0.08 | -5.540445 | 2.98 % |
+| nafems-le10 | FieldCraft | 280 | 9675 | 2.84 | 0.19 | -5.679923 | 5.57 % |
+| nafems-le10 | FieldCraft | 200 | 15846 | 1.41 | 0.38 | -5.444335 | 1.20 % |
+| nafems-le10 | FieldCraft | 140 | 37032 | 1.56 | 1.48 | -5.607020 | 4.22 % |
+| bracket | SimpleSim | 12 | 17706 | 0.32 | 0.17 | 0.142926 | 1.20 % |
+| bracket | SimpleSim | 8 | 20115 | 0.37 | 0.20 | 0.143348 | 0.91 % |
+| bracket | SimpleSim | 5.7 | 27384 | 0.55 | 0.29 | 0.143637 | 0.71 % |
+| bracket | SimpleSim | 4 | 37629 | 0.81 | 0.42 | 0.143886 | 0.54 % |
+| bracket | SimpleSim | 2.8 | 68358 | 1.86 | 0.98 | 0.144270 | 0.27 % |
+| bracket | FieldCraft | 12 | 38025 | 9.40 | 0.87 | 0.144177 | 0.34 % |
+| bracket | FieldCraft | 8 | 38367 | 12.28 | 0.80 | 0.144186 | 0.33 % |
+| bracket | FieldCraft | 5.7 | 40401 | 13.91 | 0.96 | 0.144273 | 0.27 % |
+| bracket | FieldCraft | 4 | 44886 | 10.17 | 1.13 | 0.144366 | 0.21 % |
+| bracket | FieldCraft | 2.8 | 76029 | 7.28 | 2.80 | 0.144507 | 0.11 % |
 

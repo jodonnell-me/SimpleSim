@@ -18,6 +18,16 @@ pub const AUTO_LIMIT: f64 = 0.05;
 /// reproduced exactly (a straight bar, say) the errors at all sizes are round-off noise.
 pub const ROUNDOFF_FLOOR: f64 = 1e-6;
 
+/// Allowed rise of the error between successive sizes, once the earlier error is already
+/// inside the fine-mesh band: a quarter of the band (owner decision 2026-12-17). Below
+/// about 1 % a point value moves by a few tenths of a percent from one mesh to the next
+/// even when it is already accurate, so a strict "must fall" would pass or fail by luck.
+pub const RISE_ALLOWANCE_FRACTION: f64 = 0.25;
+/// Displacement: 0.25 percentage points (a quarter of [`FINE_DISPLACEMENT`]).
+pub const RISE_ALLOWANCE_DISPLACEMENT: f64 = RISE_ALLOWANCE_FRACTION * FINE_DISPLACEMENT;
+/// Stress: 0.75 percentage points (a quarter of [`FINE_STRESS`]).
+pub const RISE_ALLOWANCE_STRESS: f64 = RISE_ALLOWANCE_FRACTION * FINE_STRESS;
+
 /// The relative errors of one measured quantity on the Tet10 meshes. `None` = the run
 /// failed or the quantity was not found.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -78,9 +88,14 @@ pub fn check_errors(kind: QuantityKind, e: &Errors) -> Vec<GateCheck> {
         passed: v.is_some_and(|x| x <= limit),
         detail: format!("error {}", shown(v)),
     };
+    // "Error must fall": strict while the earlier error is above the fine-mesh band; once it
+    // is inside the band, a rise of up to a quarter of the band is allowed (owner decision
+    // 2026-12-17). The round-off floor stays.
+    let allowance = fine_limit * RISE_ALLOWANCE_FRACTION;
     let falls = |name: &str, from: Option<f64>, to: Option<f64>| GateCheck {
         name: format!("error falls {name}"),
-        passed: matches!((from, to), (Some(a), Some(b)) if a.is_finite() && b.is_finite() && (b < a || b <= ROUNDOFF_FLOOR)),
+        passed: matches!((from, to), (Some(a), Some(b)) if a.is_finite() && b.is_finite()
+            && (b < a || b <= ROUNDOFF_FLOOR || (a <= fine_limit && b - a <= allowance))),
         detail: format!("{} to {}", shown(from), shown(to)),
     };
     vec![
@@ -181,10 +196,10 @@ mod tests {
         // Equal errors do not count as falling.
         let c = check_errors(QuantityKind::Displacement, &errors(0.02, 0.02, 0.005, 0.03));
         assert!(!c[2].passed);
-        // The fine mesh is worse than the medium one.
+        // The fine mesh is worse than the medium one (by more than the allowance).
         let c = check_errors(
             QuantityKind::Displacement,
-            &errors(0.04, 0.003, 0.004, 0.03),
+            &errors(0.04, 0.003, 0.0065, 0.03),
         );
         assert!(c[2].passed && !c[3].passed);
     }
@@ -193,8 +208,8 @@ mod tests {
     fn exact_fields_are_exempt_from_falling_only_at_round_off() {
         let c = check_errors(QuantityKind::Stress, &errors(1e-12, 3e-12, 2e-12, 1e-12));
         assert!(passed(&c));
-        // 1e-5 is not round-off: it must still fall.
-        let c = check_errors(QuantityKind::Stress, &errors(1e-5, 2e-5, 1e-5, 1e-5));
+        // 1e-5 is not round-off: a rise is judged by the in-band allowance, not exempt.
+        let c = check_errors(QuantityKind::Stress, &errors(1e-5, 0.01, 1e-5, 1e-5));
         assert!(!c[2].passed);
     }
 
@@ -216,5 +231,50 @@ mod tests {
         e.medium = None;
         let c = check_errors(QuantityKind::Displacement, &e);
         assert!(!c[2].passed && !c[3].passed);
+    }
+
+    #[test]
+    fn a_small_rise_inside_the_band_is_allowed() {
+        // Stress band 3 %, allowance 0.75 points: 0.5 % to 1.2 % is a rise of 0.7 points.
+        let c = check_errors(QuantityKind::Stress, &errors(0.05, 0.005, 0.012, 0.01));
+        assert!(c[3].passed, "{c:?}");
+        // Displacement band 1 %, allowance 0.25 points: 0.4 % to 0.6 %.
+        let c = check_errors(
+            QuantityKind::Displacement,
+            &errors(0.05, 0.004, 0.006, 0.01),
+        );
+        assert!(c[3].passed, "{c:?}");
+    }
+
+    #[test]
+    fn a_rise_above_the_allowance_fails() {
+        let c = check_errors(QuantityKind::Stress, &errors(0.05, 0.005, 0.0126, 0.01));
+        assert!(!c[3].passed);
+        let c = check_errors(
+            QuantityKind::Displacement,
+            &errors(0.05, 0.004, 0.0066, 0.01),
+        );
+        assert!(!c[3].passed);
+    }
+
+    #[test]
+    fn a_rise_from_an_error_above_the_band_fails() {
+        // Coarse 4 % (above the 3 % stress band) to medium 4.1 %: strict rule.
+        let c = check_errors(QuantityKind::Stress, &errors(0.04, 0.041, 0.01, 0.01));
+        assert!(!c[2].passed);
+        // Just above the displacement band: 1.1 % to 1.2 %.
+        let c = check_errors(
+            QuantityKind::Displacement,
+            &errors(0.011, 0.012, 0.005, 0.01),
+        );
+        assert!(!c[2].passed);
+    }
+
+    #[test]
+    fn nan_fails_the_rise_allowance_too() {
+        let c = check_errors(QuantityKind::Stress, &errors(0.01, f64::NAN, 0.01, 0.01));
+        assert!(!c[2].passed && !c[3].passed);
+        let c = check_errors(QuantityKind::Stress, &errors(f64::NAN, 0.01, 0.01, 0.01));
+        assert!(!c[2].passed);
     }
 }

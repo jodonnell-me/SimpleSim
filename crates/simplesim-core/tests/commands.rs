@@ -1,0 +1,904 @@
+//! Acceptance tests for commands and the session (issue #6).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use simplesim_core::*;
+
+fn face(id: u32) -> Face {
+    Face {
+        id: FaceId(id),
+        kind: FaceKind::Plane,
+        area: 100.0,
+        centroid: Vec3::new(id as f64, 0.0, 0.0),
+        normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+        axis: None,
+        radius: None,
+        fingerprint: format!("plane-{id}"),
+    }
+}
+
+fn steel() -> Material {
+    Material {
+        id: MaterialId(0),
+        name: "Steel".into(),
+        youngs_modulus: 200_000.0,
+        poisson_ratio: 0.3,
+        density: 7.85e-9,
+        yield_strength: Some(250.0),
+        ultimate_strength: None,
+        notes: String::new(),
+        source: MaterialSource::User,
+    }
+}
+
+fn add_part() -> Command {
+    Command::AddPart {
+        name: "Bracket".into(),
+        step: StepFile::new("bracket.step", b"STEP DATA".to_vec()),
+        faces: vec![face(1), face(2), face(3)],
+    }
+}
+
+fn faces_target(part: PartId, f: u32) -> Target {
+    Target::Faces {
+        part,
+        faces: vec![FaceId(f)],
+    }
+}
+
+fn axes() -> InPlaneAxes {
+    InPlaneAxes {
+        u: Vec3::new(1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 1.0, 0.0),
+    }
+}
+
+fn section_source() -> SectionSource {
+    SectionSource::Plane {
+        origin: Vec3::default(),
+        normal: Vec3::new(0.0, 0.0, 1.0),
+    }
+}
+
+fn new_study(name: &str, part: PartId) -> Command {
+    Command::NewStudy {
+        name: name.into(),
+        dimension: Dimension::Solid3d,
+        part: Some(part),
+        section: None,
+    }
+}
+
+/// A session with one part (id 1), one material (2), studies A (3) and B (8).
+fn base() -> Session {
+    let mut s = Session::new(Project::new("Test"));
+    s.apply(add_part()).unwrap();
+    s.apply(Command::AddMaterial { material: steel() }).unwrap();
+    s.apply(new_study("Static 1", PartId(1))).unwrap();
+    s.apply(new_study("Static 2", PartId(1))).unwrap();
+    s
+}
+
+const PART: PartId = PartId(1);
+const MAT: MaterialId = MaterialId(2);
+const A: StudyId = StudyId(3);
+const B: StudyId = StudyId(8);
+
+fn fixed(s: &mut Session, study: StudyId, name: &str) -> FixtureId {
+    let o = s
+        .apply(Command::AddFixture {
+            study,
+            name: name.into(),
+            target: faces_target(PART, 1),
+            kind: FixtureKind::Fixed,
+        })
+        .unwrap();
+    FixtureId(o.created[0])
+}
+
+#[test]
+fn base_ids_are_as_documented() {
+    let s = base();
+    assert_eq!(s.project().parts[0].id, PART);
+    assert_eq!(s.project().materials[0].id, MAT);
+    assert_eq!(s.project().studies[0].id, A);
+    assert_eq!(s.project().studies[1].id, B);
+    assert!(s.project().validate().is_empty());
+}
+
+/// Every command, in a sequence that builds up a rich project. After each one:
+/// undo restores a project equal to the one before, redo one equal to the one after.
+#[test]
+fn every_command_undoes_and_redoes() {
+    let mut s = base();
+    let sec = SectionId(s.project().next_id);
+    let group = EdgeGroupId(sec.0 + 1);
+    let fg = FaceGroupId(group.0 + 1);
+    let fixture = FixtureId(fg.0 + 1);
+    let load = LoadId(fixture.0 + 1);
+    let cmds: Vec<Command> = vec![
+        Command::SetProjectName { name: "New".into() },
+        Command::SetDisplayUnits {
+            units: DisplayUnits::Si,
+        },
+        Command::AddSection {
+            name: "Cut".into(),
+            part: PART,
+            source: section_source(),
+            axes: axes(),
+            axis: None,
+        },
+        Command::AddEdgeGroup {
+            name: "Edges".into(),
+            section: sec,
+            edges: vec![EdgeId(1)],
+        },
+        Command::AddFaceGroup {
+            name: "Faces".into(),
+            part: PART,
+            faces: vec![FaceId(1)],
+        },
+        Command::AddFixture {
+            study: A,
+            name: "Base".into(),
+            target: Target::FaceGroup { group: fg },
+            kind: FixtureKind::Fixed,
+        },
+        Command::AddLoad {
+            study: A,
+            name: "Push".into(),
+            target: faces_target(PART, 2),
+            kind: LoadKind::Pressure { value: 1.5 },
+        },
+        Command::SetFaceGroupFaces {
+            id: fg,
+            faces: vec![FaceId(1), FaceId(3)],
+        },
+        Command::UpdateFixture {
+            id: fixture,
+            name: "Base 2".into(),
+            target: faces_target(PART, 3),
+            kind: FixtureKind::Roller,
+        },
+        Command::UpdateLoad {
+            id: load,
+            name: "Push 2".into(),
+            target: faces_target(PART, 3),
+            kind: LoadKind::Pressure { value: 2.0 },
+        },
+        Command::SetSuppressed {
+            id: fixture.0,
+            suppressed: true,
+        },
+        Command::SetSuppressed {
+            id: load.0,
+            suppressed: true,
+        },
+        Command::Rename {
+            id: A.0,
+            name: "Renamed".into(),
+        },
+        Command::UpdateMaterial {
+            id: MAT,
+            material: Material {
+                name: "Steel 2".into(),
+                ..steel()
+            },
+        },
+        Command::SetStudyMaterial {
+            study: A,
+            material: Some(MAT),
+        },
+        Command::SetMeshSettings {
+            study: A,
+            settings: MeshSettings {
+                element: ElementOrder::Quadratic,
+                ..MeshSettings::default()
+            },
+        },
+        Command::SetEdgeGroupEdges {
+            id: group,
+            edges: vec![EdgeId(1), EdgeId(2)],
+        },
+        Command::UpdateSection {
+            id: sec,
+            source: section_source(),
+            axes: axes(),
+            axis: Some(Axis {
+                origin: Vec3::default(),
+                direction: Vec3::new(0.0, 1.0, 0.0),
+            }),
+        },
+        Command::SetStudyDimension {
+            study: B,
+            dimension: Dimension::PlaneStrain,
+            section: Some(sec),
+        },
+        Command::SetStudyDimension {
+            study: B,
+            dimension: Dimension::Solid3d,
+            section: None,
+        },
+        Command::SetStudyPart {
+            study: B,
+            part: None,
+        },
+        Command::LinkCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Fixtures,
+        },
+        Command::UnlinkCell {
+            study: B,
+            cell: CellKind::Fixtures,
+        },
+        Command::CopyCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Loads,
+        },
+        Command::LinkCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Geometry,
+        },
+        Command::Delete { id: fixture.0 },
+        Command::Delete { id: load.0 },
+        Command::Delete { id: group.0 },
+        Command::Delete { id: fg.0 },
+        Command::Delete { id: B.0 },
+    ];
+    for cmd in cmds {
+        let before = s.project().clone();
+        let out = s.apply(cmd.clone());
+        let out = out.unwrap_or_else(|e| panic!("{cmd:?} failed: {e}"));
+        assert!(!out.description.is_empty());
+        let after = s.project().clone();
+        assert_ne!(before, after, "{cmd:?} changed nothing");
+        assert!(after.validate().is_empty());
+        assert_eq!(s.undo().as_deref(), Some(out.description.as_str()));
+        assert_eq!(s.project(), &before, "undo of {cmd:?}");
+        assert_eq!(s.redo().as_deref(), Some(out.description.as_str()));
+        assert_eq!(s.project(), &after, "redo of {cmd:?}");
+    }
+}
+
+#[test]
+fn add_part_stores_faces_and_bytes() {
+    let mut s = Session::new(Project::new("T"));
+    let o = s.apply(add_part()).unwrap();
+    let p = &s.project().parts[0];
+    assert_eq!(o.created, vec![p.id.0]);
+    assert_eq!(p.faces.len(), 3);
+    assert_eq!(p.step.bytes.as_slice(), b"STEP DATA");
+}
+
+#[test]
+fn new_study_creates_its_cells() {
+    let s = base();
+    let p = s.project();
+    let a = p.study(A).unwrap();
+    assert_eq!(a.status, StudyStatus::NeedsReRun);
+    assert_eq!(p.material_cells.len(), 2);
+    assert_eq!(p.mesh_cells.len(), 2);
+    assert_eq!(p.fixture_cells.len(), 2);
+    assert_eq!(p.load_cells.len(), 2);
+    assert_eq!(p.material_cell(a.material_cell).unwrap().name, "Material");
+    assert_eq!(p.fixture_cell(a.fixture_cell).unwrap().name, "Fixtures");
+}
+
+#[test]
+fn thousand_undos_and_redos() {
+    let original = Project::new("Start");
+    let mut s = Session::new(original.clone());
+    for i in 0..1000 {
+        s.apply(Command::SetProjectName {
+            name: format!("Name {i}"),
+        })
+        .unwrap();
+    }
+    let last = s.project().clone();
+    assert_eq!(s.history().count(), 1000);
+    for _ in 0..1000 {
+        assert!(s.undo().is_some());
+    }
+    assert!(!s.can_undo());
+    assert_eq!(s.project(), &original);
+    for _ in 0..1000 {
+        assert!(s.redo().is_some());
+    }
+    assert!(!s.can_redo());
+    assert_eq!(s.project(), &last);
+}
+
+#[test]
+fn apply_after_undo_clears_redo() {
+    let mut s = base();
+    s.apply(Command::SetProjectName { name: "X".into() })
+        .unwrap();
+    s.undo();
+    assert!(s.can_redo());
+    assert_eq!(s.redo_description(), Some("Rename project to 'X'"));
+    s.apply(Command::SetProjectName { name: "Y".into() })
+        .unwrap();
+    assert!(!s.can_redo());
+    assert!(s.redo().is_none());
+}
+
+fn assert_refused(s: &mut Session, cmd: Command, expect: &str) {
+    let before = s.project().clone();
+    let depth = s.history().count();
+    let err = s.apply(cmd).expect_err("should fail");
+    assert!(
+        err.to_string().contains(expect),
+        "message was: {err}, wanted {expect}"
+    );
+    assert_eq!(s.project(), &before);
+    assert_eq!(s.history().count(), depth);
+}
+
+#[test]
+fn failing_commands_change_nothing() {
+    let mut s = base();
+    assert_refused(
+        &mut s,
+        Command::Delete { id: PART.0 },
+        "Part 'Bracket' is used by study 'Static 1' and study 'Static 2'. Delete those studies first.",
+    );
+    assert_refused(
+        &mut s,
+        Command::Delete { id: 999 },
+        "There is no item with id 999.",
+    );
+    assert_refused(
+        &mut s,
+        Command::AddLoad {
+            study: StudyId(999),
+            name: "x".into(),
+            target: Target::Body,
+            kind: LoadKind::standard_gravity(),
+        },
+        "There is no study with id 999.",
+    );
+    // 3D-only torque on a 2D study is caught by validation.
+    s.apply(Command::AddSection {
+        name: "Cut".into(),
+        part: PART,
+        source: section_source(),
+        axes: axes(),
+        axis: None,
+    })
+    .unwrap();
+    let sec = SectionId(s.project().next_id - 1);
+    s.apply(Command::SetStudyDimension {
+        study: B,
+        dimension: Dimension::PlaneStrain,
+        section: Some(sec),
+    })
+    .unwrap();
+    assert_refused(
+        &mut s,
+        Command::AddLoad {
+            study: B,
+            name: "Twist".into(),
+            target: Target::Body,
+            kind: LoadKind::Torque {
+                value: 1.0,
+                axis: Axis {
+                    origin: Vec3::default(),
+                    direction: Vec3::new(0.0, 0.0, 1.0),
+                },
+            },
+        },
+        "only works in 3D",
+    );
+    assert_refused(
+        &mut s,
+        Command::AddFixture {
+            study: B,
+            name: "Wrong".into(),
+            target: faces_target(PART, 1),
+            kind: FixtureKind::Fixed,
+        },
+        "is 2D and needs edges",
+    );
+    assert_refused(
+        &mut s,
+        Command::UnlinkCell {
+            study: A,
+            cell: CellKind::Mesh,
+        },
+        "This cell is not linked.",
+    );
+    assert_refused(
+        &mut s,
+        Command::LinkCell {
+            from_study: A,
+            to_study: A,
+            cell: CellKind::Mesh,
+        },
+        "two different studies",
+    );
+}
+
+#[test]
+fn delete_names_every_user() {
+    let mut s = base();
+    let fg = s
+        .apply(Command::AddFaceGroup {
+            name: "Faces".into(),
+            part: PART,
+            faces: vec![FaceId(1)],
+        })
+        .unwrap()
+        .created[0];
+    s.apply(Command::AddLoad {
+        study: A,
+        name: "Push".into(),
+        target: Target::FaceGroup {
+            group: FaceGroupId(fg),
+        },
+        kind: LoadKind::Pressure { value: 1.0 },
+    })
+    .unwrap();
+    assert_refused(
+        &mut s,
+        Command::Delete { id: fg },
+        "Face group 'Faces' is used by load 'Push'.",
+    );
+    s.apply(Command::SetStudyMaterial {
+        study: A,
+        material: Some(MAT),
+    })
+    .unwrap();
+    assert_refused(
+        &mut s,
+        Command::Delete { id: MAT.0 },
+        "Material 'Steel' is used by material cell 'Material'.",
+    );
+}
+
+#[test]
+fn delete_study_removes_only_its_own_cells() {
+    let mut s = base();
+    s.apply(Command::LinkCell {
+        from_study: A,
+        to_study: B,
+        cell: CellKind::Mesh,
+    })
+    .unwrap();
+    // B's old mesh cell is gone; A and B share one.
+    assert_eq!(s.project().mesh_cells.len(), 1);
+    s.apply(Command::Delete { id: B.0 }).unwrap();
+    assert_eq!(s.project().mesh_cells.len(), 1, "shared cell stays");
+    assert_eq!(s.project().material_cells.len(), 1);
+    assert_eq!(s.project().fixture_cells.len(), 1);
+    assert_eq!(s.project().load_cells.len(), 1);
+    s.apply(Command::Delete { id: A.0 }).unwrap();
+    assert!(s.project().mesh_cells.is_empty());
+    assert!(s.project().validate().is_empty());
+}
+
+#[test]
+fn delete_fixture_removes_it_from_its_cell() {
+    let mut s = base();
+    let f = fixed(&mut s, A, "Base");
+    s.apply(Command::Delete { id: f.0 }).unwrap();
+    assert!(
+        s.project()
+            .fixture_cells
+            .iter()
+            .all(|c| c.fixtures.is_empty())
+    );
+}
+
+#[test]
+fn link_copy_unlink() {
+    let mut s = base();
+    let orphan = s.project().study(B).unwrap().fixture_cell;
+    s.apply(Command::LinkCell {
+        from_study: A,
+        to_study: B,
+        cell: CellKind::Fixtures,
+    })
+    .unwrap();
+    // The orphaned cell is removed and the project is still valid.
+    assert!(s.project().fixture_cell(orphan).is_none());
+    assert!(s.project().validate().is_empty());
+    assert_eq!(
+        s.project().study(A).unwrap().fixture_cell,
+        s.project().study(B).unwrap().fixture_cell
+    );
+    // Adding via A shows up in B.
+    let f = fixed(&mut s, A, "Base");
+    let b = s.project().study(B).unwrap();
+    let cell = s.project().fixture_cell(b.fixture_cell).unwrap();
+    assert!(cell.fixtures.iter().any(|x| x.id == f));
+    assert_eq!(b.status, StudyStatus::NeedsReRun);
+    assert_eq!(
+        s.project().study(A).unwrap().status,
+        StudyStatus::NeedsReRun
+    );
+
+    // Unlink B: independent copy with new ids.
+    let o = s
+        .apply(Command::UnlinkCell {
+            study: B,
+            cell: CellKind::Fixtures,
+        })
+        .unwrap();
+    assert_eq!(o.created.len(), 2, "new cell plus one new fixture");
+    let a_cell = s.project().study(A).unwrap().fixture_cell;
+    let b_cell = s.project().study(B).unwrap().fixture_cell;
+    assert_ne!(a_cell, b_cell);
+    fixed(&mut s, A, "Only A");
+    assert_eq!(s.project().fixture_cell(a_cell).unwrap().fixtures.len(), 2);
+    assert_eq!(s.project().fixture_cell(b_cell).unwrap().fixtures.len(), 1);
+    assert_ne!(
+        s.project().fixture_cell(b_cell).unwrap().fixtures[0].id,
+        f,
+        "copied fixture gets a new id"
+    );
+
+    // Copy loads: independent from the start.
+    s.apply(Command::AddLoad {
+        study: A,
+        name: "Push".into(),
+        target: faces_target(PART, 2),
+        kind: LoadKind::Pressure { value: 1.0 },
+    })
+    .unwrap();
+    s.apply(Command::CopyCell {
+        from_study: A,
+        to_study: B,
+        cell: CellKind::Loads,
+    })
+    .unwrap();
+    let al = s.project().study(A).unwrap().load_cell;
+    let bl = s.project().study(B).unwrap().load_cell;
+    assert_ne!(al, bl);
+    assert_eq!(s.project().load_cell(bl).unwrap().loads.len(), 1);
+    assert_eq!(
+        s.project().load_cells.len(),
+        2,
+        "B's old load cell was removed"
+    );
+    assert!(s.project().validate().is_empty());
+    // Geometry cannot be copied.
+    assert_refused(
+        &mut s,
+        Command::CopyCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Geometry,
+        },
+        "Use link instead",
+    );
+}
+
+#[test]
+fn status_rules() {
+    // Studies start at NeedsReRun; a freshly loaded project could be UpToDate, so edit
+    // the data directly to set up the test.
+    fn all_up_to_date(s: &mut Session) {
+        let mut p = s.project().clone();
+        for st in &mut p.studies {
+            st.status = StudyStatus::UpToDate;
+        }
+        *s = Session::new(p);
+    }
+    let mut s = base();
+    all_up_to_date(&mut s);
+    // Renames leave status alone.
+    s.apply(Command::Rename {
+        id: A.0,
+        name: "Z".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetProjectName { name: "Q".into() })
+        .unwrap();
+    assert!(
+        s.project()
+            .studies
+            .iter()
+            .all(|x| x.status == StudyStatus::UpToDate)
+    );
+    // A fixture change affects only studies using that cell.
+    let f = fixed(&mut s, A, "Base");
+    assert_eq!(
+        s.project().study(A).unwrap().status,
+        StudyStatus::NeedsReRun
+    );
+    assert_eq!(s.project().study(B).unwrap().status, StudyStatus::UpToDate);
+    all_up_to_date(&mut s);
+    // Suppress counts.
+    s.apply(Command::SetSuppressed {
+        id: f.0,
+        suppressed: true,
+    })
+    .unwrap();
+    assert_eq!(
+        s.project().study(A).unwrap().status,
+        StudyStatus::NeedsReRun
+    );
+    all_up_to_date(&mut s);
+    // A material edit affects studies whose material cell uses it.
+    s.apply(Command::SetStudyMaterial {
+        study: B,
+        material: Some(MAT),
+    })
+    .unwrap();
+    all_up_to_date(&mut s);
+    s.apply(Command::UpdateMaterial {
+        id: MAT,
+        material: steel(),
+    })
+    .unwrap();
+    assert_eq!(
+        s.project().study(B).unwrap().status,
+        StudyStatus::NeedsReRun
+    );
+    assert_eq!(s.project().study(A).unwrap().status, StudyStatus::UpToDate);
+}
+
+fn script() -> Vec<Command> {
+    vec![
+        add_part(),
+        Command::AddMaterial { material: steel() },
+        new_study("S1", PartId(1)),
+        new_study("S2", PartId(1)),
+        Command::AddFixture {
+            study: StudyId(3),
+            name: "F".into(),
+            target: faces_target(PartId(1), 1),
+            kind: FixtureKind::Fixed,
+        },
+        Command::CopyCell {
+            from_study: StudyId(3),
+            to_study: StudyId(8),
+            cell: CellKind::Fixtures,
+        },
+    ]
+}
+
+#[test]
+fn ids_are_deterministic() {
+    let run = || {
+        let mut s = Session::new(Project::new("D"));
+        for c in script() {
+            s.apply(c).unwrap();
+        }
+        s
+    };
+    let (a, b) = (run(), run());
+    assert_eq!(a.project(), b.project());
+}
+
+#[test]
+fn undo_redo_gives_the_same_fixture_id() {
+    let mut s = base();
+    let o = s
+        .apply(Command::AddFixture {
+            study: A,
+            name: "F".into(),
+            target: faces_target(PART, 1),
+            kind: FixtureKind::Fixed,
+        })
+        .unwrap();
+    s.undo();
+    s.redo();
+    let cell = s.project().study(A).unwrap().fixture_cell;
+    let fixtures = &s.project().fixture_cell(cell).unwrap().fixtures;
+    assert_eq!(fixtures[0].id.0, o.created[0]);
+}
+
+fn every_variant() -> Vec<Command> {
+    let step = StepFile::new("a.step", vec![1, 2, 3]);
+    vec![
+        Command::SetProjectName { name: "n".into() },
+        Command::SetDisplayUnits {
+            units: DisplayUnits::MmNMpa,
+        },
+        Command::AddPart {
+            name: "p".into(),
+            step,
+            faces: vec![face(1)],
+        },
+        Command::Rename {
+            id: 1,
+            name: "n".into(),
+        },
+        Command::Delete { id: 1 },
+        Command::SetSuppressed {
+            id: 1,
+            suppressed: true,
+        },
+        Command::AddFaceGroup {
+            name: "g".into(),
+            part: PartId(1),
+            faces: vec![FaceId(1)],
+        },
+        Command::SetFaceGroupFaces {
+            id: FaceGroupId(1),
+            faces: vec![],
+        },
+        Command::AddMaterial { material: steel() },
+        Command::UpdateMaterial {
+            id: MaterialId(1),
+            material: steel(),
+        },
+        new_study("s", PartId(1)),
+        Command::SetStudyDimension {
+            study: A,
+            dimension: Dimension::PlaneStress { thickness: 2.0 },
+            section: Some(SectionId(4)),
+        },
+        Command::SetStudyPart {
+            study: A,
+            part: None,
+        },
+        Command::SetStudyMaterial {
+            study: A,
+            material: Some(MAT),
+        },
+        Command::SetMeshSettings {
+            study: A,
+            settings: MeshSettings::default(),
+        },
+        Command::AddFixture {
+            study: A,
+            name: "f".into(),
+            target: Target::Body,
+            kind: FixtureKind::Fixed,
+        },
+        Command::UpdateFixture {
+            id: FixtureId(1),
+            name: "f".into(),
+            target: Target::Body,
+            kind: FixtureKind::Roller,
+        },
+        Command::AddLoad {
+            study: A,
+            name: "l".into(),
+            target: Target::Body,
+            kind: LoadKind::standard_gravity(),
+        },
+        Command::UpdateLoad {
+            id: LoadId(1),
+            name: "l".into(),
+            target: Target::Body,
+            kind: LoadKind::Pressure { value: 1.0 },
+        },
+        Command::AddSection {
+            name: "s".into(),
+            part: PART,
+            source: section_source(),
+            axes: axes(),
+            axis: None,
+        },
+        Command::UpdateSection {
+            id: SectionId(1),
+            source: section_source(),
+            axes: axes(),
+            axis: None,
+        },
+        Command::AddEdgeGroup {
+            name: "e".into(),
+            section: SectionId(1),
+            edges: vec![EdgeId(1)],
+        },
+        Command::SetEdgeGroupEdges {
+            id: EdgeGroupId(1),
+            edges: vec![],
+        },
+        Command::LinkCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Fixtures,
+        },
+        Command::CopyCell {
+            from_study: A,
+            to_study: B,
+            cell: CellKind::Loads,
+        },
+        Command::UnlinkCell {
+            study: A,
+            cell: CellKind::Geometry,
+        },
+    ]
+}
+
+#[test]
+fn commands_round_trip_with_snake_case_tag() {
+    let cmds = every_variant();
+    assert_eq!(cmds.len(), 26, "one per Command variant");
+    for c in cmds {
+        let json = serde_json::to_string(&c).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let tag = value["command"].as_str().expect("tagged");
+        assert!(
+            tag.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_'),
+            "tag {tag} is not snake_case"
+        );
+        let back: Command = serde_json::from_str(&json).unwrap();
+        // `bytes` is not serialized, so compare the JSON forms.
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+    let f = Command::AddFixture {
+        study: A,
+        name: "f".into(),
+        target: Target::Body,
+        kind: FixtureKind::Fixed,
+    };
+    assert!(
+        serde_json::to_string(&f)
+            .unwrap()
+            .contains("\"command\":\"add_fixture\"")
+    );
+}
+
+#[test]
+fn deserialized_add_part_has_no_bytes() {
+    let json = serde_json::to_string(&add_part()).unwrap();
+    let Command::AddPart { step, .. } = serde_json::from_str(&json).unwrap() else {
+        panic!("wrong variant");
+    };
+    assert!(step.bytes.is_empty());
+    assert_eq!(step.file_name, "bracket.step");
+}
+
+#[test]
+fn is_modified_follows_the_undo_position() {
+    let mut s = Session::new(Project::new("M"));
+    assert!(!s.is_modified());
+    s.apply(Command::SetProjectName { name: "a".into() })
+        .unwrap();
+    assert!(s.is_modified());
+    s.mark_saved();
+    assert!(!s.is_modified());
+    s.apply(Command::SetProjectName { name: "b".into() })
+        .unwrap();
+    assert!(s.is_modified());
+    s.undo();
+    assert!(!s.is_modified());
+    s.undo();
+    assert!(s.is_modified());
+    s.redo();
+    assert!(!s.is_modified());
+    // Saved state lost once a different command replaces it in the redo branch.
+    s.undo();
+    s.apply(Command::SetProjectName { name: "c".into() })
+        .unwrap();
+    s.undo();
+    assert!(s.is_modified());
+}
+
+#[test]
+fn descriptions_are_plain_english() {
+    let s = base();
+    let mut all = every_variant();
+    all.push(Command::SetSuppressed {
+        id: 1,
+        suppressed: false,
+    });
+    for c in &all {
+        let d = c.description();
+        assert!(!d.is_empty());
+        for bad in [
+            "Id(", "Id ", "Some(", "None", "{", "}", "::", "Fixed", "Solid3d",
+        ] {
+            assert!(!d.contains(bad), "'{d}' contains '{bad}'");
+        }
+        let named = c.describe_in(s.project());
+        assert!(!named.contains("Id("), "{named}");
+    }
+    let add = Command::AddFixture {
+        study: A,
+        name: "Base".into(),
+        target: Target::Body,
+        kind: FixtureKind::Fixed,
+    };
+    assert_eq!(add.description(), "Add fixture 'Base'");
+    let del = Command::Delete { id: A.0 };
+    assert_eq!(del.describe_in(s.project()), "Delete study 'Static 1'");
+    assert_eq!(del.description(), "Delete item 3");
+}

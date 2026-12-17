@@ -35,7 +35,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    geometry is built from published dimensions (in SolidCraft, exported to STEP in
    `verification/models/`) and targets are taken from public verification manuals
    (e.g. Code_Aster, CalculiX, Ansys verification manual).
-4. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
+4. **2D cases** (M4): NAFEMS LE1 as a true plane-stress model; Lamé thick cylinder as
+   axisymmetric and plane strain; Kirsch plate with a hole as plane stress. Same pass bands
+   (Tri6 gated, Tri3 tracked).
+5. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
    membrane**.
 
 ## Speed

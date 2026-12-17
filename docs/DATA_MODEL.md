@@ -25,8 +25,9 @@ Project { format_version, name, display_units }
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
-└─ studies[]         Study { id, name, kind, part, material_cell, mesh_cell,
-                       fixture_cell, load_cell, solver_settings, status }
+├─ edge_groups[]     EdgeGroup { id, name, part, section, edges[] }   (2D studies)
+└─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
+                       mesh_cell, fixture_cell, load_cell, solver_settings, status }
 ```
 
 ### Parts and faces
@@ -36,9 +37,22 @@ Project { format_version, name, display_units }
   again after the part is re-imported or swapped.
 - v1: one body per part.
 
-### Face groups
+### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
   controls target a face group or a plain list of faces.
+- In 2D studies loads and supports act on **edges** of the 2D section, so the same idea
+  applies to edge groups. Edges get fingerprints like faces.
+
+### 2D and axisymmetric
+```
+dimension = solid_3d | plane_stress { thickness } | plane_strain | axisymmetric
+Section { id, name, part, source: plane { origin, normal } | flat_face { face },
+          in-plane axes, axis (axisymmetric: the symmetry axis, a line in the plane) }
+```
+- The 2D shape is the part cut by a plane, or one of its flat faces. Axisymmetric
+  sections must lie entirely on one side of the axis.
+- Internally a 2D section uses its own (u, v) coordinates; axisymmetric uses (r, z) with
+  r ≥ 0. Results map back to 3D for display (and can be spun around the axis).
 
 ### Materials
 - `E` Young's modulus, `ν` Poisson's ratio, `ρ` density, yield and ultimate strength.
@@ -63,6 +77,7 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
 Fixture { id, name, suppressed, target, kind }
 kind = fixed | roller (slides in the face plane) | hinge (rotates about a cylinder axis)
      | displacement { x?, y?, z? } | elastic { stiffness per area }
+target = faces / face group (3D) or edges / edge group (2D)
 ```
 
 ### Loads
@@ -76,7 +91,8 @@ Every item has a user-editable **name** and a **suppress** switch (temporarily o
 
 ### Mesh settings
 ```
-MeshSettings { element: tet4 (draft, default) | tet10 (high quality),
+MeshSettings { element: tet4 (draft, default) | tet10 (high quality)
+                        (2D: tri3 draft | tri6 high quality),
                size: auto | value, min_size, curvature (elements per circle),
                controls[]: { faces | sphere | box, size, growth } }
 ```
@@ -117,6 +133,8 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
 - Mesh and results are **not saved by default** (small files; draft re-runs are quick).
   Shipped examples include results so they open instantly.
 - Camera and panel layout are not saved; projects open to an isometric, fit view.
+- Axisymmetric forces are entered as the total around the full circle; plane stress uses
+  the study's thickness. Units stay mm, N, MPa.
 - `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

@@ -6,7 +6,8 @@
 
 ## M0 — Foundations
 - [x] Repository, licence, CI (Windows + Linux), "latest build" download, agent setup
-- [ ] Data model types (`simplesim-core`), with units (mm, N, MPa) and Z-up
+- [ ] Data model types (`simplesim-core`), with units (mm, N, MPa) and Z-up, including
+      the 2D study settings (used from M4)
 - [ ] Commands + unlimited undo/redo
 - [ ] `.ssim` save/open (format version 1), crash-safe writes
 - [ ] Headless command line: open a project, run commands
@@ -36,12 +37,23 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] FieldCraft speed/accuracy comparison
 - [ ] Solve checks: force balance, residual, free-moving part detection
 
-## M4 — Studies
+## M4 — 2D and axisymmetric
+- [ ] New study types: plane stress (with thickness), plane strain, axisymmetric
+- [ ] 2D shape from the part: cut with a plane, or use a flat face; axis check for
+      axisymmetric
+- [ ] 2D mesh (Gmsh triangles): Tri3 draft, Tri6 high quality
+- [ ] Edge picking and edge groups; fixed, roller, force, pressure and gravity on edges
+- [ ] Results: 2D plots; hoop stress for axisymmetric; option to spin the result into 3D
+- [ ] Benchmarks: NAFEMS LE1 (plane stress), Lamé thick cylinder (axisymmetric and plane
+      strain), Kirsch plate with hole (plane stress)
+- [ ] Every later milestone builds its loads, supports and results for 3D and 2D together
+
+## M5 — Studies
 - [ ] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag
 - [ ] Compare studies side by side
 - [ ] Automatic re-run after changes (when the last run took ≤10 s)
 
-## M5 — Full static feature set
+## M6 — Full static feature set
 - [ ] Fixtures: hinge, prescribed displacement, elastic support
 - [ ] Loads: torque, bearing, remote load/mass
 - [ ] Mesh controls (size slider, local faces, sphere/box), mesh quality plot
@@ -49,18 +61,19 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] Export VTU (ParaView), CSV, PNG
 - [ ] STEP re-import keeping fixtures and loads
 
-## M6 — AI assistant
+## M7 — AI assistant
 - [ ] MCP server in the app: read the model, suggest changes (Apply / Reject)
 - [ ] Agent tab: status, suggestions, log with undo; "Ask AI about this"
 - [ ] Headless MCP with full access (for automated testing)
 
-## M7 — Examples and help
-- [ ] Six examples: bracket, plate with hole, shaft in torsion, pressure tube,
-      two-study compare, NAFEMS LE10
+## M8 — Examples and help
+- [ ] Eight examples: bracket, plate with hole, shaft in torsion, pressure tube,
+      two-study compare, NAFEMS LE10, 2D plate with a hole (plane stress),
+      axisymmetric pressure vessel
 - [ ] Start page, guided tours, tooltips, offline help pages
 - [ ] Simple / Advanced mode
 
-## M8 — Release 1.0
+## M9 — Release 1.0
 - [ ] Polish pass, performance pass
 - [ ] Autosave and crash recovery verified
 - [ ] Portable Windows zip, tagged v1.0

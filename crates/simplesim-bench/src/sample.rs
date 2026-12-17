@@ -77,7 +77,7 @@ pub fn locate(mesh: &FeMesh, p: [f64; 3], tol: f64) -> Option<Found> {
     }
     let (element, linear, _) = best?;
     let bary = if mesh.is_quadratic() {
-        refine_quadratic(mesh, element, p, linear)
+        refine_quadratic(mesh, element, p, linear)?
     } else {
         linear
     };
@@ -117,8 +117,9 @@ fn element_nodes10(mesh: &FeMesh, e: usize) -> [usize; 10] {
 }
 
 /// Newton iteration for the volume coordinates of `p` on the curved Tet10 `e`, starting
-/// from the straight-edged coordinates. Falls back to those when it does not converge.
-fn refine_quadratic(mesh: &FeMesh, e: usize, p: [f64; 3], start: [f64; 4]) -> [f64; 4] {
+/// from the straight-edged coordinates. `None` when the Jacobian is singular or the
+/// iteration does not converge: the caller reports that instead of guessing.
+fn refine_quadratic(mesh: &FeMesh, e: usize, p: [f64; 3], start: [f64; 4]) -> Option<[f64; 4]> {
     let nodes = element_nodes10(mesh, e);
     let x: Vec<[f64; 3]> = nodes.iter().map(|&i| mesh.nodes[i]).collect();
     let mut l = start;
@@ -144,11 +145,9 @@ fn refine_quadratic(mesh: &FeMesh, e: usize, p: [f64; 3], start: [f64; 4]) -> [f
             .sqrt()
             .max(f64::MIN_POSITIVE);
         if dot(res, res).sqrt() <= 1e-13 * scale {
-            return l;
+            return Some(l);
         }
-        let Some(dxi) = solve3(jac, res) else {
-            return start;
-        };
+        let dxi = solve3(jac, res)?;
         l = [
             l[0] - dxi[0] - dxi[1] - dxi[2],
             l[1] + dxi[0],
@@ -156,10 +155,10 @@ fn refine_quadratic(mesh: &FeMesh, e: usize, p: [f64; 3], start: [f64; 4]) -> [f
             l[3] + dxi[2],
         ];
         if l.iter().any(|v| !v.is_finite() || v.abs() > 10.0) {
-            return start;
+            return None;
         }
     }
-    start
+    None
 }
 
 /// Solves the 3 x 3 system `a x = b` by Cramer's rule; `None` when singular.
@@ -296,6 +295,14 @@ mod tests {
                 assert_abs_diff_eq!(v, p[c], epsilon = 1e-10);
             }
         }
+    }
+
+    /// A singular map is reported (as `None`), not replaced by a guess.
+    #[test]
+    fn a_singular_system_has_no_answer() {
+        assert!(solve3([[0.0; 3]; 3], [1.0, 2.0, 3.0]).is_none());
+        let id = [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 4.0]];
+        assert_eq!(solve3(id, [1.0, 2.0, 4.0]), Some([1.0, 1.0, 1.0]));
     }
 
     #[test]

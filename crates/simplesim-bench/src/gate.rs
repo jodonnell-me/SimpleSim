@@ -80,7 +80,7 @@ pub fn check_errors(kind: QuantityKind, e: &Errors) -> Vec<GateCheck> {
     };
     let falls = |name: &str, from: Option<f64>, to: Option<f64>| GateCheck {
         name: format!("error falls {name}"),
-        passed: matches!((from, to), (Some(a), Some(b)) if b < a || b <= ROUNDOFF_FLOOR),
+        passed: matches!((from, to), (Some(a), Some(b)) if a.is_finite() && b.is_finite() && (b < a || b <= ROUNDOFF_FLOOR)),
         detail: format!("{} to {}", shown(from), shown(to)),
     };
     vec![
@@ -196,6 +196,14 @@ mod tests {
         // 1e-5 is not round-off: it must still fall.
         let c = check_errors(QuantityKind::Stress, &errors(1e-5, 2e-5, 1e-5, 1e-5));
         assert!(!c[2].passed);
+    }
+
+    #[test]
+    fn nan_never_passes_through_the_round_off_floor() {
+        let c = check_errors(QuantityKind::Stress, &errors(f64::NAN, 1e-9, 1e-9, 0.0));
+        assert!(!c[2].passed);
+        let c = check_errors(QuantityKind::Stress, &errors(0.02, f64::NAN, 1e-9, 0.0));
+        assert!(!c[2].passed && !c[3].passed);
     }
 
     #[test]

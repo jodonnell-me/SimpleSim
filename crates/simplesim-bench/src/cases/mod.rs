@@ -6,13 +6,13 @@ mod bar;
 mod cantilever;
 
 pub use bar::bar;
-pub use cantilever::cantilever;
+pub use cantilever::{cantilever, cantilever_stress};
 
 use crate::case::Case;
 
 /// Every case, in the order they are run.
 pub fn all() -> Vec<Case> {
-    vec![bar(), cantilever()]
+    vec![bar(), cantilever(), cantilever_stress()]
 }
 
 #[cfg(test)]

@@ -27,6 +27,12 @@ An agent never reviews its own work.
 Only for: accuracy trade-offs, GUI layout/look changes that differ from `docs/UI.md`, new
 dependencies or licences. Everything else Claude decides and records in `docs/STATUS.md`.
 
+## When the owner hears from us
+Small PRs merge to `main` continuously (easier to review, problems found early). The
+owner is told at the **end of each milestone**: the milestone is tagged (v0.1, v0.2, …),
+and Claude sends a short plain-English summary of what's new and what to try. The rolling
+"latest" build exists for curiosity only.
+
 ## Where work runs
 - On request, in a local Claude Code session or a Claude cloud session (cloud sessions use
   the owner's Claude Pro limits). No standing Claude schedule.

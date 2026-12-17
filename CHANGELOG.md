@@ -2,7 +2,7 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased (M1)
+## v0.1.0 — M1 First usable build (2026-12-17)
 - Import part from the toolbar (STEP or IGES); it is read in the background and shows as "Importing …" in the status line.
 - Starter materials (steel, stainless steel, aluminium, titanium, ABS, PLA) with their handbook sources, in the Materials tab: search, then Assign.
 - Fixed support, Force and Pressure: click faces in the 3D view, type the value, OK. Right-click a fixture or load in the work tree to edit, suppress or delete it.

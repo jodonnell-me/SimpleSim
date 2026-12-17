@@ -22,14 +22,14 @@ the owner's Claude Pro usage limits (likely one to three weeks in total).
 
 ## M1 — First usable build
 Final window layout (adjustable later), only the M1 buttons active.
-- [ ] Open a STEP/IGES part (Gmsh), see it in the viewport, orbit/pan/zoom
-- [ ] Pick faces; fixed fixture, force, pressure
-- [ ] Pick a material from a starter list
-- [ ] Automatic mesh: Tet4 draft (default), Tet10 high quality option
-- [ ] Run in the background with progress and Cancel
-- [ ] Plots: von Mises, displacement, factor of safety; deformed shape; legend; probe
-- [ ] Save/open project
-- [ ] Resizable right and bottom panels; light/dark
+- [x] Open a STEP/IGES part (Gmsh), see it in the viewport, orbit/pan/zoom
+- [x] Pick faces; fixed fixture, force, pressure
+- [x] Pick a material from a starter list
+- [x] Automatic mesh: Tet4 draft (default), Tet10 high quality option
+- [x] Run in the background with progress and Cancel
+- [x] Plots: von Mises, displacement, factor of safety; deformed shape; legend; probe
+- [x] Save/open project
+- [x] Resizable right and bottom panels; light/dark
 
 ## M2 — Everyday tools
 - [ ] Section view, max/min markers, display styles, symbols on/off

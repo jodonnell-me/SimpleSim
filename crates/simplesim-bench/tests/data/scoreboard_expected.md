@@ -42,6 +42,8 @@ How long each run took on the machine that ran it. Unknowns are the degrees of f
 
 The last column compares the solve time with the previous nightly run. A solve more than 15 % slower is flagged: cloud machines vary by about ±10 %, so this is a warning, not a failure. A "-" means there is nothing to compare with: no run last night, or the mesh size was changed (the unknowns differ by more than 5 %).
 
+A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory yet; lower-memory solving is planned for the performance pass (M9).
+
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|
 | cantilever | Tet10 | fine | 12345 | 0.50 | 1.25 | n/a | - |

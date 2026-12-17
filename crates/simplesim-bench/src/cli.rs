@@ -62,7 +62,7 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
-        "scoreboard" => match cmd_scoreboard(rest, out) {
+        "scoreboard" => match cmd_scoreboard(rest, out, err) {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
@@ -103,7 +103,11 @@ fn failure(e: Failure, err: &mut impl Write) -> i32 {
 /// `scoreboard FILE... [--previous FILE] [--out PATH]`: writes the Markdown scoreboard of
 /// the reports in the given JSON files (to `--out`, or to standard output). The speed
 /// section compares with the speed records of `--previous`, when given.
-fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+fn cmd_scoreboard(
+    args: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<i32, Failure> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut target = None;
     let mut previous = None;
@@ -136,8 +140,19 @@ fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
         .map(|f| read_json(f))
         .collect::<Result<Vec<_>, _>>()
         .map_err(Failure::Other)?;
+    // A previous file that cannot be read must not break tonight's scoreboard: the speed
+    // check is skipped instead.
     let previous: Vec<SpeedRecord> = match previous {
-        Some(path) => read_json(&path).map_err(Failure::Other)?.speed,
+        Some(path) => match read_json(&path) {
+            Ok(report) => report.speed,
+            Err(why) => {
+                let _ = writeln!(
+                    err,
+                    "Last night's speed results could not be read, so the 15 % check is skipped. ({why})"
+                );
+                Vec::new()
+            }
+        },
         None => Vec::new(),
     };
     match target {
@@ -492,6 +507,42 @@ mod tests {
         }
         let (code, _, err) = go(&["scoreboard", "a.json", "--previous", "missing.json"]);
         assert_eq!(code, 1, "{err}");
+    }
+
+    #[test]
+    fn an_unreadable_previous_file_skips_the_speed_check_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("tonight.json");
+        std::fs::write(
+            &report,
+            r#"{"schema_version":2,"level":"nightly","simplesim_version":"x","records":[],"gates":[]}"#,
+        )
+        .unwrap();
+        let previous = dir.path().join("last-night.json");
+        std::fs::write(&previous, "this is not a results file").unwrap();
+        let target = dir.path().join("SCOREBOARD.md");
+        let args: Vec<String> = [
+            "scoreboard",
+            report.to_str().unwrap(),
+            "--previous",
+            previous.to_str().unwrap(),
+            "--out",
+            target.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args, &mut out, &mut err);
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            err.contains(
+                "Last night's speed results could not be read, so the 15 % check is skipped."
+            ),
+            "{err}"
+        );
+        assert!(target.is_file());
     }
 
     #[test]

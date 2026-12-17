@@ -18,6 +18,7 @@ env:
 jobs:
   benchmarks:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       contents: write
       actions: read
@@ -66,9 +67,10 @@ jobs:
           rm -rf previous
           echo "There are no earlier nightly speed results, so the 15 % check is skipped."
       - name: Scoreboard
-        if: always() && hashFiles('bench-nightly.json') != ''
+        if: always() && (hashFiles('bench-nightly.json') != '' || hashFiles('bench-speed.json') != '')
         run: |
-          files="bench-nightly.json"
+          files=""
+          if [ -f bench-nightly.json ]; then files="$files bench-nightly.json"; fi
           if [ -f bench-speed.json ]; then files="$files bench-speed.json"; fi
           previous=""
           if [ -f previous/bench-speed.json ]; then previous="--previous previous/bench-speed.json"; fi
@@ -88,7 +90,7 @@ jobs:
             git push origin HEAD:main
           fi
       - name: Upload the nightly results
-        if: always() && hashFiles('bench-nightly.json') != ''
+        if: always() && (hashFiles('bench-nightly.json') != '' || hashFiles('bench-speed.json') != '')
         uses: actions/upload-artifact@v4
         with:
           name: bench-nightly

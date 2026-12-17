@@ -106,14 +106,18 @@ pub fn nafems_le10() -> Model {
 /// about 13 to 14 GB (an estimate), too close to a 16 GB runner to rely on.
 const SIZES_BRACKET: [f64; 2] = [3.2, 1.25];
 
-/// Mesh sizes (mm) for the LE10 plate, Tet10: 120 mm gives 48 684 unknowns and 52 mm gives
-/// 480 372 (measured here; the 52 mm run peaked at 11.2 GB).
+/// Mesh sizes (mm) for the LE10 plate, Tet10: 120 mm gives 48 684 unknowns (peak 0.4 GB) and
+/// 63 mm gives 275 715 unknowns (peak 4.6 GB, solve 88 s); both measured here.
 ///
-/// The 1 M unknown size is not run. At 46 mm and at 44 mm (smaller than 52 mm, so more
-/// unknowns) the sparse Cholesky factorisation fails, which the solver reports as "The part
-/// can move freely". Extrapolated from the 52 mm run, the memory would be far past 16 GB
-/// (an estimate). Both are for the owner to decide: see the pull request.
-const SIZES_LE10: [f64; 2] = [120.0, 52.0];
+/// The medium size is chosen well below 500 k: a 52 mm run (480 372 unknowns) peaked at
+/// 11.2 GB, too close to the 16 GB of the nightly runner. Until the solver's memory is
+/// reduced (issue #64), 63 mm is the largest plate size in the nightly.
+///
+/// Not run: the 1 M unknown size. At 46 mm and 44 mm the sparse Cholesky factorisation
+/// fails, which the solver reports as "The part can move freely". Those sizes have more
+/// unknowns than 52 mm, so their memory is expected to be larger still (an estimate). Both
+/// are for the owner to decide: see the pull request.
+const SIZES_LE10: [f64; 2] = [120.0, 63.0];
 
 /// Every speed model, in the order they run.
 pub fn models() -> Vec<Model> {

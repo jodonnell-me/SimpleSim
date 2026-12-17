@@ -1,0 +1,269 @@
+//! Saving and opening `.ssim` project files.
+//!
+//! A `.ssim` file is a zip archive:
+//!
+//! ```text
+//! project.json          pretty-printed JSON of the `Project` (always the first entry)
+//! parts/<part-id>.step  the embedded STEP file of each part
+//! runs/...              reserved for later (mesh and results); ignored when opening
+//! ```
+//!
+//! Camera and window layout are not saved. Values inside are always mm, N, MPa.
+//!
+//! # Saving
+//! [`save`] builds the whole archive in memory, writes it to a temporary file in the
+//! same folder, flushes it to disk and renames it over the target. If anything fails the
+//! temporary file is removed and an existing target is left exactly as it was.
+//!
+//! # Opening and format versions
+//! [`open`] reads `project.json` as loose JSON first, so older files can be upgraded
+//! before they are turned into a [`Project`]. Files from a newer SimpleSim are refused
+//! with [`FileError::TooNew`]. Every embedded STEP file is checked against the size and
+//! SHA-256 stored in `project.json`; a mismatch is an error, never a silent load.
+//!
+//! # How to change the file format (CLAUDE.md rule 10)
+//! 1. Bump [`FORMAT_VERSION`] in `model.rs` from N to N+1.
+//! 2. Add `fn migrate_vN_to_vN1(value: Value) -> Result<Value, FileError>` here that edits
+//!    the JSON of a version-N project into version N+1 (including setting
+//!    `format_version`), and add one arm for it in [`migrate`].
+//! 3. Commit a sample file saved by the old version in `tests/data/` (the existing
+//!    `format_v1_sample.ssim` stays) and add a test that opens it and checks key values.
+
+use crate::model::{FORMAT_VERSION, Project};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const PROJECT_ENTRY: &str = "project.json";
+
+/// Everything that can go wrong saving or opening a project file.
+#[derive(Debug, thiserror::Error)]
+pub enum FileError {
+    /// The disk refused a read or write.
+    #[error("Could not access the file '{}': {source}", path.display())]
+    Io {
+        /// The file or folder involved.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The file is not a zip archive, or has no `project.json`.
+    #[error("This is not a SimpleSim project file ({0}).")]
+    NotASimpleSimFile(String),
+    /// The file was saved by a newer SimpleSim.
+    #[error(
+        "This project was saved by a newer version of SimpleSim (file version {found}). Please update SimpleSim to open it."
+    )]
+    TooNew {
+        /// The version number found in the file.
+        found: u32,
+    },
+    /// The file is broken: missing pieces, wrong checksum, unreadable contents.
+    #[error("{0}")]
+    Damaged(String),
+    /// The file is readable but the project in it is not consistent.
+    #[error("This project file has problems: {}", .0.join("; "))]
+    Invalid(Vec<String>),
+    /// The project data could not be read or written as JSON.
+    #[error("The project data could not be read: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> FileError + '_ {
+    move |source| FileError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn zip_write_err(e: zip::result::ZipError) -> FileError {
+    FileError::Damaged(format!("The project could not be packed into a file: {e}"))
+}
+
+fn step_entry(id: u64) -> String {
+    format!("parts/{id}.step")
+}
+
+/// Checks a project can be written: it must be valid and every STEP file must match its
+/// recorded size and checksum.
+fn check_savable(project: &Project) -> Result<(), FileError> {
+    let problems = project.validate();
+    if !problems.is_empty() {
+        return Err(FileError::Invalid(
+            problems.into_iter().map(|p| p.message).collect(),
+        ));
+    }
+    for part in &project.parts {
+        check_step(
+            &part.name,
+            &part.step.bytes,
+            part.step.size_bytes,
+            &part.step.sha256,
+        )?;
+    }
+    Ok(())
+}
+
+fn check_step(name: &str, bytes: &[u8], size: u64, sha256: &str) -> Result<(), FileError> {
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    if bytes.len() as u64 != size || !hash.eq_ignore_ascii_case(sha256) {
+        return Err(FileError::Damaged(format!(
+            "The embedded CAD file for part '{name}' is damaged (its checksum does not match)."
+        )));
+    }
+    Ok(())
+}
+
+/// Packs a project into the bytes of a `.ssim` file. Refuses invalid projects.
+pub fn to_bytes(project: &Project) -> Result<Vec<u8>, FileError> {
+    check_savable(project)?;
+    let json = serde_json::to_vec_pretty(project)?;
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(PROJECT_ENTRY, opts).map_err(zip_write_err)?;
+    zip.write_all(&json).map_err(|e| {
+        FileError::Damaged(format!("The project could not be packed into a file: {e}"))
+    })?;
+    for part in &project.parts {
+        zip.start_file(step_entry(part.id.0), opts)
+            .map_err(zip_write_err)?;
+        zip.write_all(&part.step.bytes).map_err(|e| {
+            FileError::Damaged(format!("The project could not be packed into a file: {e}"))
+        })?;
+    }
+    let cursor = zip.finish().map_err(zip_write_err)?;
+    Ok(cursor.into_inner())
+}
+
+/// Saves a project to `path` crash-safely (temporary file, flush, atomic rename).
+///
+/// On any error the existing file at `path`, if any, is left untouched and no temporary
+/// file is left behind.
+pub fn save(project: &Project, path: &Path) -> Result<(), FileError> {
+    let bytes = to_bytes(project)?;
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project.ssim".to_owned());
+    let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+
+    let result = write_and_replace(&tmp, path, &bytes);
+    if result.is_err() {
+        // Best effort: the temporary file may not exist if creating it failed.
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn write_and_replace(tmp: &Path, target: &Path, bytes: &[u8]) -> Result<(), FileError> {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(tmp)
+        .map_err(io_err(tmp))?;
+    f.write_all(bytes).map_err(io_err(tmp))?;
+    f.flush().map_err(io_err(tmp))?;
+    f.sync_all().map_err(io_err(tmp))?;
+    drop(f);
+    fs::rename(tmp, target).map_err(io_err(target))
+}
+
+/// Opens a `.ssim` file.
+pub fn open(path: &Path) -> Result<Project, FileError> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .map_err(io_err(path))?;
+    from_bytes(&bytes)
+}
+
+/// Reads a project from the bytes of a `.ssim` file.
+pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| FileError::NotASimpleSimFile(e.to_string()))?;
+
+    let json = {
+        let mut entry = archive
+            .by_name(PROJECT_ENTRY)
+            .map_err(|_| FileError::NotASimpleSimFile("there is no project.json inside".into()))?;
+        let mut buf = Vec::new();
+        entry
+            .read_to_end(&mut buf)
+            .map_err(|e| FileError::Damaged(format!("project.json could not be read: {e}")))?;
+        buf
+    };
+    let value: Value = serde_json::from_slice(&json)?;
+    let version = value
+        .get("format_version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| FileError::Damaged("The project file has no format version.".into()))?;
+    let version = u32::try_from(version).unwrap_or(u32::MAX);
+    if version > FORMAT_VERSION {
+        return Err(FileError::TooNew { found: version });
+    }
+    let value = migrate(value, version)?;
+    let mut project: Project = serde_json::from_value(value)?;
+
+    for part in &mut project.parts {
+        let entry_name = step_entry(part.id.0);
+        let mut entry = archive.by_name(&entry_name).map_err(|_| {
+            FileError::Damaged(format!(
+                "The embedded CAD file for part '{}' is missing from the project file.",
+                part.name
+            ))
+        })?;
+        // Never read more than the project says the file should hold.
+        let mut buf = Vec::new();
+        (&mut entry)
+            .take(part.step.size_bytes.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|_| {
+                FileError::Damaged(format!(
+                    "The embedded CAD file for part '{}' is damaged (it could not be read).",
+                    part.name
+                ))
+            })?;
+        check_step(&part.name, &buf, part.step.size_bytes, &part.step.sha256)?;
+        part.step.bytes = std::sync::Arc::new(buf);
+    }
+
+    let problems = project.validate();
+    if !problems.is_empty() {
+        return Err(FileError::Invalid(
+            problems.into_iter().map(|p| p.message).collect(),
+        ));
+    }
+    Ok(project)
+}
+
+/// Upgrades project JSON from format version `from` to [`FORMAT_VERSION`], one step at a
+/// time. Version 1 is the first version, so there is nothing to do yet.
+fn migrate(mut value: Value, from: u32) -> Result<Value, FileError> {
+    let mut version = from;
+    while version < FORMAT_VERSION {
+        value = migrate_one_step(value, version)?;
+        version += 1;
+    }
+    Ok(value)
+}
+
+/// Upgrades project JSON from `version` to `version + 1`. Add one arm per format bump.
+#[allow(clippy::match_single_binding)] // grows one arm per format bump
+fn migrate_one_step(_value: Value, version: u32) -> Result<Value, FileError> {
+    match version {
+        // 1 => migrate_v1_to_v2(_value),   (example for the next format bump)
+        other => Err(FileError::Damaged(format!(
+            "This project file (version {other}) is too old to be upgraded."
+        ))),
+    }
+}

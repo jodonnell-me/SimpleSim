@@ -1,0 +1,494 @@
+//! Acceptance tests for saving and opening `.ssim` files.
+#![allow(clippy::unwrap_used)]
+
+use simplesim_core::file::{self, FileError};
+use simplesim_core::*;
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn face(id: u32) -> Face {
+    Face {
+        id: FaceId(id),
+        kind: FaceKind::Plane,
+        area: 100.0,
+        centroid: v(0.0, 0.0, 0.0),
+        normal: Some(UP),
+        axis: None,
+        radius: None,
+        fingerprint: "plane:100".into(),
+    }
+}
+
+/// Builds a valid project with one of everything.
+fn full() -> Project {
+    let mut p = Project::new("Bracket");
+    let part = PartId(p.allocate_id());
+    p.parts.push(Part {
+        id: part,
+        name: "Bracket".into(),
+        step: StepFile::new(
+            "a.step",
+            b"ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n".to_vec(),
+        ),
+        faces: Arc::new(vec![face(1), face(2)]),
+    });
+    let part2 = PartId(p.allocate_id());
+    p.parts.push(Part {
+        id: part2,
+        name: "Washer".into(),
+        step: StepFile::new("b.step", (0..=255u8).cycle().take(5000).collect()),
+        faces: Arc::new(vec![face(1)]),
+    });
+    let fg = FaceGroupId(p.allocate_id());
+    p.face_groups.push(FaceGroup {
+        id: fg,
+        name: "base".into(),
+        part,
+        faces: vec![FaceId(1)],
+    });
+    let mat = MaterialId(p.allocate_id());
+    p.materials.push(Material {
+        id: mat,
+        name: "Steel".into(),
+        youngs_modulus: 210000.0,
+        poisson_ratio: 0.3,
+        density: 7.85e-9,
+        yield_strength: Some(250.0),
+        ultimate_strength: None,
+        notes: String::new(),
+        source: MaterialSource::BuiltIn {
+            reference: "test".into(),
+        },
+    });
+    let mc = MaterialCellId(p.allocate_id());
+    p.material_cells.push(MaterialCell {
+        id: mc,
+        name: "mat".into(),
+        material: Some(mat),
+    });
+    let me = MeshCellId(p.allocate_id());
+    p.mesh_cells.push(MeshCell {
+        id: me,
+        name: "mesh".into(),
+        settings: MeshSettings {
+            size: MeshSize::Value { size: 2.0 },
+            controls: vec![MeshControl {
+                region: MeshRegion::Sphere {
+                    centre: v(0.0, 0.0, 0.0),
+                    radius: 5.0,
+                },
+                size: 1.0,
+                growth: 1.3,
+            }],
+            ..Default::default()
+        },
+    });
+    let sec = SectionId(p.allocate_id());
+    p.sections.push(Section {
+        id: sec,
+        name: "cut".into(),
+        part,
+        source: SectionSource::Plane {
+            origin: v(0.0, 0.0, 0.0),
+            normal: v(0.0, 1.0, 0.0),
+        },
+        axes: InPlaneAxes {
+            u: v(1.0, 0.0, 0.0),
+            v: v(0.0, 0.0, 1.0),
+        },
+        axis: Some(Axis {
+            origin: v(0.0, 0.0, 0.0),
+            direction: UP,
+        }),
+    });
+    let eg = EdgeGroupId(p.allocate_id());
+    p.edge_groups.push(EdgeGroup {
+        id: eg,
+        name: "left".into(),
+        section: sec,
+        edges: vec![EdgeId(0)],
+    });
+
+    // 3D cells
+    let fc3 = FixtureCellId(p.allocate_id());
+    let fx = FixtureId(p.allocate_id());
+    p.fixture_cells.push(FixtureCell {
+        id: fc3,
+        name: "fix3d".into(),
+        fixtures: vec![Fixture {
+            id: fx,
+            name: "Fixed base".into(),
+            suppressed: false,
+            target: Target::FaceGroup { group: fg },
+            kind: FixtureKind::Fixed,
+        }],
+    });
+    let lc3 = LoadCellId(p.allocate_id());
+    let mut loads3 = Vec::new();
+    for (name, target, kind) in [
+        (
+            "Pull",
+            Target::Faces {
+                part,
+                faces: vec![FaceId(2)],
+            },
+            LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: v(0.0, 0.0, 100.0),
+                },
+                distribution: ForceDistribution::Total,
+            },
+        ),
+        (
+            "Push",
+            Target::Faces {
+                part,
+                faces: vec![FaceId(2)],
+            },
+            LoadKind::Pressure { value: 1.5 },
+        ),
+        ("Gravity", Target::Body, LoadKind::standard_gravity()),
+    ] {
+        loads3.push(Load {
+            id: LoadId(p.allocate_id()),
+            name: name.into(),
+            suppressed: false,
+            target,
+            kind,
+        });
+    }
+    p.load_cells.push(LoadCell {
+        id: lc3,
+        name: "loads3d".into(),
+        loads: loads3,
+    });
+    // 2D cells
+    let fc2 = FixtureCellId(p.allocate_id());
+    let fx2 = FixtureId(p.allocate_id());
+    p.fixture_cells.push(FixtureCell {
+        id: fc2,
+        name: "fix2d".into(),
+        fixtures: vec![Fixture {
+            id: fx2,
+            name: "Roller".into(),
+            suppressed: false,
+            target: Target::EdgeGroup { group: eg },
+            kind: FixtureKind::Roller,
+        }],
+    });
+    let lc2 = LoadCellId(p.allocate_id());
+    let l2 = LoadId(p.allocate_id());
+    p.load_cells.push(LoadCell {
+        id: lc2,
+        name: "loads2d".into(),
+        loads: vec![Load {
+            id: l2,
+            name: "Edge pressure".into(),
+            suppressed: false,
+            target: Target::Edges {
+                section: sec,
+                edges: vec![EdgeId(1)],
+            },
+            kind: LoadKind::Pressure { value: 2.0 },
+        }],
+    });
+    for (name, dim, fc, lc, section) in [
+        ("Static 3D", Dimension::Solid3d, fc3, lc3, None),
+        (
+            "Static plane",
+            Dimension::PlaneStress { thickness: 5.0 },
+            fc2,
+            lc2,
+            Some(sec),
+        ),
+        ("Static axi", Dimension::Axisymmetric, fc2, lc2, Some(sec)),
+    ] {
+        let id = StudyId(p.allocate_id());
+        p.studies.push(Study {
+            id,
+            name: name.into(),
+            kind: StudyKind::StaticStress,
+            dimension: dim,
+            section,
+            part: Some(part),
+            material_cell: mc,
+            mesh_cell: me,
+            fixture_cell: fc,
+            load_cell: lc,
+            solver_settings: SolverSettings {},
+            status: StudyStatus::default(),
+        });
+    }
+    p
+}
+
+/// Reads every entry of a zip, in order.
+fn entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut z = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..z.len())
+        .map(|i| {
+            let mut e = z.by_index(i).unwrap();
+            let mut buf = Vec::new();
+            e.read_to_end(&mut buf).unwrap();
+            (e.name().to_owned(), buf)
+        })
+        .collect()
+}
+
+/// Builds a zip from entries.
+fn make_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in entries {
+        z.start_file(name.as_str(), SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+/// Saves `full()`, lets `edit` change the entries, and returns the new file bytes.
+fn tampered(edit: impl FnOnce(&mut Vec<(String, Vec<u8>)>)) -> Vec<u8> {
+    let mut e = entries(&file::to_bytes(&full()).unwrap());
+    edit(&mut e);
+    make_zip(&e)
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn round_trip_is_identical() {
+    let p = full();
+    assert_eq!(p.parts.len(), 2);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.ssim");
+    file::save(&p, &path).unwrap();
+    let back = file::open(&path).unwrap();
+    assert_eq!(back, p);
+    assert_eq!(back.parts[1].step.bytes.len(), 5000);
+    assert_eq!(file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap(), p);
+}
+
+#[test]
+fn zip_layout() {
+    let p = full();
+    let e = entries(&file::to_bytes(&p).unwrap());
+    assert_eq!(e[0].0, "project.json");
+    let json = String::from_utf8(e[0].1.clone()).unwrap();
+    assert!(json.contains("\"format_version\": 1"));
+    for part in &p.parts {
+        let name = format!("parts/{}.step", part.id);
+        let entry = e.iter().find(|(n, _)| *n == name).unwrap();
+        assert_eq!(entry.1, *part.step.bytes);
+    }
+    assert_eq!(e.len(), 1 + p.parts.len());
+}
+
+#[test]
+fn invalid_project_is_not_saved_and_old_file_survives() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.ssim");
+    file::save(&full(), &path).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let mut bad = full();
+    bad.studies[0].part = Some(PartId(777));
+    assert!(matches!(
+        file::save(&bad, &path),
+        Err(FileError::Invalid(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(names_in(dir.path()), vec!["a.ssim"]);
+
+    // A STEP file that does not match its checksum is refused too.
+    let mut bad = full();
+    bad.parts[0].step.bytes = Arc::new(b"changed".to_vec());
+    assert!(matches!(
+        file::save(&bad, &path),
+        Err(FileError::Damaged(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn failed_replace_leaves_no_temp_file() {
+    // The target is a folder, so the final rename must fail (on Linux and Windows).
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a.ssim");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep.txt"), b"keep").unwrap();
+    assert!(matches!(
+        file::save(&full(), &target),
+        Err(FileError::Io { .. })
+    ));
+    assert_eq!(names_in(dir.path()), vec!["a.ssim"]);
+    assert_eq!(fs::read(target.join("keep.txt")).unwrap(), b"keep");
+}
+
+#[test]
+fn saving_over_existing_file_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.ssim");
+    file::save(&Project::new("First"), &path).unwrap();
+    assert_eq!(file::open(&path).unwrap().name, "First");
+    let p = full();
+    file::save(&p, &path).unwrap();
+    assert_eq!(file::open(&path).unwrap(), p);
+    assert_eq!(names_in(dir.path()), vec!["a.ssim"]);
+}
+
+#[test]
+fn newer_format_is_refused() {
+    let bytes = tampered(|e| {
+        let s = String::from_utf8(e[0].1.clone()).unwrap();
+        e[0].1 = s
+            .replace("\"format_version\": 1", "\"format_version\": 2")
+            .into_bytes();
+    });
+    let err = file::from_bytes(&bytes).unwrap_err();
+    assert!(matches!(err, FileError::TooNew { found: 2 }));
+    assert_eq!(
+        err.to_string(),
+        "This project was saved by a newer version of SimpleSim (file version 2). Please update SimpleSim to open it."
+    );
+}
+
+#[test]
+fn missing_format_version_is_an_error() {
+    let bytes = make_zip(&[("project.json".into(), b"{\"name\": \"x\"}".to_vec())]);
+    assert!(matches!(
+        file::from_bytes(&bytes),
+        Err(FileError::Damaged(_))
+    ));
+}
+
+#[test]
+fn changed_step_is_damaged() {
+    let p = full();
+    let name = format!("parts/{}.step", p.parts[1].id);
+    // Same length, different content.
+    let bytes = tampered(|e| {
+        let entry = e.iter_mut().find(|(n, _)| *n == name).unwrap();
+        entry.1[10] ^= 0xff;
+    });
+    let err = file::from_bytes(&bytes).unwrap_err();
+    assert!(matches!(err, FileError::Damaged(_)));
+    assert!(err.to_string().contains("'Washer'"));
+    assert!(err.to_string().contains("damaged"));
+    // Different length.
+    let bytes = tampered(|e| {
+        let entry = e.iter_mut().find(|(n, _)| *n == name).unwrap();
+        entry.1.push(0);
+    });
+    assert!(matches!(
+        file::from_bytes(&bytes),
+        Err(FileError::Damaged(m)) if m.contains("'Washer'")
+    ));
+}
+
+#[test]
+fn missing_step_names_the_part() {
+    let p = full();
+    let name = format!("parts/{}.step", p.parts[0].id);
+    let bytes = tampered(|e| e.retain(|(n, _)| *n != name));
+    let err = file::from_bytes(&bytes).unwrap_err();
+    assert!(err.to_string().contains("'Bracket'"));
+}
+
+#[test]
+fn not_a_zip_or_no_project_json() {
+    assert!(matches!(
+        file::from_bytes(b"hello, this is plain text"),
+        Err(FileError::NotASimpleSimFile(_))
+    ));
+    let bytes = make_zip(&[("other.txt".into(), b"x".to_vec())]);
+    assert!(matches!(
+        file::from_bytes(&bytes),
+        Err(FileError::NotASimpleSimFile(_))
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.ssim");
+    fs::write(&path, b"not a zip").unwrap();
+    assert!(matches!(
+        file::open(&path),
+        Err(FileError::NotASimpleSimFile(_))
+    ));
+    assert!(matches!(
+        file::open(&dir.path().join("missing.ssim")),
+        Err(FileError::Io { .. })
+    ));
+}
+
+#[test]
+fn dangling_reference_is_invalid() {
+    let bytes = tampered(|e| {
+        let mut v: serde_json::Value = serde_json::from_slice(&e[0].1).unwrap();
+        v["studies"][0]["part"] = serde_json::json!(777);
+        e[0].1 = serde_json::to_vec_pretty(&v).unwrap();
+    });
+    let err = file::from_bytes(&bytes).unwrap_err();
+    assert!(matches!(&err, FileError::Invalid(_)));
+    assert!(err.to_string().contains("Study 'Static 3D' uses part 777"));
+}
+
+#[test]
+fn unknown_entries_are_ignored() {
+    let p = full();
+    let bytes = tampered(|e| {
+        e.push(("runs/1/mesh.bin".into(), vec![1, 2, 3]));
+        e.push(("something/else.txt".into(), b"hi".to_vec()));
+    });
+    assert_eq!(file::from_bytes(&bytes).unwrap(), p);
+}
+
+fn sample_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v1_sample.ssim")
+}
+
+/// Builds the project stored in `format_v1_sample.ssim`.
+fn sample_project() -> Project {
+    let mut p = full();
+    p.name = "Format 1 sample".into();
+    p
+}
+
+/// One-off helper that wrote `tests/data/format_v1_sample.ssim`. It must never be run
+/// again: the file is a frozen record of what format version 1 looks like.
+#[test]
+#[ignore = "frozen sample: never regenerate"]
+fn write_format_v1_sample() {
+    file::save(&sample_project(), &sample_path()).unwrap();
+}
+
+#[test]
+fn format_v1_sample_opens() {
+    let p = file::open(&sample_path()).unwrap();
+    assert_eq!(p.format_version, 1);
+    assert_eq!(p.name, "Format 1 sample");
+    assert_eq!(p.parts.len(), 2);
+    assert_eq!(p.parts[0].name, "Bracket");
+    assert_eq!(p.parts[1].step.bytes.len(), 5000);
+    assert_eq!(p.studies.len(), 3);
+    assert_eq!(p.studies[0].dimension, Dimension::Solid3d);
+    assert_eq!(
+        p.studies[1].dimension,
+        Dimension::PlaneStress { thickness: 5.0 }
+    );
+    assert_eq!(p.studies[2].dimension, Dimension::Axisymmetric);
+    assert_eq!(p.materials[0].youngs_modulus, 210000.0);
+    assert_eq!(p.next_id, 22);
+}

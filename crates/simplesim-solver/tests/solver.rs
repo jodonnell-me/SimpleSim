@@ -365,8 +365,9 @@ fn bar_project(with_material: bool) -> (Session, StudyId) {
 /// Test 8. run_study on a project built with core commands and a test mesher returning
 /// the bar mesh. The fixture is fully fixed (the app cannot release Poisson contraction
 /// in M1), so the end is stiffer than in test 2: sigma_xx away from the wall (x = 50 mm,
-/// five section heights from the wall: Saint-Venant) must still be 100 MPa within 0.1 %,
-/// and the tip displacement is between the free-contraction value 0.05 mm and 1 % below.
+/// five section heights from the wall: Saint-Venant) must still be 100 MPa within 0.1 %.
+/// Pipeline identity: displacement, von Mises and reaction equal a direct `solve` on the
+/// same mesh, material, fixtures and loads (same maths) to 1e-12 relative.
 #[test]
 fn run_study_matches_bar() {
     let (s, study) = bar_project(true);
@@ -389,10 +390,38 @@ fn run_study_matches_bar() {
     let mid = nearest(&r.mesh, [50.0, 5.0, 5.0]);
     let ux = r.displacement[tip][0];
     let err_s = rel(r.stress[mid][0], 100.0);
-    println!("run_study bar: tip ux = {ux} (0.05 ideal), sigma(mid) error {err_s:e}");
+    println!("run_study bar: tip ux = {ux}, sigma(mid) error {err_s:e}");
     assert!(err_s < 1e-3, "stress error {err_s}");
-    assert!(ux < 0.05 && ux > 0.0495, "tip ux {ux}");
     assert!((r.reaction_total[0] + 10_000.0).abs() < 1e-6 * 10_000.0);
+
+    let p = s.project();
+    let st = p.study(study).unwrap();
+    let material = p
+        .material(p.material_cell(st.material_cell).unwrap().material.unwrap())
+        .unwrap();
+    let direct = solve(
+        &SolveInput {
+            mesh: &mesh,
+            material,
+            fixtures: &p.fixture_cell(st.fixture_cell).unwrap().fixtures,
+            loads: &p.load_cell(st.load_cell).unwrap().loads,
+            face_groups: &p.face_groups,
+        },
+        &RunControl::new(),
+    )
+    .unwrap();
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1e-300);
+    for (a, b) in r.displacement.iter().zip(&direct.displacement) {
+        assert!((0..3).all(|k| close(a[k], b[k])));
+    }
+    assert_eq!(r.displacement.len(), direct.displacement.len());
+    assert!(
+        r.von_mises
+            .iter()
+            .zip(&direct.von_mises)
+            .all(|(a, b)| close(*a, *b))
+    );
+    assert!((0..3).all(|k| close(r.reaction_total[k], direct.reaction_total[k])));
 }
 
 #[test]

@@ -332,6 +332,7 @@ dependencies = [
  "serde",
  "serde_json",
  "simplesim-core",
+ "simplesim-mesh",
  "tempfile",
 ]
 

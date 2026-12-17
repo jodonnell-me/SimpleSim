@@ -8,11 +8,13 @@
 //! * [`sample`]: reads a result at a point from the element shape functions.
 //! * [`gate`]: the pass bands.
 //! * [`scoreboard`]: the results as Markdown (`docs/SCOREBOARD.md`).
+//! * [`fieldcraft`]: the nightly FieldCraft time-to-accuracy comparison.
 //! * [`cli`]: the `simplesim-bench` command line.
 
 pub mod case;
 pub mod cases;
 pub mod cli;
+pub mod fieldcraft;
 pub mod gate;
 pub mod run;
 pub mod sample;

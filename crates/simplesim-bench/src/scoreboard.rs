@@ -6,6 +6,7 @@
 //! for the same case, quantity and mesh.
 
 use crate::case::Component;
+use crate::fieldcraft::{self, Comparison, TARGETS, TimeToError, ToolSeries};
 use crate::gate::MeasureGate;
 use crate::run::{DraftVsHigh, Report, SizeLabel, SpeedRecord};
 use std::collections::BTreeMap;
@@ -61,6 +62,12 @@ struct Row {
 
 /// Renders the scoreboard for `reports` as Markdown.
 pub fn render(reports: &[Report]) -> String {
+    render_with(reports, None)
+}
+
+/// Renders the scoreboard for `reports`, with the "FieldCraft comparison" section when
+/// the nightly run measured one.
+pub fn render_with(reports: &[Report], comparison: Option<&Comparison>) -> String {
     let mut rows: BTreeMap<(String, String), Row> = BTreeMap::new();
     let mut gates: BTreeMap<(String, String), MeasureGate> = BTreeMap::new();
     let mut failures: Vec<String> = Vec::new();
@@ -114,6 +121,9 @@ pub fn render(reports: &[Report]) -> String {
     write_draft_mesh(&mut out, &rows);
     write_speed(&mut out, &mut speed);
     write_draft_vs_high(&mut out, &mut draft);
+    if let Some(c) = comparison {
+        write_fieldcraft(&mut out, c);
+    }
     if !failures.is_empty() {
         let _ = writeln!(out, "## Runs that did not finish\n");
         let _ = writeln!(
@@ -128,9 +138,13 @@ pub fn render(reports: &[Report]) -> String {
     out
 }
 
-/// Writes the scoreboard for `reports` to `path`.
-pub fn write(reports: &[Report], path: &Path) -> Result<(), String> {
-    std::fs::write(path, render(reports))
+/// Writes the scoreboard for `reports` (and `comparison`, if any) to `path`.
+pub fn write(
+    reports: &[Report],
+    comparison: Option<&Comparison>,
+    path: &Path,
+) -> Result<(), String> {
+    std::fs::write(path, render_with(reports, comparison))
         .map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
@@ -334,6 +348,118 @@ fn write_draft_vs_high(out: &mut String, draft: &mut [DraftVsHigh]) {
     out.push('\n');
 }
 
+/// "5 %" or "1 %".
+fn target_text(target: f64) -> String {
+    format!("{:.0} %", 100.0 * target)
+}
+
+/// The ratio of FieldCraft's time to SimpleSim's, as "2.0 x"; "-" when it cannot be
+/// worked out (a tool did not get there, or one time is only an upper bound).
+fn ratio_text(simplesim: TimeToError, fieldcraft: TimeToError) -> String {
+    fieldcraft::speed_ratio(simplesim, fieldcraft).map_or("-".to_string(), |r| format!("{r:.1} x"))
+}
+
+fn write_fieldcraft(out: &mut String, c: &Comparison) {
+    let _ = writeln!(out, "## FieldCraft comparison\n");
+    let _ = writeln!(
+        out,
+        "How long SimpleSim and FieldCraft (another finite element program, \
+         <https://github.com/tangency-labs/fieldcraft>, commit `{}`, {}) need to reach a given \
+         accuracy on the same models. Both use the high quality mesh (Tet10) at four or five \
+         element sizes. The time is meshing plus solving, and the time to reach 5 % and 1 % \
+         error is found by interpolating between the sizes (straight line on log-log axes). \
+         \"Not reached\" means no size got that close; \"at most\" means the coarsest size was \
+         already inside the target. The last column is FieldCraft's time divided by SimpleSim's: \
+         above 1 means SimpleSim is faster. Both ran on the same machine, one after the other. \
+         Cloud machines vary by about 10 %, so read this as a trend.\n",
+        cell(&c.fieldcraft_commit.chars().take(12).collect::<String>()),
+        cell(&c.fieldcraft_version)
+    );
+    let _ = writeln!(
+        out,
+        "| Model | Quantity | Reference | Error target | SimpleSim | FieldCraft | FieldCraft / SimpleSim |"
+    );
+    let _ = writeln!(out, "|---|---|---|---|---|---|---|");
+    for m in &c.models {
+        for target in TARGETS {
+            let ss = m.simplesim.time_to(target);
+            let (fc_text, ratio) = match &m.fieldcraft {
+                Some(f) => {
+                    let fc = f.time_to(target);
+                    (fc.text(), ratio_text(ss, fc))
+                }
+                None => ("could not run".to_string(), "-".to_string()),
+            };
+            let _ = writeln!(
+                out,
+                "| {} | {} | {:.6} {} | {} | {} | {} | {} |",
+                cell(&m.model),
+                cell(&m.quantity),
+                m.reference.value,
+                cell(&m.unit),
+                target_text(target),
+                ss.text(),
+                fc_text,
+                ratio
+            );
+        }
+    }
+    out.push('\n');
+    let _ = writeln!(out, "### How each model was run\n");
+    for m in &c.models {
+        let _ = writeln!(
+            out,
+            "- **{}**: reference {:.6} {} ({}). {}",
+            cell(&m.model),
+            m.reference.value,
+            cell(&m.unit),
+            cell(&m.reference.source),
+            cell(&m.note)
+        );
+    }
+    out.push('\n');
+    let _ = writeln!(out, "### Every run\n");
+    let _ = writeln!(
+        out,
+        "| Model | Program | Element size (mm) | Unknowns | Mesh (s) | Solve (s) | Value | Error |"
+    );
+    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|");
+    let mut problems: Vec<String> = Vec::new();
+    for m in &c.models {
+        let mut series: Vec<(&str, &ToolSeries)> = vec![("SimpleSim", &m.simplesim)];
+        if let Some(f) = &m.fieldcraft {
+            series.push(("FieldCraft", f));
+        }
+        for (name, s) in series {
+            for p in &s.points {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} | {:.2} | {:.2} | {:.6} | {} |",
+                    cell(&m.model),
+                    name,
+                    p.size_mm,
+                    p.equations,
+                    p.mesh_seconds,
+                    p.solve_seconds,
+                    p.value,
+                    percent(Some(p.error))
+                );
+            }
+            for why in &s.problems {
+                problems.push(format!("{} ({name}): {why}", m.model));
+            }
+        }
+    }
+    out.push('\n');
+    if !problems.is_empty() {
+        let _ = writeln!(out, "Runs that did not finish:\n");
+        for p in &problems {
+            let _ = writeln!(out, "- {}", cell(p));
+        }
+        out.push('\n');
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +470,78 @@ mod tests {
         assert_eq!(percent(None), "-");
         assert_eq!(unit(Component::Uz), "mm");
         assert_eq!(unit(Component::VonMises), "MPa");
+    }
+
+    fn tiny_comparison() -> Comparison {
+        use crate::fieldcraft::{ModelComparison, ReferenceInfo, SCHEMA_VERSION, SizePoint};
+        let series = |scale: f64| ToolSeries {
+            points: [(8.0, 1.0, 0.20), (4.0, 4.0, 0.05), (2.0, 20.0, 0.01)]
+                .iter()
+                .map(|&(size, t, e)| SizePoint {
+                    size_mm: size,
+                    nodes: 100,
+                    equations: 300,
+                    mesh_seconds: t * scale * 0.5,
+                    solve_seconds: t * scale * 0.5,
+                    value: 100.0 * (1.0 + e),
+                    error: e,
+                })
+                .collect(),
+            problems: Vec::new(),
+        };
+        Comparison {
+            schema_version: SCHEMA_VERSION,
+            fieldcraft_commit: "78e74b97ba115d542ae92ee8635661ef78f0d266".into(),
+            fieldcraft_version: "fieldcraft-cli 1.2.3".into(),
+            models: vec![
+                ModelComparison {
+                    model: "cantilever".into(),
+                    quantity: "tip deflection (UZ)".into(),
+                    unit: "mm".into(),
+                    reference: ReferenceInfo {
+                        value: 100.0,
+                        source: "a book".into(),
+                    },
+                    simplesim: series(1.0),
+                    fieldcraft: Some(series(2.0)),
+                    note: "Same STEP file.".into(),
+                },
+                ModelComparison {
+                    model: "nafems-le10".into(),
+                    quantity: "stress in Y at D".into(),
+                    unit: "MPa".into(),
+                    reference: ReferenceInfo {
+                        value: -5.38,
+                        source: "NAFEMS".into(),
+                    },
+                    simplesim: series(1.0),
+                    fieldcraft: None,
+                    note: "FieldCraft has no line support.".into(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_fieldcraft_section_shows_times_ratios_and_gaps() {
+        let text = render_with(&[], Some(&tiny_comparison()));
+        assert!(text.contains("## FieldCraft comparison"));
+        // 5 % at 4 s for SimpleSim, 8 s for FieldCraft (twice as slow): ratio 2.0.
+        assert!(
+            text.contains(
+                "| cantilever | tip deflection (UZ) | 100.000000 mm | 5 % | 4.00 s | 8.00 s | 2.0 x |"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("| 1 % | 20.00 s | 40.00 s | 2.0 x |"), "{text}");
+        // A model FieldCraft could not run says so, and never shows a made-up number.
+        assert!(
+            text.contains("| nafems-le10 | stress in Y at D | -5.380000 MPa | 5 % | 4.00 s | could not run | - |"),
+            "{text}"
+        );
+        assert!(text.contains("FieldCraft has no line support."));
+        // Without a comparison the section is left out.
+        assert!(!render_with(&[], None).contains("FieldCraft comparison"));
     }
 
     #[test]

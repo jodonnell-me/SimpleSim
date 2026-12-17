@@ -3,6 +3,7 @@
 
 use crate::case::Level;
 use crate::cases;
+use crate::fieldcraft;
 use crate::run::{OLDEST_SCHEMA_VERSION, Report, RunInfo, SCHEMA_VERSION, run_cases, select_cases};
 use crate::scoreboard;
 use std::io::Write;
@@ -14,6 +15,8 @@ pub const USAGE: &str = "\
 Usage:
   simplesim-bench run --level pr|nightly [--case NAME] [--json results.json]
   simplesim-bench scoreboard results.json [more.json ...] [--out SCOREBOARD.md]
+  simplesim-bench fieldcraft --cli PATH-TO-fieldcraft-cli [--commit HASH] [--model NAME]
+                             [--merge results.json] [--json comparison.json]
   simplesim-bench list
   simplesim-bench --version | help
 
@@ -54,6 +57,10 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
             Err(e) => failure(e, err),
         },
         "scoreboard" => match cmd_scoreboard(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
+        "fieldcraft" => match cmd_fieldcraft(rest, out) {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
@@ -110,14 +117,81 @@ fn cmd_scoreboard(args: &[String], out: &mut impl Write) -> Result<i32, Failure>
         .map(|f| read_json(f))
         .collect::<Result<Vec<_>, _>>()
         .map_err(Failure::Other)?;
+    // The FieldCraft comparison rides in the results file as an optional extra key; the
+    // last file that has one is shown.
+    let mut comparison = None;
+    for f in &files {
+        if let Some(c) = fieldcraft::read_from(f).map_err(Failure::Other)? {
+            comparison = Some(c);
+        }
+    }
     match target {
         Some(path) => {
-            scoreboard::write(&reports, &path).map_err(Failure::Other)?;
+            scoreboard::write(&reports, comparison.as_ref(), &path).map_err(Failure::Other)?;
             let _ = writeln!(out, "Scoreboard written to {}", path.display());
         }
         None => {
-            let _ = write!(out, "{}", scoreboard::render(&reports));
+            let _ = write!(
+                out,
+                "{}",
+                scoreboard::render_with(&reports, comparison.as_ref())
+            );
         }
+    }
+    Ok(0)
+}
+
+/// `fieldcraft --cli PATH ...`: runs the FieldCraft time-to-accuracy comparison (nightly
+/// only) and stores it under the `fieldcraft` key of the results file given to `--merge`
+/// (and/or writes it alone to `--json`). The scoreboard picks it up from there.
+fn cmd_fieldcraft(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let (mut cli, mut commit, mut model, mut merge, mut json) = (None, None, None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))
+        };
+        match a.as_str() {
+            "--cli" => cli = Some(value("--cli")?),
+            "--commit" => commit = Some(value("--commit")?),
+            "--model" => model = Some(value("--model")?),
+            "--merge" => merge = Some(value("--merge")?),
+            "--json" => json = Some(value("--json")?),
+            other => return Err(Failure::Usage(format!("Unknown option '{other}'."))),
+        }
+    }
+    let cli = cli.ok_or_else(|| Failure::Usage("--cli needs the path to fieldcraft-cli.".into()))?;
+    if merge.is_none() && json.is_none() {
+        return Err(Failure::Usage(
+            "Give --merge (a results file to add the comparison to) or --json (a file to write it to).".into(),
+        ));
+    }
+    if !simplesim_mesh::is_available() {
+        return Err(Failure::Other(
+            "Gmsh could not be loaded, so SimpleSim cannot mesh. Run scripts/fetch-gmsh first."
+                .into(),
+        ));
+    }
+    let comparison = fieldcraft::run_comparison(
+        Path::new(&cli),
+        commit.as_deref().unwrap_or("unknown"),
+        model.as_deref(),
+        &mut |step| eprintln!("running {step} ..."),
+    )
+    .map_err(Failure::Other)?;
+    let _ = write!(out, "{}", fieldcraft::summary(&comparison));
+    if let Some(path) = &json {
+        let text = serde_json::to_string_pretty(&comparison)
+            .map_err(|e| Failure::Other(format!("Could not write the comparison: {e}")))?;
+        std::fs::write(path, text)
+            .map_err(|e| Failure::Other(format!("Could not write {path}: {e}")))?;
+        let _ = writeln!(out, "Comparison written to {path}");
+    }
+    if let Some(path) = &merge {
+        fieldcraft::merge_into(&comparison, Path::new(path)).map_err(Failure::Other)?;
+        let _ = writeln!(out, "Comparison added to {path}");
     }
     Ok(0)
 }

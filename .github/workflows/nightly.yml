@@ -14,6 +14,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # FieldCraft (github.com/tangency-labs/fieldcraft, MIT or Apache-2.0) is built from this
+  # commit for the speed comparison (issue #46). It runs here only: it is never a Cargo
+  # dependency of SimpleSim and is never shipped. To move to a newer FieldCraft, change this
+  # commit (the cached build is keyed on it) and read the new comparison on the scoreboard.
+  FIELDCRAFT_COMMIT: 78e74b97ba115d542ae92ee8635661ef78f0d266
 
 jobs:
   benchmarks:
@@ -42,6 +47,37 @@ jobs:
         id: bench
         continue-on-error: true
         run: cargo run --release -p simplesim-bench -- run --level nightly --json bench-nightly.json
+      # FieldCraft comparison (issue #46). Both steps continue on failure so that the
+      # scoreboard is still written; the job fails at the end when either did not finish.
+      - name: Cache the FieldCraft build
+        id: fc-cache
+        uses: actions/cache@v4
+        with:
+          path: fieldcraft-bin
+          key: fieldcraft-cli-${{ env.FIELDCRAFT_COMMIT }}-${{ runner.os }}
+      - name: Build FieldCraft at the pinned commit
+        id: fc-build
+        if: steps.fc-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 120
+        env:
+          # One crate of FieldCraft's dependencies needs about 6 GB to compile: few jobs.
+          CARGO_BUILD_JOBS: 2
+        run: |
+          git clone https://github.com/tangency-labs/fieldcraft "$RUNNER_TEMP/fieldcraft"
+          git -C "$RUNNER_TEMP/fieldcraft" checkout "$FIELDCRAFT_COMMIT"
+          # FieldCraft has its own rust-toolchain.toml; rustup installs that Rust.
+          (cd "$RUNNER_TEMP/fieldcraft" && cargo build --release -p fieldcraft-cli)
+          mkdir -p fieldcraft-bin
+          cp "$RUNNER_TEMP/fieldcraft/target/release/fieldcraft-cli" fieldcraft-bin/
+      - name: FieldCraft comparison, time to accuracy
+        id: fc-run
+        if: always() && hashFiles('bench-nightly.json') != '' && hashFiles('fieldcraft-bin/fieldcraft-cli') != ''
+        continue-on-error: true
+        env:
+          FIELDCRAFT_TELEMETRY: '0'
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: cargo run --release -p simplesim-bench -- fieldcraft --cli fieldcraft-bin/fieldcraft-cli --commit "$FIELDCRAFT_COMMIT" --merge bench-nightly.json
       - name: Scoreboard
         if: always() && hashFiles('bench-nightly.json') != ''
         run: cargo run --release -p simplesim-bench -- scoreboard bench-nightly.json --out docs/SCOREBOARD.md
@@ -70,4 +106,9 @@ jobs:
         if: steps.bench.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
+          exit 1
+      - name: Fail the job when the FieldCraft comparison did not finish
+        if: always() && (steps.fc-build.outcome == 'failure' || steps.fc-run.outcome == 'failure' || steps.fc-run.outcome == 'skipped')
+        run: |
+          echo "The FieldCraft build or the comparison did not finish, so docs/SCOREBOARD.md has no FieldCraft section."
           exit 1

@@ -286,7 +286,14 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         match results.factor_of_safety() {
             Some(fos) => {
                 let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
-                let _ = writeln!(text, "Minimum factor of safety: {min:.3}");
+                if min.is_finite() {
+                    let _ = writeln!(text, "Minimum factor of safety: {min:.3}");
+                } else {
+                    let _ = writeln!(
+                        text,
+                        "Minimum factor of safety: no limit (there is no stress anywhere)"
+                    );
+                }
             }
             None => {
                 let _ = writeln!(

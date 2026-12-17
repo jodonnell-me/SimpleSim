@@ -37,10 +37,13 @@ fn finite_width_factor(d_over_w: f64) -> f64 {
 /// half the hole diameter); supports - rollers on the cut planes x = 0 and y = 0
 /// and on the flat face z = 0 (the plate's mid-plane, so the thin plate carries only
 /// in-plane stress: plane stress); load - 100 MPa spread over the
-/// end face x = 40 (`F = 100 * 40 * 0.4 = 1600 N`); reference - Kirsch's `3 sigma` =
+/// end face x = 40 (`F = 100 * 40 * 1 = 4000 N`); reference - Kirsch's `3 sigma` =
 /// 300 MPa for an infinite plate. Finite width: `d / W = 4 / 80 = 0.05`, so Peterson's
 /// factor is 3.003 (0.1 %, below the 0.5 % limit), and we compare with the infinite-plate
-/// 3.000. Measure - `SX` at the hole edge across the load (0, 2, 0).
+/// 3.000. The reference is the plane-stress value; a 2 mm plate with a 4 mm hole has some
+/// through-thickness effect at the mid-plane (estimated 1-2 %), accepted inside the 3 %
+/// stress band, so the fine-mesh error is not pure mesh error. Measure - `SX` at the hole
+/// edge across the load (0, 2, 0).
 ///
 /// Gated, nightly only (the fine mesh has about 30 000 nodes). Plate thickness: the quarter
 /// is 1 mm thick (full plate 2 mm, half the hole diameter), a choice made on mesh results:

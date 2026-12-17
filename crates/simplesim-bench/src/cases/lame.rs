@@ -23,7 +23,7 @@ fn hoop_at_bore(p: f64, a: f64, b: f64) -> f64 {
 /// `u = (1 + nu) / E * [(1 - 2 nu) A r + B / r]` with `A = p a^2 / (b^2 - a^2)` and
 /// `B = p a^2 b^2 / (b^2 - a^2)` at `r = a`. This is the plane-stress result of
 /// Timoshenko & Goodier section 28 with `E -> E / (1 - nu^2)`, `nu -> nu / (1 - nu)`
-/// (their section 26, plane strain substitution). Units: mm.
+/// (plane-strain substitution, chapter 2; section to be checked). Units: mm.
 fn radial_at_bore(p: f64, a: f64, b: f64, e: f64, nu: f64) -> f64 {
     let k = b * b - a * a;
     let aa = p * a * a / k;
@@ -98,7 +98,7 @@ pub fn lame() -> Case {
                 reference: radial_at_bore(p, a, b, e, nu),
                 source: "Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book), \
                          radial displacement of a thick cylinder, with the plane-strain \
-                         substitution of section 26 (eps_z = 0): 0.009533 mm"
+                         substitution, chapter 2 (eps_z = 0): 0.009533 mm"
                     .into(),
             },
         ],

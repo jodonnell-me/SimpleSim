@@ -1,5 +1,6 @@
-//! The Fixed support editor: pick faces, then OK adds a Fixed fixture to the study, or
-//! updates the fixture being edited (`UpdateFixture`).
+//! The support editor for Fixed and Roller supports: pick faces, then OK adds the fixture to
+//! the study, or updates the fixture being edited (`UpdateFixture`). Both kinds use the same
+//! editor; only the type and the default name differ.
 
 use std::collections::BTreeSet;
 
@@ -10,13 +11,67 @@ use simplesim_core::{
 
 use super::{Click, Verdict, face_box, fixture_names, header, next_name};
 
-/// The state of the Fixed support editor.
+/// Which support the editor makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupportType {
+    /// No movement at all.
+    Fixed,
+    /// Slides along the face, held straight into it.
+    Roller,
+}
+
+impl SupportType {
+    /// The support type of a fixture kind, or `None` for kinds this editor does not make.
+    pub fn from_kind(kind: &FixtureKind) -> Option<Self> {
+        match kind {
+            FixtureKind::Fixed => Some(Self::Fixed),
+            FixtureKind::Roller => Some(Self::Roller),
+            _ => None,
+        }
+    }
+
+    /// The fixture kind the command stores.
+    pub fn kind(self) -> FixtureKind {
+        match self {
+            Self::Fixed => FixtureKind::Fixed,
+            Self::Roller => FixtureKind::Roller,
+        }
+    }
+
+    /// The heading of the editor, for example "Roller support".
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Fixed => "Fixed support",
+            Self::Roller => "Roller support",
+        }
+    }
+
+    /// The word used for default names, for example "Roller" for "Roller 1".
+    pub fn base_name(self) -> &'static str {
+        match self {
+            Self::Fixed => "Fixed",
+            Self::Roller => "Roller",
+        }
+    }
+
+    /// The type line shown in the editor.
+    fn type_line(self) -> &'static str {
+        match self {
+            Self::Fixed => "Type: Fixed (no movement at all)",
+            Self::Roller => "Type: Roller (slides along the face, held straight into it)",
+        }
+    }
+}
+
+/// The state of the support editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixtureEditor {
     /// The fixture being edited, or `None` for a new one.
     pub edit: Option<FixtureId>,
     /// The part whose faces are picked.
     pub part: Option<PartId>,
+    /// Fixed or roller.
+    pub support: SupportType,
     /// The name, for example "Fixed 1".
     pub name: String,
     /// The picked faces.
@@ -24,29 +79,36 @@ pub struct FixtureEditor {
 }
 
 impl FixtureEditor {
-    /// A new fixture on the study's part, with the next free default name and no faces.
+    /// A new Fixed support on the study's part, with the next free default name and no
+    /// faces.
     pub fn new(project: &Project, study: &Study) -> Self {
+        Self::new_of(project, study, SupportType::Fixed)
+    }
+
+    /// A new support of the given type on the study's part, with the next free default
+    /// name for that type and no faces.
+    pub fn new_of(project: &Project, study: &Study, support: SupportType) -> Self {
         let taken = fixture_names(project);
         Self {
             edit: None,
             part: study.part,
-            name: next_name("Fixed", taken.iter().map(String::as_str)),
+            support,
+            name: next_name(support.base_name(), taken.iter().map(String::as_str)),
             faces: BTreeSet::new(),
         }
     }
 
-    /// The editor for an existing fixture. `None` if the fixture is not a Fixed support
-    /// on faces (those are edited in a later version).
+    /// The editor for an existing fixture. `None` if the fixture is not a Fixed or Roller
+    /// support on faces (other kinds are edited in a later version).
     pub fn edit(_project: &Project, _study: &Study, fixture: &Fixture) -> Option<Self> {
-        if fixture.kind != FixtureKind::Fixed {
-            return None;
-        }
+        let support = SupportType::from_kind(&fixture.kind)?;
         let Target::Faces { part, faces } = &fixture.target else {
             return None;
         };
         Some(Self {
             edit: Some(fixture.id),
             part: Some(*part),
+            support,
             name: fixture.name.clone(),
             faces: faces.iter().copied().collect(),
         })
@@ -68,18 +130,19 @@ impl FixtureEditor {
             faces: self.faces.iter().copied().collect(),
         };
         let name = name.to_owned();
+        let kind = self.support.kind();
         Ok(Some(match self.edit {
             Some(id) => Command::UpdateFixture {
                 id,
                 name,
                 target,
-                kind: FixtureKind::Fixed,
+                kind,
             },
             None => Command::AddFixture {
                 study: study.id,
                 name,
                 target,
-                kind: FixtureKind::Fixed,
+                kind,
             },
         }))
     }
@@ -92,9 +155,9 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Fixed support", verdict);
+    let click = header(ui, editor.support.title(), verdict);
     ui.add_space(4.0);
-    ui.label("Type: Fixed (no movement at all)");
+    ui.label(editor.support.type_line());
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut editor.name).desired_width(160.0));
@@ -209,6 +272,73 @@ mod tests {
             editor.command(study),
             Err("Give the fixture a name.".to_owned())
         );
+    }
+
+    #[test]
+    fn a_new_roller_is_added_as_one_undoable_command() {
+        let mut doc = doc_with_part();
+        let study = doc.active_study().unwrap().clone();
+        let part = study.part.unwrap();
+        let before = doc.project().clone();
+        let mut editor = FixtureEditor::new_of(doc.project(), &study, SupportType::Roller);
+        assert_eq!(editor.name, "Roller 1");
+        assert_eq!(editor.support.title(), "Roller support");
+        editor.faces.insert(FaceId(2));
+        let command = editor.command(&study).unwrap().unwrap();
+        assert!(matches!(
+            command,
+            Command::AddFixture {
+                kind: FixtureKind::Roller,
+                ..
+            }
+        ));
+        doc.apply(command).unwrap();
+
+        let fixtures = &doc.project().fixture_cells[0].fixtures;
+        assert_eq!(fixtures.len(), 1);
+        assert_eq!(fixtures[0].name, "Roller 1");
+        assert_eq!(fixtures[0].kind, FixtureKind::Roller);
+        assert_eq!(
+            fixtures[0].target,
+            Target::Faces {
+                part,
+                faces: vec![FaceId(2)],
+            }
+        );
+
+        doc.undo().unwrap();
+        assert_eq!(doc.project(), &before);
+    }
+
+    #[test]
+    fn editing_a_roller_keeps_it_a_roller() {
+        let mut doc = doc_with_part();
+        let study = doc.active_study().unwrap().clone();
+        let mut editor = FixtureEditor::new_of(doc.project(), &study, SupportType::Roller);
+        editor.faces.insert(FaceId(1));
+        doc.apply(editor.command(&study).unwrap().unwrap()).unwrap();
+
+        let fixture = doc.project().fixture_cells[0].fixtures[0].clone();
+        let mut edit = FixtureEditor::edit(doc.project(), &study, &fixture).unwrap();
+        assert_eq!(edit.support, SupportType::Roller);
+        edit.faces.insert(FaceId(2));
+        doc.apply(edit.command(&study).unwrap().unwrap()).unwrap();
+        let fixtures = &doc.project().fixture_cells[0].fixtures;
+        assert_eq!(fixtures.len(), 1);
+        assert_eq!(fixtures[0].kind, FixtureKind::Roller);
+    }
+
+    #[test]
+    fn a_roller_and_a_fixed_support_get_their_own_default_names() {
+        let mut doc = doc_with_part();
+        let study = doc.active_study().unwrap().clone();
+        let mut fixed = FixtureEditor::new(doc.project(), &study);
+        fixed.faces.insert(FaceId(1));
+        doc.apply(fixed.command(&study).unwrap().unwrap()).unwrap();
+        let roller = FixtureEditor::new_of(doc.project(), &study, SupportType::Roller);
+        assert_eq!(roller.name, "Roller 1");
+        let fixed_again = FixtureEditor::new(doc.project(), &study);
+        assert_eq!(fixed_again.name, "Fixed 2");
     }
 
     #[test]

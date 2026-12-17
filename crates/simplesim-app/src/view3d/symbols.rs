@@ -1,22 +1,28 @@
-//! Fixture and load symbols: small green cones on fixed faces, red arrows for forces and
-//! red arrows normal to the face for pressure. Drawn as 3D shapes at the face centres,
+//! Fixture and load symbols: small green cones on fixed faces, blue cones on roller faces,
+//! red arrows for forces and red arrows normal to the face for pressure. Drawn as 3D shapes at the face centres,
 //! sized from the part's bounding box.
 
 use glam::Vec3;
-use simplesim_core::{FaceId, ForceDirection, LoadKind, PartId, Project, Study, Target};
+use simplesim_core::{
+    FaceId, FixtureKind, ForceDirection, LoadKind, PartId, Project, Study, Target,
+};
 
 use super::scene::{PartDisplay, Vertex};
 
 /// Colour of fixture cones (green).
 pub const FIXTURE_COLOR: [f32; 3] = [0.10, 0.62, 0.25];
+/// Colour of roller cones (blue), so a roller reads differently from a fixed support.
+pub const ROLLER_COLOR: [f32; 3] = [0.12, 0.42, 0.85];
 /// Colour of load arrows (red).
 pub const LOAD_COLOR: [f32; 3] = [0.85, 0.14, 0.14];
 
 /// What a symbol stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
-    /// A fixture (any kind): a green cone with its tip on the face.
+    /// A fixed support (and the other fixture kinds): a green cone with its tip on the face.
     Fixture,
+    /// A roller support: a blue cone with its tip on the face.
+    Roller,
     /// A force: a red arrow along the force.
     Force,
     /// A pressure: a red arrow into the face (or out of it for suction).
@@ -99,11 +105,15 @@ pub fn symbols_for(
     let mut out = Vec::new();
     if let Some(cell) = project.fixture_cell(study.fixture_cell) {
         for fixture in cell.fixtures.iter().filter(|f| !f.suppressed) {
-            // All fixture kinds share the same symbol; the work tree says which kind.
+            // Rollers get their own colour; the other kinds share the fixed-support cone.
+            let kind = match fixture.kind {
+                FixtureKind::Roller => SymbolKind::Roller,
+                _ => SymbolKind::Fixture,
+            };
             for face in target_faces(project, &fixture.target, part) {
                 if let Some((anchor, normal)) = anchor_on_face(project, part, face, display) {
                     out.push(Symbol {
-                        kind: SymbolKind::Fixture,
+                        kind,
                         anchor,
                         direction: normal,
                         normal,
@@ -220,15 +230,20 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for s in symbols {
         match s.kind {
-            SymbolKind::Fixture => {
+            SymbolKind::Fixture | SymbolKind::Roller => {
                 // Cone standing on the face: tip on the surface, opening outwards.
+                let color = if s.kind == SymbolKind::Roller {
+                    ROLLER_COLOR
+                } else {
+                    FIXTURE_COLOR
+                };
                 cone(
                     &mut out,
                     s.anchor,
                     s.direction,
                     length * 0.45,
                     length * 0.2,
-                    FIXTURE_COLOR,
+                    color,
                 );
             }
             SymbolKind::Force | SymbolKind::Pressure => {
@@ -361,6 +376,29 @@ mod tests {
         assert!(verts.iter().any(|v| v.tint[..3] == FIXTURE_COLOR));
         assert!(verts.iter().any(|v| v.tint[..3] == LOAD_COLOR));
         assert!(verts.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
+    }
+
+    #[test]
+    fn a_roller_gets_its_own_blue_symbol() {
+        let (mut s, part, display) = project_with_box();
+        let study = s.project().studies[0].id;
+        s.apply(Command::AddFixture {
+            study,
+            name: "Roller 1".into(),
+            target: Target::Faces {
+                part,
+                faces: vec![FaceId(1)],
+            },
+            kind: FixtureKind::Roller,
+        })
+        .unwrap();
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], part, &display);
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].kind, SymbolKind::Roller);
+        let verts = symbol_vertices(&syms, display.radius);
+        assert!(verts.iter().any(|v| v.tint[..3] == ROLLER_COLOR));
+        assert!(verts.iter().all(|v| v.tint[..3] != FIXTURE_COLOR));
     }
 
     #[test]

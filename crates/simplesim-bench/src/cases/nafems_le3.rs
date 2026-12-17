@@ -15,9 +15,9 @@ const R: f64 = 10_000.0;
 const T: f64 = 40.0;
 /// Radius of the patch that stands in for a point load (mm).
 const PATCH: f64 = 100.0;
-/// Force on each patch in the quarter model (N): half of the full model's 2 kN, because
-/// each load sits on a symmetry plane.
-const PATCH_FORCE: f64 = 1_000.0;
+/// Force on each patch in the quarter model (N): the 2 kN of the published quarter-model
+/// description (see the case sheet of [`nafems_le3`]).
+const PATCH_FORCE: f64 = 2_000.0;
 
 /// The quarter hemisphere (x, y, z >= 0, dome up, equator at z = 0) with a round patch
 /// marked on its outer face at A = (R, 0, 0) and at C = (0, R, 0).
@@ -99,9 +99,10 @@ fn patch_pick(at_c: bool) -> FacePick {
         .with_centre(centre)
 }
 
-/// NAFEMS LE3: a thin hemispherical shell, R = 10 m, wall 0.04 m, loaded by four radial
-/// point forces of 2 kN at the equator (outward at two opposite points, inward at the two
-/// points 90 degrees away). Modelled as one quarter with symmetry rollers. Tracked, not
+/// NAFEMS LE3: a thin hemispherical shell, R = 10 m, wall 0.04 m, loaded by radial point
+/// forces at the equator (outward at two opposite points, inward at the two points 90
+/// degrees away; 2 kN on each quarter of the model, see below). Modelled as one quarter
+/// with symmetry rollers. Tracked, not
 /// gated.
 ///
 /// Case sheet
@@ -125,11 +126,16 @@ fn patch_pick(at_c: bool) -> FacePick {
 /// * Loads: a point load needs a point, and a solid has none (the answer under a true
 ///   point load is not finite). So each load is the equivalent total force spread
 ///   evenly over a round patch of radius 100 mm (2.5 wall thicknesses; the quarter of it
-///   inside the model is a quarter disc) on the outer face: 1 kN along +X on the patch at
-///   A = (R, 0, 0) and 1 kN along -Y on the patch at C = (0, R, 0). These are half of the
-///   2 kN of the full model because the two loads sit on symmetry planes and are shared
-///   with the mirror quarter. The patch is cut in the geometry (imprint), not meshed
-///   specially; with a coarse mesh the patch is only a few elements wide.
+///   inside the model is a quarter disc) on the outer face: 2 kN along +X on the patch at
+///   A = (R, 0, 0) and 2 kN along -Y on the patch at C = (0, R, 0). Why 2 kN and not
+///   1 kN: the published quarter-model description has 2 kN on each quarter, and the
+///   Altair OptiStruct listing (OS-V 0030) describes the full hemisphere as two pairs
+///   of 4000 N, which is 4 kN across the symmetry plane = 2 kN on each half. (The first
+///   version of this case used 1 kN, reading the 2 kN as the full-model load; the
+///   Tet10 fine result was then 91.7 mm, about half the target, and the two listings
+///   above say that reading was wrong.) Both listings are secondary and unverified. The
+///   patch is cut in the geometry (imprint), not meshed specially; with a coarse mesh
+///   the patch is only a few elements wide.
 /// * Measure: ux at A on the mid-surface, point (R, 0, 0) = (10 000, 0, 0) mm,
 ///   0.185 m = 185 mm. The patch spreads the load, so the value read at the middle of the
 ///   patch differs a little from a true point load; this is part of why the case is not
@@ -253,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn the_loads_are_a_quarter_of_the_published_ones_in_the_right_directions() {
+    fn the_loads_are_the_published_quarter_model_ones_in_the_right_directions() {
         let c = nafems_le3();
         let force = |i: usize| match &c.loads[i].kind {
             LoadKind::Force {
@@ -262,7 +268,7 @@ mod tests {
             } => (force.x, force.y, force.z),
             _ => (0.0, 0.0, 0.0),
         };
-        assert_eq!(force(0), (1000.0, 0.0, 0.0));
-        assert_eq!(force(1), (0.0, -1000.0, 0.0));
+        assert_eq!(force(0), (2000.0, 0.0, 0.0));
+        assert_eq!(force(1), (0.0, -2000.0, 0.0));
     }
 }

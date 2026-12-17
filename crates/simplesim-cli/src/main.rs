@@ -1,8 +1,12 @@
-//! Headless SimpleSim command line. Later: run studies, benchmarks and the MCP server.
+//! Headless SimpleSim command line. The work is done in the library (`src/lib.rs`).
 
 fn main() {
-    println!(
-        "simplesim-cli {} (nothing to run yet: see docs/ROADMAP.md)",
-        env!("CARGO_PKG_VERSION")
-    );
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let code = simplesim_cli::run(&args, &mut stdout.lock(), &mut stderr.lock());
+    std::process::exit(code);
 }

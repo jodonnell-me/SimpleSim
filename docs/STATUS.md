@@ -3,8 +3,7 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M0 — Foundations in progress.** Issues #5 (data model), #6 (commands + undo),
-#7 (`.ssim` file), #8 (command line).
+**M0 — Foundations is done** (tagged v0.0.2). Next is M1 — First usable build.
 
 ## Done
 - M0: data model types in `simplesim-core` (units, Z-up, ids, 2D sections and edge
@@ -15,14 +14,25 @@ _Last updated: 2026-12-17_
 - M0: undoable commands (25 kinds) run through a session with unlimited undo/redo;
   every change is checked, refused changes leave the project untouched, linked cells
   and "needs re-run" status are handled — #6 / PR #11.
+- M0: headless command line `simplesim-cli` (`new`, `info`, `run <script.json>`);
+  a failing step saves nothing — #8 / PR #12.
 - Vision, data model, UI, roadmap, benchmarks and agent workflow written down
   (all drafts for owner review).
 - Repository set up: Rust workspace with six empty crates, GPL licence, CI on Windows and
   Linux, "latest build" workflow, `Update SimpleSim.cmd`, agent definitions.
 
 ## Next
-1. M0: the headless command line (#8), then the M0 wrap-up.
-2. LE5 and LE3 benchmark models wait for confirmed dimensions (M3).
+M1 — First usable build (see [ROADMAP](ROADMAP.md)). Suggested order of issues:
+1. Gmsh wrapper in `simplesim-mesh`: fetch/pin Gmsh (open question 6), import STEP/IGES,
+   fill `Part.faces` with face facts and fingerprints (port from FEASolver).
+2. Window shell in `simplesim-app` (egui + wgpu), layout per docs/UI.md, light/dark,
+   resizable panels; Open/Save via the core file module and commands.
+3. Viewport: show the part, orbit/pan/zoom, face picking.
+4. Fixed fixture, force, pressure from picked faces; starter material list.
+5. Automatic Tet4/Tet10 mesh; solver port (Tet4, Tet10) with benchmark tests.
+6. Background run with progress and Cancel; von Mises, displacement, factor-of-safety
+   plots, deformed shape, legend, probe.
+LE5 and LE3 benchmark models still wait for confirmed dimensions (M3).
 
 ## Blockers
 None.

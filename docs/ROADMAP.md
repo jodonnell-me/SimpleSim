@@ -14,11 +14,11 @@ the owner's Claude Pro usage limits (likely one to three weeks in total).
 
 ## M0 — Foundations
 - [x] Repository, licence, CI (Windows + Linux), "latest build" download, agent setup
-- [ ] Data model types (`simplesim-core`), with units (mm, N, MPa) and Z-up, including
+- [x] Data model types (`simplesim-core`), with units (mm, N, MPa) and Z-up, including
       the 2D study settings (used from M4)
-- [ ] Commands + unlimited undo/redo
-- [ ] `.ssim` save/open (format version 1), crash-safe writes
-- [ ] Headless command line: open a project, run commands
+- [x] Commands + unlimited undo/redo
+- [x] `.ssim` save/open (format version 1), crash-safe writes
+- [x] Headless command line: open a project, run commands
 
 ## M1 — First usable build
 Final window layout (adjustable later), only the M1 buttons active.

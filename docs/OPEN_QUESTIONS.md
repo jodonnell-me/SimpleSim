@@ -3,8 +3,9 @@
 Decisions still to make. Claude adds to this list; the owner answers.
 
 1. **NAFEMS targets.** LE5 σxx = −108 MPa and LE3 ux = 0.185 m appear in several vendor
-   manuals (Abaqus Benchmarks §4.2.3/§4.2.5, Ansys VMFEBSTA-LE5, Altair OS-V 0030/0040,
-   ESRD guide). Answered in part 2026-12-17: both are tracked, not gated. Still open:
+   manuals (Abaqus Benchmarks Manual, Ansys Verification Manual, Altair OptiStruct
+   verification, ESRD guide) — seen only in search summaries so far; section numbers are
+   unverified until someone reads the manuals. Answered in part 2026-12-17: both are tracked, not gated. Still open:
    LE5 point A location across the section and mid-surface vs outer sizes; whether LE3
    has an 18° polar hole (those manual sites are blocked in cloud sessions).
 2. ~~**FieldCraft comparison details.**~~ Answered 2026-12-17: nightly, pinned commit,

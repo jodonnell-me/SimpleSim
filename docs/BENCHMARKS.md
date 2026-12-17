@@ -27,13 +27,13 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 |---|---|---|---|
 | LE1 | Quarter elliptic membrane, inner ellipse 2 × 1 m, outer 3.25 × 2.75 m, 0.1 m thick | 10 MPa outward on outer edge | σyy at D (2, 0) = 92.7 MPa |
 | LE10 | Same outline as a solid plate 0.6 m thick | 1 MPa on top face | σyy at D, top = −5.38 MPa |
-| LE5 | Z-section cantilever, 10 m long | Torque 1.2 MN·m by two 0.6 MN flange shear forces at free end | σxx at A (2.5 m from the fixed end, mid-surface) = −108 MPa — **tracked, not gated** |
-| LE3 | Quarter hemisphere R 10 m, 0.04 m thick (18° hole to confirm), E = 68.25 GPa | ±2 kN radial point loads at equator | uₓ at load = 0.185 m — **tracked, not gated** |
+| LE5 | Z-section cantilever, 10 m long | Torque 1.2 MN·m by two 0.6 MN flange shear forces at free end | σxx at A = −108 MPa (A 2.5 m from the fixed end; side of the section and mid-surface vs outer sizes to confirm) — **tracked, not gated** |
+| LE3 | Hemisphere R 10 m, 0.04 m thick, usually modelled as a quarter (18° polar hole to confirm) | ±2 kN radial point loads at equator | uₓ at load = 0.185 m — **tracked, not gated** |
 | LE11 | Solid cylinder/sphere, temperature gradient | Thermal | σzz = −105 MPa (after thermal lands) |
 
    LE5 and LE3 are thin-shell tests: as solid models they are shown on the scoreboard but
    do not gate a build until shell elements exist (owner decision 2026-12-17).
-   Material for LE1/LE10/LE5: E = 210 GPa, ν = 0.3. The NAFEMS document is copyrighted;
+   Material for LE1/LE10/LE5: E = 210 GPa, ν = 0.3. LE3 has its own: E = 68.25 GPa, ν = 0.3. The NAFEMS document is copyrighted;
    geometry is built from published dimensions (in SolidCraft, exported to STEP in
    `verification/models/`) and targets are taken from public verification manuals
    (e.g. Code_Aster, CalculiX, Ansys verification manual).
@@ -64,7 +64,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 - **Every pull request** (GitHub Actions, Windows + Linux): element checks, textbook cases,
   small NAFEMS meshes.
 - **Nightly:** full suite including ~1 M DOF models and FieldCraft; regenerates
-  `docs/SCOREBOARD.md`.
+  `docs/SCOREBOARD.md`. This generated file is the one thing committed straight to `main`,
+  by the nightly workflow (github-actions[bot]); people and agents still use pull requests.
 
 ## Background: other standard sets
 Ansys Verification Manual, Abaqus Benchmarks, Code_Aster and CalculiX test suites hold

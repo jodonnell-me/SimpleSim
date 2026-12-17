@@ -953,3 +953,35 @@ fn a_failing_group_changes_nothing() {
     s.apply_group("Nothing", |_| Ok(())).unwrap();
     assert!(!s.can_undo());
 }
+
+#[test]
+fn a_one_command_group_keeps_its_label_and_groups_track_saves_and_redo() {
+    let mut s = Session::new(Project::new("P"));
+    s.apply_group("Import part 'Bracket'", |g| g.apply(add_part()))
+        .unwrap();
+    s.undo();
+    assert_eq!(s.redo_description(), Some("Import part 'Bracket'"));
+    assert_eq!(s.redo().as_deref(), Some("Import part 'Bracket'"));
+    assert_eq!(s.undo_description(), Some("Import part 'Bracket'"));
+
+    // Saved, then a group: modified; undoing it: not modified.
+    s.mark_saved();
+    assert!(!s.is_modified());
+    s.apply_group("Rename twice", |g| {
+        g.apply(Command::SetProjectName { name: "A".into() })?;
+        g.apply(Command::SetProjectName { name: "B".into() })
+    })
+    .unwrap();
+    assert!(s.is_modified());
+    s.undo();
+    assert!(!s.is_modified());
+    assert!(s.can_redo());
+
+    // A new group clears the redo stack.
+    s.apply_group("Rename", |g| {
+        g.apply(Command::SetProjectName { name: "C".into() })
+    })
+    .unwrap();
+    assert!(!s.can_redo());
+    assert_eq!(s.project().name, "C");
+}

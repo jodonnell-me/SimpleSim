@@ -21,6 +21,16 @@ struct Entry {
     /// The command, or the commands of a group, in order.
     commands: Vec<Command>,
     description: String,
+    /// True for a group: its label is kept on redo (a single command's label is
+    /// rebuilt from the project, so it shows current names).
+    grouped: bool,
+}
+
+/// An undone step waiting to be redone.
+struct Redo {
+    commands: Vec<Command>,
+    description: String,
+    grouped: bool,
 }
 
 /// Applies the commands of a group; see [`Session::apply_group`].
@@ -62,7 +72,7 @@ pub struct Session {
     project: Project,
     undo: Vec<Entry>,
     /// Commands (or groups) that were undone, most recently undone last.
-    redo: Vec<(Vec<Command>, String)>,
+    redo: Vec<Redo>,
     /// Undo depth at the last save/open; `None` if that state is no longer reachable.
     saved_depth: Option<usize>,
 }
@@ -96,6 +106,7 @@ impl Session {
             before,
             commands: vec![cmd],
             description: outcome.description.clone(),
+            grouped: false,
         });
         self.redo.clear();
         Ok(outcome)
@@ -104,7 +115,8 @@ impl Session {
     /// Applies several commands as one undoable step labelled `description`.
     ///
     /// `f` applies the commands through [`Group::apply`] and may read the project in
-    /// between (for ids created by earlier commands). If `f` returns an error, or a
+    /// between (for ids created by earlier commands). Each command must leave the project
+    /// valid, as with [`Session::apply`]. If `f` returns an error, or a
     /// command is refused, the project is unchanged and nothing is added to the history.
     /// A group with no commands changes nothing and adds no undo step.
     pub fn apply_group<T>(
@@ -128,6 +140,7 @@ impl Session {
             before,
             commands: group.commands,
             description: description.into(),
+            grouped: true,
         });
         self.redo.clear();
         Ok(value)
@@ -144,28 +157,33 @@ impl Session {
     pub fn undo(&mut self) -> Option<String> {
         let entry = self.undo.pop()?;
         self.project = entry.before;
-        self.redo.push((entry.commands, entry.description.clone()));
+        self.redo.push(Redo {
+            commands: entry.commands,
+            description: entry.description.clone(),
+            grouped: entry.grouped,
+        });
         Some(entry.description)
     }
 
     /// Redoes the last undone command (or group); returns what was redone.
     pub fn redo(&mut self) -> Option<String> {
-        let (commands, stored) = self.redo.last()?;
+        let step = self.redo.last()?;
         let mut work = self.project.clone();
-        let mut description = stored.clone();
-        for cmd in commands {
+        let mut description = step.description.clone();
+        for cmd in &step.commands {
             let outcome = apply_command(&mut work, cmd).ok()?;
             check(&work).ok()?;
-            if commands.len() == 1 {
+            if !step.grouped {
                 description = outcome.description;
             }
         }
-        let (commands, _) = self.redo.pop()?;
+        let step = self.redo.pop()?;
         let before = std::mem::replace(&mut self.project, work);
         self.undo.push(Entry {
             before,
-            commands,
+            commands: step.commands,
             description: description.clone(),
+            grouped: step.grouped,
         });
         Some(description)
     }
@@ -187,7 +205,7 @@ impl Session {
 
     /// Label of the command that redo would re-apply.
     pub fn redo_description(&self) -> Option<&str> {
-        self.redo.last().map(|(_, d)| d.as_str())
+        self.redo.last().map(|r| r.description.as_str())
     }
 
     /// True if the project differs from the last saved or opened state (by undo position).

@@ -6,6 +6,11 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: linear static solver (`simplesim_solver::{solve, run_study}`), Tet4 and Tet10,
+  faer sparse Cholesky; fixed fixture, force (vector/normal, total/per face) and pressure
+  as consistent loads. Benchmarks: patch tests (1e-8), bar in tension (0.1 %), cantilever
+  Tet10 tip vs Timoshenko 0.80 % (gate 2 %), stress at L/2 0.21 % (gate 5 %), force
+  balance; Tet4 cantilever error recorded, not gated — #16 / PR #23.
 - M1: automatic volume mesh (`simplesim_mesh::mesh_part`): Tet4 draft / Tet10 high quality
   with curved mid nodes, outward boundary triangles per CAD face, progress and Cancel
   between Gmsh steps — #18 / PR #27.

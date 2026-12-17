@@ -455,6 +455,7 @@ fn solve_with_extra(
         von_mises,
         reaction_total,
         applied_total,
+        ..
     } = simplesim_solver::solve_with_extra_constraints(
         &SolveInput {
             mesh: &mesh,

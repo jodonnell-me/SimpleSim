@@ -13,9 +13,9 @@ use simplesim_mesh::Solid;
 /// section 2.2): sigma = F / A = 10 000 / 100 = 100 MPa and delta = F L / (E A) =
 /// 10 000 * 100 / (200 000 * 100) = 0.05 mm.
 ///
-/// Poisson's ratio is 0 so that the fully fixed end cannot hold back the sideways
-/// contraction: only then are both answers exact for a bar with a fixed end. (A bar with
-/// nu = 0.3 needs a roller support; that variant comes with the roller fixture.)
+/// Poisson's ratio is 0.3. The bar is held by rollers on its faces at x = 0, y = 0 and
+/// z = 0 (each face slides in its own plane), so it contracts sideways freely and both
+/// answers are exact.
 pub fn bar() -> Case {
     Case {
         name: "bar".into(),
@@ -25,15 +25,22 @@ pub fn bar() -> Case {
         geometry: Geometry::Built(Solid::cuboid([0.0; 3], [100.0, 10.0, 10.0])),
         material: MaterialSpec {
             youngs_modulus: 200_000.0,
-            poisson_ratio: 0.0,
+            poisson_ratio: 0.3,
             density: 7.85e-9,
             yield_strength: Some(250.0),
         },
-        fixtures: vec![FixtureSpec {
-            name: "Wall".into(),
-            faces: vec![FacePick::plane([-1.0, 0.0, 0.0], 0.0)],
-            kind: FixtureKind::Fixed,
-        }],
+        fixtures: [
+            ("X wall", [-1.0, 0.0, 0.0]),
+            ("Y wall", [0.0, -1.0, 0.0]),
+            ("Z wall", [0.0, 0.0, -1.0]),
+        ]
+        .into_iter()
+        .map(|(name, normal)| FixtureSpec {
+            name: name.into(),
+            faces: vec![FacePick::plane(normal, 0.0)],
+            kind: FixtureKind::Roller,
+        })
+        .collect(),
         loads: vec![LoadSpec {
             name: "Pull".into(),
             faces: vec![FacePick::plane([1.0, 0.0, 0.0], 100.0)],

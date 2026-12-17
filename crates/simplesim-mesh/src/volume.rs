@@ -1,0 +1,316 @@
+//! Automatic tetrahedral volume mesh of a part: Tet4 (draft) or Tet10 (high quality).
+//!
+//! Ported from FEASolver's `fea-gmsh` (`mesh_file`, `auto_size`), with the output
+//! converted to SimpleSim's [`FeMesh`]. Gmsh cannot be interrupted while it generates a
+//! mesh, so Cancel is checked between the steps (before and after reading the file,
+//! meshing and collecting the elements); a very large mesh therefore finishes its
+//! current step before the run stops.
+//!
+//! Mesh controls (`MeshSettings::controls`) are milestone M6 and are ignored here.
+
+use std::collections::{BTreeMap, HashMap};
+
+use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
+use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part};
+
+use crate::MeshError;
+use crate::fit::{norm, sub};
+use crate::import::{TempFile, cad_extension, open_solid};
+use crate::session::Session;
+use crate::tet10_mids_from_gmsh;
+
+/// Share of the whole run that meshing accounts for (progress fraction 0 to this).
+const MESHING_SHARE: f64 = 0.3;
+/// Elements per full circle on curved edges when the settings give no value.
+const DEFAULT_CURVATURE: u32 = 12;
+/// Gmsh element type numbers (gmsh.model.mesh.getElementsByType).
+const GMSH_TRI3: i32 = 2;
+const GMSH_TET4: i32 = 4;
+const GMSH_TRI6: i32 = 9;
+const GMSH_TET10: i32 = 11;
+
+/// The automatic global element size (mm) for a part whose bounding box has diagonal
+/// `diagonal` (mm): about 25 elements along the diagonal, rounded to two significant
+/// figures (FEASolver's `auto_size`). Curved parts are refined further by the curvature
+/// setting. Returns `diagonal` unchanged when it is not a positive finite number.
+pub fn auto_size(diagonal: f64) -> f64 {
+    round2(diagonal / 25.0)
+}
+
+fn round2(v: f64) -> f64 {
+    if v <= 0.0 || !v.is_finite() {
+        return v;
+    }
+    let p = 10f64.powf(v.log10().floor() - 1.0);
+    (v / p).round() * p
+}
+
+fn check_cancel(control: &RunControl) -> Result<(), MeshError> {
+    if control.is_cancelled() {
+        Err(MeshError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn set_progress(control: &RunControl, fraction: f64) {
+    control.update(|p| {
+        p.stage = Stage::Meshing;
+        p.fraction = fraction * MESHING_SHARE;
+    });
+}
+
+/// Make the volume mesh of `part` with `settings`.
+///
+/// * The part's embedded STEP/IGES bytes are loaded into Gmsh (lengths in mm).
+/// * [`ElementOrder::Linear`] gives Tet4; [`ElementOrder::Quadratic`] gives Tet10 whose
+///   mid-edge nodes lie on the CAD geometry (curved edges), stored in
+///   [`simplesim_core::run::TET_EDGES`] order (Gmsh's last two edges are swapped, see
+///   [`tet10_mids_from_gmsh`]).
+/// * Size: [`MeshSize::Auto`] uses [`auto_size`]; `Value { size }` is the largest
+///   element size (mm). `min_size` is the smallest size curvature refinement may reach
+///   (default a tenth of the size). `curvature` is the number of elements per full
+///   circle (default 12; 0 turns curvature refinement off).
+/// * Every tetrahedron has positive volume, and `face_tris` holds the boundary triangles
+///   of each CAD face ([`FaceId`] = Gmsh surface tag, as in
+///   [`import_cad`](crate::import_cad)) wound counter-clockwise seen from outside.
+/// * Progress: `Stage::Meshing`, fraction 0 to 0.3 of the whole run, with `nodes` and
+///   `elements` set when done. A cancelled `control` gives [`MeshError::Cancelled`].
+///
+/// The returned mesh has passed [`FeMesh::validate`].
+pub fn mesh_part(
+    part: &Part,
+    settings: &MeshSettings,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
+    check_cancel(control)?;
+    set_progress(control, 0.0);
+    let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
+    if let MeshSize::Value { size } = settings.size
+        && !(size > 0.0 && size.is_finite())
+    {
+        return Err(MeshError::Input(format!(
+            "The element size must be more than zero, not {size} mm."
+        )));
+    }
+    if let Some(m) = settings.min_size
+        && !(m > 0.0 && m.is_finite())
+    {
+        return Err(MeshError::Input(format!(
+            "The smallest element size must be more than zero, not {m} mm."
+        )));
+    }
+    let file = TempFile::write(&ext, &part.step.bytes)?;
+    let mut s = Session::new()?;
+    s.logger_start()?;
+    let result = mesh_in_session(&mut s, file.path(), settings, control);
+    let log = s.logger_take();
+    let _ = s.clear();
+    if matches!(result, Err(MeshError::Gmsh(_))) {
+        // A failed read can leave the STEP parser unusable for later files.
+        let _ = s.reset();
+    }
+    let mesh = result.map_err(|e| match e {
+        MeshError::Gmsh(msg) => {
+            let errors: Vec<&str> = log
+                .iter()
+                .filter(|l| l.starts_with("Error"))
+                .map(String::as_str)
+                .collect();
+            if errors.is_empty() {
+                MeshError::Gmsh(msg)
+            } else {
+                MeshError::Gmsh(errors.join("; "))
+            }
+        }
+        other => other,
+    })?;
+    check_cancel(control)?;
+    mesh.validate().map_err(MeshError::Gmsh)?;
+    control.update(|p| {
+        p.stage = Stage::Meshing;
+        p.fraction = MESHING_SHARE;
+        p.nodes = Some(mesh.nodes.len());
+        p.elements = Some(mesh.tets.len());
+    });
+    Ok(mesh)
+}
+
+fn mesh_in_session(
+    s: &mut Session,
+    path: &std::path::Path,
+    settings: &MeshSettings,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
+    let quadratic = settings.element == ElementOrder::Quadratic;
+    let mut volumes = open_solid(s, path, false)?;
+    if volumes.is_empty() {
+        volumes = open_solid(s, path, true)?;
+    }
+    check_cancel(control)?;
+    set_progress(control, 0.1);
+    let volume = match volumes.as_slice() {
+        [] => {
+            return Err(MeshError::Input(
+                "SimpleSim could not find a solid body in this part.".into(),
+            ));
+        }
+        [(_, tag)] => *tag,
+        many => {
+            return Err(MeshError::Input(format!(
+                "This part has {} solid bodies. SimpleSim 0.1 handles one body per part.",
+                many.len()
+            )));
+        }
+    };
+    let (lo, hi) = s.bounding_box(-1, -1)?;
+    let diag = norm(sub(hi, lo));
+    if !(diag > 0.0 && diag.is_finite()) {
+        return Err(MeshError::Input("The part has no size.".into()));
+    }
+    let size = match settings.size {
+        MeshSize::Auto => auto_size(diag),
+        MeshSize::Value { size } => size,
+    };
+    let min_size = settings.min_size.unwrap_or(size / 10.0).min(size);
+    let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
+    let surfaces: Vec<i32> = s.entities(2)?.into_iter().map(|(_, t)| t).collect();
+
+    // Gmsh options persist between runs, so set every one we rely on.
+    s.set_number("Mesh.MeshSizeMax", size)?;
+    s.set_number("Mesh.MeshSizeMin", min_size)?;
+    s.set_number("Mesh.MeshSizeFactor", 1.0)?;
+    s.set_number("Mesh.MeshSizeFromCurvature", f64::from(curvature))?;
+    s.set_number("Mesh.MeshSizeExtendFromBoundary", 1.0)?;
+    s.set_number("Mesh.ElementOrder", if quadratic { 2.0 } else { 1.0 })?;
+    // Mid nodes follow the CAD geometry, not the straight chords.
+    s.set_number("Mesh.SecondOrderLinear", 0.0)?;
+    // Untangle curved elements with negative Jacobians (only touches bad ones).
+    s.set_number("Mesh.HighOrderOptimize", if quadratic { 2.0 } else { 0.0 })?;
+    s.set_number("Mesh.Optimize", 1.0)?;
+    s.set_number("Mesh.SaveAll", 0.0)?;
+    check_cancel(control)?;
+    s.generate(3)?;
+    check_cancel(control)?;
+    set_progress(control, 0.8);
+
+    let (tags, coords) = s.nodes()?;
+    let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
+    let (tet_type, tet_n) = if quadratic {
+        (GMSH_TET10, 10)
+    } else {
+        (GMSH_TET4, 4)
+    };
+    let raw_tets = s.element_nodes(tet_type, volume)?;
+    check_cancel(control)?;
+    let (tri_type, tri_n) = if quadratic {
+        (GMSH_TRI6, 6)
+    } else {
+        (GMSH_TRI3, 3)
+    };
+    let mut raw_tris: Vec<(i32, Vec<usize>)> = Vec::with_capacity(surfaces.len());
+    for &tag in &surfaces {
+        raw_tris.push((tag, s.element_nodes(tri_type, tag)?));
+    }
+    check_cancel(control)?;
+    build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)
+}
+
+/// Convert Gmsh's node tags and element lists into an [`FeMesh`]: compact node numbers
+/// (in tag order, so the result is deterministic), mid nodes in [`simplesim_core::run::TET_EDGES`] order,
+/// positive tetrahedra, and boundary triangles wound outward.
+fn build_mesh(
+    xyz: &HashMap<usize, Point>,
+    raw_tets: &[usize],
+    tet_n: usize,
+    raw_tris: &[(i32, Vec<usize>)],
+    tri_n: usize,
+    quadratic: bool,
+) -> Result<FeMesh, MeshError> {
+    // Only nodes some tetrahedron uses are kept.
+    let mut used: Vec<usize> = raw_tets.to_vec();
+    used.sort_unstable();
+    used.dedup();
+    let mut index: HashMap<usize, usize> = HashMap::with_capacity(used.len());
+    let mut nodes: Vec<Point> = Vec::with_capacity(used.len());
+    for tag in used {
+        let p = xyz
+            .get(&tag)
+            .ok_or_else(|| MeshError::Gmsh(format!("Gmsh gave no position for node {tag}")))?;
+        index.insert(tag, nodes.len());
+        nodes.push(*p);
+    }
+    let node = |tag: usize| -> Result<usize, MeshError> {
+        index
+            .get(&tag)
+            .copied()
+            .ok_or_else(|| MeshError::Gmsh(format!("a face uses node {tag}, which no element has")))
+    };
+
+    let mut tets: Vec<[usize; 4]> = Vec::with_capacity(raw_tets.len() / tet_n.max(1));
+    let mut mid: Vec<[usize; 6]> = Vec::new();
+    for c in raw_tets.chunks_exact(tet_n) {
+        let mut t = [node(c[0])?, node(c[1])?, node(c[2])?, node(c[3])?];
+        let mut m = if quadratic {
+            let g = [
+                node(c[4])?,
+                node(c[5])?,
+                node(c[6])?,
+                node(c[7])?,
+                node(c[8])?,
+                node(c[9])?,
+            ];
+            tet10_mids_from_gmsh(g)
+        } else {
+            [0; 6]
+        };
+        if tet_volume(&nodes, &t) < 0.0 {
+            // Swapping corners 1 and 2 flips the orientation; the edges 0-1 and 0-2,
+            // and 1-3 and 2-3, trade places.
+            t.swap(1, 2);
+            m = [m[2], m[1], m[0], m[3], m[5], m[4]];
+        }
+        tets.push(t);
+        if quadratic {
+            mid.push(m);
+        }
+    }
+
+    // Opposite corner of every triangle of a tetrahedron, to orient boundary triangles.
+    let mut opposite: HashMap<[usize; 3], usize> = HashMap::new();
+    for t in &tets {
+        for k in 0..4 {
+            let mut f = [t[(k + 1) % 4], t[(k + 2) % 4], t[(k + 3) % 4]];
+            f.sort_unstable();
+            opposite.insert(f, t[k]);
+        }
+    }
+    let mut face_tris: BTreeMap<FaceId, Vec<[usize; 3]>> = BTreeMap::new();
+    for (tag, flat) in raw_tris {
+        let mut list = Vec::with_capacity(flat.len() / tri_n.max(1));
+        for c in flat.chunks_exact(tri_n) {
+            let mut tri = [node(c[0])?, node(c[1])?, node(c[2])?];
+            let mut key = tri;
+            key.sort_unstable();
+            let Some(&apex) = opposite.get(&key) else {
+                return Err(MeshError::Gmsh(
+                    "a surface triangle does not belong to any element".into(),
+                ));
+            };
+            // Outward: the tetrahedron's fourth corner is on the inner side.
+            let (a, b, c3, d) = (nodes[tri[0]], nodes[tri[1]], nodes[tri[2]], nodes[apex]);
+            let n = crate::fit::cross(sub(b, a), sub(c3, a));
+            if crate::fit::dot(n, sub(d, a)) > 0.0 {
+                tri.swap(1, 2);
+            }
+            list.push(tri);
+        }
+        face_tris.insert(FaceId(*tag as u32), list);
+    }
+    Ok(FeMesh {
+        nodes,
+        tets,
+        mid,
+        face_tris,
+    })
+}

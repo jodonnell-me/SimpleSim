@@ -6,6 +6,15 @@ _Last updated: 2026-12-17_
 **M1 — First usable build is in progress.** M1 setup is done: libraries approved, Rust minimum 1.95, Gmsh fetched in CI, shared mesh/result types in `simplesim-core::run`. (M0 is version 0.0.2; its git tag `v0.0.2` still needs to be made from the GitHub Releases page.)
 
 ## Done
+- M1: automatic volume mesh (`simplesim_mesh::mesh_part`): Tet4 draft / Tet10 high quality
+  with curved mid nodes, outward boundary triangles per CAD face, progress and Cancel
+  between Gmsh steps — #18 / PR #27.
+- M1: Windows package bundles Gmsh 4.13.1 (licence + source note; releases attach the
+  Gmsh source); `simplesim-cli import` and `simplesim-cli gmsh`; the latest-build check
+  opens `bracket.step` from the packaged build — #25.
+- M1: Gmsh wrapper and STEP/IGES import (`simplesim_mesh::import_cad`): one solid per
+  part, face facts (type, area, centre, outward normal, fitted cylinder axis/radius) and
+  stable fingerprints, coarse display mesh with CAD edges — #15 / PR #22.
 - M1: setup — owner decisions recorded, workspace dependencies, Gmsh 4.13.1 in CI
   (`scripts/fetch-gmsh.*`; `scripts/fetch-gmsh-pypi.sh` for cloud sessions that cannot
   reach gmsh.info), `simplesim_core::run` (DisplayMesh, FeMesh, RunResults, RunControl,
@@ -44,6 +53,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-17 | Automatic mesh size kept as in FEASolver (bounding diagonal / 25, 12 elements per circle): bracket.step gives ~1.9 k Tet4 nodes in 0.2 s. A finer default would be an accuracy/speed trade-off for the owner; revisit with the M3 benchmarks. |
 | 2026-12-17 | Owner approved M1 libraries: Gmsh 4.13.1 SDK (GPL-2.0-or-later with an extra-permission exception; bundled, source published with releases), libloading (ISC), eframe/egui/egui-wgpu 0.38 + wgpu (MIT/Apache), glam (MIT/Apache), bytemuck (MIT/Apache/Zlib), faer (MIT), rfd (MIT), egui-phosphor (MIT/Apache), approx (tests, MIT/Apache). |
 | 2026-12-17 | Minimum Rust raised from 1.85 to 1.95 (needed by egui 0.38; owner OK). |
 | 2026-12-17 | Gmsh pinned at 4.13.1 (open question 6). Toolbar icons: Phosphor (open question 4). Result colour scale: Viridis by default, with a toggle for rainbow. |

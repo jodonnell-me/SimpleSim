@@ -9,6 +9,9 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+simplesim-core.workspace = true
+faer.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

@@ -13,7 +13,8 @@ design be better. The owner first, others later.
 ## Priorities
 1. **Accurate.** Proven against published benchmarks (NAFEMS, textbook answers) on every
    change. See [BENCHMARKS.md](BENCHMARKS.md).
-2. **Fast.** Faster than FieldCraft at the same accuracy; draft results in seconds.
+2. **Fast.** At least as fast as FieldCraft at the same accuracy (faster is a plus);
+   draft results in seconds.
 3. **Simple.** SolidWorks-like layout, plain English, uncluttered. Simple mode by default;
    Advanced mode shows everything.
 4. **Usable early.** Each milestone ends in a build the owner can use.

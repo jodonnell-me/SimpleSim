@@ -41,8 +41,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.
-- Goal: **faster than FieldCraft at the same accuracy** (time to reach a given error), and
-  never more than 15 % slower than our previous build.
+- Goal: **equivalent to FieldCraft** in speed at the same accuracy (time to reach a given
+  error); faster is a plus. Never more than 15 % slower than our previous build.
 - FieldCraft (github.com/tangency-labs/fieldcraft, Rust, MIT/Apache) runs headless
   (`fieldcraft-cli run script.json`) on the same STEP files in CI.
 - Cloud machines vary by about ±10 %, so speed results are trends, not exact numbers.

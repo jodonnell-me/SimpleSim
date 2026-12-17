@@ -1,0 +1,564 @@
+//! The set-up editors (`docs/UI.md`, "Left: work tree"). Opening one swaps the work tree
+//! for an editor with ✓ OK and ✗ Cancel at the top, like the SolidWorks PropertyManager.
+//!
+//! The editors are Fixed support ([`fixture`]), Force and Pressure loads ([`load`]) and
+//! Mesh ([`mesh`]). Each builds one core command when OK is clicked, and the command goes
+//! through `Document::apply`, so it can be undone. The window hooks are [`frame`] (each
+//! frame: CAD reads, face clicks), [`handle_action`] (toolbar buttons), [`show`] (the
+//! editor drawing, called from the work tree) and [`tree_menu`] / [`edit_item`] (the
+//! right-click menu and double-click on a tree item).
+
+pub mod fixture;
+pub mod load;
+pub mod mesh;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use egui::{Button, RichText, Ui};
+use egui_phosphor::regular as icons;
+use simplesim_core::{Command, FaceId, FaceKind, Fixture, Load, PartId, Project, Study};
+
+use crate::actions::Action;
+use crate::app::{RightTab, SimpleSimApp};
+use crate::import::{self, ImportDone, ImportJob};
+use crate::view3d::ViewEvent;
+
+pub use fixture::FixtureEditor;
+pub use load::{LoadChoice, LoadEditor};
+pub use mesh::MeshEditor;
+
+/// What an editor says about its current entries: the command OK would apply, `Ok(None)`
+/// when nothing changed, or the plain-English reason OK is off.
+pub type Verdict = Result<Option<Command>, String>;
+
+/// Which button was clicked at the top of an editor this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    /// Nothing was clicked.
+    None,
+    /// ✓ OK.
+    Ok,
+    /// ✗ Cancel.
+    Cancel,
+}
+
+/// One open editor.
+pub enum Editor {
+    /// Fixed support on faces.
+    Fixture(FixtureEditor),
+    /// Force or pressure on faces.
+    Load(LoadEditor),
+    /// Draft or high-quality mesh.
+    Mesh(MeshEditor),
+}
+
+impl Editor {
+    /// The editor's heading.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::Fixture(_) => "Fixed support",
+            Self::Load(e) => match e.choice {
+                LoadChoice::Force => "Force",
+                LoadChoice::Pressure => "Pressure",
+            },
+            Self::Mesh(_) => "Mesh",
+        }
+    }
+
+    /// The faces picked in the viewport, for the editors that pick faces.
+    pub fn picks(&self) -> Option<&BTreeSet<FaceId>> {
+        match self {
+            Self::Fixture(e) => Some(&e.faces),
+            Self::Load(e) => Some(&e.faces),
+            Self::Mesh(_) => None,
+        }
+    }
+
+    fn picks_mut(&mut self) -> Option<&mut BTreeSet<FaceId>> {
+        match self {
+            Self::Fixture(e) => Some(&mut e.faces),
+            Self::Load(e) => Some(&mut e.faces),
+            Self::Mesh(_) => None,
+        }
+    }
+
+    /// The part whose faces can be picked (the study's part when the editor opened).
+    pub fn part(&self) -> Option<PartId> {
+        match self {
+            Self::Fixture(e) => e.part,
+            Self::Load(e) => e.part,
+            Self::Mesh(_) => None,
+        }
+    }
+
+    /// What OK would do with the current entries.
+    pub fn verdict(&self, project: &Project, study: &Study) -> Verdict {
+        match self {
+            Self::Fixture(e) => e.command(study),
+            Self::Load(e) => e.command(project, study),
+            Self::Mesh(e) => e.command(project, study),
+        }
+    }
+
+    fn draw(&mut self, project: &Project, ui: &mut Ui, verdict: &Verdict) -> Click {
+        match self {
+            Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
+            Self::Load(e) => load::draw(e, project, ui, verdict),
+            Self::Mesh(e) => mesh::draw(e, ui, verdict),
+        }
+    }
+}
+
+/// Everything the set-up editors and the CAD import keep between frames. Lives in the app.
+#[derive(Default)]
+pub struct Setup {
+    /// A CAD file being read on a background thread, if any.
+    pub import: Option<ImportJob>,
+    /// The editor that is open, if any.
+    pub editor: Option<Editor>,
+    /// The search text of the Materials tab.
+    pub material_filter: String,
+}
+
+impl Setup {
+    /// Forgets the open editor and any import in progress (a project was opened or
+    /// started, so their ids no longer mean anything).
+    pub fn reset(&mut self) {
+        self.import = None;
+        self.editor = None;
+    }
+}
+
+/// Plain-English text for a face: "Face 12 (plane)".
+pub fn face_label(id: FaceId, kind: Option<FaceKind>) -> String {
+    let word = match kind {
+        Some(FaceKind::Plane) => "plane",
+        Some(FaceKind::Cylinder) => "cylinder",
+        Some(FaceKind::Cone) => "cone",
+        Some(FaceKind::Sphere) => "sphere",
+        Some(FaceKind::Other) | None => "curved or other",
+    };
+    format!("Face {} ({word})", id.0)
+}
+
+/// The effect of a click on a face in the viewport. A plain click adds the face to the
+/// picks; Ctrl-click toggles it (removes it if it is already picked, adds it otherwise).
+pub fn apply_face_click(picks: &mut BTreeSet<FaceId>, face: FaceId, ctrl: bool) {
+    if ctrl && picks.contains(&face) {
+        picks.remove(&face);
+    } else {
+        picks.insert(face);
+    }
+}
+
+/// The first name "base n" (n = 1, 2, ...) that none of `taken` uses.
+pub fn next_name<'a>(base: &str, taken: impl Iterator<Item = &'a str>) -> String {
+    let taken: Vec<&str> = taken.collect();
+    (1..)
+        .map(|n| format!("{base} {n}"))
+        .find(|candidate| !taken.contains(&candidate.as_str()))
+        .unwrap_or_else(|| base.to_owned())
+}
+
+/// Names of all fixtures in the project.
+pub fn fixture_names(project: &Project) -> Vec<String> {
+    project
+        .fixture_cells
+        .iter()
+        .flat_map(|c| c.fixtures.iter().map(|f| f.name.clone()))
+        .collect()
+}
+
+/// Names of all loads in the project.
+pub fn load_names(project: &Project) -> Vec<String> {
+    project
+        .load_cells
+        .iter()
+        .flat_map(|c| c.loads.iter().map(|l| l.name.clone()))
+        .collect()
+}
+
+/// Reads a number typed by the user; `None` if it is not a finite number.
+pub fn value_of(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Shows a number as the user would type it again (exact, without trailing zeros).
+pub fn input_text(value: f64) -> String {
+    format!("{value}")
+}
+
+/// The ✓ OK and ✗ Cancel row at the top of every editor. OK is greyed out while
+/// `verdict` says why it cannot be used, and the reason is shown under the row.
+pub fn header(ui: &mut Ui, title: &str, verdict: &Verdict) -> Click {
+    let mut click = Click::None;
+    ui.label(RichText::new(title).strong().size(15.0));
+    ui.horizontal(|ui| {
+        let ok = ui.add_enabled(verdict.is_ok(), Button::new(format!("{} OK", icons::CHECK)));
+        let ok = match verdict {
+            Err(hint) => ok.on_disabled_hover_text(hint.as_str()),
+            Ok(_) => ok,
+        };
+        if ok.clicked() {
+            click = Click::Ok;
+        }
+        if ui
+            .button(format!("{} Cancel", icons::X))
+            .on_hover_text("Close without changing anything")
+            .clicked()
+        {
+            click = Click::Cancel;
+        }
+    });
+    if let Err(hint) = verdict {
+        ui.label(RichText::new(hint).weak());
+    }
+    click
+}
+
+/// The picked faces: one line each with a × to remove it, and how to pick.
+pub fn face_box(
+    project: &Project,
+    part: Option<PartId>,
+    faces: &mut BTreeSet<FaceId>,
+    ui: &mut Ui,
+) {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Faces").strong());
+    if part.is_none() {
+        ui.label(RichText::new("No part yet. Import a part first.").weak());
+    }
+    let mut remove = None;
+    for id in faces.iter() {
+        let kind = part
+            .and_then(|p| project.part(p))
+            .and_then(|p| p.faces.iter().find(|f| f.id == *id).map(|f| f.kind));
+        ui.horizontal(|ui| {
+            ui.label(face_label(*id, kind));
+            if ui
+                .small_button("×")
+                .on_hover_text("Remove this face")
+                .clicked()
+            {
+                remove = Some(*id);
+            }
+        });
+    }
+    if let Some(id) = remove {
+        faces.remove(&id);
+    }
+    let count = faces.len();
+    let summary = match count {
+        0 => "No faces picked yet.".to_owned(),
+        1 => "1 face picked.".to_owned(),
+        n => format!("{n} faces picked."),
+    };
+    ui.label(RichText::new(summary).weak());
+    ui.label(
+        RichText::new("Click faces in the 3D view to pick them. Ctrl-click removes one.").weak(),
+    );
+}
+
+/// Advances an editor for one frame: CAD reads that finished, face clicks, and the
+/// selection drawn in the viewport. Call every frame, before the panels are drawn.
+pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
+    let finished = app.setup.import.as_mut().and_then(ImportJob::poll);
+    if let Some(done) = finished {
+        app.setup.import = None;
+        finish_import(app, done);
+    }
+    if app.setup.import.is_some() {
+        ctx.request_repaint_after(Duration::from_millis(200));
+    }
+
+    let study_part = app.doc.active_study().and_then(|s| s.part);
+    for event in app.view.take_events() {
+        if let ViewEvent::FaceClick {
+            part,
+            face: Some(face),
+            add,
+        } = event
+            && Some(part) == study_part
+            && let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut)
+        {
+            apply_face_click(picks, face, add);
+        }
+    }
+    app.view.selected_faces = app
+        .setup
+        .editor
+        .as_ref()
+        .and_then(Editor::picks)
+        .cloned()
+        .unwrap_or_default();
+}
+
+/// Starts the toolbar action if it belongs to this module. Returns false otherwise.
+pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
+    match action {
+        Action::ImportPart => start_import(app),
+        Action::Material => {
+            app.right_tab = RightTab::Materials;
+            app.status_note = "Pick a material, then click Assign".into();
+        }
+        Action::AddFixed => open(app, |p, s| Editor::Fixture(FixtureEditor::new(p, s))),
+        Action::AddForce => open(app, |p, s| {
+            Editor::Load(LoadEditor::new(p, s, LoadChoice::Force))
+        }),
+        Action::AddPressure => open(app, |p, s| {
+            Editor::Load(LoadEditor::new(p, s, LoadChoice::Pressure))
+        }),
+        Action::Mesh => open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s))),
+        _ => return false,
+    }
+    true
+}
+
+/// Opens a new editor for the active study, showing the work tree where it appears.
+fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
+    let Some(study) = app.doc.active_study() else {
+        app.error = Some("Add a study before setting up loads, supports or the mesh.".into());
+        return;
+    };
+    let editor = make(app.doc.project(), study);
+    app.setup.editor = Some(editor);
+    app.settings.tree_open = true;
+}
+
+/// Opens the file dialog and starts reading the chosen CAD file.
+fn start_import(app: &mut SimpleSimApp) {
+    if app.setup.import.is_some() {
+        app.status_note = "Wait for the current import to finish".into();
+        return;
+    }
+    let Some(path) = import::pick_cad_path() else {
+        return;
+    };
+    match ImportJob::start(&path) {
+        Ok(job) => {
+            app.status_note = format!("Importing {}…", job.file_name());
+            app.setup.import = Some(job);
+        }
+        Err(message) => app.error = Some(message),
+    }
+}
+
+/// Adds a finished CAD read to the project and frames the new part.
+fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
+    match done.result {
+        Ok(imported) => {
+            let file_name = done.file_name.clone();
+            let simplesim_mesh::ImportedPart { faces, display } = imported;
+            match import::add_part(&mut app.doc, &file_name, done.bytes, faces) {
+                Ok(part) => {
+                    app.parts
+                        .insert_ready(app.doc.project(), part, Arc::new(display));
+                    app.view.zoom_to_fit();
+                    app.status_note = format!("Added part '{}'", import::part_name_for(&file_name));
+                }
+                Err(e) => app.error = Some(format!("Could not add '{file_name}'. {e}")),
+            }
+        }
+        Err(message) => {
+            app.status_note = "Import failed".into();
+            app.error = Some(message);
+        }
+    }
+}
+
+/// True while an editor replaces the work tree.
+pub fn is_open(app: &SimpleSimApp) -> bool {
+    app.setup.editor.is_some()
+}
+
+/// Draws the open editor in place of the work tree. OK applies its command through the
+/// document; Cancel closes it without changes.
+pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let Some(mut editor) = app.setup.editor.take() else {
+        return;
+    };
+    let verdict = match app.doc.active_study() {
+        Some(study) => editor.verdict(app.doc.project(), study),
+        None => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
+    };
+    let click = editor.draw(app.doc.project(), ui, &verdict);
+    match click {
+        Click::None => app.setup.editor = Some(editor),
+        Click::Cancel => {}
+        Click::Ok => match verdict {
+            Ok(Some(command)) => match app.doc.apply(command) {
+                Ok(outcome) => app.status_note = outcome.description,
+                Err(e) => {
+                    app.error = Some(e.to_string());
+                    app.setup.editor = Some(editor);
+                }
+            },
+            Ok(None) => {}
+            Err(_) => app.setup.editor = Some(editor),
+        },
+    }
+}
+
+/// A fixture or load in the project, looked up by its global id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// A fixture.
+    Fixture,
+    /// A load.
+    Load,
+}
+
+/// The fixture with this id, if the project has it.
+fn find_fixture(project: &Project, id: u64) -> Option<&Fixture> {
+    project
+        .fixture_cells
+        .iter()
+        .flat_map(|c| c.fixtures.iter())
+        .find(|f| f.id.0 == id)
+}
+
+/// The load with this id, if the project has it.
+fn find_load(project: &Project, id: u64) -> Option<&Load> {
+    project
+        .load_cells
+        .iter()
+        .flat_map(|c| c.loads.iter())
+        .find(|l| l.id.0 == id)
+}
+
+/// Whether the id is a fixture or a load, and whether it is switched off.
+fn item_state(project: &Project, id: u64) -> Option<(ItemKind, bool)> {
+    if let Some(f) = find_fixture(project, id) {
+        Some((ItemKind::Fixture, f.suppressed))
+    } else {
+        find_load(project, id).map(|l| (ItemKind::Load, l.suppressed))
+    }
+}
+
+/// Opens the editor for an existing fixture or load (double-click, or Edit in the menu).
+/// Items this milestone cannot edit get a plain message instead.
+pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    let project = app.doc.project();
+    let editor = if let Some(f) = find_fixture(project, id) {
+        FixtureEditor::edit(project, study, f).map(Editor::Fixture)
+    } else if let Some(l) = find_load(project, id) {
+        LoadEditor::edit(project, study, l).map(Editor::Load)
+    } else {
+        None
+    };
+    match editor {
+        Some(editor) => {
+            app.setup.editor = Some(editor);
+            app.settings.tree_open = true;
+        }
+        None => app.status_note = "This item is changed in a later version".into(),
+    }
+}
+
+/// The right-click menu of a fixture or load in the work tree: Edit, Suppress or
+/// Restore, Delete.
+pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
+    let Some((_, suppressed)) = item_state(app.doc.project(), id) else {
+        ui.close();
+        return;
+    };
+    if ui.button("Edit").clicked() {
+        ui.close();
+        edit_item(app, id);
+        return;
+    }
+    let (label, command) = if suppressed {
+        (
+            "Restore",
+            Command::SetSuppressed {
+                id,
+                suppressed: false,
+            },
+        )
+    } else {
+        (
+            "Suppress",
+            Command::SetSuppressed {
+                id,
+                suppressed: true,
+            },
+        )
+    };
+    if ui.button(label).clicked() {
+        ui.close();
+        apply_and_report(app, command);
+    }
+    if ui.button("Delete").clicked() {
+        ui.close();
+        apply_and_report(app, Command::Delete { id });
+    }
+}
+
+/// Applies a command from a menu, reporting the result in the status line or as a message.
+fn apply_and_report(app: &mut SimpleSimApp, command: Command) {
+    match app.doc.apply(command) {
+        Ok(outcome) => app.status_note = outcome.description,
+        Err(e) => app.error = Some(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_plain_click_adds_and_ctrl_click_toggles() {
+        let mut picks = BTreeSet::new();
+        apply_face_click(&mut picks, FaceId(3), false);
+        apply_face_click(&mut picks, FaceId(5), false);
+        assert_eq!(picks.len(), 2);
+        // A plain click on a picked face keeps it picked.
+        apply_face_click(&mut picks, FaceId(3), false);
+        assert!(picks.contains(&FaceId(3)));
+        // Ctrl-click removes it, and a second Ctrl-click adds it back.
+        apply_face_click(&mut picks, FaceId(3), true);
+        assert!(!picks.contains(&FaceId(3)));
+        apply_face_click(&mut picks, FaceId(3), true);
+        assert!(picks.contains(&FaceId(3)));
+    }
+
+    #[test]
+    fn face_labels_name_the_kind() {
+        assert_eq!(
+            face_label(FaceId(12), Some(FaceKind::Plane)),
+            "Face 12 (plane)"
+        );
+        assert_eq!(
+            face_label(FaceId(4), Some(FaceKind::Cylinder)),
+            "Face 4 (cylinder)"
+        );
+        assert_eq!(face_label(FaceId(4), None), "Face 4 (curved or other)");
+    }
+
+    #[test]
+    fn default_names_count_up_past_taken_names() {
+        assert_eq!(next_name("Fixed", std::iter::empty()), "Fixed 1");
+        assert_eq!(
+            next_name("Fixed", ["Fixed 1", "Roof"].into_iter()),
+            "Fixed 2"
+        );
+        assert_eq!(next_name("Force", ["Force 2"].into_iter()), "Force 1");
+    }
+
+    #[test]
+    fn typed_numbers_are_read_and_written_exactly() {
+        assert_eq!(value_of(" 1500 "), Some(1500.0));
+        assert_eq!(value_of("2.5e3"), Some(2500.0));
+        assert_eq!(value_of("abc"), None);
+        assert_eq!(value_of(""), None);
+        assert_eq!(value_of("inf"), None);
+        assert_eq!(input_text(1500.0), "1500");
+        assert_eq!(value_of(&input_text(0.1)), Some(0.1));
+    }
+}

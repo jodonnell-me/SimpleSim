@@ -5,6 +5,7 @@
 use egui::{Area, Color32, Context, Frame, Id, Order, Pos2, ScrollArea, Ui};
 
 use crate::app::SimpleSimApp;
+use crate::editors;
 use crate::settings::TreeStyle;
 use crate::status::{TreeRow, tree_rows};
 
@@ -35,8 +36,13 @@ pub fn panel(app: &mut SimpleSimApp, ui: &mut Ui) {
     contents(app, ui);
 }
 
-/// The tree itself: style switch, then one entry per row.
+/// The tree itself: style switch, then one entry per row. While a set-up editor is open it
+/// replaces the tree (`docs/UI.md`, "Editing an item swaps the tree for its editor").
 fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
+    if editors::is_open(app) {
+        editors::show(app, ui);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.strong("Work tree");
         let style = &mut app.settings.tree_style;
@@ -54,12 +60,12 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for row in &rows {
-                draw_row(ui, row, dark);
+                draw_row(app, ui, row, dark);
             }
         });
 }
 
-fn draw_row(ui: &mut Ui, row: &TreeRow, dark: bool) {
+fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
     let (mark, colour) = crate::layout::health_mark(row.health, dark);
     if row.children.is_empty() {
         let response = ui
@@ -78,7 +84,13 @@ fn draw_row(ui: &mut Ui, row: &TreeRow, dark: bool) {
             .default_open(true)
             .show(ui, |ui| {
                 for child in &row.children {
-                    ui.label(&child.name).on_hover_text(&child.summary);
+                    let response = ui.label(&child.name).on_hover_text(&child.summary);
+                    if let Some(id) = child.id {
+                        if response.double_clicked() {
+                            editors::edit_item(app, id);
+                        }
+                        response.context_menu(|ui| editors::tree_menu(app, ui, id));
+                    }
                 }
             });
         header.header_response.on_hover_text(&row.summary);

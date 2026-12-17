@@ -10,6 +10,8 @@ pub mod app;
 pub mod args;
 pub mod document;
 pub mod layout;
+pub mod screenshot;
 pub mod settings;
 pub mod status;
 pub mod summary;
+pub mod view3d;

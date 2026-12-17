@@ -1,4 +1,5 @@
-//! SimpleSim desktop application. Usage: `simplesim [file.ssim]`.
+//! SimpleSim desktop application. Usage: `simplesim [file.ssim]`, or
+//! `simplesim --screenshot out.bmp [file.ssim|file.step]` to draw the 3D view to a file.
 
 use simplesim_app::app::SimpleSimApp;
 use simplesim_app::args::{Start, USAGE, parse, version_line};
@@ -10,6 +11,15 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Ok(Start::Window(file)) => file,
+        Ok(Start::Screenshot { out, input }) => {
+            return match simplesim_app::screenshot::run(&out, input.as_deref()) {
+                Ok(()) => Ok(()),
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
+            };
+        }
         Err(message) => {
             eprintln!("{message}");
             eprintln!("{USAGE}");

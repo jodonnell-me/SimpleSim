@@ -10,11 +10,13 @@
 //! * [`scoreboard`]: the results as Markdown (`docs/SCOREBOARD.md`).
 //! * [`speed`]: the speed models (time, unknowns and peak memory) and the draft against
 //!   high quality comparison.
+//! * [`fieldcraft`]: the nightly FieldCraft time-to-accuracy comparison.
 //! * [`cli`]: the `simplesim-bench` command line.
 
 pub mod case;
 pub mod cases;
 pub mod cli;
+pub mod fieldcraft;
 pub mod gate;
 pub mod run;
 pub mod sample;

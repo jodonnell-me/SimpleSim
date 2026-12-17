@@ -138,6 +138,21 @@ session. The GUI, MCP and command line all use the same commands. Unlimited undo
 including AI changes. In the app, AI changes arrive as **pending** commands that the user
 applies or rejects. Commands are serializable so they can be logged and tested.
 
+Undo uses snapshots of the project (cheap: faces and STEP bytes are `Arc`-shared). Commands
+carry no new ids; ids are allocated on apply and returned in `Outcome::created`. A command
+that would leave the project invalid is refused and changes nothing.
+
+| Group | Commands |
+|---|---|
+| Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
+| Geometry | `AddPart`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
+| Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial` |
+| Studies | `NewStudy`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings` |
+| Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
+| Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
+
+Any command that changes something a study uses sets that study to "needs re-run"; renames do not.
+
 ## The `.ssim` file
 A zip file:
 ```

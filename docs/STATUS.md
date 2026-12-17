@@ -12,13 +12,16 @@ _Last updated: 2026-12-17_
 - M0: `.ssim` save/open — zip with `project.json` + embedded STEP files, format
   version 1, crash-safe write, checksum check on open, migration hook and a frozen
   version-1 sample file — #7 / PR #10.
+- M0: undoable commands (25 kinds) run through a session with unlimited undo/redo;
+  every change is checked, refused changes leave the project untouched, linked cells
+  and "needs re-run" status are handled — #6 / PR #11.
 - Vision, data model, UI, roadmap, benchmarks and agent workflow written down
   (all drafts for owner review).
 - Repository set up: Rust workspace with six empty crates, GPL licence, CI on Windows and
   Linux, "latest build" workflow, `Update SimpleSim.cmd`, agent definitions.
 
 ## Next
-1. M0: commands + undo (#6), then the command line (#8).
+1. M0: the headless command line (#8), then the M0 wrap-up.
 2. LE5 and LE3 benchmark models wait for confirmed dimensions (M3).
 
 ## Blockers

@@ -1,0 +1,1204 @@
+//! Undoable, serializable commands. Every user action is a [`Command`]; the GUI, MCP
+//! and CLI all run them through a [`crate::Session`].
+//!
+//! Commands carry no new ids: ids are allocated from `Project::next_id` while the
+//! command is applied and returned in [`Outcome::created`]. Applying the same commands
+//! to the same project therefore always gives the same ids.
+//!
+//! A command that changes something a study uses (its part, a cell it points at, its
+//! section, a material in its material cell, a group its targets use) sets that study's
+//! status to `NeedsReRun`. Renames do not (they do not change results); suppressing or
+//! un-suppressing a fixture or load does.
+
+use crate::geom::Axis;
+use crate::ids::*;
+use crate::model::*;
+use crate::units::DisplayUnits;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Which "cell" of a study a link, copy or unlink acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellKind {
+    /// The part the study analyses (shared by pointing at the same part).
+    Geometry,
+    /// The material cell.
+    Material,
+    /// The mesh cell.
+    Mesh,
+    /// The fixture cell.
+    Fixtures,
+    /// The load cell.
+    Loads,
+}
+
+impl CellKind {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Geometry => "geometry",
+            Self::Material => "material",
+            Self::Mesh => "mesh settings",
+            Self::Fixtures => "fixtures",
+            Self::Loads => "loads",
+        }
+    }
+}
+
+/// What a successfully applied command did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// Global ids of the objects the command created, in creation order.
+    pub created: Vec<u64>,
+    /// Plain-English label of what was done (also shown in the undo menu).
+    pub description: String,
+}
+
+/// Why a command was refused. Messages are plain English; the project is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CommandError {
+    /// An id does not exist.
+    #[error("There is no {kind} with id {id}.")]
+    NotFound {
+        /// What was being looked for ("study", "part", "item", ...).
+        kind: &'static str,
+        /// The id that was not found.
+        id: u64,
+    },
+    /// Something still uses the object being deleted.
+    #[error("{0}")]
+    InUse(String),
+    /// A cell was asked to unlink but is not shared.
+    #[error("This cell is not linked.")]
+    NotLinked,
+    /// The command is not allowed for another reason.
+    #[error("{0}")]
+    Rejected(String),
+    /// The command would leave the project invalid (message from validation).
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// One undoable action. Serialized as `{"command": "add_fixture", ...}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    /// Renames the project.
+    SetProjectName {
+        /// New name.
+        name: String,
+    },
+    /// Changes the units shown to the user.
+    SetDisplayUnits {
+        /// New display units.
+        units: DisplayUnits,
+    },
+    /// Adds a part. `step.bytes` is not serialized, so a deserialized `AddPart` has
+    /// no file contents; callers (e.g. the CLI) build it from the real file.
+    AddPart {
+        /// Part name.
+        name: String,
+        /// The embedded CAD file.
+        step: StepFile,
+        /// The part's faces.
+        faces: Vec<Face>,
+    },
+    /// Renames any object (including fixtures and loads) by global id.
+    Rename {
+        /// Global id.
+        id: u64,
+        /// New name.
+        name: String,
+    },
+    /// Deletes any object by global id; refused while something still uses it.
+    Delete {
+        /// Global id.
+        id: u64,
+    },
+    /// Suppresses or restores a fixture or load.
+    SetSuppressed {
+        /// Fixture or load id.
+        id: u64,
+        /// New state.
+        suppressed: bool,
+    },
+    /// Adds a named set of faces.
+    AddFaceGroup {
+        /// Group name.
+        name: String,
+        /// The part the faces are on.
+        part: PartId,
+        /// Member faces.
+        faces: Vec<FaceId>,
+    },
+    /// Replaces the faces of a face group.
+    SetFaceGroupFaces {
+        /// The group.
+        id: FaceGroupId,
+        /// New member faces.
+        faces: Vec<FaceId>,
+    },
+    /// Adds a material. The id inside `material` is ignored and replaced.
+    AddMaterial {
+        /// The material.
+        material: Material,
+    },
+    /// Replaces a material's values (the id inside `material` is ignored).
+    UpdateMaterial {
+        /// The material to change.
+        id: MaterialId,
+        /// New values.
+        material: Material,
+    },
+    /// Creates a study with its own new material, mesh, fixture and load cells.
+    NewStudy {
+        /// Study name.
+        name: String,
+        /// 3D or 2D flavour.
+        dimension: Dimension,
+        /// Part to analyse.
+        part: Option<PartId>,
+        /// Section (2D only).
+        section: Option<SectionId>,
+    },
+    /// Changes a study's dimension and section.
+    SetStudyDimension {
+        /// The study.
+        study: StudyId,
+        /// New dimension.
+        dimension: Dimension,
+        /// New section (2D only).
+        section: Option<SectionId>,
+    },
+    /// Changes the part a study analyses.
+    SetStudyPart {
+        /// The study.
+        study: StudyId,
+        /// The part.
+        part: Option<PartId>,
+    },
+    /// Chooses the material in the study's material cell.
+    SetStudyMaterial {
+        /// The study.
+        study: StudyId,
+        /// The material, or none.
+        material: Option<MaterialId>,
+    },
+    /// Replaces the mesh settings in the study's mesh cell.
+    SetMeshSettings {
+        /// The study.
+        study: StudyId,
+        /// New settings.
+        settings: MeshSettings,
+    },
+    /// Adds a fixture to the study's fixture cell.
+    AddFixture {
+        /// The study.
+        study: StudyId,
+        /// Fixture name.
+        name: String,
+        /// What it acts on.
+        target: Target,
+        /// What it does.
+        kind: FixtureKind,
+    },
+    /// Replaces a fixture's name, target and kind.
+    UpdateFixture {
+        /// The fixture.
+        id: FixtureId,
+        /// New name.
+        name: String,
+        /// New target.
+        target: Target,
+        /// New kind.
+        kind: FixtureKind,
+    },
+    /// Adds a load to the study's load cell.
+    AddLoad {
+        /// The study.
+        study: StudyId,
+        /// Load name.
+        name: String,
+        /// What it acts on.
+        target: Target,
+        /// What it does.
+        kind: LoadKind,
+    },
+    /// Replaces a load's name, target and kind.
+    UpdateLoad {
+        /// The load.
+        id: LoadId,
+        /// New name.
+        name: String,
+        /// New target.
+        target: Target,
+        /// New kind.
+        kind: LoadKind,
+    },
+    /// Adds a 2D section of a part.
+    AddSection {
+        /// Section name.
+        name: String,
+        /// The part.
+        part: PartId,
+        /// How the section is cut.
+        source: SectionSource,
+        /// In-plane axes.
+        axes: InPlaneAxes,
+        /// Symmetry axis (axisymmetric only).
+        axis: Option<Axis>,
+    },
+    /// Replaces a section's source, axes and symmetry axis.
+    UpdateSection {
+        /// The section.
+        id: SectionId,
+        /// New source.
+        source: SectionSource,
+        /// New axes.
+        axes: InPlaneAxes,
+        /// New symmetry axis.
+        axis: Option<Axis>,
+    },
+    /// Adds a named set of section edges.
+    AddEdgeGroup {
+        /// Group name.
+        name: String,
+        /// The section.
+        section: SectionId,
+        /// Member edges.
+        edges: Vec<EdgeId>,
+    },
+    /// Replaces the edges of an edge group.
+    SetEdgeGroupEdges {
+        /// The group.
+        id: EdgeGroupId,
+        /// New member edges.
+        edges: Vec<EdgeId>,
+    },
+    /// Makes `to_study` share `from_study`'s cell of the given kind. A cell no study
+    /// uses any more is deleted.
+    LinkCell {
+        /// The study that owns the cell.
+        from_study: StudyId,
+        /// The study that will share it.
+        to_study: StudyId,
+        /// Which cell.
+        cell: CellKind,
+    },
+    /// Gives `to_study` an independent copy (new ids) of `from_study`'s cell.
+    /// Geometry cannot be copied (parts are shared); use `LinkCell`.
+    CopyCell {
+        /// The study to copy from.
+        from_study: StudyId,
+        /// The study that gets the copy.
+        to_study: StudyId,
+        /// Which cell.
+        cell: CellKind,
+    },
+    /// Gives the study its own copy of a cell it shares; an error if not shared.
+    UnlinkCell {
+        /// The study.
+        study: StudyId,
+        /// Which cell.
+        cell: CellKind,
+    },
+}
+
+impl Command {
+    /// A plain-English label, e.g. "Add fixture 'Base'". Objects named by id only are
+    /// shown as "item 12"; a session uses [`Command::describe_in`] to show real names.
+    pub fn description(&self) -> String {
+        self.describe_with(None)
+    }
+
+    /// Like [`Command::description`] but looks up names of objects in `project`.
+    pub fn describe_in(&self, project: &Project) -> String {
+        self.describe_with(Some(project))
+    }
+
+    fn describe_with(&self, p: Option<&Project>) -> String {
+        let l = |id: u64| label(p, id);
+        match self {
+            Self::SetProjectName { name } => format!("Rename project to '{name}'"),
+            Self::SetDisplayUnits { .. } => "Change display units".to_string(),
+            Self::AddPart { name, .. } => format!("Add part '{name}'"),
+            Self::Rename { id, name } => format!("Rename {} to '{name}'", l(*id)),
+            Self::Delete { id } => format!("Delete {}", l(*id)),
+            Self::SetSuppressed { id, suppressed } => format!(
+                "{} {}",
+                if *suppressed { "Suppress" } else { "Restore" },
+                l(*id)
+            ),
+            Self::AddFaceGroup { name, .. } => format!("Add face group '{name}'"),
+            Self::SetFaceGroupFaces { id, .. } => format!("Change the faces of {}", l(id.0)),
+            Self::AddMaterial { material } => format!("Add material '{}'", material.name),
+            Self::UpdateMaterial { id, .. } => format!("Change {}", l(id.0)),
+            Self::NewStudy { name, .. } => format!("Add study '{name}'"),
+            Self::SetStudyDimension { study, .. } => {
+                format!("Change the dimension of {}", l(study.0))
+            }
+            Self::SetStudyPart { study, .. } => format!("Change the part of {}", l(study.0)),
+            Self::SetStudyMaterial { study, .. } => {
+                format!("Change the material of {}", l(study.0))
+            }
+            Self::SetMeshSettings { study, .. } => {
+                format!("Change the mesh settings of {}", l(study.0))
+            }
+            Self::AddFixture { name, .. } => format!("Add fixture '{name}'"),
+            Self::UpdateFixture { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddLoad { name, .. } => format!("Add load '{name}'"),
+            Self::UpdateLoad { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddSection { name, .. } => format!("Add section '{name}'"),
+            Self::UpdateSection { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddEdgeGroup { name, .. } => format!("Add edge group '{name}'"),
+            Self::SetEdgeGroupEdges { id, .. } => format!("Change the edges of {}", l(id.0)),
+            Self::LinkCell {
+                from_study,
+                to_study,
+                cell,
+            } => format!(
+                "Link the {} of {} to {}",
+                cell.noun(),
+                l(to_study.0),
+                l(from_study.0)
+            ),
+            Self::CopyCell {
+                from_study,
+                to_study,
+                cell,
+            } => format!(
+                "Copy the {} of {} to {}",
+                cell.noun(),
+                l(from_study.0),
+                l(to_study.0)
+            ),
+            Self::UnlinkCell { study, cell } => {
+                format!("Unlink the {} of {}", cell.noun(), l(study.0))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Looking things up by global id.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Part,
+    FaceGroup,
+    Material,
+    MaterialCell,
+    MeshCell,
+    FixtureCell,
+    LoadCell,
+    Section,
+    EdgeGroup,
+    Study,
+    Fixture,
+    Load,
+}
+
+impl Kind {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Part => "part",
+            Self::FaceGroup => "face group",
+            Self::Material => "material",
+            Self::MaterialCell => "material cell",
+            Self::MeshCell => "mesh cell",
+            Self::FixtureCell => "fixture cell",
+            Self::LoadCell => "load cell",
+            Self::Section => "section",
+            Self::EdgeGroup => "edge group",
+            Self::Study => "study",
+            Self::Fixture => "fixture",
+            Self::Load => "load",
+        }
+    }
+}
+
+fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
+    macro_rules! find {
+        ($f:ident, $k:expr) => {
+            if let Some(o) = p.$f.iter().find(|o| o.id.0 == id) {
+                return Some(($k, o.name.clone()));
+            }
+        };
+    }
+    find!(parts, Kind::Part);
+    find!(face_groups, Kind::FaceGroup);
+    find!(materials, Kind::Material);
+    find!(material_cells, Kind::MaterialCell);
+    find!(mesh_cells, Kind::MeshCell);
+    find!(fixture_cells, Kind::FixtureCell);
+    find!(load_cells, Kind::LoadCell);
+    find!(sections, Kind::Section);
+    find!(edge_groups, Kind::EdgeGroup);
+    find!(studies, Kind::Study);
+    for c in &p.fixture_cells {
+        if let Some(f) = c.fixtures.iter().find(|f| f.id.0 == id) {
+            return Some((Kind::Fixture, f.name.clone()));
+        }
+    }
+    for c in &p.load_cells {
+        if let Some(l) = c.loads.iter().find(|l| l.id.0 == id) {
+            return Some((Kind::Load, l.name.clone()));
+        }
+    }
+    None
+}
+
+/// "study 'Static 1'", or "item 12" when the project is not available.
+fn label(p: Option<&Project>, id: u64) -> String {
+    match p.and_then(|p| find_object(p, id)) {
+        Some((k, name)) => format!("{} '{}'", k.noun(), name),
+        None => format!("item {id}"),
+    }
+}
+
+fn not_found(kind: &'static str, id: u64) -> CommandError {
+    CommandError::NotFound { kind, id }
+}
+
+fn study(p: &Project, id: StudyId) -> Result<&Study, CommandError> {
+    p.study(id).ok_or_else(|| not_found("study", id.0))
+}
+
+fn study_mut(p: &mut Project, id: StudyId) -> Result<&mut Study, CommandError> {
+    p.study_mut(id).ok_or_else(|| not_found("study", id.0))
+}
+
+// ---------------------------------------------------------------------------------
+// Which studies are affected by a change.
+
+fn studies_with(p: &Project, f: impl Fn(&Study) -> bool) -> Vec<StudyId> {
+    p.studies.iter().filter(|s| f(s)).map(|s| s.id).collect()
+}
+
+/// Every target used by the study's fixtures, loads and mesh controls.
+fn study_targets<'a>(p: &'a Project, s: &Study) -> Vec<&'a Target> {
+    let mut out = Vec::new();
+    if let Some(c) = p.fixture_cell(s.fixture_cell) {
+        out.extend(c.fixtures.iter().map(|f| &f.target));
+    }
+    if let Some(c) = p.load_cell(s.load_cell) {
+        out.extend(c.loads.iter().map(|l| &l.target));
+    }
+    if let Some(c) = p.mesh_cell(s.mesh_cell) {
+        for m in &c.settings.controls {
+            if let MeshRegion::Target { target } = &m.region {
+                out.push(target);
+            }
+        }
+    }
+    out
+}
+
+fn studies_using_target(p: &Project, pred: impl Fn(&Target) -> bool) -> Vec<StudyId> {
+    studies_with(p, |s| study_targets(p, s).into_iter().any(&pred))
+}
+
+/// Every target in the project with a description of who owns it.
+fn all_targets(p: &Project) -> Vec<(String, &Target)> {
+    let mut out = Vec::new();
+    for c in &p.fixture_cells {
+        for f in &c.fixtures {
+            out.push((format!("fixture '{}'", f.name), &f.target));
+        }
+    }
+    for c in &p.load_cells {
+        for l in &c.loads {
+            out.push((format!("load '{}'", l.name), &l.target));
+        }
+    }
+    for c in &p.mesh_cells {
+        for m in &c.settings.controls {
+            if let MeshRegion::Target { target } = &m.region {
+                out.push((format!("a mesh control in '{}'", c.name), target));
+            }
+        }
+    }
+    out
+}
+
+fn cell_users(p: &Project, kind: CellKind, raw: u64) -> Vec<StudyId> {
+    studies_with(p, |s| match kind {
+        CellKind::Geometry => s.part == Some(PartId(raw)),
+        CellKind::Material => s.material_cell.0 == raw,
+        CellKind::Mesh => s.mesh_cell.0 == raw,
+        CellKind::Fixtures => s.fixture_cell.0 == raw,
+        CellKind::Loads => s.load_cell.0 == raw,
+    })
+}
+
+fn study_cell(s: &Study, kind: CellKind) -> Option<u64> {
+    match kind {
+        CellKind::Geometry => s.part.map(|p| p.0),
+        CellKind::Material => Some(s.material_cell.0),
+        CellKind::Mesh => Some(s.mesh_cell.0),
+        CellKind::Fixtures => Some(s.fixture_cell.0),
+        CellKind::Loads => Some(s.load_cell.0),
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Applying commands.
+
+#[derive(Default)]
+struct Effects {
+    created: Vec<u64>,
+    touched: Vec<StudyId>,
+}
+
+/// Applies `cmd` to `p`. On `Err` the caller discards `p` (the session works on a copy).
+pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, CommandError> {
+    let mut fx = Effects::default();
+    run(p, cmd, &mut fx)?;
+    for id in &fx.touched {
+        if let Some(s) = p.study_mut(*id) {
+            s.status = StudyStatus::NeedsReRun;
+        }
+    }
+    Ok(Outcome {
+        created: fx.created,
+        description: cmd.describe_in(p),
+    })
+}
+
+fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandError> {
+    match cmd {
+        Command::SetProjectName { name } => p.name = name.clone(),
+        Command::SetDisplayUnits { units } => p.display_units = *units,
+        Command::AddPart { name, step, faces } => {
+            let id = PartId(p.allocate_id());
+            p.parts.push(Part {
+                id,
+                name: name.clone(),
+                step: step.clone(),
+                faces: Arc::new(faces.clone()),
+            });
+            fx.created.push(id.0);
+        }
+        Command::Rename { id, name } => rename(p, *id, name)?,
+        Command::Delete { id } => delete(p, *id, fx)?,
+        Command::SetSuppressed { id, suppressed } => set_suppressed(p, *id, *suppressed, fx)?,
+        Command::AddFaceGroup { name, part, faces } => {
+            let id = FaceGroupId(p.allocate_id());
+            p.face_groups.push(FaceGroup {
+                id,
+                name: name.clone(),
+                part: *part,
+                faces: faces.clone(),
+            });
+            fx.created.push(id.0);
+        }
+        Command::SetFaceGroupFaces { id, faces } => {
+            p.face_group_mut(*id)
+                .ok_or_else(|| not_found("face group", id.0))?
+                .faces = faces.clone();
+            let g = *id;
+            fx.touched = studies_using_target(
+                p,
+                |t| matches!(t, Target::FaceGroup { group } if *group == g),
+            );
+        }
+        Command::AddMaterial { material } => {
+            let id = MaterialId(p.allocate_id());
+            let mut m = material.clone();
+            m.id = id;
+            p.materials.push(m);
+            fx.created.push(id.0);
+        }
+        Command::UpdateMaterial { id, material } => {
+            let m = p
+                .material_mut(*id)
+                .ok_or_else(|| not_found("material", id.0))?;
+            *m = Material {
+                id: *id,
+                ..material.clone()
+            };
+            let mid = *id;
+            fx.touched = studies_with(p, |s| {
+                p.material_cell(s.material_cell)
+                    .is_some_and(|c| c.material == Some(mid))
+            });
+        }
+        Command::NewStudy {
+            name,
+            dimension,
+            part,
+            section,
+        } => {
+            let id = StudyId(p.allocate_id());
+            let material_cell = MaterialCellId(p.allocate_id());
+            let mesh_cell = MeshCellId(p.allocate_id());
+            let fixture_cell = FixtureCellId(p.allocate_id());
+            let load_cell = LoadCellId(p.allocate_id());
+            p.material_cells.push(MaterialCell {
+                id: material_cell,
+                name: "Material".into(),
+                material: None,
+            });
+            p.mesh_cells.push(MeshCell {
+                id: mesh_cell,
+                name: "Mesh".into(),
+                settings: MeshSettings::default(),
+            });
+            p.fixture_cells.push(FixtureCell {
+                id: fixture_cell,
+                name: "Fixtures".into(),
+                fixtures: Vec::new(),
+            });
+            p.load_cells.push(LoadCell {
+                id: load_cell,
+                name: "Loads".into(),
+                loads: Vec::new(),
+            });
+            p.studies.push(Study {
+                id,
+                name: name.clone(),
+                kind: StudyKind::StaticStress,
+                dimension: *dimension,
+                section: *section,
+                part: *part,
+                material_cell,
+                mesh_cell,
+                fixture_cell,
+                load_cell,
+                solver_settings: SolverSettings::default(),
+                status: StudyStatus::NeedsReRun,
+            });
+            fx.created.extend([
+                id.0,
+                material_cell.0,
+                mesh_cell.0,
+                fixture_cell.0,
+                load_cell.0,
+            ]);
+        }
+        Command::SetStudyDimension {
+            study: sid,
+            dimension,
+            section,
+        } => {
+            let s = study_mut(p, *sid)?;
+            s.dimension = *dimension;
+            s.section = *section;
+            fx.touched.push(*sid);
+        }
+        Command::SetStudyPart { study: sid, part } => {
+            study_mut(p, *sid)?.part = *part;
+            fx.touched.push(*sid);
+        }
+        Command::SetStudyMaterial {
+            study: sid,
+            material,
+        } => {
+            let cell = study(p, *sid)?.material_cell;
+            let c = p
+                .material_cell_mut(cell)
+                .ok_or_else(|| not_found("material cell", cell.0))?;
+            c.material = *material;
+            fx.touched = cell_users(p, CellKind::Material, cell.0);
+        }
+        Command::SetMeshSettings {
+            study: sid,
+            settings,
+        } => {
+            let cell = study(p, *sid)?.mesh_cell;
+            let c = p
+                .mesh_cell_mut(cell)
+                .ok_or_else(|| not_found("mesh cell", cell.0))?;
+            c.settings = settings.clone();
+            fx.touched = cell_users(p, CellKind::Mesh, cell.0);
+        }
+        Command::AddFixture {
+            study: sid,
+            name,
+            target,
+            kind,
+        } => {
+            let cell = study(p, *sid)?.fixture_cell;
+            let id = FixtureId(p.allocate_id());
+            let c = p
+                .fixture_cell_mut(cell)
+                .ok_or_else(|| not_found("fixture cell", cell.0))?;
+            c.fixtures.push(Fixture {
+                id,
+                name: name.clone(),
+                suppressed: false,
+                target: target.clone(),
+                kind: kind.clone(),
+            });
+            fx.created.push(id.0);
+            fx.touched = cell_users(p, CellKind::Fixtures, cell.0);
+        }
+        Command::UpdateFixture {
+            id,
+            name,
+            target,
+            kind,
+        } => {
+            let mut cell = None;
+            for c in &mut p.fixture_cells {
+                if let Some(f) = c.fixtures.iter_mut().find(|f| f.id == *id) {
+                    f.name = name.clone();
+                    f.target = target.clone();
+                    f.kind = kind.clone();
+                    cell = Some(c.id);
+                }
+            }
+            let cell = cell.ok_or_else(|| not_found("fixture", id.0))?;
+            fx.touched = cell_users(p, CellKind::Fixtures, cell.0);
+        }
+        Command::AddLoad {
+            study: sid,
+            name,
+            target,
+            kind,
+        } => {
+            let cell = study(p, *sid)?.load_cell;
+            let id = LoadId(p.allocate_id());
+            let c = p
+                .load_cell_mut(cell)
+                .ok_or_else(|| not_found("load cell", cell.0))?;
+            c.loads.push(Load {
+                id,
+                name: name.clone(),
+                suppressed: false,
+                target: target.clone(),
+                kind: kind.clone(),
+            });
+            fx.created.push(id.0);
+            fx.touched = cell_users(p, CellKind::Loads, cell.0);
+        }
+        Command::UpdateLoad {
+            id,
+            name,
+            target,
+            kind,
+        } => {
+            let mut cell = None;
+            for c in &mut p.load_cells {
+                if let Some(l) = c.loads.iter_mut().find(|l| l.id == *id) {
+                    l.name = name.clone();
+                    l.target = target.clone();
+                    l.kind = kind.clone();
+                    cell = Some(c.id);
+                }
+            }
+            let cell = cell.ok_or_else(|| not_found("load", id.0))?;
+            fx.touched = cell_users(p, CellKind::Loads, cell.0);
+        }
+        Command::AddSection {
+            name,
+            part,
+            source,
+            axes,
+            axis,
+        } => {
+            let id = SectionId(p.allocate_id());
+            p.sections.push(Section {
+                id,
+                name: name.clone(),
+                part: *part,
+                source: source.clone(),
+                axes: *axes,
+                axis: *axis,
+            });
+            fx.created.push(id.0);
+        }
+        Command::UpdateSection {
+            id,
+            source,
+            axes,
+            axis,
+        } => {
+            let s = p
+                .section_mut(*id)
+                .ok_or_else(|| not_found("section", id.0))?;
+            s.source = source.clone();
+            s.axes = *axes;
+            s.axis = *axis;
+            let sid = *id;
+            fx.touched = studies_with(p, |s| s.section == Some(sid));
+        }
+        Command::AddEdgeGroup {
+            name,
+            section,
+            edges,
+        } => {
+            let id = EdgeGroupId(p.allocate_id());
+            p.edge_groups.push(EdgeGroup {
+                id,
+                name: name.clone(),
+                section: *section,
+                edges: edges.clone(),
+            });
+            fx.created.push(id.0);
+        }
+        Command::SetEdgeGroupEdges { id, edges } => {
+            p.edge_group_mut(*id)
+                .ok_or_else(|| not_found("edge group", id.0))?
+                .edges = edges.clone();
+            let g = *id;
+            fx.touched = studies_using_target(
+                p,
+                |t| matches!(t, Target::EdgeGroup { group } if *group == g),
+            );
+        }
+        Command::LinkCell {
+            from_study,
+            to_study,
+            cell,
+        } => {
+            two_different(*from_study, *to_study, "link")?;
+            let source = study(p, *from_study)?.clone();
+            let old = study_cell(study(p, *to_study)?, *cell);
+            assign_cell(p, *to_study, *cell, study_cell(&source, *cell))?;
+            prune_cell(p, *cell, old);
+            fx.touched.push(*to_study);
+        }
+        Command::CopyCell {
+            from_study,
+            to_study,
+            cell,
+        } => {
+            two_different(*from_study, *to_study, "copy")?;
+            let old = study_cell(study(p, *to_study)?, *cell);
+            let new = copy_cell(p, *from_study, *cell, fx)?;
+            assign_cell(p, *to_study, *cell, Some(new))?;
+            prune_cell(p, *cell, old);
+            fx.touched.push(*to_study);
+        }
+        Command::UnlinkCell { study: sid, cell } => {
+            let raw = study_cell(study(p, *sid)?, *cell).ok_or(CommandError::NotLinked)?;
+            let shared = *cell != CellKind::Geometry && cell_users(p, *cell, raw).len() > 1;
+            if !shared {
+                return Err(CommandError::NotLinked);
+            }
+            let new = copy_cell(p, *sid, *cell, fx)?;
+            assign_cell(p, *sid, *cell, Some(new))?;
+            fx.touched.push(*sid);
+        }
+    }
+    Ok(())
+}
+
+fn two_different(a: StudyId, b: StudyId, verb: &str) -> Result<(), CommandError> {
+    if a == b {
+        Err(CommandError::Rejected(format!(
+            "Choose two different studies to {verb}."
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+/// Points the study at cell `raw` (or, for geometry, at part `raw`).
+fn assign_cell(
+    p: &mut Project,
+    sid: StudyId,
+    kind: CellKind,
+    raw: Option<u64>,
+) -> Result<(), CommandError> {
+    let s = study_mut(p, sid)?;
+    match (kind, raw) {
+        (CellKind::Geometry, r) => s.part = r.map(PartId),
+        (CellKind::Material, Some(r)) => s.material_cell = MaterialCellId(r),
+        (CellKind::Mesh, Some(r)) => s.mesh_cell = MeshCellId(r),
+        (CellKind::Fixtures, Some(r)) => s.fixture_cell = FixtureCellId(r),
+        (CellKind::Loads, Some(r)) => s.load_cell = LoadCellId(r),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Deletes a cell that no study uses any more.
+fn prune_cell(p: &mut Project, kind: CellKind, raw: Option<u64>) {
+    let Some(raw) = raw else { return };
+    if kind == CellKind::Geometry || !cell_users(p, kind, raw).is_empty() {
+        return;
+    }
+    match kind {
+        CellKind::Geometry => {}
+        CellKind::Material => p.material_cells.retain(|c| c.id.0 != raw),
+        CellKind::Mesh => p.mesh_cells.retain(|c| c.id.0 != raw),
+        CellKind::Fixtures => p.fixture_cells.retain(|c| c.id.0 != raw),
+        CellKind::Loads => p.load_cells.retain(|c| c.id.0 != raw),
+    }
+}
+
+/// Makes an independent copy (new ids) of the study's cell and returns the new cell id.
+fn copy_cell(
+    p: &mut Project,
+    from: StudyId,
+    kind: CellKind,
+    fx: &mut Effects,
+) -> Result<u64, CommandError> {
+    let src = study(p, from)?.clone();
+    let missing = |what: &'static str, id: u64| not_found(what, id);
+    match kind {
+        CellKind::Geometry => Err(CommandError::Rejected(
+            "A part is shared between studies, not copied. Use link instead.".into(),
+        )),
+        CellKind::Material => {
+            let c = p
+                .material_cell(src.material_cell)
+                .ok_or_else(|| missing("material cell", src.material_cell.0))?
+                .clone();
+            let id = MaterialCellId(p.allocate_id());
+            p.material_cells.push(MaterialCell { id, ..c });
+            fx.created.push(id.0);
+            Ok(id.0)
+        }
+        CellKind::Mesh => {
+            let c = p
+                .mesh_cell(src.mesh_cell)
+                .ok_or_else(|| missing("mesh cell", src.mesh_cell.0))?
+                .clone();
+            let id = MeshCellId(p.allocate_id());
+            p.mesh_cells.push(MeshCell { id, ..c });
+            fx.created.push(id.0);
+            Ok(id.0)
+        }
+        CellKind::Fixtures => {
+            let mut c = p
+                .fixture_cell(src.fixture_cell)
+                .ok_or_else(|| missing("fixture cell", src.fixture_cell.0))?
+                .clone();
+            c.id = FixtureCellId(p.allocate_id());
+            fx.created.push(c.id.0);
+            for f in &mut c.fixtures {
+                f.id = FixtureId(p.allocate_id());
+                fx.created.push(f.id.0);
+            }
+            let id = c.id.0;
+            p.fixture_cells.push(c);
+            Ok(id)
+        }
+        CellKind::Loads => {
+            let mut c = p
+                .load_cell(src.load_cell)
+                .ok_or_else(|| missing("load cell", src.load_cell.0))?
+                .clone();
+            c.id = LoadCellId(p.allocate_id());
+            fx.created.push(c.id.0);
+            for l in &mut c.loads {
+                l.id = LoadId(p.allocate_id());
+                fx.created.push(l.id.0);
+            }
+            let id = c.id.0;
+            p.load_cells.push(c);
+            Ok(id)
+        }
+    }
+}
+
+fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
+    macro_rules! try_rename {
+        ($($f:ident),*) => {$(
+            if let Some(o) = p.$f.iter_mut().find(|o| o.id.0 == id) {
+                o.name = name.to_string();
+                return Ok(());
+            }
+        )*};
+    }
+    try_rename!(
+        parts,
+        face_groups,
+        materials,
+        material_cells,
+        mesh_cells,
+        fixture_cells,
+        load_cells,
+        sections,
+        edge_groups,
+        studies
+    );
+    for c in &mut p.fixture_cells {
+        if let Some(f) = c.fixtures.iter_mut().find(|f| f.id.0 == id) {
+            f.name = name.to_string();
+            return Ok(());
+        }
+    }
+    for c in &mut p.load_cells {
+        if let Some(l) = c.loads.iter_mut().find(|l| l.id.0 == id) {
+            l.name = name.to_string();
+            return Ok(());
+        }
+    }
+    Err(not_found("item", id))
+}
+
+fn set_suppressed(
+    p: &mut Project,
+    id: u64,
+    suppressed: bool,
+    fx: &mut Effects,
+) -> Result<(), CommandError> {
+    let mut cell = None;
+    for c in &mut p.fixture_cells {
+        if let Some(f) = c.fixtures.iter_mut().find(|f| f.id.0 == id) {
+            f.suppressed = suppressed;
+            cell = Some((CellKind::Fixtures, c.id.0));
+        }
+    }
+    for c in &mut p.load_cells {
+        if let Some(l) = c.loads.iter_mut().find(|l| l.id.0 == id) {
+            l.suppressed = suppressed;
+            cell = Some((CellKind::Loads, c.id.0));
+        }
+    }
+    let (kind, raw) = cell.ok_or_else(|| not_found("fixture or load", id))?;
+    fx.touched = cell_users(p, kind, raw);
+    Ok(())
+}
+
+/// Who uses the object, as "study 'Static 1'" style phrases.
+fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
+    let studies = |f: &dyn Fn(&Study) -> bool| -> Vec<String> {
+        p.studies
+            .iter()
+            .filter(|s| f(s))
+            .map(|s| format!("study '{}'", s.name))
+            .collect()
+    };
+    let targets = |f: &dyn Fn(&Target) -> bool| -> Vec<String> {
+        all_targets(p)
+            .into_iter()
+            .filter(|(_, t)| f(t))
+            .map(|(who, _)| who)
+            .collect()
+    };
+    match kind {
+        Kind::Part => {
+            let mut v = studies(&|s| s.part == Some(PartId(id)));
+            v.extend(
+                p.face_groups
+                    .iter()
+                    .filter(|g| g.part.0 == id)
+                    .map(|g| format!("face group '{}'", g.name)),
+            );
+            v.extend(
+                p.sections
+                    .iter()
+                    .filter(|s| s.part.0 == id)
+                    .map(|s| format!("section '{}'", s.name)),
+            );
+            v.extend(targets(
+                &|t| matches!(t, Target::Faces { part, .. } if part.0 == id),
+            ));
+            v
+        }
+        Kind::FaceGroup => targets(&|t| matches!(t, Target::FaceGroup { group } if group.0 == id)),
+        Kind::Material => p
+            .material_cells
+            .iter()
+            .filter(|c| c.material == Some(MaterialId(id)))
+            .map(|c| format!("material cell '{}'", c.name))
+            .collect(),
+        Kind::MaterialCell => studies(&|s| s.material_cell.0 == id),
+        Kind::MeshCell => studies(&|s| s.mesh_cell.0 == id),
+        Kind::FixtureCell => studies(&|s| s.fixture_cell.0 == id),
+        Kind::LoadCell => studies(&|s| s.load_cell.0 == id),
+        Kind::Section => {
+            let mut v = studies(&|s| s.section == Some(SectionId(id)));
+            v.extend(
+                p.edge_groups
+                    .iter()
+                    .filter(|g| g.section.0 == id)
+                    .map(|g| format!("edge group '{}'", g.name)),
+            );
+            v.extend(targets(
+                &|t| matches!(t, Target::Edges { section, .. } if section.0 == id),
+            ));
+            v
+        }
+        Kind::EdgeGroup => targets(&|t| matches!(t, Target::EdgeGroup { group } if group.0 == id)),
+        Kind::Study | Kind::Fixture | Kind::Load => Vec::new(),
+    }
+}
+
+fn join_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [a] => a.clone(),
+        [init @ .., last] => format!("{} and {}", init.join(", "), last),
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError> {
+    let (kind, name) = find_object(p, id).ok_or_else(|| not_found("item", id))?;
+    let users = users_of(p, kind, id);
+    if !users.is_empty() {
+        let remedy = if users.iter().all(|u| u.starts_with("study ")) {
+            if users.len() == 1 {
+                "Delete the study first."
+            } else {
+                "Delete those studies first."
+            }
+        } else {
+            "Remove those uses first."
+        };
+        return Err(CommandError::InUse(format!(
+            "{} is used by {}. {remedy}",
+            capitalise(&format!("{} '{}'", kind.noun(), name)),
+            join_and(&users)
+        )));
+    }
+    match kind {
+        Kind::Part => p.parts.retain(|o| o.id.0 != id),
+        Kind::FaceGroup => p.face_groups.retain(|o| o.id.0 != id),
+        Kind::Material => p.materials.retain(|o| o.id.0 != id),
+        Kind::MaterialCell => p.material_cells.retain(|o| o.id.0 != id),
+        Kind::MeshCell => p.mesh_cells.retain(|o| o.id.0 != id),
+        Kind::FixtureCell => p.fixture_cells.retain(|o| o.id.0 != id),
+        Kind::LoadCell => p.load_cells.retain(|o| o.id.0 != id),
+        Kind::Section => p.sections.retain(|o| o.id.0 != id),
+        Kind::EdgeGroup => p.edge_groups.retain(|o| o.id.0 != id),
+        Kind::Study => {
+            let Some(s) = p.studies.iter().find(|s| s.id.0 == id).cloned() else {
+                return Err(not_found("study", id));
+            };
+            p.studies.retain(|o| o.id.0 != id);
+            prune_cell(p, CellKind::Material, Some(s.material_cell.0));
+            prune_cell(p, CellKind::Mesh, Some(s.mesh_cell.0));
+            prune_cell(p, CellKind::Fixtures, Some(s.fixture_cell.0));
+            prune_cell(p, CellKind::Loads, Some(s.load_cell.0));
+        }
+        Kind::Fixture => {
+            let mut cell = None;
+            for c in &mut p.fixture_cells {
+                if let Some(i) = c.fixtures.iter().position(|f| f.id.0 == id) {
+                    c.fixtures.remove(i);
+                    cell = Some(c.id.0);
+                }
+            }
+            if let Some(c) = cell {
+                fx.touched = cell_users(p, CellKind::Fixtures, c);
+            }
+        }
+        Kind::Load => {
+            let mut cell = None;
+            for c in &mut p.load_cells {
+                if let Some(i) = c.loads.iter().position(|l| l.id.0 == id) {
+                    c.loads.remove(i);
+                    cell = Some(c.id.0);
+                }
+            }
+            if let Some(c) = cell {
+                fx.touched = cell_users(p, CellKind::Loads, c);
+            }
+        }
+    }
+    Ok(())
+}

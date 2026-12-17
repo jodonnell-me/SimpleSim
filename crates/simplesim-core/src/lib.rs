@@ -2,16 +2,20 @@
 //!
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
+pub mod command;
 pub mod file;
 pub mod geom;
 pub mod ids;
 pub mod model;
+pub mod session;
 pub mod units;
 pub mod validate;
 
+pub use command::{CellKind, Command, CommandError, Outcome};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use model::*;
+pub use session::Session;
 pub use units::{DisplayUnits, Quantity};
 pub use validate::Problem;
 

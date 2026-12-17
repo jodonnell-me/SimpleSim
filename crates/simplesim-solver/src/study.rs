@@ -113,6 +113,7 @@ pub fn run_study(
         von_mises,
         reaction_total,
         applied_total,
+        ..
     } = solve(
         &SolveInput {
             mesh: &mesh,

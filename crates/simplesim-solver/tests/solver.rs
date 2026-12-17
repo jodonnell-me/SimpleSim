@@ -272,8 +272,8 @@ fn cancel_before_call() {
 fn unsupported_kinds() {
     let mesh = box_mesh([10.0, 10.0, 10.0], [1, 1, 1], false, 0.0);
     let mat = steel();
-    let mut fx = fixture("Slide", PART, &[X0]);
-    fx.kind = FixtureKind::Roller;
+    let mut fx = fixture("Spin", PART, &[X0]);
+    fx.kind = FixtureKind::Hinge;
     let fixtures = [fx];
     let loads = [];
     let input = SolveInput {

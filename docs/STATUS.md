@@ -5,7 +5,7 @@ _Last updated: 2026-12-17_
 ## Now
 **M3 — Trust (accuracy and speed proof) has started** (M2 is not done yet; M3 builds the
 roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–#46:
-- #36 solver: roller, prescribed displacement, torque — in progress
+- #36 solver: roller, prescribed displacement, torque — done (PR #48)
 - #39 bench crate (`simplesim-bench`): geometry builder, runner, gates, bar + cantilever — in progress
 - then #37 solve checks, #41 textbook cases, #42 NAFEMS LE1/LE10, #40 scoreboard + PR run +
   nightly, #38 app (roller editor, checks line), #43 MacNeal–Harder + Cook, #44 LE5/LE3
@@ -15,6 +15,9 @@ M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0
 the GitHub Releases page.
 
 ## Done
+- M3: solver supports rollers on flat faces of any direction, prescribed displacement
+  per axis and torque on faces (nodal coordinate transformation, Cook et al. §9.4);
+  `SolvedFields::support_reactions` per fixture — #36 / PR #48.
 - M1: Run in the background (Run / F5) with progress, counts and Cancel; Results tab with
   von Mises (default), displacement and factor of safety in a ◀ ▶ cycle, legend with units
   (FoS clamped at ≥ 10), Viridis / Rainbow, deformed shape with "Shown N× larger", probe,

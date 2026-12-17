@@ -8,7 +8,11 @@ use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
 use crate::settings::UiMode;
 
-/// Draws the quick-access row.
+/// Width kept free on the right for Search, Dark and Simple/Advanced.
+const RIGHT_GROUP_WIDTH: f32 = 430.0;
+
+/// Draws the quick-access row on one line: icons on the left, the title in the middle,
+/// Search, Dark and Simple/Advanced right-aligned.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         greyed(ui, icons::HOUSE, "Home");
@@ -41,10 +45,17 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.redo();
         }
         greyed(ui, icons::GEAR, "Settings");
-        ui.separator();
-        ui.label(RichText::new(app.doc.title()).strong());
-    });
-    ui.horizontal(|ui| {
+
+        // Title in the space between the icons and the right-hand group.
+        let middle = (ui.available_width() - RIGHT_GROUP_WIDTH).max(0.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(middle, ui.available_height().max(24.0)),
+            Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                ui.label(RichText::new(app.doc.title()).strong());
+            },
+        );
+
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mode = &mut app.settings.mode;
             ui.selectable_value(mode, UiMode::Advanced, "Advanced");
@@ -57,7 +68,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 false,
                 TextEdit::singleline(&mut search)
                     .hint_text("Search (S)")
-                    .desired_width(180.0),
+                    .desired_width(160.0),
             )
             .on_disabled_hover_text(COMING_LATER);
         });

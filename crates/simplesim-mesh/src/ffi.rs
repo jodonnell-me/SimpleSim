@@ -17,6 +17,25 @@ use libloading::Library;
 
 type Ierr = *mut c_int;
 
+/// Signature of `gmshModelOccCut`, `gmshModelOccFuse` and `gmshModelOccIntersect`:
+/// objects, tools, output (dim, tag) pairs, output map, tag, remove object, remove tool.
+#[allow(clippy::type_complexity)]
+pub type OccBoolean = unsafe extern "C" fn(
+    *const c_int,
+    usize,
+    *const c_int,
+    usize,
+    *mut *mut c_int,
+    *mut usize,
+    *mut *mut *mut c_int,
+    *mut *mut usize,
+    *mut usize,
+    c_int,
+    c_int,
+    c_int,
+    Ierr,
+);
+
 /// Function table. The `Library` must outlive the function pointers, so it is kept here.
 pub struct Api {
     pub path: PathBuf,
@@ -92,6 +111,12 @@ pub struct Api {
     #[allow(clippy::type_complexity)]
     pub occ_add_cylinder:
         unsafe extern "C" fn(f64, f64, f64, f64, f64, f64, f64, c_int, f64, Ierr) -> c_int,
+    pub occ_add_sphere:
+        unsafe extern "C" fn(f64, f64, f64, f64, c_int, f64, f64, f64, Ierr) -> c_int,
+    /// `gmshModelOccCut`, `Fuse` and `Intersect` share one signature.
+    pub occ_cut: OccBoolean,
+    pub occ_fuse: OccBoolean,
+    pub occ_intersect: OccBoolean,
     pub occ_synchronize: unsafe extern "C" fn(Ierr),
     pub logger_start: unsafe extern "C" fn(Ierr),
     pub logger_get: unsafe extern "C" fn(*mut *mut *mut c_char, *mut usize, Ierr),
@@ -142,6 +167,10 @@ impl Api {
             occ_get_center_of_mass: sym!("gmshModelOccGetCenterOfMass"),
             occ_add_box: sym!("gmshModelOccAddBox"),
             occ_add_cylinder: sym!("gmshModelOccAddCylinder"),
+            occ_add_sphere: sym!("gmshModelOccAddSphere"),
+            occ_cut: sym!("gmshModelOccCut"),
+            occ_fuse: sym!("gmshModelOccFuse"),
+            occ_intersect: sym!("gmshModelOccIntersect"),
             occ_synchronize: sym!("gmshModelOccSynchronize"),
             logger_start: sym!("gmshLoggerStart"),
             logger_get: sym!("gmshLoggerGet"),

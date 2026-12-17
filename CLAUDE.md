@@ -10,6 +10,22 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
   3. new dependencies or licences.
 - Agent roles and the build → review → merge loop: [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
+## Working with the owner
+- **Ask before assuming.** The owner prefers many clear, multiple-choice questions when
+  defining something new (a feature, a screen, a milestone) over a finished plan built on
+  guesses. Keep each question self-contained and plain English.
+- **Report at milestones, not per PR.** Small PRs still merge to `main` continuously. The
+  owner hears from you at the end of each milestone: a tagged build plus a short
+  plain-English summary of what's new and what to try. Between milestones, only raise the
+  three escalation items above, or a blocker.
+- **The owner's PC may be off.** Don't rely on it for testing; CI and cloud sessions do
+  that. The owner gets new versions by double-clicking `Update SimpleSim.cmd`.
+- **Claude Pro plan.** Agent time uses the owner's plan limits, so keep sessions focused;
+  GitHub Actions (free, public repo) does the heavy testing.
+- **History:** this is the owner's third attempt. FEASolver (`c:\dev\FEASolver`) is the
+  approach they liked; FreeSim (`c:\dev\FreeSim`) was dropped for being too rigid and
+  slow to reach anything usable. Keep process light and get to usable builds fast.
+
 ## Hard rules
 1. All code we write is **Rust**. Dependencies may be any language (e.g. Gmsh, C++).
 2. Licence is GPL-2.0-or-later. New dependencies need a GPL-compatible licence and owner OK.

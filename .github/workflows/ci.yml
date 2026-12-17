@@ -53,7 +53,7 @@ jobs:
         run: cargo run --release -p simplesim-bench -- run --level pr --json bench-pr.json
       - name: Scoreboard from the pull-request benchmarks (Linux)
         if: always() && runner.os == 'Linux' && hashFiles('bench-pr.json') != ''
-        run: cargo run --release -p simplesim-bench -- scoreboard bench-pr.json --out bench-pr/SCOREBOARD.md
+        run: cargo run --release -p simplesim-bench -- scoreboard bench-pr.json --out bench-pr-SCOREBOARD.md
       - name: Upload the pull-request benchmarks (Linux)
         if: always() && runner.os == 'Linux' && hashFiles('bench-pr.json') != ''
         uses: actions/upload-artifact@v4
@@ -61,4 +61,4 @@ jobs:
           name: bench-pr
           path: |
             bench-pr.json
-            bench-pr/SCOREBOARD.md
+            bench-pr-SCOREBOARD.md

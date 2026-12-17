@@ -188,12 +188,14 @@ pub fn rectangle_torsion_constant(long: f64, short: f64) -> f64 {
 /// [`rectangle_torsion_constant`]: J = 4.574e-5 (paper units), theta = 0.0341 rad. The
 /// MacNeal-Harder paper value is remembered as 0.03208, which does **not** match the
 /// theory (about 6 % lower); the remembered number is probably wrong or the paper uses a
-/// different torque definition, so it is **not** used as the reference. To be settled
-/// against the paper. The torque is applied as a traction that grows linearly with
+/// different torque definition, so it is **not** used as the reference (unverified; to be
+/// settled against the paper). Approved by the owner 2026-12-17. The torque is applied as a traction that grows linearly with
 /// distance from the axis (the app's torque load); that is not the exact torsion
 /// distribution but its effect on the end rotation is an end effect of the size of the
-/// section, tiny at L / h = 30. The warping-restrained root stiffens the beam by a few
-/// hundredths of a percent.
+/// section, small at L / h = 30. The fully fixed root also restrains warping, which
+/// stiffens the beam; a Vlasov-type estimate puts that at roughly 0.5 to 1 %, so part of
+/// the 0.65 % residual on the fine mesh may be this effect and not mesh error (not
+/// separated here).
 ///
 /// Result (Tet10, fixed sizes 10, 6, 4 mm): 7.5 %, 2.2 %, 0.65 % error, so the fine mesh
 /// passes. The *default* (automatic) mesh has about one element across the 10 mm
@@ -280,31 +282,70 @@ fn curved_measure(name: &str, component: Component, reference: f64) -> Measure {
     }
 }
 
-/// Curved beam with a unit tip load in the plane of the arc, across the beam (along +Y,
-/// the load is perpendicular to the beam's direction at the tip). Paper target 0.08734
-/// (from memory, to be checked), times 100 = 8.734 mm.
+/// In-plane tip deflection of a 90 degree curved bar of rectangular section, fixed at one
+/// end and loaded at the free end by a force `p` perpendicular to the bar's direction
+/// there, in the plane of the arc. Winkler curved-bar energy with the bending, axial,
+/// bending-axial coupling and shear terms (Castigliano; S. P. Timoshenko, *Strength of
+/// Materials*, Part I, curved bars, and Roark's *Formulas for Stress and Strain*, curved
+/// beams; section numbers to be checked):
+/// `U = int [M^2 / (2 A e E R) + N^2 / (2 A E) - M N / (A E R) + alpha V^2 / (2 A G)] R dphi`
+/// with `M = P R sin(phi)`, `N = P sin(phi)`, `V = P cos(phi)` (phi from the tip), `R` the
+/// centroid radius, `e = R - h / ln(r_o / r_i)` and `alpha = 6/5`. Every integral is
+/// `pi / 4`, so the deflection is closed: `P (pi/4) [R^2 / (A e E) - R / (A E) + alpha R / (A G)]`
+/// (the axial and coupling terms add to `-R / (A E)`). `r_i`, `r_o` are the inner and outer
+/// radii, `width` the thickness across the plane.
+pub fn curved_beam_in_plane_tip(
+    p: f64,
+    r_i: f64,
+    r_o: f64,
+    width: f64,
+    e_mod: f64,
+    nu: f64,
+) -> f64 {
+    let h = r_o - r_i;
+    let r = (r_i + r_o) / 2.0;
+    let a = h * width;
+    let g = e_mod / (2.0 * (1.0 + nu));
+    let ecc = r - h / (r_o / r_i).ln();
+    p * std::f64::consts::FRAC_PI_4
+        * (r * r / (a * ecc * e_mod) - r / (a * e_mod) + 1.2 * r / (a * g))
+}
+
+/// Curved beam with a unit tip load in the plane of the arc, across the beam (along +Y;
+/// perpendicular to the beam's direction at the tip).
 ///
-/// Case sheet: the solid result is 8.85 mm on every mesh (1.3 % above the remembered
-/// paper value) and does not move with the mesh, so it is the converged 3D answer, not
-/// mesh error. A thin-ring (Castigliano) hand check, bending energy only,
-/// delta = P R^3 pi / (4 E I) with R = 4.22, I = 0.1 x 0.2^3 / 12, gives 0.08853 in paper
-/// units, which agrees with the solid result to 0.03 %. So either the remembered
-/// target is off or the paper's value includes effects the solid does not share. The
-/// target was not changed; this case is reported failing the fine band until the paper
-/// is checked.
+/// Case sheet: the reference is the closed-form curved-beam value
+/// ([`curved_beam_in_plane_tip`]) = 0.08856 paper units, 8.856 mm here (bending alone
+/// 0.08854, Winkler 0.08852, axial, coupling and shear terms add 1.6e-5). Owner
+/// decision 2026-12-17: use this textbook value, gated. The value remembered from
+/// MacNeal & Harder (1985) is 0.08734, **unverified and 1.3 % lower**; it is not used and
+/// must be re-checked when the paper can be read. The solid result is 8.85 mm on every
+/// mesh (converged, not mesh error), 0.07 % from the reference.
 pub fn macneal_harder_curved_in_plane() -> Case {
     curved(
         "mh-curved-in-plane",
         "MacNeal-Harder curved beam (90 degree arc), tip load in the plane of the arc.",
         Vec3::new(0.0, FORCE, 0.0),
-        curved_measure("tip deflection, in-plane (UY)", Component::Uy, 0.08734 * S),
+        Measure {
+            reference: curved_beam_in_plane_tip(
+                FORCE, CURVED_RI, CURVED_RO, CURVED_T, CURVED_E, CURVED_NU,
+            ),
+            source: "Closed-form curved-bar deflection (Castigliano with Winkler bending, \
+                     axial, coupling and shear terms), S. P. Timoshenko, Strength of \
+                     Materials Part I, curved bars, or Roark's Formulas for Stress and \
+                     Strain, curved beams (section to be checked); MacNeal & Harder (1985) \
+                     value 0.08734 remembered, unverified, 1.3 % lower, not used"
+                .into(),
+            ..curved_measure("tip deflection, in-plane (UY)", Component::Uy, 0.0)
+        },
     )
 }
 
 /// Curved beam with a unit tip load out of the plane of the arc (+Z). Paper target
 /// 0.5022 (from memory), times 100 = 50.22 mm. Thin-ring hand check (bending plus
-/// torsion, R = 4.22): 0.5004; the solid result converges from below, 0.9 % off at the
-/// finest size.
+/// torsion, R = 4.22): 0.5004; the remembered paper value is 0.36 % above that. The solid
+/// result converges from below and is 0.95 % off the remembered value at the finest size,
+/// a thin margin against the 1 % band (it passes, but only just).
 pub fn macneal_harder_curved_out_of_plane() -> Case {
     curved(
         "mh-curved-out-of-plane",
@@ -322,8 +363,9 @@ pub fn macneal_harder_curved_out_of_plane() -> Case {
 
 /// Twisted beam: length 12, width 1.1, thickness 0.32 (paper units), turning 90 degrees
 /// from root to tip about the X axis, E = 29e6, nu = 0.22, unit tip load. The model is
-/// `verification/models/twisted_beam.step` (see `macneal_cook.md` there): root section
-/// at x = 0 has its width along Y; tip section at x = 1200 mm has its width along Z.
+/// built in Rust as a smooth loft through 19 sections (`Solid::twisted_bar`): the root
+/// section at x = 0 has its width along Y; the tip section at x = 1200 mm has its width
+/// along Z.
 fn twisted(
     name: &str,
     description: &str,
@@ -530,6 +572,22 @@ mod tests {
         assert!((out_plane - 0.4321).abs() < 2e-4, "{out_plane}");
         let c = macneal_harder_in_plane_shear();
         assert!((c.measures[0].reference - 10.81).abs() < 1e-9);
+    }
+
+    #[test]
+    fn curved_beam_closed_form_matches_the_hand_breakdown() {
+        // Paper units: P = 1, R_i = 4.12, R_o = 4.32, width 0.1, E = 1e7, nu = 0.25.
+        let d = curved_beam_in_plane_tip(1.0, 4.12, 4.32, 0.1, 1.0e7, 0.25);
+        assert!((d - 0.08856).abs() < 5e-6, "{d}");
+        // Bending-only thin-ring value P R^3 pi / (4 E I) is 0.08854.
+        let i = 0.1 * 0.2_f64.powi(3) / 12.0;
+        let thin = 4.22_f64.powi(3) * std::f64::consts::PI / (4.0 * 1.0e7 * i);
+        assert!((thin - 0.08854).abs() < 5e-6, "{thin}");
+        let c = macneal_harder_curved_in_plane();
+        let want =
+            curved_beam_in_plane_tip(FORCE, CURVED_RI, CURVED_RO, CURVED_T, CURVED_E, CURVED_NU);
+        assert!((c.measures[0].reference - want).abs() < 1e-12);
+        assert!((want - 8.856).abs() < 5e-4, "{want}");
     }
 
     #[test]

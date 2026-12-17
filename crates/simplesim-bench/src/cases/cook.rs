@@ -20,8 +20,8 @@ use simplesim_mesh::Solid;
 /// * Plane stress: the left edge is held in X and Y only, and the bottom face z = 0 is a
 ///   roller, so the slab can thicken or thin freely and stays in a state of generalised
 ///   plane stress (uniform through the thickness; the same device as NAFEMS LE1).
-/// * Reference: 23.96 is the commonly quoted converged value of the corner movement
-///   (R. D. Cook, *Concepts and Applications of Finite Element Analysis*, the membrane
+/// * Reference: 23.96 is the commonly quoted converged value of the movement of the
+///   middle of the loaded edge, point (48, 52) (R. D. Cook, *Concepts and Applications of Finite Element Analysis*, the membrane
 ///   example; also quoted in many element papers). **From memory, to be checked against
 ///   the source; no second source was available when this sheet was written.** Several
 ///   papers quote 23.91 to 23.97 for the converged value, so the pass bands of the suite

@@ -255,6 +255,7 @@ impl SimpleSimApp {
     /// Undo (Ctrl+Z).
     pub fn undo(&mut self) {
         if let Some(desc) = self.doc.undo() {
+            self.setup.close_editor();
             self.status_note = format!("Undid: {desc}");
         }
     }
@@ -262,6 +263,7 @@ impl SimpleSimApp {
     /// Redo (Ctrl+Y).
     pub fn redo(&mut self) {
         if let Some(desc) = self.doc.redo() {
+            self.setup.close_editor();
             self.status_note = format!("Redid: {desc}");
         }
     }

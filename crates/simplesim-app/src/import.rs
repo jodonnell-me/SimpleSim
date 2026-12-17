@@ -106,7 +106,7 @@ fn file_name_of(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// Adds a part read from a CAD file to the project.
+/// Adds a part read from a CAD file to the project, as one undo step ("Import part 'x'").
 ///
 /// Applies `AddPart`. If the project has no study, it also creates "Study 1" for the
 /// part and makes it the active study; otherwise it points the active study at the new
@@ -117,28 +117,37 @@ pub fn add_part(
     bytes: Vec<u8>,
     faces: Vec<Face>,
 ) -> Result<PartId, CommandError> {
-    let created = doc.apply(Command::AddPart {
-        name: part_name_for(file_name),
-        step: StepFile::new(file_name, bytes),
-        faces,
+    let name = part_name_for(file_name);
+    let active = doc.active_study().map(|s| s.id);
+    let file_name_owned = file_name.to_owned();
+    let (part, new_study) = doc.apply_group(format!("Import part '{name}'"), |g| {
+        let created = g.apply(Command::AddPart {
+            name: name.clone(),
+            step: StepFile::new(file_name_owned, bytes),
+            faces,
+        })?;
+        let part = PartId(created.created[0]);
+        match active {
+            Some(study) => {
+                g.apply(Command::SetStudyPart {
+                    study,
+                    part: Some(part),
+                })?;
+                Ok((part, None))
+            }
+            None => {
+                let created = g.apply(Command::NewStudy {
+                    name: "Study 1".into(),
+                    dimension: Dimension::Solid3d,
+                    part: Some(part),
+                    section: None,
+                })?;
+                Ok((part, Some(StudyId(created.created[0]))))
+            }
+        }
     })?;
-    let part = PartId(created.created[0]);
-    match doc.active_study().map(|s| s.id) {
-        Some(study) => {
-            doc.apply(Command::SetStudyPart {
-                study,
-                part: Some(part),
-            })?;
-        }
-        None => {
-            let created = doc.apply(Command::NewStudy {
-                name: "Study 1".into(),
-                dimension: Dimension::Solid3d,
-                part: Some(part),
-                section: None,
-            })?;
-            doc.set_active_study(StudyId(created.created[0]));
-        }
+    if let Some(study) = new_study {
+        doc.set_active_study(study);
     }
     Ok(part)
 }
@@ -230,14 +239,39 @@ mod tests {
     }
 
     #[test]
-    fn an_import_can_be_undone_in_steps() {
+    fn an_import_is_one_undo_step_that_restores_the_project() {
         let mut doc = Document::new();
         let before = doc.project().clone();
         add_part(&mut doc, "a.step", b"a".to_vec(), vec![face(1)]).unwrap();
-        // Two commands: AddPart, then SetStudyPart. Undo both.
-        assert!(doc.undo().is_some());
+        assert_eq!(doc.undo_description(), Some("Import part 'a'"));
+        // AddPart and SetStudyPart are one step: a single undo restores everything.
         assert!(doc.undo().is_some());
         assert_eq!(doc.project(), &before);
+        assert!(!doc.can_undo());
+        assert!(doc.redo().is_some());
+        assert_eq!(doc.project().parts.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_import_changes_nothing() {
+        let mut doc = Document::new();
+        let before = doc.project().clone();
+        // An id that does not exist: the study is gone, so the second command fails.
+        let result = doc.apply_group("Import part 'x'", |g| {
+            g.apply(Command::AddPart {
+                name: "x".into(),
+                step: StepFile::new("x.step", b"x".to_vec()),
+                faces: vec![],
+            })?;
+            g.apply(Command::SetStudyPart {
+                study: StudyId(999_999),
+                part: None,
+            })?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(doc.project(), &before);
+        assert!(!doc.can_undo());
     }
 
     #[test]

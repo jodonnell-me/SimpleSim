@@ -2,7 +2,7 @@
 //! Diagrams. Shown as a translucent overlay on the viewport (default) or as a solid
 //! side panel.
 
-use egui::{Area, Color32, Context, Frame, Id, Order, Pos2, ScrollArea, Ui};
+use egui::{Area, Color32, Context, Frame, Id, Order, Pos2, ScrollArea, Sense, Ui};
 
 use crate::app::SimpleSimApp;
 use crate::editors;
@@ -88,7 +88,8 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             .default_open(true)
             .show(ui, |ui| {
                 for child in &row.children {
-                    let response = ui.label(&child.name).on_hover_text(&child.summary);
+                    let label = egui::Label::new(&child.name).sense(Sense::click());
+                    let response = ui.add(label).on_hover_text(&child.summary);
                     if let Some(id) = child.id {
                         if response.double_clicked() {
                             editors::edit_item(app, id);

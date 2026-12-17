@@ -154,36 +154,39 @@ fn current_material_name(project: &Project, study: StudyId) -> Option<String> {
         .map(|m| m.name.clone())
 }
 
-/// Assigns a material to a study. The material is added to the project first, unless a
-/// material of the same name is already there (then that one is used). Two commands:
-/// `AddMaterial` (only when needed) and `SetStudyMaterial`.
+/// Assigns a material to a study, as one undo step ("Assign material 'x'"). The material is
+/// added to the project first, unless a material of the same name is already there (then
+/// that one is used). The commands are `AddMaterial` (only when needed) and
+/// `SetStudyMaterial` (only when the study uses another material).
 pub fn assign_material(
     doc: &mut Document,
     study: StudyId,
     material: &Material,
 ) -> Result<MaterialId, CommandError> {
-    let existing = doc
-        .project()
-        .materials
-        .iter()
-        .find(|m| m.name == material.name)
-        .map(|m| m.id);
-    let id = match existing {
-        Some(id) => id,
-        None => {
-            let outcome = doc.apply(Command::AddMaterial {
-                material: material.clone(),
+    doc.apply_group(format!("Assign material '{}'", material.name), |g| {
+        let existing = g
+            .project()
+            .materials
+            .iter()
+            .find(|m| m.name == material.name)
+            .map(|m| m.id);
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                let outcome = g.apply(Command::AddMaterial {
+                    material: material.clone(),
+                })?;
+                MaterialId(outcome.created[0])
+            }
+        };
+        if current_material_name(g.project(), study).as_deref() != Some(material.name.as_str()) {
+            g.apply(Command::SetStudyMaterial {
+                study,
+                material: Some(id),
             })?;
-            MaterialId(outcome.created[0])
         }
-    };
-    if current_material_name(doc.project(), study).as_deref() != Some(material.name.as_str()) {
-        doc.apply(Command::SetStudyMaterial {
-            study,
-            material: Some(id),
-        })?;
-    }
-    Ok(id)
+        Ok(id)
+    })
 }
 
 #[cfg(test)]
@@ -240,10 +243,14 @@ mod tests {
         let study = doc.active_study().unwrap().id;
         let before = doc.project().clone();
         assign_material(&mut doc, study, &starter_materials().remove(2)).unwrap();
-        // AddMaterial and SetStudyMaterial are two steps.
-        doc.undo().unwrap();
+        // AddMaterial and SetStudyMaterial are one step.
+        assert_eq!(
+            doc.undo_description(),
+            Some("Assign material 'Aluminium 6061-T6'")
+        );
         doc.undo().unwrap();
         assert_eq!(doc.project(), &before);
+        assert!(!doc.can_undo());
     }
 
     #[test]

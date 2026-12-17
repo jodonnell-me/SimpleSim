@@ -138,9 +138,12 @@ impl LoadEditor {
         let units = project.display_units;
         let kind = match self.choice {
             LoadChoice::Pressure => {
-                let shown = value_of(&self.value)
-                    .filter(|v| *v != 0.0)
-                    .ok_or("Enter a pressure in MPa that is not zero.")?;
+                let shown = value_of(&self.value).filter(|v| *v != 0.0).ok_or_else(|| {
+                    format!(
+                        "Enter a pressure in {} that is not zero.",
+                        units.unit_label(Quantity::Stress)
+                    )
+                })?;
                 LoadKind::Pressure {
                     value: units.from_display(Quantity::Stress, shown),
                 }
@@ -148,9 +151,13 @@ impl LoadEditor {
             LoadChoice::Force => {
                 let direction = match self.direction {
                     Direction::Normal => {
-                        let shown = value_of(&self.value)
-                            .filter(|v| *v != 0.0)
-                            .ok_or("Enter a force in N that is not zero.")?;
+                        let shown =
+                            value_of(&self.value).filter(|v| *v != 0.0).ok_or_else(|| {
+                                format!(
+                                    "Enter a force in {} that is not zero.",
+                                    units.unit_label(Quantity::Force)
+                                )
+                            })?;
                         ForceDirection::Normal {
                             magnitude: units.from_display(Quantity::Force, shown),
                         }
@@ -166,7 +173,10 @@ impl LoadEditor {
                             };
                         }
                         if shown.iter().all(|v| *v == 0.0) {
-                            return Err("Enter a force in X, Y or Z that is not zero.".into());
+                            return Err(format!(
+                                "Enter a force in X, Y or Z that is not zero ({}).",
+                                units.unit_label(Quantity::Force)
+                            ));
                         }
                         ForceDirection::Vector {
                             force: Vec3::new(

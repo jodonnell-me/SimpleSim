@@ -129,6 +129,12 @@ impl Setup {
         self.import = None;
         self.editor = None;
     }
+
+    /// Discards the open editor (its picked faces are cleared on the next frame). Used
+    /// when undo or redo changes the project under it.
+    pub fn close_editor(&mut self) {
+        self.editor = None;
+    }
 }
 
 /// Plain-English text for a face: "Face 12 (plane)".

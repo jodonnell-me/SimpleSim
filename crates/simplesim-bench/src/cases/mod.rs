@@ -6,6 +6,8 @@ mod bar;
 mod cantilever;
 mod kirsch;
 mod lame;
+mod nafems_le1;
+mod nafems_le10;
 mod sphere;
 mod torsion;
 
@@ -13,6 +15,8 @@ pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use kirsch::kirsch;
 pub use lame::lame;
+pub use nafems_le1::nafems_le1;
+pub use nafems_le10::nafems_le10;
 pub use sphere::sphere;
 pub use torsion::torsion;
 
@@ -24,6 +28,8 @@ pub fn all() -> Vec<Case> {
         bar(),
         cantilever(),
         cantilever_stress(),
+        nafems_le1(),
+        nafems_le10(),
         lame(),
         kirsch(),
         sphere(),

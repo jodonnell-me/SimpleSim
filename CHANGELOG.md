@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M3)
+- NAFEMS LE1 and LE10 standard benchmarks pass at high quality (0.15 % and 0.48 % from the published answers).
 - docs/SCOREBOARD.md: an automatic accuracy scoreboard, refreshed every night from the full benchmark run.
 - Roller support: Fixture ▾ → Roller holds a flat face so it can only slide along itself (for symmetry models). Shown as a blue cone.
 - After a run the status line shows "Checks: all OK" (or how many warnings); hover to see each check.

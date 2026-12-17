@@ -5,7 +5,7 @@ use egui::{Color32, Frame, Id, Sense, Stroke, Ui};
 
 use crate::app::SimpleSimApp;
 use crate::layout::health_mark;
-use crate::status::{study_cells, study_status_text};
+use crate::status::{derived_status, study_cells, ui_status_text};
 
 /// Draws one column per study in a row that scrolls sideways.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -20,8 +20,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             (
                 s.id,
                 s.name.clone(),
-                study_status_text(s.status),
-                study_cells(app.doc.project(), s),
+                ui_status_text(derived_status(app.doc.project(), s, &app.run, &app.results)),
+                study_cells(app.doc.project(), s, &app.run, &app.results),
             )
         })
         .collect();

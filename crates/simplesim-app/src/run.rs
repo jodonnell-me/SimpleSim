@@ -61,6 +61,10 @@ pub struct RunWorker {
     job: Option<Job>,
     /// What the progress strip shows.
     pub status: RunStatus,
+    /// The study whose last run failed, until a later run of it finishes.
+    failed_study: Option<StudyId>,
+    /// The project's last undo description and saved state, as last seen.
+    seen_project: Option<(Option<String>, bool)>,
 }
 
 impl RunWorker {
@@ -118,6 +122,31 @@ impl RunWorker {
         self.job.as_ref().map(|j| j.study)
     }
 
+    /// The study whose last run failed, if that failure has not been followed by a
+    /// finished run of the same study.
+    pub fn failed_study(&self) -> Option<StudyId> {
+        self.failed_study
+    }
+
+    /// Turns a Cancelled or Failed strip message back to Idle, so the latest note shows
+    /// again.
+    pub fn clear_outcome(&mut self) {
+        if matches!(self.status, RunStatus::Cancelled | RunStatus::Failed(_)) {
+            self.status = RunStatus::Idle;
+        }
+    }
+
+    /// Called once per frame with the project's latest undo description and saved state.
+    /// When either changes (a command was applied, undone or saved), an old Cancelled or
+    /// Failed message is cleared.
+    pub fn note_project(&mut self, undo: Option<&str>, modified: bool) {
+        let now = (undo.map(str::to_owned), modified);
+        if self.seen_project.as_ref().is_some_and(|prev| *prev != now) {
+            self.clear_outcome();
+        }
+        self.seen_project = Some(now);
+    }
+
     /// Latest progress of the running job (the default while idle).
     pub fn progress(&self) -> Progress {
         self.job
@@ -133,6 +162,7 @@ impl RunWorker {
 
     /// Takes the finished run's outcome if it has arrived, and updates [`RunWorker::status`].
     pub fn poll(&mut self) -> Option<Outcome> {
+        let study = self.job.as_ref()?.study;
         let received = self.job.as_ref()?.rx.try_recv();
         let outcome = match received {
             Ok(Ok(results)) => Outcome::Finished(results),
@@ -149,6 +179,11 @@ impl RunWorker {
             Outcome::Cancelled => RunStatus::Cancelled,
             Outcome::Failed(message) => RunStatus::Failed(message.clone()),
         };
+        match &outcome {
+            Outcome::Finished(_) if self.failed_study == Some(study) => self.failed_study = None,
+            Outcome::Failed(_) => self.failed_study = Some(study),
+            _ => {}
+        }
         Some(outcome)
     }
 
@@ -158,6 +193,7 @@ impl RunWorker {
         self.cancel();
         self.job = None;
         self.status = RunStatus::Idle;
+        self.failed_study = None;
     }
 }
 
@@ -263,6 +299,8 @@ impl SimpleSimApp {
     /// Once per frame: collects a finished run, keeps the progress strip ticking, passes
     /// probe clicks to the results and updates the 3D view to match the results.
     pub fn run_frame(&mut self, ctx: &Context) {
+        self.run
+            .note_project(self.doc.undo_description(), self.doc.is_modified());
         if let Some(outcome) = self.run.poll() {
             match outcome {
                 Outcome::Finished(results) => {
@@ -308,6 +346,17 @@ mod tests {
         assert!(!w.is_running());
         assert_eq!(w.status, RunStatus::Idle);
         assert!(w.poll().is_none());
+    }
+
+    #[test]
+    fn a_project_change_clears_an_old_failure_message() {
+        let mut w = RunWorker::new();
+        w.note_project(None, false);
+        w.status = RunStatus::Failed("The part could not be meshed.".into());
+        w.note_project(None, false);
+        assert!(matches!(w.status, RunStatus::Failed(_)));
+        w.note_project(Some("Add fixture 'Wall'"), true);
+        assert_eq!(w.status, RunStatus::Idle);
     }
 
     #[test]

@@ -74,6 +74,11 @@ pub enum Solid {
     Fuse(Box<Solid>, Box<Solid>),
     /// The volume the two solids share.
     Intersect(Box<Solid>, Box<Solid>),
+    /// The two solids joined like [`Solid::Fuse`], but the outer faces stay split along
+    /// the seam where the two met. Use it to "imprint" a patch on a face: join the part
+    /// cut by a tool with the part inside the tool, and the face keeps the tool's outline
+    /// as an edge, so a load can be put on the patch alone.
+    Join(Box<Solid>, Box<Solid>),
 }
 
 impl Solid {
@@ -132,6 +137,20 @@ impl Solid {
     pub fn intersect(self, other: Solid) -> Solid {
         Solid::Intersect(Box::new(self), Box::new(other))
     }
+
+    /// This solid joined with `other`, keeping the faces split where they met
+    /// (see [`Solid::Join`]).
+    pub fn join(self, other: Solid) -> Solid {
+        Solid::Join(Box::new(self), Box::new(other))
+    }
+
+    /// This solid with the part of its surface inside `tool` split off as faces of their
+    /// own (an "imprint"; the shape is unchanged). A load or support can then be put on
+    /// just that patch. The tool must cut right through the wall where the patch is.
+    pub fn imprint(self, tool: Solid) -> Solid {
+        let inside = self.clone().intersect(tool.clone());
+        self.cut(tool).join(inside)
+    }
 }
 
 /// Add `solid` to Gmsh's OpenCASCADE model and return its tag.
@@ -177,13 +196,34 @@ fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
         Solid::Cut(a, b) => boolean(s, 0, a, b),
         Solid::Fuse(a, b) => boolean(s, 1, a, b),
         Solid::Intersect(a, b) => boolean(s, 2, a, b),
+        Solid::Join(a, b) => join(s, a, b),
     }
+}
+
+/// A fuse that keeps the seam faces. By default Gmsh merges faces of a fuse that lie on
+/// the same surface; the option is switched off only for this one fuse (after both parts
+/// are built, so a join inside a part cannot switch it back on early) and put back
+/// afterwards, so no other operation in the tree is affected.
+fn join(s: &mut Session, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
+    let ta = add(s, a)?;
+    let tb = add(s, b)?;
+    s.set_number("Geometry.OCCUnionUnify", 0.0)?;
+    let out = s.occ_boolean(1, ta, tb);
+    let restore = s.set_number("Geometry.OCCUnionUnify", 1.0);
+    let out = out?;
+    restore?;
+    single(out)
 }
 
 fn boolean(s: &mut Session, kind: u8, a: &Solid, b: &Solid) -> Result<i32, MeshError> {
     let ta = add(s, a)?;
     let tb = add(s, b)?;
     let out = s.occ_boolean(kind, ta, tb)?;
+    single(out)
+}
+
+/// The one solid a boolean must leave.
+fn single(out: Vec<i32>) -> Result<i32, MeshError> {
     match out.as_slice() {
         [one] => Ok(*one),
         [] => Err(MeshError::Input(
@@ -211,6 +251,8 @@ pub fn build_step(solid: &Solid) -> Result<Vec<u8>, MeshError> {
         std::fs::read(file.path())
             .map_err(|e| MeshError::Input(format!("could not read back the STEP file: {e}")))
     });
+    // Options persist between uses of Gmsh: put back the default.
+    let _ = s.set_number("Geometry.OCCUnionUnify", 1.0);
     let _ = s.clear();
     result
 }
@@ -265,7 +307,7 @@ fn check_dimensions(solid: &Solid) -> Result<(), MeshError> {
                 return bad("twisted bar");
             }
         }
-        Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) => {
+        Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) | Solid::Join(a, b) => {
             check_dimensions(a)?;
             check_dimensions(b)?;
         }
@@ -389,6 +431,29 @@ mod tests {
         let (n, area) = area_sum(&build_step(&a.intersect(b)).unwrap());
         assert_eq!(n, 6);
         assert!((area - 6.0 * 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn imprint_splits_a_face_without_changing_the_shape() {
+        if !gmsh() {
+            return;
+        }
+        // A 100 x 100 x 10 plate; a cylinder through its thickness at the corner marks a
+        // patch on the top face.
+        let plate = Solid::cuboid([0.0; 3], [100.0, 100.0, 10.0]);
+        let tool = Solid::cylinder([30.0, 30.0, -5.0], [0.0, 0.0, 20.0], 5.0);
+        let p = import_cad("p.step", &build_step(&plate.clone().imprint(tool)).unwrap()).unwrap();
+        let top: Vec<_> = p
+            .faces
+            .iter()
+            .filter(|f| f.normal.is_some_and(|n| n.z > 0.5))
+            .collect();
+        assert_eq!(top.len(), 2, "the top face should be split in two");
+        let patch = std::f64::consts::PI * 25.0;
+        assert!(top.iter().any(|f| (f.area - patch).abs() < 1e-6 * patch));
+        let total: f64 = p.faces.iter().map(|f| f.area).sum();
+        let want = 2.0 * (10000.0 + 1000.0 + 1000.0);
+        assert!((total - want).abs() < 1e-6 * want, "area {total}");
     }
 
     #[test]

@@ -10,6 +10,8 @@ mod lame;
 mod macneal_harder;
 mod nafems_le1;
 mod nafems_le10;
+mod nafems_le3;
+mod nafems_le5;
 mod sphere;
 mod torsion;
 
@@ -25,6 +27,8 @@ pub use macneal_harder::{
     macneal_harder_twist, macneal_harder_twisted_in_plane, macneal_harder_twisted_out_of_plane,
 };
 pub use nafems_le1::nafems_le1;
+pub use nafems_le3::nafems_le3;
+pub use nafems_le5::nafems_le5;
 pub use nafems_le10::nafems_le10;
 pub use sphere::sphere;
 pub use torsion::torsion;
@@ -55,6 +59,8 @@ pub fn all() -> Vec<Case> {
         kirsch(),
         sphere(),
         torsion(),
+        nafems_le5(),
+        nafems_le3(),
     ]
 }
 

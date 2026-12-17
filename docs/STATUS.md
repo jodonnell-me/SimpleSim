@@ -3,29 +3,14 @@
 _Last updated: 2026-12-17_
 
 ## Now
-**M3 — Trust (accuracy and speed proof) has started** (M2 is not done yet; M3 builds the
-roller support it needs first). Plan: GitHub milestone "M3 Trust", issues #36–#46:
-- #36 solver: roller, prescribed displacement, torque — done (PR #48)
-- #39 bench crate (`simplesim-bench`): geometry builder, runner, gates, bar + cantilever — done (PR #49)
-- #37 solve checks — done (PR #50)
-- #38 app: roller editor, checks line — done (PR #53)
-- #40 scoreboard + PR bench run + nightly — done (PR #51); "error falls" rule — done (PR #54)
-- #42 NAFEMS LE1/LE10 — done (PR #52)
-- #41 textbook cases — done (PR #55)
-- #43 MacNeal–Harder + Cook — done (PR #57)
-- #44 NAFEMS LE5/LE3 (tracked) — done (PR #58)
-- #59 automatic mesh resolves thin walls — done (PR #60)
-- #63 CLI script `import_step` now reads the part's faces — done (PR #67)
-- #45 speed models — done (PR #62)
-- #46 FieldCraft comparison (nightly) — done (PR #66)
-- #64 solver memory — done (PR #69, built by Opus)
-- #70 ~1 M speed row (bracket 0.88 M) and LE10 medium back to 480 k — done (PR #71)
-- #73 FieldCraft LE10 line support (FieldCraft's tet mesh tags no edges; the line's nodes are read from FieldCraft's saved mesh and held as a node set) — done (PR #74)
-- next: release 0.3.0
-- then release 0.3.0.
+**M3 — Trust (accuracy and speed proof) is done** (version 0.3.0). The owner makes the git
+tag `v0.3.0` on the GitHub Releases page (and the earlier `v0.1.0` / `v0.0.2` if still
+missing); the Release workflow then builds the Windows download. M2 is not done yet; when it
+is, it releases as 0.2.0.
 
-M1 (0.1.0) is done. The owner makes the git tags `v0.1.0` (and the missing `v0.0.2`) on
-the GitHub Releases page.
+M3 was GitHub milestone "M3 Trust": issues #36–#46, #59, #63, #64, #70, #73 (PRs #47–#74). The
+confirming nightly run on main (run 50183481615) was green: 25 of 25 gated results inside
+their bands, the speed models up to 0.88 M unknowns (8.9 GB), and the FieldCraft comparison.
 
 ## Done
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
@@ -152,11 +137,19 @@ the GitHub Releases page.
 ## Next
 M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
 styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
-roller fixture and gravity; full material library (open question 3).
+gravity (the roller fixture was built in M3); full material library (open question 3).
 
-Smaller follow-ups for M2: live arrow preview while placing a load; mouse settings
-(FEASolver's Settings > Mouse not ported); greyed-out results look instead of hiding them;
-cache the inputs hash per undo step; `simplesim --screenshot` does not draw the legend.
+Follow-ups from M3:
+- Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the
+  books and manuals (the manual sites are blocked in cloud sessions).
+- FieldCraft comparison runs nightly on all three models. FieldCraft's mesher ignores
+  coarse element sizes on the bracket (~38 k unknowns at every size), so most rows read
+  "at most"; consider finer FieldCraft sizes so the time-to-accuracy curve is resolved.
+- Gmsh meshing is now the memory peak on ~1 M-unknown models (6.5–7.7 GB): look at it with
+  the M9 performance pass, together with lower-precision or iterative solving for 1 M thick
+  plates.
+- `crates/simplesim-cli/examples/bracket_setup.json` loads the whole body (#68, M8).
+- `simplesim --screenshot` does not draw the legend.
 
 ## Blockers
 None.

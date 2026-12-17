@@ -5,6 +5,7 @@ use egui::Color32;
 
 use crate::status::Health;
 
+pub mod materials_tab;
 pub mod quick_access;
 pub mod right_panel;
 pub mod status_strip;

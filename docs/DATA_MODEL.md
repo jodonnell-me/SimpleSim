@@ -160,6 +160,23 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
   Editing it changes both, and both become "needs re-run".
 - **Ctrl+drag** = **copy**: a new cell with a new id; afterwards independent.
 - Right-click **Unlink** on a linked cell = copy it for this study only.
+- Which cells may be shared (owner decision 2026-12-18; `simplesim_core::cells::link_check`,
+  the same check for link and copy, refusing with a plain reason and changing nothing):
+
+  | Cell | 3D ↔ 2D | 3D ↔ 3D | 2D ↔ 2D |
+  |---|---|---|---|
+  | Material | yes | yes | yes |
+  | Geometry, Mesh | no | yes | yes (geometry also moves the 2D shape; an axisymmetric target needs a shape with an axis) |
+  | Fixtures, Loads | no | yes | only with the same 2D shape (`Study.section`) |
+
+  Linking 2D **Geometry** points the target at the same part and the same section.
+  Anything else a link would break (for example the target's own fixtures sit on another
+  2D shape) is found by `validate` on a trial copy and refused with its message.
+  `cell_summary` gives the one-line text for a cell ("Steel AISI 1020", "Draft (Tet4)",
+  "2 fixtures", "tube.step + 2D shape"; numbers in display units); `shared_with` lists the
+  other studies using the same cell. **Duplicate study** (`DuplicateStudy`) makes a study
+  with the same kind, dimension, part and section and copies (new ids) of its four cells.
+  Deleting a study deletes the cells no other study uses.
 - Geometry works the same way: a study points at a part; swapping the part keeps fixtures
   and loads where face-group names or fingerprints match, and lists the rest for review.
 

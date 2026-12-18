@@ -32,6 +32,9 @@ pub enum RunError {
     /// No (unsuppressed) loads.
     #[error("There is no load. Add a force or pressure.")]
     NoLoads,
+    /// A fixture, load or mesh control is on faces of a part the study does not analyse.
+    #[error("{0}")]
+    WrongPart(String),
     /// The mesher failed.
     #[error("The part could not be meshed: {0}")]
     Mesh(String),
@@ -139,6 +142,12 @@ fn run_with(
     }
     if loads.iter().all(|l| l.suppressed) {
         return Err(RunError::NoLoads);
+    }
+    if let Some(problem) = simplesim_core::cells::foreign_part_problems(project, study)
+        .into_iter()
+        .next()
+    {
+        return Err(RunError::WrongPart(problem));
     }
     let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
 

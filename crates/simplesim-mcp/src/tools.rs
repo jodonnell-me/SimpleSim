@@ -3,6 +3,7 @@
 
 use crate::units::{quantity, shown, shown_vec, vector};
 use serde_json::{Value, json};
+use simplesim_core::cells::{cell_summary, shared_with};
 use simplesim_core::file;
 use simplesim_core::materials::builtin_materials;
 use simplesim_core::model::{
@@ -11,7 +12,8 @@ use simplesim_core::model::{
 };
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{
-    Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity, Session, StudyId,
+    CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity, Session,
+    StudyId,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -92,6 +94,24 @@ fn study_schema() -> Value {
     json!({
         "description": "The study: its id (a number) or its name. May be left out when the project has one study.",
         "oneOf": [{"type": "integer"}, {"type": "string"}],
+    })
+}
+
+fn cell_schema() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["geometry", "material", "mesh", "fixtures", "loads"],
+        "description": "Which cell.",
+    })
+}
+
+fn cell_pair_properties() -> Value {
+    json!({
+        "from": {"description": "The study to take the cell from: its id or its name.",
+            "oneOf": [{"type": "integer"}, {"type": "string"}]},
+        "to": {"description": "The study that gets it: its id or its name.",
+            "oneOf": [{"type": "integer"}, {"type": "string"}]},
+        "cell": cell_schema(),
     })
 }
 
@@ -214,6 +234,30 @@ pub(crate) fn definitions() -> Vec<Value> {
             &[],
         ),
         tool(
+            "link_cell",
+            "Makes a study share a cell (geometry, material, mesh, fixtures or loads) of another study: change one and both change. The material can be shared between any studies; the other cells only between studies of the same kind (both 3D or both 2D, and for 2D fixtures and loads the same 2D shape). One undo step.",
+            cell_pair_properties(),
+            &["from", "to", "cell"],
+        ),
+        tool(
+            "copy_cell",
+            "Gives a study its own independent copy of a cell of another study (not for geometry: use link_cell). Same rules as link_cell. One undo step.",
+            cell_pair_properties(),
+            &["from", "to", "cell"],
+        ),
+        tool(
+            "unlink_cell",
+            "Gives a study its own copy of a cell it shares with other studies. Refused if the cell is not shared. One undo step.",
+            json!({"study": study_schema(), "cell": cell_schema()}),
+            &["cell"],
+        ),
+        tool(
+            "duplicate_study",
+            "Adds a study like another one (same kind, part and 2D shape) with independent copies of its material, mesh, fixtures and loads. It needs a run. One undo step.",
+            json!({"study": study_schema(), "name": {"type": "string", "description": "Name of the new study."}}),
+            &["name"],
+        ),
+        tool(
             "run_study",
             "Meshes and solves a study. This waits until the run ends. The results are kept for results_summary (they are not saved in the project file).",
             json!({"study": study_schema()}),
@@ -256,6 +300,10 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "add_load" => add_load(state, args),
         "set_material" => set_material(state, args),
         "set_mesh" => set_mesh(state, args),
+        "link_cell" => cell_pair(state, args, true),
+        "copy_cell" => cell_pair(state, args, false),
+        "unlink_cell" => unlink_cell(state, args),
+        "duplicate_study" => duplicate_study(state, args),
         "run_study" => run_study(state, args),
         "results_summary" => results_summary(state, args),
         other => Err(format!("Unknown tool '{other}'.")),
@@ -288,11 +336,16 @@ fn command_error(e: simplesim_core::CommandError) -> String {
 /// Finds the study named by `args["study"]` (an id or a name); with no `study` given,
 /// the project's only study.
 fn study_id(project: &Project, args: &Value) -> Result<StudyId, String> {
-    match present(args, "study") {
+    study_id_at(project, args, "study")
+}
+
+/// Like [`study_id`] but reads the study from `args[key]`.
+fn study_id_at(project: &Project, args: &Value, key: &str) -> Result<StudyId, String> {
+    match present(args, key) {
         Some(Value::Number(n)) => {
             let id = n
                 .as_u64()
-                .ok_or_else(|| "\"study\" must be a whole number or a name.".to_string())?;
+                .ok_or_else(|| format!("\"{key}\" must be a whole number or a name."))?;
             project
                 .study(StudyId(id))
                 .map(|s| s.id)
@@ -308,7 +361,8 @@ fn study_id(project: &Project, args: &Value) -> Result<StudyId, String> {
                 )),
             }
         }
-        Some(_) => Err("\"study\" must be a whole number or a name.".into()),
+        Some(_) => Err(format!("\"{key}\" must be a whole number or a name.")),
+        None if key != "study" => Err(format!("\"{key}\" is missing.")),
         None => match project.studies.as_slice() {
             [one] => Ok(one.id),
             [] => Err("This project has no study yet. Import a part first.".into()),
@@ -460,8 +514,25 @@ fn project_info(state: &State) -> (String, Value) {
                     },
                 })
             });
+            let cell_info: serde_json::Map<String, Value> = [
+                ("geometry", CellKind::Geometry),
+                ("material", CellKind::Material),
+                ("mesh", CellKind::Mesh),
+                ("fixtures", CellKind::Fixtures),
+                ("loads", CellKind::Loads),
+            ]
+            .into_iter()
+            .map(|(name, kind)| {
+                let shared: Vec<u64> = shared_with(p, s.id, kind).iter().map(|x| x.0).collect();
+                (
+                    name.to_string(),
+                    json!({"summary": cell_summary(p, s.id, kind), "shared_with": shared}),
+                )
+            })
+            .collect();
             json!({
                 "id": s.id.0, "name": s.name,
+                "cell_info": cell_info,
                 "dimension": dimension_name(&s.dimension),
                 "part": s.part.map(|id| id.0),
                 "section": s.section.map(|id| id.0),
@@ -946,6 +1017,55 @@ fn set_mesh(state: &mut State, args: &Value) -> ToolResult {
         }
     }
     applied(state, Command::SetMeshSettings { study, settings })
+}
+
+// ---------------------------------------------------------------------------------------
+// Cells and duplicate study
+
+fn cell_kind(args: &Value) -> Result<CellKind, String> {
+    match required_str(args, "cell")? {
+        "geometry" => Ok(CellKind::Geometry),
+        "material" => Ok(CellKind::Material),
+        "mesh" => Ok(CellKind::Mesh),
+        "fixtures" => Ok(CellKind::Fixtures),
+        "loads" => Ok(CellKind::Loads),
+        other => Err(format!(
+            "Unknown cell '{other}'. Use geometry, material, mesh, fixtures or loads."
+        )),
+    }
+}
+
+/// `link_cell` (`link` true) or `copy_cell`.
+fn cell_pair(state: &mut State, args: &Value, link: bool) -> ToolResult {
+    let from = study_id_at(state.project(), args, "from")?;
+    let to = study_id_at(state.project(), args, "to")?;
+    let cell = cell_kind(args)?;
+    let command = if link {
+        Command::LinkCell {
+            from_study: from,
+            to_study: to,
+            cell,
+        }
+    } else {
+        Command::CopyCell {
+            from_study: from,
+            to_study: to,
+            cell,
+        }
+    };
+    applied(state, command)
+}
+
+fn unlink_cell(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let cell = cell_kind(args)?;
+    applied(state, Command::UnlinkCell { study, cell })
+}
+
+fn duplicate_study(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let name = required_str(args, "name")?.to_string();
+    applied(state, Command::DuplicateStudy { study, name })
 }
 
 // ---------------------------------------------------------------------------------------

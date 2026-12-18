@@ -1,0 +1,400 @@
+//! Rules for sharing the cells of a study (geometry, material, mesh, fixtures, loads)
+//! with another study, and one-line summaries for the study manager.
+//!
+//! Owner decision (2026-12-18): the material can be linked or copied between any two
+//! studies. Geometry, mesh, fixtures and loads only between studies of the same kind,
+//! both 3D or both 2D (plane stress, plane strain and axisymmetric count as 2D). 2D
+//! fixtures and loads also need the same section, because their targets are edges of
+//! that section.
+
+use crate::command::CellKind;
+use crate::ids::{PartId, SectionId, StudyId};
+use crate::model::{Dimension, ElementOrder, MeshSize, Project, Study, Target};
+use crate::units::Quantity;
+
+/// Why a link or copy of `cell` from study `from` to study `to` is not allowed, in plain
+/// English, or `Ok(())` if it is. The same check serves link and copy. Nothing is changed.
+pub fn link_check(p: &Project, from: StudyId, to: StudyId, cell: CellKind) -> Result<(), String> {
+    let (Some(src), Some(dst)) = (p.study(from), p.study(to)) else {
+        return Err("One of the studies does not exist.".into());
+    };
+    if from == to {
+        return Err("Choose two different studies.".into());
+    }
+    if cell == CellKind::Material {
+        return Ok(());
+    }
+    let (src_2d, dst_2d) = (src.dimension.is_2d(), dst.dimension.is_2d());
+    if src_2d != dst_2d {
+        return Err(kind_mismatch(cell, src_2d));
+    }
+    if !dst_2d {
+        check_3d(p, src, dst, cell)?;
+    }
+    if dst_2d {
+        check_2d(p, src, dst, cell)?;
+        // Catch anything the rules above do not name: link on a copy of the project and
+        // refuse if that makes a problem that was not there before.
+        let before = p.validate();
+        let mut trial = p.clone();
+        apply_link(&mut trial, from, to, cell);
+        if let Some(new) = trial.validate().into_iter().find(|x| !before.contains(x)) {
+            return Err(new.message);
+        }
+    }
+    Ok(())
+}
+
+/// The refusal for a 3D study and a 2D study.
+fn kind_mismatch(cell: CellKind, from_is_2d: bool) -> String {
+    match (cell, from_is_2d) {
+        (CellKind::Fixtures | CellKind::Loads, false) => format!(
+            "{} on faces cannot go to a 2D study \u{2014} 2D studies use edges.",
+            capitalise(noun(cell))
+        ),
+        (CellKind::Fixtures | CellKind::Loads, true) => format!(
+            "{} on edges cannot go to a 3D study \u{2014} 3D studies use faces.",
+            capitalise(noun(cell))
+        ),
+        _ => "Only the material can be shared between a 3D study and a 2D study.".into(),
+    }
+}
+
+fn noun(cell: CellKind) -> &'static str {
+    match cell {
+        CellKind::Geometry => "geometry",
+        CellKind::Material => "material",
+        CellKind::Mesh => "mesh settings",
+        CellKind::Fixtures => "fixtures",
+        CellKind::Loads => "loads",
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The part a face target is on (face targets only).
+fn target_part(p: &Project, t: &Target) -> Option<PartId> {
+    match t {
+        Target::Faces { part, .. } => Some(*part),
+        Target::FaceGroup { group } => p.face_group(*group).map(|g| g.part),
+        _ => None,
+    }
+}
+
+/// Descriptions of the fixtures, loads or mesh controls of `study`'s `cell` that sit on
+/// faces of a part other than `part`.
+fn on_other_part(
+    p: &Project,
+    study: &Study,
+    cell: CellKind,
+    part: PartId,
+) -> Vec<(String, PartId)> {
+    let mut out = Vec::new();
+    let mut check = |what: String, t: &Target| {
+        if let Some(on) = target_part(p, t)
+            && on != part
+        {
+            out.push((what, on));
+        }
+    };
+    match cell {
+        CellKind::Fixtures => {
+            for f in p
+                .fixture_cell(study.fixture_cell)
+                .map_or(&[][..], |c| &c.fixtures)
+            {
+                check(format!("Fixture '{}'", f.name), &f.target);
+            }
+        }
+        CellKind::Loads => {
+            for l in p.load_cell(study.load_cell).map_or(&[][..], |c| &c.loads) {
+                check(format!("Load '{}'", l.name), &l.target);
+            }
+        }
+        CellKind::Mesh => {
+            for c in p
+                .mesh_cell(study.mesh_cell)
+                .map_or(&[][..], |c| &c.settings.controls[..])
+            {
+                if let crate::model::MeshRegion::Target { target } = &c.region {
+                    check("A mesh control".to_string(), target);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Plain-English problems for a 3D study whose fixtures, loads or mesh controls sit on
+/// faces of a part other than the study's own. The solver would apply them to the faces
+/// of the study's part with the same numbers, so a run refuses instead.
+pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
+    let Some(s) = p.study(study) else {
+        return Vec::new();
+    };
+    let Some(part) = s.part else {
+        return Vec::new();
+    };
+    let own = p.part(part).map_or_else(String::new, |x| x.name.clone());
+    let mut out = Vec::new();
+    for kind in [CellKind::Fixtures, CellKind::Loads, CellKind::Mesh] {
+        for (what, on) in on_other_part(p, s, kind, part) {
+            let other = p
+                .part(on)
+                .map_or_else(|| on.to_string(), |x| x.name.clone());
+            out.push(format!(
+                "{what} is on part '{other}', but this study analyses part '{own}'."
+            ));
+        }
+    }
+    out
+}
+
+/// The rules for two 3D studies: face targets must belong to the target's part.
+fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
+    match cell {
+        CellKind::Fixtures | CellKind::Loads | CellKind::Mesh => {
+            if let Some(part) = dst.part
+                && !on_other_part(p, src, cell, part).is_empty()
+            {
+                let what = match cell {
+                    CellKind::Fixtures => "These fixtures are",
+                    CellKind::Loads => "These loads are",
+                    _ => "These mesh settings are",
+                };
+                return Err(format!("{what} on another part. Link the Geometry first."));
+            }
+        }
+        CellKind::Geometry => {
+            if let Some(part) = src.part {
+                let mut kinds = Vec::new();
+                for (kind, name) in [
+                    (CellKind::Fixtures, "fixtures"),
+                    (CellKind::Loads, "loads"),
+                    (CellKind::Mesh, "mesh controls"),
+                ] {
+                    if !on_other_part(p, dst, kind, part).is_empty() {
+                        kinds.push(name);
+                    }
+                }
+                if !kinds.is_empty() {
+                    return Err(format!(
+                        "'{}' has {} on faces of its own part. Link or copy its Fixtures, Loads and Mesh after the Geometry, or delete them first.",
+                        dst.name,
+                        kinds.join(" and ")
+                    ));
+                }
+            }
+        }
+        CellKind::Material => {}
+    }
+    Ok(())
+}
+
+/// The rules for two 2D studies.
+fn check_2d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
+    match cell {
+        CellKind::Geometry => {
+            let Some(section) = src.section.and_then(|id| p.section(id)) else {
+                return Err(format!(
+                    "'{}' has no 2D shape to share. Give it one first.",
+                    src.name
+                ));
+            };
+            if matches!(dst.dimension, Dimension::Axisymmetric) && section.axis.is_none() {
+                return Err(format!(
+                    "The 2D shape '{}' has no symmetry axis, which '{}' (axisymmetric) needs.",
+                    section.name, dst.name
+                ));
+            }
+            let mut kinds = Vec::new();
+            let on_old = |t: &Target| match t {
+                Target::Edges { section, .. } => Some(*section) != src.section,
+                Target::EdgeGroup { group } => {
+                    p.edge_group(*group).map(|g| g.section) != src.section
+                }
+                _ => false,
+            };
+            if p.fixture_cell(dst.fixture_cell)
+                .is_some_and(|c| c.fixtures.iter().any(|f| on_old(&f.target)))
+            {
+                kinds.push("fixtures");
+            }
+            if p.load_cell(dst.load_cell)
+                .is_some_and(|c| c.loads.iter().any(|l| on_old(&l.target)))
+            {
+                kinds.push("loads");
+            }
+            if p.mesh_cell(dst.mesh_cell).is_some_and(|c| {
+                c.settings.controls.iter().any(|m| {
+                    matches!(&m.region, crate::model::MeshRegion::Target { target } if on_old(target))
+                })
+            }) {
+                kinds.push("mesh controls");
+            }
+            if !kinds.is_empty() {
+                return Err(format!(
+                    "'{}' has {} on edges of its own 2D shape. Link or copy its Fixtures, Loads and Mesh after the Geometry, or delete them first.",
+                    dst.name,
+                    kinds.join(" and ")
+                ));
+            }
+            Ok(())
+        }
+        CellKind::Fixtures | CellKind::Loads | CellKind::Mesh => {
+            if src.section != dst.section {
+                let what = match cell {
+                    CellKind::Fixtures => "These fixtures are",
+                    CellKind::Loads => "These loads are",
+                    _ => "These mesh settings are",
+                };
+                if cell == CellKind::Mesh && !uses_edges_of_other_section(p, src, dst) {
+                    return Ok(());
+                }
+                return Err(format!(
+                    "{what} on another 2D shape. Link the Geometry first."
+                ));
+            }
+            Ok(())
+        }
+        CellKind::Material => Ok(()),
+    }
+}
+
+/// True if the source's mesh controls point at edges of a section other than the target's.
+fn uses_edges_of_other_section(p: &Project, src: &Study, dst: &Study) -> bool {
+    let Some(cell) = p.mesh_cell(src.mesh_cell) else {
+        return false;
+    };
+    cell.settings.controls.iter().any(|c| match &c.region {
+        crate::model::MeshRegion::Target {
+            target: Target::Edges { section, .. },
+        } => Some(*section) != dst.section,
+        crate::model::MeshRegion::Target {
+            target: Target::EdgeGroup { group },
+        } => p.edge_group(*group).map(|g| g.section) != dst.section,
+        _ => false,
+    })
+}
+
+/// Points `to` at `from`'s cell (for geometry, also at its section). No pruning.
+pub(crate) fn apply_link(p: &mut Project, from: StudyId, to: StudyId, cell: CellKind) {
+    let Some(src) = p.study(from).cloned() else {
+        return;
+    };
+    let Some(dst) = p.study_mut(to) else { return };
+    match cell {
+        CellKind::Geometry => {
+            dst.part = src.part;
+            if dst.dimension.is_2d() && src.dimension.is_2d() {
+                dst.section = src.section;
+            }
+        }
+        CellKind::Material => dst.material_cell = src.material_cell,
+        CellKind::Mesh => dst.mesh_cell = src.mesh_cell,
+        CellKind::Fixtures => dst.fixture_cell = src.fixture_cell,
+        CellKind::Loads => dst.load_cell = src.load_cell,
+    }
+}
+
+/// The identity of a study's cell: the part (and section) for geometry, else the cell id.
+fn identity(s: &Study, cell: CellKind) -> (Option<u64>, Option<SectionId>) {
+    match cell {
+        CellKind::Geometry => (s.part.map(|x| x.0), s.section),
+        CellKind::Material => (Some(s.material_cell.0), None),
+        CellKind::Mesh => (Some(s.mesh_cell.0), None),
+        CellKind::Fixtures => (Some(s.fixture_cell.0), None),
+        CellKind::Loads => (Some(s.load_cell.0), None),
+    }
+}
+
+/// The other studies that share this cell of `study` (empty: not linked). Geometry is
+/// shared when the part and the 2D shape are the same.
+pub fn shared_with(p: &Project, study: StudyId, cell: CellKind) -> Vec<StudyId> {
+    let Some(me) = p.study(study) else {
+        return Vec::new();
+    };
+    let mine = identity(me, cell);
+    if mine.0.is_none() {
+        return Vec::new();
+    }
+    p.studies
+        .iter()
+        .filter(|s| s.id != study && identity(s, cell) == mine)
+        .map(|s| s.id)
+        .collect()
+}
+
+/// A number in display units, short: at most four decimals, no trailing zeros.
+fn number(v: f64) -> String {
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    match n {
+        0 => format!("No {many}"),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// One line describing a cell of a study, for the study manager: "Steel AISI 1020",
+/// "No material", "Draft (Tet4)", "High (Tri6), 0.2 in", "2 fixtures", "1 load",
+/// "bracket.step", "tube.step + 2D shape". Numbers use the project's display units.
+pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
+    let Some(s) = p.study(study) else {
+        return String::new();
+    };
+    match cell {
+        CellKind::Geometry => match s.part.and_then(|id| p.part(id)) {
+            None => "No geometry".into(),
+            Some(part) if s.dimension.is_2d() => format!("{} + 2D shape", part.step.file_name),
+            Some(part) => part.step.file_name.clone(),
+        },
+        CellKind::Material => p
+            .material_cell(s.material_cell)
+            .and_then(|c| c.material)
+            .and_then(|id| p.material(id))
+            .map_or_else(|| "No material".into(), |m| m.name.clone()),
+        CellKind::Mesh => {
+            let Some(c) = p.mesh_cell(s.mesh_cell) else {
+                return "No mesh settings".into();
+            };
+            let two_d = s.dimension.is_2d();
+            let (quality, element) = match (c.settings.element, two_d) {
+                (ElementOrder::Linear, false) => ("Draft", "Tet4"),
+                (ElementOrder::Linear, true) => ("Draft", "Tri3"),
+                (ElementOrder::Quadratic, false) => ("High", "Tet10"),
+                (ElementOrder::Quadratic, true) => ("High", "Tri6"),
+            };
+            match c.settings.size {
+                MeshSize::Auto => format!("{quality} ({element})"),
+                MeshSize::Value { size } => {
+                    let u = p.display_units;
+                    format!(
+                        "{quality} ({element}), {} {}",
+                        number(u.to_display(Quantity::Length, size)),
+                        u.unit_label(Quantity::Length)
+                    )
+                }
+            }
+        }
+        CellKind::Fixtures => count(
+            p.fixture_cell(s.fixture_cell)
+                .map_or(0, |c| c.fixtures.len()),
+            "fixture",
+            "fixtures",
+        ),
+        CellKind::Loads => count(
+            p.load_cell(s.load_cell).map_or(0, |c| c.loads.len()),
+            "load",
+            "loads",
+        ),
+    }
+}

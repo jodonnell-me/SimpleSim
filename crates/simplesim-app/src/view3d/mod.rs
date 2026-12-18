@@ -24,8 +24,10 @@ pub mod colormap;
 pub mod parts;
 pub mod render;
 pub mod scene;
+pub mod section2d;
 pub mod slice;
 pub mod style;
+pub mod surface2d;
 pub mod symbols;
 mod viridis_table;
 pub mod widget;
@@ -58,6 +60,17 @@ pub enum ViewEvent {
         /// True when Alt was held: hide the face while picking, so faces behind it can
         /// be reached. The editor decides what to do with it.
         hide: bool,
+    },
+    /// A left click in the face-on view of a 2D study: the edges under the cursor, nearest
+    /// first (none for empty space).
+    EdgeClick {
+        /// The edges within a few pixels of the cursor, nearest first.
+        edges: Vec<simplesim_core::EdgeId>,
+        /// True when Ctrl was held: add or remove the edge instead of replacing the
+        /// selection. The editor decides what to do with it.
+        add: bool,
+        /// True when Alt was held: pick the edge behind when two lie on top of each other.
+        behind: bool,
     },
     /// A left click while the Measure tool is open: the face, edge or corner under the
     /// cursor, or `None` for empty space.
@@ -101,6 +114,8 @@ pub struct ViewState {
     pub style: DisplayStyle,
     /// A note about the style, drawn over the view when it cannot be shown as asked.
     pub style_note: Option<&'static str>,
+    /// The flat, face-on view of a 2D study: orbiting and the standard views are off.
+    pub flat: bool,
     /// Section view on? (Per session; not saved with the project.)
     pub section_on: bool,
     /// The section plane. Only used while `section_on`.
@@ -119,6 +134,9 @@ pub struct ViewState {
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
+    /// A camera direction asked for by the results (a 2D result face-on, a spun one from
+    /// an angle): (towards the viewer, screen up). Applied and fitted on the next frame.
+    view_request: Option<(Vec3, Vec3)>,
     events: Vec<ViewEvent>,
     fit_pending: bool,
     pub(crate) gpu: widget::GpuScene,
@@ -142,6 +160,7 @@ impl ViewState {
             animation_phase: 0.0,
             style: DisplayStyle::default(),
             style_note: None,
+            flat: false,
             section_on: false,
             section: SectionPlane {
                 axis: Axis::Z,
@@ -155,6 +174,7 @@ impl ViewState {
             measure: None,
             results: None,
             results_rev: 0,
+            view_request: None,
             events: Vec::new(),
             fit_pending: true,
             gpu: widget::GpuScene::default(),
@@ -203,6 +223,21 @@ impl ViewState {
     pub fn show_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
         self.fit_pending = true;
+    }
+
+    /// Looks along a direction on the next frame and fits what is drawn: `back` points
+    /// from the model towards the viewer, `up` is screen up (both need not be unit; `up`
+    /// is made square to `back`). Used to show a 2D result face-on.
+    pub fn request_view(&mut self, back: Vec3, up: Vec3) {
+        self.view_request = Some((back, up));
+        self.fit_pending = true;
+    }
+
+    /// Applies a camera direction asked for with [`ViewState::request_view`].
+    pub(crate) fn apply_view_request(&mut self) {
+        if let Some((back, up)) = self.view_request.take() {
+            self.camera.look_along(back, up);
+        }
     }
 
     /// The section plane, while the section view is on.
@@ -299,6 +334,7 @@ impl ViewState {
         self.set_results(None);
         self.show_deformed = false;
         self.animate = false;
+        self.flat = false;
         self.section_on = false;
         self.gpu.bounds = None;
         self.events.clear();

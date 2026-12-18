@@ -274,6 +274,23 @@ fn a_removed_hole_is_reported_lost_and_flagged_never_deleted() {
             "Load 'Pressure 1' needs faces: it has none. Pick its faces again, or delete it.",
         ]
     );
+
+    // A suppressed (switched-off) load is not checked before a run, so it is not listed.
+    s.apply(Command::SetSuppressed {
+        id: hole_load.0,
+        suppressed: true,
+    })
+    .unwrap();
+    let warnings: Vec<String> = s
+        .project()
+        .warnings()
+        .into_iter()
+        .map(|x| x.message)
+        .collect();
+    assert_eq!(
+        warnings,
+        vec!["Face group 'Hole' needs faces: it has none. Pick its faces again, or delete it."]
+    );
 }
 
 #[test]

@@ -4,6 +4,8 @@
 //! goes through [`simplesim_core::Session::apply`], so the command line has no features
 //! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
 
+mod two_d;
+
 use serde::Deserialize;
 use serde_json::Value;
 use simplesim_core::file::{self, FileError};
@@ -28,6 +30,8 @@ Usage:
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
+  simplesim-cli section <file.ssim> <section name or number>
+      lists the edges of a 2D shape (numbers for scripts)
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
@@ -53,6 +57,8 @@ enum Step {
         /// File path, relative to the script's folder.
         path: String,
     },
+    /// Cuts the 2D shape from a part and adds the section and a 2D study (one undo step).
+    NewStudy2d(Box<two_d::NewStudy2dStep>),
     /// Undoes the last change.
     Undo,
     /// Redoes the last undone change.
@@ -63,7 +69,12 @@ enum Step {
 #[derive(Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 enum CliStep {
-    ImportStep { name: String, path: String },
+    ImportStep {
+        name: String,
+        path: String,
+    },
+    #[serde(rename = "new_study_2d")]
+    NewStudy2d(two_d::NewStudy2dStep),
     Undo,
     Redo,
 }
@@ -102,6 +113,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "measure" => cmd_measure(rest, out),
+        "section" => cmd_section(rest, out),
         "export" => cmd_export(rest, out),
         "mcp" => cmd_mcp(rest),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
@@ -360,14 +372,26 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             .ok_or_else(|| CliError::Failed("This project has no study to solve.".into()))?,
     };
     let control = simplesim_core::run::RunControl::new();
-    let results = simplesim_solver::run_study(
-        &project,
-        study.id,
-        |part, settings, ctl| {
-            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-        },
-        &control,
-    )
+    let results = if study.dimension.is_2d() {
+        simplesim_solver::run_study_2d(
+            &project,
+            study.id,
+            |part, section, settings, ctl| {
+                simplesim_mesh::mesh_section(part, section, settings, ctl)
+                    .map_err(|e| e.to_string())
+            },
+            &control,
+        )
+    } else {
+        simplesim_solver::run_study(
+            &project,
+            study.id,
+            |part, settings, ctl| {
+                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+            },
+            &control,
+        )
+    }
     .map_err(|e| CliError::Failed(e.to_string()))?;
     let text = results_text(&study.name, &results, criterion);
     out.write_all(text.as_bytes()).map_err(output_error)
@@ -414,6 +438,10 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
         "Maximum Tresca stress (P1 \u{2212} P3): {:.6} MPa",
         max(&results.tresca())
     );
+    if let Some(hoop) = results.hoop_stress() {
+        let top = hoop.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let _ = writeln!(text, "Maximum hoop stress: {top:.6} MPa");
+    }
     let _ = writeln!(
         text,
         "Maximum displacement: {:.6e} mm",
@@ -635,6 +663,26 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     out.write_all(text.as_bytes()).map_err(output_error)
 }
 
+/// `section <file.ssim> <section>`: lists the edges of a 2D shape (number, shape, length,
+/// middle) so scripts can name them. Nothing is changed or saved.
+fn cmd_section(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    let [path, name] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "section needs a project file and a section, e.g. simplesim-cli section tube.ssim Wall"
+                .into(),
+        ));
+    };
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let section = two_d::find_section(&project, name).map_err(CliError::Failed)?;
+    let text = format!(
+        "Section: {}\nEdges:\n{}",
+        section.name,
+        two_d::edge_lines(section, project.display_units, "  ")
+    );
+    out.write_all(text.as_bytes()).map_err(output_error)
+}
+
 /// `mcp`: runs the headless MCP server. Reads one JSON-RPC message per line from standard
 /// input and writes one reply per line to standard output until the input ends. Only
 /// replies go to standard output (the CAD kernel's own messages are moved to standard
@@ -701,6 +749,8 @@ fn summary(project: &Project) -> String {
     for material in &project.materials {
         let _ = writeln!(text, "  {}: {}", material.id, material.name);
     }
+
+    text.push_str(&two_d::info_lines(project));
 
     let _ = writeln!(text, "Studies:");
     if project.studies.is_empty() {
@@ -849,6 +899,7 @@ fn parse_step(value: Value) -> Result<Step, String> {
         let step = serde_json::from_value::<CliStep>(value).map_err(|e| e.to_string())?;
         Ok(match step {
             CliStep::ImportStep { name, path } => Step::Import { name, path },
+            CliStep::NewStudy2d(step) => Step::NewStudy2d(Box::new(step)),
             CliStep::Undo => Step::Undo,
             CliStep::Redo => Step::Redo,
         })
@@ -889,6 +940,11 @@ fn apply_step(
             };
             let outcome = session.apply(command).map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))
+        }
+        Step::NewStudy2d(step) => {
+            let (description, created, notes) = two_d::apply_new_study_2d(session, *step)?;
+            let notes: String = notes.iter().map(|n| format!("\n  Note: {n}")).collect();
+            Ok((format!("{description}{notes}"), created))
         }
         Step::Undo => session
             .undo()

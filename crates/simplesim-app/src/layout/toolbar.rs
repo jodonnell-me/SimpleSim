@@ -7,6 +7,7 @@ use egui_phosphor::regular as icons;
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
+use crate::results::Plot;
 
 /// One button. `action: None` means the button is greyed ("Coming in a later version").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +62,28 @@ pub fn groups() -> Vec<Group> {
                     icons::UPLOAD_SIMPLE,
                     Some(Action::ImportPart),
                 ))],
-                vec![Entry::Button(button("New study", icons::PLUS_SQUARE, None))],
+                vec![Entry::Menu {
+                    label: "New study",
+                    icon: icons::PLUS_SQUARE,
+                    items: vec![
+                        button("Static (3D)", icons::CUBE, Some(Action::NewStudy3d)),
+                        button(
+                            "Static 2D — plane stress (thin plate)",
+                            icons::SQUARE,
+                            Some(Action::NewStudyPlaneStress),
+                        ),
+                        button(
+                            "Static 2D — plane strain (long body)",
+                            icons::RECTANGLE,
+                            Some(Action::NewStudyPlaneStrain),
+                        ),
+                        button(
+                            "Static 2D — axisymmetric (round body)",
+                            icons::CYLINDER,
+                            Some(Action::NewStudyAxisymmetric),
+                        ),
+                    ],
+                }],
             ],
         },
         Group {
@@ -153,6 +175,31 @@ pub fn groups() -> Vec<Group> {
                             Some(Action::PlotTresca),
                         ),
                         button(
+                            "Hoop stress (around the axis)",
+                            icons::CIRCLE_DASHED,
+                            Some(Action::Plot2d(Plot::HoopStress)),
+                        ),
+                        button(
+                            "Radial stress",
+                            icons::ARROWS_OUT_LINE_HORIZONTAL,
+                            Some(Action::Plot2d(Plot::RadialStress)),
+                        ),
+                        button(
+                            "Axial stress",
+                            icons::ARROWS_OUT_LINE_VERTICAL,
+                            Some(Action::Plot2d(Plot::AxialStress)),
+                        ),
+                        button(
+                            "Stress in the u direction",
+                            icons::ARROW_RIGHT,
+                            Some(Action::Plot2d(Plot::StressU)),
+                        ),
+                        button(
+                            "Stress in the v direction",
+                            icons::ARROW_UP_RIGHT,
+                            Some(Action::Plot2d(Plot::StressV)),
+                        ),
+                        button(
                             "Factor of safety",
                             icons::SHIELD_CHECK,
                             Some(Action::PlotFactorOfSafety),
@@ -199,6 +246,29 @@ pub fn greyed_labels() -> Vec<&'static str> {
     out
 }
 
+/// Toolbar items that only work in 3D studies. In a 2D study they are greyed with
+/// [`THREE_D_ONLY`](crate::editors::edges::THREE_D_ONLY) as their hover text.
+pub const THREE_D_ITEMS: [&str; 4] = ["Hinge", "Torque", "Bearing", "Remote load"];
+
+/// The label a button shows: "Face group" becomes "Edge group" in a 2D study.
+pub fn shown_label(button: &ToolButton, two_d: bool) -> &'static str {
+    if two_d && button.action == Some(Action::FaceGroup) {
+        "Edge group"
+    } else {
+        button.label
+    }
+}
+
+/// The hover text of a greyed item: "3D studies only" for the 3D-only items in a 2D
+/// study, "Coming in a later version" otherwise.
+pub fn disabled_hint(label: &str, two_d: bool) -> &'static str {
+    if two_d && THREE_D_ITEMS.contains(&label) {
+        crate::editors::edges::THREE_D_ONLY
+    } else {
+        COMING_LATER
+    }
+}
+
 /// Draws the toolbar. Clicking an active button sets `app.pending_action`.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.add_space(2.0);
@@ -222,13 +292,15 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 }
 
 fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
+    let two_d = app.doc.active_study().is_some_and(|s| s.dimension.is_2d());
     match entry {
         Entry::Button(b) => {
-            let response = small_button(ui, b.icon, b.label, b.action.is_some());
+            let label = shown_label(b, two_d);
+            let response = small_button(ui, b.icon, label, b.action.is_some());
             let response = if b.action.is_some() {
-                response.on_hover_text(b.label)
+                response.on_hover_text(label)
             } else {
-                response.on_disabled_hover_text(COMING_LATER)
+                response.on_disabled_hover_text(disabled_hint(b.label, two_d))
             };
             if response.clicked()
                 && let Some(action) = b.action
@@ -246,7 +318,7 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
                         let text = RichText::new(format!("{} {}", item.icon, item.label));
                         let clicked = ui
                             .add_enabled(item.action.is_some(), Button::new(text))
-                            .on_disabled_hover_text(COMING_LATER)
+                            .on_disabled_hover_text(disabled_hint(item.label, two_d))
                             .clicked();
                         if clicked && let Some(action) = item.action {
                             app.pending_action = Some(action);
@@ -267,6 +339,7 @@ fn small_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Re
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -278,12 +351,41 @@ mod tests {
             "Compare",
             "Diagram",
             "Hinge",
-            "New study",
             "Remote load",
             "Torque",
         ];
         expected.sort_unstable();
         assert_eq!(labels, expected);
+    }
+
+    #[test]
+    fn three_d_only_items_say_so_in_a_2d_study() {
+        for label in THREE_D_ITEMS {
+            assert_eq!(disabled_hint(label, true), "3D studies only");
+            assert_eq!(disabled_hint(label, false), COMING_LATER);
+        }
+        // Items that are only late, not 3D-only, keep the usual text.
+        assert_eq!(disabled_hint("Compare", true), COMING_LATER);
+        // Every 3D-only item is a greyed item of the toolbar.
+        let greyed = greyed_labels();
+        for label in THREE_D_ITEMS {
+            assert!(greyed.contains(&label), "{label} should be greyed");
+        }
+    }
+
+    #[test]
+    fn face_group_is_called_edge_group_in_a_2d_study() {
+        let face_group = groups()
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .flatten()
+            .find_map(|e| match e {
+                Entry::Button(b) if b.action == Some(Action::FaceGroup) => Some(b),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(shown_label(&face_group, false), "Face group");
+        assert_eq!(shown_label(&face_group, true), "Edge group");
     }
 
     #[test]
@@ -317,6 +419,8 @@ mod tests {
             "Gravity",
             "Mesh",
             "Face group",
+            "New study",
+            "Static (3D)",
             "Run",
             "Stop",
             "Plot",

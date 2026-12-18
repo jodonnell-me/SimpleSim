@@ -333,6 +333,9 @@ pub struct ResultsSurface {
     /// For a plot with a value per element: the value of each boundary triangle (that of
     /// the element it belongs to), same order as `tris`.
     pub flat: Option<Vec<f32>>,
+    /// The mesh edges to draw in the Mesh style when they are not simply the edges of
+    /// `tris` (a 2D Tri6 mesh, whose drawn triangles split each element in four).
+    pub edges: Option<Vec<[usize; 2]>>,
     /// Which elements lie where along each axis, built the first time a plane across
     /// that axis is used, so that moving the plane only looks at the elements it crosses.
     index: [Option<SliceIndex>; 3],
@@ -356,14 +359,22 @@ impl ResultsSurface {
     /// Builds the surface. `deform` is the displacement scale, or `None` to draw the
     /// original shape.
     pub fn new(view: &ResultsView, deform: Option<f64>) -> Self {
-        let tris: Vec<[usize; 3]> = view
+        // A 2D mesh is drawn flat: its own triangles (see `surface2d`).
+        let plane = view
             .mesh
-            .face_tris
-            .values()
-            .flatten()
-            .copied()
-            .filter(|t| t.iter().all(|&n| n < view.mesh.nodes.len()))
-            .collect();
+            .is_2d()
+            .then(|| super::surface2d::plane_surface(&view.mesh));
+        let tris: Vec<[usize; 3]> = match &plane {
+            Some(p) => p.tris.clone(),
+            None => view
+                .mesh
+                .face_tris
+                .values()
+                .flatten()
+                .copied()
+                .filter(|t| t.iter().all(|&n| n < view.mesh.nodes.len()))
+                .collect(),
+        };
         let pos = view
             .mesh
             .nodes
@@ -378,16 +389,21 @@ impl ResultsSurface {
                 _ => to_vec3(p),
             })
             .collect();
-        let flat = view
-            .element_values
-            .as_ref()
-            .map(|values| boundary_element_values(&view.mesh, &tris, values));
+        let flat = view.element_values.as_ref().map(|values| match &plane {
+            Some(p) => p
+                .element
+                .iter()
+                .map(|&e| values.get(e).copied().unwrap_or(0.0) as f32)
+                .collect(),
+            None => boundary_element_values(&view.mesh, &tris, values),
+        });
         Self {
             tris,
             pos,
             clip: None,
             cap: Vec::new(),
             flat,
+            edges: plane.map(|p| p.edges),
             index: [None, None, None],
         }
     }
@@ -452,6 +468,16 @@ impl ResultsSurface {
     /// The edges of the finite element mesh on the drawn surface, as line segments (each
     /// shared edge once). The section plane clips them in the shader.
     pub fn mesh_edge_vertices(&self) -> Vec<LineVertex> {
+        if let Some(edges) = &self.edges {
+            return edges
+                .iter()
+                .flat_map(|e| {
+                    e.map(|n| LineVertex {
+                        pos: self.pos[n].to_array(),
+                    })
+                })
+                .collect();
+        }
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for t in &self.tris {

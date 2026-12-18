@@ -124,26 +124,101 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
 [m4-2d-section-mockup.png](ui/m4-2d-section-mockup.png). Details not drawn in the mock-up
 (edge groups, gravity along the axis, 3D-only items greyed) follow `docs/DATA_MODEL.md`.
 
-- **New study ▾**: Static (3D), Static 2D — plane stress (thin plate), plane strain (long
-  body), axisymmetric (round body). Then the **2D shape** panel opens (OK / Cancel):
-  - Take the shape from ◉ **a plane through the part** (X / Y / Z or "Through axis",
-    slider plus typed position like the Section view, Flip side) or ○ **a flat face**
-    (click it).
-  - **Axis** (axisymmetric only): the user always picks it — X / Y / Z through the origin,
-    or click a round face or a straight edge. The half on the far side of the axis is
-    dropped automatically. If the shape still crosses the axis: "The 2D shape crosses the
-    axis. Pick another axis or cut plane." and OK is greyed.
-  - **Thickness** (plane stress only).
-  - One undo step creates the study and its 2D shape (CLI and AI tools do the same).
-- The viewport then shows the 2D shape flat, face-on.
-- Picking selects **edges** instead of faces; the work tree and editors say "edges"; Edge
-  group replaces Face group. Fixed, roller, force, pressure on edges; gravity on the whole
-  section (axisymmetric: along the axis only). 3D-only items are greyed.
+- **New study ▾** (toolbar): Static (3D), Static 2D — plane stress (thin plate), plane strain
+  (long body), axisymmetric (round body). The 2D entries open the **2D shape** panel; Static
+  (3D) adds a 3D study on the shown part. Both need a part first (plain message otherwise).
+- The **2D shape** panel takes the place of the right-hand tabs while it is open (OK / Cancel
+  at the top, like the other editors):
+  - **Take the shape from** ◉ **a plane through the part** (X / Y / Z, plus **Through axis**
+    for axisymmetric; a slider with a typed position in display units, over the part's
+    extent; **Flip side**) or ○ **a flat face** (click it; a face that is not flat is
+    refused with a message).
+  - **Axis** (axisymmetric only): the user always picks it. A new panel starts with no axis
+    chosen and OK greyed ("Pick the axis: …"). X / Y / Z through the origin,
+    or click a round face (cylinder or cone axis) or a straight edge (the part's CAD edges
+    are read in the background while this choice is on). The half on the far side of the
+    axis is dropped automatically; if the part is not the same on both sides, the note
+    from the section (`SectionShape.notes`) is shown under the check line.
+  - **Thickness** (plane stress only), in display units. It starts as tall as the part
+    (the plane starts across Z).
+  - **Live check line** under the entries: "✓ The shape is all on one side of the axis."
+    (or "✓ The 2D shape is ready."), "Working out the 2D shape…" while Gmsh cuts it, or the
+    plain-English problem (for example "The 2D shape crosses the axis. Pick another axis or
+    cut plane."). OK is greyed with the same text as its hover while it is not ready.
+  - **Live preview** over the 3D part while the panel is open: the cut face tinted orange,
+    its outline, and the dashed axis. It follows the entries (the cut runs on a background
+    thread).
+  - OK is one undo step: `NewStudy2d` (the study and its 2D shape together). Cancel changes
+    nothing. The new study becomes the active one.
+- The viewport then shows the 2D shape flat, face-on (the camera looks along the section's
+  normal; orbit and the standard views are off, pan, zoom and F still work). The filled
+  shape and one line per edge are drawn; an axisymmetric shape also shows the dashed axis.
+- **2D shape** is a row in the work tree of a 2D study. Double-click it (or right-click →
+  Change the 2D shape) to open the same panel with the stored choices; OK applies
+  `UpdateSection` (and the thickness, in the same undo step). If a fixture, load or edge
+  group uses an edge the new shape does not have, the command is refused and the message
+  names them; the panel stays open.
+- Checking it without a window: `SIMPLESIM_SECTION2D=stress|strain|axisym simplesim
+  --screenshot out.bmp file.ssim` draws the face-on view of a 2D study made from the
+  project's part (or of its active 2D study); add `,panel` (for example `axisym,panel`) to
+  draw the part with the cut preview and the panel beside it.
+- Picking selects **edges** instead of faces (the work tree and the editors say "edges"):
+  - Edges are picked on the screen within a few pixels of the line, like Measure. The edge
+    under the pointer turns blue, selected edges are heavy orange. A click selects one edge;
+    in an editor a click adds the edge and a click on a picked edge removes it (Ctrl-click
+    does the same outside an editor: add or remove). **Alt-click** picks the next-nearest edge
+    under the pointer (within the same few pixels), which is the edge behind when two edges lie
+    on top of each other, and may be a close neighbour otherwise.
+  - **Edge group** takes the place of Face group in the toolbar while a 2D study is active.
+    The editor makes, renames, changes and deletes a named set of edges of the shape; the
+    work tree row is "Edge groups". A group a fixture or load uses cannot be deleted (the
+    message names the user). One undo step for rename plus edges.
+  - **Fixed** and **Roller** ("slides along the edge, held straight into it") pick edges or
+    an edge group. **Force** is typed along the shape's two in-plane directions (plane
+    studies: right and up on screen, with the world axis they match; axisymmetric: radial
+    and axial) or along the edge normal; the value is a total shared by the edges or per
+    edge. Under the force fields: axisymmetric "Total force around the full circle.", plane
+    strain "Forces are per 1 mm of thickness.", plane stress "Forces act on the whole
+    thickness of the plate." **Pressure** is positive into the edge. **Gravity** acts on the
+    whole section: in plane studies up, down, left or right (default: down, the in-plane
+    direction closest to −Z); in axisymmetric studies along the axis only, the two radial
+    choices are greyed with the hover text "In an axisymmetric study gravity can only act
+    along the axis."
+  - 3D-only items (Hinge, Torque, Bearing, Remote load) stay greyed in 2D studies with the
+    hover text "3D studies only".
+  - Symbols are drawn on the edges in the face-on view (the eye button hides them): a green
+    hatch on the outside of a fixed edge, blue wheels for a roller, red arrows for forces and
+    pressure (pointing the way they push, into the material for a positive pressure) and one
+    purple "g" arrow for gravity.
+  - Each editor's OK is one undo step. Double-click an item in the work tree to change it.
+  - Checking it without a window: add `,setup` to `SIMPLESIM_SECTION2D` (for example
+    `stress,setup`) to draw a fixed left edge, a roller on the hole (or the bottom edge when there is no hole), a pressure on the right
+    edge and the top edge selected.
 - Results: shown flat with the same plots, plus hoop, radial and axial stress for
   axisymmetric. A heads-up **Spin into 3D** button (Off / Full 360° / ¾ cut-away) spins an
   axisymmetric result into 3D for viewing only. Plane stress has an optional "Show
   thickness" slab (view only).
 - Elements: Tri3 draft (default), Tri6 high quality — as Tet4/Tet10 in 3D.
+
+### 2D results (built, #111)
+- Run solves 2D studies like 3D ones (same progress strip, Stop and messages). The result is
+  drawn flat on its section plane and the view turns face-on (the section's v direction up;
+  for round parts the axis is up). The same plots, probe, max/min pins, deformed shape and
+  colour bar as 3D.
+- Extra plots (Plot ▾ and the Results tab ticks, offered only where they apply): round parts
+  — Hoop stress (around the axis), Radial stress, Axial stress; plane stress and plane strain
+  — Stress in the u direction, Stress in the v direction.
+- Heads-up **Spin into 3D** (round parts only, after Animate): a small menu Off / Full 360° /
+  ¾ cut-away. The cut-away leaves out one quarter so the inside shows; the view turns to look
+  into it. View only, per session, not saved: the probe, max/min pins and colour bar always
+  read the 2D result.
+- Heads-up **Show thickness** (plane stress only): draws the plate as a slab of the study
+  thickness, view only. Plane strain has no slab.
+- Results tab notes: "Results are per 1 mm of thickness" (plane strain), "Forces are totals
+  around the full circle" (round parts). "Re-run at high quality" switches to Tri6 for 2D.
+- Pictures without a window: `SIMPLESIM_SPIN=full|wedge`, `SIMPLESIM_THICKNESS=1`,
+  `SIMPLESIM_PLOT=hoop|radial|axial|stress-u|stress-v` with `simplesim --screenshot out.bmp
+  --run file.ssim`. Examples in `docs/screenshots/2d-*.png`.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

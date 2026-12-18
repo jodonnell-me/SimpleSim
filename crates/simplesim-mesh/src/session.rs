@@ -876,6 +876,57 @@ impl Session {
         self.check(ierr)
     }
 
+    /// Add a mesh size field of type `kind` (for example `"Distance"`, `"Threshold"`,
+    /// `"Min"`); returns its tag. Fields belong to the current model and go with
+    /// [`Session::clear`].
+    pub fn field_add(&mut self, kind: &str) -> Result<i32, MeshError> {
+        let k = cstr(kind)?;
+        let mut ierr = 0;
+        // SAFETY: `k` is a valid C string for the duration of the call.
+        let tag = unsafe { (self.api.field_add)(k.as_ptr(), -1, &mut ierr) };
+        self.check(ierr)?;
+        Ok(tag)
+    }
+
+    /// Set the number option `option` of mesh size field `tag`.
+    pub fn field_set_number(
+        &mut self,
+        tag: i32,
+        option: &str,
+        value: f64,
+    ) -> Result<(), MeshError> {
+        let o = cstr(option)?;
+        let mut ierr = 0;
+        // SAFETY: `o` is a valid C string for the duration of the call.
+        unsafe { (self.api.field_set_number)(tag, o.as_ptr(), value, &mut ierr) };
+        self.check(ierr)
+    }
+
+    /// Set the list option `option` of mesh size field `tag`.
+    pub fn field_set_numbers(
+        &mut self,
+        tag: i32,
+        option: &str,
+        values: &[f64],
+    ) -> Result<(), MeshError> {
+        let o = cstr(option)?;
+        let mut ierr = 0;
+        // SAFETY: `o` is a valid C string and `values` a valid slice for the call.
+        unsafe {
+            (self.api.field_set_numbers)(tag, o.as_ptr(), values.as_ptr(), values.len(), &mut ierr)
+        };
+        self.check(ierr)
+    }
+
+    /// Use mesh size field `tag` as the background size (the smaller of it and the other
+    /// size rules is used).
+    pub fn field_set_as_background(&mut self, tag: i32) -> Result<(), MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        unsafe { (self.api.field_set_as_background)(tag, &mut ierr) };
+        self.check(ierr)
+    }
+
     /// Start collecting Gmsh's log messages.
     pub fn logger_start(&mut self) -> Result<(), MeshError> {
         let mut ierr = 0;

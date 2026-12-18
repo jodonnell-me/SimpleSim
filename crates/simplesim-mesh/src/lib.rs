@@ -16,6 +16,7 @@ mod measure;
 mod quality;
 mod reimport;
 mod section;
+mod section_size;
 mod session;
 mod stdio;
 mod thickness;
@@ -39,6 +40,7 @@ pub use section::{
     CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
     suggest_axes,
 };
+pub use section_size::COARSE_NOTE_2D;
 pub use session::{is_available, library_path, wait_idle};
 pub use stdio::reserve_stdout;
 pub use volume::{

@@ -293,13 +293,14 @@ pub fn draw_legend(
     })
 }
 
-/// Paints with egui (`paint` gets a `Ui` over the whole picture and its rectangle) onto a
+/// Paints with egui (`paint` gets a `Ui` over the whole picture and its rectangle; it may be
+/// called more than once) onto a
 /// transparent picture the same size as `image`, and lays that over `image`.
 pub fn draw_overlay(
     image: &mut Image,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    paint: impl FnOnce(&mut egui::Ui, egui::Rect),
+    mut paint: impl FnMut(&mut egui::Ui, egui::Rect),
 ) -> Result<(), String> {
     let (width, height) = (image.width, image.height);
     let ctx = egui::Context::default();
@@ -317,12 +318,9 @@ pub fn draw_overlay(
     };
     // The first frame loads the fonts; the second one is drawn.
     let mut warmup = ctx.run_ui(raw(), |_| {});
-    let mut paint = Some(paint);
-    let mut output = ctx.run_ui(raw(), |ui| {
-        if let Some(paint) = paint.take() {
-            paint(ui, screen);
-        }
-    });
+    // egui may run the closure again (a sizing pass for a grid or a folding header asks
+    // for one), so it is called on every pass and the last pass is the one drawn.
+    let mut output = ctx.run_ui(raw(), |ui| paint(ui, screen));
     let mut renderer = egui_wgpu::Renderer::new(
         device,
         wgpu::TextureFormat::Rgba8Unorm,
@@ -432,7 +430,9 @@ pub fn legend_for_results(
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
 /// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos`, `mesh-quality`, and for 2D results
-/// `hoop`, `radial`, `axial` (axisymmetric), `stress-u`, `stress-v` (plane), ignoring case.
+/// `hoop`, `radial`, `axial` (axisymmetric), `stress-u`, `stress-v` (plane), and the strain
+/// plots `strain` (equivalent), `strain-x|y|z`, `shear-xy|yz|zx`, `e1|e2|e3` (principal),
+/// `strain-u|v` (plane) and `strain-radial|axial|hoop` (axisymmetric), ignoring case.
 pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
     let Some(text) = text else {
         return Ok(Plot::VonMises);
@@ -446,6 +446,21 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "tresca" => Ok(Plot::Tresca),
         "fos" => Ok(Plot::FactorOfSafety),
         "mesh-quality" | "quality" => Ok(Plot::MeshQuality),
+        "strain" | "equivalent-strain" => Ok(Plot::EquivalentStrain),
+        "strain-x" | "ex" => Ok(Plot::StrainX),
+        "strain-y" | "ey" => Ok(Plot::StrainY),
+        "strain-z" | "ez" => Ok(Plot::StrainZ),
+        "shear-xy" | "gxy" => Ok(Plot::ShearXY),
+        "shear-yz" | "gyz" => Ok(Plot::ShearYZ),
+        "shear-zx" | "gzx" => Ok(Plot::ShearZX),
+        "e1" => Ok(Plot::PrincipalE1),
+        "e2" => Ok(Plot::PrincipalE2),
+        "e3" => Ok(Plot::PrincipalE3),
+        "strain-u" | "eu" => Ok(Plot::StrainU),
+        "strain-v" | "ev" => Ok(Plot::StrainV),
+        "strain-radial" | "er" => Ok(Plot::StrainRadial),
+        "strain-axial" | "ea" => Ok(Plot::StrainAxial),
+        "strain-hoop" | "eh" => Ok(Plot::StrainHoop),
         "hoop" => Ok(Plot::HoopStress),
         "radial" => Ok(Plot::RadialStress),
         "axial" => Ok(Plot::AxialStress),
@@ -453,7 +468,9 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "stress-v" | "v" => Ok(Plot::StressV),
         _ => Err(format!(
             "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos, \
-             mesh-quality, hoop, radial, axial, stress-u or stress-v."
+             mesh-quality, hoop, radial, axial, stress-u, stress-v, strain, strain-x, strain-y, \
+             strain-z, shear-xy, shear-yz, shear-zx, e1, e2, e3, strain-u, strain-v, strain-radial, \
+             strain-axial or strain-hoop."
         )),
     }
 }
@@ -532,6 +549,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: an editor next to the 3D view with its symbols (see
         // `screenshot_editor`).
         return crate::screenshot_editor::run(out, loaded, &text);
+    }
+    if let Ok(text) = std::env::var("SIMPLESIM_RESULTS_TAB") {
+        // For checks: the 3D view of the results next to the Results tab (see
+        // `screenshot_results`).
+        return crate::screenshot_results::run(out, loaded, &text, solve);
     }
     if let Ok(text) = std::env::var("SIMPLESIM_STUDIES") {
         // For checks: the study manager under the 3D view (see `screenshot_studies`).

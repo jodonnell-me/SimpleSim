@@ -359,7 +359,20 @@ once per measuring session; picking more things does not read it again.
   title names the criterion ("Factor of safety, Tresca").
 - Materials editor: "Compressive strength (MPa), optional", typed as a positive number,
   for the brittle criteria.
-- Screenshots: `SIMPLESIM_PLOT=p1|p2|p3|tresca|fos|displacement` and
+- Strain plots (M6, no unit; shears are engineering shear strains γ = 2ε): equivalent strain, εx / εy / εz,
+  γxy / γyz / γzx and principal strains E1 / E2 / E3 for 3D studies; for 2D studies equivalent and
+  principal strain plus εu / εv (plane) or εr / εa / εθ (axisymmetric). Ticks in a folding group
+  "Strain plots (no unit)" in the Results tab, and in Plot ▾. A value that is not zero is never written "0"
+  (tiny strains read in scientific notation, "3e-4").
+- Results tab sections (M6): **Notes about this run** (the mesher's notes), **Reactions** (a row per fixture,
+  sum of reactions, applied loads, balance error; "Show moments"; click a row: its faces flash and a red
+  arrow shows the reaction), **Hot spots** (5 rows, More ▾ up to 20; the lowest values for the factor of
+  safety, P3 and E3; click a row: numbered pin and the view turns to it), **Picked points** (Keep this point
+  after a probe; table with X Y Z, the shown plot's value and the displacement; Copy, Export CSV, Clear;
+  values follow the shown plot and refresh after a run; a point the results do not reach reads "outside the
+  part"). Screenshots: `SIMPLESIM_RESULTS_TAB=1|reaction=N|hot=N|more|keep=N|moments|scroll=N` (needs `--run`).
+- Screenshots: `SIMPLESIM_PLOT=p1|p2|p3|tresca|fos|displacement`, the strain plots
+  `strain|strain-x|strain-y|strain-z|shear-xy|shear-yz|shear-zx|e1|e2|e3|strain-u|strain-v|strain-radial|strain-axial|strain-hoop` and
   `SIMPLESIM_FOS=von-mises|tresca|mohr-coulomb|max-normal` pick the plot and criterion for
   `simplesim --screenshot out.bmp --run file.ssim`.
 - Command line: `simplesim-cli solve file.ssim [--criterion tresca]` prints P1, P3, the

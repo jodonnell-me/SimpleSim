@@ -86,7 +86,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut on = true;
     ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
     // Only the plots of this kind of study (the 2D stress plots only for 2D results).
-    let applies = |p: &Plot| *p != Plot::VonMises && p.applies_to(dimension);
+    let applies = |p: &Plot| *p != Plot::VonMises && p.applies_to(dimension) && !p.is_strain();
     let is_2d = dimension.is_2d();
     for plot in Plot::ALL.into_iter().filter(applies) {
         let mut ticked = app.results.plots().is_ticked(plot);
@@ -101,6 +101,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.results.plots_mut().set_ticked(plot, ticked);
         }
     }
+    strain_ticks(app, ui, dimension);
     if let Some(count) = app.results.poor_elements() {
         ui.label(plots::quality_line(count));
     }
@@ -151,6 +152,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.label(RichText::new("Click the model to read a value.").weak());
     }
     colour_choice(app, ui);
+    ui.separator();
+    crate::layout::results_extra::show(app, ui);
 }
 
 /// The factor-of-safety criterion (a display choice, not saved in the project). When the
@@ -194,4 +197,28 @@ fn colour_choice(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.selectable_value(&mut app.settings.color_map, ColorMap::Viridis, "Viridis");
         ui.selectable_value(&mut app.settings.color_map, ColorMap::Rainbow, "Rainbow");
     });
+}
+
+/// The strain plots' ticks, in a folding group of their own so the list of plots stays
+/// short. Strain has no unit.
+fn strain_ticks(app: &mut SimpleSimApp, ui: &mut Ui, dimension: simplesim_core::Dimension) {
+    let plots = crate::results::strain::plots_for(dimension);
+    egui::CollapsingHeader::new("Strain plots (no unit)")
+        .id_salt("strain_ticks")
+        .default_open(false)
+        .show(ui, |ui| {
+            for plot in plots {
+                let mut ticked = app.results.plots().is_ticked(plot);
+                let problem = app.results.unavailable_reason(plot);
+                let response =
+                    ui.add_enabled(problem.is_none(), Checkbox::new(&mut ticked, plot.label()));
+                let response = match &problem {
+                    Some(reason) => response.on_disabled_hover_text(reason.as_str()),
+                    None => response,
+                };
+                if response.changed() {
+                    app.results.plots_mut().set_ticked(plot, ticked);
+                }
+            }
+        });
 }

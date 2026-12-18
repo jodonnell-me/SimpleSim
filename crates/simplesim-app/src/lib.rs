@@ -26,6 +26,7 @@ pub mod screenshot2d;
 pub mod screenshot_diagram;
 pub mod screenshot_editor;
 pub mod screenshot_mesh;
+pub mod screenshot_results;
 pub mod screenshot_studies;
 pub mod settings;
 pub mod shortcut_box;

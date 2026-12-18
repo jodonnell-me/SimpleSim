@@ -210,6 +210,81 @@ pub fn groups() -> Vec<Group> {
                             Some(Action::Plot2d(Plot::StressV)),
                         ),
                         button(
+                            "Equivalent strain",
+                            icons::WAVE_SINE,
+                            Some(Action::Plot2d(Plot::EquivalentStrain)),
+                        ),
+                        button(
+                            "Strain in X (εx)",
+                            icons::ARROW_RIGHT,
+                            Some(Action::Plot2d(Plot::StrainX)),
+                        ),
+                        button(
+                            "Strain in Y (εy)",
+                            icons::ARROW_UP_RIGHT,
+                            Some(Action::Plot2d(Plot::StrainY)),
+                        ),
+                        button(
+                            "Strain in Z (εz)",
+                            icons::ARROW_UP,
+                            Some(Action::Plot2d(Plot::StrainZ)),
+                        ),
+                        button(
+                            "Shear strain XY (γxy)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::ShearXY)),
+                        ),
+                        button(
+                            "Shear strain YZ (γyz)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::ShearYZ)),
+                        ),
+                        button(
+                            "Shear strain ZX (γzx)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::ShearZX)),
+                        ),
+                        button(
+                            "Principal strain E1",
+                            icons::ARROW_UP,
+                            Some(Action::Plot2d(Plot::PrincipalE1)),
+                        ),
+                        button(
+                            "Principal strain E2",
+                            icons::ARROWS_DOWN_UP,
+                            Some(Action::Plot2d(Plot::PrincipalE2)),
+                        ),
+                        button(
+                            "Principal strain E3",
+                            icons::ARROW_DOWN,
+                            Some(Action::Plot2d(Plot::PrincipalE3)),
+                        ),
+                        button(
+                            "Strain in the u direction",
+                            icons::ARROW_RIGHT,
+                            Some(Action::Plot2d(Plot::StrainU)),
+                        ),
+                        button(
+                            "Strain in the v direction",
+                            icons::ARROW_UP_RIGHT,
+                            Some(Action::Plot2d(Plot::StrainV)),
+                        ),
+                        button(
+                            "Radial strain",
+                            icons::ARROWS_OUT_LINE_HORIZONTAL,
+                            Some(Action::Plot2d(Plot::StrainRadial)),
+                        ),
+                        button(
+                            "Axial strain",
+                            icons::ARROWS_OUT_LINE_VERTICAL,
+                            Some(Action::Plot2d(Plot::StrainAxial)),
+                        ),
+                        button(
+                            "Hoop strain",
+                            icons::CIRCLE_DASHED,
+                            Some(Action::Plot2d(Plot::StrainHoop)),
+                        ),
+                        button(
                             "Factor of safety",
                             icons::SHIELD_CHECK,
                             Some(Action::PlotFactorOfSafety),

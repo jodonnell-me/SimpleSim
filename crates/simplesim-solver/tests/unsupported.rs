@@ -173,6 +173,7 @@ fn orthotropic_material_is_refused() {
             face_groups: &[],
             dimension,
             edge_groups: &[],
+            part_faces: &[],
         };
         match solve(&input, &RunControl::new()) {
             Err(SolveError::NotSupported(msg)) => {

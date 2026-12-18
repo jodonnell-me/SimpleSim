@@ -206,6 +206,7 @@ fn run_with(
             face_groups: &project.face_groups,
             dimension: s.dimension,
             edge_groups: &project.edge_groups,
+            part_faces: &part.faces,
         },
         control,
     )?;

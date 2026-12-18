@@ -9,11 +9,13 @@ mod checks;
 mod constraints;
 mod element;
 mod element2d;
+mod hinge;
 mod loads;
 mod loads2d;
 pub mod ordering;
 mod solve;
 mod solve2d;
+mod springs;
 mod study;
 #[cfg(test)]
 mod tests2d;

@@ -12,12 +12,22 @@ pub enum Action {
     AddFixed,
     /// Add a roller support.
     AddRoller,
+    /// Add a hinge (round faces only, 3D).
+    AddHinge,
+    /// Add a prescribed displacement.
+    AddDisplacement,
+    /// Add an elastic (spring) support.
+    AddElastic,
     /// Add a force load.
     AddForce,
     /// Add a pressure load.
     AddPressure,
     /// Add gravity on the whole part.
     AddGravity,
+    /// Add a torque (3D).
+    AddTorque,
+    /// Add a bearing load (3D).
+    AddBearing,
     /// Create the mesh.
     Mesh,
     /// Make or change a face group.
@@ -71,6 +81,11 @@ impl Action {
             Self::Material => "Material",
             Self::AddFixed => "Fixed support",
             Self::AddRoller => "Roller support",
+            Self::AddHinge => "Hinge",
+            Self::AddDisplacement => "Prescribed displacement",
+            Self::AddElastic => "Elastic support",
+            Self::AddTorque => "Torque",
+            Self::AddBearing => "Bearing load",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::AddGravity => "Gravity",

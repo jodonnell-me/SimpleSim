@@ -415,7 +415,7 @@ mod tests {
             name: "Gravity 1 g, down".into(),
             target: Target::Body,
             kind: LoadKind::Gravity {
-                acceleration: V3::new(0.0, 0.0, -9810.0),
+                acceleration: V3::new(0.0, 0.0, -simplesim_core::STANDARD_GRAVITY.z.abs()),
             },
         })
         .unwrap();

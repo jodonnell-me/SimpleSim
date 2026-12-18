@@ -613,7 +613,7 @@ fn solve_includes_the_weight_of_a_gravity_load() {
             name: "Gravity 1 g, down".into(),
             target: Target::Body,
             kind: LoadKind::Gravity {
-                acceleration: Vec3::new(0.0, 0.0, -9810.0),
+                acceleration: STANDARD_GRAVITY,
             },
         })
         .unwrap();
@@ -624,8 +624,8 @@ fn solve_includes_the_weight_of_a_gravity_load() {
     let text = stdout(&o);
     let applied = vector_line(&text, "Applied load total");
     let reaction = vector_line(&text, "Reaction total");
-    // Weight = density × volume × g = 7.85e-9 t/mm³ × 20 000 mm³ × 9810 mm/s² ≈ 1.5402 N.
-    let weight = 7.85e-9 * 20_000.0 * 9810.0;
+    // Weight = density × volume × g = 7.85e-9 t/mm³ × 20 000 mm³ × 9806.65 mm/s² ≈ 1.5401 N.
+    let weight = 7.85e-9 * 20_000.0 * STANDARD_GRAVITY.z.abs();
     assert!((applied[2] + weight).abs() < 1e-5, "{text}");
     assert!((applied[0] - 1000.0).abs() < 1e-6, "{text}");
     for k in 0..3 {

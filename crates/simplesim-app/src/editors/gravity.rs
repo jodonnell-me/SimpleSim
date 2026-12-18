@@ -2,21 +2,25 @@
 //! direction and a size in multiples of g, then OK adds the load to the study (`AddLoad`)
 //! or updates the load being edited (`UpdateLoad`).
 //!
-//! One g is [`ONE_G`] = 9810 mm/s² (9.81 m/s²). The acceleration is stored in mm/s², the
-//! internal unit, so no conversion is needed on the way into the command.
+//! One g is core's standard gravity, [`one_g`] = 9806.65 mm/s² (9.80665 m/s²). The
+//! acceleration is stored in mm/s², the internal unit, so no conversion is needed on the
+//! way into the command.
 
 use std::collections::BTreeSet;
 
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::{
-    Command, FaceId, FaceKind, Load, LoadId, LoadKind, PartId, Project, Study, Target, Vec3,
+    Command, FaceId, FaceKind, Load, LoadId, LoadKind, PartId, Project, STANDARD_GRAVITY, Study,
+    Target, Vec3,
 };
 
 use super::{Click, Verdict, face_box, header, input_text, value_of};
 use crate::summary::fmt_number;
 
-/// One g in mm/s² (9.81 m/s²). Owner decision 2026-12-18.
-pub const ONE_G: f64 = 9810.0;
+/// One g in mm/s²: the core's standard gravity (9.80665 m/s²).
+pub fn one_g() -> f64 {
+    STANDARD_GRAVITY.z.abs()
+}
 
 /// The direction gravity pulls in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +119,7 @@ fn length(v: Vec3) -> f64 {
 
 /// The size in multiples of g, rounded to 3 decimals for display.
 fn size_in_g(acceleration: Vec3) -> f64 {
-    let g = length(acceleration) / ONE_G;
+    let g = length(acceleration) / one_g();
     (g * 1000.0).round() / 1000.0
 }
 
@@ -137,7 +141,7 @@ fn auto_name(choice: GravityChoice, multiple: &str) -> String {
 }
 
 /// The state of the Gravity editor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GravityEditor {
     /// The load being edited, or `None` for a new one.
     pub edit: Option<LoadId>,
@@ -153,6 +157,9 @@ pub struct GravityEditor {
     pub faces: BTreeSet<FaceId>,
     /// The size typed by the user, in multiples of g.
     pub multiple: String,
+    /// The unit direction of a saved "opposite to a face" load, kept until the user picks
+    /// that option again. `None` for other loads and for a new load.
+    pub kept: Option<Vec3>,
 }
 
 impl GravityEditor {
@@ -168,12 +175,13 @@ impl GravityEditor {
             choice,
             faces: BTreeSet::new(),
             multiple,
+            kept: None,
         }
     }
 
     /// The editor for an existing gravity load. `None` if the load is not gravity on the
     /// whole part. A direction that came from a face is shown as "opposite to a picked
-    /// face's normal"; the face must be picked again to keep that direction.
+    /// face's normal" and kept unless a face is picked or another direction chosen.
     pub fn edit(_project: &Project, study: &Study, load: &Load) -> Option<Self> {
         if !matches!(load.target, Target::Body) {
             return None;
@@ -181,16 +189,38 @@ impl GravityEditor {
         let LoadKind::Gravity { acceleration } = &load.kind else {
             return None;
         };
-        let choice = axis_choice(*acceleration).unwrap_or(GravityChoice::OppositeFace);
+        let axis = axis_choice(*acceleration);
+        let len = length(*acceleration);
+        // A direction that is not on an axis came from a face: keep it as it is stored.
+        let kept = match axis {
+            None if len > 0.0 => Some(Vec3::new(
+                acceleration.x / len,
+                acceleration.y / len,
+                acceleration.z / len,
+            )),
+            _ => None,
+        };
         Some(Self {
             edit: Some(load.id),
             part: study.part,
             name: load.name.clone(),
             name_is_auto: false,
-            choice,
+            choice: axis.unwrap_or(GravityChoice::OppositeFace),
             faces: BTreeSet::new(),
-            multiple: input_text(length(*acceleration) / ONE_G),
+            multiple: input_text(len / one_g()),
+            kept,
         })
+    }
+
+    /// Changes the direction. Leaving the face option drops a kept direction, so coming
+    /// back to it needs a picked face.
+    pub fn set_choice(&mut self, choice: GravityChoice) {
+        if choice != self.choice {
+            self.choice = choice;
+            if choice != GravityChoice::OppositeFace {
+                self.kept = None;
+            }
+        }
     }
 
     /// The face picks, for the editors that pick faces. Only the face choice picks.
@@ -240,12 +270,15 @@ impl GravityEditor {
             .ok_or_else(|| "Enter a size in multiples of g that is above zero.".to_owned())?;
         let unit = match self.choice.unit() {
             Some(unit) => unit,
-            None => self.face_direction(project, part)?,
+            None => match (self.faces.is_empty(), self.kept) {
+                (true, Some(kept)) => kept,
+                _ => self.face_direction(project, part)?,
+            },
         };
         let acceleration = Vec3::new(
-            unit.x * ONE_G * size,
-            unit.y * ONE_G * size,
-            unit.z * ONE_G * size,
+            unit.x * one_g() * size,
+            unit.y * one_g() * size,
+            unit.z * one_g() * size,
         );
         let kind = LoadKind::Gravity { acceleration };
         let target = Target::Body;
@@ -289,17 +322,23 @@ pub fn draw(
     ui.add_space(4.0);
     ui.label("Direction");
     for choice in GravityChoice::ALL {
-        ui.radio_value(&mut editor.choice, choice, choice.label());
+        if ui.radio(editor.choice == choice, choice.label()).clicked() {
+            editor.set_choice(choice);
+        }
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Size (multiples of g)");
         ui.add(TextEdit::singleline(&mut editor.multiple).desired_width(80.0));
     });
-    ui.label(RichText::new("1 g = 9.81 m/s². Gravity acts on the whole part.").weak());
+    ui.label(
+        RichText::new("1 g = 9.80665 m/s² (core standard). Gravity acts on the whole part.").weak(),
+    );
     if editor.choice == GravityChoice::OppositeFace {
-        if editor.edit.is_some() && editor.faces.is_empty() {
-            ui.label(RichText::new("Pick the face again to keep its direction.").weak());
+        if editor.kept.is_some() && editor.faces.is_empty() {
+            ui.label(
+                RichText::new("The saved direction is kept. Pick a face only to change it.").weak(),
+            );
         }
         face_box(project, editor.part, &mut editor.faces, ui);
     }
@@ -364,7 +403,7 @@ mod tests {
         assert_eq!(
             kind,
             LoadKind::Gravity {
-                acceleration: Vec3::new(0.0, 0.0, -ONE_G)
+                acceleration: Vec3::new(0.0, 0.0, -one_g())
             }
         );
     }
@@ -375,12 +414,12 @@ mod tests {
         let study = doc.active_study().unwrap();
         let mut editor = GravityEditor::new(doc.project(), study);
         let expected = [
-            (GravityChoice::Down, (0.0, 0.0, -ONE_G)),
-            (GravityChoice::Up, (0.0, 0.0, ONE_G)),
-            (GravityChoice::PlusX, (ONE_G, 0.0, 0.0)),
-            (GravityChoice::MinusX, (-ONE_G, 0.0, 0.0)),
-            (GravityChoice::PlusY, (0.0, ONE_G, 0.0)),
-            (GravityChoice::MinusY, (0.0, -ONE_G, 0.0)),
+            (GravityChoice::Down, (0.0, 0.0, -one_g())),
+            (GravityChoice::Up, (0.0, 0.0, one_g())),
+            (GravityChoice::PlusX, (one_g(), 0.0, 0.0)),
+            (GravityChoice::MinusX, (-one_g(), 0.0, 0.0)),
+            (GravityChoice::PlusY, (0.0, one_g(), 0.0)),
+            (GravityChoice::MinusY, (0.0, -one_g(), 0.0)),
         ];
         for (choice, (x, y, z)) in expected {
             editor.choice = choice;
@@ -415,7 +454,7 @@ mod tests {
         assert_eq!(
             kind,
             LoadKind::Gravity {
-                acceleration: Vec3::new(-ONE_G, 0.0, 0.0)
+                acceleration: Vec3::new(-one_g(), 0.0, 0.0)
             }
         );
     }
@@ -463,7 +502,7 @@ mod tests {
         assert_eq!(
             kind,
             LoadKind::Gravity {
-                acceleration: Vec3::new(0.0, 0.0, -2.5 * ONE_G)
+                acceleration: Vec3::new(0.0, 0.0, -2.5 * one_g())
             }
         );
         editor.multiple = "0".into();
@@ -505,7 +544,7 @@ mod tests {
         assert_eq!(
             gravity_kind(&doc).1,
             LoadKind::Gravity {
-                acceleration: Vec3::new(0.0, 0.0, ONE_G)
+                acceleration: Vec3::new(0.0, 0.0, one_g())
             }
         );
         doc.undo().unwrap();
@@ -513,14 +552,61 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_face_direction_is_kept_until_a_face_is_picked_anew() {
+        let mut doc = doc_with_part();
+        let study = doc.active_study().unwrap().clone();
+        // A tilted direction (not on an axis), as a face on a slanted part would store it.
+        let tilted = Vec3::new(0.6 * one_g(), 0.8 * one_g(), 0.0);
+        doc.apply(Command::AddLoad {
+            study: study.id,
+            name: "Gravity 1 g, toward a slope".into(),
+            target: Target::Body,
+            kind: LoadKind::Gravity {
+                acceleration: tilted,
+            },
+        })
+        .unwrap();
+        let load = doc.project().load_cells[0].loads[0].clone();
+
+        // Reopen without picking: rename and change only the size; direction is kept.
+        let mut edit = GravityEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(edit.choice, GravityChoice::OppositeFace);
+        assert!(edit.faces.is_empty());
+        edit.name = "Renamed".into();
+        edit.name_is_auto = false;
+        edit.multiple = "0.5".into();
+        let Some(Command::UpdateLoad { kind, name, .. }) =
+            edit.command(doc.project(), &study).unwrap()
+        else {
+            panic!("expected UpdateLoad");
+        };
+        assert_eq!(name, "Renamed");
+        let LoadKind::Gravity { acceleration } = kind else {
+            panic!("expected gravity");
+        };
+        assert!((acceleration.x - 0.6 * 0.5 * one_g()).abs() < 1e-9);
+        assert!((acceleration.y - 0.8 * 0.5 * one_g()).abs() < 1e-9);
+        assert_eq!(acceleration.z, 0.0);
+
+        // Leaving the option and coming back needs a face pick again.
+        let mut edit = GravityEditor::edit(doc.project(), &study, &load).unwrap();
+        edit.set_choice(GravityChoice::Down);
+        edit.set_choice(GravityChoice::OppositeFace);
+        assert_eq!(
+            edit.command(doc.project(), &study),
+            Err("Pick one flat face in the 3D view.".to_owned())
+        );
+    }
+
+    #[test]
     fn renaming_a_saved_gravity_keeps_its_exact_size() {
         let mut doc = doc_with_part();
         let study = doc.active_study().unwrap().clone();
-        // The core default is 9.80665 m/s², not exactly 9810 mm/s².
+        // 1 g is the core's standard gravity, so the size round-trips exactly.
         let standard = LoadKind::standard_gravity();
         let mut editor = GravityEditor::new(doc.project(), &study);
         editor.choice = GravityChoice::Down;
-        editor.multiple = input_text(9806.65 / ONE_G);
+        editor.multiple = input_text(9806.65 / one_g());
         let command = editor.command(doc.project(), &study).unwrap().unwrap();
         doc.apply(command).unwrap();
         let load = doc.project().load_cells[0].loads[0].clone();
@@ -567,11 +653,11 @@ mod tests {
     #[test]
     fn work_tree_text_says_direction_and_size() {
         assert_eq!(
-            gravity_text(Vec3::new(0.0, 0.0, -ONE_G)),
+            gravity_text(Vec3::new(0.0, 0.0, -one_g())),
             "Gravity 1 g, down"
         );
         assert_eq!(
-            gravity_text(Vec3::new(0.0, -ONE_G * 2.0, 0.0)),
+            gravity_text(Vec3::new(0.0, -one_g() * 2.0, 0.0)),
             "Gravity 2 g, toward −Y"
         );
         // The core default (9.80665 m/s²) reads as 1 g.
@@ -580,7 +666,7 @@ mod tests {
             "Gravity 1 g, down"
         );
         assert_eq!(
-            gravity_text(Vec3::new(0.6 * ONE_G, 0.8 * ONE_G, 0.0)),
+            gravity_text(Vec3::new(0.6 * one_g(), 0.8 * one_g(), 0.0)),
             "Gravity 1 g, in a set direction"
         );
     }

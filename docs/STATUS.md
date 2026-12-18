@@ -12,7 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
-- M2: gravity editor (#76) — Load ▾ → Gravity: down (−Z) at 1 g by default, up, ±X, ±Y or opposite a picked flat face's normal; size as a multiple of g (1 g = 9810 mm/s²). Creates `LoadKind::Gravity` on `Target::Body` through AddLoad / UpdateLoad (one undo step); work tree row "Gravity 1 g, down"; purple gravity arrow at the part centre. Results with gravity use the solver from #75.
+- M2: gravity editor (#76) — Load ▾ → Gravity: down (−Z) at 1 g by default, up, ±X, ±Y or opposite a picked flat face's normal; size as a multiple of g (1 g = 9806.65 mm/s², core standard gravity). Creates `LoadKind::Gravity` on `Target::Body` through AddLoad / UpdateLoad (one undo step); work tree row "Gravity 1 g, down"; purple gravity arrow at the part centre. Results with gravity use the solver from #75.
 - M2: gravity body load in the solver (`LoadKind::Gravity` on `Target::Body`): consistent nodal weight f = ∫ Nᵀ ρ a dV per element (Tet4 V/4 each corner; Tet10 −V/20 corners, V/5 mid-edges; curved Tet10 by a 4×4×4 collapsed Gauss rule exact for degree 5), included in `applied_total` so force balance holds; plain-English error when the material has no density. Tests: total ρVa to 1e-10 (Tet4, Tet10, curved Tet10), exact moments of a curved element to 1e-12, hanging bar within 0.5 %. Gated bench case `gravity-bar` (pr level). The editor and toolbar button are #76.
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big

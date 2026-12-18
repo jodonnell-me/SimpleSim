@@ -119,6 +119,27 @@ SolidWorks defaults, all rebindable in Settings:
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)
 
+The heads-up **Section** button opens a small panel at the top right of the 3D view:
+- **Cut across** X / Y / Z: picks the axis; the plane starts in the middle of the part and
+  faces the camera.
+- **Position** slider over the part's extent along that axis, in mm; click the number to
+  type an exact position.
+- **Flip**: keeps the other side of the part.
+- **Turn off**: closes the cut and the panel.
+
+Section settings are per session (display settings, not saved with the project).
+- A part without results is cut by the display; its cut face is a flat blue-grey and CAD
+  edges behind the cut face are hidden.
+- With results, the finite element mesh is cut: the cut face uses the colour bar, and
+  clicking it with the probe shows the value at the exact point clicked (not the nearest
+  node). Moving the slider only redraws the cut face, so it stays smooth on big models.
+- While the section is on, hovering or clicking the cut face of a part does not pick the
+  far wall behind it; faces seen from behind cannot be picked.
+- Checking it without a window: `SIMPLESIM_SECTION=z simplesim --screenshot out.bmp file`
+  (also `x=12.5`, `-y`; add `--run` to cut the results). The `--screenshot` option itself is
+  described in docs/STATUS.md (PR #29); `SIMPLESIM_STYLE=wireframe|mesh|shaded|edges` sets
+  the display style the same way.
+
 ## Gravity
 Load ▾ → Gravity: straight down (−Z) at 1 g by default; ±X/±Y/±Z or "opposite to a picked
 face's normal"; size as a multiple of g.

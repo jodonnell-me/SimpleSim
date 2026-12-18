@@ -44,10 +44,10 @@ struct SceneKey {
     results_rev: u64,
     deformed: bool,
     scale_bits: u64,
-    /// The section plane, only while results are shown (the cut face is sliced from the
-    /// mesh; for the plain part the cut is done by the shader and needs no rebuild).
-    cut: Option<(Axis, bool, u32)>,
 }
+
+/// The section plane as last cut into the results surface (axis, flip, offset bits).
+type CutKey = Option<(Axis, bool, u32)>;
 
 /// The drawing state kept inside [`ViewState`].
 #[derive(Default)]
@@ -56,6 +56,14 @@ pub struct GpuScene {
     key: Option<SceneKey>,
     /// The results surface as drawn (picked by the probe).
     pub(crate) results_surface: Option<ResultsSurface>,
+    /// The plane the results surface was last cut with (`None`: not cut yet). The surface and its buffers are
+    /// kept while the plane moves; only the cut face is made again. (For the plain part
+    /// the shader does the cut and nothing is rebuilt.)
+    cut_key: Option<CutKey>,
+    /// How many times the results surface was built from scratch (a test counts these).
+    pub(crate) surface_builds: u32,
+    /// How many times the cut face was made.
+    pub(crate) cap_builds: u32,
     shown_part: Option<PartId>,
     /// Bounding box of what is drawn (mm), for the range of the section slider.
     pub(crate) bounds: Option<(Vec3, Vec3)>,
@@ -103,31 +111,32 @@ impl ViewState {
             results_rev: self.results_revision(),
             deformed: self.show_deformed,
             scale_bits: self.deform_scale.to_bits(),
-            cut: self
-                .results
-                .as_ref()
-                .and(self.section_plane())
-                .map(|p| (p.axis, p.flip, p.offset.to_bits())),
         };
+        let cut_key: CutKey = self
+            .results
+            .as_ref()
+            .and(self.section_plane())
+            .map(|p| (p.axis, p.flip, p.offset.to_bits()));
         let (plan, note) = self.style.plan(self.results.is_some());
         self.style_note = note;
         if self.gpu.key.as_ref() != Some(&key) {
             let mut tris;
             let mut lines = Vec::new();
             if let Some(res) = &self.results {
-                let mut surface =
+                let surface =
                     ResultsSurface::new(res, self.show_deformed.then_some(self.deform_scale));
                 self.gpu.bounds = surface.bounding_box();
-                if let Some(plane) = self.section_plane() {
-                    surface = surface.with_section(res, plane);
-                }
                 tris = surface.vertices(&res.values);
                 if plan.mesh_edges {
                     lines = surface.mesh_edge_vertices();
                 }
                 self.gpu.results_surface = Some(surface);
+                self.gpu.surface_builds += 1;
+                // The cut face is made (again) just below.
+                self.gpu.cut_key = None;
             } else {
                 self.gpu.results_surface = None;
+                self.gpu.cut_key = None;
                 tris = Vec::new();
                 self.gpu.bounds = input.part.and_then(|(_, p)| p.bounding_box());
                 if let Some((_, part)) = input.part {
@@ -166,6 +175,17 @@ impl ViewState {
             }
             renderer.set_geometry(device, &tris, &lines);
             self.gpu.key = Some(key);
+        }
+        let plane = self.section_plane();
+        // Moving the section plane over results: keep the surface and its buffers, make
+        // only the cut face again.
+        if let (Some(res), Some(surface)) = (&self.results, self.gpu.results_surface.as_mut())
+            && self.gpu.cut_key != Some(cut_key)
+        {
+            surface.set_section(res, plane);
+            renderer.set_cap(device, &surface.cap_vertices());
+            self.gpu.cap_builds += 1;
+            self.gpu.cut_key = Some(cut_key);
         }
 
         if self.fit_requested() {
@@ -320,11 +340,12 @@ pub fn show(
         let hide = ui.input(|i| i.modifiers.alt);
         if view.results.is_some() {
             if let Some(p) = response.interact_pointer_pos()
-                && let Some((node, point)) = view.probe(ndc(p), aspect)
+                && let Some(hit) = view.probe(ndc(p), aspect)
             {
                 view.push_event(ViewEvent::NodeProbe {
-                    node,
-                    point: point.to_array().map(f64::from),
+                    node: hit.node,
+                    point: hit.point.to_array().map(f64::from),
+                    value: hit.value,
                 });
             }
         } else if let Some((part, _)) = input.part
@@ -433,5 +454,257 @@ fn draw_triad(painter: &egui::Painter, rect: Rect, view: &ViewState) {
             FontId::proportional(12.0),
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use simplesim_core::FaceId;
+    use simplesim_core::run::FeMesh;
+
+    use super::super::colormap::ColorMap;
+    use super::super::scene::{ResultsSurface, ResultsView, test_data::two_tets};
+    use super::super::slice::{SectionPlane, slice_mesh};
+    use super::*;
+
+    fn input() -> ViewInput<'static> {
+        ViewInput {
+            part: None,
+            symbols: &[],
+            dark: false,
+            message: None,
+        }
+    }
+
+    #[test]
+    fn moving_the_section_plane_keeps_the_surface_and_remakes_only_the_cut_face() {
+        let Ok((device, _queue)) = crate::screenshot::headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        let mesh = Arc::new(two_tets());
+        let mut view = ViewState::new();
+        view.set_results(Some(ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: mesh.nodes.iter().map(|p| p[2]).collect(),
+            mesh: Arc::clone(&mesh),
+            range: [0.0, 10.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+        }));
+        let mut renderer = Renderer::new(&device);
+        let mut prepare = |view: &mut ViewState| {
+            view.prepare(&device, &mut renderer, &input(), 1.3);
+        };
+        prepare(&mut view);
+        assert_eq!(view.gpu.surface_builds, 1);
+        // Frames with nothing changed do nothing.
+        prepare(&mut view);
+        assert_eq!((view.gpu.surface_builds, view.gpu.cap_builds), (1, 1));
+        // Switching the section on, moving it, flipping it and changing the axis never
+        // rebuild the surface; each makes the cut face once.
+        view.set_section_on(true);
+        view.section.axis = Axis::X;
+        view.section.offset = 2.0;
+        prepare(&mut view);
+        let mut cuts = view.gpu.cap_builds;
+        assert_eq!(cuts, 2);
+        for step in 0..20 {
+            view.section.offset = 1.0 + 0.3 * step as f32;
+            prepare(&mut view);
+            cuts += 1;
+            assert_eq!(view.gpu.cap_builds, cuts, "step {step}");
+            prepare(&mut view);
+            assert_eq!(view.gpu.cap_builds, cuts, "an unchanged frame");
+        }
+        view.section.flip = !view.section.flip;
+        prepare(&mut view);
+        view.section.axis = Axis::Z;
+        view.section.offset = 4.0;
+        prepare(&mut view);
+        assert_eq!(view.gpu.surface_builds, 1, "the surface was never rebuilt");
+        assert_eq!(view.gpu.cap_builds, cuts + 2);
+        // The surface cached for the probe carries the current cut face.
+        let surface = view.gpu.results_surface.as_ref().unwrap();
+        assert_eq!(surface.clip, view.section_plane());
+        assert!(!surface.cap.is_empty());
+        // Switching the section off removes the cut face; a new plot rebuilds the surface.
+        view.set_section_on(false);
+        prepare(&mut view);
+        let surface = view.gpu.results_surface.as_ref().unwrap();
+        assert!(surface.clip.is_none() && surface.cap.is_empty());
+        assert_eq!(view.gpu.surface_builds, 1);
+        view.show_deformed = true;
+        prepare(&mut view);
+        assert_eq!(view.gpu.surface_builds, 2);
+    }
+
+    /// A box of `n` x `n` x `n` cubes, each split in six tetrahedra, with its boundary.
+    fn big_mesh(n: usize, h: f64) -> FeMesh {
+        let id = |i: usize, j: usize, k: usize| i + (n + 1) * (j + (n + 1) * k);
+        let mut nodes = Vec::with_capacity((n + 1).pow(3));
+        for k in 0..=n {
+            for j in 0..=n {
+                for i in 0..=n {
+                    nodes.push([i as f64 * h, j as f64 * h, k as f64 * h]);
+                }
+            }
+        }
+        let mut tets = Vec::with_capacity(6 * n * n * n);
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    for order in [
+                        [0, 1, 2],
+                        [0, 2, 1],
+                        [1, 0, 2],
+                        [1, 2, 0],
+                        [2, 0, 1],
+                        [2, 1, 0],
+                    ] {
+                        let mut c = [i, j, k];
+                        let mut t = [id(c[0], c[1], c[2]), 0, 0, 0];
+                        for (s, &axis) in order.iter().enumerate() {
+                            c[axis] += 1;
+                            t[s + 1] = id(c[0], c[1], c[2]);
+                        }
+                        tets.push(t);
+                    }
+                }
+            }
+        }
+        let mut tris = Vec::new();
+        for a in 0..n {
+            for b in 0..n {
+                for edge in [0, n] {
+                    let q = |f: &dyn Fn(usize, usize) -> usize| {
+                        let (p00, p10, p01, p11) =
+                            (f(a, b), f(a + 1, b), f(a, b + 1), f(a + 1, b + 1));
+                        [[p00, p10, p11], [p00, p11, p01]]
+                    };
+                    tris.extend(q(&|u, v| id(edge, u, v)));
+                    tris.extend(q(&|u, v| id(u, edge, v)));
+                    tris.extend(q(&|u, v| id(u, v, edge)));
+                }
+            }
+        }
+        FeMesh {
+            nodes,
+            tets,
+            mid: Vec::new(),
+            face_tris: BTreeMap::from([(FaceId(1), tris)]),
+            notes: Vec::new(),
+        }
+    }
+
+    /// Timing of moving the section slider on a large model, before (rebuild everything
+    /// for every position) and after (keep the surface, remake the cut face through the
+    /// index). Run with
+    /// `cargo test --release -p simplesim-app slider_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing only"]
+    fn slider_timing_on_a_large_model() {
+        let n: usize = std::env::var("SIMPLESIM_TIMING_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(56);
+        let mesh = Arc::new(big_mesh(n, 1.0));
+        let view = ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: mesh.nodes.iter().map(|p| p[0] + 2.0 * p[1]).collect(),
+            mesh: Arc::clone(&mesh),
+            range: [0.0, 3.0 * n as f64],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+        };
+        let gpu = crate::screenshot::headless_device().ok();
+        let mut renderer = gpu.as_ref().map(|(d, _)| Renderer::new(d));
+        eprintln!(
+            "model: {} nodes ({} unknowns), {} elements, {} surface triangles",
+            mesh.nodes.len(),
+            mesh.equation_count(),
+            mesh.tets.len(),
+            mesh.face_tris.values().map(Vec::len).sum::<usize>()
+        );
+        let steps = 12;
+        let plane = |s: usize| SectionPlane {
+            axis: Axis::X,
+            offset: 5.0 + 0.37 + (n as f32 - 10.0) * s as f32 / steps as f32,
+            flip: false,
+        };
+        // The slicing alone, on a built surface.
+        let base = ResultsSurface::new(&view, None);
+        let t = Instant::now();
+        for s in 0..steps {
+            let _ = slice_mesh(&mesh.tets, &mesh.mid, &base.pos, &view.values, &plane(s));
+        }
+        let scan = t.elapsed().as_secs_f64() * 1000.0 / steps as f64;
+        // Before: every position builds the surface, slices every element, and uploads
+        // the surface (and its mesh lines) again.
+        let t = Instant::now();
+        let mut old_cap = 0;
+        for s in 0..steps {
+            let surface = ResultsSurface::new(&view, None);
+            let cap = slice_mesh(&mesh.tets, &mesh.mid, &surface.pos, &view.values, &plane(s));
+            let mut tris = surface.vertices(&view.values);
+            let lines = surface.mesh_edge_vertices();
+            tris.extend(cap.iter().flat_map(|c| {
+                (0..3).map(move |k| super::super::scene::Vertex {
+                    pos: c.pos[k].to_array(),
+                    normal: [1.0, 0.0, 0.0],
+                    value: c.value[k],
+                    tint: super::super::scene::CAP_TINT,
+                })
+            }));
+            if let (Some((d, _)), Some(r)) = (&gpu, renderer.as_mut()) {
+                r.set_geometry(d, &tris, &lines);
+            }
+            old_cap = cap.len();
+        }
+        let before = t.elapsed().as_secs_f64() * 1000.0 / steps as f64;
+        // After: the surface is built once; the first position also builds the index.
+        let mut surface = ResultsSurface::new(&view, None);
+        let t = Instant::now();
+        surface.set_section(&view, Some(plane(0)));
+        let first = t.elapsed().as_secs_f64() * 1000.0;
+        let t = Instant::now();
+        let mut new_cap = 0;
+        for s in 0..steps {
+            surface.set_section(&view, Some(plane(s)));
+            let cap = surface.cap_vertices();
+            if let (Some((d, _)), Some(r)) = (&gpu, renderer.as_mut()) {
+                r.set_cap(d, &cap);
+            }
+            new_cap = surface.cap.len();
+        }
+        let after = t.elapsed().as_secs_f64() * 1000.0 / steps as f64;
+        let t = Instant::now();
+        for s in 0..steps {
+            surface.set_section(&view, Some(plane(s)));
+        }
+        eprintln!(
+            "slicing alone, through the index: {:.2} ms per position",
+            t.elapsed().as_secs_f64() * 1000.0 / steps as f64
+        );
+        eprintln!("slicing alone, every element: {scan:.1} ms per position");
+        eprintln!(
+            "slider step, CPU{}: before {before:.1} ms, after {after:.2} ms (first cut incl. index {first:.1} ms); last cut face {old_cap} / {new_cap} triangles",
+            if gpu.is_some() {
+                " + buffer upload"
+            } else {
+                ""
+            }
+        );
+        assert_eq!(old_cap, new_cap);
     }
 }

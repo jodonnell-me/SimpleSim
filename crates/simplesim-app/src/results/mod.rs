@@ -239,8 +239,10 @@ impl ResultsPanel {
         self.shown = None;
     }
 
-    /// Places the probe at a node picked in the 3D view. Ignored without results.
-    pub fn set_probe(&mut self, node: usize, point: [f64; 3]) {
+    /// Places the probe at a node picked in the 3D view. `value` is the value at the point
+    /// itself when it is on the section view's cut face; otherwise the value of the node
+    /// is shown. Ignored without results.
+    pub fn set_probe(&mut self, node: usize, point: [f64; 3], value: Option<f64>) {
         let Some(results) = &self.results else {
             return;
         };
@@ -250,7 +252,7 @@ impl ResultsPanel {
         let Some(data) = plots::plot_data(results, self.plots.current()) else {
             return;
         };
-        let Some(&value) = data.values.get(node) else {
+        let Some(value) = value.or_else(|| data.values.get(node).copied()) else {
             return;
         };
         self.probe = Some(Probe {

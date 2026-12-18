@@ -33,6 +33,10 @@ fn factor(q: Quantity, unit: &str) -> Option<f64> {
         (Quantity::Moment, "N*m" | "N\u{b7}m" | "Nm") => si.from_display(q, 1.0),
         (Quantity::Moment, "lbf*in" | "lbf\u{b7}in") => ips.from_display(q, 1.0),
         (Quantity::Acceleration, "g") => simplesim_core::STANDARD_GRAVITY.z.abs(),
+        (Quantity::Mass, "t") => 1.0,
+        (Quantity::Mass, "kg") => si.from_display(q, 1.0),
+        (Quantity::Mass, "g") => 1e-3 * si.from_display(q, 1.0),
+        (Quantity::Mass, "lb") => ips.from_display(q, 1.0),
         _ => return None,
     })
 }
@@ -46,6 +50,7 @@ fn accepted(q: Quantity) -> &'static str {
         Quantity::Density => "t/mm3, kg/m3, lb/in3",
         Quantity::Acceleration => "mm/s2, m/s2, in/s2, g",
         Quantity::Moment => "N*mm, N*m, lbf*in",
+        Quantity::Mass => "kg, g, t, lb",
         _ => "no unit is accepted",
     }
 }
@@ -159,6 +164,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!((v.x, v.y, v.z), (0.0, 0.0, -2000.0));
+        let moment = quantity(&json!({"value": 3, "unit": "N*m"}), Quantity::Moment, "M");
+        assert_eq!(moment.unwrap(), 3000.0);
+        let mass = quantity(&json!({"value": 2, "unit": "kg"}), Quantity::Mass, "m");
+        assert_eq!(mass.unwrap(), 2e-3);
     }
 
     #[test]

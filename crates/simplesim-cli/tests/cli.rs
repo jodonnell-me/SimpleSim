@@ -478,6 +478,7 @@ fn box_project(dir: &Path, quadratic: bool) -> PathBuf {
     let steel = MaterialId(
         s.apply(Command::AddMaterial {
             material: Material {
+                orthotropic: None,
                 id: MaterialId(0),
                 name: "Steel".into(),
                 youngs_modulus: 200_000.0,

@@ -13,6 +13,7 @@ pub mod iso;
 pub mod materials;
 pub mod mesh_controls;
 pub mod model;
+pub mod orthotropic;
 pub mod reimport;
 pub mod results_sampling;
 pub mod run;

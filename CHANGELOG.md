@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M5 Studies)
+- Plans for the study manager, Compare and automatic re-run agreed (pictures in `docs/ui/m5-*-mockup.png`).
+
 ## v0.4.0 — M4 2D and axisymmetric (2026-12-18)
 Also in this release, built early from later milestones: MCP server for AI tools, autosave
 and crash recovery, export (VTU, CSV, PNG), deformation animation, mesh quality plot,

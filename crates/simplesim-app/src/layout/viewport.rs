@@ -110,6 +110,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     crate::results::draw_overlays(app, ui, area);
     crate::layout::section_panel::show(app, &ctx, area);
     crate::layout::iso_panel::show(app, &ctx, area);
+    crate::layout::corner_cube::show(app, &ctx, area);
     crate::diagram::show(app, &ctx);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));

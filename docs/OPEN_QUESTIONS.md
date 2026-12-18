@@ -41,7 +41,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
      ways**: along the part's X, Y or Z (direction 1 = grain or print path, plus "layers
      stacked in Z" for 3D printing) by default, or from a picked straight edge or flat face.
    - **Bearing load:** the classic cosine shape over the half of the hole facing the force.
-     **Remote load:** rigid connection by default, flexible as an option.
+     **Remote load:** rigid connection by default.
    - **Release:** all of M6 ships as **0.6.0**.
    Decided by Claude (recorded here; the owner may change them):
    - Mesh controls live in the **Mesh editor** (not the work tree). Simple mode shows the
@@ -54,4 +54,5 @@ Decisions still to make. Claude adds to this list; the owner answers.
      **views of the results**: not saved in the project and not undo steps (like the
      section view). The CLI and MCP server can ask for the same numbers.
    - Hot-spot list: 5 places by default (up to 20), at least 5 % of the part size apart.
+   - Remote load also offers a **Flexible** connection as an option.
    - No new dependency.

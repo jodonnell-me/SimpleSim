@@ -25,7 +25,9 @@ Project { format_version, name, display_units }
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
-├─ sections[]        Section { id, name, part, source, axes, axis? }   (2D studies)
+├─ sections[]        Section { id, name, part, source, axes, axis?, edges[] }  (2D studies)
+│                     SectionEdge { id, kind (line | arc | other), length,
+│                                   start, end, midpoint, fingerprint }
 ├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
 └─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
                        mesh_cell, fixture_cell, load_cell, solver_settings, status }
@@ -49,8 +51,30 @@ Project { format_version, name, display_units }
 Study.dimension = solid_3d | plane_stress { thickness } | plane_strain | axisymmetric
 Section { id, name, part, source: plane { origin, normal } | flat_face { face },
           axes (in-plane u and v directions in world coordinates),
-          axis? (axisymmetric only: the symmetry axis, a line in the section plane) }
+          axis? (axisymmetric only: the symmetry axis, a line in the section plane),
+          edges[] (the edges of the 2D shape, with fingerprints; empty = not known) }
 ```
+- **Section edges.** The app or CLI works out the 2D shape (through `simplesim-mesh`, which
+  cuts the part with Gmsh) and passes its edges in `AddSection` / `UpdateSection` /
+  `NewStudy2d`; core never calls Gmsh. Each edge has an id local to the section, a kind
+  (line, arc, other), its length, start, end and midpoint (world, mm) and a fingerprint.
+  When a section changes (`UpdateSection`), edges whose fingerprint matches keep their place
+  in fixtures, loads, mesh controls and edge groups under their new ids; if any of those
+  uses an edge the new shape does not have, the change is refused and names them
+  ("Fixture 'Fixed 1' uses edges that the new 2D shape does not have. Change or delete it
+  first."). An empty edge list means "not known" (sections from file version 1): the edge
+  checks are skipped until the edges are known.
+- **Axes.** `axes.u` and `axes.v` are unit vectors at right angles that lie in the section
+  plane; the section normal is n = u × v. `validate` checks this (to 1e-6).
+- **Axisymmetric convention** (checked by `validate`): `axes.v` is the axis direction,
+  `axes.u` the radial direction, and the axis line (`axis`) lies in the section plane,
+  pointing along `axes.v`. With o = `axis.origin`, a point p has
+  r = (p − o)·u and a = (p − o)·v, and the kept half of the shape is where r ≥ 0. The half
+  on the far side of the axis is dropped automatically when the shape is made; a shape
+  that still crosses the axis is refused with a plain-English message.
+- **One step:** `NewStudy2d { name, dimension, part, section_name, source, axes, axis,
+  edges }` makes the section and the study (with new cells) as one undo step, so a CLI
+  script needs no ids in advance. Refused for `solid_3d`.
 - `dimension` (and the plane-stress thickness) lives **only on the study**. Sections are a
   project-level collection, so several studies can share one; a study points at one by id
   (`section` is empty for 3D studies). Edge groups point at a section.
@@ -61,11 +85,15 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
   symmetry axis** — in-plane, not the world Z. Results map back to world coordinates for
   display (and can be spun around the axis).
 - **Loads in 2D:**
-  - Axisymmetric forces are entered as the **total around the full circle**.
+  - Axisymmetric forces are entered as the **total around the full circle** (not per
+    radian or per unit length).
+  - A force given as a vector must lie in the section plane (checked by `validate`).
   - Plane stress uses the study's thickness; plane strain is per unit thickness (1 mm).
   - Pressures and stresses stay per unit area (MPa) and are never rescaled.
   - Gravity is a body load on the whole section; in axisymmetric studies it can only act
-    along the axis.
+    along the axis (checked by `validate`).
+  - Edges in a target or edge group must be edges of that section, and a 2D study's
+    targets must be on the study's own section (checked by `validate`).
   - A displacement fixture's (x, y, z) becomes (u, v) in 2D, (r, a) in axisymmetric.
 - 3D-only items (no 2D equivalent): torque, bearing load, fixed hinge, remote load/mass.
 
@@ -122,11 +150,23 @@ status = up_to_date | needs_re_run | running | failed
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 
 ### Runs (results)
-Code: `simplesim_core::run` (`FeMesh`, `RunResults`, `RunControl`, `study_inputs_hash`).
+Code: `simplesim_core::run` (`FeMesh`, `PlaneFrame`, `RunResults`, `RunControl`,
+`study_inputs_hash`).
 ```
 Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timings }
 ```
 - Held in memory. The latest run per study is kept; no run history in v1.
+- **2D meshes** (`FeMesh` with `plane: Some(PlaneFrame { origin, u, v })`): triangles in
+  `tris` (counter-clockwise in (u, v)), mid-edge nodes of edges (0,1), (1,2), (2,0) in
+  `tri_mid` (Tri6; empty for Tri3), boundary segments per section edge in `edge_segs`.
+  Nodes stay in **world coordinates** on the section plane, so viewer code works
+  unchanged; `PlaneFrame::to_local` / `to_world` convert. For axisymmetric the frame origin
+  is the axis origin, so local (s, t) = (r, a). 2 equations per node.
+- **2D results:** `RunResults.dimension` says which kind. Stress stays the world
+  6-component tensor; for 2D it is the in-plane state rotated into world axes, with the
+  out-of-plane component along the section normal (σzz of plane strain, the hoop stress
+  σθθ of axisymmetric, 0 for plane stress). `section_components()` gives (σuu or σrr,
+  σvv or σaa, σnn or σθθ, τuv) per node; `hoop_stress()` gives σθθ (axisymmetric only).
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the
   results and show "Out of date – Run to update".
@@ -150,7 +190,7 @@ that would leave the project invalid is refused and changes nothing.
 | Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
 | Geometry | `AddPart`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial` |
-| Studies | `NewStudy`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings` |
+| Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
 | Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
 
@@ -167,5 +207,7 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   Shipped examples include results so they open instantly.
 - Camera and panel layout are not saved; projects open to an isometric, fit view.
 - `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
+  Version 2 (M4) adds `Section.edges`; opening a version 1 file gives every section an
+  empty edge list.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

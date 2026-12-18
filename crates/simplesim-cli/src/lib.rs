@@ -37,8 +37,8 @@ enum CliError {
 
 /// One step of a script: a core command or a command-line step.
 enum Step {
-    /// A core [`Command`] as serialized by serde.
-    Core(Command),
+    /// A core [`Command`] as serialized by serde (boxed: commands can be large).
+    Core(Box<Command>),
     /// Reads a STEP file (path relative to the script's folder) and adds it as a part.
     Import {
         /// Part name.
@@ -630,7 +630,7 @@ fn parse_step(value: Value) -> Result<Step, String> {
         })
     } else {
         serde_json::from_value::<Command>(value)
-            .map(Step::Core)
+            .map(|c| Step::Core(Box::new(c)))
             .map_err(|e| e.to_string())
     }
 }
@@ -643,7 +643,7 @@ fn apply_step(
 ) -> Result<(String, Vec<u64>), String> {
     match step {
         Step::Core(command) => {
-            let outcome = session.apply(command).map_err(|e| e.to_string())?;
+            let outcome = session.apply(*command).map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))
         }
         Step::Import { name, path } => {

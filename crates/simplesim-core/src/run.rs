@@ -3,8 +3,8 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{FaceId, StudyId};
-use crate::model::{Project, Target};
+use crate::ids::{EdgeId, FaceId, StudyId};
+use crate::model::{Dimension, Project, Section, Target};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -57,7 +57,121 @@ pub fn bounds_of(points: &[Point]) -> Option<(Point, Point)> {
     Some((lo, hi))
 }
 
-/// A tetrahedral finite element mesh, linear (Tet4) or quadratic (Tet10).
+/// The plane of a 2D mesh: an origin and two unit in-plane directions, in world
+/// coordinates (mm). Local coordinates are (s, t) = ((p − origin)·u, (p − origin)·v).
+/// For an axisymmetric study the origin is on the symmetry axis, `u` is the radial
+/// direction and `v` points along the axis, so (s, t) = (r, a).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneFrame {
+    /// A point on the plane (mm); the axis origin for axisymmetric studies.
+    pub origin: Point,
+    /// First in-plane direction (unit); radial for axisymmetric studies.
+    pub u: Point,
+    /// Second in-plane direction (unit); along the axis for axisymmetric studies.
+    pub v: Point,
+}
+
+fn dot3(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl PlaneFrame {
+    /// The frame of a section: the axis origin (if it has a symmetry axis), else the
+    /// cutting plane's origin or the flat face's centre; directions from `section.axes`.
+    /// `None` if the plane of a flat-face section is not known.
+    pub fn for_section(project: &Project, section: &Section) -> Option<Self> {
+        let origin = match section.axis {
+            Some(a) => a.origin,
+            None => project.section_plane(section)?.0,
+        };
+        Some(Self {
+            origin: origin.to_array(),
+            u: section.axes.u.to_array(),
+            v: section.axes.v.to_array(),
+        })
+    }
+
+    /// The plane normal u × v.
+    pub fn normal(&self) -> Point {
+        let (u, v) = (self.u, self.v);
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    }
+
+    /// Local (s, t) coordinates of a world point (mm). Points off the plane are
+    /// projected onto it.
+    pub fn to_local(&self, p: Point) -> [f64; 2] {
+        let d = [
+            p[0] - self.origin[0],
+            p[1] - self.origin[1],
+            p[2] - self.origin[2],
+        ];
+        [dot3(d, self.u), dot3(d, self.v)]
+    }
+
+    /// The world point (mm) at local coordinates (s, t).
+    pub fn to_world(&self, st: [f64; 2]) -> Point {
+        let [s, t] = st;
+        [
+            self.origin[0] + s * self.u[0] + t * self.v[0],
+            self.origin[1] + s * self.u[1] + t * self.v[1],
+            self.origin[2] + s * self.u[2] + t * self.v[2],
+        ]
+    }
+
+    /// A 2D stress state (σuu, σvv, σnn, τuv) in MPa, where n = u × v (axisymmetric:
+    /// σrr, σaa, σθθ, τra), rotated into world components (xx, yy, zz, xy, yz, zx).
+    pub fn stress_to_world(&self, s: [f64; 4]) -> [f64; 6] {
+        let [suu, svv, snn, tuv] = s;
+        let (u, v, n) = (self.u, self.v, self.normal());
+        let c = |i: usize, j: usize| {
+            suu * u[i] * u[j]
+                + svv * v[i] * v[j]
+                + snn * n[i] * n[j]
+                + tuv * (u[i] * v[j] + v[i] * u[j])
+        };
+        [c(0, 0), c(1, 1), c(2, 2), c(0, 1), c(1, 2), c(2, 0)]
+    }
+
+    /// World stress components (xx, yy, zz, xy, yz, zx) in MPa resolved in the section
+    /// frame: (σuu, σvv, σnn, τuv), where n = u × v (axisymmetric: σrr, σaa, σθθ, τra).
+    /// The inverse of [`PlaneFrame::stress_to_world`] for a 2D state.
+    pub fn stress_to_section(&self, s: &[f64; 6]) -> [f64; 4] {
+        let [xx, yy, zz, xy, yz, zx] = *s;
+        let m = [[xx, xy, zx], [xy, yy, yz], [zx, yz, zz]];
+        let quad = |a: Point, b: Point| {
+            let mut sum = 0.0;
+            for i in 0..3 {
+                for j in 0..3 {
+                    sum += a[i] * m[i][j] * b[j];
+                }
+            }
+            sum
+        };
+        let n = self.normal();
+        [
+            quad(self.u, self.u),
+            quad(self.v, self.v),
+            quad(n, n),
+            quad(self.u, self.v),
+        ]
+    }
+}
+
+/// Signed area (mm²) of the triangle with corners `t`, measured in the (u, v) plane of
+/// `frame`: positive when the corners run counter-clockwise seen from the normal
+/// u × v. Indices must be in range.
+pub fn tri_area(frame: &PlaneFrame, nodes: &[Point], t: &[usize; 3]) -> f64 {
+    let [a, b, c] = t.map(|i| frame.to_local(nodes[i]));
+    0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]))
+}
+
+/// A finite element mesh: tetrahedra (Tet4 / Tet10) for 3D studies, or triangles
+/// (Tri3 / Tri6) on a section plane for 2D studies. A 2D mesh has `plane` set, fills
+/// `tris` (and `tri_mid` for Tri6) and `edge_segs`, and leaves the 3D fields empty.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FeMesh {
     /// Node coordinates (mm): corner nodes and, for Tet10, mid-edge nodes.
@@ -76,33 +190,69 @@ pub struct FeMesh {
     /// automatic size was kept coarser than thin walls need). Empty when there is
     /// nothing to say. Runs are not saved, so this is not part of the file format.
     pub notes: Vec<String>,
+    /// 2D: corner nodes of each triangle, counter-clockwise in the (u, v) plane of
+    /// `plane` (positive [`tri_area`]). Empty for 3D meshes.
+    pub tris: Vec<[usize; 3]>,
+    /// 2D: mid-edge nodes of each triangle, of edges (0,1), (1,2), (2,0). Empty for Tri3;
+    /// otherwise one entry per triangle.
+    pub tri_mid: Vec<[usize; 3]>,
+    /// 2D: boundary segments (corner nodes) grouped by the section edge they lie on.
+    /// Fixtures and loads find their nodes here. For Tri6 the segment's mid-node is found
+    /// from `tris`/`tri_mid`.
+    pub edge_segs: BTreeMap<EdgeId, Vec<[usize; 2]>>,
+    /// 2D: the section plane. Nodes stay in world coordinates (on this plane). `None`
+    /// for 3D meshes.
+    pub plane: Option<PlaneFrame>,
 }
 
 impl FeMesh {
-    /// True for a Tet10 mesh.
-    pub fn is_quadratic(&self) -> bool {
-        !self.mid.is_empty()
+    /// True for a 2D (triangle) mesh, i.e. one with a section plane.
+    pub fn is_2d(&self) -> bool {
+        self.plane.is_some()
     }
 
-    /// "Tet4" or "Tet10".
+    /// True for a Tet10 or Tri6 mesh.
+    pub fn is_quadratic(&self) -> bool {
+        if self.is_2d() {
+            !self.tri_mid.is_empty()
+        } else {
+            !self.mid.is_empty()
+        }
+    }
+
+    /// "Tet4", "Tet10", "Tri3" or "Tri6".
     pub fn element_name(&self) -> &'static str {
-        if self.is_quadratic() { "Tet10" } else { "Tet4" }
+        match (self.is_2d(), self.is_quadratic()) {
+            (false, false) => "Tet4",
+            (false, true) => "Tet10",
+            (true, false) => "Tri3",
+            (true, true) => "Tri6",
+        }
     }
 
     /// Number of elements.
     pub fn element_count(&self) -> usize {
-        self.tets.len()
+        if self.is_2d() {
+            self.tris.len()
+        } else {
+            self.tets.len()
+        }
     }
 
-    /// Number of equations (3 per node).
+    /// Number of equations (3 per node in 3D, 2 per node in 2D).
     pub fn equation_count(&self) -> usize {
-        3 * self.nodes.len()
+        let per_node = if self.is_2d() { 2 } else { 3 };
+        per_node * self.nodes.len()
     }
 
-    /// Checks the mesh is usable: node indices in range, one mid-node set per
-    /// tetrahedron (Tet10) or none (Tet4), and every tetrahedron with positive volume.
+    /// Checks the mesh is usable: node indices in range, one mid-node set per element
+    /// (quadratic) or none (linear), and every element with positive size (volume for
+    /// tetrahedra; area in the (u, v) plane, i.e. counter-clockwise, for triangles).
     /// The mesher calls this before handing a mesh over; the solver calls it again.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(frame) = &self.plane {
+            return self.validate_2d(frame);
+        }
         let n = self.nodes.len();
         if self.tets.is_empty() {
             return Err("The mesh has no elements.".into());
@@ -133,6 +283,48 @@ impl FeMesh {
         if flipped > 0 {
             return Err(format!(
                 "The mesh has {flipped} element(s) with zero or negative volume."
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_2d(&self, frame: &PlaneFrame) -> Result<(), String> {
+        let n = self.nodes.len();
+        if self.tris.is_empty() {
+            return Err("The mesh has no elements.".into());
+        }
+        if !self.tets.is_empty() {
+            return Err("The 2D mesh also has 3D elements.".into());
+        }
+        if !self.tri_mid.is_empty() && self.tri_mid.len() != self.tris.len() {
+            return Err(format!(
+                "The mesh is inconsistent: {} elements but {} sets of mid-edge nodes.",
+                self.tris.len(),
+                self.tri_mid.len()
+            ));
+        }
+        let in_range = |i: &usize| *i < n;
+        let bad_index = self.tris.iter().any(|t| !t.iter().all(in_range))
+            || self.tri_mid.iter().any(|m| !m.iter().all(in_range))
+            || self
+                .edge_segs
+                .values()
+                .flatten()
+                .any(|s| !s.iter().all(in_range));
+        if bad_index {
+            return Err("The mesh refers to a node that does not exist.".into());
+        }
+        let flipped = self
+            .tris
+            .iter()
+            .filter(|t| {
+                tri_area(frame, &self.nodes, t).partial_cmp(&0.0)
+                    != Some(std::cmp::Ordering::Greater)
+            })
+            .count();
+        if flipped > 0 {
+            return Err(format!(
+                "The mesh has {flipped} element(s) with zero or negative area (corners must run anticlockwise)."
             ));
         }
         Ok(())
@@ -243,6 +435,9 @@ impl SolveChecks {
 pub struct RunResults {
     /// The study that was run.
     pub study: StudyId,
+    /// The study's dimension (3D, plane stress, plane strain or axisymmetric) when it
+    /// was run.
+    pub dimension: Dimension,
     /// [`study_inputs_hash`] when the run started: if it no longer matches, the results
     /// are out of date.
     pub inputs_hash: String,
@@ -250,8 +445,11 @@ pub struct RunResults {
     pub mesh: Arc<FeMesh>,
     /// Displacement of each node (mm).
     pub displacement: Vec<Point>,
-    /// Stress at each node, averaged from the elements around it (MPa), in the order
-    /// xx, yy, zz, xy, yz, zx.
+    /// Stress at each node, averaged from the elements around it (MPa), in world
+    /// components in the order xx, yy, zz, xy, yz, zx. For 2D studies this is the
+    /// in-plane state rotated into world axes, with the out-of-plane component along the
+    /// section normal: σzz of plane strain, the hoop stress σθθ of axisymmetric, 0 for
+    /// plane stress (see [`RunResults::section_components`]).
     pub stress: Vec<[f64; 6]>,
     /// Von Mises stress at each node (MPa), from `stress`.
     pub von_mises: Vec<f64>,
@@ -276,6 +474,31 @@ impl RunResults {
             .iter()
             .map(|u| (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt())
             .collect()
+    }
+
+    /// For 2D results, the stress at each node in the section frame: (σuu, σvv, σnn,
+    /// τuv), MPa — for axisymmetric (σrr, σaa, σθθ, τra). `None` for 3D results or a mesh
+    /// without a section plane.
+    pub fn section_components(&self) -> Option<Vec<[f64; 4]>> {
+        if !self.dimension.is_2d() {
+            return None;
+        }
+        let frame = self.mesh.plane?;
+        Some(
+            self.stress
+                .iter()
+                .map(|s| frame.stress_to_section(s))
+                .collect(),
+        )
+    }
+
+    /// The hoop (circumferential) stress σθθ at each node, MPa. Axisymmetric results
+    /// only; `None` otherwise.
+    pub fn hoop_stress(&self) -> Option<Vec<f64>> {
+        if !matches!(self.dimension, Dimension::Axisymmetric) {
+            return None;
+        }
+        Some(self.section_components()?.iter().map(|c| c[2]).collect())
     }
 
     /// Factor of safety at each node: yield strength / von Mises stress (the maximum
@@ -304,11 +527,13 @@ pub fn von_mises(s: &[f64; 6]) -> f64 {
 }
 
 /// What a target means for a run: face targets as a sorted face list (face groups
-/// expanded, order and duplicates ignored); other targets as they are.
+/// expanded, order and duplicates ignored), edge targets likewise as a sorted edge
+/// list; other targets as they are.
 #[derive(Serialize)]
 enum TargetKey<'a> {
     Faces(Vec<FaceId>),
     Other(&'a Target),
+    Edges(Vec<EdgeId>),
 }
 
 fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
@@ -322,6 +547,21 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
         ),
         _ => None,
     };
+    let edges = match target {
+        Target::Edges { edges, .. } => Some(edges.clone()),
+        Target::EdgeGroup { group } => Some(
+            project
+                .edge_group(*group)
+                .map(|g| g.edges.clone())
+                .unwrap_or_default(),
+        ),
+        _ => None,
+    };
+    if let Some(mut e) = edges {
+        e.sort();
+        e.dedup();
+        return TargetKey::Edges(e);
+    }
     match faces {
         Some(mut f) => {
             f.sort();
@@ -332,9 +572,9 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
     }
 }
 
-/// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension, section,
-/// solver settings, the part's file, the material values, mesh settings and the
-/// unsuppressed fixtures and loads (face groups resolved to their faces). Names do not
+/// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension (with the
+/// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values, mesh settings and the
+/// unsuppressed fixtures and loads (face and edge groups resolved to their members). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
@@ -541,6 +781,7 @@ mod tests {
     #[test]
     fn factor_of_safety() {
         let mut r = RunResults {
+            dimension: Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
             mesh: Arc::new(unit_tet()),

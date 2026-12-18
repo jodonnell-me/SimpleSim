@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -479,12 +479,51 @@ pub enum SectionSource {
 }
 
 /// In-plane axis directions of a section, in world coordinates.
+///
+/// Both are unit vectors, at right angles, lying in the section plane; the section
+/// normal is u × v. For an axisymmetric section `v` points along the symmetry axis and
+/// `u` is the radial direction: a point p has r = (p − o)·u and a = (p − o)·v, where o
+/// is the axis origin, and the kept half of the shape is where r ≥ 0.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct InPlaneAxes {
-    /// First in-plane direction (unit).
+    /// First in-plane direction (unit). Axisymmetric: the radial direction.
     pub u: Vec3,
-    /// Second in-plane direction (unit).
+    /// Second in-plane direction (unit). Axisymmetric: along the symmetry axis.
     pub v: Vec3,
+}
+
+/// The geometric type of a section edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeKind {
+    /// Straight.
+    Line,
+    /// Part of a circle.
+    Arc,
+    /// Anything else.
+    Other,
+}
+
+/// An edge of a 2D section's shape, with geometric facts. Computed by the caller (the
+/// app or CLI, through `simplesim-mesh`) and stored with the section, like
+/// [`Part::faces`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionEdge {
+    /// Id, local to the section.
+    pub id: EdgeId,
+    /// Geometric type.
+    pub kind: EdgeKind,
+    /// Length (mm).
+    pub length: f64,
+    /// Start point in world coordinates (mm).
+    pub start: Vec3,
+    /// End point in world coordinates (mm).
+    pub end: Vec3,
+    /// Point halfway along the edge in world coordinates (mm).
+    pub midpoint: Vec3,
+    /// Text built from the facts above, used to find "the same edge" when the section
+    /// changes.
+    pub fingerprint: String,
 }
 
 /// A 2D section of a part.
@@ -500,8 +539,19 @@ pub struct Section {
     pub source: SectionSource,
     /// In-plane axes.
     pub axes: InPlaneAxes,
-    /// Symmetry axis (axisymmetric studies only).
+    /// Symmetry axis (axisymmetric studies only). Lies in the section plane, along
+    /// `axes.v`.
     pub axis: Option<Axis>,
+    /// Edges of the 2D shape (shared cheaply between undo states). Empty when not
+    /// known (for example in a file from before format version 2).
+    pub edges: Arc<Vec<SectionEdge>>,
+}
+
+impl Section {
+    /// Finds an edge by id.
+    pub fn edge(&self, id: EdgeId) -> Option<&SectionEdge> {
+        self.edges.iter().find(|e| e.id == id)
+    }
 }
 
 /// A named set of section edges.

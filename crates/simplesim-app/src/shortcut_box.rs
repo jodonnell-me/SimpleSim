@@ -342,7 +342,8 @@ mod tests {
         assert!(names.contains(&"Fixed"), "{names:?}");
         assert!(names.contains(&"Add fixture"), "{names:?}");
         let mesh: Vec<&str> = matches("mesh").iter().map(|c| c.label).collect();
-        assert_eq!(mesh, vec!["Mesh"]);
+        // "Mesh" stays first, so Enter still runs it; the new Mesh quality plot also matches.
+        assert_eq!(mesh, vec!["Mesh", "Mesh quality"]);
     }
 
     #[test]

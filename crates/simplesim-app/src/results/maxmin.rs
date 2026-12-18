@@ -120,7 +120,7 @@ pub fn draw(painter: &Painter, area: Rect, view: &ViewState, pins: &Extremes, da
     let Some(results) = view.results() else {
         return;
     };
-    let deform = view.show_deformed.then_some(view.deform_scale);
+    let deform = view.drawn_scale();
     let aspect = (area.width() / area.height().max(1.0)).max(1e-3);
     let view_proj = view.camera.view_proj(aspect);
     for pin in [&pins.max, &pins.min] {
@@ -200,6 +200,7 @@ mod tests {
             color_map: ColorMap::Viridis,
             bands: 0,
             reverse: false,
+            element_values: None,
         }
     }
 

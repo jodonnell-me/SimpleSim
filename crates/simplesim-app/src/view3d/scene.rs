@@ -13,7 +13,7 @@ use simplesim_core::FaceId;
 use simplesim_core::run::{DisplayMesh, FeMesh, Point};
 
 use super::colormap::ColorMap;
-use super::slice::{CapTri, SectionPlane, SliceIndex, slice_mesh_indexed};
+use super::slice::{CapTri, SectionPlane, SliceIndex, slice_mesh_flat, slice_mesh_indexed};
 
 /// How far past the section plane (mm) a picked point may be and still count as on the
 /// kept side, so the cut face itself can be picked.
@@ -288,6 +288,11 @@ pub struct ResultsView {
     pub bands: u32,
     /// Flip the colour map (used for the factor of safety, where low is bad).
     pub reverse: bool,
+    /// One value per element (tetrahedron), drawn flat on the faces of each element
+    /// instead of the node values, for plots that belong to an element (mesh quality).
+    /// `None` for plots with a value per node. The section's cut face uses the value of
+    /// the element it cuts.
+    pub element_values: Option<Vec<f64>>,
 }
 
 impl ResultsView {
@@ -325,6 +330,9 @@ pub struct ResultsSurface {
     pub clip: Option<SectionPlane>,
     /// The cut face, sliced from the mesh (empty without a section plane).
     pub cap: Vec<CapTri>,
+    /// For a plot with a value per element: the value of each boundary triangle (that of
+    /// the element it belongs to), same order as `tris`.
+    pub flat: Option<Vec<f32>>,
     /// Which elements lie where along each axis, built the first time a plane across
     /// that axis is used, so that moving the plane only looks at the elements it crosses.
     index: [Option<SliceIndex>; 3],
@@ -370,11 +378,16 @@ impl ResultsSurface {
                 _ => to_vec3(p),
             })
             .collect();
+        let flat = view
+            .element_values
+            .as_ref()
+            .map(|values| boundary_element_values(&view.mesh, &tris, values));
         Self {
             tris,
             pos,
             clip: None,
             cap: Vec::new(),
+            flat,
             index: [None, None, None],
         }
     }
@@ -399,14 +412,19 @@ impl ResultsSurface {
         let mesh = &view.mesh;
         let index = self.index[slot]
             .get_or_insert_with(|| SliceIndex::build(&mesh.tets, &mesh.mid, &self.pos, plane.axis));
-        self.cap = slice_mesh_indexed(
-            &mesh.tets,
-            &mesh.mid,
-            &self.pos,
-            &view.values,
-            &plane,
-            index,
-        );
+        self.cap = match &view.element_values {
+            Some(values) => {
+                slice_mesh_flat(&mesh.tets, &mesh.mid, &self.pos, values, &plane, index)
+            }
+            None => slice_mesh_indexed(
+                &mesh.tets,
+                &mesh.mid,
+                &self.pos,
+                &view.values,
+                &plane,
+                index,
+            ),
+        };
     }
 
     /// Lowest and highest corner of the drawn surface (mm).
@@ -452,17 +470,19 @@ impl ResultsSurface {
         out
     }
 
-    /// Flat-shaded triangles carrying the node values.
+    /// Flat-shaded triangles carrying the node values, or, for a plot with a value per
+    /// element, the value of the element each triangle belongs to.
     pub fn vertices(&self, values: &[f64]) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.tris.len() * 3);
-        for t in &self.tris {
+        for (i, t) in self.tris.iter().enumerate() {
+            let element = self.flat.as_ref().and_then(|f| f.get(i)).copied();
             let [a, b, c] = t.map(|n| self.pos[n]);
             let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
             for &n in t {
                 out.push(Vertex {
                     pos: self.pos[n].to_array(),
                     normal,
-                    value: values.get(n).copied().unwrap_or(0.0) as f32,
+                    value: element.unwrap_or_else(|| values.get(n).copied().unwrap_or(0.0) as f32),
                     tint: NO_TINT,
                 });
             }
@@ -508,7 +528,14 @@ impl ResultsSurface {
             self.tris.iter().map(|t| t.map(|n| self.pos[n])),
             |p| clip.is_none_or(|c| c.keeps(p, CLIP_TOLERANCE)),
         )
-        .map(|h| (h.dist, self.tris[h.tri].to_vec(), None));
+        .map(|h| {
+            let value = self
+                .flat
+                .as_ref()
+                .and_then(|f| f.get(h.tri))
+                .map(|v| f64::from(*v));
+            (h.dist, self.tris[h.tri].to_vec(), value)
+        });
         // The cut face: its corners lie on mesh edges; any of the edge's nodes can be
         // the nearest one. The value is linear across the triangle.
         let cut = pick_triangles(origin, dir, self.cap.iter().map(|t| t.pos)).map(|h| {
@@ -542,6 +569,31 @@ impl ResultsSurface {
         })?;
         Some(ProbeHit { node, point, value })
     }
+}
+
+/// The value of the element each boundary triangle belongs to (`values` has one value per
+/// tetrahedron). A triangle that belongs to no element gets 0.
+fn boundary_element_values(mesh: &FeMesh, tris: &[[usize; 3]], values: &[f64]) -> Vec<f32> {
+    let key = |mut t: [usize; 3]| {
+        t.sort_unstable();
+        t
+    };
+    let mut owner = std::collections::HashMap::new();
+    for (e, tet) in mesh.tets.iter().enumerate() {
+        for skip in 0..4 {
+            let face: Vec<usize> = (0..4).filter(|&k| k != skip).map(|k| tet[k]).collect();
+            owner.insert(key([face[0], face[1], face[2]]), e);
+        }
+    }
+    tris.iter()
+        .map(|t| {
+            owner
+                .get(&key(*t))
+                .and_then(|&e| values.get(e))
+                .copied()
+                .unwrap_or(0.0) as f32
+        })
+        .collect()
 }
 
 /// Small meshes for tests in this module and in `symbols` and `render`.
@@ -651,6 +703,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plot_with_a_value_per_element_is_flat_on_each_elements_faces() {
+        let mesh = Arc::new(two_tets());
+        let view = ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: vec![0.0; mesh.nodes.len()],
+            mesh: Arc::clone(&mesh),
+            range: [1.0, 5.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+            element_values: Some(vec![1.0, 5.0]),
+        };
+        let surface = ResultsSurface::new(&view, None);
+        let v = surface.vertices(&view.values);
+        assert_eq!(v.len(), 18);
+        // The first three boundary triangles belong to element 0, the last three to element 1.
+        assert!(v[..9].iter().all(|v| v.value == 1.0));
+        assert!(v[9..].iter().all(|v| v.value == 5.0));
+        // Without element values the node values are drawn.
+        let plain = ResultsView {
+            element_values: None,
+            values: vec![7.0; mesh.nodes.len()],
+            ..view.clone()
+        };
+        let surface = ResultsSurface::new(&plain, None);
+        assert!(
+            surface
+                .vertices(&plain.values)
+                .iter()
+                .all(|v| v.value == 7.0)
+        );
+    }
+
+    #[test]
+    fn the_cut_face_of_an_element_plot_takes_the_value_of_the_element_it_cuts() {
+        let mesh = Arc::new(two_tets());
+        let view = ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: vec![0.0; mesh.nodes.len()],
+            mesh: Arc::clone(&mesh),
+            range: [1.0, 5.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+            element_values: Some(vec![1.0, 5.0]),
+        };
+        let plane = SectionPlane {
+            axis: super::super::slice::Axis::Z,
+            offset: 2.0,
+            flip: false,
+        };
+        let surface = ResultsSurface::new(&view, None).with_section(&view, plane);
+        assert!(!surface.cap.is_empty());
+        for t in &surface.cap {
+            assert!(
+                t.value.iter().all(|&v| v == t.value[0]),
+                "flat, not blended"
+            );
+            assert!(t.value[0] == 1.0 || t.value[0] == 5.0);
+        }
+        // Both elements are cut at z = 2 (element 0 spans z 0..10, element 1 spans 0..10).
+        assert!(surface.cap.iter().any(|t| t.value[0] == 1.0));
+        assert!(surface.cap.iter().any(|t| t.value[0] == 5.0));
+    }
+
+    #[test]
     fn picking_a_ray_hits_the_expected_face() {
         let part = PartDisplay::new(Arc::new(box_display()));
         // From above, straight down: the top (+Z) face, id 6.
@@ -725,6 +843,7 @@ mod tests {
             color_map: ColorMap::Viridis,
             bands: 0,
             reverse: false,
+            element_values: None,
         }
     }
 
@@ -837,6 +956,7 @@ mod tests {
             color_map: ColorMap::Viridis,
             bands: 0,
             reverse: false,
+            element_values: None,
         };
         let plane = SectionPlane {
             axis: super::super::slice::Axis::X,

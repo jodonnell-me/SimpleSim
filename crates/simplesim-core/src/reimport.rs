@@ -1,0 +1,764 @@
+//! Re-importing a changed CAD file into an existing part (issue #121).
+//!
+//! A part's faces are numbered by the CAD reader, so a changed file gives new numbers.
+//! [`match_faces`] finds, for every old face, "the same face" in the new file:
+//!
+//! 1. **Fingerprint.** A new face with exactly the same fingerprint (kind, area, centre
+//!    and normal / axis / radius, see `simplesim_mesh::import_cad`) is the same face.
+//! 2. **Nearest.** Each old face left over is compared with each new face left over of
+//!    the same kind. A pair is a candidate only when all of these hold:
+//!    * the centres are at most [`POSITION_TOLERANCE`] × the part size apart (part size =
+//!      diagonal of the box around the centres of all old and new faces);
+//!    * the larger area is at most [`AREA_RATIO_LIMIT`] × the smaller;
+//!    * planes: the outward normals are at most [`ANGLE_TOLERANCE_DEG`] apart;
+//!    * cylinders and cones: the axes are at most [`ANGLE_TOLERANCE_DEG`] apart (either
+//!      sign);
+//!    * cylinders and spheres: the larger radius is at most [`RADIUS_RATIO_LIMIT`] × the
+//!      smaller.
+//!
+//!    Candidates are taken best first (score = centre distance / part size +
+//!    |ln(area ratio)| + |ln(radius ratio)|; ties by old id, then new id) and each new
+//!    face is used once.
+//!
+//! An old face with no match is "lost". [`plan`] turns the match into a
+//! [`ReimportReport`] for the user before anything changes; the command
+//! `ReplacePartGeometry` applies the same match.
+
+use crate::command::{CommandError, SectionEdges};
+use crate::geom::Vec3;
+use crate::ids::{FaceId, PartId, SectionId, StudyId};
+use crate::model::*;
+use crate::units::Quantity;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Largest centre distance for a match by position, as a fraction of the part size.
+pub const POSITION_TOLERANCE: f64 = 0.10;
+/// Largest angle between plane normals or between cylinder / cone axes (degrees).
+pub const ANGLE_TOLERANCE_DEG: f64 = 1.0;
+/// Largest ratio of the larger to the smaller face area.
+pub const AREA_RATIO_LIMIT: f64 = 2.0;
+/// Largest ratio of the larger to the smaller radius (cylinders and spheres).
+pub const RADIUS_RATIO_LIMIT: f64 = 1.25;
+
+/// How an old face was found in the new file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MatchHow {
+    /// Same fingerprint: the face did not change.
+    Fingerprint,
+    /// Same kind, nearest by position within the tolerances.
+    Nearest {
+        /// Distance between the old and new centres (mm).
+        distance: f64,
+    },
+}
+
+/// The result of [`match_faces`]: where each old face went.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FaceMatch {
+    /// Old face id → (new face id, how it was found). Old faces not here are lost.
+    pub pairs: BTreeMap<FaceId, (FaceId, MatchHow)>,
+}
+
+impl FaceMatch {
+    /// The new id of an old face, or `None` if the face is lost.
+    pub fn new_id(&self, old: FaceId) -> Option<FaceId> {
+        self.pairs.get(&old).map(|(n, _)| *n)
+    }
+
+    /// How many old faces were found by fingerprint.
+    pub fn by_fingerprint(&self) -> usize {
+        self.pairs
+            .values()
+            .filter(|(_, h)| matches!(h, MatchHow::Fingerprint))
+            .count()
+    }
+
+    /// How many old faces were found by position.
+    pub fn by_position(&self) -> usize {
+        self.pairs.len() - self.by_fingerprint()
+    }
+
+    /// Maps a list of old face ids: the new ids of the faces found (in the same order,
+    /// without repeats) and the old ids of the faces lost.
+    pub fn map_list(&self, faces: &[FaceId]) -> (Vec<FaceId>, Vec<FaceId>) {
+        let mut kept = Vec::new();
+        let mut lost = Vec::new();
+        for f in faces {
+            match self.new_id(*f) {
+                Some(n) if !kept.contains(&n) => kept.push(n),
+                Some(_) => {}
+                None => lost.push(*f),
+            }
+        }
+        (kept, lost)
+    }
+}
+
+/// Size of the part for the position tolerance: the diagonal of the box around all
+/// face centres, or the square root of the total area if that box is flat to a point.
+fn part_size(old: &[Face], new: &[Face]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for f in old.iter().chain(new) {
+        let c = f.centroid.to_array();
+        for k in 0..3 {
+            lo[k] = lo[k].min(c[k]);
+            hi[k] = hi[k].max(c[k]);
+        }
+    }
+    let diag = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length();
+    if diag.is_finite() && diag > 0.0 {
+        diag
+    } else {
+        old.iter().chain(new).map(|f| f.area).sum::<f64>().sqrt()
+    }
+}
+
+/// |ln(a / b)|, or `None` when either is not positive or the ratio is above `limit`.
+fn log_ratio(a: f64, b: f64, limit: f64) -> Option<f64> {
+    if !(a > 0.0 && b > 0.0) {
+        return None;
+    }
+    let r = (a / b).ln().abs();
+    (r <= limit.ln() + 1e-12).then_some(r)
+}
+
+/// True when two unit-ish directions are within the angle tolerance (`either_sign`
+/// allows opposite directions, for axes).
+fn directions_agree(a: Vec3, b: Vec3, either_sign: bool) -> bool {
+    let (Some(a), Some(b)) = (a.normalized(), b.normalized()) else {
+        return false;
+    };
+    let d = a.dot(b);
+    let d = if either_sign { d.abs() } else { d };
+    d >= ANGLE_TOLERANCE_DEG.to_radians().cos()
+}
+
+/// The score of a candidate pair (lower is better), or `None` if it fails a tolerance.
+fn score(o: &Face, n: &Face, size: f64) -> Option<(f64, f64)> {
+    if o.kind != n.kind {
+        return None;
+    }
+    let distance = n.centroid.minus(o.centroid).length();
+    if distance.is_nan() || distance > POSITION_TOLERANCE * size {
+        return None;
+    }
+    let mut s = distance / size + log_ratio(o.area, n.area, AREA_RATIO_LIMIT)?;
+    match o.kind {
+        FaceKind::Plane => {
+            if let (Some(a), Some(b)) = (o.normal, n.normal)
+                && !directions_agree(a, b, false)
+            {
+                return None;
+            }
+        }
+        FaceKind::Cylinder | FaceKind::Cone => {
+            if let (Some(a), Some(b)) = (o.axis, n.axis)
+                && !directions_agree(a.direction, b.direction, true)
+            {
+                return None;
+            }
+        }
+        FaceKind::Sphere | FaceKind::Other => {}
+    }
+    if matches!(o.kind, FaceKind::Cylinder | FaceKind::Sphere)
+        && let (Some(a), Some(b)) = (o.radius, n.radius)
+    {
+        s += log_ratio(a, b, RADIUS_RATIO_LIMIT)?;
+    }
+    Some((s, distance))
+}
+
+/// Finds each old face in the new face list. See the module documentation for the rules.
+pub fn match_faces(old: &[Face], new: &[Face]) -> FaceMatch {
+    let mut out = FaceMatch::default();
+    let mut used: BTreeSet<FaceId> = BTreeSet::new();
+    // 1. Fingerprints. If several new faces share a fingerprint, prefer the same id.
+    let mut by_fp: HashMap<&str, Vec<&Face>> = HashMap::new();
+    for n in new {
+        by_fp.entry(n.fingerprint.as_str()).or_default().push(n);
+    }
+    for o in old {
+        let Some(list) = by_fp.get(o.fingerprint.as_str()) else {
+            continue;
+        };
+        let free = |n: &&&Face| !used.contains(&n.id);
+        let pick = list
+            .iter()
+            .filter(free)
+            .find(|n| n.id == o.id)
+            .or_else(|| list.iter().find(free));
+        if let Some(n) = pick {
+            used.insert(n.id);
+            out.pairs.insert(o.id, (n.id, MatchHow::Fingerprint));
+        }
+    }
+    // 2. Nearest of the same kind, best candidates first.
+    let size = part_size(old, new);
+    let mut candidates: Vec<(f64, FaceId, FaceId, f64)> = Vec::new();
+    for o in old.iter().filter(|o| !out.pairs.contains_key(&o.id)) {
+        for n in new.iter().filter(|n| !used.contains(&n.id)) {
+            if let Some((s, d)) = score(o, n, size) {
+                candidates.push((s, o.id, n.id, d));
+            }
+        }
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    for (_, o, n, distance) in candidates {
+        if out.pairs.contains_key(&o) || used.contains(&n) {
+            continue;
+        }
+        used.insert(n);
+        out.pairs.insert(o, (n, MatchHow::Nearest { distance }));
+    }
+    out
+}
+
+/// What re-importing does to one fixture, load, mesh control, face group or section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemChange {
+    /// Who it is, for example "Load 'Pressure 1'" or "Face group 'Holes'".
+    pub who: String,
+    /// How many faces it had before.
+    pub faces_before: usize,
+    /// The old ids of its faces that were not found.
+    pub lost: Vec<FaceId>,
+    /// Plain-English description of each lost face ("a round hole or pin, 20 mm
+    /// across"), in the project's display units.
+    pub lost_descriptions: Vec<String>,
+}
+
+impl ItemChange {
+    /// True when the item lost every face it had (it is kept, marked "needs faces").
+    pub fn lost_all(&self) -> bool {
+        self.faces_before > 0 && self.lost.len() == self.faces_before
+    }
+}
+
+/// What re-importing a part would do, shown to the user before anything changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReimportReport {
+    /// The part's name.
+    pub part_name: String,
+    /// How many faces the part had.
+    pub faces_before: usize,
+    /// How many faces the new file has.
+    pub faces_after: usize,
+    /// How the old faces were found.
+    pub matching: FaceMatch,
+    /// Items that lose at least one face, in project order (face groups, fixtures,
+    /// loads, mesh controls).
+    pub changed: Vec<ItemChange>,
+    /// Sections cut on a flat face that is gone: they change to a cutting plane at the
+    /// same place.
+    pub sections_to_plane: Vec<String>,
+    /// Sections of the part whose 2D shape (edges) is not updated by this re-import.
+    pub sections_kept: Vec<String>,
+}
+
+impl ReimportReport {
+    /// True when re-importing changes nothing that uses the faces.
+    pub fn nothing_lost(&self) -> bool {
+        self.changed.is_empty() && self.sections_to_plane.is_empty()
+    }
+
+    /// The report as plain-English lines, for the app dialog and the command line.
+    pub fn lines(&self) -> Vec<String> {
+        let m = &self.matching;
+        let found = m.pairs.len();
+        let after = if self.faces_after == 1 {
+            "1 face".to_owned()
+        } else {
+            format!("{} faces", self.faces_after)
+        };
+        let mut out = vec![format!(
+            "{found} of {} faces found in the new file ({} unchanged, {} found by position). \
+             The new file has {after}.",
+            self.faces_before,
+            m.by_fingerprint(),
+            m.by_position(),
+        )];
+        for c in &self.changed {
+            let was = match c.lost_descriptions.as_slice() {
+                [one] => format!(" (was {one})"),
+                many if !many.is_empty() => format!(" (were {})", many.join("; ")),
+                _ => String::new(),
+            };
+            if c.lost_all() {
+                out.push(format!(
+                    "{} lost all its faces{was}. It is kept and marked \"needs faces\": \
+                     pick its faces again or delete it.",
+                    c.who
+                ));
+            } else {
+                // A partial loss means the item had at least two faces.
+                out.push(format!(
+                    "{} lost {} of its {} faces{was}.",
+                    c.who,
+                    c.lost.len(),
+                    c.faces_before
+                ));
+            }
+        }
+        for s in &self.sections_to_plane {
+            out.push(format!(
+                "Section '{s}' was cut on a flat face that is gone. It now uses a cutting \
+                 plane at the same place."
+            ));
+        }
+        for s in &self.sections_kept {
+            out.push(format!(
+                "Section '{s}' keeps the 2D shape of the old file. Change the section to \
+                 update it."
+            ));
+        }
+        if self.nothing_lost() {
+            out.push("Every fixture, load and face group keeps all its faces.".into());
+        }
+        out
+    }
+}
+
+/// Rounds to 4 significant digits for display.
+fn round4(x: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let p = 10f64.powi(3 - x.abs().log10().floor() as i32);
+    (x * p).round() / p
+}
+
+/// Plain-English description of a face, in the project's display units.
+pub fn describe_face(project: &Project, f: &Face) -> String {
+    let u = project.display_units;
+    let len = |x: f64| {
+        format!(
+            "{} {}",
+            round4(u.to_display(Quantity::Length, x)),
+            u.unit_label(Quantity::Length)
+        )
+    };
+    let area = format!(
+        "{} {}",
+        round4(u.to_display(Quantity::Area, f.area)),
+        u.unit_label(Quantity::Area)
+    );
+    match (f.kind, f.radius) {
+        (FaceKind::Plane, _) => format!("a flat face of {area}"),
+        (FaceKind::Cylinder, Some(r)) => format!("a round hole or pin, {} across", len(2.0 * r)),
+        (FaceKind::Cylinder, None) => format!("a round face of {area}"),
+        (FaceKind::Cone, _) => format!("a cone-shaped face of {area}"),
+        (FaceKind::Sphere, Some(r)) => format!("a ball-shaped face, {} across", len(2.0 * r)),
+        (FaceKind::Sphere, None) => format!("a ball-shaped face of {area}"),
+        (FaceKind::Other, _) => format!("a curved face of {area}"),
+    }
+}
+
+/// Every face list in the project on `part`, with who owns it, in project order: face
+/// groups, fixtures, loads, mesh controls.
+pub(crate) fn face_lists(p: &Project, part: PartId) -> Vec<(String, Vec<FaceId>)> {
+    let mut out = Vec::new();
+    for g in p.face_groups.iter().filter(|g| g.part == part) {
+        out.push((format!("Face group '{}'", g.name), g.faces.clone()));
+    }
+    let mut target = |who: String, t: &Target| {
+        if let Target::Faces { part: tp, faces } = t
+            && *tp == part
+        {
+            out.push((who, faces.clone()));
+        }
+    };
+    for c in &p.fixture_cells {
+        for f in &c.fixtures {
+            target(format!("Fixture '{}'", f.name), &f.target);
+        }
+    }
+    for c in &p.load_cells {
+        for l in &c.loads {
+            target(format!("Load '{}'", l.name), &l.target);
+        }
+    }
+    for c in &p.mesh_cells {
+        for m in &c.settings.controls {
+            if let MeshRegion::Target { target: t } = &m.region {
+                target(format!("A mesh control in '{}'", c.name), t);
+            }
+        }
+    }
+    out
+}
+
+/// Works out what replacing `part`'s faces with `new_faces` would do, without changing
+/// anything. `sections_updated` lists the sections whose new edges the caller will pass
+/// with the command; other sections of the part are reported as keeping their old 2D
+/// shape. `None` if the part does not exist.
+pub fn plan(
+    project: &Project,
+    part: PartId,
+    new_faces: &[Face],
+    sections_updated: &[SectionId],
+) -> Option<ReimportReport> {
+    let old = project.part(part)?;
+    let matching = match_faces(&old.faces, new_faces);
+    let face = |id: FaceId| old.faces.iter().find(|f| f.id == id);
+    let mut changed = Vec::new();
+    for (who, faces) in face_lists(project, part) {
+        let (_, lost) = matching.map_list(&faces);
+        if lost.is_empty() {
+            continue;
+        }
+        let lost_descriptions = lost
+            .iter()
+            .map(|id| match face(*id) {
+                Some(f) => describe_face(project, f),
+                None => format!("face {}, which was not on the part", id.0),
+            })
+            .collect();
+        changed.push(ItemChange {
+            who,
+            faces_before: faces.len(),
+            lost,
+            lost_descriptions,
+        });
+    }
+    let mut sections_to_plane = Vec::new();
+    let mut sections_kept = Vec::new();
+    for s in project.sections.iter().filter(|s| s.part == part) {
+        if let SectionSource::FlatFace { face } = s.source
+            && matching.new_id(face).is_none()
+        {
+            sections_to_plane.push(s.name.clone());
+        }
+        if !sections_updated.contains(&s.id) {
+            sections_kept.push(s.name.clone());
+        }
+    }
+    Some(ReimportReport {
+        part_name: old.name.clone(),
+        faces_before: old.faces.len(),
+        faces_after: new_faces.len(),
+        matching,
+        changed,
+        sections_to_plane,
+        sections_kept,
+    })
+}
+
+/// Applies `Command::ReplacePartGeometry` (see its documentation). Returns the studies
+/// whose results it makes out of date. On `Err` the caller discards `p`.
+pub(crate) fn replace_part_geometry(
+    p: &mut Project,
+    part: PartId,
+    step: &StepFile,
+    faces: &[Face],
+    sections: &[SectionEdges],
+) -> Result<Vec<StudyId>, CommandError> {
+    let old = p
+        .part(part)
+        .ok_or(CommandError::NotFound {
+            kind: "part",
+            id: part.0,
+        })?
+        .clone();
+    for se in sections {
+        let s = p.section(se.section).ok_or(CommandError::NotFound {
+            kind: "section",
+            id: se.section.0,
+        })?;
+        if s.part != part {
+            return Err(CommandError::Rejected(format!(
+                "Section '{}' is not cut from part '{}'.",
+                s.name, old.name
+            )));
+        }
+    }
+    let changed = old.step.sha256 != step.sha256 || old.faces.as_slice() != faces;
+    let m = match_faces(&old.faces, faces);
+
+    // Face lists: keep the faces found, under their new ids.
+    for g in p.face_groups.iter_mut().filter(|g| g.part == part) {
+        g.faces = m.map_list(&g.faces).0;
+    }
+    let remap = |t: &mut Target| {
+        if let Target::Faces { part: tp, faces } = t
+            && *tp == part
+        {
+            *faces = m.map_list(faces).0;
+        }
+    };
+    for c in &mut p.fixture_cells {
+        for f in &mut c.fixtures {
+            remap(&mut f.target);
+        }
+    }
+    for c in &mut p.load_cells {
+        for l in &mut c.loads {
+            remap(&mut l.target);
+        }
+    }
+    for c in &mut p.mesh_cells {
+        for mc in &mut c.settings.controls {
+            if let MeshRegion::Target { target } = &mut mc.region {
+                remap(target);
+            }
+        }
+    }
+
+    // Sections on a flat face follow it, or keep its plane when it is gone.
+    for s in p.sections.iter_mut().filter(|s| s.part == part) {
+        let SectionSource::FlatFace { face } = s.source else {
+            continue;
+        };
+        s.source = match m.new_id(face) {
+            Some(n) => {
+                // The section's in-plane axes were set for the old face; a face that
+                // turned (found by position within 1°) would leave them out of plane.
+                let normal_of = |list: &[Face], id: FaceId| {
+                    list.iter()
+                        .find(|f| f.id == id)
+                        .and_then(|f| f.normal?.normalized())
+                };
+                if let (Some(a), Some(b)) = (normal_of(&old.faces, face), normal_of(faces, n))
+                    && a.minus(b).length() > crate::validate::DIRECTION_TOLERANCE
+                {
+                    return Err(CommandError::Rejected(format!(
+                        "Section '{}' is cut on a face that is turned slightly in the new \
+                         file. Change the section to a cutting plane first, then replace \
+                         the part.",
+                        s.name
+                    )));
+                }
+                SectionSource::FlatFace { face: n }
+            }
+            None => {
+                let plane = old
+                    .faces
+                    .iter()
+                    .find(|f| f.id == face)
+                    .and_then(|f| Some((f.centroid, f.normal?)));
+                match plane {
+                    Some((origin, normal)) => SectionSource::Plane { origin, normal },
+                    None => {
+                        return Err(CommandError::Rejected(format!(
+                            "Section '{}' is cut on face {}, which is not a known flat face \
+                             of part '{}'. Change the section first.",
+                            s.name, face.0, old.name
+                        )));
+                    }
+                }
+            }
+        };
+    }
+
+    // New section edges, with the UpdateSection rules.
+    for se in sections {
+        let old_section = p
+            .section(se.section)
+            .ok_or(CommandError::NotFound {
+                kind: "section",
+                id: se.section.0,
+            })?
+            .clone();
+        if !se.edges.is_empty() {
+            crate::command::remap_section_edges(p, &old_section, &se.edges)?;
+        }
+        if let Some(s) = p.section_mut(se.section) {
+            s.edges = Arc::new(se.edges.clone());
+        }
+    }
+
+    if let Some(target) = p.part_mut(part) {
+        target.step = step.clone();
+        target.faces = Arc::new(faces.to_vec());
+    }
+    if !changed && sections.is_empty() {
+        return Ok(Vec::new());
+    }
+    let part_sections: Vec<SectionId> = p
+        .sections
+        .iter()
+        .filter(|s| s.part == part)
+        .map(|s| s.id)
+        .collect();
+    Ok(p.studies
+        .iter()
+        .filter(|s| s.part == Some(part) || s.section.is_some_and(|x| part_sections.contains(&x)))
+        .map(|s| s.id)
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::geom::Axis;
+
+    fn plane(id: u32, c: [f64; 3], n: [f64; 3], area: f64) -> Face {
+        Face {
+            id: FaceId(id),
+            kind: FaceKind::Plane,
+            area,
+            centroid: Vec3::new(c[0], c[1], c[2]),
+            normal: Some(Vec3::new(n[0], n[1], n[2])),
+            axis: None,
+            radius: None,
+            fingerprint: format!("plane {c:?} {n:?} {area}"),
+        }
+    }
+
+    fn hole(id: u32, c: [f64; 3], r: f64) -> Face {
+        Face {
+            id: FaceId(id),
+            kind: FaceKind::Cylinder,
+            area: 2.0 * std::f64::consts::PI * r * 10.0,
+            centroid: Vec3::new(c[0], c[1], c[2]),
+            normal: None,
+            axis: Some(Axis {
+                origin: Vec3::new(c[0], c[1], 0.0),
+                direction: Vec3::new(0.0, 0.0, 1.0),
+            }),
+            radius: Some(r),
+            fingerprint: format!("cyl {c:?} {r}"),
+        }
+    }
+
+    /// A 100 × 50 × 10 plate: 6 planes and a hole at x.
+    fn plate(hole_x: Option<f64>) -> Vec<Face> {
+        let mut v = vec![
+            plane(1, [0.0, 25.0, 5.0], [-1.0, 0.0, 0.0], 500.0),
+            plane(2, [100.0, 25.0, 5.0], [1.0, 0.0, 0.0], 500.0),
+            plane(3, [50.0, 0.0, 5.0], [0.0, -1.0, 0.0], 1000.0),
+            plane(4, [50.0, 50.0, 5.0], [0.0, 1.0, 0.0], 1000.0),
+        ];
+        let a = 5000.0 - hole_x.map_or(0.0, |_| std::f64::consts::PI * 64.0);
+        // Moving the hole shifts the top and bottom centres a little.
+        let cx = hole_x.map_or(50.0, |x| 50.0 - (x - 50.0) * 0.05);
+        v.push(plane(5, [cx, 25.0, 0.0], [0.0, 0.0, -1.0], a));
+        v.push(plane(6, [cx, 25.0, 10.0], [0.0, 0.0, 1.0], a));
+        if let Some(x) = hole_x {
+            v.push(hole(7, [x, 25.0, 5.0], 8.0));
+        }
+        v
+    }
+
+    #[test]
+    fn identical_faces_all_match_by_fingerprint() {
+        let a = plate(Some(50.0));
+        let m = match_faces(&a, &a);
+        assert_eq!(m.pairs.len(), 7);
+        assert_eq!(m.by_fingerprint(), 7);
+        for f in &a {
+            assert_eq!(m.new_id(f.id), Some(f.id));
+        }
+    }
+
+    #[test]
+    fn renumbered_faces_follow_their_fingerprint() {
+        let a = plate(Some(50.0));
+        let mut b = a.clone();
+        for f in &mut b {
+            f.id = FaceId(f.id.0 + 100);
+        }
+        b.reverse();
+        let m = match_faces(&a, &b);
+        assert_eq!(m.by_fingerprint(), 7);
+        assert_eq!(m.new_id(FaceId(7)), Some(FaceId(107)));
+    }
+
+    #[test]
+    fn a_moved_hole_is_found_by_position() {
+        let a = plate(Some(50.0));
+        let mut b = plate(Some(55.0));
+        // New numbering: the hole comes first.
+        for f in &mut b {
+            f.id = FaceId(if f.id.0 == 7 { 1 } else { f.id.0 + 1 });
+        }
+        let m = match_faces(&a, &b);
+        assert_eq!(m.pairs.len(), 7);
+        assert_eq!(m.by_fingerprint(), 4, "four side faces are unchanged");
+        assert_eq!(m.new_id(FaceId(7)), Some(FaceId(1)));
+        assert_eq!(m.new_id(FaceId(5)), Some(FaceId(6)));
+        assert_eq!(m.new_id(FaceId(6)), Some(FaceId(7)));
+        match m.pairs[&FaceId(7)].1 {
+            MatchHow::Nearest { distance } => assert!((distance - 5.0).abs() < 1e-12),
+            MatchHow::Fingerprint => panic!("the hole moved"),
+        }
+    }
+
+    #[test]
+    fn a_removed_hole_is_lost_and_the_rest_found() {
+        let a = plate(Some(50.0));
+        let b = plate(None);
+        let m = match_faces(&a, &b);
+        assert_eq!(m.pairs.len(), 6);
+        assert_eq!(m.new_id(FaceId(7)), None);
+        assert_eq!(m.new_id(FaceId(6)), Some(FaceId(6)));
+    }
+
+    #[test]
+    fn tolerances_refuse_far_flipped_or_resized_faces() {
+        let o = plane(1, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0);
+        let size = 100.0;
+        // 11 mm away in a 100 mm part: over 10 %.
+        let far = plane(2, [11.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0);
+        assert!(score(&o, &far, size).is_none());
+        let near = plane(2, [9.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0);
+        assert!(score(&o, &near, size).is_some());
+        // Opposite normal (the other side of a plate).
+        let flipped = plane(2, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], 100.0);
+        assert!(score(&o, &flipped, size).is_none());
+        // 2° tilt is over 1°; 0.5° is within.
+        let t = |deg: f64| {
+            let r = f64::to_radians(deg);
+            plane(2, [0.0; 3], [r.sin(), 0.0, r.cos()], 100.0)
+        };
+        assert!(score(&o, &t(2.0), size).is_none());
+        assert!(score(&o, &t(0.5), size).is_some());
+        // Area more than doubled.
+        let big = plane(2, [0.0; 3], [0.0, 0.0, 1.0], 201.0);
+        assert!(score(&o, &big, size).is_none());
+        // Radius 8 → 11 is over 25 %; 8 → 9.5 is within.
+        let h = hole(1, [0.0; 3], 8.0);
+        let mut h2 = hole(2, [0.0; 3], 11.0);
+        h2.area = h.area;
+        assert!(score(&h, &h2, size).is_none());
+        let mut h3 = hole(2, [0.0; 3], 9.5);
+        h3.area = h.area;
+        assert!(score(&h, &h3, size).is_some());
+        // Kinds must agree.
+        assert!(score(&o, &h, size).is_none());
+    }
+
+    #[test]
+    fn each_new_face_is_used_once_and_the_nearest_wins() {
+        // Two old holes, one new hole between them but nearer the second.
+        let a = vec![hole(1, [0.0, 0.0, 5.0], 8.0), hole(2, [6.0, 0.0, 5.0], 8.0)];
+        let b = vec![
+            hole(9, [4.0, 0.0, 5.0], 8.0),
+            // Far away, so the part is about 100 mm across.
+            plane(10, [100.0, 0.0, 0.0], [0.0, 0.0, 1.0], 100.0),
+        ];
+        let m = match_faces(&a, &b);
+        assert_eq!(m.new_id(FaceId(2)), Some(FaceId(9)));
+        assert_eq!(m.new_id(FaceId(1)), None);
+    }
+
+    #[test]
+    fn faces_are_described_in_display_units() {
+        let mut p = Project::new("t");
+        assert_eq!(
+            describe_face(&p, &hole(1, [0.0; 3], 10.0)),
+            "a round hole or pin, 20 mm across"
+        );
+        assert_eq!(
+            describe_face(&p, &plane(1, [0.0; 3], [0.0, 0.0, 1.0], 1234.56)),
+            "a flat face of 1235 mm²"
+        );
+        p.display_units = crate::units::DisplayUnits::Ips;
+        assert_eq!(
+            describe_face(&p, &hole(1, [0.0; 3], 12.7)),
+            "a round hole or pin, 1 in across"
+        );
+    }
+}

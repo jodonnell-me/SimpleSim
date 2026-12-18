@@ -120,6 +120,12 @@ fn every_command_undoes_and_redoes() {
         Command::SetDisplayUnits {
             units: DisplayUnits::Si,
         },
+        Command::ReplacePartGeometry {
+            part: PART,
+            step: StepFile::new("bracket-v2.step", b"NEW STEP DATA".to_vec()),
+            faces: vec![face(1), face(2), face(3)],
+            sections: vec![],
+        },
         Command::AddSection {
             name: "Cut".into(),
             part: PART,
@@ -703,8 +709,17 @@ fn every_variant() -> Vec<Command> {
         },
         Command::AddPart {
             name: "p".into(),
+            step: step.clone(),
+            faces: vec![face(1)],
+        },
+        Command::ReplacePartGeometry {
+            part: PartId(1),
             step,
             faces: vec![face(1)],
+            sections: vec![SectionEdges {
+                section: SectionId(4),
+                edges: vec![edge(1, "a")],
+            }],
         },
         Command::Rename {
             id: 1,
@@ -815,7 +830,7 @@ fn every_variant() -> Vec<Command> {
 #[test]
 fn commands_round_trip_with_snake_case_tag() {
     let cmds = every_variant();
-    assert_eq!(cmds.len(), 26, "one per Command variant");
+    assert_eq!(cmds.len(), 27, "one per Command variant");
     for c in cmds {
         let json = serde_json::to_string(&c).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();

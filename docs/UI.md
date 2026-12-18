@@ -104,6 +104,14 @@ SolidWorks defaults, all rebindable in Settings:
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.
+- On the work tree's Part row: **Replace with a newer STEP file…** Pick the changed CAD
+  file; after it is read, a dialog shows the re-import report ("6 of 7 faces found in
+  the new file (4 unchanged, 2 found by position)", then one line per fixture, load or
+  face group that lost faces, with what each lost face was) and **Replace** / **Cancel**.
+  Replace is one undo step. A fixture, load or face group that lost all its faces stays
+  in the tree with ⚠ and the hover text "on no faces (needs faces: pick them again)".
+  Command line: `simplesim-cli reimport <file.ssim> [--part <name>] <new.step>` prints the
+  same report and saves.
 - On a tree item: edit, rename, suppress, delete, copy to another study.
 - Anywhere: **Ask AI about this** (sends the item to the Agent tab).
 

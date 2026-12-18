@@ -40,6 +40,31 @@ Project { format_version, name, display_units }
   again after the part is re-imported or swapped.
 - v1: one body per part.
 
+### Re-importing a changed CAD file
+`ReplacePartGeometry { part, step, faces, sections }` replaces a part's embedded file and
+faces in one undo step (`simplesim_core::reimport`). Face ids are the CAD reader's
+numbers, so the new file's ids are new; every old face is looked up in the new file:
+1. **fingerprint** exactly equal → the same face (unchanged);
+2. otherwise the **nearest new face of the same kind** that passes all tolerances:
+   centres at most 10 % of the part size apart (part size = diagonal of the box around
+   all old and new face centres), areas within a factor of 2, plane normals within 1°,
+   cylinder/cone axes within 1° (either sign), cylinder/sphere radii within a factor
+   of 1.25. Best score first (centre distance / part size + |ln area ratio| + |ln radius
+   ratio|); each new face is used once.
+
+Face groups and fixture, load and mesh-control targets on the part keep the faces found,
+under their new ids. A face not found is dropped from the list. An item that loses
+**all** its faces is kept with an empty list and listed by `Project::warnings()` as
+"needs faces" (never deleted, CLAUDE.md rule 6). The project stays valid so it can be
+saved; the solver refuses an empty target. A section cut on a flat face follows that
+face; if the face is gone the section becomes a cutting plane at the old face's place.
+`sections` carries new edges for sections of the part (`UpdateSection` rules: refused,
+naming them, when an edge in use is lost); a section not listed keeps its edges. The app
+and CLI send none yet (the section cut is issue #105) and the report says so.
+`reimport::plan` gives the report shown before applying ("6 of 7 faces found … Load
+'Pressure 1' lost all its faces (was a round hole or pin, 16 mm across)"). Re-importing
+the identical file changes nothing. No file-format change (commands are not saved).
+
 ### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
   controls target a face group or a plain list of faces.
@@ -189,7 +214,7 @@ that would leave the project invalid is refused and changes nothing.
 | Group | Commands |
 |---|---|
 | Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
-| Geometry | `AddPart`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
+| Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial` |
 | Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |

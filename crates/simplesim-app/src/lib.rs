@@ -13,6 +13,7 @@ pub mod editors;
 pub mod import;
 pub mod layout;
 pub mod measure;
+pub mod reimport;
 pub mod results;
 pub mod run;
 pub mod screenshot;

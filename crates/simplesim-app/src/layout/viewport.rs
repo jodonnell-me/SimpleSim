@@ -26,6 +26,7 @@ const LATER: [(&str, &str); 4] = [
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let area = ui.max_rect();
+    app.export.view_rect = Some(area);
 
     // The deformation animation follows the clock; keep the frames coming while it runs.
     if app.view.animate && app.view.showing_results() {

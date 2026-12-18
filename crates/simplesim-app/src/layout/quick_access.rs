@@ -25,6 +25,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         if icon(ui, icons::FLOPPY_DISK, "Save (Ctrl+S)", true) {
             app.save();
         }
+        export_menu(app, ui);
         let undo_text = match app.doc.undo_description() {
             Some(d) => format!("Undo: {d} (Ctrl+Z)"),
             None => "Undo (Ctrl+Z)".to_owned(),
@@ -85,4 +86,27 @@ fn icon(ui: &mut Ui, glyph: &str, tooltip: &str, enabled: bool) -> bool {
 fn greyed(ui: &mut Ui, glyph: &str, name: &str) {
     ui.add_enabled(false, Button::new(RichText::new(glyph).size(16.0)))
         .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
+}
+
+/// The Export button: a menu of VTU, CSV and PNG. Greyed until there are results.
+fn export_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let can = app.can_export();
+    let ctx = ui.ctx().clone();
+    let response = ui.add_enabled_ui(can, |ui| {
+        ui.menu_button(RichText::new(icons::EXPORT).size(16.0), |ui| {
+            for kind in crate::export::ExportKind::ALL {
+                if ui.button(kind.label()).clicked() {
+                    ui.close();
+                    app.export_results(&ctx, kind);
+                }
+            }
+        })
+        .response
+    });
+    let hint = if can {
+        "Export results (VTU, CSV, PNG)"
+    } else {
+        "Export results: run the study first"
+    };
+    response.inner.on_hover_text(hint);
 }

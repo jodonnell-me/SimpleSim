@@ -3635,6 +3635,7 @@ dependencies = [
  "serde",
  "serde_json",
  "simplesim-core",
+ "simplesim-mcp",
  "simplesim-mesh",
  "simplesim-solver",
  "tempfile",
@@ -3655,6 +3656,13 @@ dependencies = [
 [[package]]
 name = "simplesim-mcp"
 version = "0.3.1"
+dependencies = [
+ "serde_json",
+ "simplesim-core",
+ "simplesim-mesh",
+ "simplesim-solver",
+ "tempfile",
+]
 
 [[package]]
 name = "simplesim-mesh"

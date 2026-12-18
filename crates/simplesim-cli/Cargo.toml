@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 simplesim-core = { path = "../simplesim-core" }
+simplesim-mcp = { path = "../simplesim-mcp" }
 simplesim-mesh.workspace = true
 simplesim-solver.workspace = true
 serde.workspace = true

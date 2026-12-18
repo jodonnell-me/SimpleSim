@@ -23,6 +23,11 @@ pub const VTK_TETRA: u8 = 10;
 /// VTK cell type of a 10-node tetrahedron (`VTK_QUADRATIC_TETRA`).
 pub const VTK_QUADRATIC_TETRA: u8 = 24;
 
+/// VTK cell type of a 3-node triangle (`VTK_TRIANGLE`).
+pub const VTK_TRIANGLE: u8 = 5;
+/// VTK cell type of a 6-node triangle (`VTK_QUADRATIC_TRIANGLE`).
+pub const VTK_QUADRATIC_TRIANGLE: u8 = 22;
+
 /// Why an export failed. The text is plain English.
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -47,8 +52,11 @@ pub struct VtkCell {
 /// type 24 with the four corners and then the mid-edge nodes: SimpleSim stores them in the
 /// same order as VTK (`TET_EDGES`: 01, 12, 02, 03, 13, 23), so no reordering is needed.
 ///
-/// Other element kinds (2D triangles, VTK 5 and 22) are added here when the mesh holds them.
+/// 2D meshes give triangles: Tri3 is type 5, Tri6 is type 22 (see `triangle_cells`).
 pub fn vtk_cells(mesh: &FeMesh) -> Vec<VtkCell> {
+    if mesh.is_2d() {
+        return triangle_cells(mesh);
+    }
     let quadratic = mesh.is_quadratic();
     mesh.tets
         .iter()
@@ -63,6 +71,30 @@ pub fn vtk_cells(mesh: &FeMesh) -> Vec<VtkCell> {
                     VTK_QUADRATIC_TETRA
                 } else {
                     VTK_TETRA
+                },
+                nodes,
+            }
+        })
+        .collect()
+}
+
+/// 2D meshes: Tri3 is VTK 5; Tri6 is VTK 22 with the mid-edge nodes of edges (0,1), (1,2),
+/// (2,0), which is how `FeMesh::tri_mid` stores them.
+fn triangle_cells(mesh: &FeMesh) -> Vec<VtkCell> {
+    let quadratic = mesh.is_quadratic();
+    mesh.tris
+        .iter()
+        .enumerate()
+        .map(|(i, corners)| {
+            let mut nodes = corners.to_vec();
+            if quadratic && let Some(mid) = mesh.tri_mid.get(i) {
+                nodes.extend_from_slice(mid);
+            }
+            VtkCell {
+                kind: if quadratic {
+                    VTK_QUADRATIC_TRIANGLE
+                } else {
+                    VTK_TRIANGLE
                 },
                 nodes,
             }
@@ -364,6 +396,7 @@ mod tests {
         let von_mises = [100.0, 200.0, 50.0, 25.0, 40.0];
         RunResults {
             study: StudyId(1),
+            dimension: crate::model::Dimension::Solid3d,
             inputs_hash: String::new(),
             mesh: Arc::new(mesh),
             // Magnitude 5 i exactly (3-4-5).
@@ -504,6 +537,37 @@ mod tests {
 ";
         assert!(text.contains(cells), "{text}");
         assert!(text.contains("<Piece NumberOfPoints=\"14\" NumberOfCells=\"2\">"));
+    }
+
+    #[test]
+    fn triangle_cells_are_vtk_5_and_22() {
+        let plane = crate::run::PlaneFrame {
+            origin: [0.0; 3],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 1.0, 0.0],
+        };
+        let tri3 = FeMesh {
+            nodes: (0..4).map(|i| [i as f64, 0.0, 0.0]).collect(),
+            tris: vec![[0, 1, 2], [0, 2, 3]],
+            plane: Some(plane),
+            ..FeMesh::default()
+        };
+        let cells = vtk_cells(&tri3);
+        assert_eq!(cells[1].kind, VTK_TRIANGLE);
+        assert_eq!(cells[1].nodes, vec![0, 2, 3]);
+        let tri6 = FeMesh {
+            nodes: (0..8).map(|i| [i as f64, 0.0, 0.0]).collect(),
+            tris: vec![[0, 1, 2]],
+            tri_mid: vec![[3, 4, 5]],
+            plane: Some(plane),
+            ..FeMesh::default()
+        };
+        let cells = vtk_cells(&tri6);
+        assert_eq!(cells[0].kind, VTK_QUADRATIC_TRIANGLE);
+        assert_eq!(cells[0].nodes, vec![0, 1, 2, 3, 4, 5]);
+        let text = vtu_string(&results(tri6)).unwrap();
+        assert!(text.contains("0 1 2 3 4 5\n"));
+        assert!(text.contains("<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">\n22\n"));
     }
 
     #[test]

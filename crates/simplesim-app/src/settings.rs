@@ -48,6 +48,9 @@ pub struct UiSettings {
     /// Colour map of the result plots (Viridis or Rainbow), remembered between runs.
     #[serde(default)]
     pub color_map: ColorMap,
+    /// Max/min pins on the results (heads-up button), remembered between runs.
+    #[serde(default)]
+    pub max_min_pins: bool,
 }
 
 impl Default for UiSettings {
@@ -61,6 +64,7 @@ impl Default for UiSettings {
             right_width: 320.0,
             study_height: 170.0,
             color_map: ColorMap::default(),
+            max_min_pins: false,
         }
     }
 }
@@ -86,6 +90,7 @@ mod tests {
         assert!(!s.dark);
         assert_eq!(s.mode, UiMode::Simple);
         assert_eq!(s.tree_style, TreeStyle::Overlay);
+        assert!(!s.max_min_pins, "pins start off");
     }
 
     #[test]

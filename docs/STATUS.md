@@ -12,6 +12,11 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: max/min markers — the heads-up "Max/min" button (after Fit) shows two labelled pins on
+  the model at the highest and lowest value of the shown plot ("Max 205 MPa", "Min 0 MPa";
+  for the factor of safety "Max ≥ 10", "Min 1.2"). Pins follow the deformed shape and the
+  plot cycle. Drawn as 2D overlays with the view's camera (`results/maxmin.rs`); the 3D
+  render is not touched. On/off is a personal setting (off by default), remembered. Issue #81.
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
   solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k

@@ -364,6 +364,27 @@ impl ResultsSurface {
         Some(((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-6)))
     }
 
+    /// The edges of the finite element mesh on the drawn surface, as line segments (each
+    /// shared edge once). The section plane clips them in the shader.
+    pub fn mesh_edge_vertices(&self) -> Vec<LineVertex> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for t in &self.tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if seen.insert((a.min(b), a.max(b))) {
+                    out.push(LineVertex {
+                        pos: self.pos[a].to_array(),
+                    });
+                    out.push(LineVertex {
+                        pos: self.pos[b].to_array(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// Flat-shaded triangles carrying the node values.
     pub fn vertices(&self, values: &[f64]) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.tris.len() * 3);

@@ -9,9 +9,9 @@ use crate::layout::{COMING_LATER, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
-use crate::view3d::{PartState, StandardView, shown_part, symbols_for};
+use crate::view3d::{DisplayStyle, PartState, StandardView, shown_part, symbols_for};
 
-/// Heads-up buttons in display order. All but Section arrive in a later version.
+/// Heads-up buttons in display order. All but Section and Style arrive in a later version.
 const LATER: [(&str, &str); 5] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
@@ -45,6 +45,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
         _ => Vec::new(),
     };
+    // Style and symbols are personal settings; the view draws what they say.
+    app.view.style = app.settings.display_style;
+    app.view.show_symbols = app.settings.show_symbols;
     let input = ViewInput {
         part,
         symbols: &symbols,
@@ -87,14 +90,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
 }
 
-/// The heads-up buttons. Active: Symbols, Deformed and Max/min (only with results), Fit, Iso and Section.
+/// The heads-up buttons. Active: Symbols, Style, Deformed and Max/min (only with results), Fit, Iso and Section.
 fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
-    let symbols_icon = if app.view.show_symbols {
+    let symbols_icon = if app.settings.show_symbols {
         icons::EYE
     } else {
         icons::EYE_SLASH
     };
-    let hint = if app.view.show_symbols {
+    let hint = if app.settings.show_symbols {
         "Symbols: hide the fixture and load symbols"
     } else {
         "Symbols: show the fixture and load symbols"
@@ -104,7 +107,7 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         .on_hover_text(hint)
         .clicked()
     {
-        app.view.show_symbols = !app.view.show_symbols;
+        app.settings.show_symbols = !app.settings.show_symbols;
     }
     let has_results = app.view.showing_results();
     let deformed = ui
@@ -155,6 +158,10 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
             section_button(app, ui, glyph);
             continue;
         }
+        if name == "Style" {
+            style_button(app, ui, glyph);
+            continue;
+        }
         ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
             .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
     }
@@ -170,4 +177,24 @@ fn section_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
         let on = !app.view.section_on;
         app.view.set_section_on(on);
     }
+}
+
+/// The Style button: a small menu with the four display styles. The choice is a personal
+/// setting, remembered between runs.
+fn style_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
+    let current = app.settings.display_style;
+    ui.menu_button(RichText::new(glyph).size(14.0), |ui| {
+        for style in DisplayStyle::ALL {
+            if ui
+                .selectable_label(current == style, style.name())
+                .on_hover_text(style.hint())
+                .clicked()
+            {
+                app.settings.display_style = style;
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text(format!("Style: {} (click to change)", current.name()));
 }

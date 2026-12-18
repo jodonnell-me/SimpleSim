@@ -12,8 +12,8 @@
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
-│ Work tree    │ Part info     [scale][section][style][sym] │ [Results][Agent][Props][Mat] │
-│ ▸ Part       │ [deformed][fit][max/min]      [iso] [cube] │                              │
+│ Work tree    │ Part info   [sym][deformed][fit][section][style]  [cube] │ [Results][Agent]… │
+│ ▸ Part       │ (top left)  (buttons centred on the view width)  (top right) │               │
 │ ▸ Material   │                                            │  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
 │ ▸ Loads      │                                            │                              │
@@ -53,9 +53,13 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 
 ## Centre: 3D viewport
 - **Part info** (top left): part name, material, study status.
-- **Heads-up buttons** (top): scale readout/options, section view, display style (shaded /
+- **Heads-up buttons** (top, **centred** on the width of the view): scale readout/options, section view, display style (shaded /
   with edges / wireframe / mesh), show/hide load and fixture symbols, deformed shape on/off
-  with scale, zoom to fit, max/min markers, isometric view, view cube (top right).
+  with scale, zoom to fit, max/min markers, isometric view. The row is centred whatever the
+  number of buttons. On a narrow window it moves right so it never covers the part info
+  (kept a small gap from it); if it still does not fit it goes on a line of its own below the
+  part info, centred. The top right stays free for the Section panel and the corner view
+  cube. The work tree overlay starts below the part info and does not move with the row.
 - **Triad** (bottom left), Z up.
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or

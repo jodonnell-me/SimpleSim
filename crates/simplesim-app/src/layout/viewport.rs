@@ -1,13 +1,13 @@
 //! The centre: the 3D view, with Part info top left and the heads-up buttons along the
 //! top drawn over it.
 
-use egui::{Button, Pos2, RichText, Ui, UiBuilder, vec2};
+use egui::{Button, Rect, RichText, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icons;
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::editors;
-use crate::layout::{COMING_LATER, work_tree};
+use crate::layout::{COMING_LATER, heads_up_row, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
@@ -113,8 +113,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
 
-    // Heads-up row over the view.
-    let header = ui
+    // Part information top left; the heads-up row centred at the top (see `heads_up_row`).
+    let info = ui
         .scope_builder(UiBuilder::new().max_rect(area), |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -129,15 +129,39 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         ui.label(line);
                     }
                 });
-                ui.add_space(12.0);
-                heads_up(app, ui);
             });
         })
         .response
         .rect;
+    // The row's size is measured while it is drawn and used for the next frame.
+    let size_id = egui::Id::unique("heads_up_row_size");
+    let measured: Option<egui::Vec2> = ctx.data(|d| d.get_temp(size_id));
+    let reserved = if app.view.section_on {
+        heads_up_row::SECTION_PANEL
+    } else {
+        heads_up_row::RIGHT_MARGIN
+    };
+    let guess = measured.unwrap_or(vec2(0.0, 24.0));
+    let placed = heads_up_row::place(area, info, guess, reserved);
+    let row_rect = ui
+        .scope_builder(
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    placed.at,
+                    vec2(area.right() - placed.at.x, 40.0),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| heads_up(app, ui),
+        )
+        .response
+        .rect;
+    if measured.is_none_or(|m| (m - row_rect.size()).abs().max_elem() > 0.5) {
+        ctx.data_mut(|d| d.insert_temp(size_id, row_rect.size()));
+        ctx.request_repaint();
+    }
 
     if app.settings.tree_style == TreeStyle::Overlay {
-        let anchor: Pos2 = area.left_top() + vec2(8.0, header.height() + 8.0);
+        let anchor = heads_up_row::overlay_anchor(area, info, placed, row_rect.height());
         work_tree::overlay(app, &ctx, anchor);
     }
 }

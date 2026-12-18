@@ -210,7 +210,7 @@ fn draw_column(
         (Color32::TRANSPARENT, Stroke::new(1.0, Color32::GRAY))
     };
     let painter = ui.painter_at(rect);
-    painter.rect(rect, 4.0, fill, border, egui::StrokeKind::Inside);
+    painter.rect(rect, 0.0, fill, border, egui::StrokeKind::Inside);
     let text = ui.visuals().text_color();
     let weak = ui.visuals().weak_text_color();
     let pad = sizes.pad();

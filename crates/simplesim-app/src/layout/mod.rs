@@ -108,11 +108,92 @@ mod square_tests {
             assert_eq!(v.window_corner_radius, CornerRadius::ZERO);
             assert_eq!(v.menu_corner_radius, CornerRadius::ZERO);
         }
-        // Switching the theme keeps them square.
-        ctx.set_theme(Theme::Light);
-        assert_eq!(
-            ctx.global_style().visuals.window_corner_radius,
-            CornerRadius::ZERO
+        // Switching the theme keeps both of them square.
+        for first in [Theme::Light, Theme::Dark, Theme::Light] {
+            ctx.set_theme(first);
+            super::square_corners(&ctx);
+            for theme in [Theme::Dark, Theme::Light] {
+                let v = ctx.style_of(theme).visuals.clone();
+                assert_eq!(v.window_corner_radius, CornerRadius::ZERO);
+                assert_eq!(v.menu_corner_radius, CornerRadius::ZERO);
+                assert_eq!(v.widgets.inactive.corner_radius, CornerRadius::ZERO);
+            }
+            assert_eq!(
+                ctx.global_style().visuals.window_corner_radius,
+                CornerRadius::ZERO
+            );
+        }
+    }
+
+    /// Guard: no painter call in this crate draws a rectangle with a literal corner
+    /// radius other than 0 (square corners everywhere, owner decision 2026-12-18).
+    #[test]
+    fn no_rectangle_is_drawn_with_a_rounded_corner() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        // The text of the argument after the first top-level comma of a call.
+        fn second_argument(after_paren: &str) -> Option<&str> {
+            let mut depth = 0i32;
+            let mut start = None;
+            for (i, c) in after_paren.char_indices() {
+                match c {
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => {
+                        if depth == 0 {
+                            return start.map(|s| &after_paren[s..i]);
+                        }
+                        depth -= 1;
+                    }
+                    ',' if depth == 0 => match start {
+                        None => start = Some(i + 1),
+                        Some(s) => return Some(&after_paren[s..i]),
+                    },
+                    _ => {}
+                }
+            }
+            None
+        }
+        let mut all = Vec::new();
+        files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut all,
         );
+        let mut bad = Vec::new();
+        for path in all {
+            // This file mentions the calls in its own text.
+            if path.ends_with("layout/mod.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for call in [".rect(", ".rect_filled(", ".rect_stroke("] {
+                for (at, _) in text.match_indices(call) {
+                    let rest = &text[at + call.len()..];
+                    if let Some(arg) = second_argument(rest)
+                        && let Ok(radius) = arg.trim().parse::<f32>()
+                        && radius != 0.0
+                    {
+                        bad.push(format!("{}: {call}.. {radius}", path.display()));
+                    }
+                }
+            }
+            for (at, _) in text.match_indices(".corner_radius(") {
+                let rest = &text[at + ".corner_radius(".len()..];
+                if let Some(end) = rest.find(')')
+                    && let Ok(radius) = rest[..end].trim().parse::<f32>()
+                    && radius != 0.0
+                {
+                    bad.push(format!("{}: corner_radius({radius})", path.display()));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "rounded corners: {bad:#?}");
     }
 }

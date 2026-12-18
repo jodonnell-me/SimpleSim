@@ -2,10 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased — M5 Studies
+## Unreleased (M5 Studies)
 - Sharing cells between studies has rules now (owner decision). The **material** can be linked or copied between any two studies, 3D or 2D. **Geometry, mesh, fixtures and loads** only between studies of the same kind (both 3D, or both 2D: plane stress, plane strain and axisymmetric count as 2D). 2D fixtures and loads also need the same 2D shape, and linking 2D geometry points the study at the same part and the same 2D shape. A refused link says why, for example "Only the material can be shared between a 3D study and a 2D study." or "These fixtures are on another 2D shape. Link the Geometry first." Nothing changes when a link is refused.
 - **Duplicate study**: a new study like another one (same kind, part and 2D shape) with its own copies of the material, mesh, fixtures and loads, in one undo step. It needs a run.
 - Command line: script steps `link_cell`, `copy_cell`, `unlink_cell` and `duplicate_study` (studies by name or id); `info` shows each study's cells and "(shared with Study 2)". MCP server: tools `link_cell`, `copy_cell`, `unlink_cell` and `duplicate_study`; `project_info` lists each cell's summary and which studies share it. No file-format change.
+- Plans for the study manager, Compare and automatic re-run agreed (pictures in `docs/ui/m5-*-mockup.png`).
 
 ## v0.4.0 — M4 2D and axisymmetric (2026-12-18)
 Also in this release, built early from later milestones: MCP server for AI tools, autosave

@@ -485,6 +485,7 @@ fn box_project(dir: &Path, quadratic: bool) -> PathBuf {
                 density: 7.85e-9,
                 yield_strength: Some(250.0),
                 ultimate_strength: None,
+                compressive_strength: None,
                 notes: String::new(),
                 source: MaterialSource::User,
             },
@@ -575,12 +576,39 @@ fn solve_runs_a_study_and_balances_forces() {
             .unwrap();
         assert!(!vm_line.contains(" 0.000000 MPa"), "{text}");
         assert!(text.contains("Minimum factor of safety"), "{text}");
+        assert!(text.contains("Largest principal stress P1:"), "{text}");
+        assert!(text.contains("Smallest principal stress P3:"), "{text}");
         assert!(text.contains("\u{2713} Forces balance ("), "{text}");
         assert!(
             text.contains("\u{2713} Solver answer is accurate"),
             "{text}"
         );
     }
+}
+
+#[test]
+fn solve_prints_the_chosen_safety_criterion() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let path = box_project(dir.path(), false);
+    let o = cli(&["solve", s(&path), "--criterion", "tresca"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains("Minimum factor of safety (Max shear stress (Tresca)):"),
+        "{text}"
+    );
+    // The steel has no compressive strength: the brittle criterion says so.
+    let o = cli(&["solve", s(&path), "--criterion", "mohr-coulomb"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("Factor of safety: not available.")
+            && stdout(&o).contains("compressive strength"),
+        "{}",
+        stdout(&o)
+    );
 }
 
 #[test]

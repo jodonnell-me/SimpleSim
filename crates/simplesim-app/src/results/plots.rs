@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use simplesim_core::run::RunResults;
+use simplesim_core::stress::FosCriterion;
 
 use crate::view3d::{ColorMap, ResultsView};
 
@@ -19,21 +20,41 @@ pub enum Plot {
     VonMises,
     /// Total displacement (mm).
     Displacement,
-    /// Factor of safety (no unit), yield strength over von Mises stress, clamped to
+    /// Largest principal stress P1 (MPa).
+    PrincipalP1,
+    /// Middle principal stress P2 (MPa).
+    PrincipalP2,
+    /// Smallest principal stress P3 (MPa).
+    PrincipalP3,
+    /// Tresca stress P1 − P3 (MPa), twice the maximum shear stress.
+    Tresca,
+    /// Factor of safety (no unit) by the chosen [`FosCriterion`], clamped to
     /// [0, [`FOS_CAP`]].
     FactorOfSafety,
 }
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 3] = [Plot::VonMises, Plot::Displacement, Plot::FactorOfSafety];
+    pub const ALL: [Plot; 7] = [
+        Plot::VonMises,
+        Plot::Displacement,
+        Plot::PrincipalP1,
+        Plot::PrincipalP2,
+        Plot::PrincipalP3,
+        Plot::Tresca,
+        Plot::FactorOfSafety,
+    ];
 
     /// Position in [`Plot::ALL`].
     pub fn index(self) -> usize {
         match self {
             Plot::VonMises => 0,
             Plot::Displacement => 1,
-            Plot::FactorOfSafety => 2,
+            Plot::PrincipalP1 => 2,
+            Plot::PrincipalP2 => 3,
+            Plot::PrincipalP3 => 4,
+            Plot::Tresca => 5,
+            Plot::FactorOfSafety => 6,
         }
     }
 
@@ -42,6 +63,10 @@ impl Plot {
         match self {
             Plot::VonMises => "Von Mises stress",
             Plot::Displacement => "Displacement (total)",
+            Plot::PrincipalP1 => "Principal stress P1 (largest)",
+            Plot::PrincipalP2 => "Principal stress P2 (middle)",
+            Plot::PrincipalP3 => "Principal stress P3 (smallest)",
+            Plot::Tresca => "Tresca stress (max shear)",
             Plot::FactorOfSafety => "Factor of safety",
         }
     }
@@ -49,19 +74,43 @@ impl Plot {
     /// Unit shown after values; empty for the factor of safety.
     pub fn unit(self) -> &'static str {
         match self {
-            Plot::VonMises => "MPa",
             Plot::Displacement => "mm",
             Plot::FactorOfSafety => "",
+            _ => "MPa",
         }
     }
 
-    /// Title of the colour bar, with the unit.
+    /// Title of the colour bar, with the unit. The factor of safety's title names the
+    /// criterion only through [`legend_title`].
     pub fn legend_title(self) -> &'static str {
         match self {
             Plot::VonMises => "Von Mises stress (MPa)",
             Plot::Displacement => "Displacement (mm)",
+            Plot::PrincipalP1 => "Principal stress P1 (MPa)",
+            Plot::PrincipalP2 => "Principal stress P2 (MPa)",
+            Plot::PrincipalP3 => "Principal stress P3 (MPa)",
+            Plot::Tresca => "Tresca stress P1 \u{2212} P3 (MPa)",
             Plot::FactorOfSafety => "Factor of safety",
         }
+    }
+}
+
+/// Title of the colour bar: [`Plot::legend_title`], and for the factor of safety also
+/// the criterion, so a picture always says how it was worked out.
+pub fn legend_title(plot: Plot, criterion: FosCriterion) -> String {
+    match plot {
+        Plot::FactorOfSafety => format!("Factor of safety, {}", criterion_short(criterion)),
+        _ => plot.legend_title().to_owned(),
+    }
+}
+
+/// Short criterion name for the colour bar.
+pub fn criterion_short(criterion: FosCriterion) -> &'static str {
+    match criterion {
+        FosCriterion::VonMises => "von Mises",
+        FosCriterion::Tresca => "Tresca",
+        FosCriterion::MohrCoulomb => "Mohr-Coulomb",
+        FosCriterion::MaxNormal => "max normal",
     }
 }
 
@@ -89,13 +138,19 @@ pub fn clamp_fos(value: f64) -> f64 {
 }
 
 /// The values of `plot` for the results, or `None` if the plot is not available (the
-/// factor of safety without a yield strength).
-pub fn plot_data(results: &RunResults, plot: Plot) -> Option<PlotData> {
+/// factor of safety when the material lacks a strength that `criterion` needs).
+pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> Option<PlotData> {
+    let principal = |k: usize| results.principal_stresses().iter().map(|p| p[k]).collect();
     let values: Vec<f64> = match plot {
         Plot::VonMises => results.von_mises.clone(),
         Plot::Displacement => results.displacement_magnitude(),
+        Plot::PrincipalP1 => principal(0),
+        Plot::PrincipalP2 => principal(1),
+        Plot::PrincipalP3 => principal(2),
+        Plot::Tresca => results.tresca(),
         Plot::FactorOfSafety => results
-            .factor_of_safety()?
+            .factor_of_safety_by(criterion)
+            .ok()?
             .into_iter()
             .map(clamp_fos)
             .collect(),
@@ -121,8 +176,13 @@ pub fn plot_data(results: &RunResults, plot: Plot) -> Option<PlotData> {
 }
 
 /// The 3D view's result plot for `plot`, or `None` if the plot is not available.
-pub fn build_view(results: &RunResults, plot: Plot, color_map: ColorMap) -> Option<ResultsView> {
-    let data = plot_data(results, plot)?;
+pub fn build_view(
+    results: &RunResults,
+    plot: Plot,
+    criterion: FosCriterion,
+    color_map: ColorMap,
+) -> Option<ResultsView> {
+    let data = plot_data(results, plot, criterion)?;
     Some(ResultsView {
         mesh: Arc::clone(&results.mesh),
         displacement: results.displacement.clone(),
@@ -138,9 +198,14 @@ pub fn build_view(results: &RunResults, plot: Plot, color_map: ColorMap) -> Opti
 /// The raw auto scale of the deformed shape (before rounding): the largest movement is
 /// about a tenth of the part's size.
 pub fn suggested_scale(results: &RunResults) -> f64 {
-    build_view(results, Plot::VonMises, ColorMap::Viridis)
-        .map(|v| v.suggested_scale())
-        .unwrap_or(1.0)
+    build_view(
+        results,
+        Plot::VonMises,
+        FosCriterion::VonMises,
+        ColorMap::Viridis,
+    )
+    .map(|v| v.suggested_scale())
+    .unwrap_or(1.0)
 }
 
 /// Rounds a scale to the nearest of 1, 2, 2.5 or 5 times a power of ten, so the label
@@ -269,6 +334,8 @@ mod tests {
             stress: vec![],
             von_mises,
             yield_strength,
+            ultimate_strength: None,
+            compressive_strength: None,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
             checks: Default::default(),
@@ -304,7 +371,7 @@ mod tests {
         assert_eq!(clamp_fos(f64::NAN), 0.0);
 
         let r = results(vec![0.0, 100.0], Some(250.0));
-        let data = plot_data(&r, Plot::FactorOfSafety).unwrap();
+        let data = plot_data(&r, Plot::FactorOfSafety, FosCriterion::VonMises).unwrap();
         assert_eq!(data.values, vec![10.0, 2.5]);
         assert_eq!(data.range, [0.0, 10.0]);
         assert_eq!(data.min, 2.5);
@@ -315,9 +382,10 @@ mod tests {
     #[test]
     fn fos_needs_a_yield_strength() {
         let r = results(vec![100.0], None);
-        assert!(plot_data(&r, Plot::FactorOfSafety).is_none());
-        assert!(build_view(&r, Plot::FactorOfSafety, ColorMap::Viridis).is_none());
-        assert!(plot_data(&r, Plot::VonMises).is_some());
+        let vm = FosCriterion::VonMises;
+        assert!(plot_data(&r, Plot::FactorOfSafety, vm).is_none());
+        assert!(build_view(&r, Plot::FactorOfSafety, vm, ColorMap::Viridis).is_none());
+        assert!(plot_data(&r, Plot::VonMises, vm).is_some());
     }
 
     #[test]
@@ -349,7 +417,7 @@ mod tests {
     #[test]
     fn summary_gives_max_and_min_with_units() {
         let r = results(vec![0.0, 250.0], Some(250.0));
-        let data = plot_data(&r, Plot::VonMises).unwrap();
+        let data = plot_data(&r, Plot::VonMises, FosCriterion::VonMises).unwrap();
         assert_eq!(summary(Plot::VonMises, &data), "Max 250 MPa · Min 0 MPa");
     }
 
@@ -358,5 +426,65 @@ mod tests {
         let r = results(vec![1.0, 2.0], Some(250.0));
         let s = suggested_scale(&r);
         assert!(s.is_finite() && s > 0.0);
+    }
+
+    /// Two nodes: (σx = 80, σy = −40, τxy = 25) → P = 85, 0, −45; and zero stress.
+    fn stressed(yield_strength: Option<f64>, compressive: Option<f64>) -> RunResults {
+        let s = [80.0, -40.0, 0.0, 25.0, 0.0, 0.0];
+        let mut r = results(
+            vec![simplesim_core::run::von_mises(&s), 0.0],
+            yield_strength,
+        );
+        r.stress = vec![s, [0.0; 6]];
+        r.ultimate_strength = Some(200.0);
+        r.compressive_strength = compressive;
+        r
+    }
+
+    #[test]
+    fn principal_and_tresca_plots() {
+        let r = stressed(Some(260.0), None);
+        let vm = FosCriterion::VonMises;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let p1 = plot_data(&r, Plot::PrincipalP1, vm).unwrap();
+        let p2 = plot_data(&r, Plot::PrincipalP2, vm).unwrap();
+        let p3 = plot_data(&r, Plot::PrincipalP3, vm).unwrap();
+        let t = plot_data(&r, Plot::Tresca, vm).unwrap();
+        assert!(close(p1.values[0], 85.0) && close(p1.max, 85.0));
+        assert!(close(p2.values[0], 0.0));
+        assert!(close(p3.values[0], -45.0) && close(p3.min, -45.0));
+        assert_eq!(p3.range, [p3.min, p3.max]);
+        assert!(close(t.values[0], 130.0) && t.values[1] == 0.0);
+        assert_eq!(value_text(Plot::Tresca, 130.0), "130 MPa");
+    }
+
+    #[test]
+    fn factor_of_safety_follows_the_criterion() {
+        let r = stressed(Some(260.0), None);
+        let tresca = plot_data(&r, Plot::FactorOfSafety, FosCriterion::Tresca).unwrap();
+        assert!((tresca.values[0] - 2.0).abs() < 1e-12);
+        assert_eq!(tresca.values[1], FOS_CAP);
+        // Mohr-Coulomb needs the compressive strength.
+        assert!(plot_data(&r, Plot::FactorOfSafety, FosCriterion::MohrCoulomb).is_none());
+        let r = stressed(None, Some(800.0));
+        assert!(plot_data(&r, Plot::FactorOfSafety, FosCriterion::VonMises).is_none());
+        let mc = plot_data(&r, Plot::FactorOfSafety, FosCriterion::MohrCoulomb).unwrap();
+        assert!((mc.values[0] - 1.0 / 0.48125).abs() < 1e-12);
+    }
+
+    #[test]
+    fn legend_titles_name_the_criterion() {
+        assert_eq!(
+            legend_title(Plot::FactorOfSafety, FosCriterion::Tresca),
+            "Factor of safety, Tresca"
+        );
+        assert_eq!(
+            legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
+            "Principal stress P1 (MPa)"
+        );
+        assert_eq!(Plot::ALL.len(), 7);
+        for (i, p) in Plot::ALL.iter().enumerate() {
+            assert_eq!(p.index(), i);
+        }
     }
 }

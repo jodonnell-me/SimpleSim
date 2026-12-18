@@ -216,6 +216,7 @@ fn build(model: &Model) -> Result<Built, String> {
                 density: model.density,
                 yield_strength: None,
                 ultimate_strength: None,
+                compressive_strength: None,
                 notes: "Speed model".into(),
                 source: MaterialSource::User,
             },

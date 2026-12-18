@@ -419,6 +419,8 @@ mod tests {
                 .collect(),
             von_mises: (0..n).map(|i| von_mises[i % 5]).collect(),
             yield_strength: Some(200.0),
+            ultimate_strength: None,
+            compressive_strength: None,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
             checks: SolveChecks::default(),

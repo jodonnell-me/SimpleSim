@@ -193,6 +193,23 @@ once per measuring session; picking more things does not read it again.
   not change the project, so they are not undoable commands. Where the stress is zero the
   factor of safety has no limit: VTU files show it as 1e300, CSV files say "no limit". A File menu does not exist
   yet; the button moves into it when the menu is added.
+- Plot list (Plot ▾ menu and the Results tab ticks): von Mises stress, displacement,
+  principal stress P1 / P2 / P3, Tresca stress (max shear, P1 − P3), factor of safety. The
+  principal and Tresca plots are not ticked by default, so the cycle stays short.
+- Factor of safety: a **Safety criterion** choice in the Results tab, under the ticks —
+  Max von Mises stress (default), Max shear stress (Tresca), Mohr-Coulomb (brittle), Max
+  normal stress (brittle). A display choice for the session, not saved, no undo step. If
+  the material lacks a strength the criterion needs, a plain message under the choice
+  says which ("… needs a compressive strength for the material. Add it in the Materials
+  tab, or choose another criterion.") and the factor of safety tick is greyed. The legend
+  title names the criterion ("Factor of safety, Tresca").
+- Materials editor: "Compressive strength (MPa), optional", typed as a positive number,
+  for the brittle criteria.
+- Screenshots: `SIMPLESIM_PLOT=p1|p2|p3|tresca|fos|displacement` and
+  `SIMPLESIM_FOS=von-mises|tresca|mohr-coulomb|max-normal` pick the plot and criterion for
+  `simplesim --screenshot out.bmp --run file.ssim`.
+- Command line: `simplesim-cli solve file.ssim [--criterion tresca]` prints P1, P3, the
+  Tresca stress and the factor of safety by the chosen criterion.
 - **Colour-blind-safe** colour map by default (Viridis); a toggle switches to rainbow. Legend with units, at the bottom right of the 3D view.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
 - Max/min pins: two labelled pins, on/off (M2); hot-spot list, click to fly there (M6).

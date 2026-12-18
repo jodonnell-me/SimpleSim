@@ -47,7 +47,8 @@ impl Project {
     /// Lists things that do not make the project invalid but must be fixed before a
     /// study that uses them can run (empty = none). Today: every face group, fixture,
     /// load and mesh control whose face list is empty "needs faces" (for example after a
-    /// re-imported CAD file lost all its faces; see `crate::reimport`).
+    /// re-imported CAD file lost all its faces; see `crate::reimport`). Suppressed
+    /// fixtures and loads are skipped, as in the app's checks before a run.
     pub fn warnings(&self) -> Vec<Problem> {
         let mut out: Vec<String> = Vec::new();
         for g in &self.face_groups {
@@ -57,12 +58,16 @@ impl Project {
         }
         let empty = |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.is_empty());
         for c in &self.fixture_cells {
-            for f in c.fixtures.iter().filter(|f| empty(&f.target)) {
+            for f in c
+                .fixtures
+                .iter()
+                .filter(|f| !f.suppressed && empty(&f.target))
+            {
                 out.push(needs_faces(&format!("Fixture '{}'", f.name)));
             }
         }
         for c in &self.load_cells {
-            for l in c.loads.iter().filter(|l| empty(&l.target)) {
+            for l in c.loads.iter().filter(|l| !l.suppressed && empty(&l.target)) {
                 out.push(needs_faces(&format!("Load '{}'", l.name)));
             }
         }
@@ -523,14 +528,14 @@ impl Project {
     }
 }
 
-/// Edge ids in `edges` that are not edges of `sec`. Empty when the section's edges are
-/// not known.
 /// The "needs faces" message for an item with an empty face list (for example after a
 /// re-imported CAD file lost all its faces; see `crate::reimport`).
 fn needs_faces(who: &str) -> String {
     format!("{who} needs faces: it has none. Pick its faces again, or delete it.")
 }
 
+/// Edge ids in `edges` that are not edges of `sec`. Empty when the section's edges are
+/// not known.
 fn unknown_edges(sec: &Section, edges: &[EdgeId]) -> Vec<u32> {
     if sec.edges.is_empty() {
         return Vec::new();

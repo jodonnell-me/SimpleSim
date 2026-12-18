@@ -11,12 +11,11 @@ use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{PartState, StandardView, shown_part, symbols_for};
 
-/// Heads-up buttons that arrive in a later version, in display order.
-const LATER: [(&str, &str); 6] = [
+/// Heads-up buttons in display order. All but Section arrive in a later version.
+const LATER: [(&str, &str); 5] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
     (icons::PALETTE, "Style"),
-    (icons::CROSSHAIR, "Max/min"),
     (icons::CUBE_FOCUS, "View cube"),
     (icons::CUBE_TRANSPARENT, "Transparency"),
 ];
@@ -54,6 +53,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
     crate::results::draw_overlays(app, ui, area);
+    crate::layout::section_panel::show(app, &ctx, area);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -87,7 +87,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
 }
 
-/// The heads-up buttons. Active in M1: Symbols, Deformed (only with results), Fit and Iso.
+/// The heads-up buttons. Active: Symbols, Deformed and Max/min (only with results), Fit, Iso and Section.
 fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     let symbols_icon = if app.view.show_symbols {
         icons::EYE
@@ -127,6 +127,22 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     {
         app.view.zoom_to_fit();
     }
+    let pins_hint = if app.settings.max_min_pins {
+        "Max/min: hide the highest and lowest value pins"
+    } else {
+        "Max/min: show pins on the highest and lowest value"
+    };
+    let pins = ui
+        .add_enabled(
+            has_results,
+            Button::new(RichText::new(icons::CROSSHAIR).size(14.0))
+                .selected(app.settings.max_min_pins),
+        )
+        .on_hover_text(pins_hint)
+        .on_disabled_hover_text("Max/min: available once there are results");
+    if pins.clicked() {
+        app.settings.max_min_pins = !app.settings.max_min_pins;
+    }
     if ui
         .add(Button::new(RichText::new(icons::CUBE).size(14.0)))
         .on_hover_text("Isometric view (Ctrl+7)")
@@ -135,7 +151,23 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.view.show_view(StandardView::Isometric);
     }
     for (glyph, name) in LATER {
+        if name == "Section" {
+            section_button(app, ui, glyph);
+            continue;
+        }
         ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
             .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
+    }
+}
+
+/// The Section button: switches the section view (and its panel) on or off.
+fn section_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
+    let clicked = ui
+        .add(Button::new(RichText::new(glyph).size(14.0)).selected(app.view.section_on))
+        .on_hover_text("Section: cut the part to see inside")
+        .clicked();
+    if clicked {
+        let on = !app.view.section_on;
+        app.view.set_section_on(on);
     }
 }

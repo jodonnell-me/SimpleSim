@@ -2,10 +2,11 @@
 //! still match the project.
 //!
 //! The pure parts (cycle, out-of-date test) are unit-tested here; the numbers and labels
-//! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`].
+//! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`], the max/min pins in [`maxmin`].
 //! [`ResultsPanel::sync`] decides what the 3D view draws each frame.
 
 pub mod legend;
+pub mod maxmin;
 pub mod plots;
 pub mod probe;
 
@@ -140,6 +141,7 @@ pub struct ResultsPanel {
     freshness: Option<Freshness>,
     plots: PlotCycle,
     probe: Option<Probe>,
+    extremes: Option<maxmin::Extremes>,
     shown: Option<ShownKey>,
     legend_range: [f64; 2],
 }
@@ -183,6 +185,11 @@ impl ResultsPanel {
     /// The probe, if one is placed.
     pub fn probe(&self) -> Option<&Probe> {
         self.probe.as_ref()
+    }
+
+    /// The max and min pins of the shown plot (drawn only when the pins are on).
+    pub fn extremes(&self) -> Option<&maxmin::Extremes> {
+        self.extremes.as_ref()
     }
 
     /// Range of the colour bar of the shown plot.
@@ -289,6 +296,7 @@ impl ResultsPanel {
         }
         self.shown = key;
         self.probe = None;
+        self.extremes = None;
         let built = match (key, &self.results) {
             (Some(k), Some(r)) => plots::build_view(r, k.plot, k.color_map),
             _ => None,
@@ -300,6 +308,7 @@ impl ResultsPanel {
                 .and_then(|r| plots::plot_data(r, k.plot))
         {
             self.legend_range = data.range;
+            self.extremes = maxmin::find(&data.values, k.plot);
         }
         view.set_results(built);
     }
@@ -341,6 +350,11 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                     dark,
                     deform.as_deref(),
                 );
+            }
+            if app.settings.max_min_pins
+                && let Some(pins) = app.results.extremes()
+            {
+                maxmin::draw(&painter, area, &app.view, pins, dark);
             }
             if let Some(probe) = app.results.probe() {
                 probe::draw(&painter, area, &app.view, probe, dark);

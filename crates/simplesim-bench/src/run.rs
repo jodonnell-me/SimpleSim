@@ -432,14 +432,20 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         )?;
     }
     for l in &case.loads {
-        let faces = resolve_faces(&imported.faces, &l.faces)
-            .map_err(|e| case_error(format!("load '{}': {e}", l.name)))?;
+        // Gravity acts on the whole part; every other load acts on faces.
+        let target = if matches!(l.kind, simplesim_core::LoadKind::Gravity { .. }) {
+            Target::Body
+        } else {
+            let faces = resolve_faces(&imported.faces, &l.faces)
+                .map_err(|e| case_error(format!("load '{}': {e}", l.name)))?;
+            Target::Faces { part, faces }
+        };
         apply(
             &mut s,
             Command::AddLoad {
                 study,
                 name: l.name.clone(),
-                target: Target::Faces { part, faces },
+                target,
                 kind: l.kind.clone(),
             },
         )?;

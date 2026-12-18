@@ -5,6 +5,10 @@ All notable user-visible changes. Newest first.
 ## Unreleased (M2)
 - Measure tool: toolbar **Measure** opens a panel where you click faces, edges and corners in the 3D view to read areas, perimeters, radii and diameters, lengths, positions, the shortest distance between two picks (with its X, Y and Z parts, drawn in the view), angles, and the distance between two hole centres. With nothing picked it shows the part's volume and mass (from the study's material). Values follow the project's units and can be copied. Exact values from the CAD model.
 - Command line: `simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N …]` gives the same numbers without the window.
+- Section view: the Section button at the top of the 3D view cuts the part with a flat plane across X, Y or Z, so you can see inside. Move the plane with a slider or type its position in mm, and Flip keeps the other side. On results, the cut face is filled with the result colours (the same colour bar), and clicking it gives the value there.
+- Max/min markers: the Max/min button over the 3D view shows two labels on the model, at the highest and the lowest value of the plot on screen (for example "Max 205 MPa" and "Min 0 MPa"). They follow the deformed shape and change with the plot. The setting is remembered.
+- Built-in material library of 32 materials in three groups (metals, plastics, 3D printing). Each one names its public source; hover the values to read it. Values marked "typical value, to be checked" have not yet been compared with the named source.
+- The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app follows in a later step. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
 
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".

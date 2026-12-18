@@ -12,6 +12,7 @@ use simplesim_core::{FaceId, PartId};
 
 use super::render::{ContourParams, Renderer, Uniforms};
 use super::scene::{HOVER_TINT, NO_TINT, PartDisplay, ResultsSurface, SELECTED_TINT};
+use super::slice::Axis;
 use super::symbols::{Symbol, symbol_vertices};
 use super::{StandardView, ViewEvent, ViewState};
 
@@ -40,6 +41,9 @@ struct SceneKey {
     results_rev: u64,
     deformed: bool,
     scale_bits: u64,
+    /// The section plane, only while results are shown (the cut face is sliced from the
+    /// mesh; for the plain part the cut is done by the shader and needs no rebuild).
+    cut: Option<(Axis, bool, u32)>,
 }
 
 /// The drawing state kept inside [`ViewState`].
@@ -50,6 +54,8 @@ pub struct GpuScene {
     /// The results surface as drawn (picked by the probe).
     pub(crate) results_surface: Option<ResultsSurface>,
     shown_part: Option<PartId>,
+    /// Bounding box of what is drawn (mm), for the range of the section slider.
+    pub(crate) bounds: Option<(Vec3, Vec3)>,
 }
 
 impl GpuScene {
@@ -92,18 +98,28 @@ impl ViewState {
             results_rev: self.results_revision(),
             deformed: self.show_deformed,
             scale_bits: self.deform_scale.to_bits(),
+            cut: self
+                .results
+                .as_ref()
+                .and(self.section_plane())
+                .map(|p| (p.axis, p.flip, p.offset.to_bits())),
         };
         if self.gpu.key.as_ref() != Some(&key) {
             let mut tris;
             let mut lines = Vec::new();
             if let Some(res) = &self.results {
-                let surface =
+                let mut surface =
                     ResultsSurface::new(res, self.show_deformed.then_some(self.deform_scale));
+                self.gpu.bounds = surface.bounding_box();
+                if let Some(plane) = self.section_plane() {
+                    surface = surface.with_section(res, plane);
+                }
                 tris = surface.vertices(&res.values);
                 self.gpu.results_surface = Some(surface);
             } else {
                 self.gpu.results_surface = None;
                 tris = Vec::new();
+                self.gpu.bounds = input.part.and_then(|(_, p)| p.bounding_box());
                 if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
@@ -149,6 +165,7 @@ impl ViewState {
             self.camera.view_proj(aspect),
             self.camera.eye(),
             contour,
+            self.section_plane(),
             input.dark,
         )
     }
@@ -234,7 +251,7 @@ pub fn show(
     if view.results.is_none()
         && let (Some((o, d)), Some((_, part))) = (ray, input.part)
     {
-        picked = part.pick(o, d);
+        picked = part.pick_clipped(o, d, view.section_plane().as_ref());
         hover = picked.map(|(_, f)| f);
     }
     if let Some(overlay) = view.measure.as_mut() {

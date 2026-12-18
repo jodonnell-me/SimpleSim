@@ -244,8 +244,9 @@ pub fn show(
     let ctrl = ui.input(|i| i.modifiers.command);
     if response.dragged_by(PointerButton::Middle) && ctrl {
         view.camera.pan(delta, rect.height());
-    } else if response.dragged_by(PointerButton::Middle)
-        || response.dragged_by(PointerButton::Secondary)
+    } else if !view.flat
+        && (response.dragged_by(PointerButton::Middle)
+            || response.dragged_by(PointerButton::Secondary))
     {
         view.camera.orbit(delta);
     }
@@ -275,7 +276,7 @@ pub fn show(
                 .into_iter()
                 .zip(StandardView::SHORTCUT_ORDER)
                 {
-                    if i.key_pressed(k) {
+                    if i.key_pressed(k) && !view.flat {
                         view.show_view(v);
                     }
                 }

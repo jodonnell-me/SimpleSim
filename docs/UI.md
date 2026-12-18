@@ -114,18 +114,43 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
 [m4-2d-section-mockup.png](ui/m4-2d-section-mockup.png). Details not drawn in the mock-up
 (edge groups, gravity along the axis, 3D-only items greyed) follow `docs/DATA_MODEL.md`.
 
-- **New study ▾**: Static (3D), Static 2D — plane stress (thin plate), plane strain (long
-  body), axisymmetric (round body). Then the **2D shape** panel opens (OK / Cancel):
-  - Take the shape from ◉ **a plane through the part** (X / Y / Z or "Through axis",
-    slider plus typed position like the Section view, Flip side) or ○ **a flat face**
-    (click it).
+- **New study ▾** (toolbar): Static (3D), Static 2D — plane stress (thin plate), plane strain
+  (long body), axisymmetric (round body). The 2D entries open the **2D shape** panel; Static
+  (3D) adds a 3D study on the shown part. Both need a part first (plain message otherwise).
+- The **2D shape** panel takes the place of the right-hand tabs while it is open (OK / Cancel
+  at the top, like the other editors):
+  - **Take the shape from** ◉ **a plane through the part** (X / Y / Z, plus **Through axis**
+    for axisymmetric; a slider with a typed position in display units, over the part's
+    extent; **Flip side**) or ○ **a flat face** (click it; a face that is not flat is
+    refused with a message).
   - **Axis** (axisymmetric only): the user always picks it — X / Y / Z through the origin,
-    or click a round face or a straight edge. The half on the far side of the axis is
-    dropped automatically. If the shape still crosses the axis: "The 2D shape crosses the
-    axis. Pick another axis or cut plane." and OK is greyed.
-  - **Thickness** (plane stress only).
-  - One undo step creates the study and its 2D shape (CLI and AI tools do the same).
-- The viewport then shows the 2D shape flat, face-on.
+    or click a round face (cylinder or cone axis) or a straight edge (the part's CAD edges
+    are read in the background while this choice is on). The half on the far side of the
+    axis is dropped automatically; if the part is not the same on both sides, the note
+    from the section (`SectionShape.notes`) is shown under the check line.
+  - **Thickness** (plane stress only), in display units. It starts as tall as the part
+    (the plane starts across Z).
+  - **Live check line** under the entries: "✓ The shape is all on one side of the axis."
+    (or "✓ The 2D shape is ready."), "Working out the 2D shape…" while Gmsh cuts it, or the
+    plain-English problem (for example "The 2D shape crosses the axis. Pick another axis or
+    cut plane."). OK is greyed with the same text as its hover while it is not ready.
+  - **Live preview** over the 3D part while the panel is open: the cut face tinted orange,
+    its outline, and the dashed axis. It follows the entries (the cut runs on a background
+    thread).
+  - OK is one undo step: `NewStudy2d` (the study and its 2D shape together). Cancel changes
+    nothing. The new study becomes the active one.
+- The viewport then shows the 2D shape flat, face-on (the camera looks along the section's
+  normal; orbit and the standard views are off, pan, zoom and F still work). The filled
+  shape and one line per edge are drawn; an axisymmetric shape also shows the dashed axis.
+- **2D shape** is a row in the work tree of a 2D study. Double-click it (or right-click →
+  Change the 2D shape) to open the same panel with the stored choices; OK applies
+  `UpdateSection` (and the thickness, in the same undo step). If a fixture, load or edge
+  group uses an edge the new shape does not have, the command is refused and the message
+  names them; the panel stays open.
+- Checking it without a window: `SIMPLESIM_SECTION2D=stress|strain|axisym simplesim
+  --screenshot out.bmp file.ssim` draws the face-on view of a 2D study made from the
+  project's part (or of its active 2D study); add `,panel` (for example `axisym,panel`) to
+  draw the part with the cut preview and the panel beside it.
 - Picking selects **edges** instead of faces; the work tree and editors say "edges"; Edge
   group replaces Face group. Fixed, roller, force, pressure on edges; gravity on the whole
   section (axisymmetric: along the axis only). 3D-only items are greyed.

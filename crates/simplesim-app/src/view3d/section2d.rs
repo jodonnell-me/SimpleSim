@@ -9,10 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, epaint::Vertex};
+use egui::{
+    Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::Vertex,
+};
 use glam::{Mat3, Quat, Vec3};
-use simplesim_core::EdgeId;
 use simplesim_core::run::PlaneFrame;
+use simplesim_core::{EdgeId, FixtureKind, ForceDirection, LoadKind, Project, Study, Target};
 
 use super::{Camera, ViewState};
 use crate::editors::section::Computed;
@@ -215,6 +217,17 @@ pub fn draw_preview(painter: &Painter, camera: &Camera, rect: Rect, computed: &C
     }
 }
 
+/// The edges within [`EDGE_PIXELS`] of the pointer, nearest first.
+pub fn pick_edge_candidates(
+    camera: &Camera,
+    rect: Rect,
+    computed: &Computed,
+    pointer: Pos2,
+) -> Vec<EdgeId> {
+    let proj = Projector::new(camera, rect, aspect_of(rect));
+    pick_edges(&proj, computed, pointer)
+}
+
 /// The edge under the pointer (within [`EDGE_PIXELS`]), nearest first.
 pub fn pick_edge(
     camera: &Camera,
@@ -242,6 +255,249 @@ pub(crate) fn pick_edges(proj: &Projector, computed: &Computed, pointer: Pos2) -
     }
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
     hits.into_iter().map(|(_, id)| id).collect()
+}
+
+/// How long the arrows of loads are (screen pixels).
+const ARROW_LENGTH: f32 = 26.0;
+/// How far apart the symbols on an edge are (screen pixels): hatch ticks, roller wheels,
+/// load arrows.
+const HATCH_SPACING: f32 = 9.0;
+const ROLLER_SPACING: f32 = 18.0;
+const ARROW_SPACING: f32 = 42.0;
+
+fn color_of(c: [f32; 3]) -> Color32 {
+    Color32::from_rgb(
+        (c[0] * 255.0) as u8,
+        (c[1] * 255.0) as u8,
+        (c[2] * 255.0) as u8,
+    )
+}
+
+/// Points at even spacing along a polyline (screen pixels), each with the unit direction
+/// of the line there. About one point per `spacing`, always at least one (the middle).
+pub fn sample_along(points: &[Pos2], spacing: f32) -> Vec<(Pos2, Vec2)> {
+    let lengths: Vec<f32> = points.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+    let total: f32 = lengths.iter().sum();
+    if total <= 1e-3 {
+        return Vec::new();
+    }
+    let n = ((total / spacing.max(1.0)).round() as usize).max(1);
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        let mut at = (k as f32 + 0.5) * total / n as f32;
+        for (w, len) in points.windows(2).zip(&lengths) {
+            if at <= *len && *len > 1e-6 {
+                out.push((w[0] + (w[1] - w[0]) * (at / len), (w[1] - w[0]) / *len));
+                break;
+            }
+            at -= len;
+        }
+    }
+    out
+}
+
+/// The shape on the screen: its display triangles, to tell which side of an edge is
+/// material.
+struct ScreenShape {
+    triangles: Vec<[Pos2; 3]>,
+}
+
+impl ScreenShape {
+    fn new(proj: &Projector, computed: &Computed) -> Self {
+        let shape = &computed.shape;
+        let screen: Vec<Option<Pos2>> = shape
+            .positions
+            .iter()
+            .map(|p| proj.project(to_vec3(*p)).map(|(s, _)| s))
+            .collect();
+        let triangles = shape
+            .triangles
+            .iter()
+            .filter_map(|t| {
+                let c = t.map(|i| screen.get(i as usize).copied().flatten());
+                Some([c[0]?, c[1]?, c[2]?])
+            })
+            .collect();
+        Self { triangles }
+    }
+
+    fn contains(&self, p: Pos2) -> bool {
+        self.triangles.iter().any(|[a, b, c]| {
+            let side =
+                |p: Pos2, a: Pos2, b: Pos2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            let (d1, d2, d3) = (side(p, *a, *b), side(p, *b, *c), side(p, *c, *a));
+            let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+            let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+            !(negative && positive)
+        })
+    }
+
+    /// The unit normal at `p` (on an edge running along `tangent`) that points into the
+    /// material. Falls back to the left-hand normal when neither side is material.
+    fn material_side(&self, p: Pos2, tangent: Vec2) -> Vec2 {
+        let n = Vec2::new(-tangent.y, tangent.x);
+        if self.contains(p + n * 4.0) {
+            n
+        } else if self.contains(p - n * 4.0) {
+            -n
+        } else {
+            n
+        }
+    }
+
+    fn centre(&self) -> Option<Pos2> {
+        if self.triangles.is_empty() {
+            return None;
+        }
+        let sum = self
+            .triangles
+            .iter()
+            .flatten()
+            .fold(Vec2::ZERO, |acc, p| acc + p.to_vec2());
+        Some((sum / (self.triangles.len() * 3) as f32).to_pos2())
+    }
+}
+
+/// An arrow from `tail` to `head`.
+fn arrow(painter: &Painter, tail: Pos2, head: Pos2, color: Color32) {
+    painter.line_segment([tail, head], Stroke::new(2.0, color));
+    let dir = (head - tail).normalized();
+    let side = Vec2::new(-dir.y, dir.x);
+    let base = head - dir * 8.0;
+    painter.add(Shape::convex_polygon(
+        vec![head, base + side * 4.0, base - side * 4.0],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// The edges a fixture or load acts on.
+fn target_edges(project: &Project, target: &Target) -> Vec<EdgeId> {
+    match target {
+        Target::Edges { edges, .. } => edges.clone(),
+        Target::EdgeGroup { group } => project
+            .edge_group(*group)
+            .map(|g| g.edges.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Draws the symbols of the study's fixtures and loads on the edges of the face-on view:
+/// a green hatch for Fixed, blue wheels for Roller, red arrows for forces and pressure
+/// (pointing the way they push), and one purple arrow for gravity.
+pub fn draw_symbols(
+    painter: &Painter,
+    camera: &Camera,
+    rect: Rect,
+    computed: &Computed,
+    project: &Project,
+    study: &Study,
+) {
+    use crate::view3d::symbols::{FIXTURE_COLOR, GRAVITY_COLOR, LOAD_COLOR, ROLLER_COLOR};
+    let proj = Projector::new(camera, rect, aspect_of(rect));
+    let screen = ScreenShape::new(&proj, computed);
+    let (u, v) = (
+        to_vec3(computed.shape.frame.u),
+        to_vec3(computed.shape.frame.v),
+    );
+    let polyline = |id: EdgeId| -> Vec<Pos2> {
+        computed
+            .shape
+            .edges
+            .iter()
+            .position(|e| e.id == id)
+            .and_then(|i| computed.shape.outline.get(i))
+            .map(|points| screen_polyline(&proj, points))
+            .unwrap_or_default()
+    };
+    if let Some(cell) = project.fixture_cell(study.fixture_cell) {
+        for fixture in cell.fixtures.iter().filter(|f| !f.suppressed) {
+            let (color, spacing) = match fixture.kind {
+                FixtureKind::Roller => (color_of(ROLLER_COLOR), ROLLER_SPACING),
+                _ => (color_of(FIXTURE_COLOR), HATCH_SPACING),
+            };
+            for id in target_edges(project, &fixture.target) {
+                for (p, t) in sample_along(&polyline(id), spacing) {
+                    let out = -screen.material_side(p, t);
+                    if fixture.kind == FixtureKind::Roller {
+                        painter.circle_stroke(p + out * 5.0, 3.5, Stroke::new(1.5, color));
+                    } else {
+                        painter.line_segment([p, p + out * 7.0 + t * 4.0], Stroke::new(1.5, color));
+                    }
+                }
+            }
+        }
+    }
+    let Some(cell) = project.load_cell(study.load_cell) else {
+        return;
+    };
+    for load in cell.loads.iter().filter(|l| !l.suppressed) {
+        // Gravity: one arrow in the middle of the shape.
+        if let (LoadKind::Gravity { acceleration }, Target::Body) = (&load.kind, &load.target) {
+            let a = Vec3::new(
+                acceleration.x as f32,
+                acceleration.y as f32,
+                acceleration.z as f32,
+            );
+            let dir = Vec2::new(a.dot(u), -a.dot(v));
+            if let (Some(c), true) = (screen.centre(), dir.length() > 1e-6) {
+                let dir = dir.normalized();
+                let (tail, head) = (c - dir * 20.0, c + dir * 20.0);
+                arrow(painter, tail, head, color_of(GRAVITY_COLOR));
+                painter.text(
+                    head + dir * 8.0,
+                    Align2::CENTER_CENTER,
+                    "g",
+                    FontId::proportional(13.0),
+                    color_of(GRAVITY_COLOR),
+                );
+            }
+            continue;
+        }
+        // The sign of "pushes into the edge" for pressure and normal forces.
+        let push = match &load.kind {
+            LoadKind::Pressure { value } => Some(value.signum() as f32),
+            LoadKind::Force {
+                direction: ForceDirection::Normal { magnitude },
+                ..
+            } => Some(magnitude.signum() as f32),
+            _ => None,
+        };
+        let vector = match &load.kind {
+            LoadKind::Force {
+                direction: ForceDirection::Vector { force },
+                ..
+            } => {
+                let f = Vec3::new(force.x as f32, force.y as f32, force.z as f32);
+                Some(Vec2::new(f.dot(u), -f.dot(v)))
+            }
+            _ => None,
+        };
+        if push.is_none() && vector.is_none() {
+            continue;
+        }
+        let color = color_of(LOAD_COLOR);
+        for id in target_edges(project, &load.target) {
+            for (p, t) in sample_along(&polyline(id), ARROW_SPACING) {
+                let into = screen.material_side(p, t);
+                let dir = match (push, vector) {
+                    (Some(sign), _) => into * sign,
+                    (None, Some(d)) if d.length() > 1e-6 => d.normalized(),
+                    _ => continue,
+                };
+                let toward = dir.dot(into);
+                let (tail, head) = if toward > 0.2 {
+                    (p - dir * ARROW_LENGTH, p)
+                } else if toward < -0.2 {
+                    (p, p + dir * ARROW_LENGTH)
+                } else {
+                    (p - dir * ARROW_LENGTH * 0.5, p + dir * ARROW_LENGTH * 0.5)
+                };
+                arrow(painter, tail, head, color);
+            }
+        }
+    }
 }
 
 /// A convenience for the screen: where a world point lands, ignoring depth.
@@ -376,5 +632,72 @@ mod tests {
         let hits = pick_edges(&proj, &c, corner);
         assert_eq!(hits.first(), Some(&EdgeId(1)));
         assert!(hits.contains(&EdgeId(2)));
+    }
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn square() -> ScreenShape {
+        ScreenShape {
+            triangles: vec![
+                [
+                    Pos2::new(0.0, 0.0),
+                    Pos2::new(100.0, 0.0),
+                    Pos2::new(100.0, 100.0),
+                ],
+                [
+                    Pos2::new(0.0, 0.0),
+                    Pos2::new(100.0, 100.0),
+                    Pos2::new(0.0, 100.0),
+                ],
+            ],
+        }
+    }
+
+    #[test]
+    fn symbols_are_spread_evenly_along_an_edge_with_one_at_least() {
+        let line = [Pos2::new(0.0, 0.0), Pos2::new(90.0, 0.0)];
+        let samples = sample_along(&line, 9.0);
+        assert_eq!(samples.len(), 10);
+        assert!((samples[0].0.x - 4.5).abs() < 1e-4);
+        assert!((samples[9].0.x - 85.5).abs() < 1e-4);
+        assert!((samples[0].1 - Vec2::X).length() < 1e-6);
+        // A short edge still gets one symbol, in the middle.
+        let short = sample_along(&[Pos2::new(0.0, 0.0), Pos2::new(3.0, 0.0)], 40.0);
+        assert_eq!(short.len(), 1);
+        assert!((short[0].0.x - 1.5).abs() < 1e-5);
+        // Along a bend the direction follows the segment.
+        let bent = [
+            Pos2::new(0.0, 0.0),
+            Pos2::new(10.0, 0.0),
+            Pos2::new(10.0, 10.0),
+        ];
+        let samples = sample_along(&bent, 10.0);
+        assert_eq!(samples.len(), 2);
+        assert!((samples[1].1 - Vec2::Y).length() < 1e-6);
+        // Nothing to draw on a point.
+        assert!(sample_along(&[Pos2::new(1.0, 1.0)], 10.0).is_empty());
+    }
+
+    #[test]
+    fn the_normal_points_into_the_material_whichever_way_the_edge_runs() {
+        let shape = square();
+        // The bottom edge of the square (y = 100 on screen is the top of the drawing, so
+        // use the edge at y = 0): material is below it on the screen (y grows down).
+        let p = Pos2::new(50.0, 0.0);
+        let right = shape.material_side(p, Vec2::X);
+        let left = shape.material_side(p, -Vec2::X);
+        assert!((right - Vec2::Y).length() < 1e-6, "{right:?}");
+        assert!((left - Vec2::Y).length() < 1e-6, "{left:?}");
+        // The edge at x = 100: material is to the left.
+        let side = shape.material_side(Pos2::new(100.0, 50.0), Vec2::Y);
+        assert!((side + Vec2::X).length() < 1e-6, "{side:?}");
+        assert!(shape.contains(Pos2::new(50.0, 50.0)));
+        assert!(!shape.contains(Pos2::new(150.0, 50.0)));
+        let c = shape.centre().unwrap();
+        assert!((c.x - 50.0).abs() < 20.0 && (c.y - 50.0).abs() < 20.0);
     }
 }

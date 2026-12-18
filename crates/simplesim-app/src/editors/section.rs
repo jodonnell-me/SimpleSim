@@ -15,6 +15,7 @@
 //! plain data and are unit-tested without Gmsh; the tests that cut a real part skip
 //! when Gmsh is not installed.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -22,8 +23,8 @@ use std::time::Duration;
 use egui::{Button, RichText, Slider, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
-    Axis, Command, Dimension, FaceId, FaceKind, InPlaneAxes, Part, PartId, Project, Quantity,
-    SectionId, SectionSource, Study, StudyId, Vec3,
+    Axis, Command, Dimension, EdgeId, FaceId, FaceKind, InPlaneAxes, Part, PartId, Project,
+    Quantity, SectionId, SectionSource, Study, StudyId, Vec3,
 };
 use simplesim_mesh::SectionShape;
 
@@ -688,6 +689,14 @@ pub struct SectionState {
     pub display: ShapeFeed,
     /// The section the camera was last turned face-on to.
     pub aligned: Option<SectionId>,
+    /// The edge under the pointer in the face-on view.
+    pub hover_edge: Option<EdgeId>,
+    /// The edges selected while no editor is open.
+    pub idle_edges: BTreeSet<EdgeId>,
+    /// The edges drawn as selected: the open editor's picks, else `idle_edges`.
+    pub edge_selection: BTreeSet<EdgeId>,
+    /// The section the edge selection belongs to.
+    pub edges_for: Option<SectionId>,
 }
 
 impl SectionState {
@@ -864,6 +873,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
     app.view.flat = flat_view(app);
     align_camera(app);
+    super::edges::frame(app);
 }
 
 /// Closes the panel and the axis picking it started.

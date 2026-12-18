@@ -217,14 +217,24 @@ pub fn rename_window(app: &mut SimpleSimApp, ctx: &egui::Context) {
     };
     let mut ok = false;
     let mut cancel = false;
-    egui::Window::new("Rename face group")
+    let title = if app
+        .doc
+        .project()
+        .edge_group(simplesim_core::EdgeGroupId(dialog.id))
+        .is_some()
+    {
+        "Rename edge group"
+    } else {
+        "Rename face group"
+    };
+    egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
             ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(220.0));
             if dialog.name.trim().is_empty() {
-                ui.label(egui::RichText::new("Give the face group a name.").weak());
+                ui.label(egui::RichText::new("Give the group a name.").weak());
             }
             ui.horizontal(|ui| {
                 let blank = dialog.name.trim().is_empty();

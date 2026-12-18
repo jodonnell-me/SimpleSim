@@ -9,6 +9,7 @@
 //! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod edges;
 pub mod face_group;
 pub mod face_menu;
 pub mod fixture;
@@ -65,6 +66,8 @@ pub enum Editor {
     Mesh(MeshEditor),
     /// A face group: a named set of faces.
     FaceGroup(FaceGroupEditor),
+    /// Fixtures, loads and groups on the edges of a 2D shape (see [`edges`]).
+    Edge(edges::EdgeEditor),
 }
 
 impl Editor {
@@ -79,6 +82,7 @@ impl Editor {
             Self::Gravity(_) => "Gravity",
             Self::Mesh(_) => "Mesh",
             Self::FaceGroup(_) => "Face group",
+            Self::Edge(e) => e.title(),
         }
     }
 
@@ -90,7 +94,7 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&e.faces),
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
-            Self::Mesh(_) => None,
+            Self::Mesh(_) | Self::Edge(_) => None,
         }
     }
 
@@ -100,7 +104,7 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
-            Self::Mesh(_) => None,
+            Self::Mesh(_) | Self::Edge(_) => None,
         }
     }
 
@@ -110,7 +114,7 @@ impl Editor {
             Self::Fixture(e) => e.part,
             Self::Load(e) => e.part,
             Self::Gravity(e) => e.part,
-            Self::Mesh(_) => None,
+            Self::Mesh(_) | Self::Edge(_) => None,
             Self::FaceGroup(e) => e.part,
         }
     }
@@ -123,6 +127,7 @@ impl Editor {
             Self::Gravity(e) => e.command(project, study),
             Self::Mesh(e) => e.command(project, study),
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
+            Self::Edge(e) => e.verdict(project, study),
         }
     }
 
@@ -139,6 +144,9 @@ impl Editor {
         let study = study.ok_or_else(|| {
             "Add a study before setting up loads, supports or the mesh.".to_owned()
         })?;
+        if let Self::Edge(e) = self {
+            return e.commands(project, study);
+        }
         self.verdict(project, study)
             .map(|c| c.into_iter().collect())
     }
@@ -147,12 +155,20 @@ impl Editor {
     fn description(&self) -> String {
         match self {
             Self::FaceGroup(e) => e.description(),
+            Self::Edge(e) => e.description(),
             _ => self.title().to_owned(),
         }
     }
 
-    fn draw(&mut self, project: &Project, ui: &mut Ui, verdict: &Verdict) -> Click {
+    fn draw(
+        &mut self,
+        project: &Project,
+        study: Option<&Study>,
+        ui: &mut Ui,
+        verdict: &Verdict,
+    ) -> Click {
         match self {
+            Self::Edge(e) => e.draw(project, study, ui, verdict),
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
             Self::Load(e) => load::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
@@ -392,6 +408,10 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
 
 /// Starts the toolbar action if it belongs to this module. Returns false otherwise.
 pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
+    // In a 2D study the same buttons pick edges of the 2D shape.
+    if edges::handle_action(app, action) {
+        return true;
+    }
     match action {
         Action::ImportPart => start_import(app),
         Action::Material => {
@@ -504,7 +524,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         Some(study) => editor.verdict(app.doc.project(), study),
         None => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
-    let click = editor.draw(app.doc.project(), ui, &verdict);
+    let click = editor.draw(app.doc.project(), app.doc.active_study(), ui, &verdict);
     match click {
         Click::None => app.setup.editor = Some(editor),
         Click::Cancel => {}
@@ -602,6 +622,9 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
         section::open_edit(app, simplesim_core::SectionId(id));
         return;
     }
+    if edges::edit_item(app, id) {
+        return;
+    }
     if let Some(group) = app.doc.project().face_group(FaceGroupId(id)) {
         app.setup.editor = Some(Editor::FaceGroup(FaceGroupEditor::edit(group)));
         app.settings.tree_open = true;
@@ -643,6 +666,9 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
             ui.close();
             edit_item(app, id);
         }
+        return;
+    }
+    if edges::tree_menu(app, ui, id) {
         return;
     }
     if let Some(name) = app

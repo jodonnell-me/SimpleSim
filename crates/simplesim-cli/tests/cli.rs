@@ -747,6 +747,133 @@ fn measure_rejects_a_bad_pick_and_a_missing_number() {
     assert!(stderr(&o).contains("no face number 999"), "{}", stderr(&o));
 }
 
+/// Runs `simplesim-cli mcp`, sends `lines` on its standard input, closes it, and returns
+/// the process output (stdout lines are the replies).
+fn mcp(lines: &[Value]) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_simplesim-cli"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        for line in lines {
+            writeln!(input, "{line}").unwrap();
+        }
+        writeln!(input, "this line is not JSON").unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
+fn tool_call(id: u64, name: &str, args: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+           "params": {"name": name, "arguments": args}})
+}
+
+fn tool_data(reply: &Value) -> Value {
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    let body: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(body["ok"], true, "{body}");
+    body["data"].clone()
+}
+
+#[test]
+fn mcp_replies_only_with_json_and_matches_solve() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let step = dir.path().join("bar.step");
+    let solid = simplesim_mesh::Solid::cuboid([0.0; 3], [100.0, 10.0, 10.0]);
+    fs::write(&step, simplesim_mesh::build_step(&solid).unwrap()).unwrap();
+    let saved = dir.path().join("bar.ssim");
+
+    // Faces of a box are numbered by Gmsh, so find them from a first import.
+    let probe = mcp(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        tool_call(2, "import_part", json!({"path": s(&step)})),
+        tool_call(3, "project_info", json!({})),
+    ]);
+    assert_eq!(code(&probe), 0, "{}", stderr(&probe));
+    let replies: Vec<Value> = stdout(&probe)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let info = tool_data(&replies[2]);
+    let face_at = |nx: f64| {
+        info["parts"][0]["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["normal"]["x"].as_f64() == Some(nx))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    };
+    let (fixed, tip) = (face_at(-1.0), face_at(1.0));
+
+    let output = mcp(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        tool_call(2, "import_part", json!({"path": s(&step)})),
+        tool_call(
+            3,
+            "set_material",
+            json!({"custom": {"name": "Steel", "youngs_modulus": {"value": 200, "unit": "GPa"},
+                "poisson_ratio": 0.3, "density": {"value": 7850, "unit": "kg/m3"},
+                "yield_strength": {"value": 250, "unit": "MPa"}}}),
+        ),
+        tool_call(4, "add_fixture", json!({"kind": "fixed", "faces": [fixed]})),
+        tool_call(
+            5,
+            "add_load",
+            json!({"kind": "force", "faces": [tip],
+                "force": {"x": 0, "y": 0, "z": -500, "unit": "N"}}),
+        ),
+        tool_call(6, "run_study", json!({})),
+        tool_call(7, "project_save", json!({"path": s(&saved)})),
+    ]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    // Every line on standard output is a JSON-RPC reply, even though the CAD kernel
+    // printed its own messages while importing (they go to standard error).
+    let replies: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not JSON ({e}): {l}")))
+        .collect();
+    assert_eq!(replies.len(), 8, "{text}"); // 7 requests + the bad line; no reply to the notification
+    assert_eq!(replies[7]["error"]["code"], -32700);
+    let summary = tool_data(&replies[5]);
+    let mcp_vm = summary["max_von_mises"]["value"].as_f64().unwrap();
+    assert!(mcp_vm > 0.0);
+
+    let solved = cli(&["solve", s(&saved)]);
+    assert_eq!(code(&solved), 0, "{}", stderr(&solved));
+    let solved = stdout(&solved);
+    let cli_vm: f64 = solved
+        .lines()
+        .find_map(|l| l.strip_prefix("Maximum von Mises stress: "))
+        .and_then(|l| l.strip_suffix(" MPa"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        (mcp_vm - cli_vm).abs() <= 1e-5 * cli_vm,
+        "{mcp_vm} vs {cli_vm}"
+    );
+}
+
+#[test]
+fn mcp_takes_no_arguments() {
+    let o = cli(&["mcp", "extra"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("mcp takes no arguments"));
+}
+
 #[test]
 fn export_writes_vtu_and_csv() {
     if !gmsh_ready() {

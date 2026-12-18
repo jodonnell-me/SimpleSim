@@ -1,9 +1,26 @@
-//! SimpleSim MCP server: tools for AI assistants, each mapped to a command. In the app the AI only suggests; headless it has full access.
+//! SimpleSim MCP server: tools for AI assistants, each mapped to a command.
 //!
-//! See `docs/ROADMAP.md` for what this crate will contain and when.
+//! The headless server (`simplesim-cli mcp`) speaks MCP: JSON-RPC 2.0, one JSON message
+//! per line, over standard input and output. Nothing listens on the network (CLAUDE.md
+//! rule 7). Every change to the project goes through [`simplesim_core::Session::apply`],
+//! so one tool call is one undo step. The tools and their replies are listed in
+//! `docs/MCP.md`.
+//!
+//! Use [`serve`] to run a whole session, or [`Server::handle_line`] to drive one message
+//! at a time (the tests do this).
+
+mod protocol;
+mod tools;
+mod units;
+
+pub use protocol::{Server, serve};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The MCP protocol version this server offers first. To be checked against the MCP
+/// specification (it could not be read from the cloud session).
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 #[cfg(test)]
 mod tests {

@@ -14,7 +14,9 @@ mod fit;
 mod import;
 mod measure;
 mod quality;
+mod section;
 mod session;
+mod stdio;
 mod thickness;
 mod volume;
 
@@ -31,7 +33,12 @@ pub use quality::{
     MeshQuality, count_worse_than, mesh_quality, tet_aspect_ratio, tet10_scaled_jacobian,
     tri_aspect_ratio, tri6_scaled_jacobian,
 };
+pub use section::{
+    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
+    suggest_axes,
+};
 pub use session::{is_available, library_path, wait_idle};
+pub use stdio::reserve_stdout;
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
 };

@@ -166,8 +166,9 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
   - Edges are picked on the screen within a few pixels of the line, like Measure. The edge
     under the pointer turns blue, selected edges are heavy orange. A click selects one edge;
     in an editor a click adds the edge and a click on a picked edge removes it (Ctrl-click
-    does the same outside an editor: add or remove). **Alt-click** picks the edge behind when
-    two edges lie on top of each other.
+    does the same outside an editor: add or remove). **Alt-click** picks the next-nearest edge
+    under the pointer (within the same few pixels), which is the edge behind when two edges lie
+    on top of each other, and may be a close neighbour otherwise.
   - **Edge group** takes the place of Face group in the toolbar while a 2D study is active.
     The editor makes, renames, changes and deletes a named set of edges of the shape; the
     work tree row is "Edge groups". A group a fixture or load uses cannot be deleted (the

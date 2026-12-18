@@ -831,6 +831,7 @@ pub fn open_edit(app: &mut SimpleSimApp, section: SectionId) {
     let part = app.doc.project().section(section).map(|s| s.part);
     let bounds = part.and_then(|p| part_bounds(app, p));
     editors::close_for_panel(app);
+    clear_edge_marks(app);
     app.section.panel = SectionPanel::edit(app.doc.project(), &study, bounds);
     app.settings.tree_open = true;
 }
@@ -912,6 +913,13 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     app.view.flat = flat_view(app);
     align_camera(app);
     super::edges::frame(app);
+}
+
+/// Forgets the edge selection and hover (the edge ids may have changed).
+pub fn clear_edge_marks(app: &mut SimpleSimApp) {
+    app.section.idle_edges.clear();
+    app.section.edge_selection.clear();
+    app.section.hover_edge = None;
 }
 
 /// Closes the panel and the axis picking it started.
@@ -1168,6 +1176,8 @@ fn apply_ok(app: &mut SimpleSimApp, panel: SectionPanel, computed: Arc<Computed>
                 app.section.display.set_ready(section, computed);
             }
             app.section.aligned = None;
+            // UpdateSection may have given the edges new ids: forget what was selected.
+            clear_edge_marks(app);
             app.status_note = description;
             close_panel(app);
         }
@@ -2028,5 +2038,28 @@ mod tests {
         });
         panel_clicks(&mut app);
         assert!(app.status_note.contains("not round"), "{}", app.status_note);
+    }
+
+    #[test]
+    fn changing_the_shape_clears_the_selected_edges() {
+        let (p, part) = project();
+        let panel = plane(&p, part, StudyType::PlaneStress);
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        app.doc = crate::document::Document::from_recovered(p);
+        for c in panel.commands(app.doc.project(), &computed()).unwrap() {
+            app.doc.apply(c).unwrap();
+        }
+        let study = app.doc.project().studies[0].clone();
+        app.doc.set_active_study(study.id);
+        app.section.idle_edges.insert(EdgeId(2));
+        app.section.edge_selection.insert(EdgeId(2));
+        app.section.hover_edge = Some(EdgeId(2));
+        let edit = SectionPanel::edit(app.doc.project(), &study, bounds()).unwrap();
+        let computed = Arc::new(computed());
+        app.section.panel = None;
+        apply_ok(&mut app, edit, computed);
+        assert!(app.section.idle_edges.is_empty());
+        assert!(app.section.edge_selection.is_empty());
+        assert_eq!(app.section.hover_edge, None);
     }
 }

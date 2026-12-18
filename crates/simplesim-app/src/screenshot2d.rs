@@ -10,7 +10,7 @@
 //! * `,panel`: the 3D part with the cut preview and the 2D shape panel beside it (what the
 //!   window shows while the panel is open).
 //! * `,setup`: the face-on view with a set-up on the shape's edges: a fixed left edge, a
-//!   roller bottom edge, a pressure on the right edge and the top edge selected.
+//!   roller on the hole (or the bottom edge), a pressure on the right edge and the top edge selected.
 //!
 //! The picture is made by the same code as the window ([`crate::view3d::section2d`] and
 //! [`crate::editors::section`]); the study is made with the same commands as OK.
@@ -161,6 +161,14 @@ fn set_up_edges(
         section,
         edges: edge.into_iter().collect(),
     };
+    // A curved edge (a hole) is held by a roller when there is one; else the bottom edge.
+    let hole = computed
+        .shape
+        .edges
+        .iter()
+        .find(|e| e.kind != simplesim_core::EdgeKind::Line)
+        .map(|e| e.id);
+    let roller = hole.or(bottom);
     let mut apply = |c: Command| doc.apply(c).map(|_| ()).map_err(|e| e.to_string());
     apply(Command::AddFixture {
         study: study_id,
@@ -171,7 +179,7 @@ fn set_up_edges(
     apply(Command::AddFixture {
         study: study_id,
         name: "Roller 1".into(),
-        target: on(bottom),
+        target: on(roller),
         kind: FixtureKind::Roller,
     })?;
     apply(Command::AddLoad {

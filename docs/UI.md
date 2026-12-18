@@ -131,8 +131,9 @@ Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
 - **Colour-blind-safe** colour map by default (Viridis); a toggle switches to rainbow. Legend with units, at the bottom right of the 3D view.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
-- Max/min pins (M2: two labelled pins, on/off; display style, symbols on/off and the pins'
-  on/off are remembered as personal settings) and a hot-spot list (M6) (click to fly there). Section cuts, iso/clip by value.
+- Max/min pins: two labelled pins, on/off (M2); hot-spot list, click to fly there (M6).
+  Display style, symbols on/off and pins on/off are remembered as personal settings. Iso/clip
+  by value.
 - **Shear and moment diagrams** between two picked points: the part is cut into slices
   along the line; each slice's shear (3 directions), axial force, bending (2) and torque are
   plotted against position.

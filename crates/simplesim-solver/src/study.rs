@@ -1,7 +1,9 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
 use crate::solve::{SolveError, SolveInput, SolvedFields};
-use simplesim_core::run::{FeMesh, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash};
+use simplesim_core::run::{
+    FeMesh, FixtureReaction, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash,
+};
 use simplesim_core::{MeshSettings, Part, Project, Section, StudyId};
 use std::sync::Arc;
 use std::time::Instant;
@@ -192,10 +194,12 @@ fn run_with(
         displacement,
         stress,
         von_mises,
+        strain,
         reaction_total,
         applied_total,
+        support_reactions,
+        support_moments,
         checks,
-        ..
     } = crate::free_parts::solve_with_settings(
         &SolveInput {
             mesh: &mesh,
@@ -211,6 +215,17 @@ fn run_with(
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();
+    let reactions = fixtures
+        .iter()
+        .zip(support_reactions.iter().zip(&support_moments))
+        .filter(|(fx, _)| !fx.suppressed)
+        .map(|(fx, (force, moment))| FixtureReaction {
+            fixture: fx.id,
+            name: fx.name.clone(),
+            force: *force,
+            moment: *moment,
+        })
+        .collect();
     control.update(|p| {
         p.stage = Stage::Done;
         p.fraction = 1.0;
@@ -223,6 +238,8 @@ fn run_with(
         displacement,
         stress,
         von_mises,
+        strain,
+        reactions,
         yield_strength: material.yield_strength,
         ultimate_strength: material.ultimate_strength,
         compressive_strength: material.compressive_strength,

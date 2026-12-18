@@ -486,6 +486,12 @@ pub struct Case {
     pub sizes: [f64; 3],
     /// The lowest level that runs the case (`Pr` cases also run nightly).
     pub level: Level,
+    /// The lowest level that runs the case's fine mesh. Normally `Pr`. A case whose fine
+    /// mesh is `Nightly` runs only its coarse, medium and automatic meshes at the
+    /// pull-request level, to keep that run within its time budget. Its fine-mesh band and
+    /// "error falls from medium to fine" checks then run in the nightly benchmarks only,
+    /// and the pull-request report says so. The bands themselves are the same.
+    pub fine_level: Level,
     /// Bench-only constraints, if the case needs them.
     pub extra_constraints: Option<ExtraConstraints>,
     /// Set for a 2D case (plane stress, plane strain, axisymmetric): the section, edge

@@ -19,6 +19,7 @@ pub mod results_sampling;
 pub mod run;
 pub mod section_forces;
 pub mod session;
+pub mod strain;
 pub mod stress;
 pub mod units;
 pub mod validate;

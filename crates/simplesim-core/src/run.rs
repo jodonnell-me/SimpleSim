@@ -3,7 +3,7 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{EdgeId, FaceId, StudyId};
+use crate::ids::{EdgeId, FaceId, FixtureId, StudyId};
 use crate::model::{Dimension, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -140,6 +140,14 @@ impl PlaneFrame {
                 + tuv * (u[i] * v[j] + v[i] * u[j])
         };
         [c(0, 0), c(1, 1), c(2, 2), c(0, 1), c(1, 2), c(2, 0)]
+    }
+
+    /// A 2D strain (εuu, εvv, εnn, γuv) in world components (εxx, εyy, εzz, γxy, γyz,
+    /// γzx), engineering shears. Same tensor rule as [`PlaneFrame::stress_to_world`] on
+    /// the tensor strain (shear γ / 2), with the world shears doubled back.
+    pub fn strain_to_world(&self, e: [f64; 4]) -> [f64; 6] {
+        let t = self.stress_to_world([e[0], e[1], e[2], 0.5 * e[3]]);
+        [t[0], t[1], t[2], 2.0 * t[3], 2.0 * t[4], 2.0 * t[5]]
     }
 
     /// World stress components (xx, yy, zz, xy, yz, zx) in MPa resolved in the section
@@ -578,6 +586,27 @@ impl SolveChecks {
     }
 }
 
+/// The force and moment one fixture puts on the part (its reaction).
+///
+/// Force in N, world axes; moment in N·mm about the world origin (Σ x × f over the
+/// fixture's nodes). An elastic support's reaction is the force of its springs. 2D
+/// studies follow the rules of [`RunResults::reaction_total`]: plane stress forces are
+/// totals over the thickness, plane strain forces are per 1 mm of depth (and so are
+/// their moments), axisymmetric forces are totals round the circle and only the axial
+/// part is kept (the radial ring forces cancel), with the moment of that axial force
+/// acting along the axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FixtureReaction {
+    /// The fixture.
+    pub fixture: FixtureId,
+    /// Its name.
+    pub name: String,
+    /// Reaction force (N, world axes).
+    pub force: Point,
+    /// Reaction moment about the origin (N·mm, world axes).
+    pub moment: Point,
+}
+
 /// Results of one run of a study. Per-node values are indexed like `mesh.nodes`.
 #[derive(Debug, Clone)]
 pub struct RunResults {
@@ -601,6 +630,16 @@ pub struct RunResults {
     pub stress: Vec<[f64; 6]>,
     /// Von Mises stress at each node (MPa), from `stress`.
     pub von_mises: Vec<f64>,
+    /// Strain at each node (dimensionless), averaged from the element strains B·u around
+    /// it like `stress` (computed from the displacements, not from the stress), in world
+    /// components xx, yy, zz, xy, yz, zx. The shears are **engineering** shear strains
+    /// γ = 2 ε (γxy = ∂ux/∂y + ∂uy/∂x). 2D studies: the in-plane strain rotated into world
+    /// axes, with the out-of-plane strain along the section normal: −ν/(1−ν)(εuu + εvv) in
+    /// plane stress, 0 in plane strain, the hoop strain u_r / r in axisymmetric studies.
+    /// See [`crate::strain`] for principal and equivalent strain.
+    pub strain: Vec<[f64; 6]>,
+    /// The reaction of each (not suppressed) fixture, in fixture-list order.
+    pub reactions: Vec<FixtureReaction>,
     /// Yield strength of the material (MPa), if known; used for the factor of safety.
     pub yield_strength: Option<f64>,
     /// Ultimate (tensile) strength of the material (MPa), if known; used by the
@@ -644,6 +683,24 @@ impl RunResults {
                 .map(|s| frame.stress_to_section(s))
                 .collect(),
         )
+    }
+
+    /// Equivalent (von Mises) strain at each node, from `strain`
+    /// ([`crate::strain::equivalent_strain`]).
+    pub fn equivalent_strain(&self) -> Vec<f64> {
+        self.strain
+            .iter()
+            .map(crate::strain::equivalent_strain)
+            .collect()
+    }
+
+    /// Principal strains at each node, E1 ≥ E2 ≥ E3, from `strain`
+    /// ([`crate::strain::principal_strains`]).
+    pub fn principal_strains(&self) -> Vec<[f64; 3]> {
+        self.strain
+            .iter()
+            .map(crate::strain::principal_strains)
+            .collect()
     }
 
     /// The hoop (circumferential) stress σθθ at each node, MPa. Axisymmetric results
@@ -1001,6 +1058,8 @@ mod tests {
     #[test]
     fn factor_of_safety() {
         let mut r = RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             dimension: Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
@@ -1027,6 +1086,8 @@ mod tests {
     #[allow(clippy::unwrap_used)]
     fn principal_tresca_and_fos_per_node() {
         let mut r = RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             dimension: Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
@@ -1187,5 +1248,31 @@ mod tests {
         assert_eq!(bounds_of(&[]), None);
         let b = bounds_of(&[[1.0, -2.0, 3.0], [-1.0, 4.0, 0.0]]);
         assert_eq!(b, Some(([-1.0, -2.0, 0.0], [1.0, 4.0, 3.0])));
+    }
+
+    /// A 2D strain in a tilted plane: back in section axes (tensor rule, tensor shears
+    /// γ / 2) it is what went in, and a pure in-plane shear γuv in the frame u = (1, 1,
+    /// 0)/√2, v = Z gives the world engineering shears γxz = γyz = γuv / √2.
+    #[test]
+    fn strain_to_world_keeps_engineering_shears() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let frame = PlaneFrame {
+            origin: [0.0; 3],
+            u: [s, s, 0.0],
+            v: [0.0, 0.0, 1.0],
+        };
+        let e = [1e-3, -2e-4, 3e-5, 4e-4];
+        let w = frame.strain_to_world(e);
+        let back = frame.stress_to_section(&[w[0], w[1], w[2], w[3] / 2.0, w[4] / 2.0, w[5] / 2.0]);
+        for k in 0..3 {
+            assert!((back[k] - e[k]).abs() < 1e-18);
+        }
+        assert!((2.0 * back[3] - e[3]).abs() < 1e-18);
+        let g = frame.strain_to_world([0.0, 0.0, 0.0, 1e-3]);
+        assert!(
+            (g[4] - 1e-3 * s).abs() < 1e-18 && (g[5] - 1e-3 * s).abs() < 1e-18,
+            "{g:?}"
+        );
+        assert!(g[3].abs() < 1e-18);
     }
 }

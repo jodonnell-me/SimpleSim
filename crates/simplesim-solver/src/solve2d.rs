@@ -27,7 +27,7 @@ use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
     Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
-    internal_force_2d, nodal_stress_2d, stiffness_2d,
+    internal_force_2d, nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
 };
 use crate::free_parts::{self, FreePartsUsed};
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
@@ -453,6 +453,7 @@ pub(crate) fn solve_2d(
 
     // Stresses at nodes (averaged over the elements around each node) and K u.
     let mut sum = vec![[0.0; 4]; n_nodes];
+    let mut strain_sum = vec![[0.0; 4]; n_nodes];
     let mut count = vec![0u32; n_nodes];
     let mut internal = vec![0.0; n_dof];
     for (e, nodes) in conn.chunks(nn).enumerate() {
@@ -465,11 +466,16 @@ pub(crate) fn solve_2d(
             ue[2 * i] = u[3 * node];
             ue[2 * i + 1] = u[3 * node + 1];
         }
-        let s = nodal_stress_2d(nn, kind, &x, &d, &ue).map_err(|err| elem_error(e, err))?;
-        for (i, si) in s.iter().enumerate() {
+        // Strain once per node, stress from it (σ = D ε as `nodal_stress_2d`; the plane
+        // stress ε_nn added by `nodal_strain_2d` meets D's zero nn column).
+        let eps = nodal_strain_2d(nn, kind, &x, m.poisson_ratio, &ue)
+            .map_err(|err| elem_error(e, err))?;
+        let s: Vec<[f64; 4]> = eps.iter().map(|ei| stress_from_strain_2d(&d, ei)).collect();
+        for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let node = nodes[i];
             for c in 0..4 {
                 sum[node][c] += si[c];
+                strain_sum[node][c] += ei[c];
             }
             count[node] += 1;
         }
@@ -485,6 +491,14 @@ pub(crate) fn solve_2d(
         .map(|(s, &c)| {
             let c = f64::from(c.max(1));
             frame.stress_to_world(s.map(|v| v / c))
+        })
+        .collect();
+    let strain: Vec<[f64; 6]> = strain_sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| {
+            let c = f64::from(c.max(1));
+            frame.strain_to_world(s.map(|v| v / c))
         })
         .collect();
     let vm = stress.iter().map(von_mises).collect();
@@ -550,6 +564,36 @@ pub(crate) fn solve_2d(
     };
     let reaction_total = to_world(r_local);
     let applied_total = to_world(applied_local);
+    // Moments: about the section origin in section axes (positions (u, v, 0)), then
+    // about the world origin: M = R m + o × F (R = [u v n]). Axisymmetric: the axial
+    // resultant acts on the axis (the radial ring forces have no resultant and no
+    // moment), so M = o × F with o on the axis.
+    let local3: Vec<Point> = local.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let moments_local = crate::reactions::fixture_moments(
+        &frames,
+        &springs,
+        &u,
+        &internal,
+        &f,
+        &local3,
+        input.fixtures.len(),
+    );
+    let normal = frame.normal();
+    let support_moments: Vec<Point> = supports_local
+        .iter()
+        .zip(&moments_local)
+        .map(|(force, m)| {
+            let fw = to_world(*force);
+            let about_origin = crate::reactions::cross(frame.origin, fw);
+            if axi {
+                about_origin
+            } else {
+                std::array::from_fn(|i| {
+                    m[0] * frame.u[i] + m[1] * frame.v[i] + m[2] * normal[i] + about_origin[i]
+                })
+            }
+        })
+        .collect();
     let support_reactions = supports_local.into_iter().map(to_world).collect();
     let displacement = (0..n_nodes)
         .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
@@ -558,6 +602,8 @@ pub(crate) fn solve_2d(
         displacement,
         stress,
         von_mises: vm,
+        strain,
+        support_moments,
         reaction_total,
         applied_total,
         support_reactions,

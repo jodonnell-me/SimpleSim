@@ -246,31 +246,7 @@ fn mesh_in_session(
         return Err(MeshError::Input("The part has no size.".into()));
     }
     let size = match settings.size {
-        MeshSize::Auto => {
-            // Thin walls need a finer size than the whole-part rule gives. When they
-            // cannot be measured the plain size is used, and the user is told.
-            match thickness::min_wall_thickness(s, volume, diag) {
-                Ok(None) => auto_size(diag),
-                Ok(Some(wall)) => match s.occ_mass(3, volume) {
-                    Ok(vol) => {
-                        let (size, capped) = auto_size_detail(diag, Some(wall), Some(vol));
-                        if capped {
-                            notes.push(COARSE_NOTE.to_owned());
-                        }
-                        size
-                    }
-                    Err(_) => {
-                        notes.push(UNMEASURED_NOTE.to_owned());
-                        auto_size(diag)
-                    }
-                },
-                Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
-                Err(_) => {
-                    notes.push(UNMEASURED_NOTE.to_owned());
-                    auto_size(diag)
-                }
-            }
-        }
+        MeshSize::Auto => automatic_size_in(s, volume, diag, &mut notes)?,
         MeshSize::Value { size } => size,
     };
     let min_size = controls::effective_min_size(settings, size);
@@ -323,6 +299,69 @@ fn mesh_in_session(
     let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
     mesh.notes = notes;
     Ok(mesh)
+}
+
+/// The automatic element size (mm) of the solid `volume` with bounding-box diagonal
+/// `diag`: the plain rule, made finer for thin walls (see [`auto_size_for_wall`]). Notes
+/// about walls that could not be measured go to `notes`.
+fn automatic_size_in(
+    s: &mut Session,
+    volume: i32,
+    diag: f64,
+    notes: &mut Vec<String>,
+) -> Result<f64, MeshError> {
+    // Thin walls need a finer size than the whole-part rule gives. When they
+    // cannot be measured the plain size is used, and the user is told.
+    Ok(match thickness::min_wall_thickness(s, volume, diag) {
+        Ok(None) => auto_size(diag),
+        Ok(Some(wall)) => match s.occ_mass(3, volume) {
+            Ok(vol) => {
+                let (size, capped) = auto_size_detail(diag, Some(wall), Some(vol));
+                if capped {
+                    notes.push(COARSE_NOTE.to_owned());
+                }
+                size
+            }
+            Err(_) => {
+                notes.push(UNMEASURED_NOTE.to_owned());
+                auto_size(diag)
+            }
+        },
+        Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
+        Err(_) => {
+            notes.push(UNMEASURED_NOTE.to_owned());
+            auto_size(diag)
+        }
+    })
+}
+
+/// The element size (mm) the automatic setting gives for `part`, as the mesher would
+/// choose it (thin walls included), without meshing. For the label of the size slider.
+pub fn automatic_element_size(part: &Part) -> Result<f64, MeshError> {
+    let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
+    let file = TempFile::write(&ext, &part.step.bytes)?;
+    let mut s = Session::new()?;
+    let result = (|| {
+        let mut volumes = open_solid(&mut s, file.path(), false)?;
+        if volumes.is_empty() {
+            volumes = open_solid(&mut s, file.path(), true)?;
+        }
+        let [(_, volume)] = volumes.as_slice() else {
+            return Err(MeshError::Input("Expected exactly one solid body.".into()));
+        };
+        let (lo, hi) = s.bounding_box(-1, -1)?;
+        let diag = norm(sub(hi, lo));
+        if !(diag > 0.0 && diag.is_finite()) {
+            return Err(MeshError::Input("The part has no size.".into()));
+        }
+        automatic_size_in(&mut s, *volume, diag, &mut Vec::new())
+    })();
+    let _ = s.clear();
+    if matches!(result, Err(MeshError::Gmsh(_))) {
+        // A failed read can leave the STEP parser unusable for later files.
+        let _ = s.reset();
+    }
+    result
 }
 
 /// Convert Gmsh's node tags and element lists into an [`FeMesh`]: compact node numbers

@@ -1259,11 +1259,19 @@ pub fn frame(app: &mut SimpleSimApp) {
                     toggle_pick(picks, edge);
                 }
             }
+            Some(Editor::Mesh(editor)) => {
+                if let Some(picks) = editor.edges_mut() {
+                    toggle_pick(picks, edge);
+                }
+            }
             Some(_) => {}
         }
     }
     app.section.edge_selection = match app.setup.editor.as_ref() {
         Some(Editor::Edge(editor)) => editor.picks().cloned().unwrap_or_default(),
+        Some(Editor::Mesh(editor)) if app.settings.mode == crate::settings::UiMode::Advanced => {
+            editor.all_edges()
+        }
         Some(_) => BTreeSet::new(),
         None => app.section.idle_edges.clone(),
     };

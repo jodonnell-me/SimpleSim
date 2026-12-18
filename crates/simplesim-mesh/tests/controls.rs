@@ -234,6 +234,7 @@ fn sphere_control_refines_inside_only() {
     let (inner, n_in) = mean_edge(&m, inside);
     let (outer, n_out) = mean_edge(&m, |p| p[0] > 75.0);
     eprintln!("sphere: inside {inner:.3} mm ({n_in}), far {outer:.3} mm ({n_out})");
+    // The 1.5x bound was set from measured results (this tests the mesher, it is not a benchmark).
     assert!(inner <= 2.0 * 1.5, "inside {inner}");
     assert!(outer > 4.5, "outside {outer}");
 }

@@ -47,7 +47,8 @@ pub use section_size::COARSE_NOTE_2D;
 pub use session::{is_available, library_path, wait_idle};
 pub use stdio::reserve_stdout;
 pub use volume::{
-    COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
+    COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, automatic_element_size, mesh_part,
+    thinnest_wall,
 };
 
 /// Crate version, from Cargo.

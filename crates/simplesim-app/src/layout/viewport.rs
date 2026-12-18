@@ -12,11 +12,10 @@ use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{PartState, StandardView, shown_part, symbols_for};
 
 /// Heads-up buttons that arrive in a later version, in display order.
-const LATER: [(&str, &str); 6] = [
+const LATER: [(&str, &str); 5] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
     (icons::PALETTE, "Style"),
-    (icons::CROSSHAIR, "Max/min"),
     (icons::CUBE_FOCUS, "View cube"),
     (icons::CUBE_TRANSPARENT, "Transparency"),
 ];
@@ -87,7 +86,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
 }
 
-/// The heads-up buttons. Active in M1: Symbols, Deformed (only with results), Fit and Iso.
+/// The heads-up buttons. Active: Symbols, Deformed and Max/min (only with results), Fit and Iso.
 fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     let symbols_icon = if app.view.show_symbols {
         icons::EYE
@@ -126,6 +125,22 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         .clicked()
     {
         app.view.zoom_to_fit();
+    }
+    let pins_hint = if app.settings.max_min_pins {
+        "Max/min: hide the highest and lowest value pins"
+    } else {
+        "Max/min: show pins on the highest and lowest value"
+    };
+    let pins = ui
+        .add_enabled(
+            has_results,
+            Button::new(RichText::new(icons::CROSSHAIR).size(14.0))
+                .selected(app.settings.max_min_pins),
+        )
+        .on_hover_text(pins_hint)
+        .on_disabled_hover_text("Max/min: available once there are results");
+    if pins.clicked() {
+        app.settings.max_min_pins = !app.settings.max_min_pins;
     }
     if ui
         .add(Button::new(RichText::new(icons::CUBE).size(14.0)))

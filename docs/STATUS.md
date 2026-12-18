@@ -13,8 +13,8 @@ crash recovery (#117), export (#118), animation and mesh quality plot (#119), pr
 stresses / Tresca / brittle safety factors (#120), STEP re-import (#121).
 
 **Next: M5 — Studies** (study manager with cells, link by drag / copy by Ctrl+drag,
-compare studies side by side, automatic re-run). Ask the owner multiple-choice questions
-about the study manager layout before building (open question: none yet — add one).
+compare studies side by side, automatic re-run). Before building, ask the owner multiple-choice
+questions about the study manager layout and record them in docs/OPEN_QUESTIONS.md.
 
 Known follow-ups (not blocking):
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,

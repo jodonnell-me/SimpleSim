@@ -91,6 +91,9 @@ const ASM2: &str = "ASM Handbook Vol. 2, Properties and Selection: Nonferrous Al
 /// Same, flagged as not yet checked against the book.
 const ASM2_CHECK: &str = "ASM Handbook Vol. 2, Properties and Selection: Nonferrous Alloys and Special-Purpose Materials. Typical value, to be checked.";
 /// Generic injection-moulding datasheet note for the plastics.
+/// Note for the dry nylons: humid (conditioned) nylon is much softer.
+const NYLON_CHECK: &str = "Typical published datasheet values for a general-purpose moulding grade, dry as moulded (makers' datasheets). Nylon absorbs water: humid (conditioned) nylon has a Young's modulus of only about 1000-1800 MPa and lower strength. Typical value, to be checked.";
+
 const PLASTIC_CHECK: &str = "Typical published datasheet values for a general-purpose moulding grade (makers' datasheets); grades vary. Typical value, to be checked.";
 
 /// The whole table, in display order.
@@ -135,7 +138,7 @@ fn rows() -> Vec<Row> {
             4430.0,
             Some(880.0),
             950.0,
-            "MMPDS (successor to MIL-HDBK-5) and ASM Handbook Vol. 2, annealed Ti-6Al-4V (typical room-temperature values).",
+            "ASM Handbook Vol. 2, annealed Ti-6Al-4V (typical room-temperature values; MMPDS gives design minimums, which are lower). Typical value, to be checked.",
         ),
         row(
             M,
@@ -185,7 +188,7 @@ fn rows() -> Vec<Row> {
             2700.0,
             Some(260.0),
             310.0,
-            "Minimum values from EN 485-2 / EN 573 for 6082-T6 (E, density typical). Typical value, to be checked.",
+            "Typical values for 6082-T6, close to the EN 485-2 minimums (about 250-255 MPa yield); E and density typical. Typical value, to be checked.",
         ),
         row(
             M,
@@ -225,7 +228,7 @@ fn rows() -> Vec<Row> {
             7200.0,
             None,
             214.0,
-            "ASTM A48 class 30 minimum tensile strength; ASM Handbook Vol. 1 for E and density. Brittle: no yield point, and much stronger in compression. Typical value, to be checked.",
+            "ASTM A48 class 30 (minimum tensile 207 MPa; the 214 MPa used is the ASM typical value); ASM Handbook Vol. 1 for E and density. Brittle: no yield point, and much stronger in compression. Typical value, to be checked.",
         ),
         // Plastics.
         row(
@@ -256,7 +259,7 @@ fn rows() -> Vec<Row> {
             1140.0,
             Some(75.0),
             80.0,
-            PLASTIC_CHECK,
+            NYLON_CHECK,
         ),
         row(
             P,
@@ -266,7 +269,7 @@ fn rows() -> Vec<Row> {
             1140.0,
             Some(80.0),
             85.0,
-            PLASTIC_CHECK,
+            NYLON_CHECK,
         ),
         row(
             P,
@@ -397,7 +400,7 @@ fn rows() -> Vec<Row> {
             1210.0,
             Some(8.0),
             35.0,
-            "Typical values for printed TPU 95A (e.g. Ultimaker TPU 95A technical data sheet). Rubbery: results are only indicative because the material is not linear. Typical value, to be checked.",
+            "Typical values for printed TPU 95A (e.g. Ultimaker TPU 95A technical data sheet). Rubbery: results are only indicative because the material is not linear; weaker across layers. Typical value, to be checked.",
         ),
         row(
             D,
@@ -514,11 +517,7 @@ mod tests {
             );
         }
         for (_, m) in all.iter().filter(|(g, _)| *g == MaterialGroup::Printing3d) {
-            assert!(
-                reference(m).contains("weaker across layers") || reference(m).contains("Rubbery"),
-                "{}",
-                m.name
-            );
+            assert!(reference(m).contains("weaker across layers"), "{}", m.name);
         }
     }
 

@@ -8,7 +8,7 @@
 //! that section.
 
 use crate::command::CellKind;
-use crate::ids::{SectionId, StudyId};
+use crate::ids::{PartId, SectionId, StudyId};
 use crate::model::{Dimension, ElementOrder, MeshSize, Project, Study, Target};
 use crate::units::Quantity;
 
@@ -27,6 +27,9 @@ pub fn link_check(p: &Project, from: StudyId, to: StudyId, cell: CellKind) -> Re
     let (src_2d, dst_2d) = (src.dimension.is_2d(), dst.dimension.is_2d());
     if src_2d != dst_2d {
         return Err(kind_mismatch(cell, src_2d));
+    }
+    if !dst_2d {
+        check_3d(p, src, dst, cell)?;
     }
     if dst_2d {
         check_2d(p, src, dst, cell)?;
@@ -73,6 +76,126 @@ fn capitalise(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+/// The part a face target is on (face targets only).
+fn target_part(p: &Project, t: &Target) -> Option<PartId> {
+    match t {
+        Target::Faces { part, .. } => Some(*part),
+        Target::FaceGroup { group } => p.face_group(*group).map(|g| g.part),
+        _ => None,
+    }
+}
+
+/// Descriptions of the fixtures, loads or mesh controls of `study`'s `cell` that sit on
+/// faces of a part other than `part`.
+fn on_other_part(
+    p: &Project,
+    study: &Study,
+    cell: CellKind,
+    part: PartId,
+) -> Vec<(String, PartId)> {
+    let mut out = Vec::new();
+    let mut check = |what: String, t: &Target| {
+        if let Some(on) = target_part(p, t)
+            && on != part
+        {
+            out.push((what, on));
+        }
+    };
+    match cell {
+        CellKind::Fixtures => {
+            for f in p
+                .fixture_cell(study.fixture_cell)
+                .map_or(&[][..], |c| &c.fixtures)
+            {
+                check(format!("Fixture '{}'", f.name), &f.target);
+            }
+        }
+        CellKind::Loads => {
+            for l in p.load_cell(study.load_cell).map_or(&[][..], |c| &c.loads) {
+                check(format!("Load '{}'", l.name), &l.target);
+            }
+        }
+        CellKind::Mesh => {
+            for c in p
+                .mesh_cell(study.mesh_cell)
+                .map_or(&[][..], |c| &c.settings.controls[..])
+            {
+                if let crate::model::MeshRegion::Target { target } = &c.region {
+                    check("A mesh control".to_string(), target);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Plain-English problems for a 3D study whose fixtures, loads or mesh controls sit on
+/// faces of a part other than the study's own. The solver would apply them to the faces
+/// of the study's part with the same numbers, so a run refuses instead.
+pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
+    let Some(s) = p.study(study) else {
+        return Vec::new();
+    };
+    let Some(part) = s.part else {
+        return Vec::new();
+    };
+    let own = p.part(part).map_or_else(String::new, |x| x.name.clone());
+    let mut out = Vec::new();
+    for kind in [CellKind::Fixtures, CellKind::Loads, CellKind::Mesh] {
+        for (what, on) in on_other_part(p, s, kind, part) {
+            let other = p
+                .part(on)
+                .map_or_else(|| on.to_string(), |x| x.name.clone());
+            out.push(format!(
+                "{what} is on part '{other}', but this study analyses part '{own}'."
+            ));
+        }
+    }
+    out
+}
+
+/// The rules for two 3D studies: face targets must belong to the target's part.
+fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
+    match cell {
+        CellKind::Fixtures | CellKind::Loads | CellKind::Mesh => {
+            if let Some(part) = dst.part
+                && !on_other_part(p, src, cell, part).is_empty()
+            {
+                let what = match cell {
+                    CellKind::Fixtures => "These fixtures are",
+                    CellKind::Loads => "These loads are",
+                    _ => "These mesh settings are",
+                };
+                return Err(format!("{what} on another part. Link the Geometry first."));
+            }
+        }
+        CellKind::Geometry => {
+            if let Some(part) = src.part {
+                let mut kinds = Vec::new();
+                for (kind, name) in [
+                    (CellKind::Fixtures, "fixtures"),
+                    (CellKind::Loads, "loads"),
+                    (CellKind::Mesh, "mesh controls"),
+                ] {
+                    if !on_other_part(p, dst, kind, part).is_empty() {
+                        kinds.push(name);
+                    }
+                }
+                if !kinds.is_empty() {
+                    return Err(format!(
+                        "'{}' has {} on faces of its own part. Link or copy its Fixtures, Loads and Mesh after the Geometry, or delete them first.",
+                        dst.name,
+                        kinds.join(" and ")
+                    ));
+                }
+            }
+        }
+        CellKind::Material => {}
+    }
+    Ok(())
+}
+
 /// The rules for two 2D studies.
 fn check_2d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
     match cell {
@@ -87,6 +210,38 @@ fn check_2d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(),
                 return Err(format!(
                     "The 2D shape '{}' has no symmetry axis, which '{}' (axisymmetric) needs.",
                     section.name, dst.name
+                ));
+            }
+            let mut kinds = Vec::new();
+            let on_old = |t: &Target| match t {
+                Target::Edges { section, .. } => Some(*section) != src.section,
+                Target::EdgeGroup { group } => {
+                    p.edge_group(*group).map(|g| g.section) != src.section
+                }
+                _ => false,
+            };
+            if p.fixture_cell(dst.fixture_cell)
+                .is_some_and(|c| c.fixtures.iter().any(|f| on_old(&f.target)))
+            {
+                kinds.push("fixtures");
+            }
+            if p.load_cell(dst.load_cell)
+                .is_some_and(|c| c.loads.iter().any(|l| on_old(&l.target)))
+            {
+                kinds.push("loads");
+            }
+            if p.mesh_cell(dst.mesh_cell).is_some_and(|c| {
+                c.settings.controls.iter().any(|m| {
+                    matches!(&m.region, crate::model::MeshRegion::Target { target } if on_old(target))
+                })
+            }) {
+                kinds.push("mesh controls");
+            }
+            if !kinds.is_empty() {
+                return Err(format!(
+                    "'{}' has {} on edges of its own 2D shape. Link or copy its Fixtures, Loads and Mesh after the Geometry, or delete them first.",
+                    dst.name,
+                    kinds.join(" and ")
                 ));
             }
             Ok(())

@@ -243,7 +243,12 @@ fn geometry_link_refused_when_own_fixtures_sit_on_the_old_shape() {
     let sq = section_of(w.s.project(), w.q);
     w.s.apply(edge_fixture(w.q, sq)).unwrap();
     let err = link_check(w.s.project(), w.p, w.q, CellKind::Geometry).unwrap_err();
-    assert!(err.contains("is on section"), "{err}");
+    assert!(
+        err.contains(
+            "'Q' has fixtures on edges of its own 2D shape. Link or copy its Fixtures, Loads and Mesh after the Geometry, or delete them first."
+        ),
+        "{err}"
+    );
 }
 
 #[test]
@@ -470,5 +475,72 @@ fn summaries_in_mm_and_inches() {
     assert_eq!(
         sum(w.s.project(), w.p, CellKind::Mesh),
         "High (Tri6), 0.2 in"
+    );
+}
+
+#[test]
+fn three_d_cells_must_match_the_part() {
+    let mut w = world();
+    let o =
+        w.s.apply(Command::AddPart {
+            name: "Other".into(),
+            step: StepFile::new("other.step", b"y".to_vec()),
+            faces: vec![face(1)],
+        })
+        .unwrap();
+    let other = PartId(o.created[0]);
+    // B moves to the other part; A keeps fixtures on part 1.
+    w.s.apply(Command::SetStudyPart {
+        study: w.b,
+        part: Some(other),
+    })
+    .unwrap();
+    w.s.apply(Command::AddFixture {
+        study: w.a,
+        name: "Base".into(),
+        target: Target::Faces {
+            part: PartId(1),
+            faces: vec![FaceId(1)],
+        },
+        kind: FixtureKind::Fixed,
+    })
+    .unwrap();
+    refused(
+        &mut w.s,
+        link(w.a, w.b, CellKind::Fixtures),
+        "These fixtures are on another part. Link the Geometry first.",
+    );
+    refused(
+        &mut w.s,
+        Command::CopyCell {
+            from_study: w.a,
+            to_study: w.b,
+            cell: CellKind::Fixtures,
+        },
+        "on another part",
+    );
+    // Empty cells are fine.
+    w.s.apply(link(w.a, w.b, CellKind::Loads)).unwrap();
+    // Geometry link over a study whose own fixtures sit on its old part.
+    w.s.apply(Command::AddFixture {
+        study: w.b,
+        name: "Own".into(),
+        target: Target::Faces {
+            part: other,
+            faces: vec![FaceId(1)],
+        },
+        kind: FixtureKind::Fixed,
+    })
+    .unwrap();
+    refused(
+        &mut w.s,
+        link(w.a, w.b, CellKind::Geometry),
+        "'B' has fixtures on faces of its own part.",
+    );
+    // The other way round is refused too: A's fixtures are on part 1.
+    refused(
+        &mut w.s,
+        link(w.b, w.a, CellKind::Geometry),
+        "'A' has fixtures on faces of its own part.",
     );
 }

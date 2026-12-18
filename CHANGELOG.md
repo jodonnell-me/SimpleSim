@@ -3,6 +3,8 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Local mesh controls** now shape the mesh. A control on faces (3D) or edges (2D), a sphere (a circle on a 2D shape) or a box (a rectangle) asks for a smaller element size there; the size grows back to the overall size at the control's growth rate. Several controls work together (the smallest size wins). A control finer than the smallest allowed element size, or not finer than the overall size, is not silently changed: the mesh carries a note saying so. A control with a size or radius of zero, a growth rate of 1 or less, or a box with no volume is refused with a plain message before the run. No file-format change.
+- Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
 - **Hinge, Prescribed displacement and Elastic support** in the Fixture ▾ menu, and **Torque** and **Bearing load** in the Load ▾ menu (M6). Each editor works like the others: pick faces, fill in the values, OK (one undo step) or Cancel (changes nothing); double-click the item in the work tree to change it. Values are typed in your display units (mm, inch or metre; N, lbf; MPa, psi, Pa) and stored in mm, N and MPa.
   - *Hinge*: round faces only (a hole or a pin). Picking a flat face shows "A hinge needs round faces…" and OK stays greyed.
   - *Prescribed displacement*: tick a direction to set it ("Displacement in X (UX)"); an unticked direction stays free; a ticked 0 holds that direction still. In a 2D study the directions are right / up on screen (axisymmetric: radial / axial).

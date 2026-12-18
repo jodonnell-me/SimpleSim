@@ -29,6 +29,7 @@ use simplesim_core::{
 };
 
 use crate::MeshError;
+use crate::controls;
 use crate::fit::{
     EdgeFingerprintInput, V, add, cross, dot, edge_fingerprint, norm, scale, snapped, sub, unit,
 };
@@ -794,7 +795,14 @@ pub fn mesh_section(
         check_stored_edges(section, &cut.edges)?;
         check_cancel(control)?;
         set_progress(control, 0.1);
-        let mut mesh = mesh_cut(s, &cut, settings, section.axis.is_some(), control)?;
+        let mut mesh = mesh_cut(
+            s,
+            &cut,
+            section.id,
+            settings,
+            section.axis.is_some(),
+            control,
+        )?;
         let mut notes = cut.notes;
         notes.append(&mut mesh.notes);
         mesh.notes = notes;
@@ -834,6 +842,7 @@ fn check_stored_edges(section: &Section, found: &[CutEdge]) -> Result<(), MeshEr
 fn mesh_cut(
     s: &mut Session,
     cut: &Cut,
+    section_id: simplesim_core::SectionId,
     settings: &MeshSettings,
     axisymmetric: bool,
     control: &RunControl,
@@ -861,8 +870,21 @@ fn mesh_cut(
         }
         MeshSize::Value { size } => (size, Vec::new()),
     };
-    let min_size = settings.min_size.unwrap_or(size / 10.0).min(size);
-    set_spot_field(s, &cut.frame, &spots, size, min_size)?;
+    let min_size = controls::effective_min_size(settings, size);
+    let mut fields = spot_fields(s, &cut.frame, &spots, size, min_size)?;
+    let scope = controls::Scope::Section {
+        section: section_id,
+        edges: cut.edges.iter().map(|e| (e.edge.id, e.tag)).collect(),
+    };
+    fields.extend(controls::add_fields(
+        s,
+        &scope,
+        &settings.controls,
+        size,
+        min_size,
+        &mut notes,
+    )?);
+    controls::set_background(s, &fields)?;
     // Gmsh options persist between runs, so set every one we rely on.
     s.set_number("Mesh.MeshSizeMax", size)?;
     s.set_number("Mesh.MeshSizeMin", min_size)?;
@@ -902,17 +924,18 @@ fn mesh_cut(
     Ok(mesh)
 }
 
-/// Make the finer spots of the automatic 2D size Gmsh's background size: one ball per
-/// spot (its size inside, growing by [`GRADING`] of the distance to `size` outside), the
-/// smallest of them wins. Spots are never finer than `min_size`. Nothing is set without
-/// spots. The fields belong to the model, which `with_part` clears afterwards.
-fn set_spot_field(
+/// Make one Gmsh ball field per finer spot of the automatic 2D size (its size inside,
+/// growing by [`GRADING`] of the distance to `size` outside) and return their tags; the
+/// caller makes the smallest of them (and of the mesh controls) the background size.
+/// Spots are never finer than `min_size`. The fields belong to the model, which
+/// `with_part` clears afterwards.
+fn spot_fields(
     s: &mut Session,
     frame: &PlaneFrame,
     spots: &[Spot],
     size: f64,
     min_size: f64,
-) -> Result<(), MeshError> {
+) -> Result<Vec<f64>, MeshError> {
     let mut balls: Vec<f64> = Vec::with_capacity(spots.len());
     for spot in spots {
         let inner = spot.size.max(min_size);
@@ -930,12 +953,7 @@ fn set_spot_field(
         s.field_set_number(b, "ZCenter", c[2])?;
         balls.push(f64::from(b));
     }
-    if balls.is_empty() {
-        return Ok(());
-    }
-    let min = s.field_add("Min")?;
-    s.field_set_numbers(min, "FieldsList", &balls)?;
-    s.field_set_as_background(min)
+    Ok(balls)
 }
 
 /// Convert Gmsh's nodes and elements into a 2D [`FeMesh`]: compact node numbers (in tag

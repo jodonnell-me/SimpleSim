@@ -9,6 +9,8 @@
 //! process-wide lock.
 
 mod build;
+mod controls;
+mod estimate;
 mod ffi;
 mod fit;
 mod import;
@@ -26,6 +28,7 @@ mod volume;
 pub mod testing;
 
 pub use build::{Solid, build_step};
+pub use estimate::estimate_element_count;
 pub use import::{ImportedPart, import_cad};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,

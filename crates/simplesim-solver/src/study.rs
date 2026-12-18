@@ -155,8 +155,17 @@ fn run_with(
         p.stage = Stage::Meshing;
         p.fraction = 0.0;
     });
+    if let Some(problem) =
+        simplesim_core::mesh_control_problems(&mesh_cell.settings, &format!("'{}'", mesh_cell.name))
+            .into_iter()
+            .next()
+    {
+        return Err(RunError::Mesh(problem));
+    }
+    // The mesher gets plain face and edge lists, not groups.
+    let mesh_settings = project.resolve_mesh_settings(&mesh_cell.settings);
     let t0 = Instant::now();
-    let mesh = mesher(part, &mesh_cell.settings).map_err(|e| {
+    let mesh = mesher(part, &mesh_settings).map_err(|e| {
         if control.is_cancelled() {
             RunError::Cancelled
         } else {

@@ -551,6 +551,24 @@ fn a_cantilever_from_import_to_results() {
     c.ok("redo", json!({}));
     let info = c.ok("project_info", json!({}));
     assert_eq!(info["studies"][0]["loads"].as_array().unwrap().len(), 1);
+
+    // Soft springs on (#157): the run and the summary always list the check line that
+    // says so, not only when it warns.
+    c.ok("set_solver_settings", json!({"free_parts": "soft_springs"}));
+    let run = c.ok("run_study", json!({}));
+    let summary = c.ok("results_summary", json!({}));
+    for v in [&run, &summary] {
+        let lines: Vec<&str> = v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["text"].as_str().unwrap())
+            .collect();
+        assert!(
+            lines.iter().any(|t| t.contains("Soft springs on")),
+            "{lines:?}"
+        );
+    }
 }
 
 #[test]

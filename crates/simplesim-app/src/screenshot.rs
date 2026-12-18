@@ -537,6 +537,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_CUBE") {
+        // For checks: the view cubes and the Section panel (see `screenshot_cube`).
+        return crate::screenshot_cube::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_DIAGRAM") {
         // For checks: the Diagram window next to the 3D view (see `screenshot_diagram`).
         return crate::screenshot_diagram::run(out, loaded, &text, solve);

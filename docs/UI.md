@@ -13,8 +13,8 @@
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
 │ Work tree    │ Part info     [scale][section][style][sym] │ [Results][Agent][Props][Mat] │
-│ ▸ Part       │ [deformed][fit][max/min]      [iso] [cube] │                              │
-│ ▸ Material   │                                            │  tab content                 │
+│ ▸ Part       │ [deformed][fit][max/min]            ⬡cube  │                              │
+│ ▸ Material   │                                    (corner)│  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
 │ ▸ Loads      │                                            │                              │
 │ ▸ Mesh       │                                            │                              │
@@ -55,7 +55,13 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Part info** (top left): part name, material, study status.
 - **Heads-up buttons** (top): scale readout/options, section view, display style (shaded /
   with edges / wireframe / mesh), show/hide load and fixture symbols, deformed shape on/off
-  with scale, zoom to fit, max/min markers, isometric view, view cube (top right).
+  with scale, zoom to fit, max/min markers, isometric view, view cube button.
+- **Corner cube** (top right of the 3D view, always shown): a small view cube that turns
+  with the model. Click a face, edge or corner to look at it; drag it with the left mouse
+  button to turn the model live (left/right about Z, up/down to tilt; Z stays up, the same
+  feel as middle-drag). The Section panel and the Iso / clip panel, which open in the
+  same corner, take priority: while one is open the corner cube is hidden. It is not
+  shown in the flat view of a 2D study.
 - **Triad** (bottom left), Z up.
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
@@ -127,7 +133,10 @@ SolidWorks defaults, all rebindable in Settings:
 - Ctrl+1…7 standard views. Ctrl+N/O/S new/open/save. Ctrl+Z/Y undo/redo.
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
-- **Space** — orientation popup with a clickable view cube (faces, edges, corners).
+- **Space** — orientation popup with a clickable view cube (faces, edges, corners). Drag
+  the cube (here or in the corner) with the left button to rotate the model; a click
+  without movement picks the place. A drag does not close the popup; a click on a place
+  does, and so does Esc or a click outside.
 - While an editor is open, clicking a face adds it, and clicking a picked face again removes it (like SolidWorks); Ctrl-click does the same. Outside an editor a plain click selects just that face and Ctrl-click adds or removes. Alt-click hides a face while picking.
 
 ## Right-click menus

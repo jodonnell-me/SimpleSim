@@ -633,3 +633,84 @@ fn solve_includes_the_weight_of_a_gravity_load() {
     }
     assert!(text.contains("\u{2713} Forces balance ("), "{text}");
 }
+
+/// Makes a project holding a 100 x 20 x 10 mm steel box (built with the OpenCASCADE
+/// kernel) and returns its path.
+fn measure_project(dir: &Path) -> PathBuf {
+    let solid = simplesim_mesh::Solid::cuboid([0.0; 3], [100.0, 20.0, 10.0]);
+    fs::write(
+        dir.join("block.step"),
+        simplesim_mesh::build_step(&solid).unwrap(),
+    )
+    .unwrap();
+    let project_file = new_project(dir, "block.ssim");
+    let script = write_script(
+        dir,
+        &json!([
+            { "step": "import_step", "name": "Block", "path": "block.step" },
+            { "command": "add_material", "material": steel() },
+            { "command": "new_study", "name": "Static 1", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+            { "command": "set_study_material", "study": 3, "material": 2 }
+        ]),
+    );
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    project_file
+}
+
+#[test]
+fn measure_gives_the_volume_and_mass_of_the_part() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let project = measure_project(dir.path());
+    let o = cli(&["measure", s(&project)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("Volume: 20000 mm³"), "{text}");
+    // 20 000 mm^3 x 7.85e-9 t/mm^3 = 1.57e-4 t = 0.157 kg.
+    assert!(text.contains("Mass: 0.157 kg"), "{text}");
+    assert!(text.contains("Surface area: 6400 mm²"), "{text}");
+}
+
+#[test]
+fn measure_two_faces_gives_distance_and_angle() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let project = measure_project(dir.path());
+    // Find the two end faces from the list: the ones with an area of 200 mm².
+    let list = stdout(&cli(&["measure", s(&project), "list"]));
+    let ends: Vec<&str> = list
+        .lines()
+        .filter(|l| l.contains("area 200.0000"))
+        .filter_map(|l| l.trim().split(' ').next())
+        .collect();
+    assert_eq!(ends.len(), 2, "{list}");
+    assert!(
+        list.contains("Edges:") && list.contains("Corners:"),
+        "{list}"
+    );
+    let o = cli(&["measure", s(&project), ends[0], ends[1]]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("Shortest distance: 100 mm"), "{text}");
+    assert!(text.contains("Angle: 0 °"), "{text}");
+    assert!(text.contains("Area: 200 mm²"), "{text}");
+    assert!(text.contains("Perimeter: 60 mm"), "{text}");
+}
+
+#[test]
+fn measure_rejects_a_bad_pick_and_a_missing_number() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let project = measure_project(dir.path());
+    assert_eq!(code(&cli(&["measure", s(&project), "banana"])), 2);
+    let o = cli(&["measure", s(&project), "face:999"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("no face number 999"), "{}", stderr(&o));
+}

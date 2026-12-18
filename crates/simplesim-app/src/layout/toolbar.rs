@@ -140,7 +140,11 @@ pub fn groups() -> Vec<Group> {
         },
         Group {
             rows: vec![
-                vec![Entry::Button(button("Measure", icons::RULER, None))],
+                vec![Entry::Button(button(
+                    "Measure",
+                    icons::RULER,
+                    Some(Action::Measure),
+                ))],
                 vec![Entry::Button(button("Compare", icons::SIDEBAR, None))],
             ],
         },
@@ -246,7 +250,6 @@ mod tests {
             "Diagram",
             "Face group",
             "Hinge",
-            "Measure",
             "New study",
             "Remote load",
             "Torque",
@@ -288,6 +291,7 @@ mod tests {
             "Run",
             "Stop",
             "Plot",
+            "Measure",
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }

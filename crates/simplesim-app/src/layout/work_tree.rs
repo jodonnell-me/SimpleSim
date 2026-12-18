@@ -39,6 +39,10 @@ pub fn panel(app: &mut SimpleSimApp, ui: &mut Ui) {
 /// The tree itself: style switch, then one entry per row. While a set-up editor is open it
 /// replaces the tree (`docs/UI.md`, "Editing an item swaps the tree for its editor").
 fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
+    if crate::measure::is_open(app) {
+        crate::measure::show(app, ui);
+        return;
+    }
     if editors::is_open(app) {
         // Keep the same height as the tree. A shorter editor would shrink the overlay, and
         // the tree would come back cut short.

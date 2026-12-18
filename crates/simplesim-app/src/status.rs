@@ -276,7 +276,7 @@ pub fn tree_rows(
         })
         .collect();
 
-    vec![
+    let mut rows = vec![
         TreeRow {
             title: "Part",
             health: part_health(project, study),
@@ -339,7 +339,49 @@ pub fn tree_rows(
             summary: "None yet".into(),
             children: Vec::new(),
         },
-    ]
+    ];
+    if let Some(row) = shape_row(project, study) {
+        rows.insert(1, row);
+    }
+    rows
+}
+
+/// The "2D shape" row of a 2D study: its section, which opens the 2D shape panel when
+/// double-clicked. `None` for a 3D study.
+fn shape_row(project: &Project, study: Option<&Study>) -> Option<TreeRow> {
+    let study = study.filter(|s| s.dimension.is_2d())?;
+    let section = study.section.and_then(|id| project.section(id));
+    let children: Vec<TreeChild> = section
+        .map(|s| TreeChild {
+            id: Some(s.id.0),
+            name: s.name.clone(),
+            summary: shape_summary(s),
+        })
+        .into_iter()
+        .collect();
+    Some(TreeRow {
+        title: "2D shape",
+        health: Health::from_bool(section.is_some()),
+        summary: match section {
+            Some(s) => shape_summary(s),
+            None => "Pick the 2D shape for this study".into(),
+        },
+        children,
+    })
+}
+
+/// One line about a section for the work tree: where it comes from and how many edges.
+fn shape_summary(section: &simplesim_core::Section) -> String {
+    let from = match &section.source {
+        simplesim_core::SectionSource::Plane { .. } => "A plane through the part",
+        simplesim_core::SectionSource::FlatFace { .. } => "A flat face",
+    };
+    let edges = section.edges.len();
+    if edges == 0 {
+        format!("{from}. Double-click to change.")
+    } else {
+        format!("{from}, {edges} edges. Double-click to change.")
+    }
 }
 
 /// The cells of a study column in the study manager: name and status.

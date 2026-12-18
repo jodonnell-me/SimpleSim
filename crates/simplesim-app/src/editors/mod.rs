@@ -15,6 +15,7 @@ pub mod fixture;
 pub mod gravity;
 pub mod load;
 pub mod mesh;
+pub mod section;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -419,6 +420,13 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
     true
 }
 
+/// Closes the set-up editor and the Measure tool before the 2D shape panel opens.
+pub fn close_for_panel(app: &mut SimpleSimApp) {
+    app.setup.editor = None;
+    app.setup.idle_selection.clear();
+    crate::measure::close(app);
+}
+
 /// Opens a new editor for the active study, showing the work tree where it appears.
 fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
     let Some(study) = app.doc.active_study() else {
@@ -426,6 +434,8 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
         return;
     };
     let editor = make(app.doc.project(), study);
+    // The 2D shape panel and an editor never stay open together.
+    section::close_panel(app);
     app.setup.editor = Some(editor);
     app.setup.idle_selection.clear();
     app.settings.tree_open = true;
@@ -589,6 +599,15 @@ fn item_state(project: &Project, id: u64) -> Option<(ItemKind, bool)> {
 /// Opens the editor for an existing fixture or load (double-click, or Edit in the menu).
 /// Items this milestone cannot edit get a plain message instead.
 pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
+    if app
+        .doc
+        .project()
+        .section(simplesim_core::SectionId(id))
+        .is_some()
+    {
+        section::open_edit(app, simplesim_core::SectionId(id));
+        return;
+    }
     if let Some(group) = app.doc.project().face_group(FaceGroupId(id)) {
         app.setup.editor = Some(Editor::FaceGroup(FaceGroupEditor::edit(group)));
         app.settings.tree_open = true;
@@ -620,6 +639,18 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
 /// The right-click menu of a fixture or load in the work tree: Edit, Suppress or
 /// Restore, Delete.
 pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
+    if app
+        .doc
+        .project()
+        .section(simplesim_core::SectionId(id))
+        .is_some()
+    {
+        if ui.button("Change the 2D shape").clicked() {
+            ui.close();
+            edit_item(app, id);
+        }
+        return;
+    }
     if let Some(name) = app
         .doc
         .project()

@@ -22,6 +22,14 @@ pub enum Action {
     Mesh,
     /// Make or change a face group.
     FaceGroup,
+    /// Start a 3D study on the shown part.
+    NewStudy3d,
+    /// Start a 2D plane-stress study (thin plate).
+    NewStudyPlaneStress,
+    /// Start a 2D plane-strain study (long body).
+    NewStudyPlaneStrain,
+    /// Start a 2D axisymmetric study (round body).
+    NewStudyAxisymmetric,
     /// Open the Measure tool.
     Measure,
     /// Run the study.
@@ -64,6 +72,10 @@ impl Action {
             Self::AddGravity => "Gravity",
             Self::Mesh => "Mesh",
             Self::FaceGroup => "Face group",
+            Self::NewStudy3d => "New 3D study",
+            Self::NewStudyPlaneStress => "New 2D study (plane stress)",
+            Self::NewStudyPlaneStrain => "New 2D study (plane strain)",
+            Self::NewStudyAxisymmetric => "New 2D study (axisymmetric)",
             Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",

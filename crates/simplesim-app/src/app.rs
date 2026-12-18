@@ -96,6 +96,8 @@ pub struct SimpleSimApp {
     pub setup: editors::Setup,
     /// The Measure tool: what is picked and the numbers read off the part.
     pub measure: crate::measure::MeasureState,
+    /// The 2D shape panel, and the 2D shape drawn for the active 2D study.
+    pub section: editors::section::SectionState,
     /// The graphics device the 3D view draws with (none in tests).
     pub render_state: Option<egui_wgpu::RenderState>,
     /// The view cube popup (Space, or the heads-up "View cube" button).
@@ -153,6 +155,7 @@ impl SimpleSimApp {
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
+            section: Default::default(),
             render_state: None,
             view_cube: Default::default(),
             shortcut_box: Default::default(),
@@ -174,6 +177,7 @@ impl SimpleSimApp {
                 self.forget_run();
                 self.setup.reset();
                 self.measure.reset();
+                self.section.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -210,6 +214,7 @@ impl SimpleSimApp {
                 _ => {
                     if !crate::measure::handle_action(self, action)
                         && !editors::handle_action(self, action)
+                        && !editors::section::handle_action(self, action)
                     {
                         self.status_note = action.not_connected_note();
                     }
@@ -246,6 +251,7 @@ impl SimpleSimApp {
                 self.forget_run();
                 self.setup.reset();
                 self.measure.reset();
+                self.section.reset();
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -532,6 +538,7 @@ impl eframe::App for SimpleSimApp {
         self.run_frame(&ctx);
         self.poll_export();
         crate::measure::frame(self, &ctx);
+        editors::section::frame(self, &ctx);
         editors::frame(self, &ctx);
         crate::measure::after_editors(self);
 

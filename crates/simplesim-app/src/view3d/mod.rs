@@ -24,6 +24,7 @@ pub mod colormap;
 pub mod parts;
 pub mod render;
 pub mod scene;
+pub mod section2d;
 pub mod slice;
 pub mod style;
 pub mod surface2d;
@@ -102,6 +103,8 @@ pub struct ViewState {
     pub style: DisplayStyle,
     /// A note about the style, drawn over the view when it cannot be shown as asked.
     pub style_note: Option<&'static str>,
+    /// The flat, face-on view of a 2D study: orbiting and the standard views are off.
+    pub flat: bool,
     /// Section view on? (Per session; not saved with the project.)
     pub section_on: bool,
     /// The section plane. Only used while `section_on`.
@@ -146,6 +149,7 @@ impl ViewState {
             animation_phase: 0.0,
             style: DisplayStyle::default(),
             style_note: None,
+            flat: false,
             section_on: false,
             section: SectionPlane {
                 axis: Axis::Z,
@@ -319,6 +323,7 @@ impl ViewState {
         self.set_results(None);
         self.show_deformed = false;
         self.animate = false;
+        self.flat = false;
         self.section_on = false;
         self.gpu.bounds = None;
         self.events.clear();

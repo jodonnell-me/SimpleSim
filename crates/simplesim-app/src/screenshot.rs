@@ -136,9 +136,9 @@ pub fn bmp_bytes(image: &Image) -> Vec<u8> {
 }
 
 /// What the screenshot shows: a project and the display mesh of its part.
-struct Loaded {
-    doc: Document,
-    part: Option<(PartId, Arc<DisplayMesh>)>,
+pub(crate) struct Loaded {
+    pub(crate) doc: Document,
+    pub(crate) part: Option<(PartId, Arc<DisplayMesh>)>,
 }
 
 /// Opens a `.ssim` or a CAD file, or starts with an empty project.
@@ -278,40 +278,63 @@ pub fn draw_legend(
     queue: &wgpu::Queue,
     spec: &LegendSpec,
 ) -> Result<(), String> {
+    draw_overlay(image, device, queue, |ui, screen| {
+        let painter = ui.ctx().layer_painter(egui::LayerId::background());
+        legend::draw(
+            &painter,
+            screen,
+            spec.plot,
+            &spec.title,
+            spec.range,
+            ColorMap::Viridis,
+            false,
+            spec.deform.as_deref(),
+        );
+    })
+}
+
+/// Paints with egui (`paint` gets a `Ui` over the whole picture and its rectangle) onto a
+/// transparent picture the same size as `image`, and lays that over `image`.
+pub fn draw_overlay(
+    image: &mut Image,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    paint: impl FnOnce(&mut egui::Ui, egui::Rect),
+) -> Result<(), String> {
     let (width, height) = (image.width, image.height);
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
+    ctx.set_theme(egui::Theme::Light);
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
     let screen =
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
-    let mut output = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        },
-        |ui| {
-            let painter = ui.ctx().layer_painter(egui::LayerId::background());
-            legend::draw(
-                &painter,
-                screen,
-                spec.plot,
-                &spec.title,
-                spec.range,
-                ColorMap::Viridis,
-                false,
-                spec.deform.as_deref(),
-            );
-        },
-    );
+    let raw = || egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    // The first frame loads the fonts; the second one is drawn.
+    let mut warmup = ctx.run_ui(raw(), |_| {});
+    let mut paint = Some(paint);
+    let mut output = ctx.run_ui(raw(), |ui| {
+        if let Some(paint) = paint.take() {
+            paint(ui, screen);
+        }
+    });
     let mut renderer = egui_wgpu::Renderer::new(
         device,
         wgpu::TextureFormat::Rgba8Unorm,
         egui_wgpu::RendererOptions::default(),
     );
-    for (id, deltas) in &output.textures_delta.set {
-        for delta in deltas {
-            renderer.update_texture(device, queue, *id, delta);
+    for frame in [&warmup, &output] {
+        for (id, deltas) in &frame.textures_delta.set {
+            for delta in deltas {
+                renderer.update_texture(device, queue, *id, delta);
+            }
         }
     }
+    warmup.textures_delta.clear();
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
     let screen_descriptor = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [width, height],
@@ -486,6 +509,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         );
     }
     let loaded = load(input)?;
+    if let Ok(text) = std::env::var("SIMPLESIM_SECTION2D") {
+        // For checks: the 2D shape view or panel (see `screenshot2d`).
+        return crate::screenshot2d::run(out, loaded, &text);
+    }
     let display = loaded
         .part
         .as_ref()

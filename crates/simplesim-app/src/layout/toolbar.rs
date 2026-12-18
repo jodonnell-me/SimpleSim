@@ -62,7 +62,28 @@ pub fn groups() -> Vec<Group> {
                     icons::UPLOAD_SIMPLE,
                     Some(Action::ImportPart),
                 ))],
-                vec![Entry::Button(button("New study", icons::PLUS_SQUARE, None))],
+                vec![Entry::Menu {
+                    label: "New study",
+                    icon: icons::PLUS_SQUARE,
+                    items: vec![
+                        button("Static (3D)", icons::CUBE, Some(Action::NewStudy3d)),
+                        button(
+                            "Static 2D — plane stress (thin plate)",
+                            icons::SQUARE,
+                            Some(Action::NewStudyPlaneStress),
+                        ),
+                        button(
+                            "Static 2D — plane strain (long body)",
+                            icons::RECTANGLE,
+                            Some(Action::NewStudyPlaneStrain),
+                        ),
+                        button(
+                            "Static 2D — axisymmetric (round body)",
+                            icons::CYLINDER,
+                            Some(Action::NewStudyAxisymmetric),
+                        ),
+                    ],
+                }],
             ],
         },
         Group {
@@ -304,7 +325,6 @@ mod tests {
             "Compare",
             "Diagram",
             "Hinge",
-            "New study",
             "Remote load",
             "Torque",
         ];
@@ -343,6 +363,8 @@ mod tests {
             "Gravity",
             "Mesh",
             "Face group",
+            "New study",
+            "Static (3D)",
             "Run",
             "Stop",
             "Plot",

@@ -2,7 +2,7 @@
 //! the answer and the forces right (after solving).
 
 use crate::constraints::NodeFrame;
-use simplesim_core::run::{Point, SolveChecks, bounds_of};
+use simplesim_core::run::{PlaneFrame, Point, SolveChecks, bounds_of};
 
 /// A rigid motion counts as free when its eigenvalue of the 6 x 6 "restraint" matrix is
 /// below this fraction of the largest one, i.e. its singular value is below 1e-6 of the
@@ -21,26 +21,26 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Eigen-decomposition of a symmetric 6 x 6 matrix by cyclic Jacobi rotations
+/// Eigen-decomposition of a symmetric N x N matrix by cyclic Jacobi rotations
 /// (Golub & Van Loan, *Matrix Computations*, 4th ed., sec. 8.5.2). Returns the
 /// eigenvalues and the matrix whose columns are the eigenvectors.
-fn jacobi_eigen(mut a: [[f64; 6]; 6]) -> ([f64; 6], [[f64; 6]; 6]) {
-    let mut v = [[0.0; 6]; 6];
+fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+    let mut v = [[0.0; N]; N];
     for (i, row) in v.iter_mut().enumerate() {
         row[i] = 1.0;
     }
     for _ in 0..60 {
-        let off: f64 = (0..6)
-            .flat_map(|i| (0..6).map(move |j| (i, j)))
+        let off: f64 = (0..N)
+            .flat_map(|i| (0..N).map(move |j| (i, j)))
             .filter(|(i, j)| i != j)
             .map(|(i, j)| a[i][j] * a[i][j])
             .sum();
-        let diag: f64 = (0..6).map(|i| a[i][i] * a[i][i]).sum();
+        let diag: f64 = (0..N).map(|i| a[i][i] * a[i][i]).sum();
         if off <= 1e-30 * diag.max(f64::MIN_POSITIVE) {
             break;
         }
-        for p in 0..5 {
-            for q in p + 1..6 {
+        for p in 0..N.saturating_sub(1) {
+            for q in p + 1..N {
                 if a[p][q] == 0.0 {
                     continue;
                 }
@@ -49,12 +49,12 @@ fn jacobi_eigen(mut a: [[f64; 6]; 6]) -> ([f64; 6], [[f64; 6]; 6]) {
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for k in 0..6 {
+                for k in 0..N {
                     let (akp, akq) = (a[k][p], a[k][q]);
                     a[k][p] = c * akp - s * akq;
                     a[k][q] = s * akp + c * akq;
                 }
-                for k in 0..6 {
+                for k in 0..N {
                     let (apk, aqk) = (a[p][k], a[q][k]);
                     a[p][k] = c * apk - s * aqk;
                     a[q][k] = s * apk + c * aqk;
@@ -135,6 +135,102 @@ pub(crate) fn free_motion_message(nodes: &[Point], frames: &[Option<NodeFrame>])
     Some(format!(
         "The part can {} \u{2014} add a fixture or roller.",
         join_phrases(&phrases)
+    ))
+}
+
+/// The 2D form of [`free_motion_message`]. `local` are the node positions in section
+/// coordinates (u, v); the frames' directions are in section axes (u, v, n), and only
+/// their in-plane parts count (the out-of-plane direction is fixed at every node by the
+/// 2D solve itself). Plane studies have three rigid motions: slides along u and v and a
+/// spin in the plane about the centroid (scaled by the part size). Axisymmetric studies
+/// have one: a slide along the axis (v); a radial shift or a spin would stretch the
+/// hoops, so they are not free. `frame` names the slides by world axis when they line up
+/// with one.
+pub(crate) fn free_motion_message_2d(
+    local: &[[f64; 2]],
+    frames: &[Option<NodeFrame>],
+    axisymmetric: bool,
+    frame: &PlaneFrame,
+) -> Option<String> {
+    let held_axially = |fr: &NodeFrame| fr.t[fr.n_free..3].iter().any(|n| n[1].abs() > 1e-9);
+    if axisymmetric {
+        return if frames.iter().flatten().any(held_axially) {
+            None
+        } else {
+            Some("The part can slide along the axis \u{2014} add a fixture or roller.".into())
+        };
+    }
+    let n = local.len().max(1) as f64;
+    let c = [
+        local.iter().map(|p| p[0]).sum::<f64>() / n,
+        local.iter().map(|p| p[1]).sum::<f64>() / n,
+    ];
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in local {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let size = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let size = if size > 0.0 { size } else { 1.0 };
+    let mut g = [[0.0; 3]; 3];
+    for (node, fr) in frames.iter().enumerate() {
+        let Some(fr) = fr else { continue };
+        let r = [local[node][0] - c[0], local[node][1] - c[1]];
+        for d in &fr.t[fr.n_free..3] {
+            // Motion (a, b, θ): u = (a − θ r_v, b + θ r_u); seen by d as d·u.
+            let row = [d[0], d[1], (r[0] * d[1] - r[1] * d[0]) / size];
+            for i in 0..3 {
+                for j in 0..3 {
+                    g[i][j] += row[i] * row[j];
+                }
+            }
+        }
+    }
+    let (values, vectors) = jacobi_eigen(g);
+    let max = values.iter().copied().fold(0.0_f64, f64::max);
+    let free: Vec<usize> = (0..3)
+        .filter(|&k| values[k].is_nan() || values[k] <= RANK_TOLERANCE * max)
+        .collect();
+    if free.is_empty() {
+        return None;
+    }
+    let mut phrases: Vec<String> = Vec::new();
+    // Free slides: the translation parts of the free motions, named per direction.
+    let mut slides: Vec<[f64; 2]> = Vec::new();
+    let mut spin = false;
+    for &k in &free {
+        let (a, b, th) = (vectors[0][k], vectors[1][k], vectors[2][k]);
+        if th * th > 0.5 {
+            spin = true;
+        } else {
+            slides.push([a, b]);
+        }
+    }
+    let axis_name = |d: [f64; 2]| -> String {
+        let w: [f64; 3] = std::array::from_fn(|i| d[0] * frame.u[i] + d[1] * frame.v[i]);
+        let len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+        match (0..3).find(|&i| len > 0.0 && w[i].abs() > 0.999 * len) {
+            Some(i) => SLIDES[i].to_string(),
+            None => "slide in the plane of the 2D shape".to_string(),
+        }
+    };
+    if slides.len() >= 2 {
+        phrases.push(axis_name([1.0, 0.0]));
+        phrases.push(axis_name([0.0, 1.0]));
+    } else if let Some(d) = slides.first() {
+        phrases.push(axis_name(*d));
+    }
+    if spin {
+        phrases.push("spin in the plane of the 2D shape".to_string());
+    }
+    phrases.dedup();
+    let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
+    Some(format!(
+        "The part can {} \u{2014} add a fixture or roller.",
+        join_phrases(&refs)
     ))
 }
 

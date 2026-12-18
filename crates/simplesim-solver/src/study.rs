@@ -1,8 +1,8 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
 use crate::solve::{SolveError, SolveInput, SolvedFields, solve};
-use simplesim_core::run::{FeMesh, RunControl, RunResults, Stage, study_inputs_hash};
-use simplesim_core::{MeshSettings, Part, Project, StudyId};
+use simplesim_core::run::{FeMesh, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash};
+use simplesim_core::{MeshSettings, Part, Project, Section, StudyId};
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
@@ -16,6 +16,13 @@ pub enum RunError {
     /// The study has no part.
     #[error("Pick a part to analyse.")]
     NoPart,
+    /// A 2D study has no 2D shape (section).
+    #[error("Pick the 2D shape for this study.")]
+    NoSection,
+    /// The study was started with the wrong kind of mesher (a 3D mesher for a 2D study
+    /// or the other way round); a program error, not a user one.
+    #[error("{0}")]
+    WrongMesher(String),
     /// The study has no material.
     #[error("Pick a material for the part.")]
     NoMaterial,
@@ -46,14 +53,66 @@ impl From<SolveError> for RunError {
     }
 }
 
-/// Runs a study: finds its part, material, fixtures and loads, makes the mesh with
+/// Runs a 3D study: finds its part, material, fixtures and loads, makes the mesh with
 /// `mesher` (progress 0 to 30 %), solves, and fills in [`RunResults`]. Progress and
-/// Cancel go through `control`.
+/// Cancel go through `control`. A 2D study is refused ([`RunError::WrongMesher`]): use
+/// [`run_study_2d`].
 pub fn run_study(
     project: &Project,
     study: StudyId,
     mesher: impl FnOnce(&Part, &MeshSettings, &RunControl) -> Result<FeMesh, String>,
     control: &RunControl,
+) -> Result<RunResults, RunError> {
+    let s = project.study(study).ok_or(RunError::NoStudy)?;
+    if s.dimension.is_2d() {
+        return Err(RunError::WrongMesher(
+            "This is a 2D study, so it needs the 2D mesher.".into(),
+        ));
+    }
+    run_with(project, study, control, |part, settings| {
+        mesher(part, settings, control)
+    })
+}
+
+/// Runs a 2D study (plane stress, plane strain or axisymmetric) like [`run_study`], with
+/// `mesh_section(part, section, settings, control)` making the Tri3 / Tri6 mesh of the
+/// study's section (nodes in world coordinates on the section plane, triangles
+/// counter-clockwise in its (u, v) axes, `edge_segs` keyed by the section's edge ids).
+/// The mesh's `plane` is set here from [`PlaneFrame::for_section`] (the mesher may leave
+/// it `None`), so (u, v) and, for axisymmetric studies, the axis are the project's.
+/// A 3D study is refused ([`RunError::WrongMesher`]).
+pub fn run_study_2d(
+    project: &Project,
+    study: StudyId,
+    mesh_section: impl FnOnce(&Part, &Section, &MeshSettings, &RunControl) -> Result<FeMesh, String>,
+    control: &RunControl,
+) -> Result<RunResults, RunError> {
+    let s = project.study(study).ok_or(RunError::NoStudy)?;
+    if !s.dimension.is_2d() {
+        return Err(RunError::WrongMesher(
+            "This is a 3D study, so it needs the 3D mesher.".into(),
+        ));
+    }
+    let section = s
+        .section
+        .and_then(|id| project.section(id))
+        .ok_or(RunError::NoSection)?;
+    let frame = PlaneFrame::for_section(project, section).ok_or_else(|| {
+        RunError::Mesh("the plane of the 2D shape is not known. Pick the 2D shape again.".into())
+    })?;
+    run_with(project, study, control, |part, settings| {
+        let mut mesh = mesh_section(part, section, settings, control)?;
+        mesh.plane = Some(frame);
+        Ok(mesh)
+    })
+}
+
+/// The shared body of [`run_study`] and [`run_study_2d`].
+fn run_with(
+    project: &Project,
+    study: StudyId,
+    control: &RunControl,
+    mesher: impl FnOnce(&Part, &MeshSettings) -> Result<FeMesh, String>,
 ) -> Result<RunResults, RunError> {
     let s = project.study(study).ok_or(RunError::NoStudy)?;
     let part = s
@@ -88,7 +147,7 @@ pub fn run_study(
         p.fraction = 0.0;
     });
     let t0 = Instant::now();
-    let mesh = mesher(part, &mesh_cell.settings, control).map_err(|e| {
+    let mesh = mesher(part, &mesh_cell.settings).map_err(|e| {
         if control.is_cancelled() {
             RunError::Cancelled
         } else {
@@ -122,6 +181,8 @@ pub fn run_study(
             fixtures,
             loads,
             face_groups: &project.face_groups,
+            dimension: s.dimension,
+            edge_groups: &project.edge_groups,
         },
         control,
     )?;
@@ -132,8 +193,7 @@ pub fn run_study(
     });
     Ok(RunResults {
         study,
-        // The solver makes 3D results only; 2D elements come with issue #106.
-        dimension: simplesim_core::Dimension::Solid3d,
+        dimension: s.dimension,
         inputs_hash,
         mesh: Arc::new(mesh),
         displacement,

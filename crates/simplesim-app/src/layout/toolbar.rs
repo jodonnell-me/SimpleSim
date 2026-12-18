@@ -157,6 +157,11 @@ pub fn groups() -> Vec<Group> {
                             icons::SHIELD_CHECK,
                             Some(Action::PlotFactorOfSafety),
                         ),
+                        button(
+                            "Mesh quality",
+                            icons::GRID_FOUR,
+                            Some(Action::PlotMeshQuality),
+                        ),
                     ],
                 }],
                 vec![Entry::Button(button("Diagram", icons::CHART_BAR, None))],

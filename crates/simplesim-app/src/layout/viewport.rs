@@ -28,6 +28,13 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let area = ui.max_rect();
     app.export.view_rect = Some(area);
 
+    // The deformation animation follows the clock; keep the frames coming while it runs.
+    if app.view.animate && app.view.showing_results() {
+        let seconds = ctx.input(|i| i.time);
+        app.view.animation_phase = crate::view3d::animation::phase_at(seconds);
+        ctx.request_repaint();
+    }
+
     // What to draw: the study's part (or the first part) once its drawing is ready.
     let project = app.doc.project();
     let id = shown_part(project, app.doc.active_study());
@@ -126,6 +133,20 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         .on_disabled_hover_text("Deformed shape: available once there are results");
     if deformed.clicked() {
         app.view.show_deformed = !app.view.show_deformed;
+    }
+    let animate = ui
+        .add_enabled(
+            has_results,
+            Button::new(RichText::new(icons::PLAY).size(14.0)).selected(app.view.animate),
+        )
+        .on_hover_text(if app.view.animate {
+            "Animate: stop the moving deformed shape"
+        } else {
+            "Animate: move the part between rest and the deformed shape"
+        })
+        .on_disabled_hover_text("Animate: available once there are results");
+    if animate.clicked() {
+        app.view.animate = !app.view.animate;
     }
     if ui
         .add(Button::new(

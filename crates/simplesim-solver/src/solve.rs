@@ -403,6 +403,32 @@ pub fn solve_with_extra_constraints(
     // Loads.
     let mut f = vec![0.0; n_dof];
     for load in input.loads.iter().filter(|l| !l.suppressed) {
+        if let LoadKind::Gravity { acceleration } = &load.kind {
+            // Body force per unit volume b = rho a (t/mm^3 x mm/s^2 = N/mm^3).
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': gravity acts on the whole part, not on faces.",
+                    load.name
+                )));
+            }
+            if !(m.density > 0.0 && m.density.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the material has no density, so gravity has no weight to apply. \
+                     Enter a density for the material.",
+                    load.name
+                )));
+            }
+            let a = [acceleration.x, acceleration.y, acceleration.z];
+            if !a.iter().all(|v| v.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the gravity direction is not a number.",
+                    load.name
+                )));
+            }
+            let b = a.map(|v| m.density * v);
+            loads::add_body_force(&mesh.nodes, &conn, nn, b, &mut f)?;
+            continue;
+        }
         let (load_of, per_face) = match &load.kind {
             LoadKind::Force {
                 direction,

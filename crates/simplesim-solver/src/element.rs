@@ -78,6 +78,23 @@ pub(crate) fn node_coords(nn: usize) -> Vec<[f64; 4]> {
     out
 }
 
+/// Shape function values N_i at volume coordinates `l`: Tet4 N_i = L_i; Tet10 corners
+/// L_i (2 L_i − 1) and mid-edges 4 L_a L_b (Zienkiewicz & Taylor, ch. 9).
+pub(crate) fn shape_values(nn: usize, l: &[f64; 4]) -> [f64; MAX_NN] {
+    let mut n = [0.0; MAX_NN];
+    if nn == 4 {
+        n[..4].copy_from_slice(l);
+    } else {
+        for i in 0..4 {
+            n[i] = l[i] * (2.0 * l[i] - 1.0);
+        }
+        for (k, [a, b]) in TET_EDGES.iter().enumerate() {
+            n[4 + k] = 4.0 * l[*a] * l[*b];
+        }
+    }
+    n
+}
+
 /// ∂N/∂(ξ, η, ζ) with L0 = 1 − ξ − η − ζ, L1 = ξ, L2 = η, L3 = ζ.
 fn shape_derivs(nn: usize, l: &[f64; 4]) -> [[f64; 3]; MAX_NN] {
     let mut dl = [[0.0; 4]; MAX_NN];

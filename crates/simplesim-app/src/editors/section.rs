@@ -729,10 +729,16 @@ impl SectionState {
 /// The face-on view of the active 2D study is on: the study is 2D and the panel is closed.
 pub fn flat_view(app: &SimpleSimApp) -> bool {
     app.section.panel.is_none()
-        && app
-            .doc
-            .active_study()
-            .is_some_and(|s| s.dimension.is_2d() && s.section.is_some())
+        && app.doc.active_study().is_some_and(|s| {
+            // Spun and slab results are 3D views with their own camera.
+            let flat_result = !app.view.showing_results()
+                || crate::results::plane2d::Shape::choose(
+                    s.dimension,
+                    app.results.spin(),
+                    app.results.show_thickness(),
+                ) == crate::results::plane2d::Shape::Flat;
+            s.dimension.is_2d() && s.section.is_some() && flat_result
+        })
 }
 
 /// The shape to draw in the face-on view, once it is ready.
@@ -1119,6 +1125,10 @@ fn align_camera(app: &mut SimpleSimApp) {
         return;
     };
     if app.section.aligned == Some(section) {
+        return;
+    }
+    // Results set their own camera.
+    if app.view.showing_results() {
         return;
     }
     if let Some(computed) = displayed_shape(app) {

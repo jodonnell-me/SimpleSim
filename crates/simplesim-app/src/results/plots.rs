@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use simplesim_core::Dimension;
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
 
@@ -28,6 +29,18 @@ pub enum Plot {
     PrincipalP3,
     /// Tresca stress P1 − P3 (MPa), twice the maximum shear stress.
     Tresca,
+    /// Axisymmetric only: hoop stress σθθ (MPa), around the axis.
+    HoopStress,
+    /// Axisymmetric only: radial stress σrr (MPa), away from the axis.
+    RadialStress,
+    /// Axisymmetric only: axial stress σaa (MPa), along the axis.
+    AxialStress,
+    /// Plane stress and plane strain only: normal stress along the section's u direction
+    /// (MPa).
+    StressU,
+    /// Plane stress and plane strain only: normal stress along the section's v direction
+    /// (MPa).
+    StressV,
     /// Factor of safety (no unit) by the chosen [`FosCriterion`], clamped to
     /// [0, [`FOS_CAP`]].
     FactorOfSafety,
@@ -49,13 +62,18 @@ pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 8] = [
+    pub const ALL: [Plot; 13] = [
         Plot::VonMises,
         Plot::Displacement,
         Plot::PrincipalP1,
         Plot::PrincipalP2,
         Plot::PrincipalP3,
         Plot::Tresca,
+        Plot::HoopStress,
+        Plot::RadialStress,
+        Plot::AxialStress,
+        Plot::StressU,
+        Plot::StressV,
         Plot::FactorOfSafety,
         Plot::MeshQuality,
     ];
@@ -69,8 +87,13 @@ impl Plot {
             Plot::PrincipalP2 => 3,
             Plot::PrincipalP3 => 4,
             Plot::Tresca => 5,
-            Plot::FactorOfSafety => 6,
-            Plot::MeshQuality => 7,
+            Plot::HoopStress => 6,
+            Plot::RadialStress => 7,
+            Plot::AxialStress => 8,
+            Plot::StressU => 9,
+            Plot::StressV => 10,
+            Plot::FactorOfSafety => 11,
+            Plot::MeshQuality => 12,
         }
     }
 
@@ -83,8 +106,29 @@ impl Plot {
             Plot::PrincipalP2 => "Principal stress P2 (middle)",
             Plot::PrincipalP3 => "Principal stress P3 (smallest)",
             Plot::Tresca => "Tresca stress (max shear)",
+            Plot::HoopStress => "Hoop stress (around the axis)",
+            Plot::RadialStress => "Radial stress",
+            Plot::AxialStress => "Axial stress",
+            Plot::StressU => "Stress in the u direction",
+            Plot::StressV => "Stress in the v direction",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
+        }
+    }
+
+    /// True if the plot belongs to results of this kind of study: hoop, radial and axial
+    /// stress only to axisymmetric studies, the u and v stresses only to plane stress and
+    /// plane strain studies; every other plot to all studies.
+    pub fn applies_to(self, dimension: Dimension) -> bool {
+        match self {
+            Plot::HoopStress | Plot::RadialStress | Plot::AxialStress => {
+                matches!(dimension, Dimension::Axisymmetric)
+            }
+            Plot::StressU | Plot::StressV => matches!(
+                dimension,
+                Dimension::PlaneStress { .. } | Dimension::PlaneStrain
+            ),
+            _ => true,
         }
     }
 
@@ -107,6 +151,11 @@ impl Plot {
             Plot::PrincipalP2 => "Principal stress P2 (MPa)",
             Plot::PrincipalP3 => "Principal stress P3 (MPa)",
             Plot::Tresca => "Tresca stress P1 \u{2212} P3 (MPa)",
+            Plot::HoopStress => "Hoop stress (MPa)",
+            Plot::RadialStress => "Radial stress (MPa)",
+            Plot::AxialStress => "Axial stress (MPa)",
+            Plot::StressU => "Stress in u (MPa)",
+            Plot::StressV => "Stress in v (MPa)",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
         }
@@ -166,6 +215,13 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
         return quality_plot_data(results);
     }
     let principal = |k: usize| results.principal_stresses().iter().map(|p| p[k]).collect();
+    // (σuu or σrr, σvv or σaa, σnn or σθθ, τuv) of a 2D result.
+    let section = |k: usize| -> Option<Vec<f64>> {
+        plot.applies_to(results.dimension)
+            .then(|| results.section_components())
+            .flatten()
+            .map(|c| c.iter().map(|s| s[k]).collect())
+    };
     let values: Vec<f64> = match plot {
         Plot::VonMises => results.von_mises.clone(),
         Plot::Displacement => results.displacement_magnitude(),
@@ -173,6 +229,9 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
         Plot::PrincipalP2 => principal(1),
         Plot::PrincipalP3 => principal(2),
         Plot::Tresca => results.tresca(),
+        Plot::RadialStress | Plot::StressU => section(0)?,
+        Plot::AxialStress | Plot::StressV => section(1)?,
+        Plot::HoopStress => section(2)?,
         Plot::FactorOfSafety => results
             .factor_of_safety_by(criterion)
             .ok()?
@@ -226,7 +285,10 @@ fn quality_plot_data(results: &RunResults) -> Option<PlotData> {
     let mut nodes = vec![1.0_f64; mesh.nodes.len()];
     let corners = |e: usize| -> Vec<usize> {
         if mesh.tets.is_empty() {
-            mesh.tris.get(e).map(|t| t.to_vec()).unwrap_or_default()
+            // 2D: the mid-edge nodes of Tri6 too (they are drawn and can be probed).
+            let mut nodes = mesh.tris.get(e).map(|t| t.to_vec()).unwrap_or_default();
+            nodes.extend(mesh.tri_mid.get(e).into_iter().flatten());
+            nodes
         } else {
             mesh.tets.get(e).map(|t| t.to_vec()).unwrap_or_default()
         }
@@ -659,7 +721,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 8);
+        assert_eq!(Plot::ALL.len(), 13);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }

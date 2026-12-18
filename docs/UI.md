@@ -200,6 +200,26 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
   thickness" slab (view only).
 - Elements: Tri3 draft (default), Tri6 high quality — as Tet4/Tet10 in 3D.
 
+### 2D results (built, #111)
+- Run solves 2D studies like 3D ones (same progress strip, Stop and messages). The result is
+  drawn flat on its section plane and the view turns face-on (the section's v direction up;
+  for round parts the axis is up). The same plots, probe, max/min pins, deformed shape and
+  colour bar as 3D.
+- Extra plots (Plot ▾ and the Results tab ticks, offered only where they apply): round parts
+  — Hoop stress (around the axis), Radial stress, Axial stress; plane stress and plane strain
+  — Stress in the u direction, Stress in the v direction.
+- Heads-up **Spin into 3D** (round parts only, after Animate): a small menu Off / Full 360° /
+  ¾ cut-away. The cut-away leaves out one quarter so the inside shows; the view turns to look
+  into it. View only, per session, not saved: the probe, max/min pins and colour bar always
+  read the 2D result.
+- Heads-up **Show thickness** (plane stress only): draws the plate as a slab of the study
+  thickness, view only. Plane strain has no slab.
+- Results tab notes: "Results are per 1 mm of thickness" (plane strain), "Forces are totals
+  around the full circle" (round parts). "Re-run at high quality" switches to Tri6 for 2D.
+- Pictures without a window: `SIMPLESIM_SPIN=full|wedge`, `SIMPLESIM_THICKNESS=1`,
+  `SIMPLESIM_PLOT=hoop|radial|axial|stress-u|stress-v` with `simplesim --screenshot out.bmp
+  --run file.ssim`. Examples in `docs/screenshots/2d-*.png`.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

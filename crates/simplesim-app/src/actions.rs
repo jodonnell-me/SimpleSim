@@ -52,6 +52,9 @@ pub enum Action {
     PlotPrincipalP3,
     /// Show the Tresca stress (max shear).
     PlotTresca,
+    /// Show one of the 2D stress plots: hoop, radial or axial stress (axisymmetric), or the
+    /// stress in the section's u or v direction (plane stress and plane strain).
+    Plot2d(crate::results::Plot),
     /// Switch the section view (the cut through the part) on or off.
     ToggleSection,
 }
@@ -84,6 +87,7 @@ impl Action {
             Self::PlotPrincipalP2 => "Principal stress P2 plot",
             Self::PlotPrincipalP3 => "Principal stress P3 plot",
             Self::PlotTresca => "Tresca stress plot",
+            Self::Plot2d(plot) => plot.label(),
             Self::ToggleSection => "Section view",
         }
     }

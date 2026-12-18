@@ -134,7 +134,11 @@ fn flat_view(
     shape: &editors::section::Computed,
 ) {
     use crate::view3d::section2d;
-    let pointer = response.hover_pos().filter(|_| !response.dragged());
+    // With results on screen a click reads the value there (the probe), not an edge.
+    let picking = !app.view.showing_results();
+    let pointer = response
+        .hover_pos()
+        .filter(|_| !response.dragged() && picking);
     let candidates = pointer
         .map(|p| section2d::pick_edge_candidates(&app.view.camera, area, shape, p))
         .unwrap_or_default();
@@ -146,7 +150,7 @@ fn flat_view(
     if hover.is_some() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if response.clicked_by(egui::PointerButton::Primary) {
+    if picking && response.clicked_by(egui::PointerButton::Primary) {
         let (add, behind) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
         app.view.push_event(crate::view3d::ViewEvent::EdgeClick {
             edges: candidates,
@@ -159,6 +163,7 @@ fn flat_view(
     let marks = section2d::Marks {
         hover: app.section.hover_edge,
         selected: Some(&app.section.edge_selection),
+        clear: !picking,
     };
     section2d::draw_flat(
         &painter,
@@ -227,6 +232,7 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     if animate.clicked() {
         app.view.animate = !app.view.animate;
     }
+    crate::layout::spin_button::show(app, ui);
     if ui
         .add(Button::new(
             RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),

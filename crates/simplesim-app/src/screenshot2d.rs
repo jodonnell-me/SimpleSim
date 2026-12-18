@@ -217,6 +217,7 @@ fn flat_picture(
         let marks = section2d::Marks {
             hover: None,
             selected: Some(selected),
+            clear: false,
         };
         section2d::draw_flat(&painter, &camera, screen, computed, marks, false);
         if let Some(study) = doc.active_study() {

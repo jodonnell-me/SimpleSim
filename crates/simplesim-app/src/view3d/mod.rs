@@ -27,6 +27,7 @@ pub mod scene;
 pub mod section2d;
 pub mod slice;
 pub mod style;
+pub mod surface2d;
 pub mod symbols;
 mod viridis_table;
 pub mod widget;
@@ -133,6 +134,9 @@ pub struct ViewState {
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
+    /// A camera direction asked for by the results (a 2D result face-on, a spun one from
+    /// an angle): (towards the viewer, screen up). Applied and fitted on the next frame.
+    view_request: Option<(Vec3, Vec3)>,
     events: Vec<ViewEvent>,
     fit_pending: bool,
     pub(crate) gpu: widget::GpuScene,
@@ -170,6 +174,7 @@ impl ViewState {
             measure: None,
             results: None,
             results_rev: 0,
+            view_request: None,
             events: Vec::new(),
             fit_pending: true,
             gpu: widget::GpuScene::default(),
@@ -218,6 +223,21 @@ impl ViewState {
     pub fn show_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
         self.fit_pending = true;
+    }
+
+    /// Looks along a direction on the next frame and fits what is drawn: `back` points
+    /// from the model towards the viewer, `up` is screen up (both need not be unit; `up`
+    /// is made square to `back`). Used to show a 2D result face-on.
+    pub fn request_view(&mut self, back: Vec3, up: Vec3) {
+        self.view_request = Some((back, up));
+        self.fit_pending = true;
+    }
+
+    /// Applies a camera direction asked for with [`ViewState::request_view`].
+    pub(crate) fn apply_view_request(&mut self) {
+        if let Some((back, up)) = self.view_request.take() {
+            self.camera.look_along(back, up);
+        }
     }
 
     /// The section plane, while the section view is on.

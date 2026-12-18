@@ -26,6 +26,18 @@ fixtures; torque, bearing and remote loads; mesh controls; strain, reactions, di
 iso/clip, hot spots; path graphs, soft springs, orthotropic materials). Before building,
 ask the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md.
 
+M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
+`EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
+(`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,
+`AddDisplacement`, `AddElastic`, `AddTorque`, `AddBearing`, new symbols in
+`view3d/symbols.rs` (`SymbolKind::{Hinge, Displacement, Spring, Torque, Bearing}`,
+`Symbol::new`). Screenshot hook: `SIMPLESIM_EDITOR=hinge|displacement|elastic|torque|bearing
+simplesim --screenshot out.bmp file.ssim` (first round face for hinge/torque/bearing, first
+flat face otherwise; example values filled in). Pictures: `docs/screenshots/m6-editor-*.png`.
+Open points: the symbols carry no value text in the 3D view (the work-tree hover text has
+the values); a 2D elastic support is per area only; the solver refuses these kinds until
+#152 / #153.
+
 Known follow-ups (not blocking):
 - M5: the single view's colour bar writes a tiny lowest value as "2.08e-5" (Compare's bar
   rounds it to the top value's decimals); use the same wording in the single view.

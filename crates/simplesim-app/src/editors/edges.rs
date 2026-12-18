@@ -16,12 +16,13 @@ use std::collections::BTreeSet;
 
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::{
-    Command, Dimension, EdgeGroup, EdgeGroupId, EdgeId, EdgeKind, Fixture, FixtureId,
+    Command, Dimension, EdgeGroup, EdgeGroupId, EdgeId, EdgeKind, Fixture, FixtureId, FixtureKind,
     ForceDirection, ForceDistribution, Load, LoadId, LoadKind, Project, Quantity, Section,
     SectionId, Study, Target, Vec3,
 };
 
 use super::fixture::SupportType;
+use super::fixture_kinds::{EdgeFixtureKindEditor, FixtureChoice};
 use super::gravity::one_g;
 use super::load::LoadChoice;
 use super::{
@@ -1003,6 +1004,8 @@ pub enum EdgeEditor {
     Fixture(EdgeFixtureEditor),
     /// Force or pressure on edges.
     Load(EdgeLoadEditor),
+    /// Prescribed displacement or elastic support on edges.
+    FixtureKind(EdgeFixtureKindEditor),
     /// Gravity on the whole section.
     Gravity(EdgeGravityEditor),
     /// An edge group.
@@ -1018,6 +1021,7 @@ impl EdgeEditor {
                 LoadChoice::Force => "Force",
                 LoadChoice::Pressure => "Pressure",
             },
+            Self::FixtureKind(e) => e.choice.title(),
             Self::Gravity(_) => "Gravity",
             Self::Group(_) => "Edge group",
         }
@@ -1029,6 +1033,7 @@ impl EdgeEditor {
         match self {
             Self::Fixture(e) => e.group.is_none().then_some(&e.edges),
             Self::Load(e) => e.group.is_none().then_some(&e.edges),
+            Self::FixtureKind(e) => e.group.is_none().then_some(&e.edges),
             Self::Group(e) => Some(&e.edges),
             Self::Gravity(_) => None,
         }
@@ -1039,6 +1044,7 @@ impl EdgeEditor {
         match self {
             Self::Fixture(e) => e.group.is_none().then_some(&mut e.edges),
             Self::Load(e) => e.group.is_none().then_some(&mut e.edges),
+            Self::FixtureKind(e) => e.group.is_none().then_some(&mut e.edges),
             Self::Group(e) => Some(&mut e.edges),
             Self::Gravity(_) => None,
         }
@@ -1050,6 +1056,7 @@ impl EdgeEditor {
             Self::Group(e) => return e.commands(project),
             Self::Fixture(e) => e.command(project, study),
             Self::Load(e) => e.command(project, study),
+            Self::FixtureKind(e) => e.command(project, study),
             Self::Gravity(e) => e.command(project, study),
         };
         verdict.map(|c| c.into_iter().collect())
@@ -1079,6 +1086,7 @@ impl EdgeEditor {
         match self {
             Self::Fixture(e) => draw_fixture(e, project, ui, v),
             Self::Load(e) => draw_load(e, project, ui, v),
+            Self::FixtureKind(e) => super::fixture_kinds::draw_edges(e, project, study, ui, v),
             Self::Gravity(e) => draw_gravity(e, project, study, ui, v),
             Self::Group(e) => draw_group(e, project, ui, v),
         }
@@ -1125,6 +1133,25 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
                 LoadChoice::Pressure,
             )))
         },
+        Action::AddDisplacement => |p, s| {
+            Editor::Edge(EdgeEditor::FixtureKind(EdgeFixtureKindEditor::new(
+                p,
+                s,
+                FixtureChoice::Displacement,
+            )))
+        },
+        Action::AddElastic => |p, s| {
+            Editor::Edge(EdgeEditor::FixtureKind(EdgeFixtureKindEditor::new(
+                p,
+                s,
+                FixtureChoice::Elastic,
+            )))
+        },
+        // Greyed in the toolbar; this only guards against a stray action.
+        Action::AddHinge | Action::AddTorque | Action::AddBearing => {
+            app.status_note = format!("{}: {}", action.label(), THREE_D_ONLY);
+            return true;
+        }
         Action::AddGravity => {
             |p, s| Editor::Edge(EdgeEditor::Gravity(EdgeGravityEditor::new(p, s)))
         }
@@ -1162,7 +1189,12 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) -> bool {
         return false;
     }
     let editor = if let Some(f) = super::find_fixture(project, id) {
-        EdgeFixtureEditor::edit(project, f).map(EdgeEditor::Fixture)
+        match f.kind {
+            FixtureKind::Displacement { .. } | FixtureKind::Elastic { .. } => {
+                EdgeFixtureKindEditor::edit(project, f).map(EdgeEditor::FixtureKind)
+            }
+            _ => EdgeFixtureEditor::edit(project, f).map(EdgeEditor::Fixture),
+        }
     } else if let Some(l) = super::find_load(project, id) {
         match l.kind {
             LoadKind::Gravity { .. } => {

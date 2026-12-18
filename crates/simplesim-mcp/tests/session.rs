@@ -653,3 +653,158 @@ fn cell_tools_link_copy_unlink_duplicate_and_refuse_in_plain_english() {
     assert_eq!(info["studies"].as_array().unwrap().len(), 3);
     assert!(info["problems"].as_array().unwrap().is_empty());
 }
+
+/// A saved project with a part (faces 1 and 2 flat, 100 and 300 mm²; face 3 round, axis
+/// along Y through (10, 20, 0)) and one 3D study.
+fn round_part_project(dir: &std::path::Path) -> String {
+    use simplesim_core::*;
+    let flat = |id: u32, area: f64| Face {
+        id: FaceId(id),
+        kind: FaceKind::Plane,
+        area,
+        centroid: Vec3::new(0.0, 0.0, 0.0),
+        normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+        axis: None,
+        radius: None,
+        fingerprint: format!("plane {id}"),
+    };
+    let round = Face {
+        id: FaceId(3),
+        kind: FaceKind::Cylinder,
+        area: 50.0,
+        centroid: Vec3::new(10.0, 20.0, 0.0),
+        normal: None,
+        axis: Some(Axis {
+            origin: Vec3::new(10.0, 20.0, 0.0),
+            direction: Vec3::new(0.0, 1.0, 0.0),
+        }),
+        radius: Some(5.0),
+        fingerprint: "cylinder 3".into(),
+    };
+    let mut s = Session::new(Project::new("Round"));
+    s.apply(Command::AddPart {
+        name: "Block".into(),
+        step: StepFile::new("block.step", b"x".to_vec()),
+        faces: vec![flat(1, 100.0), flat(2, 300.0), round],
+    })
+    .unwrap();
+    s.apply(Command::NewStudy {
+        name: "S".into(),
+        dimension: Dimension::Solid3d,
+        part: Some(PartId(1)),
+        section: None,
+    })
+    .unwrap();
+    let path = dir.join("round.ssim");
+    file::save(s.project(), &path).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn m6_fixture_and_load_kinds_take_explicit_units() {
+    use simplesim_core::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = initialized();
+    c.ok(
+        "project_open",
+        json!({"path": round_part_project(dir.path())}),
+    );
+
+    // Elastic: per area in lbf/in3, and a total that is shared over the face area.
+    c.ok(
+        "add_fixture",
+        json!({"kind": "elastic", "faces": [1],
+            "stiffness_per_area": {"value": 1000, "unit": "lbf/in3"}}),
+    );
+    c.ok(
+        "add_fixture",
+        json!({"kind": "elastic", "faces": [1, 2],
+            "stiffness_total": {"value": 800, "unit": "N/mm"}}),
+    );
+    assert!(
+        c.fails(
+            "add_fixture",
+            json!({"kind": "elastic", "faces": [1],
+                "stiffness_per_area": {"value": 1, "unit": "MPa"}})
+        )
+        .contains("does not fit")
+    );
+    assert!(
+        c.fails("add_fixture", json!({"kind": "elastic", "faces": [1]}))
+            .contains("stiffness")
+    );
+    c.ok("add_fixture", json!({"kind": "hinge", "faces": [3]}));
+
+    // Torque from the round face (reversed), and about Z through a point in metres.
+    c.ok(
+        "add_load",
+        json!({"kind": "torque", "faces": [3], "reverse": true,
+            "torque": {"value": 50, "unit": "N*m"}, "axis": {"from_face": true}}),
+    );
+    c.ok(
+        "add_load",
+        json!({"kind": "torque", "faces": [1],
+            "torque": {"value": 10, "unit": "N*m"},
+            "axis": {"direction": "z", "point": {"x": 0.01, "y": 0.02, "z": 0, "unit": "m"}}}),
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "torque", "faces": [1], "torque": {"value": 1, "unit": "N*m"},
+                "axis": {"from_face": true}})
+        )
+        .contains("round")
+    );
+    c.ok(
+        "add_load",
+        json!({"kind": "bearing", "faces": [3],
+            "bearing": {"x": 0, "y": 0, "z": -100, "unit": "lbf"}}),
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "bearing", "faces": [3], "bearing": {"x": 0, "unit": "N"}})
+        )
+        .contains("zero")
+    );
+
+    let saved = dir.path().join("out.ssim");
+    c.ok("project_save", json!({"path": saved.to_str().unwrap()}));
+    let project = file::open(&saved).unwrap();
+    let fixtures = &project.fixture_cells[0].fixtures;
+    let FixtureKind::Elastic {
+        stiffness_per_area: a,
+    } = fixtures[0].kind
+    else {
+        panic!("not elastic");
+    };
+    // 1000 lbf/in3 = 1000 * 4.4482216152605 / 25.4^3 N/mm3.
+    assert!(
+        (a - 1000.0 * 4.4482216152605 / 25.4_f64.powi(3)).abs() < 1e-12,
+        "{a}"
+    );
+    let FixtureKind::Elastic {
+        stiffness_per_area: b,
+    } = fixtures[1].kind
+    else {
+        panic!("not elastic");
+    };
+    assert!((b - 2.0).abs() < 1e-12, "{b}"); // 800 N/mm over 400 mm2
+    assert_eq!(fixtures[2].kind, FixtureKind::Hinge);
+    let loads = &project.load_cells[0].loads;
+    let LoadKind::Torque { value, axis } = &loads[0].kind else {
+        panic!("not a torque");
+    };
+    assert!((value - 50_000.0).abs() < 1e-9);
+    assert_eq!(axis.direction, Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(axis.origin, Vec3::new(10.0, 20.0, 0.0));
+    let LoadKind::Torque { value, axis } = &loads[1].kind else {
+        panic!("not a torque");
+    };
+    assert!((value - 10_000.0).abs() < 1e-9);
+    assert!((axis.origin.x - 10.0).abs() < 1e-9 && (axis.origin.y - 20.0).abs() < 1e-9);
+    let LoadKind::Bearing { force } = loads[2].kind else {
+        panic!("not a bearing load");
+    };
+    assert!((force.z + 444.82216152605).abs() < 1e-9);
+}

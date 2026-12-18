@@ -2,6 +2,19 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Hinge, Prescribed displacement and Elastic support** in the Fixture ▾ menu, and **Torque** and **Bearing load** in the Load ▾ menu (M6). Each editor works like the others: pick faces, fill in the values, OK (one undo step) or Cancel (changes nothing); double-click the item in the work tree to change it. Values are typed in your display units (mm, inch or metre; N, lbf; MPa, psi, Pa) and stored in mm, N and MPa.
+  - *Hinge*: round faces only (a hole or a pin). Picking a flat face shows "A hinge needs round faces…" and OK stays greyed.
+  - *Prescribed displacement*: tick a direction to set it ("Displacement in X (UX)"); an unticked direction stays free; a ticked 0 holds that direction still. In a 2D study the directions are right / up on screen (axisymmetric: radial / axial).
+  - *Elastic support*: a spring along the face normal. Type the stiffness per area, or one total stiffness for all the picked faces (stored per area, using the total area of the faces). 2D studies take it per area.
+  - *Torque*: a value (above zero), the axis from the picked round face or X, Y or Z through a typed point, and a **Reverse** tick box.
+  - *Bearing load*: a force in X, Y and Z, with a note that the force is spread as a cosine shape over the half of the hole that faces it.
+  - Symbols in the 3D view: a hinge is a green curved arrow round a dashed axis; a displacement is green arrows (a held direction is a green cone); an elastic support is a green spring; a torque is a red double arrow along the axis; a bearing load is red arrows across the half of the hole facing the force, longest in the middle. The work tree hover text names the values, for example "Torque 50 N·m on 1 face".
+  - Hinge, Torque and Bearing are greyed in 2D studies with the hover text "3D studies only".
+  - The solver does not handle these kinds yet (it comes with a later change): a run says so in plain English instead of ignoring them.
+  - MCP server: `add_fixture` takes `kind` `elastic` (`stiffness_per_area` or `stiffness_total`, each with a unit) and `hinge` / `displacement` as before; `add_load` takes `kind` `torque` (`torque`, `axis`, `reverse?`) and `bearing` (`bearing` force vector). No file-format change.
+  - `simplesim --screenshot` with `SIMPLESIM_EDITOR=hinge|displacement|elastic|torque|bearing` draws that editor next to the 3D view with its symbols.
+
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".
 - **Automatic re-run**, on by default: after a change (including undo and redo) that makes the active study's results out of date, a study whose last run took 10 s or less runs again by itself 1 s after your last change. Keep editing: a new change restarts the wait, or cancels an automatic run and starts it again. The results show "Out of date – re-running…" meanwhile and the status bar says "Re-ran automatically in 3 s" afterwards. A study that never ran is never started by itself, runs over 10 s still say "Out of date – Run to update", and renaming does not trigger a run. The switch is a personal setting, not saved in the project.

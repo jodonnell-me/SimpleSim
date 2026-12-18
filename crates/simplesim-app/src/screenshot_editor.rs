@@ -1,0 +1,239 @@
+//! The `SIMPLESIM_EDITOR` screenshot hook: `SIMPLESIM_EDITOR=hinge simplesim --screenshot
+//! out.bmp file.ssim` draws the 3D view with the symbols of the item the editor makes and
+//! the editor panel at the left, drawn by the same code as the window.
+//!
+//! The value is one of `hinge`, `displacement`, `elastic`, `torque` or `bearing`. The hook
+//! picks a face for you (the first round face for hinge, torque and bearing; the top
+//! flat face for the others), fills in example values, adds the item to the study so that
+//! its symbol is drawn, and shows the editor open on that item. It needs a project with a
+//! study and a part.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use egui::{Color32, Frame, UiBuilder};
+use simplesim_core::{Face, FaceId, FaceKind, Project};
+
+use crate::editors::fixture_kinds::SpringBasis;
+use crate::editors::{
+    Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice, LoadKindEditor, fixture_kinds,
+};
+use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
+use crate::view3d::widget::ViewInput;
+use crate::view3d::{PartDisplay, ViewState, symbols_for};
+
+/// Width of the editor panel in the picture (pixels).
+const PANEL_WIDTH: f32 = 330.0;
+
+/// The first face of the part for which `want` is true.
+fn first_face(
+    project: &Project,
+    part: simplesim_core::PartId,
+    want: impl Fn(&Face) -> bool,
+) -> Option<FaceId> {
+    project
+        .part(part)?
+        .faces
+        .iter()
+        .find(|f| want(f))
+        .map(|f| f.id)
+}
+
+/// Builds the editor the hook names, with a face picked and example values filled in.
+pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
+    let study = project.studies.first().ok_or("The project has no study.")?;
+    let part = study.part.ok_or("The study has no part.")?;
+    let round = || {
+        first_face(project, part, fixture_kinds::is_round)
+            .ok_or_else(|| "The part has no round face for this editor.".to_string())
+    };
+    // The flat face that points most upwards (the top), so its symbol is seen.
+    let flat = || {
+        project
+            .part(part)
+            .and_then(|p| {
+                p.faces
+                    .iter()
+                    .filter(|f| f.kind == FaceKind::Plane)
+                    .max_by(|a, b| {
+                        let z = |f: &Face| f.normal.map_or(-2.0, |n| n.z);
+                        z(a).total_cmp(&z(b))
+                    })
+                    .map(|f| f.id)
+            })
+            .ok_or_else(|| "The part has no flat face for this editor.".to_string())
+    };
+    match text.trim() {
+        "hinge" => {
+            let mut e = FixtureKindEditor::new(project, study, FixtureChoice::Hinge);
+            e.faces.insert(round()?);
+            Ok(Editor::FixtureKind(e))
+        }
+        "displacement" => {
+            let mut e = FixtureKindEditor::new(project, study, FixtureChoice::Displacement);
+            e.faces.insert(flat()?);
+            e.displacement.on = [true, false, true];
+            e.displacement.text = ["0.5".into(), String::new(), "0".into()];
+            Ok(Editor::FixtureKind(e))
+        }
+        "elastic" => {
+            let mut e = FixtureKindEditor::new(project, study, FixtureChoice::Elastic);
+            e.faces.insert(flat()?);
+            e.spring.basis = SpringBasis::Total;
+            e.spring.text = "800".into();
+            Ok(Editor::FixtureKind(e))
+        }
+        "torque" => {
+            let mut e = LoadKindEditor::new(project, study, LoadKindChoice::Torque);
+            e.faces.insert(round()?);
+            e.torque = "50".into();
+            Ok(Editor::LoadKind(e))
+        }
+        "bearing" => {
+            let mut e = LoadKindEditor::new(project, study, LoadKindChoice::Bearing);
+            e.faces.insert(round()?);
+            e.force = ["100".into(), String::new(), String::new()];
+            Ok(Editor::LoadKind(e))
+        }
+        other => Err(format!(
+            "'{other}' is not understood. Use hinge, displacement, elastic, torque or bearing."
+        )),
+    }
+}
+
+/// Makes the picture and writes it to `out`.
+pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), String> {
+    let mut editor = build_editor(loaded.doc.project(), text)?;
+    let study = loaded
+        .doc
+        .active_study()
+        .ok_or("The project has no study.")?
+        .clone();
+    // Add the item, so that its symbol is drawn, then open the editor on it.
+    let command = editor
+        .verdict(loaded.doc.project(), &study)?
+        .ok_or("The editor made no command.")?;
+    loaded.doc.apply(command).map_err(|e| e.to_string())?;
+    let project = loaded.doc.project();
+    let added = match &editor {
+        Editor::FixtureKind(_) => project
+            .fixture_cells
+            .iter()
+            .flat_map(|c| c.fixtures.iter())
+            .last()
+            .and_then(|f| FixtureKindEditor::edit(project, f))
+            .map(Editor::FixtureKind),
+        _ => project
+            .load_cells
+            .iter()
+            .flat_map(|c| c.loads.iter())
+            .last()
+            .and_then(|l| LoadKindEditor::edit(project, l))
+            .map(Editor::LoadKind),
+    };
+    if let Some(added) = added {
+        editor = added;
+    }
+
+    let display = loaded
+        .part
+        .as_ref()
+        .map(|(_, m)| PartDisplay::new(Arc::clone(m)));
+    let part = loaded
+        .part
+        .as_ref()
+        .zip(display.as_ref())
+        .map(|((id, _), d)| (*id, d));
+    let symbols = match (&part, loaded.doc.active_study()) {
+        (Some((id, d)), Some(study)) => symbols_for(loaded.doc.project(), study, *id, d),
+        _ => Vec::new(),
+    };
+    let input = ViewInput {
+        part,
+        symbols: &symbols,
+        dark: false,
+        message: part.is_none().then(|| ("No part yet.".to_string(), false)),
+    };
+    let (device, queue) = screenshot::headless_device()?;
+    let mut view = ViewState::new();
+    let mut image = screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+    let doc = &loaded.doc;
+    screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
+        let rect = egui::Rect::from_min_max(
+            screen.min,
+            egui::pos2(screen.min.x + PANEL_WIDTH, screen.max.y),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            Frame::NONE
+                .fill(Color32::from_gray(245))
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_min_size(rect.size() - egui::vec2(16.0, 16.0));
+                    let study = doc.active_study();
+                    let verdict = match study {
+                        Some(s) => editor.verdict(doc.project(), s),
+                        None => Err("Add a study first.".to_owned()),
+                    };
+                    editor.draw(doc.project(), study, ui, &verdict);
+                });
+        });
+    })?;
+    std::fs::write(out, screenshot::bmp_bytes(&image))
+        .map_err(|e| format!("Could not write '{}': {e}", out.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::document::Document;
+    use simplesim_core::{Axis, Vec3};
+
+    fn doc() -> Document {
+        let face = |id: u32, round: bool| Face {
+            id: FaceId(id),
+            kind: if round {
+                FaceKind::Cylinder
+            } else {
+                FaceKind::Plane
+            },
+            area: 100.0,
+            centroid: Vec3::new(0.0, 0.0, 0.0),
+            normal: (!round).then(|| Vec3::new(0.0, 0.0, 1.0)),
+            axis: round.then(|| Axis {
+                origin: Vec3::new(0.0, 0.0, 0.0),
+                direction: Vec3::new(0.0, 1.0, 0.0),
+            }),
+            radius: round.then_some(4.0),
+            fingerprint: format!("face {id}"),
+        };
+        let mut doc = Document::new();
+        crate::import::add_part(
+            &mut doc,
+            "block.step",
+            b"x".to_vec(),
+            vec![face(1, false), face(2, true)],
+        )
+        .unwrap();
+        doc
+    }
+
+    #[test]
+    fn every_hook_value_builds_an_editor_that_can_be_applied() {
+        for name in ["hinge", "displacement", "elastic", "torque", "bearing"] {
+            let doc = doc();
+            let editor = build_editor(doc.project(), name).unwrap();
+            let study = doc.active_study().unwrap();
+            assert!(
+                matches!(editor.verdict(doc.project(), study), Ok(Some(_))),
+                "{name}"
+            );
+        }
+        assert!(
+            build_editor(doc().project(), "spin")
+                .err()
+                .unwrap()
+                .contains("'spin'")
+        );
+    }
+}

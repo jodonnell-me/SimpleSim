@@ -2,11 +2,19 @@
 //! red arrows for forces, red arrows normal to the face for pressure and one purple arrow
 //! at the centre for gravity. Drawn as 3D shapes at the face centres, sized from the part's
 //! bounding box.
+//!
+//! M6 adds: a hinge (green curved arrow round a dashed axis), a prescribed displacement
+//! (green arrows along the set directions), an elastic support (green spring), a torque
+//! (red double arrow along the axis) and a bearing load (red arrows across the half of the
+//! hole facing the force, longest in the middle).
 
 use glam::Vec3;
 use simplesim_core::{
     FaceId, FixtureKind, ForceDirection, LoadKind, PartId, Project, Study, Target,
 };
+
+/// Number of arrows across the hole in a bearing load symbol.
+const BEARING_ARROWS: i32 = 5;
 
 use super::scene::{PartDisplay, Vertex};
 
@@ -32,6 +40,16 @@ pub enum SymbolKind {
     Pressure,
     /// Gravity on the whole part: one purple arrow at the centre of the part.
     Gravity,
+    /// A hinge: a green curved arrow round the dashed axis of a round face.
+    Hinge,
+    /// A prescribed displacement: a green arrow along the set direction.
+    Displacement,
+    /// An elastic support: a green spring standing on the face.
+    Spring,
+    /// A torque: a red double arrow along the axis.
+    Torque,
+    /// A bearing load: red arrows over the half of the hole facing the force.
+    Bearing,
 }
 
 /// One symbol to draw.
@@ -46,6 +64,56 @@ pub struct Symbol {
     pub direction: Vec3,
     /// Outward unit normal of the face at the anchor.
     pub normal: Vec3,
+    /// Unit axis of a round face, a torque or a hinge (zero when there is none).
+    pub axis: Vec3,
+    /// Radius of the round face (mm); zero when the symbol has no radius.
+    pub radius: f32,
+    /// Half the length of the round face along its axis (mm); zero when unknown.
+    pub extent: f32,
+}
+
+impl Symbol {
+    /// A symbol with no axis and no radius.
+    pub fn new(kind: SymbolKind, anchor: Vec3, direction: Vec3, normal: Vec3) -> Self {
+        Self {
+            kind,
+            anchor,
+            direction,
+            normal,
+            axis: Vec3::ZERO,
+            radius: 0.0,
+            extent: 0.0,
+        }
+    }
+}
+
+fn to_vec3(v: simplesim_core::Vec3) -> Vec3 {
+    Vec3::new(v.x as f32, v.y as f32, v.z as f32)
+}
+
+/// The axis, radius and half length of a round face, and the centre of its upper end: the
+/// point on the axis at the end of the face that points most upwards (+Z), so that a symbol
+/// put there is seen from above. `None` for a face that is not round.
+fn round_geometry(project: &Project, part: PartId, face: FaceId) -> Option<(Vec3, f32, f32, Vec3)> {
+    let f = project.part(part)?.faces.iter().find(|f| f.id == face)?;
+    let axis = f.axis?;
+    let dir = to_vec3(axis.direction).normalize_or_zero();
+    if dir == Vec3::ZERO {
+        return None;
+    }
+    let origin = to_vec3(axis.origin);
+    let radius = f.radius.unwrap_or(0.0) as f32;
+    // The face is a cylinder of this radius, so its length is area / (2 pi r).
+    let half = if radius > 0.0 {
+        f.area as f32 / (std::f32::consts::TAU * radius) * 0.5
+    } else {
+        0.0
+    };
+    // The centroid of the face is mid-length on the axis; go to the upper end.
+    let mid = f.centroid;
+    let mid = origin + dir * (to_vec3(mid) - origin).dot(dir);
+    let up = if dir.z >= 0.0 { dir } else { -dir };
+    Some((dir, radius, half, mid + up * half))
 }
 
 /// The faces a target covers on `part`, or nothing for other kinds of target.
@@ -111,19 +179,49 @@ pub fn symbols_for(
     let mut out = Vec::new();
     if let Some(cell) = project.fixture_cell(study.fixture_cell) {
         for fixture in cell.fixtures.iter().filter(|f| !f.suppressed) {
-            // Rollers get their own colour; the other kinds share the fixed-support cone.
-            let kind = match fixture.kind {
-                FixtureKind::Roller => SymbolKind::Roller,
-                _ => SymbolKind::Fixture,
-            };
             for face in target_faces(project, &fixture.target, part) {
-                if let Some((anchor, normal)) = anchor_on_face(project, part, face, display) {
-                    out.push(Symbol {
-                        kind,
-                        anchor,
-                        direction: normal,
-                        normal,
-                    });
+                let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
+                    continue;
+                };
+                match &fixture.kind {
+                    FixtureKind::Hinge => {
+                        let Some((axis, radius, extent, end)) = round_geometry(project, part, face)
+                        else {
+                            continue;
+                        };
+                        out.push(Symbol {
+                            axis,
+                            radius,
+                            extent,
+                            ..Symbol::new(SymbolKind::Hinge, end, axis, normal)
+                        });
+                    }
+                    FixtureKind::Displacement { x, y, z } => {
+                        for (unit, value) in [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)] {
+                            let Some(value) = value else { continue };
+                            if *value == 0.0 {
+                                // Held still in that direction: the fixed-support cone.
+                                out.push(Symbol::new(SymbolKind::Fixture, anchor, unit, normal));
+                            } else {
+                                let direction = unit * value.signum() as f32;
+                                out.push(Symbol::new(
+                                    SymbolKind::Displacement,
+                                    anchor,
+                                    direction,
+                                    normal,
+                                ));
+                            }
+                        }
+                    }
+                    FixtureKind::Elastic { .. } => {
+                        out.push(Symbol::new(SymbolKind::Spring, anchor, normal, normal));
+                    }
+                    FixtureKind::Roller => {
+                        out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
+                    }
+                    FixtureKind::Fixed => {
+                        out.push(Symbol::new(SymbolKind::Fixture, anchor, normal, normal));
+                    }
                 }
             }
         }
@@ -138,12 +236,12 @@ pub fn symbols_for(
                 )
                 .normalize_or_zero();
                 if direction != Vec3::ZERO {
-                    out.push(Symbol {
-                        kind: SymbolKind::Gravity,
-                        anchor: display.center,
+                    out.push(Symbol::new(
+                        SymbolKind::Gravity,
+                        display.center,
                         direction,
-                        normal: direction,
-                    });
+                        direction,
+                    ));
                 }
                 continue;
             }
@@ -151,6 +249,46 @@ pub fn symbols_for(
                 let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
                     continue;
                 };
+                match &load.kind {
+                    LoadKind::Torque { axis, .. } => {
+                        let dir = to_vec3(axis.direction).normalize_or_zero();
+                        if dir != Vec3::ZERO {
+                            let origin = to_vec3(axis.origin);
+                            let centre = origin + dir * (anchor - origin).dot(dir);
+                            // On a round face the symbol stands at its upper end.
+                            let centre = match round_geometry(project, part, face) {
+                                Some((_, _, _, end)) => origin + dir * (end - origin).dot(dir),
+                                None => centre,
+                            };
+                            out.push(Symbol {
+                                axis: dir,
+                                ..Symbol::new(SymbolKind::Torque, centre, dir, normal)
+                            });
+                        }
+                        continue;
+                    }
+                    LoadKind::Bearing { force } => {
+                        let f = to_vec3(*force).normalize_or_zero();
+                        if f == Vec3::ZERO {
+                            continue;
+                        }
+                        if let Some((axis, radius, extent, end)) =
+                            round_geometry(project, part, face)
+                        {
+                            out.push(Symbol {
+                                axis,
+                                radius,
+                                extent,
+                                ..Symbol::new(SymbolKind::Bearing, end, f, normal)
+                            });
+                        } else {
+                            // Not a round face: a plain force arrow.
+                            out.push(Symbol::new(SymbolKind::Force, anchor, f, normal));
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
                 let (kind, direction) = match &load.kind {
                     LoadKind::Force {
                         direction: ForceDirection::Vector { force },
@@ -171,12 +309,7 @@ pub fn symbols_for(
                 };
                 let direction = direction.normalize_or_zero();
                 if direction != Vec3::ZERO {
-                    out.push(Symbol {
-                        kind,
-                        anchor,
-                        direction,
-                        normal,
-                    });
+                    out.push(Symbol::new(kind, anchor, direction, normal));
                 }
             }
         }
@@ -246,6 +379,117 @@ fn arrow(out: &mut Vec<Vertex>, tip: Vec3, dir: Vec3, length: f32, color: [f32; 
     cone(out, tip, -dir, head, head_radius, color);
 }
 
+/// Radius to draw a round symbol with: the face radius, or a fallback from the symbol size.
+fn symbol_radius(s: &Symbol, length: f32) -> f32 {
+    if s.radius > 0.0 {
+        s.radius
+    } else {
+        length * 0.3
+    }
+}
+
+/// A hinge: a dashed axis through the hole, and a curved arrow round it.
+fn hinge(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let axis = s.axis.normalize_or_zero();
+    if axis == Vec3::ZERO {
+        return;
+    }
+    let r = symbol_radius(s, length);
+    let tube = (r * 0.06).max(length * 0.012);
+    // Dashed axis, a little longer than the hole.
+    let dash = r * 0.5;
+    let reach = r * 1.8;
+    let mut at = -reach;
+    while at < reach {
+        let end = (at + dash).min(reach);
+        shaft(
+            out,
+            s.anchor + axis * at,
+            s.anchor + axis * end,
+            tube,
+            FIXTURE_COLOR,
+        );
+        at += dash * 1.8;
+    }
+    // Curved arrow: three quarters of a turn round the axis, just outside the hole.
+    let (u, v) = axis.any_orthonormal_pair();
+    let arc_r = r * 1.35;
+    let sweep = std::f32::consts::TAU * 0.75;
+    let steps = 18;
+    let point = |a: f32| s.anchor + (u * a.cos() + v * a.sin()) * arc_r;
+    for i in 0..steps {
+        let a0 = sweep * i as f32 / steps as f32;
+        let a1 = sweep * (i + 1) as f32 / steps as f32;
+        shaft(out, point(a0), point(a1), tube, FIXTURE_COLOR);
+    }
+    let end = point(sweep);
+    let tangent = (-u * sweep.sin() + v * sweep.cos()).normalize_or_zero();
+    cone(
+        out,
+        end + tangent * (r * 0.5),
+        -tangent,
+        r * 0.5,
+        r * 0.2,
+        FIXTURE_COLOR,
+    );
+}
+
+/// An elastic support: a zig-zag spring standing on the face, with a short plate at the end.
+fn spring(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let n = s.direction.normalize_or_zero();
+    if n == Vec3::ZERO {
+        return;
+    }
+    let (u, _) = n.any_orthonormal_pair();
+    let total = length * 0.6;
+    let width = length * 0.08;
+    let tube = length * 0.015;
+    let coils = 6;
+    let lead = total * 0.12;
+    let mut previous = s.anchor;
+    shaft(out, s.anchor, s.anchor + n * lead, tube, FIXTURE_COLOR);
+    previous += n * lead;
+    for i in 0..coils {
+        let t = lead + (total - 2.0 * lead) * (i as f32 + 0.5) / coils as f32;
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let next = s.anchor + n * t + u * (width * side);
+        shaft(out, previous, next, tube, FIXTURE_COLOR);
+        previous = next;
+    }
+    let top = s.anchor + n * (total - lead);
+    shaft(out, previous, top, tube, FIXTURE_COLOR);
+    let end = s.anchor + n * total;
+    shaft(out, top, end, tube, FIXTURE_COLOR);
+    // The plate the spring pushes against.
+    shaft(
+        out,
+        end - u * (width * 2.0),
+        end + u * (width * 2.0),
+        tube * 1.5,
+        FIXTURE_COLOR,
+    );
+}
+
+/// A bearing load: arrows over the half of the hole that faces the force. The arrow in the
+/// middle is the longest and the ones at the sides are shorter, like the cosine shape.
+fn bearing(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let axis = s.axis.normalize_or_zero();
+    let along = s.direction - axis * s.direction.dot(axis);
+    let push = along.normalize_or_zero();
+    let r = symbol_radius(s, length);
+    if axis == Vec3::ZERO || push == Vec3::ZERO {
+        arrow(out, s.anchor, s.direction, length, LOAD_COLOR);
+        return;
+    }
+    let half = BEARING_ARROWS / 2;
+    for i in -half..=half {
+        let angle = (i as f32) * std::f32::consts::FRAC_PI_6;
+        let radial = glam::Quat::from_axis_angle(axis, angle) * push;
+        let tip = s.anchor + radial * r;
+        arrow(out, tip, push, length * 0.9 * angle.cos(), LOAD_COLOR);
+    }
+}
+
 /// Triangles for all symbols. `size` is the part's bounding-sphere radius (mm); symbols
 /// are sized from it so they look the same on a small and a large part.
 pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
@@ -274,21 +518,43 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
                 let tip = s.anchor + s.direction * (length * 0.5);
                 arrow(&mut out, tip, s.direction, length, GRAVITY_COLOR);
             }
-            SymbolKind::Force | SymbolKind::Pressure => {
+            SymbolKind::Force | SymbolKind::Pressure | SymbolKind::Displacement => {
                 // The arrow always touches the face: it arrives at the face when it
                 // points into the part, and leaves from it when it points out.
+                let color = if s.kind == SymbolKind::Displacement {
+                    FIXTURE_COLOR
+                } else {
+                    LOAD_COLOR
+                };
                 if s.direction.dot(s.normal) <= 0.0 {
-                    arrow(&mut out, s.anchor, s.direction, length, LOAD_COLOR);
+                    arrow(&mut out, s.anchor, s.direction, length, color);
                 } else {
                     arrow(
                         &mut out,
                         s.anchor + s.direction * length,
                         s.direction,
                         length,
-                        LOAD_COLOR,
+                        color,
                     );
                 }
             }
+            SymbolKind::Hinge => hinge(&mut out, s, length),
+            SymbolKind::Spring => spring(&mut out, s, length),
+            SymbolKind::Torque => {
+                // Two arrowheads one behind the other: the usual "moment" arrow.
+                let half = length * 0.5;
+                let tip = s.anchor + s.direction * half;
+                arrow(&mut out, tip, s.direction, length, LOAD_COLOR);
+                cone(
+                    &mut out,
+                    tip - s.direction * (length * 0.3),
+                    -s.direction,
+                    length * 0.3,
+                    length * 0.13,
+                    LOAD_COLOR,
+                );
+            }
+            SymbolKind::Bearing => bearing(&mut out, s, length),
         }
     }
     out
@@ -324,6 +590,21 @@ mod tests {
                     fingerprint: format!("plane {i}"),
                 }
             })
+            .chain(std::iter::once(simplesim_core::Face {
+                id: FaceId(7),
+                kind: FaceKind::Cylinder,
+                area: 50.0,
+                centroid: V3::new(5.0, 10.0, 15.0),
+                // A real round face has no normal; this one gets one so that the test
+                // box (which has no triangles for face 7) can still place a symbol.
+                normal: Some(V3::new(0.0, 0.0, 1.0)),
+                axis: Some(simplesim_core::Axis {
+                    origin: V3::new(5.0, 10.0, 15.0),
+                    direction: V3::new(0.0, 1.0, 0.0),
+                }),
+                radius: Some(3.0),
+                fingerprint: "hole".into(),
+            }))
             .collect();
         let mut s = Session::new(Project::new("t"));
         let created = s
@@ -404,6 +685,108 @@ mod tests {
         assert!(verts.iter().any(|v| v.tint[..3] == FIXTURE_COLOR));
         assert!(verts.iter().any(|v| v.tint[..3] == LOAD_COLOR));
         assert!(verts.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
+    }
+
+    #[test]
+    fn m6_symbols_are_made_for_hinge_displacement_spring_torque_and_bearing() {
+        use simplesim_core::Axis;
+        let (mut s, part, display) = project_with_box();
+        // Face 7 (see `project_with_box`) is a round hole along Y through (5, 10, 15).
+        let study = s.project().studies[0].id;
+        let on = |face: u32| Target::Faces {
+            part,
+            faces: vec![FaceId(face)],
+        };
+        let fixtures = [
+            (FixtureKind::Hinge, 7),
+            (
+                FixtureKind::Displacement {
+                    x: Some(0.5),
+                    y: None,
+                    z: Some(0.0),
+                },
+                2,
+            ),
+            (
+                FixtureKind::Elastic {
+                    stiffness_per_area: 1.0,
+                },
+                1,
+            ),
+        ];
+        for (kind, face) in fixtures {
+            s.apply(Command::AddFixture {
+                study,
+                name: "F".into(),
+                target: on(face),
+                kind,
+            })
+            .unwrap();
+        }
+        for (kind, face) in [
+            (
+                LoadKind::Torque {
+                    value: 100.0,
+                    axis: Axis {
+                        origin: V3::new(5.0, 10.0, 15.0),
+                        direction: V3::new(0.0, 1.0, 0.0),
+                    },
+                },
+                7,
+            ),
+            (
+                LoadKind::Bearing {
+                    force: V3::new(0.0, 0.0, -50.0),
+                },
+                7,
+            ),
+        ] {
+            s.apply(Command::AddLoad {
+                study,
+                name: "L".into(),
+                target: on(face),
+                kind,
+            })
+            .unwrap();
+        }
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], part, &display);
+        let kinds: Vec<SymbolKind> = syms.iter().map(|s| s.kind).collect();
+        for wanted in [
+            SymbolKind::Hinge,
+            SymbolKind::Displacement,
+            SymbolKind::Fixture, // the zero displacement in Z
+            SymbolKind::Spring,
+            SymbolKind::Torque,
+            SymbolKind::Bearing,
+        ] {
+            assert!(kinds.contains(&wanted), "{wanted:?} missing in {kinds:?}");
+        }
+        let hinge = syms.iter().find(|s| s.kind == SymbolKind::Hinge).unwrap();
+        assert_eq!(hinge.axis, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(hinge.radius, 3.0);
+        let disp = syms
+            .iter()
+            .find(|s| s.kind == SymbolKind::Displacement)
+            .unwrap();
+        assert_eq!(disp.direction, Vec3::X);
+        // Every symbol makes finite triangles, in the right colours.
+        for sym in &syms {
+            let verts = symbol_vertices(std::slice::from_ref(sym), display.radius);
+            assert!(
+                !verts.is_empty() && verts.len().is_multiple_of(3),
+                "{sym:?}"
+            );
+            assert!(verts.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
+        }
+        let bearing = syms.iter().find(|s| s.kind == SymbolKind::Bearing).unwrap();
+        let arrows = symbol_vertices(std::slice::from_ref(bearing), display.radius).len();
+        let one = symbol_vertices(
+            &[Symbol::new(SymbolKind::Force, Vec3::ZERO, Vec3::Z, Vec3::Z)],
+            display.radius,
+        )
+        .len();
+        assert_eq!(arrows, one * BEARING_ARROWS as usize, "five arrows");
     }
 
     #[test]

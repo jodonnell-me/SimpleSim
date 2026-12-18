@@ -17,6 +17,10 @@ fn full_zoom() -> f32 {
 /// Smallest and largest zoom of the study manager (1.0 is 100 %).
 pub const STUDY_ZOOM_RANGE: (f32, f32) = (0.4, 1.5);
 
+fn auto_rerun_on() -> bool {
+    true
+}
+
 /// Storage key used by eframe.
 pub const STORAGE_KEY: &str = "simplesim_ui";
 
@@ -77,6 +81,10 @@ pub struct UiSettings {
     /// each study shows as a compact block.
     #[serde(default = "full_zoom")]
     pub study_zoom: f32,
+    /// Re-run the active study by itself after a change when its last run took 10 s or
+    /// less (on by default). Personal, not part of the project.
+    #[serde(default = "auto_rerun_on")]
+    pub auto_rerun: bool,
 }
 
 impl Default for UiSettings {
@@ -95,6 +103,7 @@ impl Default for UiSettings {
             display_style: DisplayStyle::default(),
             show_symbols: true,
             study_zoom: 1.0,
+            auto_rerun: true,
         }
     }
 }
@@ -187,6 +196,32 @@ mod tests {
         assert!(s.dark);
         assert_eq!(s.display_style, DisplayStyle::ShadedWithEdges);
         assert!(s.show_symbols, "symbols stay on for old settings");
+    }
+
+    #[test]
+    fn auto_rerun_is_on_by_default_and_round_trips() {
+        assert!(UiSettings::default().auto_rerun);
+        let s = UiSettings {
+            auto_rerun: false,
+            ..UiSettings::default()
+        };
+        let mut storage = MemoryStorage::default();
+        eframe::set_value(&mut storage, STORAGE_KEY, &s);
+        let back: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(!back.auto_rerun);
+    }
+
+    #[test]
+    fn settings_saved_before_auto_rerun_existed_load_with_it_on() {
+        let mut storage = MemoryStorage::default();
+        storage.set_string(
+            STORAGE_KEY,
+            "(dark:false,mode:Simple,tree_style:Overlay,tree_open:true,tree_width:260.0,\
+             right_width:320.0,study_height:170.0)"
+                .to_string(),
+        );
+        let s: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(s.auto_rerun);
     }
 
     #[test]

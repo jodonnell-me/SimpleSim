@@ -94,6 +94,9 @@ fn show_running(app: &mut SimpleSimApp, ui: &mut Ui) {
     let progress = app.run.progress();
     let elapsed = app.run.elapsed().map(elapsed_text).unwrap_or_default();
     ui.horizontal(|ui| {
+        if let Some(text) = app.auto.queue.progress_text() {
+            ui.label(RichText::new(format!("{text} \u{b7}")).strong());
+        }
         ui.label(RichText::new(progress.stage.label()).strong());
         ui.add(
             ProgressBar::new(progress.fraction as f32)

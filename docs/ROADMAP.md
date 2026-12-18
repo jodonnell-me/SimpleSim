@@ -56,7 +56,8 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [x] Benchmarks: NAFEMS LE1 (plane stress), Lamé thick cylinder (axisymmetric and plane
       strain), Kirsch plate with hole (plane stress)
 - [x] Every later milestone builds its loads, supports and results for 3D and 2D together
-      where they apply (torque, bearing, hinge and remote load are 3D only)
+      where they apply (torque, bearing, hinge and remote load are 3D only) — rule in force
+      from M4; 0.4.0 already applies it to the stress checks, export and mesh quality
 
 ## M5 — Studies
 - [ ] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag

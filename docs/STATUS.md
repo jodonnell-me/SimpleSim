@@ -24,6 +24,18 @@ Known follow-ups (not blocking):
   coloured cut face.
 - Book section numbers and some reference citations are still marked "to be checked".
 - MCP protocol version and Claude setup steps in docs/MCP.md are "to be checked" (M7).
+- Material values (32 built-ins) are typical values written from memory, marked "typical
+  value, to be checked" in each source note; check them against the named handbooks and
+  datasheets when those sites can be read.
+- Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked".
+- FieldCraft comparison: FieldCraft's mesher ignores coarse sizes on the bracket, so most rows
+  read "at most"; consider finer FieldCraft sizes.
+- Gmsh meshing is the memory peak on ~1 M-unknown models; lower-precision or iterative
+  solving for 1 M thick plates — M9 performance pass.
+- `crates/simplesim-cli/examples/bracket_setup.json` loads the whole body (#68, M8).
+- Small view follow-ups: max/min pins are not hidden when their node is cut away by the
+  section; Mesh style draws no mesh lines on the section cut face; with Wireframe + section the
+  neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Done
 - Release 0.4.0 (#112): workspace version 0.4.0, M4 boxes ticked in `docs/ROADMAP.md` (and the M6/M7 items built early), CHANGELOG section v0.4.0.
@@ -199,32 +211,13 @@ Known follow-ups (not blocking):
 - Repository set up: Rust workspace with six empty crates, GPL licence, CI on Windows and
   Linux, "latest build" workflow, `Update SimpleSim.cmd`, agent definitions.
 
-## Next
-M4 — 2D and axisymmetric (see [ROADMAP](ROADMAP.md)): plane stress, plane strain and
-axisymmetric studies; 2D shape from the part (cut with a plane or a flat face); Tri3/Tri6 mesh;
-edge picking and edge groups; 2D results; 2D benchmarks. Open question 7 (2D section
-workflow) needs a mock-up and owner answers first.
-
-Follow-ups:
-- Material values (32 built-ins) are typical values written from memory, marked "typical
-  value, to be checked" in each source note; check them against the named handbooks and
-  datasheets when those sites can be read.
-- Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked".
-- FieldCraft comparison: FieldCraft's mesher ignores coarse sizes on the bracket, so most rows
-  read "at most"; consider finer FieldCraft sizes.
-- Gmsh meshing is the memory peak on ~1 M-unknown models; lower-precision or iterative
-  solving for 1 M thick plates — M9 performance pass.
-- `crates/simplesim-cli/examples/bracket_setup.json` loads the whole body (#68, M8).
-- Small view follow-ups: max/min pins are not hidden when their node is cut away by the
-  section; Mesh style draws no mesh lines on the section cut face; with Wireframe + section the
-  neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
-
 ## Blockers
 None.
 
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-18 | Owner (M4): 2D shape from a plane through the part or a flat face; axisymmetric axis always picked by the user, far half dropped automatically (with a note when the part is not symmetric); results flat plus Spin into 3D (Off / Full 360° / ¾ cut-away), Show thickness for plane stress; Tri3 draft / Tri6 high quality; M4 ships as 0.4.0; new agent team (Opus builder, Sonnet builders, Haiku scribe, Sonnet reviewers). Roadmap: M6 gains principal stresses / brittle safety factors, path graphs, animation, soft springs, orthotropic materials; other SolidWorks gaps on an Ideas list; assemblies, connectors and thermal stress stay after 1.0. Early start of M6/M7/M9 items in parallel with M4. |
 | 2026-12-18 | Owner (M2): M2 releases as 0.3.1 (after 0.3.0; version numbers only go up). Face picking in editors works like SolidWorks: a click adds a face, clicking a picked face removes it (Ctrl-click the same); outside editors a click selects one face. |
 | 2026-12-18 | Owner (M2): ~30 built-in materials (metals, plastics, 3D printing) with a public source per material, not MatWeb; section view = one plane normal to X/Y/Z with slider and flip; max/min = two labelled pins (hot-spot list stays M6); measure tool = everything in docs/UI.md; gravity = −Z 1 g default, ±X/±Y/±Z or opposite a picked face normal, multiple of g; display style, symbols on/off and max/min pins on/off are personal app settings; S-key pins are a personal setting; citations marked "to be checked" stay as they are. |
 | 2026-12-17 | Owner (M3): the ~1 M speed row is the bracket at 0.88 M unknowns (9.1 GB, fits 16 GB); the LE10 medium goes back to 480 k; the scoreboard notes that a 1 M thick plate does not fit 16 GB yet. Lower-precision or iterative solving goes to the M9 performance pass. |

@@ -87,7 +87,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             &app.view.camera,
             area,
             shape,
-            Default::default(),
+            crate::view3d::section2d::Marks {
+                clear: app.view.showing_results(),
+                ..Default::default()
+            },
             app.settings.dark,
         );
     } else if let Some(preview) = editors::section::preview(app) {

@@ -98,6 +98,8 @@ pub struct Marks<'a> {
     pub hover: Option<EdgeId>,
     /// The edges that are selected.
     pub selected: Option<&'a BTreeSet<EdgeId>>,
+    /// Leave the inside of the shape unpainted (result colours are drawn there).
+    pub clear: bool,
 }
 
 const SELECTED: Color32 = Color32::from_rgb(235, 120, 20);
@@ -157,7 +159,9 @@ pub fn draw_flat(
     } else {
         (Color32::from_rgb(150, 185, 225), Color32::from_gray(40))
     };
-    fill(painter, &proj, computed, body);
+    if !marks.clear {
+        fill(painter, &proj, computed, body);
+    }
     for (edge, points) in computed.shape.edges.iter().zip(&computed.shape.outline) {
         let screen = screen_polyline(&proj, points);
         let selected = marks.selected.is_some_and(|s| s.contains(&edge.id));

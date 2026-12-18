@@ -45,8 +45,7 @@ M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEdit
 `Symbol::new`). Screenshot hook: `SIMPLESIM_EDITOR=hinge|displacement|elastic|torque|bearing
 simplesim --screenshot out.bmp file.ssim` (first round face for hinge/torque/bearing, first
 flat face otherwise; example values filled in). Pictures: `docs/screenshots/m6-editor-*.png`.
-Open points: the symbols carry no value text in the 3D view (the work-tree hover text has
-the values); a 2D elastic support is per area only; the solver refuses these kinds until
+Symbols with text (`Symbol::label`, drawn by `view3d::symbols::draw_labels`). Open points: a 2D elastic support is per area only; the solver refuses these kinds until
 #152 / #153.
 
 Known follow-ups (not blocking):

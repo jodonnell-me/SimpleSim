@@ -79,8 +79,8 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
         "elastic" => {
             let mut e = FixtureKindEditor::new(project, study, FixtureChoice::Elastic);
             e.faces.insert(flat()?);
-            e.spring.basis = SpringBasis::Total;
-            e.spring.text = "800".into();
+            e.spring.basis = SpringBasis::PerArea;
+            e.spring.text = "50".into();
             Ok(Editor::FixtureKind(e))
         }
         "torque" => {
@@ -158,7 +158,18 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
     let mut view = ViewState::new();
     let mut image = screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
     let doc = &loaded.doc;
+    let size = display.as_ref().map_or(1.0, |d| d.radius);
     screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
+        let view_rect = egui::Rect::from_min_max(screen.min, screen.max);
+        crate::view3d::symbols::draw_labels(
+            ui.painter(),
+            &view.camera,
+            view_rect,
+            WIDTH as f32 / HEIGHT as f32,
+            &symbols,
+            size,
+            false,
+        );
         let rect = egui::Rect::from_min_max(
             screen.min,
             egui::pos2(screen.min.x + PANEL_WIDTH, screen.max.y),

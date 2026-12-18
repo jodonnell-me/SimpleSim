@@ -753,7 +753,15 @@ fn m6_fixture_and_load_kinds_take_explicit_units() {
             json!({"kind": "torque", "faces": [1], "torque": {"value": 1, "unit": "N*m"},
                 "axis": {"from_face": true}})
         )
-        .contains("round")
+        .contains("not round")
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "torque", "faces": [1, 3], "torque": {"value": 1, "unit": "N*m"},
+                "axis": {"from_face": true}})
+        )
+        .contains("not round")
     );
     c.ok(
         "add_load",

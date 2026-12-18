@@ -402,6 +402,19 @@ pub fn show(
         );
     }
 
+    if view.show_symbols
+        && let Some((_, part)) = input.part
+    {
+        super::symbols::draw_labels(
+            &painter,
+            &view.camera,
+            rect,
+            aspect,
+            input.symbols,
+            part.radius,
+            input.dark,
+        );
+    }
     if let Some(overlay) = &view.measure {
         crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
     }

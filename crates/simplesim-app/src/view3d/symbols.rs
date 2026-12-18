@@ -53,7 +53,7 @@ pub enum SymbolKind {
 }
 
 /// One symbol to draw.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
     /// What it is.
     pub kind: SymbolKind,
@@ -70,6 +70,11 @@ pub struct Symbol {
     pub radius: f32,
     /// Half the length of the round face along its axis (mm); zero when unknown.
     pub extent: f32,
+    /// Sideways place in a row of symbols on one face, in steps of half a symbol length
+    /// (0 is the middle). Keeps several symbols on one face from overlapping.
+    pub slot: f32,
+    /// Plain text drawn next to the symbol, for example "0.5 mm".
+    pub label: Option<String>,
 }
 
 impl Symbol {
@@ -83,6 +88,8 @@ impl Symbol {
             axis: Vec3::ZERO,
             radius: 0.0,
             extent: 0.0,
+            slot: 0.0,
+            label: None,
         }
     }
 }
@@ -197,24 +204,45 @@ pub fn symbols_for(
                         });
                     }
                     FixtureKind::Displacement { x, y, z } => {
-                        for (unit, value) in [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)] {
-                            let Some(value) = value else { continue };
-                            if *value == 0.0 {
+                        let units = project.display_units;
+                        let set: Vec<(Vec3, f64)> = [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)]
+                            .into_iter()
+                            .filter_map(|(unit, v)| v.map(|v| (unit, v)))
+                            .collect();
+                        let count = set.len() as f32;
+                        for (i, (unit, value)) in set.into_iter().enumerate() {
+                            let mut symbol = if value == 0.0 {
                                 // Held still in that direction: the fixed-support cone.
-                                out.push(Symbol::new(SymbolKind::Fixture, anchor, unit, normal));
+                                let mut c = Symbol::new(SymbolKind::Fixture, anchor, unit, normal);
+                                c.label = Some("held".into());
+                                c
                             } else {
-                                let direction = unit * value.signum() as f32;
-                                out.push(Symbol::new(
+                                let mut a = Symbol::new(
                                     SymbolKind::Displacement,
                                     anchor,
-                                    direction,
+                                    unit * value.signum() as f32,
                                     normal,
+                                );
+                                a.label = Some(format!(
+                                    "{} {}",
+                                    crate::summary::fmt_number(
+                                        units.to_display(simplesim_core::Quantity::Length, value)
+                                    ),
+                                    units.unit_label(simplesim_core::Quantity::Length)
                                 ));
-                            }
+                                a
+                            };
+                            symbol.slot = i as f32 - (count - 1.0) * 0.5;
+                            out.push(symbol);
                         }
                     }
                     FixtureKind::Elastic { .. } => {
-                        out.push(Symbol::new(SymbolKind::Spring, anchor, normal, normal));
+                        // A row of three springs under the face.
+                        for slot in [-1.0, 0.0, 1.0] {
+                            let mut sp = Symbol::new(SymbolKind::Spring, anchor, normal, normal);
+                            sp.slot = slot;
+                            out.push(sp);
+                        }
                     }
                     FixtureKind::Roller => {
                         out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
@@ -256,12 +284,15 @@ pub fn symbols_for(
                             let origin = to_vec3(axis.origin);
                             let centre = origin + dir * (anchor - origin).dot(dir);
                             // On a round face the symbol stands at its upper end.
-                            let centre = match round_geometry(project, part, face) {
-                                Some((_, _, _, end)) => origin + dir * (end - origin).dot(dir),
-                                None => centre,
+                            let (centre, radius) = match round_geometry(project, part, face) {
+                                Some((_, radius, _, end)) => {
+                                    (origin + dir * (end - origin).dot(dir), radius)
+                                }
+                                None => (centre, 0.0),
                             };
                             out.push(Symbol {
                                 axis: dir,
+                                radius,
                                 ..Symbol::new(SymbolKind::Torque, centre, dir, normal)
                             });
                         }
@@ -388,6 +419,48 @@ fn symbol_radius(s: &Symbol, length: f32) -> f32 {
     }
 }
 
+/// A curved arrow of three quarters of a turn round `axis` (right-handed), `radius` from
+/// the axis, with one head or, for a moment, two heads one behind the other.
+fn arc_arrow(
+    out: &mut Vec<Vertex>,
+    centre: Vec3,
+    axis: Vec3,
+    radius: f32,
+    tube: f32,
+    double: bool,
+    color: [f32; 3],
+) {
+    let axis = axis.normalize_or_zero();
+    if axis == Vec3::ZERO {
+        return;
+    }
+    let (u, _) = axis.any_orthonormal_pair();
+    let v = axis.cross(u);
+    let sweep = std::f32::consts::TAU * 0.75;
+    let steps = 18;
+    let point = |a: f32| centre + (u * a.cos() + v * a.sin()) * radius;
+    for i in 0..steps {
+        let a0 = sweep * i as f32 / steps as f32;
+        let a1 = sweep * (i + 1) as f32 / steps as f32;
+        shaft(out, point(a0), point(a1), tube, color);
+    }
+    let head = radius * 0.4;
+    let tangent_at = |a: f32| (-u * a.sin() + v * a.cos()).normalize_or_zero();
+    let mut tip_angle = sweep + head / radius * 0.8;
+    let heads = if double { 2 } else { 1 };
+    for _ in 0..heads {
+        cone(
+            out,
+            point(tip_angle),
+            -tangent_at(tip_angle),
+            head,
+            head * 0.4,
+            color,
+        );
+        tip_angle -= head / radius * 0.9;
+    }
+}
+
 /// A hinge: a dashed axis through the hole, and a curved arrow round it.
 fn hinge(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
     let axis = s.axis.normalize_or_zero();
@@ -411,27 +484,7 @@ fn hinge(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
         );
         at += dash * 1.8;
     }
-    // Curved arrow: three quarters of a turn round the axis, just outside the hole.
-    let (u, v) = axis.any_orthonormal_pair();
-    let arc_r = r * 1.35;
-    let sweep = std::f32::consts::TAU * 0.75;
-    let steps = 18;
-    let point = |a: f32| s.anchor + (u * a.cos() + v * a.sin()) * arc_r;
-    for i in 0..steps {
-        let a0 = sweep * i as f32 / steps as f32;
-        let a1 = sweep * (i + 1) as f32 / steps as f32;
-        shaft(out, point(a0), point(a1), tube, FIXTURE_COLOR);
-    }
-    let end = point(sweep);
-    let tangent = (-u * sweep.sin() + v * sweep.cos()).normalize_or_zero();
-    cone(
-        out,
-        end + tangent * (r * 0.5),
-        -tangent,
-        r * 0.5,
-        r * 0.2,
-        FIXTURE_COLOR,
-    );
+    arc_arrow(out, s.anchor, axis, r * 1.35, tube, false, FIXTURE_COLOR);
 }
 
 /// An elastic support: a zig-zag spring standing on the face, with a short plate at the end.
@@ -490,12 +543,77 @@ fn bearing(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
     }
 }
 
+/// The symbol moved sideways by its slot.
+fn placed_symbol(s: &Symbol, length: f32) -> Symbol {
+    let mut moved = s.clone();
+    if s.slot != 0.0 {
+        let (u, _) = s.normal.normalize_or_zero().any_orthonormal_pair();
+        moved.anchor += u * (s.slot * length * 0.5);
+    }
+    moved
+}
+
+/// Where the label of a symbol goes: at the free end of its arrow, or beside its cone.
+fn label_position(s: &Symbol, length: f32) -> Vec3 {
+    let s = placed_symbol(s, length);
+    match s.kind {
+        SymbolKind::Displacement | SymbolKind::Force | SymbolKind::Pressure => {
+            if s.direction.dot(s.normal) <= 0.0 {
+                s.anchor - s.direction * length * 1.05
+            } else {
+                s.anchor + s.direction * length * 1.05
+            }
+        }
+        _ => s.anchor + s.normal * length * 0.55,
+    }
+}
+
+/// Draws the text of the symbols that have one (for example "0.5 mm" next to a
+/// displacement arrow) over the 3D view. `size` is the part's bounding-sphere radius.
+pub fn draw_labels(
+    painter: &egui::Painter,
+    camera: &super::camera::Camera,
+    rect: egui::Rect,
+    aspect: f32,
+    symbols: &[Symbol],
+    size: f32,
+    dark: bool,
+) {
+    let proj = crate::measure::overlay::Projector::new(camera, rect, aspect);
+    let length = size * 0.35;
+    let text = if dark {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::BLACK
+    };
+    for s in symbols {
+        let Some(label) = &s.label else { continue };
+        let Some((at, _)) = proj.project(label_position(s, length)) else {
+            continue;
+        };
+        let galley = painter.layout_no_wrap(label.clone(), egui::FontId::proportional(13.0), text);
+        let rect = egui::Align2::CENTER_CENTER.anchor_size(at, galley.size());
+        painter.rect_filled(
+            rect.expand(2.0),
+            2.0,
+            if dark {
+                egui::Color32::from_black_alpha(190)
+            } else {
+                egui::Color32::from_white_alpha(220)
+            },
+        );
+        painter.galley(rect.min, galley, text);
+    }
+}
+
 /// Triangles for all symbols. `size` is the part's bounding-sphere radius (mm); symbols
 /// are sized from it so they look the same on a small and a large part.
 pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
     let length = size * 0.35;
     let mut out = Vec::new();
-    for s in symbols {
+    for placed in symbols {
+        let moved = placed_symbol(placed, length);
+        let s = &moved;
         match s.kind {
             SymbolKind::Fixture | SymbolKind::Roller => {
                 // Cone standing on the face: tip on the surface, opening outwards.
@@ -541,18 +659,11 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
             SymbolKind::Hinge => hinge(&mut out, s, length),
             SymbolKind::Spring => spring(&mut out, s, length),
             SymbolKind::Torque => {
-                // Two arrowheads one behind the other: the usual "moment" arrow.
-                let half = length * 0.5;
-                let tip = s.anchor + s.direction * half;
-                arrow(&mut out, tip, s.direction, length, LOAD_COLOR);
-                cone(
-                    &mut out,
-                    tip - s.direction * (length * 0.3),
-                    -s.direction,
-                    length * 0.3,
-                    length * 0.13,
-                    LOAD_COLOR,
-                );
+                // A ring round the axis with two heads, turning right-handed about the
+                // stored direction (Reverse flips it).
+                let r = symbol_radius(s, length) * 1.35;
+                let tube = (r * 0.05).max(length * 0.012);
+                arc_arrow(&mut out, s.anchor, s.direction, r, tube, true, LOAD_COLOR);
             }
             SymbolKind::Bearing => bearing(&mut out, s, length),
         }

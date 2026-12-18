@@ -1061,22 +1061,43 @@ fn torque_axis(project: &Project, target: &Target, args: &Value) -> Result<Axis,
             }
             _ => return Err("The axis from a face needs faces.".into()),
         };
-        let axis = project
+        let faces: Vec<&simplesim_core::Face> = project
             .part(part)
-            .and_then(|p| {
-                p.faces
-                    .iter()
-                    .filter(|f| ids.contains(&f.id))
-                    .find_map(|f| f.axis)
-            })
-            .ok_or_else(|| {
-                "None of the faces is round, so there is no axis. Give \"direction\" and \"point\" instead."
-                    .to_string()
-            })?;
+            .map(|p| p.faces.iter().filter(|f| ids.contains(&f.id)).collect())
+            .unwrap_or_default();
+        if let Some(flat) = faces
+            .iter()
+            .find(|f| f.kind != simplesim_core::FaceKind::Cylinder || f.axis.is_none())
+        {
+            return Err(format!(
+                "Face {} is not round, so it has no axis. Pick round faces only, or give \
+                 \"direction\" and \"point\" instead.",
+                flat.id.0
+            ));
+        }
+        let axes: Vec<Axis> = faces.iter().filter_map(|f| f.axis).collect();
+        let axis = axes
+            .first()
+            .copied()
+            .ok_or_else(|| "Pick a round face for the axis.".to_string())?;
         let direction = axis
             .direction
             .normalized()
             .ok_or_else(|| "The round face has no usable axis.".to_string())?;
+        for other in &axes[1..] {
+            let same_way = other
+                .direction
+                .normalized()
+                .is_some_and(|d| d.cross(direction).length() < 1e-6);
+            let offset = other.origin.minus(axis.origin);
+            if !same_way || offset.cross(direction).length() > 1e-3 {
+                return Err(
+                    "The round faces do not share one axis. Pick faces of one hole \
+                     or give \"direction\" and \"point\" instead."
+                        .into(),
+                );
+            }
+        }
         return Ok(Axis {
             origin: axis.origin,
             direction,

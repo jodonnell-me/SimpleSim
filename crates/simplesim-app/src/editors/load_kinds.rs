@@ -215,11 +215,14 @@ impl LoadKindEditor {
             }
             None => {
                 let faces = target_faces(project, part, &self.faces, self.group);
-                let axes: Vec<Axis> = faces
-                    .iter()
-                    .filter(|f| is_round(f))
-                    .filter_map(|f| f.axis)
-                    .collect();
+                if let Some(flat) = faces.iter().find(|f| !is_round(f)) {
+                    return Err(format!(
+                        "Face {} is not round, so it has no axis. Pick round faces only, or \
+                         choose X, Y or Z.",
+                        flat.id.0
+                    ));
+                }
+                let axes: Vec<Axis> = faces.iter().filter_map(|f| f.axis).collect();
                 let first = axes.first().copied().ok_or_else(|| {
                     "Pick a round face for the axis, or choose X, Y or Z.".to_owned()
                 })?;
@@ -481,8 +484,9 @@ mod tests {
         assert!(
             e.command(doc.project(), &study)
                 .unwrap_err()
-                .contains("round face")
+                .contains("not round")
         );
+        e.faces.remove(&FaceId(1));
         e.faces.insert(FaceId(2));
         e.reverse = true;
         apply(&mut doc, &e);

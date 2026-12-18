@@ -19,8 +19,8 @@ use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
-    FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind,
-    Material, Target,
+    Dimension, EdgeGroup, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
+    ForceDistribution, Load, LoadKind, Material, Target,
 };
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -28,7 +28,7 @@ use thiserror::Error;
 /// Everything [`solve`] needs.
 #[derive(Debug, Clone, Copy)]
 pub struct SolveInput<'a> {
-    /// The finite element mesh (Tet4 or Tet10).
+    /// The finite element mesh (Tet4 / Tet10, or Tri3 / Tri6 for 2D studies).
     pub mesh: &'a FeMesh,
     /// The material: E (MPa) and Poisson's ratio.
     pub material: &'a Material,
@@ -38,6 +38,11 @@ pub struct SolveInput<'a> {
     pub loads: &'a [Load],
     /// Face groups, to resolve `Target::FaceGroup`.
     pub face_groups: &'a [FaceGroup],
+    /// The study's dimension: `Solid3d` for a tetrahedron mesh; plane stress (with its
+    /// thickness), plane strain or axisymmetric for a 2D (triangle) mesh.
+    pub dimension: Dimension,
+    /// Edge groups, to resolve `Target::EdgeGroup` (2D).
+    pub edge_groups: &'a [EdgeGroup],
 }
 
 /// The per-node results of a solve; indexed like `mesh.nodes`.
@@ -213,9 +218,9 @@ impl SymCsc {
 }
 
 /// How often (in elements) the assembly loops look at the Cancel flag.
-const CANCEL_STRIDE: usize = 256;
+pub(crate) const CANCEL_STRIDE: usize = 256;
 
-fn check_cancel(control: &RunControl) -> Result<(), SolveError> {
+pub(crate) fn check_cancel(control: &RunControl) -> Result<(), SolveError> {
     if control.is_cancelled() {
         Err(SolveError::Cancelled)
     } else {
@@ -223,7 +228,7 @@ fn check_cancel(control: &RunControl) -> Result<(), SolveError> {
     }
 }
 
-fn set_stage(control: &RunControl, stage: Stage, fraction: f64) {
+pub(crate) fn set_stage(control: &RunControl, stage: Stage, fraction: f64) {
     control.update(|p| {
         p.stage = stage;
         p.fraction = fraction;
@@ -258,7 +263,8 @@ pub fn solve(input: &SolveInput, control: &RunControl) -> Result<SolvedFields, S
     solve_with_extra_constraints(input, &[], control)
 }
 
-/// [`solve`] with extra zero-displacement constraints `(node, direction 0..=2)`.
+/// [`solve`] with extra zero-displacement constraints `(node, direction 0..=2)` (2D
+/// meshes: direction 0 = u, 1 = v of the section, in section axes).
 /// For tests that need a bar held only against rigid-body motion; not part of the app.
 #[doc(hidden)]
 pub fn solve_with_extra_constraints(
@@ -269,6 +275,14 @@ pub fn solve_with_extra_constraints(
     check_cancel(control)?;
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
+    if let Some(frame) = &mesh.plane {
+        return crate::solve2d::solve_2d(input, frame, extra, control);
+    }
+    if input.dimension.is_2d() {
+        return Err(SolveError::NotSupported(
+            "This 2D study was given a 3D mesh. Run it again to make a 2D mesh.".into(),
+        ));
+    }
     let quadratic = mesh.is_quadratic();
     let nn = if quadratic { 10 } else { 4 };
     let nd = 3 * nn;
@@ -500,6 +514,121 @@ pub fn solve_with_extra_constraints(
         }
     }
 
+    let element_count = mesh.tets.len();
+    let coords = |nodes: &[usize]| -> [Point; MAX_NN] {
+        let mut x = [[0.0; 3]; MAX_NN];
+        for (i, &n) in nodes.iter().enumerate() {
+            x[i] = mesh.nodes[n];
+        }
+        x
+    };
+    let (u, residual) = solve_linear(
+        &LinearSystem {
+            conn: &conn,
+            nn,
+            positions: &mesh.nodes,
+            frames: &frames,
+            f: &f,
+            element_count,
+        },
+        |e, nodes, ke| {
+            element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
+                SolveError::Numerical(format!("Element {e} is inverted or has no volume."))
+            })
+        },
+        control,
+    )?;
+    check_cancel(control)?;
+    set_stage(control, Stage::Stresses, 0.85);
+
+    // Stresses at nodes (averaged over the elements around each node) and reactions.
+    let mut sum = vec![[0.0; 6]; n_nodes];
+    let mut count = vec![0u32; n_nodes];
+    let mut internal = vec![0.0; n_dof];
+    for (e, nodes) in conn.chunks(nn).enumerate() {
+        if e % CANCEL_STRIDE == 0 {
+            check_cancel(control)?;
+        }
+        let x = coords(nodes);
+        let mut ue = [0.0; MAX_ND];
+        for a in 0..nd {
+            ue[a] = u[3 * nodes[a / 3] + a % 3];
+        }
+        let s = element::nodal_stress(nn, &x, &d, &ue)
+            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
+        for (i, si) in s.iter().enumerate() {
+            let n = nodes[i];
+            for c in 0..6 {
+                sum[n][c] += si[c];
+            }
+            count[n] += 1;
+        }
+        let fe = element::internal_force(nn, &x, &d, &ue)
+            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
+        for a in 0..nd {
+            internal[3 * nodes[a / 3] + a % 3] += fe[a];
+        }
+    }
+    let stress: Vec<[f64; 6]> = sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| {
+            let c = f64::from(c.max(1));
+            std::array::from_fn(|i| s[i] / c)
+        })
+        .collect();
+    let vm = stress.iter().map(von_mises).collect();
+    let (reaction_total, support_reactions, force_scale) =
+        reactions(&frames, &internal, &f, input.fixtures.len());
+    let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+    Ok(SolvedFields {
+        displacement,
+        stress,
+        von_mises: vm,
+        reaction_total,
+        applied_total,
+        support_reactions,
+        checks: checks::make_checks(
+            residual,
+            checks::force_balance(applied_total, reaction_total, force_scale),
+        ),
+    })
+}
+
+/// The equations of a solve after supports and loads are known: 3 unknowns per node
+/// (a 2D solve fixes the third, out-of-plane one at every node, see `solve2d`).
+pub(crate) struct LinearSystem<'a> {
+    /// Element connectivity, `nn` nodes per element.
+    pub conn: &'a [usize],
+    /// Nodes per element.
+    pub nn: usize,
+    /// Node positions (mm, world): for the elimination order and error messages.
+    pub positions: &'a [Point],
+    /// Each node's support frame (see `constraints`).
+    pub frames: &'a [Option<NodeFrame>],
+    /// Nodal forces, 3 per node, in the same axes as the element matrices.
+    pub f: &'a [f64],
+    /// Number of elements (for progress).
+    pub element_count: usize,
+}
+
+/// Numbers the free equations, assembles K (element matrices from `element_matrix`,
+/// `3·nn` square, row-major), solves by sparse Cholesky and returns the nodal
+/// displacements (3 per node) and the relative residual. Also rejects absurd movements
+/// (a part that can move freely).
+pub(crate) fn solve_linear(
+    sys: &LinearSystem,
+    mut element_matrix: impl FnMut(
+        usize,
+        &[usize],
+        &mut [f64; MAX_ND * MAX_ND],
+    ) -> Result<(), SolveError>,
+    control: &RunControl,
+) -> Result<(Vec<f64>, f64), SolveError> {
+    let (conn, nn, frames, f) = (sys.conn, sys.nn, sys.frames, sys.f);
+    let nd = 3 * nn;
+    let n_nodes = sys.positions.len();
+    let n_dof = 3 * n_nodes;
     // Equation numbering: the free local columns of every node's frame, node after node
     // in the fill-reducing elimination order (see `ordering`), so K is assembled in the
     // order it is factorised and is never copied into another order.
@@ -509,8 +638,8 @@ pub fn solve_with_extra_constraints(
         .collect();
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
     let node_order = {
-        let graph = NodeGraph::from_elements(&conn, nn, n_nodes);
-        ordering::nested_dissection(&graph, &mesh.nodes, &active)
+        let graph = NodeGraph::from_elements(conn, nn, n_nodes);
+        ordering::nested_dissection(&graph, sys.positions, &active)
     };
     let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
         SolveError::Numerical("internal error: the equation order is incomplete".into())
@@ -521,36 +650,27 @@ pub fn solve_with_extra_constraints(
     }
 
     // Assembly.
-    let mut k = SymCsc::pattern(&conn, nn, n_nodes, &eq, n_eq);
+    let mut k = SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq);
     let mut rhs = vec![0.0; n_eq];
     let mut kq = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let mut ke = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let ke: &mut [f64; MAX_ND * MAX_ND] = (&mut *ke)
         .try_into()
         .map_err(|_| SolveError::Numerical("internal error".into()))?;
-    let coords = |nodes: &[usize]| -> [Point; MAX_NN] {
-        let mut x = [[0.0; 3]; MAX_NN];
-        for (i, &n) in nodes.iter().enumerate() {
-            x[i] = mesh.nodes[n];
-        }
-        x
-    };
     for (e, nodes) in conn.chunks(nn).enumerate() {
         if e % CANCEL_STRIDE == 0 {
             check_cancel(control)?;
             set_stage(
                 control,
                 Stage::Assembling,
-                0.30 + 0.20 * e as f64 / mesh.tets.len() as f64,
+                0.30 + 0.20 * e as f64 / sys.element_count as f64,
             );
         }
-        element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
-            SolveError::Numerical(format!("Element {e} is inverted or has no volume."))
-        })?;
+        element_matrix(e, nodes, ke)?;
         // Transform to the nodes' local frames (identity for unconstrained nodes) and
         // move the known constrained values to the right-hand side.
         let kref: &[f64] = if nodes.iter().any(|&n| frames[n].is_some()) {
-            transform_element(nd, nodes, &frames, &ke[..], &mut kq[..]);
+            transform_element(nd, nodes, frames, &ke[..], &mut kq[..]);
             &kq[..]
         } else {
             &ke[..]
@@ -596,7 +716,7 @@ pub fn solve_with_extra_constraints(
         factor_error(e, |row| {
             // The equation of a failed pivot -> its node, to say where.
             let dof = eq.iter().position(|&e| e == Some(row))?;
-            mesh.nodes.get(dof / 3).copied()
+            sys.positions.get(dof / 3).copied()
         })
     })?;
     // Solver accuracy: |K x - b| / |b| on the free equations.
@@ -630,7 +750,7 @@ pub fn solve_with_extra_constraints(
     }
     // A part that can move freely gives a (nearly) singular matrix; rounding may let the
     // factorisation through, so also reject absurd movements (1000 x the part size).
-    let size = simplesim_core::run::bounds_of(&mesh.nodes)
+    let size = simplesim_core::run::bounds_of(sys.positions)
         .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max))
         .unwrap_or(1.0);
     if u.iter()
@@ -638,50 +758,23 @@ pub fn solve_with_extra_constraints(
     {
         return Err(SolveError::FreeToMove);
     }
-    check_cancel(control)?;
-    set_stage(control, Stage::Stresses, 0.85);
+    Ok((u, residual))
+}
 
-    // Stresses at nodes (averaged over the elements around each node) and reactions.
-    let mut sum = vec![[0.0; 6]; n_nodes];
-    let mut count = vec![0u32; n_nodes];
-    let mut internal = vec![0.0; n_dof];
-    for (e, nodes) in conn.chunks(nn).enumerate() {
-        if e % CANCEL_STRIDE == 0 {
-            check_cancel(control)?;
-        }
-        let x = coords(nodes);
-        let mut ue = [0.0; MAX_ND];
-        for a in 0..nd {
-            ue[a] = u[3 * nodes[a / 3] + a % 3];
-        }
-        let s = element::nodal_stress(nn, &x, &d, &ue)
-            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
-        for (i, si) in s.iter().enumerate() {
-            let n = nodes[i];
-            for c in 0..6 {
-                sum[n][c] += si[c];
-            }
-            count[n] += 1;
-        }
-        let fe = element::internal_force(nn, &x, &d, &ue)
-            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
-        for a in 0..nd {
-            internal[3 * nodes[a / 3] + a % 3] += fe[a];
-        }
-    }
-    let stress: Vec<[f64; 6]> = sum
-        .iter()
-        .zip(&count)
-        .map(|(s, &c)| {
-            let c = f64::from(c.max(1));
-            std::array::from_fn(|i| s[i] / c)
-        })
-        .collect();
-    let vm = stress.iter().map(von_mises).collect();
+/// Reactions from the internal forces `internal` (K u) and applied forces `f` (3 per
+/// node): the total, the share of each fixture (by the `owner` of each constrained
+/// direction), and the force scale the balance check is judged against (sum of the
+/// nodal force magnitudes plus the reaction components).
+pub(crate) fn reactions(
+    frames: &[Option<NodeFrame>],
+    internal: &[f64],
+    f: &[f64],
+    n_fixtures: usize,
+) -> (Point, Vec<Point>, f64) {
     // Reaction at a constrained dof = internal force − applied force there.
     // Each constrained direction e carries the reaction (e . (internal - applied)) e.
     let mut reaction_total = [0.0; 3];
-    let mut support_reactions = vec![[0.0; 3]; input.fixtures.len()];
+    let mut support_reactions = vec![[0.0; 3]; n_fixtures];
     // Sum of the nodal force magnitudes, the scale the force balance is judged against.
     let mut force_scale: f64 = f
         .chunks(3)
@@ -705,22 +798,10 @@ pub fn solve_with_extra_constraints(
             }
         }
     }
-    let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
-    Ok(SolvedFields {
-        displacement,
-        stress,
-        von_mises: vm,
-        reaction_total,
-        applied_total,
-        support_reactions,
-        checks: checks::make_checks(
-            residual,
-            checks::force_balance(applied_total, reaction_total, force_scale),
-        ),
-    })
+    (reaction_total, support_reactions, force_scale)
 }
 
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

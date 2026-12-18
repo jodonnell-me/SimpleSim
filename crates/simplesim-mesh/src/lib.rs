@@ -13,8 +13,8 @@ mod ffi;
 mod fit;
 mod import;
 mod measure;
-mod section;
 mod quality;
+mod section;
 mod session;
 mod thickness;
 mod volume;
@@ -28,12 +28,13 @@ pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
 };
-pub use section::{
-    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
-    suggest_axes,
 pub use quality::{
     MeshQuality, count_worse_than, mesh_quality, tet_aspect_ratio, tet10_scaled_jacobian,
     tri_aspect_ratio, tri6_scaled_jacobian,
+};
+pub use section::{
+    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
+    suggest_axes,
 };
 pub use session::{is_available, library_path, wait_idle};
 pub use volume::{

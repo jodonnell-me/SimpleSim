@@ -91,6 +91,28 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   compact block with its name and status.
 - **Active study:** light green background and a green border on its column. Other
   states: amber marker = needs re-run, animated stripe = running, red marker = failed.
+- **M5 decisions (owner, 2026-12-18; mock-up `ui/m5-study-manager-mockup.png`):**
+  - Each column shows the study name, a kind tag ("3D", "2D plane stress", "2D plane
+    strain", "2D axisym.") and six cells: Geometry, Material, Mesh, Fixtures, Loads,
+    Results. Each cell has a one-line summary ("Steel AISI 1020", "Draft (Tet4)",
+    "2 fixtures", "500 N") and a mark: ✓ ready, ⚠ needs attention, ↻ needs re-run,
+    ⇄ linked (shared with another study).
+  - **Drag** a cell onto the same cell of another study = link; **Ctrl+drag** = copy.
+    While dragging, cells that cannot take the drop are greyed, with the reason on hover.
+    Right-click a linked cell → **Unlink**. Right-click a study name → Rename, Duplicate
+    study, Delete. Click a column = make it active; double-click a cell = open its editor;
+    click the Results cell = show that study's results.
+  - 2D and 3D studies share one manager. **Only Material** links or copies between a 2D
+    and a 3D study. Geometry, Mesh, Fixtures and Loads link only 3D with 3D or 2D with 2D
+    (2D fixtures and loads also need the same 2D shape). Reason shown, e.g. "Fixtures on
+    faces cannot go to a 2D study — 2D studies use edges".
+- **Automatic re-run** (owner decision 2026-12-18; mock-up `ui/m5-auto-rerun-mockup.png`):
+  after a change, the **active** study runs again by itself if its last run took 10 s or
+  less. On by default; switch "Re-run automatically (runs of 10 s or less)" in the
+  **Run ▾** menu, a personal setting (not saved in the project). Waits 1 s after the last
+  change; a new change restarts it; you can keep editing. A study never run is not started
+  by itself. Other changed studies show ↻ needs re-run; Run ▾ → "Run all studies that need
+  a re-run". Undo and redo count as changes. Status bar: "Re-ran automatically in 3 s".
 - **Progress strip:** stage and percent, time estimate, mesh/equation counts, Cancel.
 
 ## Keys and mouse
@@ -305,7 +327,14 @@ once per measuring session; picking more things does not read it again.
 - **Shear and moment diagrams** between two picked points: the part is cut into slices
   along the line; each slice's shear (3 directions), axial force, bending (2) and torque are
   plotted against position.
-- **Compare:** 2–4 studies side by side, linked camera, same colour scale.
+- **Compare** (owner decision 2026-12-18; mock-up `ui/m5-compare-mockup.png`): toolbar
+  ⇔ Compare splits the 3D view into 2–4 panes, one per ticked study (a row of tick boxes,
+  the Plot choice and the shared scale above them). One shared colour scale (from the
+  lowest to the highest value over all panes), cameras move together, the probe reads the
+  same point in every pane ("1: 152 MPa · 2: 149 MPa"). 2D and 3D studies can be compared
+  (a 2D pane shows the flat result, or the spun view if switched on). A study without
+  up-to-date results shows "Run to compare" with a Run button. **No difference plot.**
+  Compare again or Esc leaves.
 
 ## New users
 - Start page: recent projects, new from STEP, example project cards.

@@ -9,11 +9,16 @@ struct Uniforms {
     eye: vec4<f32>,
     // x = range min, y = range max, z = bands (0 = smooth), w = mode (0 plain, 1 contour)
     params: vec4<f32>,
-    // x = reverse colour map (1/0)
+    // x = reverse colour map (1/0), y = section view on (1/0), z = clip tolerance (mm)
     extra: vec4<f32>,
     bg_top: vec4<f32>,
     bg_bottom: vec4<f32>,
     edge: vec4<f32>,
+    // section plane: xyz = unit normal pointing into the cut-away side, w = offset, so a
+    // point p is cut away when dot(normal, p) - w > extra.z
+    clip: vec4<f32>,
+    // the neutral colour of the cut face of a part without results
+    cap: vec4<f32>,
     // the colour map: 256 RGB entries
     cmap: array<vec4<f32>, 256>,
 };
@@ -53,8 +58,21 @@ fn vs_surface(v: VsIn) -> VsOut {
     return o;
 }
 
+fn cut_away(world: vec3<f32>) -> bool {
+    return u.extra.y > 0.5 && dot(u.clip.xyz, world) - u.clip.w > u.extra.z;
+}
+
 @fragment
-fn fs_surface(i: VsOut) -> @location(0) vec4<f32> {
+fn fs_surface(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if (cut_away(i.world)) {
+        discard;
+    }
+    // With a section view on, the inside of the part is seen through the cut: its back
+    // faces are drawn in the flat cap colour, which is the cut face of a closed part.
+    // (Cut faces drawn from the mesh mark themselves with a negative tint alpha.)
+    if (!front && u.extra.y > 0.5 && i.tint.a >= 0.0) {
+        return vec4<f32>(u.cap.rgb, 1.0);
+    }
     var base = vec3<f32>(0.72, 0.74, 0.78);
     if (u.params.w > 0.5) {
         let span = max(u.params.y - u.params.x, 1e-30);
@@ -68,7 +86,7 @@ fn fs_surface(i: VsOut) -> @location(0) vec4<f32> {
         }
         base = colormap(t);
     }
-    base = mix(base, i.tint.rgb, i.tint.a);
+    base = mix(base, i.tint.rgb, max(i.tint.a, 0.0));
     // Two-sided headlight (a light at the eye) plus ambient.
     let n = normalize(i.normal);
     let to_eye = normalize(u.eye.xyz - i.world);
@@ -79,17 +97,22 @@ fn fs_surface(i: VsOut) -> @location(0) vec4<f32> {
 
 struct LineOut {
     @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
 };
 
 @vertex
 fn vs_line(@location(0) pos: vec3<f32>) -> LineOut {
     var o: LineOut;
     o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    o.world = pos;
     return o;
 }
 
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
+    if (cut_away(i.world)) {
+        discard;
+    }
     return vec4<f32>(u.edge.rgb, 1.0);
 }
 

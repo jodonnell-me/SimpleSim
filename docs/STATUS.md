@@ -12,6 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: section view (#79). The heads-up Section button opens a small panel: cut across X, Y or Z, a slider plus typed position (mm), Flip, Turn off; per session, not saved (display settings, no project command). The part and its edges are clipped by the shader; a part without results gets its neutral cut face by drawing the inside (back faces) of the closed display mesh in a flat colour, so no polygon is computed. With results, the finite element mesh is sliced (`view3d/slice.rs`, marching tetrahedra; Tet10 as eight linear sub-tets through the mid-edge nodes) and the cut face is filled with the same colour map and range by interpolating the node values; the probe works on it (value of the nearest node of the cut element). Tests: exact linear field and area of a sliced box (mid-plane and through a node layer), Tet10 slicing, picking through the cut. Pictures: bracket cut in X (part, von Mises) with `SIMPLESIM_SECTION=x simplesim --screenshot out.bmp [--run] file`.
 - M2: max/min markers — the heads-up "Max/min" button (after Fit) shows two labelled pins on
   the model at the highest and lowest value of the shown plot ("Max 205 MPa", "Min 0 MPa";
   for the factor of safety "Max ≥ 10", "Min 1.2"). Pins follow the deformed shape and the

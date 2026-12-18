@@ -231,6 +231,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         message,
     };
     let mut view = ViewState::new();
+    if let Ok(text) = std::env::var("SIMPLESIM_SECTION") {
+        // For checks: a section view, for example `z`, `x=12.5` or `-y` (see
+        // `ViewState::set_section_from_text`).
+        view.set_section_from_text(&text, display.as_ref().and_then(|d| d.bounding_box()))?;
+    }
     if solve {
         let study = loaded
             .doc

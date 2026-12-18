@@ -10,6 +10,7 @@ pub mod geom;
 pub mod ids;
 pub mod materials;
 pub mod model;
+pub mod orthotropic;
 pub mod reimport;
 pub mod run;
 pub mod session;

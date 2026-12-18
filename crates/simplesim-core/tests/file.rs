@@ -56,6 +56,7 @@ fn full() -> Project {
     });
     let mat = MaterialId(p.allocate_id());
     p.materials.push(Material {
+        orthotropic: None,
         id: mat,
         name: "Steel".into(),
         youngs_modulus: 210000.0,
@@ -71,6 +72,7 @@ fn full() -> Project {
     });
     let mc = MaterialCellId(p.allocate_id());
     p.material_cells.push(MaterialCell {
+        orientation: MaterialOrientation::default(),
         id: mc,
         name: "mat".into(),
         material: Some(mat),
@@ -225,7 +227,7 @@ fn full() -> Project {
             mesh_cell: me,
             fixture_cell: fc,
             load_cell: lc,
-            solver_settings: SolverSettings {},
+            solver_settings: SolverSettings::default(),
             status: StudyStatus::default(),
         });
     }
@@ -711,4 +713,138 @@ fn format_v2_sample_opens() {
     // v2 -> v3: the compressive strength is not known.
     assert_eq!(p.materials[0].compressive_strength, None);
     assert_eq!(p.next_id, 22);
+}
+
+/// `format_v3_sample.ssim` was saved by format version 3: the `full()` project of that
+/// version named "Format 3 sample", with a compressive strength of 600 MPa on the steel
+/// and a remote load "Remote pull" added to the 3D load cell. Frozen: never regenerate it.
+#[test]
+fn format_v3_sample_opens() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v3_sample.ssim");
+    let p = file::open(&path).unwrap();
+    assert_eq!(p.format_version, FORMAT_VERSION);
+    assert_eq!(p.name, "Format 3 sample");
+    assert_eq!(p.parts.len(), 2);
+    assert_eq!(p.studies.len(), 3);
+    assert_eq!(p.next_id, 23);
+    assert_eq!(p.materials[0].compressive_strength, Some(600.0));
+    // v3 -> v4: same in every direction, default directions, rigid remote load, stop.
+    assert_eq!(p.materials[0].orthotropic, None);
+    assert_eq!(p.materials[0].youngs_modulus, 210000.0);
+    assert!(
+        p.material_cells
+            .iter()
+            .all(|c| c.orientation == MaterialOrientation::default())
+    );
+    let remote = p.load_cells[0]
+        .loads
+        .iter()
+        .find(|l| l.name == "Remote pull")
+        .unwrap();
+    assert_eq!(
+        remote.kind,
+        LoadKind::Remote {
+            point: v(0.0, 0.0, 50.0),
+            force: v(10.0, 0.0, 0.0),
+            moment: v(0.0, 0.0, 0.0),
+            mass: Some(0.001),
+            connection: RemoteConnection::Rigid,
+        }
+    );
+    assert!(
+        p.studies
+            .iter()
+            .all(|s| s.solver_settings.free_parts == FreeParts::Stop)
+    );
+    assert!(p.validate().is_empty(), "{:?}", p.validate());
+    // Saved again it is a version 4 file, and the round trip is equal.
+    let saved = file::to_bytes(&p).unwrap();
+    let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
+    assert!(json.contains("\"format_version\": 4"));
+    assert!(json.contains("\"connection\": \"rigid\""));
+    assert_eq!(file::from_bytes(&saved).unwrap(), p);
+}
+
+/// Every field added in format version 4 survives save and open.
+#[test]
+fn format_v4_fields_round_trip() {
+    let mut p = full();
+    let o = Orthotropic {
+        e1: 11_000.0,
+        e2: 900.0,
+        e3: 900.0,
+        g12: 700.0,
+        g13: 650.0,
+        g23: 60.0,
+        nu12: 0.37,
+        nu13: 0.42,
+        nu23: 0.47,
+    };
+    p.materials[0].orthotropic = Some(o);
+    p.materials[0].keep_in_step();
+    let edge = orthotropic::resolve_orientation(
+        &p,
+        &OrientationSource::Edge {
+            direction: v(1.0, 1.0, 0.0),
+            stacked: PartAxis::Z,
+        },
+    )
+    .unwrap();
+    p.material_cells[0].orientation = edge;
+    p.studies[0].solver_settings.free_parts = FreeParts::InertiaRelief;
+    p.studies[1].solver_settings.free_parts = FreeParts::SoftSprings;
+    let part = p.parts[0].id;
+    let id = LoadId(p.allocate_id());
+    p.load_cells[0].loads.push(Load {
+        id,
+        name: "Handle".into(),
+        suppressed: false,
+        target: Target::Faces {
+            part,
+            faces: vec![FaceId(2)],
+        },
+        kind: LoadKind::Remote {
+            point: v(1.0, 2.0, 3.0),
+            force: v(0.0, 0.0, -5.0),
+            moment: v(0.0, 7.0, 0.0),
+            mass: None,
+            connection: RemoteConnection::Flexible,
+        },
+    });
+    assert!(p.validate().is_empty(), "{:?}", p.validate());
+    let saved = file::to_bytes(&p).unwrap();
+    let back = file::from_bytes(&saved).unwrap();
+    assert_eq!(back, p);
+    let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
+    assert!(json.contains("\"format_version\": 4"));
+    assert!(json.contains("\"free_parts\": \"inertia_relief\""));
+    assert!(json.contains("\"connection\": \"flexible\""));
+    assert!(json.contains("\"g23\": 60.0"));
+
+    // A face source with its face, and one whose face was lost, round trip too.
+    let mut p = back;
+    p.material_cells[0].orientation = orthotropic::resolve_orientation(
+        &p,
+        &OrientationSource::Face {
+            part,
+            face: Some(FaceId(1)),
+            normal_is: NormalIs::Direction3,
+            other: PartAxis::Y,
+        },
+    )
+    .unwrap();
+    assert_eq!(file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap(), p);
+    if let OrientationSource::Face { face, .. } = &mut p.material_cells[0].orientation.source {
+        *face = None;
+    }
+    assert_eq!(file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap(), p);
+}
+
+/// The default solver settings are written as `{}`.
+#[test]
+fn default_solver_settings_are_written_compactly() {
+    let json = serde_json::to_string(&SolverSettings::default()).unwrap();
+    assert_eq!(json, "{}");
+    let back: SolverSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(back, SolverSettings::default());
 }

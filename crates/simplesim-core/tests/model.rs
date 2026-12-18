@@ -40,6 +40,7 @@ fn full() -> Project {
     });
     let mat = MaterialId(p.allocate_id());
     p.materials.push(Material {
+        orthotropic: None,
         id: mat,
         name: "Steel".into(),
         youngs_modulus: 210000.0,
@@ -55,6 +56,7 @@ fn full() -> Project {
     });
     let mc = MaterialCellId(p.allocate_id());
     p.material_cells.push(MaterialCell {
+        orientation: MaterialOrientation::default(),
         id: mc,
         name: "mat".into(),
         material: Some(mat),
@@ -209,7 +211,7 @@ fn full() -> Project {
             mesh_cell: me,
             fixture_cell: fc,
             load_cell: lc,
-            solver_settings: SolverSettings {},
+            solver_settings: SolverSettings::default(),
             status: StudyStatus::default(),
         });
     }

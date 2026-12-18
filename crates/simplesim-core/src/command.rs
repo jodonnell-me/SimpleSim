@@ -124,8 +124,11 @@ pub enum Command {
     /// cut on a flat face follows that face; if the face is gone it changes to a cutting
     /// plane at the old face's place. Sections listed in `sections` get their new edges
     /// with the `UpdateSection` rules (refused, naming them, if an edge in use is lost);
-    /// other sections of the part keep their edges. Use `crate::reimport::plan` first to
-    /// show the user what will change. Re-importing the identical file changes nothing.
+    /// other sections of the part keep their edges. A material direction picked on a
+    /// face of the part follows that face (its vectors are worked out again); if the face
+    /// is gone it keeps its vectors and `Project::warnings` says so. Use
+    /// `crate::reimport::plan` first to show the user what will change. Re-importing the
+    /// identical file changes nothing.
     ReplacePartGeometry {
         /// The part.
         part: PartId,
@@ -172,12 +175,14 @@ pub enum Command {
         /// New member faces.
         faces: Vec<FaceId>,
     },
-    /// Adds a material. The id inside `material` is ignored and replaced.
+    /// Adds a material. The id inside `material` is ignored and replaced. For an
+    /// orthotropic material `youngs_modulus` and `poisson_ratio` are set to E1 and ν12.
     AddMaterial {
         /// The material.
         material: Material,
     },
-    /// Replaces a material's values (the id inside `material` is ignored).
+    /// Replaces a material's values (the id inside `material` is ignored). For an
+    /// orthotropic material `youngs_modulus` and `poisson_ratio` are set to E1 and ν12.
     UpdateMaterial {
         /// The material to change.
         id: MaterialId,
@@ -239,6 +244,25 @@ pub enum Command {
         study: StudyId,
         /// The material, or none.
         material: Option<MaterialId>,
+    },
+    /// Replaces the solver settings of a study (for example what a run does when the
+    /// part can move freely).
+    SetSolverSettings {
+        /// The study.
+        study: StudyId,
+        /// New settings.
+        settings: SolverSettings,
+    },
+    /// Sets the material directions of a material cell (used by orthotropic
+    /// materials). The unit vectors are worked out from `orientation` (a picked face is
+    /// looked up on its part); refused, in plain English, when they cannot be (see
+    /// `crate::orthotropic::resolve_orientation`). Every study using the cell needs a
+    /// re-run.
+    SetMaterialOrientation {
+        /// The material cell.
+        cell: MaterialCellId,
+        /// How the directions are chosen.
+        orientation: OrientationSource,
     },
     /// Replaces the mesh settings in the study's mesh cell.
     SetMeshSettings {
@@ -425,6 +449,12 @@ impl Command {
             }
             Self::SetMeshSettings { study, .. } => {
                 format!("Change the mesh settings of {}", l(study.0))
+            }
+            Self::SetSolverSettings { study, .. } => {
+                format!("Change the solver settings of {}", l(study.0))
+            }
+            Self::SetMaterialOrientation { cell, .. } => {
+                format!("Change the material direction of {}", l(cell.0))
             }
             Self::AddFixture { name, .. } => format!("Add fixture '{name}'"),
             Self::UpdateFixture { id, .. } => format!("Change {}", l(id.0)),
@@ -699,6 +729,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let id = MaterialId(p.allocate_id());
             let mut m = material.clone();
             m.id = id;
+            m.keep_in_step();
             p.materials.push(m);
             fx.created.push(id.0);
         }
@@ -710,6 +741,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 id: *id,
                 ..material.clone()
             };
+            m.keep_in_step();
             let mid = *id;
             fx.touched = studies_with(p, |s| {
                 p.material_cell(s.material_cell)
@@ -777,6 +809,24 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 .material_cell_mut(cell)
                 .ok_or_else(|| not_found("material cell", cell.0))?;
             c.material = *material;
+            fx.touched = cell_users(p, CellKind::Material, cell.0);
+        }
+        Command::SetSolverSettings {
+            study: sid,
+            settings,
+        } => {
+            study_mut(p, *sid)?.solver_settings = settings.clone();
+            fx.touched.push(*sid);
+        }
+        Command::SetMaterialOrientation { cell, orientation } => {
+            if p.material_cell(*cell).is_none() {
+                return Err(not_found("material cell", cell.0));
+            }
+            let resolved = crate::orthotropic::resolve_orientation(p, orientation)
+                .map_err(CommandError::Rejected)?;
+            if let Some(c) = p.material_cell_mut(*cell) {
+                c.orientation = resolved;
+            }
             fx.touched = cell_users(p, CellKind::Material, cell.0);
         }
         Command::SetMeshSettings {
@@ -1019,6 +1069,7 @@ fn new_study(
         id: material_cell,
         name: "Material".into(),
         material: None,
+        orientation: MaterialOrientation::default(),
     });
     p.mesh_cells.push(MeshCell {
         id: mesh_cell,
@@ -1356,6 +1407,15 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
             v.extend(targets(
                 &|t| matches!(t, Target::Faces { part, .. } if part.0 == id),
             ));
+            v.extend(
+                p.material_cells
+                    .iter()
+                    .filter(|c| {
+                        matches!(c.orientation.source,
+                            OrientationSource::Face { part, .. } if part.0 == id)
+                    })
+                    .map(|c| format!("the material direction of material cell '{}'", c.name)),
+            );
             v
         }
         Kind::FaceGroup => targets(&|t| matches!(t, Target::FaceGroup { group } if group.0 == id)),

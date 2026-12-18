@@ -12,6 +12,7 @@ pub const X1: FaceId = FaceId(2);
 
 pub fn steel() -> Material {
     Material {
+        orthotropic: None,
         id: MaterialId(0),
         name: "Test steel".into(),
         youngs_modulus: 200_000.0,

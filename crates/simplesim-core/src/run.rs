@@ -634,7 +634,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 }
 
 /// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension (with the
-/// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values, mesh settings and the
+/// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values
+/// (with the orthotropic values), the material directions, mesh settings and the
 /// unsuppressed fixtures and loads (face and edge groups resolved to their members). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
@@ -645,27 +646,37 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         solver: &'a crate::model::SolverSettings,
         part_sha256: Option<&'a str>,
         material: Option<(f64, f64, f64, [Option<f64>; 3])>,
+        // Left out when absent or default, so the hash of a study that does not use
+        // them is the same as before format version 4.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        orthotropic: Option<&'a crate::model::Orthotropic>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        orientation: Option<&'a crate::model::MaterialOrientation>,
         mesh: &'a crate::model::MeshSettings,
         fixtures: Vec<(TargetKey<'a>, &'a crate::model::FixtureKind)>,
         loads: Vec<(TargetKey<'a>, &'a crate::model::LoadKind)>,
     }
     let s = project.study(study)?;
-    let material = project
-        .material_cell(s.material_cell)
+    let material_cell = project.material_cell(s.material_cell);
+    let chosen = material_cell
         .and_then(|c| c.material)
-        .and_then(|m| project.material(m))
-        .map(|m| {
-            (
-                m.youngs_modulus,
-                m.poisson_ratio,
-                m.density,
-                [
-                    m.yield_strength,
-                    m.ultimate_strength,
-                    m.compressive_strength,
-                ],
-            )
-        });
+        .and_then(|m| project.material(m));
+    let orthotropic = chosen.and_then(|m| m.orthotropic.as_ref());
+    let orientation = material_cell
+        .map(|c| &c.orientation)
+        .filter(|o| !o.is_default());
+    let material = chosen.map(|m| {
+        (
+            m.youngs_modulus,
+            m.poisson_ratio,
+            m.density,
+            [
+                m.yield_strength,
+                m.ultimate_strength,
+                m.compressive_strength,
+            ],
+        )
+    });
     // Sections carry a name; hash a copy without it.
     let section = s.section.and_then(|id| project.section(id)).map(|sec| {
         let mut sec = sec.clone();
@@ -681,6 +692,8 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
             .and_then(|p| project.part(p))
             .map(|p| p.step.sha256.as_str()),
         material,
+        orthotropic,
+        orientation,
         mesh: &project.mesh_cell(s.mesh_cell)?.settings,
         fixtures: project
             .fixture_cell(s.fixture_cell)?

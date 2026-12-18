@@ -149,6 +149,11 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
+    if let Some(message) = crate::unsupported::settings_refusal(project, study)
+        .or_else(|| crate::unsupported::input_refusal(material, loads))
+    {
+        return Err(RunError::Solve(SolveError::NotSupported(message)));
+    }
     let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
 
     control.update(|p| {

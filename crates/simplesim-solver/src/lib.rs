@@ -17,6 +17,7 @@ mod solve2d;
 mod study;
 #[cfg(test)]
 mod tests2d;
+mod unsupported;
 
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study, run_study_2d};

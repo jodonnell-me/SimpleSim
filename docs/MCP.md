@@ -34,7 +34,8 @@ and output only (CLAUDE.md rule 7).
   `{"x": 0, "y": 0, "z": -500, "unit": "N"}` (a missing component is 0). Units are converted
   to mm, N, MPa at the edge; numbers in replies use the project's display units.
   Accepted units: length `mm cm m in`; force `N kN lbf`; stress and pressure
-  `Pa kPa MPa GPa psi ksi`; density `t/mm3 kg/m3 lb/in3`; acceleration `mm/s2 m/s2 in/s2 g`.
+  `Pa kPa MPa GPa psi ksi`; density `t/mm3 kg/m3 lb/in3`; acceleration `mm/s2 m/s2 in/s2 g`; moment
+  `N*mm N*m lbf*in` (or with `·`); mass `kg g t lb`.
 - A tool result is a single text item holding the reply `{ "ok", "message", "data" }`. `ok`
   is `false` exactly when `isError` is `true`; `data` is `null` then.
 - `study` is a study id (number) or its name. It can be left out when the project has one
@@ -49,13 +50,16 @@ and output only (CLAUDE.md rule 7).
 | `project_new` | `name?` | Starts a new empty project (replaces the one in memory). |
 | `project_open` | `path` | Opens a `.ssim` file. |
 | `project_save` | `path?` | Saves; without a path, to the file opened or saved last. |
-| `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material, mesh, fixtures, loads, status; `cell_info` has each cell's `summary` and `shared_with`, the ids of the other studies using the same cell), materials, face groups, cells, sections, edge groups, problems. |
+| `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material with `orthotropic` true/false, `material_orientation`, `free_parts`, mesh, fixtures, loads, status; `cell_info` has each cell's `summary` and `shared_with`, the ids of the other studies using the same cell), materials, face groups, cells, sections, edge groups, problems. |
 | `import_part` | `path`, `name?` | Reads a STEP/IGES file as a part. If the project has no study, also makes "Study 1" (one undo step). |
 | `apply_command` | `command` | Any `simplesim_core::Command` as JSON, the same JSON as in `simplesim-cli run` scripts. New commands (for example the 2D studies of M4) work with no new tool. `add_part` is refused: use `import_part`. `replace_part_geometry` is refused too (the new file would be missing): use `simplesim-cli reimport` or the app. |
 | `undo`, `redo` | – | One step back or forward. |
 | `add_fixture` | `kind` (`fixed`, `roller`, `hinge`, `displacement`), `faces` or `face_group`, `study?`, `name?`, `x?`/`y?`/`z?` (lengths, for `displacement`) | Adds a support. |
-| `add_load` | `kind` (`force`, `pressure`, `gravity`), `faces` or `face_group`, `study?`, `name?`; force: `force` (vector, N) or `normal` (force) and `distribution?` (`total` or `per_face`); pressure: `pressure`; gravity: `acceleration?` (vector; default 1 g down) | Adds a load. Gravity acts on the whole part. Other loads: `apply_command`. |
-| `set_material` | `study?` and one of `library` (name), `material_id`, `custom` (`name`, `youngs_modulus`, `poisson_ratio`, `density`, `yield_strength?`, `ultimate_strength?`, `compressive_strength?`) | Chooses the study's material. A library name is an exact name or a text that fits only one built-in material. One undo step. |
+| `add_load` | `kind` (`force`, `pressure`, `gravity`, `remote`), `faces` or `face_group`, `study?`, `name?`; force: `force` (vector, N) or `normal` (force) and `distribution?` (`total` or `per_face`); pressure: `pressure`; gravity: `acceleration?` (vector; default 1 g down); remote: `point` (vector, length), `force?` (vector), `moment?` (vector, moment), `mass?` (mass), `connection?` (`rigid`, default, or `flexible`) | Adds a load. Gravity acts on the whole part. Other loads: `apply_command`. |
+| `set_material` | `study?` and one of `library` (name), `material_id`, `custom` (`name`, `youngs_modulus`, `poisson_ratio`, `density`, `yield_strength?`, `ultimate_strength?`, `compressive_strength?`, `orthotropic?`) | Chooses the study's material. A library name is an exact name or a text that fits only one built-in material. `orthotropic` = `{e1, e2, e3, g12, g13, g23}` (stresses with units) and `{nu12, nu13, nu23}` (numbers); then `youngs_modulus` and `poisson_ratio` may be left out (E1 and ν12 are used). One undo step. |
+| `update_material` | `material_id`, `material` (the same fields as `custom`) | Replaces a material's values (its notes and source stay). Every study using it needs a re-run. |
+| `set_material_orientation` | `study?`, `source` (`part_axes`, `edge`, `face`); part_axes: `direction1?` (`x`/`y`/`z`, default `x`), `stacked?` (default `z`); edge: `edge_direction` (`{x, y, z}`, no unit), `stacked?`; face: `face` (a flat face of the study's part), `normal_is?` (`direction3`, default, or `direction1`), `other?` (axis for the other direction; default `x` when the normal is 3, `z` when it is 1) | Sets the material directions 1, 2, 3 of the study's material cell (only matters for an orthotropic material; linked studies share them). Returns the resolved `directions`. A choice that gives no directions (same axis twice, a curved face, an axis along the normal) is refused in plain English. |
+| `set_solver_settings` | `study?`, `free_parts` (`stop`, `soft_springs`, `inertia_relief`) | What a run does when the fixtures leave the part free to move. Default `stop`. The other two are refused by the solver in this version. |
 | `set_mesh` | `study?`, `quality?` (`draft` or `high`), `size?` (`"auto"` or a length) | Changes the study's mesh settings; what you leave out stays. |
 | `link_cell` | `from`, `to` (study id or name), `cell` (`geometry`, `material`, `mesh`, `fixtures`, `loads`) | `to` shares `from`'s cell. The material goes between any studies; the other cells only between two 3D or two 2D studies (2D fixtures and loads: same 2D shape). A refusal is a plain-English tool error and nothing changes. One undo step. |
 | `copy_cell` | same | `to` gets its own copy (not for geometry). Same rules. |

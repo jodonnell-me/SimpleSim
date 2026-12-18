@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +173,53 @@ pub struct Material {
     pub notes: String,
     /// Origin of the material.
     pub source: MaterialSource,
+    /// Direction-dependent stiffness (wood, 3D-printed parts), or `None` for a material
+    /// that is the same in every direction. When set, `youngs_modulus` is E1 and
+    /// `poisson_ratio` is ν12 (the commands keep them in step, see
+    /// [`Material::keep_in_step`]). Added in file format version 4.
+    #[serde(default)]
+    pub orthotropic: Option<Orthotropic>,
+}
+
+impl Material {
+    /// Copies E1 and ν12 of an orthotropic material into `youngs_modulus` and
+    /// `poisson_ratio`, so code that reads only those sees direction 1. Does nothing for
+    /// a material that is the same in every direction.
+    pub fn keep_in_step(&mut self) {
+        if let Some(o) = &self.orthotropic {
+            self.youngs_modulus = o.e1;
+            self.poisson_ratio = o.nu12;
+        }
+    }
+}
+
+/// The nine elastic constants of an orthotropic material, in its own directions 1, 2
+/// and 3 (for wood: along the grain, across it, and through the growth rings; for a
+/// 3D-printed part: along the print path, across it, and through the layers).
+///
+/// ν_ij is the contraction in direction j when pulled in direction i (ε_j = −ν_ij ε_i);
+/// the other three ratios follow from symmetry, ν_ji = ν_ij E_j / E_i. Shear moduli use
+/// engineering shear strain. See `crate::orthotropic` for the checks.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Orthotropic {
+    /// Young's modulus in direction 1, E1 (MPa).
+    pub e1: f64,
+    /// Young's modulus in direction 2, E2 (MPa).
+    pub e2: f64,
+    /// Young's modulus in direction 3, E3 (MPa).
+    pub e3: f64,
+    /// Shear modulus in the 1-2 plane, G12 (MPa).
+    pub g12: f64,
+    /// Shear modulus in the 1-3 plane, G13 (MPa).
+    pub g13: f64,
+    /// Shear modulus in the 2-3 plane, G23 (MPa).
+    pub g23: f64,
+    /// Poisson's ratio ν12 (dimensionless).
+    pub nu12: f64,
+    /// Poisson's ratio ν13 (dimensionless).
+    pub nu13: f64,
+    /// Poisson's ratio ν23 (dimensionless).
+    pub nu23: f64,
 }
 
 /// A cell holding the material choice for studies that link to it.
@@ -184,6 +231,128 @@ pub struct MaterialCell {
     pub name: String,
     /// The chosen material, if any.
     pub material: Option<MaterialId>,
+    /// Which way the material's directions 1, 2 and 3 point in this cell's studies
+    /// (only matters for an orthotropic material). Default: direction 1 along the part's
+    /// X, direction 3 along Z. Added in file format version 4.
+    #[serde(default)]
+    pub orientation: MaterialOrientation,
+}
+
+/// One of the part's (world) axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartAxis {
+    /// X.
+    X,
+    /// Y.
+    Y,
+    /// Z (up).
+    Z,
+}
+
+impl PartAxis {
+    /// The unit vector along the axis.
+    pub fn unit(self) -> Vec3 {
+        match self {
+            Self::X => Vec3::new(1.0, 0.0, 0.0),
+            Self::Y => Vec3::new(0.0, 1.0, 0.0),
+            Self::Z => Vec3::new(0.0, 0.0, 1.0),
+        }
+    }
+
+    /// "X", "Y" or "Z".
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+}
+
+/// Which material direction a picked face's normal gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NormalIs {
+    /// The face normal is direction 1 (grain or print path).
+    Direction1,
+    /// The face normal is direction 3 (layers stacked along it, e.g. the print bed).
+    Direction3,
+}
+
+/// How the user chose the material directions of a material cell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OrientationSource {
+    /// Along the part's axes: direction 1 along `direction1`, direction 3 along
+    /// `stacked` ("layers stacked in Z" for 3D printing). The two must differ.
+    PartAxes {
+        /// The axis of direction 1 (grain or print path).
+        direction1: PartAxis,
+        /// The axis the layers are stacked along (direction 3).
+        stacked: PartAxis,
+    },
+    /// Direction 1 along a picked straight edge; direction 3 is the `stacked` axis made
+    /// square to it.
+    Edge {
+        /// Direction of the edge (need not be unit length; must not be zero).
+        direction: Vec3,
+        /// The axis the layers are stacked along (direction 3, made square to the edge).
+        stacked: PartAxis,
+    },
+    /// From the normal of a picked flat face: the normal is direction 1 or 3
+    /// (`normal_is`), and the other of those two is the `other` axis made square to the
+    /// normal.
+    Face {
+        /// The part the face is on.
+        part: PartId,
+        /// The face; `None` when a re-imported CAD file no longer has it (the
+        /// directions are then kept as they were, and `Project::warnings` says so).
+        face: Option<FaceId>,
+        /// Which direction the normal gives.
+        normal_is: NormalIs,
+        /// The part axis that gives the other direction (3 when the normal is 1, 1 when
+        /// the normal is 3), made square to the normal.
+        other: PartAxis,
+    },
+}
+
+/// The material directions of a material cell: how they were chosen, and the resolved
+/// unit vectors (in world axes, at right angles, right-handed: direction 1 × direction 2
+/// = direction 3), so the solver needs no geometry. Built by
+/// `crate::orthotropic::resolve_orientation`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MaterialOrientation {
+    /// How the directions were chosen.
+    pub source: OrientationSource,
+    /// Direction 1 (unit).
+    pub direction1: Vec3,
+    /// Direction 2 (unit).
+    pub direction2: Vec3,
+    /// Direction 3 (unit).
+    pub direction3: Vec3,
+}
+
+impl Default for MaterialOrientation {
+    /// Direction 1 along X, direction 3 along Z (so direction 2 along Y).
+    fn default() -> Self {
+        Self {
+            source: OrientationSource::PartAxes {
+                direction1: PartAxis::X,
+                stacked: PartAxis::Z,
+            },
+            direction1: PartAxis::X.unit(),
+            direction2: PartAxis::Y.unit(),
+            direction3: PartAxis::Z.unit(),
+        }
+    }
+}
+
+impl MaterialOrientation {
+    /// True for the default (direction 1 along X, direction 3 along Z).
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Element order. Tet4/Tri3 are linear; Tet10/Tri6 are quadratic.
@@ -426,7 +595,23 @@ pub enum LoadKind {
         moment: Vec3,
         /// Point mass (t).
         mass: Option<f64>,
+        /// How the point is joined to the faces. Added in file format version 4
+        /// (older files: rigid).
+        #[serde(default)]
+        connection: RemoteConnection,
     },
+}
+
+/// How a remote load's point is joined to its faces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteConnection {
+    /// The faces move as one rigid body with the point (they cannot deform).
+    #[default]
+    Rigid,
+    /// The faces may deform; the load is shared out so that it adds up to the same
+    /// force and moment about the point.
+    Flexible,
 }
 
 impl LoadKind {
@@ -618,9 +803,37 @@ pub enum StudyStatus {
     Failed,
 }
 
-/// Solver options (none yet).
+/// What a run does when the fixtures do not stop the part from moving freely
+/// (owner decision 2026-12-18: stop by default; the other two are opt-in, and a run that
+/// uses one says so).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreeParts {
+    /// Stop and say what is missing (default).
+    #[default]
+    Stop,
+    /// Add very soft springs to the ground so the run can finish.
+    SoftSprings,
+    /// Balance the loads with the part's own inertia (inertia relief).
+    InertiaRelief,
+}
+
+impl FreeParts {
+    /// True for [`FreeParts::Stop`] (the default).
+    pub fn is_stop(&self) -> bool {
+        *self == Self::Stop
+    }
+}
+
+/// Solver options of a study. A default field is left out when saved, so the default
+/// settings are written as `{}`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SolverSettings {}
+pub struct SolverSettings {
+    /// "Parts without enough fixtures": what a run does when the part can move freely.
+    /// Added in file format version 4 (older files: stop).
+    #[serde(default, skip_serializing_if = "FreeParts::is_stop")]
+    pub free_parts: FreeParts,
+}
 
 /// A study: one analysis set-up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

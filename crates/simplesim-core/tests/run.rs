@@ -74,6 +74,7 @@ fn hash_of_missing_study_is_none() {
 
 fn steel() -> Material {
     Material {
+        orthotropic: None,
         id: MaterialId(0),
         name: "Steel".into(),
         youngs_modulus: 200_000.0,

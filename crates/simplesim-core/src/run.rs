@@ -547,10 +547,18 @@ impl RunResults {
     ) -> Result<Vec<f64>, MissingStrength> {
         let strengths = self.strengths();
         criterion.check(&strengths)?;
-        self.stress
+        // One value per node of `von_mises`. Von Mises needs no principal stresses; a node
+        // without a stress tensor gives NaN for the other criteria (never a silent skip).
+        self.von_mises
             .iter()
-            .zip(&self.von_mises)
-            .map(|(s, &vm)| criterion.factor_of_safety_from(principal_stresses(s), vm, &strengths))
+            .enumerate()
+            .map(|(i, &vm)| {
+                let principal = match criterion {
+                    FosCriterion::VonMises => [0.0; 3],
+                    _ => self.stress.get(i).map_or([f64::NAN; 3], principal_stresses),
+                };
+                criterion.factor_of_safety_from(principal, vm, &strengths)
+            })
             .collect()
     }
 

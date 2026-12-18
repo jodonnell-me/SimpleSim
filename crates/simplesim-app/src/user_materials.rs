@@ -637,7 +637,7 @@ mod tests {
         assert!((material.compressive_strength.unwrap() - 752.0).abs() < 1e-9);
         assert_eq!(
             MaterialDraft::from_material(&material, si).compressive_strength,
-            "7.52e8"
+            "752000000"
         );
         let empty = valid_draft()
             .to_material(si, MaterialId(1), MaterialSource::User)

@@ -100,7 +100,7 @@ SolidWorks defaults, all rebindable in Settings:
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
 - **Space** — orientation popup with a clickable view cube (faces, edges, corners).
-- Ctrl-click to add/remove faces; Alt-click hides a face while picking.
+- While an editor is open, clicking a face adds it, and clicking a picked face again removes it (like SolidWorks); Ctrl-click does the same. Outside an editor a plain click selects just that face and Ctrl-click adds or removes. Alt-click hides a face while picking.
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.
@@ -125,6 +125,11 @@ face's normal"; size as a multiple of g.
 
 ## Measure tool
 Distance (with X/Y/Z deltas), angle, radius/diameter, area/perimeter, volume and mass.
+The toolbar button opens a panel in place of the work tree (like an editor). Click faces, CAD
+edges and corners in the view (click again to remove; Done closes). The panel lists every value
+that applies to the picks, in the display units; click a value or a copy button to copy it.
+Nothing picked: the whole part (volume, mass from the study's material, surface area, centre of
+mass). Same numbers from `simplesim-cli measure`.
 
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von

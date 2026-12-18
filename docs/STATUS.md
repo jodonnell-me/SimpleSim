@@ -8,11 +8,26 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #75 solver gravity → #76 gravity editor
 - #77 built-in material library (~30) → #78 materials tab + personal user materials
 - #79 section view, #80 display styles + symbols, #81 max/min markers
-- #82 Space view cube + S-key shortcut box, #83 measure tool, #84 face groups + Ctrl/Alt-click
+- #82 Space view cube + S-key shortcut box, #83 measure tool (done), #84 face groups + Ctrl/Alt-click
 - #85 screenshots draw the legend
 
 ## Done
 - M2: display styles and symbols on/off (#80). The heads-up Style button opens a menu: Shaded / Shaded with edges (default) / Wireframe / Mesh; the eye button shows or hides fixture and load symbols. Both are personal app settings (`UiSettings.display_style`, `.show_symbols`; old saved settings still load), not project data, so no command. `view3d/style.rs` decides what is drawn (`DisplayStyle::plan`): Wireframe = CAD edges only (selected and hovered faces and symbols stay filled so picking is visible); Mesh = the boundary edges of the FE mesh of the shown plot (each shared edge once, deformed shape followed), clipped by the section plane in the shader like the CAD edges; Mesh without results stays shaded with edges and shows "No mesh yet — Run first". A plot is never hidden: with Wireframe it stays shaded and a note says so. Contours work in all styles. Tests: settings round trip and old-file load, style plan, GPU pictures of all four styles and of the mesh edges with and without a section cut. Screenshots: `SIMPLESIM_STYLE=wireframe|mesh|shaded|edges simplesim --screenshot out.bmp [--run] file`.
+- M2: gravity editor (#76) — Load ▾ → Gravity: down (−Z) at 1 g by default, up, ±X, ±Y or opposite a picked flat face's normal; size as a multiple of g (1 g = 9806.65 mm/s², core standard gravity). Creates `LoadKind::Gravity` on `Target::Body` through AddLoad / UpdateLoad (one undo step); work tree row "Gravity 1 g, down"; purple gravity arrow at the part centre. Results with gravity use the solver from #75.
+- M2: gravity body load in the solver (`LoadKind::Gravity` on `Target::Body`): consistent nodal weight f = ∫ Nᵀ ρ a dV per element (Tet4 V/4 each corner; Tet10 −V/20 corners, V/5 mid-edges; curved Tet10 by a 4×4×4 collapsed Gauss rule exact for degree 5), included in `applied_total` so force balance holds; plain-English error when the material has no density. Tests: total ρVa to 1e-10 (Tet4, Tet10, curved Tet10), exact moments of a curved element to 1e-12, hanging bar within 0.5 %. Gated bench case `gravity-bar` (pr level). The editor and toolbar button are #76.
+- M2: face groups (#84): Face group in the toolbar makes and changes a named set of faces (one undo step for rename + faces); Face groups folder in the work tree edits, renames and deletes them (a group a fixture or load uses is refused with its name); Fixed, Roller, Force and Pressure can apply to a face group. Selection: plain click picks only that face, Ctrl-click adds or removes, Alt-click hides a face while picking (hidden faces return when the editor closes); right-click a face for add fixture / add load / add to face group / new face group / hide. Measure in that menu is greyed until the measure tool lands.
+- M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view is live (same action as the Section heads-up button); Measure runs the toolbar Measure action; Probe stays greyed until connected (#82).
+- M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
+  CAD edges and corners (edges and corners are picked within a few pixels, corners first). It shows
+  every value that applies: face area, perimeter, radius/diameter, centre; edge length (arc length),
+  circle radius/diameter/centre; corner position; for two picks the shortest distance with its X/Y/Z
+  parts (drawn as a line in the view), the angle (inside angle for two flat faces, sharper angle for
+  lines, axes and planes) and the distance between hole centres/axes; several faces or edges add a
+  total; nothing picked shows the whole part: volume, mass (study material), surface area, centre of
+  mass. Values are in the project's display units; click a value or use the copy buttons. Same
+  numbers from `simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N …]`. All exact from
+  OpenCASCADE (mass properties, `BRepExtrema` distance), nothing from the display mesh —
+  `simplesim_mesh::measure` / `topology`.
 - M2: section view (#79). The heads-up Section button opens a small panel: cut across X, Y or Z, a slider plus typed position (mm), Flip, Turn off; per session, not saved (display settings, no project command). The part and its edges are clipped by the shader; a part without results gets its neutral cut face by drawing the inside (back faces) of the closed display mesh in a flat colour, so no polygon is computed. With results, the finite element mesh is sliced (`view3d/slice.rs`, marching tetrahedra; Tet10 as eight linear sub-tets through the mid-edge nodes) and the cut face is filled with the same colour map and range by interpolating the node values; the probe works on it (value of the nearest node of the cut element). Tests: exact linear field and area of a sliced box (mid-plane and through a node layer), Tet10 slicing, picking through the cut. Pictures: bracket cut in X (part, von Mises) with `SIMPLESIM_SECTION=x simplesim --screenshot out.bmp [--run] file`.
 - M2: max/min markers — the heads-up "Max/min" button (after Fit) shows two labelled pins on
   the model at the highest and lowest value of the shown plot ("Max 205 MPa", "Min 0 MPa";
@@ -145,7 +160,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 ## Next
 M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
 styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
-gravity (the roller fixture was built in M3); full material library (open question 3).
+gravity is done (solver #75, editor #76; the roller fixture was built in M3); full material library (open question 3).
 
 Follow-ups from M3:
 - Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the

@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::shortcut_box::default_pins;
 use crate::view3d::{ColorMap, DisplayStyle};
 
 fn symbols_on() -> bool {
@@ -52,6 +53,10 @@ pub struct UiSettings {
     /// Colour map of the result plots (Viridis or Rainbow), remembered between runs.
     #[serde(default)]
     pub color_map: ColorMap,
+    /// Commands pinned to the shortcut box (S), in the order they were pinned. Personal,
+    /// not part of the project.
+    #[serde(default = "default_pins")]
+    pub pinned_commands: Vec<String>,
     /// Max/min pins on the results (heads-up button), remembered between runs.
     #[serde(default)]
     pub max_min_pins: bool,
@@ -74,6 +79,7 @@ impl Default for UiSettings {
             right_width: 320.0,
             study_height: 170.0,
             color_map: ColorMap::default(),
+            pinned_commands: default_pins(),
             max_min_pins: false,
             display_style: DisplayStyle::default(),
             show_symbols: true,
@@ -82,6 +88,18 @@ impl Default for UiSettings {
 }
 
 impl UiSettings {
+    /// Pins the command `name` to the shortcut box, or unpins it if it is pinned. Returns
+    /// true when it is now pinned.
+    pub fn toggle_pin(&mut self, name: &str) -> bool {
+        if let Some(index) = self.pinned_commands.iter().position(|p| p == name) {
+            self.pinned_commands.remove(index);
+            false
+        } else {
+            self.pinned_commands.push(name.to_string());
+            true
+        }
+    }
+
     /// Keeps panel sizes inside sensible limits, so a bad saved value cannot hide a panel.
     pub fn clamped(mut self) -> Self {
         self.tree_width = self.tree_width.clamp(180.0, 480.0);
@@ -151,6 +169,40 @@ mod tests {
         assert!(s.dark);
         assert_eq!(s.display_style, DisplayStyle::ShadedWithEdges);
         assert!(s.show_symbols, "symbols stay on for old settings");
+    }
+
+    #[test]
+    fn pins_start_as_the_defaults_and_toggle_back_and_forth() {
+        let mut s = UiSettings::default();
+        assert_eq!(s.pinned_commands, default_pins());
+        assert!(s.toggle_pin("Mesh"));
+        assert_eq!(s.pinned_commands.last().map(String::as_str), Some("Mesh"));
+        assert!(!s.toggle_pin("Mesh"));
+        assert!(!s.pinned_commands.iter().any(|p| p == "Mesh"));
+        // Unpinning a default and pinning it again keeps it in the list once.
+        assert!(!s.toggle_pin("Run"));
+        assert!(s.toggle_pin("Run"));
+        assert_eq!(s.pinned_commands.iter().filter(|p| *p == "Run").count(), 1);
+    }
+
+    #[test]
+    fn settings_saved_before_pins_existed_load_with_the_six_default_pins() {
+        // Save current settings with a non-default pin, then cut the pins field out of
+        // the saved text: that is what a file from before this feature looks like.
+        let mut storage = MemoryStorage::default();
+        let mut current = UiSettings::default();
+        current.toggle_pin("Mesh");
+        eframe::set_value(&mut storage, STORAGE_KEY, &current);
+        let saved = storage.get_string(STORAGE_KEY).unwrap();
+        let start = saved.find(",pinned_commands:").unwrap();
+        let end = start + saved[start..].find(']').unwrap() + 1;
+        let old_format = format!("{}{}", &saved[..start], &saved[end..]);
+        assert!(!old_format.contains("pinned_commands"));
+        storage.set_string(STORAGE_KEY, old_format);
+
+        let loaded: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(loaded.pinned_commands, default_pins());
+        assert_eq!(loaded.pinned_commands.len(), 6);
     }
 
     #[test]

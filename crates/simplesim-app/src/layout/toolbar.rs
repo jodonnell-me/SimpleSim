@@ -51,7 +51,7 @@ const fn button(label: &'static str, icon: &'static str, action: Option<Action>)
 }
 
 /// The toolbar, in workflow order. Active in M1: Import part, Material, Fixture ▾ (Fixed),
-/// Load ▾ (Force, Pressure), Mesh, Run, Stop, Plot ▾. Everything else is greyed.
+/// Load ▾ (Force, Pressure, Gravity), Mesh, Run, Stop, Plot ▾. Everything else is greyed.
 pub fn groups() -> Vec<Group> {
     vec![
         Group {
@@ -68,7 +68,11 @@ pub fn groups() -> Vec<Group> {
             rows: vec![
                 vec![
                     Entry::Button(button("Material", icons::DROP, Some(Action::Material))),
-                    Entry::Button(button("Face group", icons::SQUARES_FOUR, None)),
+                    Entry::Button(button(
+                        "Face group",
+                        icons::SQUARES_FOUR,
+                        Some(Action::FaceGroup),
+                    )),
                 ],
                 vec![
                     Entry::Menu {
@@ -86,7 +90,11 @@ pub fn groups() -> Vec<Group> {
                         items: vec![
                             button("Force", icons::ARROW_LINE_DOWN, Some(Action::AddForce)),
                             button("Pressure", icons::GAUGE, Some(Action::AddPressure)),
-                            button("Gravity", icons::ARROW_FAT_LINE_DOWN, None),
+                            button(
+                                "Gravity",
+                                icons::ARROW_FAT_LINE_DOWN,
+                                Some(Action::AddGravity),
+                            ),
                             button("Torque", icons::ARROW_CLOCKWISE, None),
                             button("Bearing", icons::CIRCLE, None),
                             button("Remote load", icons::CROSSHAIR, None),
@@ -136,7 +144,11 @@ pub fn groups() -> Vec<Group> {
         },
         Group {
             rows: vec![
-                vec![Entry::Button(button("Measure", icons::RULER, None))],
+                vec![Entry::Button(button(
+                    "Measure",
+                    icons::RULER,
+                    Some(Action::Measure),
+                ))],
                 vec![Entry::Button(button("Compare", icons::SIDEBAR, None))],
             ],
         },
@@ -240,10 +252,7 @@ mod tests {
             "Bearing",
             "Compare",
             "Diagram",
-            "Face group",
-            "Gravity",
             "Hinge",
-            "Measure",
             "New study",
             "Remote load",
             "Torque",
@@ -280,10 +289,13 @@ mod tests {
             "Load",
             "Force",
             "Pressure",
+            "Gravity",
             "Mesh",
+            "Face group",
             "Run",
             "Stop",
             "Plot",
+            "Measure",
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }

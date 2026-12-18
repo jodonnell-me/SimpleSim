@@ -16,8 +16,14 @@ pub enum Action {
     AddForce,
     /// Add a pressure load.
     AddPressure,
+    /// Add gravity on the whole part.
+    AddGravity,
     /// Create the mesh.
     Mesh,
+    /// Make or change a face group.
+    FaceGroup,
+    /// Open the Measure tool.
+    Measure,
     /// Run the study.
     Run,
     /// Stop the run.
@@ -28,6 +34,8 @@ pub enum Action {
     PlotDisplacement,
     /// Show a factor of safety plot.
     PlotFactorOfSafety,
+    /// Switch the section view (the cut through the part) on or off.
+    ToggleSection,
 }
 
 impl Action {
@@ -40,12 +48,16 @@ impl Action {
             Self::AddRoller => "Roller support",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
+            Self::AddGravity => "Gravity",
             Self::Mesh => "Mesh",
+            Self::FaceGroup => "Face group",
+            Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",
             Self::PlotVonMises => "Von Mises stress plot",
             Self::PlotDisplacement => "Displacement plot",
             Self::PlotFactorOfSafety => "Factor of safety plot",
+            Self::ToggleSection => "Section view",
         }
     }
 

@@ -4,19 +4,21 @@
 use egui::{Button, Pos2, RichText, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icons;
 
+use crate::actions::Action;
 use crate::app::SimpleSimApp;
+use crate::editors;
 use crate::layout::{COMING_LATER, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{DisplayStyle, PartState, StandardView, shown_part, symbols_for};
 
-/// Heads-up buttons in display order. All but Section and Style arrive in a later version.
-const LATER: [(&str, &str); 5] = [
+/// Heads-up buttons in display order. Section and Style are live; the View cube button sits
+/// just before Transparency (see [`heads_up`]). The rest arrive in a later version.
+const LATER: [(&str, &str); 4] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
     (icons::PALETTE, "Style"),
-    (icons::CUBE_FOCUS, "View cube"),
     (icons::CUBE_TRANSPARENT, "Transparency"),
 ];
 
@@ -54,7 +56,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         dark: app.settings.dark,
         message,
     };
-    let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    let response = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    if app.view.menu_face.is_some() {
+        response.context_menu(|ui| editors::face_menu::contents(app, ui));
+    }
     crate::results::draw_overlays(app, ui, area);
     crate::layout::section_panel::show(app, &ctx, area);
     if app.parts.is_loading() {
@@ -162,20 +167,35 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
             style_button(app, ui, glyph);
             continue;
         }
+        if name == "Transparency" {
+            view_cube_button(app, ui);
+        }
         ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
             .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
     }
 }
 
-/// The Section button: switches the section view (and its panel) on or off.
+/// The Section button: switches the section view (and its panel) on or off. The same
+/// action is the "Section view" command in the shortcut box.
 fn section_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
     let clicked = ui
         .add(Button::new(RichText::new(glyph).size(14.0)).selected(app.view.section_on))
         .on_hover_text("Section: cut the part to see inside")
         .clicked();
     if clicked {
-        let on = !app.view.section_on;
-        app.view.set_section_on(on);
+        app.pending_action = Some(Action::ToggleSection);
+    }
+}
+
+/// The View cube button: opens the view cube popup under it (see [`crate::view_cube`]).
+fn view_cube_button(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let cube = ui
+        .add(Button::new(RichText::new(icons::CUBE_FOCUS).size(14.0)))
+        .on_hover_text("View cube: pick a face, edge or corner to look at (Space)");
+    if cube.clicked() {
+        let at = cube.rect.center_bottom() + vec2(0.0, 90.0);
+        let ctx = ui.ctx().clone();
+        crate::view_cube::open_cube(app, &ctx, at);
     }
 }
 

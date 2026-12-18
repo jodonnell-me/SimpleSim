@@ -8,7 +8,9 @@
 //! * Face picking: the viewport collects clicks in [`ViewState::events`]; the editor calls
 //!   [`ViewState::take_events`] each frame and turns [`ViewEvent::FaceClick`] into
 //!   commands. It tells the view which faces to draw as selected with
-//!   [`ViewState::selected_faces`].
+//!   [`ViewState::selected_faces`]. Ctrl-click adds or removes a face, Alt-click hides it
+//!   ([`ViewState::hidden_faces`]). A right click sets [`ViewState::menu_face`], which the
+//!   app's face menu reads.
 //! * Symbols: drawn automatically from the active study's fixtures and loads
 //!   ([`symbols::symbols_for`]); [`ViewState::show_symbols`] switches them.
 //! * Results: [`ViewState::set_results`] draws a [`ResultsView`] (a node value over the
@@ -52,6 +54,17 @@ pub enum ViewEvent {
         /// True when Ctrl was held: add or remove the face instead of replacing the
         /// selection. The editor decides what to do with it.
         add: bool,
+        /// True when Alt was held: hide the face while picking, so faces behind it can
+        /// be reached. The editor decides what to do with it.
+        hide: bool,
+    },
+    /// A left click while the Measure tool is open: the face, edge or corner under the
+    /// cursor, or `None` for empty space.
+    MeasureClick {
+        /// The part that was clicked.
+        part: PartId,
+        /// What was picked.
+        pick: Option<simplesim_mesh::Pick>,
     },
     /// A left click on the results surface.
     NodeProbe {
@@ -86,6 +99,14 @@ pub struct ViewState {
     pub selected_faces: BTreeSet<FaceId>,
     /// The face under the cursor in the last frame.
     pub hover_face: Option<FaceId>,
+    /// The face a right click landed on (while no results are shown), for the face menu.
+    /// `None` after a right click on empty space.
+    pub menu_face: Option<FaceId>,
+    /// Faces hidden while picking (Alt-click). They are not drawn and cannot be picked
+    /// until the editor closes. The app clears them.
+    pub hidden_faces: BTreeSet<FaceId>,
+    /// What the Measure tool draws over the view (edges, corners, picks), while it is open.
+    pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
     events: Vec<ViewEvent>,
@@ -117,6 +138,9 @@ impl ViewState {
             },
             selected_faces: BTreeSet::new(),
             hover_face: None,
+            menu_face: None,
+            hidden_faces: BTreeSet::new(),
+            measure: None,
             results: None,
             results_rev: 0,
             events: Vec::new(),
@@ -240,6 +264,9 @@ impl ViewState {
     pub fn reset(&mut self) {
         self.selected_faces.clear();
         self.hover_face = None;
+        self.hidden_faces.clear();
+        self.menu_face = None;
+        self.measure = None;
         self.set_results(None);
         self.show_deformed = false;
         self.section_on = false;

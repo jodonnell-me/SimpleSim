@@ -37,6 +37,7 @@ struct SceneKey {
     part: Option<(PartId, usize)>,
     hover: Option<FaceId>,
     selected: BTreeSet<FaceId>,
+    hidden: BTreeSet<FaceId>,
     symbols: Vec<Symbol>,
     show_symbols: bool,
     style: DisplayStyle,
@@ -95,6 +96,7 @@ impl ViewState {
                 .map(|(id, p)| (id, std::sync::Arc::as_ptr(&p.mesh) as usize)),
             hover: self.hover_face,
             selected: self.selected_faces.clone(),
+            hidden: self.hidden_faces.clone(),
             symbols: input.symbols.to_vec(),
             show_symbols: self.show_symbols,
             style: self.style,
@@ -131,15 +133,18 @@ impl ViewState {
                 if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
-                    tris = part.vertices(|f| {
-                        if selected.contains(&f) {
-                            SELECTED_TINT
-                        } else if hover == Some(f) {
-                            HOVER_TINT
-                        } else {
-                            NO_TINT
-                        }
-                    });
+                    tris = part.vertices_except(
+                        |f| {
+                            if selected.contains(&f) {
+                                SELECTED_TINT
+                            } else if hover == Some(f) {
+                                HOVER_TINT
+                            } else {
+                                NO_TINT
+                            }
+                        },
+                        &self.hidden_faces,
+                    );
                     if plan.fill_only_marked {
                         // Wireframe: only the selected and hovered faces stay filled.
                         tris = tris
@@ -268,18 +273,51 @@ pub fn show(
         .map(|p| view.camera.ray(ndc(p), aspect));
     let mut hover = None;
     let mut picked = None;
+    let mut measure_pick = None;
     if view.results.is_none()
         && let (Some((o, d)), Some((_, part))) = (ray, input.part)
     {
-        picked = part.pick_clipped(o, d, view.section_plane().as_ref());
+        picked = part.pick_filtered(o, d, view.section_plane().as_ref(), &view.hidden_faces);
         hover = picked.map(|(_, f)| f);
+    }
+    if let Some(overlay) = view.measure.as_mut() {
+        // The Measure tool also picks edges and corners.
+        let pointer = response.hover_pos().filter(|_| !response.dragged());
+        measure_pick = match (pointer, ray) {
+            (Some(p), Some((_, d))) if view.results.is_none() => {
+                crate::measure::overlay::hover_pick(
+                    overlay,
+                    &view.camera,
+                    rect,
+                    aspect,
+                    p,
+                    d,
+                    picked.map(|(hit, f)| (hit.dist, f)),
+                )
+            }
+            _ => None,
+        };
+        overlay.hover = measure_pick;
+        hover = match measure_pick {
+            Some(simplesim_mesh::Pick::Face(f)) => Some(f),
+            _ => None,
+        };
     }
     if hover != view.hover_face {
         view.hover_face = hover;
         ui.ctx().request_repaint();
     }
+    if response.clicked_by(PointerButton::Secondary) {
+        view.menu_face = if view.results.is_none() && input.part.is_some() {
+            picked.map(|(_, f)| f)
+        } else {
+            None
+        };
+        ui.ctx().request_repaint();
+    }
     if response.clicked_by(PointerButton::Primary) {
         let add = ui.input(|i| i.modifiers.command);
+        let hide = ui.input(|i| i.modifiers.alt);
         if view.results.is_some() {
             if let Some(p) = response.interact_pointer_pos()
                 && let Some((node, point)) = view.probe(ndc(p), aspect)
@@ -289,11 +327,19 @@ pub fn show(
                     point: point.to_array().map(f64::from),
                 });
             }
+        } else if let Some((part, _)) = input.part
+            && view.measure.is_some()
+        {
+            view.push_event(ViewEvent::MeasureClick {
+                part,
+                pick: measure_pick,
+            });
         } else if let Some((part, _)) = input.part {
             view.push_event(ViewEvent::FaceClick {
                 part,
                 face: picked.map(|(_, f)| f),
                 add,
+                hide,
             });
         }
         ui.ctx().request_repaint();
@@ -334,6 +380,9 @@ pub fn show(
         );
     }
 
+    if let Some(overlay) = &view.measure {
+        crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
+    }
     draw_triad(&painter, rect, view);
     if let Some(note) = view.style_note {
         painter.text(

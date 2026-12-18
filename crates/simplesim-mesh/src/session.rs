@@ -623,22 +623,42 @@ impl Session {
     /// tags of the resulting solids (`kind` 0 = cut, 1 = fuse, 2 = intersect, 3 = fragment:
     /// every piece of both shapes).
     pub fn occ_boolean(&mut self, kind: u8, object: i32, tool: i32) -> Result<Vec<i32>, MeshError> {
+        let out = self.occ_boolean_entities(kind, &[(3, object)], &[(3, tool)], true, true)?;
+        Ok(out
+            .into_iter()
+            .filter(|(d, _)| *d == 3)
+            .map(|(_, t)| t)
+            .collect())
+    }
+
+    /// Boolean operation of OpenCASCADE entities of any dimension (`kind` as in
+    /// [`Session::occ_boolean`]); returns every resulting (dim, tag) pair. The inputs are
+    /// removed only when `remove_object` / `remove_tool` say so. For example the common
+    /// part of a solid and a flat surface is the piece of the surface inside the solid.
+    pub fn occ_boolean_entities(
+        &mut self,
+        kind: u8,
+        objects: &[(i32, i32)],
+        tools: &[(i32, i32)],
+        remove_object: bool,
+        remove_tool: bool,
+    ) -> Result<Vec<(i32, i32)>, MeshError> {
         let op = match kind {
             0 => self.api.occ_cut,
             1 => self.api.occ_fuse,
             3 => self.api.occ_fragment,
             _ => self.api.occ_intersect,
         };
-        let obj = [3, object];
-        let tl = [3, tool];
+        let obj: Vec<c_int> = objects.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let tl: Vec<c_int> = tools.iter().flat_map(|(d, t)| [*d, *t]).collect();
         let mut out: *mut c_int = std::ptr::null_mut();
         let mut out_n: usize = 0;
         let mut map: *mut *mut c_int = std::ptr::null_mut();
         let mut map_n: *mut usize = std::ptr::null_mut();
         let mut map_nn: usize = 0;
         let mut ierr = 0;
-        // SAFETY: `obj` and `tl` each hold one (dim, tag) pair; the out-pointers are
-        // filled by Gmsh and released below.
+        // SAFETY: `obj` and `tl` hold (dim, tag) pairs and outlive the call; the
+        // out-pointers are filled by Gmsh and released below.
         unsafe {
             op(
                 obj.as_ptr(),
@@ -651,8 +671,8 @@ impl Session {
                 &mut map_n,
                 &mut map_nn,
                 -1,
-                1,
-                1,
+                c_int::from(remove_object),
+                c_int::from(remove_tool),
                 &mut ierr,
             )
         };
@@ -673,10 +693,58 @@ impl Session {
         let pairs = unsafe { self.take_vec(out, out_n) };
         self.check(ierr)?;
         Ok(pairs
-            .chunks(2)
-            .filter(|p| p[0] == 3)
-            .map(|p| p[1])
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| (c[0], c[1]))
             .collect())
+    }
+
+    /// Remove OpenCASCADE entities (and, with `recursive`, everything on their boundary
+    /// that nothing else uses).
+    pub fn occ_remove(
+        &mut self,
+        entities: &[(i32, i32)],
+        recursive: bool,
+    ) -> Result<(), MeshError> {
+        let flat: Vec<c_int> = entities.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let mut ierr = 0;
+        // SAFETY: `flat` holds (dim, tag) pairs and outlives the call.
+        unsafe {
+            (self.api.occ_remove)(flat.as_ptr(), flat.len(), c_int::from(recursive), &mut ierr)
+        };
+        self.check(ierr)
+    }
+
+    /// Copy OpenCASCADE entities; the copies are new entities that share nothing with
+    /// the originals. Returns the copies' (dim, tag) pairs, in the same order.
+    pub fn occ_copy(&mut self, entities: &[(i32, i32)]) -> Result<Vec<(i32, i32)>, MeshError> {
+        let flat: Vec<c_int> = entities.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let (mut out, mut out_n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` holds (dim, tag) pairs and outlives the call; Gmsh fills
+        // `out`/`out_n`, released by `take_vec`.
+        unsafe { (self.api.occ_copy)(flat.as_ptr(), flat.len(), &mut out, &mut out_n, &mut ierr) };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        Ok(pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| (c[0], c[1]))
+            .collect())
+    }
+
+    /// Add a flat OpenCASCADE surface bounded by the closed polygon through `points`
+    /// (mm, all on one plane); returns the surface tag.
+    pub fn occ_add_polygon_surface(&mut self, points: &[[f64; 3]]) -> Result<i32, MeshError> {
+        let loop_tag = self.occ_add_polygon(points, false)?;
+        let loops = [loop_tag];
+        let mut ierr = 0;
+        // SAFETY: `loops` holds one tag that outlives the call.
+        let surface = unsafe { (self.api.occ_add_plane_surface)(loops.as_ptr(), 1, -1, &mut ierr) };
+        self.check(ierr)?;
+        Ok(surface)
     }
 
     /// Add a closed polygon wire through `points` (mm) in the OpenCASCADE model and

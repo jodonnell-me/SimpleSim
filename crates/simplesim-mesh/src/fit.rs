@@ -237,6 +237,45 @@ pub fn fingerprint(f: &FingerprintInput) -> String {
     s
 }
 
+/// What a section edge's fingerprint is built from.
+pub struct EdgeFingerprintInput {
+    pub kind: simplesim_core::EdgeKind,
+    pub length: f64,
+    pub midpoint: V,
+    /// The two end points, in either order (equal for a closed curve).
+    pub ends: [V; 2],
+    /// Length scale of the part (bounding-box diagonal); coordinates are rounded to
+    /// `1e-6` of it, the length to 1e-6 relative.
+    pub scale: f64,
+}
+
+/// Text that identifies "the same edge" of a 2D section when the section is made again:
+/// the kind, then length, midpoint and the two ends (sorted, so the edge's direction does
+/// not matter), all rounded to 1e-6 relative like [`fingerprint`].
+pub fn edge_fingerprint(e: &EdgeFingerprintInput) -> String {
+    let kind = match e.kind {
+        simplesim_core::EdgeKind::Line => "line",
+        simplesim_core::EdgeKind::Arc => "arc",
+        simplesim_core::EdgeKind::Other => "other",
+    };
+    let q = 1e-6 * e.scale.max(1e-12);
+    let mut ends = [triple(e.ends[0], q), triple(e.ends[1], q)];
+    ends.sort();
+    format!(
+        "{kind}|l={}|m={}|e={};{}",
+        num(e.length),
+        triple(e.midpoint, q),
+        ends[0],
+        ends[1]
+    )
+}
+
+/// `v` rounded to a multiple of `q` per component (used to sort section edges in an
+/// order that tiny numerical noise does not change).
+pub fn snapped(v: V, q: f64) -> V {
+    [snap(v[0], q), snap(v[1], q), snap(v[2], q)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +361,23 @@ mod tests {
             fingerprint(&mk(-1e-12, 2000.0))
         );
         assert_ne!(fingerprint(&mk(0.0, 2000.0)), fingerprint(&mk(0.0, 1000.0)));
+    }
+
+    #[test]
+    fn edge_fingerprint_ignores_direction_and_noise() {
+        let mk = |a: V, b: V| EdgeFingerprintInput {
+            kind: simplesim_core::EdgeKind::Line,
+            length: 100.0,
+            midpoint: [50.0, 0.0, -0.0],
+            ends: [a, b],
+            scale: 100.0,
+        };
+        let one = edge_fingerprint(&mk([0.0, 0.0, 0.0], [100.0, 0.0, 0.0]));
+        let two = edge_fingerprint(&mk([100.0, 1e-13, 0.0], [-1e-13, 0.0, 0.0]));
+        assert_eq!(one, two);
+        assert!(one.starts_with("line|l="));
+        let other = edge_fingerprint(&mk([0.0, 0.0, 0.0], [100.0, 1.0, 0.0]));
+        assert_ne!(one, other);
     }
 
     #[test]

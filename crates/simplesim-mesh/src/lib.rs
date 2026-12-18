@@ -13,6 +13,7 @@ mod ffi;
 mod fit;
 mod import;
 mod measure;
+mod section;
 mod session;
 mod thickness;
 mod volume;
@@ -25,6 +26,9 @@ pub use import::{ImportedPart, import_cad};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
+};
+pub use section::{
+    CROSSES_AXIS, SectionShape, mesh_section, plane_from_axis, section_shape, suggest_axes,
 };
 pub use session::{is_available, library_path, wait_idle};
 pub use volume::{

@@ -79,6 +79,15 @@ pub enum CommandError {
     Invalid(String),
 }
 
+/// New edges for one section, sent with [`Command::ReplacePartGeometry`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionEdges {
+    /// The section (cut from the part being replaced).
+    pub section: SectionId,
+    /// The full edge list of the section's new 2D shape (`UpdateSection` rules apply).
+    pub edges: Vec<SectionEdge>,
+}
+
 /// One undoable action. Serialized as `{"command": "add_fixture", ...}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -102,6 +111,31 @@ pub enum Command {
         step: StepFile,
         /// The part's faces.
         faces: Vec<Face>,
+    },
+    /// Replaces a part's CAD file and faces with a newer version of the file, as one
+    /// undo step. `step.bytes` is not serialized (as for `AddPart`).
+    ///
+    /// Face ids in face groups and in fixture, load and mesh-control targets are carried
+    /// over by matching new faces to old ones (`crate::reimport::match_faces`: fingerprint
+    /// first, then same kind and nearest within stated tolerances). A face that is not
+    /// found is removed from the list; an item that loses all its faces is kept with an
+    /// empty list, which `Project::warnings` reports as "needs faces" (never deleted). It
+    /// stays valid, so the project can be saved; the solver refuses an empty target. A section
+    /// cut on a flat face follows that face; if the face is gone it changes to a cutting
+    /// plane at the old face's place. Sections listed in `sections` get their new edges
+    /// with the `UpdateSection` rules (refused, naming them, if an edge in use is lost);
+    /// other sections of the part keep their edges. Use `crate::reimport::plan` first to
+    /// show the user what will change. Re-importing the identical file changes nothing.
+    ReplacePartGeometry {
+        /// The part.
+        part: PartId,
+        /// The new CAD file.
+        step: StepFile,
+        /// The faces of the new file.
+        faces: Vec<Face>,
+        /// New edges for sections of the part (may be empty).
+        #[serde(default)]
+        sections: Vec<SectionEdges>,
     },
     /// Renames any object (including fixtures and loads) by global id.
     Rename {
@@ -356,6 +390,9 @@ impl Command {
             Self::SetProjectName { name } => format!("Rename project to '{name}'"),
             Self::SetDisplayUnits { .. } => "Change display units".to_string(),
             Self::AddPart { name, .. } => format!("Add part '{name}'"),
+            Self::ReplacePartGeometry { part, .. } => {
+                format!("Replace the CAD file of {}", l(part.0))
+            }
             Self::Rename { id, name } => format!("Rename {} to '{name}'", l(*id)),
             Self::Delete { id } => format!("Delete {}", l(*id)),
             Self::SetSuppressed { id, suppressed } => format!(
@@ -614,6 +651,14 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 faces: Arc::new(faces.clone()),
             });
             fx.created.push(id.0);
+        }
+        Command::ReplacePartGeometry {
+            part,
+            step,
+            faces,
+            sections,
+        } => {
+            fx.touched = crate::reimport::replace_part_geometry(p, *part, step, faces, sections)?;
         }
         Command::Rename { id, name } => rename(p, *id, name)?,
         Command::Delete { id } => delete(p, *id, fx)?,
@@ -995,7 +1040,7 @@ fn map_edge(old: &Section, new: &[SectionEdge], e: EdgeId) -> Option<EdgeId> {
 /// Re-maps every edge list that refers to section `old` (fixture, load and mesh-control
 /// targets, and edge groups) onto `new` by fingerprint. Refuses, changing nothing, if any
 /// uses an edge the new shape does not have, naming each user.
-fn remap_section_edges(
+pub(crate) fn remap_section_edges(
     p: &mut Project,
     old: &Section,
     new: &[SectionEdge],

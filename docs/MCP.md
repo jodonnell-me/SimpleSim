@@ -49,7 +49,7 @@ and output only (CLAUDE.md rule 7).
 | `project_new` | `name?` | Starts a new empty project (replaces the one in memory). |
 | `project_open` | `path` | Opens a `.ssim` file. |
 | `project_save` | `path?` | Saves; without a path, to the file opened or saved last. |
-| `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material, mesh, fixtures, loads, status), materials, face groups, cells, sections, edge groups, problems. |
+| `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material, mesh, fixtures, loads, status; `cell_info` has each cell's `summary` and `shared_with`, the ids of the other studies using the same cell), materials, face groups, cells, sections, edge groups, problems. |
 | `import_part` | `path`, `name?` | Reads a STEP/IGES file as a part. If the project has no study, also makes "Study 1" (one undo step). |
 | `apply_command` | `command` | Any `simplesim_core::Command` as JSON, the same JSON as in `simplesim-cli run` scripts. New commands (for example the 2D studies of M4) work with no new tool. `add_part` is refused: use `import_part`. `replace_part_geometry` is refused too (the new file would be missing): use `simplesim-cli reimport` or the app. |
 | `undo`, `redo` | – | One step back or forward. |
@@ -57,6 +57,10 @@ and output only (CLAUDE.md rule 7).
 | `add_load` | `kind` (`force`, `pressure`, `gravity`), `faces` or `face_group`, `study?`, `name?`; force: `force` (vector, N) or `normal` (force) and `distribution?` (`total` or `per_face`); pressure: `pressure`; gravity: `acceleration?` (vector; default 1 g down) | Adds a load. Gravity acts on the whole part. Other loads: `apply_command`. |
 | `set_material` | `study?` and one of `library` (name), `material_id`, `custom` (`name`, `youngs_modulus`, `poisson_ratio`, `density`, `yield_strength?`, `ultimate_strength?`, `compressive_strength?`) | Chooses the study's material. A library name is an exact name or a text that fits only one built-in material. One undo step. |
 | `set_mesh` | `study?`, `quality?` (`draft` or `high`), `size?` (`"auto"` or a length) | Changes the study's mesh settings; what you leave out stays. |
+| `link_cell` | `from`, `to` (study id or name), `cell` (`geometry`, `material`, `mesh`, `fixtures`, `loads`) | `to` shares `from`'s cell. The material goes between any studies; the other cells only between two 3D or two 2D studies (2D fixtures and loads: same 2D shape). A refusal is a plain-English tool error and nothing changes. One undo step. |
+| `copy_cell` | same | `to` gets its own copy (not for geometry). Same rules. |
+| `unlink_cell` | `study?`, `cell` | The study gets its own copy of a cell it shares; refused if it is not shared. |
+| `duplicate_study` | `study?`, `name` | A new study like `study` with copies of its material, mesh, fixtures and loads. The new study's id is first in `created`. |
 | `run_study` | `study?` | Meshes and solves and returns the summary. It blocks until the run ends and cannot be cancelled yet (while it runs, the server answers nothing else). Errors are the same plain-English ones as the app's Run button. |
 | `results_summary` | `study?` | Results of the last run: maximum von Mises stress, maximum displacement, minimum factor of safety, applied and reaction totals, the solve checks. The numbers match `simplesim-cli solve`. |
 

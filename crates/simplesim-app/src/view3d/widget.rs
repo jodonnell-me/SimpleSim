@@ -142,10 +142,11 @@ impl ViewState {
                     });
                     if plan.fill_only_marked {
                         // Wireframe: only the selected and hovered faces stay filled.
-                        let marked = |v: &[super::scene::Vertex]| v[0].tint[3] > 0.0;
                         tris = tris
-                            .chunks_exact(3)
-                            .filter(|t| marked(t))
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .filter(|t| t[0].tint[3] > 0.0)
                             .flatten()
                             .copied()
                             .collect();

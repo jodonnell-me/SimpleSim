@@ -12,6 +12,8 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: gravity editor (#76) — Load ▾ → Gravity: down (−Z) at 1 g by default, up, ±X, ±Y or opposite a picked flat face's normal; size as a multiple of g (1 g = 9806.65 mm/s², core standard gravity). Creates `LoadKind::Gravity` on `Target::Body` through AddLoad / UpdateLoad (one undo step); work tree row "Gravity 1 g, down"; purple gravity arrow at the part centre. Results with gravity use the solver from #75.
+- M2: gravity body load in the solver (`LoadKind::Gravity` on `Target::Body`): consistent nodal weight f = ∫ Nᵀ ρ a dV per element (Tet4 V/4 each corner; Tet10 −V/20 corners, V/5 mid-edges; curved Tet10 by a 4×4×4 collapsed Gauss rule exact for degree 5), included in `applied_total` so force balance holds; plain-English error when the material has no density. Tests: total ρVa to 1e-10 (Tet4, Tet10, curved Tet10), exact moments of a curved element to 1e-12, hanging bar within 0.5 %. Gated bench case `gravity-bar` (pr level). The editor and toolbar button are #76.
 - M2: face groups (#84): Face group in the toolbar makes and changes a named set of faces (one undo step for rename + faces); Face groups folder in the work tree edits, renames and deletes them (a group a fixture or load uses is refused with its name); Fixed, Roller, Force and Pressure can apply to a face group. Selection: plain click picks only that face, Ctrl-click adds or removes, Alt-click hides a face while picking (hidden faces return when the editor closes); right-click a face for add fixture / add load / add to face group / new face group / hide. Measure in that menu is greyed until the measure tool lands.
 - M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view is live (same action as the Section heads-up button); Measure runs the toolbar Measure action; Probe stays greyed until connected (#82).
 - M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
@@ -157,7 +159,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 ## Next
 M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
 styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
-gravity (the roller fixture was built in M3); full material library (open question 3).
+gravity is done (solver #75, editor #76; the roller fixture was built in M3); full material library (open question 3).
 
 Follow-ups from M3:
 - Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the

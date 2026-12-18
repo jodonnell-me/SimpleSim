@@ -12,6 +12,7 @@
 pub mod face_group;
 pub mod face_menu;
 pub mod fixture;
+pub mod gravity;
 pub mod load;
 pub mod mesh;
 
@@ -22,7 +23,7 @@ use std::time::Duration;
 use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, FaceKind, Fixture, Load, PartId, Project, Study,
+    Command, FaceGroupId, FaceId, FaceKind, Fixture, Load, LoadKind, PartId, Project, Study,
 };
 
 use crate::actions::Action;
@@ -32,6 +33,7 @@ use crate::view3d::ViewEvent;
 
 pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
+pub use gravity::GravityEditor;
 pub use load::{LoadChoice, LoadEditor};
 pub use mesh::MeshEditor;
 
@@ -56,6 +58,8 @@ pub enum Editor {
     Fixture(FixtureEditor),
     /// Force or pressure on faces.
     Load(LoadEditor),
+    /// Gravity on the whole part.
+    Gravity(GravityEditor),
     /// Draft or high-quality mesh.
     Mesh(MeshEditor),
     /// A face group: a named set of faces.
@@ -71,6 +75,7 @@ impl Editor {
                 LoadChoice::Force => "Force",
                 LoadChoice::Pressure => "Pressure",
             },
+            Self::Gravity(_) => "Gravity",
             Self::Mesh(_) => "Mesh",
             Self::FaceGroup(_) => "Face group",
         }
@@ -83,6 +88,7 @@ impl Editor {
             Self::Fixture(e) => e.group.is_none().then_some(&e.faces),
             Self::Load(e) => e.group.is_none().then_some(&e.faces),
             Self::FaceGroup(e) => Some(&e.faces),
+            Self::Gravity(e) => e.picks(),
             Self::Mesh(_) => None,
         }
     }
@@ -92,6 +98,7 @@ impl Editor {
             Self::Fixture(e) => e.group.is_none().then_some(&mut e.faces),
             Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FaceGroup(e) => Some(&mut e.faces),
+            Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(_) => None,
         }
     }
@@ -101,6 +108,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.part,
             Self::Load(e) => e.part,
+            Self::Gravity(e) => e.part,
             Self::Mesh(_) => None,
             Self::FaceGroup(e) => e.part,
         }
@@ -111,6 +119,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.command(project, study),
             Self::Load(e) => e.command(project, study),
+            Self::Gravity(e) => e.command(project, study),
             Self::Mesh(e) => e.command(project, study),
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
         }
@@ -145,6 +154,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
             Self::Load(e) => load::draw(e, project, ui, verdict),
+            Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
             Self::Mesh(e) => mesh::draw(e, ui, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
         }
@@ -393,6 +403,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         Action::AddPressure => open(app, |p, s| {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Pressure))
         }),
+        Action::AddGravity => open(app, |p, s| Editor::Gravity(GravityEditor::new(p, s))),
         Action::Mesh => open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s))),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         _ => return false,
@@ -582,7 +593,10 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
     let editor = if let Some(f) = find_fixture(project, id) {
         FixtureEditor::edit(project, study, f).map(Editor::Fixture)
     } else if let Some(l) = find_load(project, id) {
-        LoadEditor::edit(project, study, l).map(Editor::Load)
+        match l.kind {
+            LoadKind::Gravity { .. } => GravityEditor::edit(project, study, l).map(Editor::Gravity),
+            _ => LoadEditor::edit(project, study, l).map(Editor::Load),
+        }
     } else {
         None
     };

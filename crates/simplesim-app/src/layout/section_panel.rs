@@ -2,7 +2,7 @@
 //! side to keep. The cut is a view setting, not part of the project, so nothing here is a
 //! command and nothing is saved.
 
-use egui::{Align2, Area, Context, Frame, Id, Order, Rect, Slider, vec2};
+use egui::{Align2, Area, Context, Frame, Id, Order, Rect, Slider};
 
 use crate::app::SimpleSimApp;
 use crate::view3d::Axis;
@@ -15,10 +15,10 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
     Area::new(Id::unique("section_panel"))
         .order(Order::Foreground)
         .pivot(Align2::RIGHT_TOP)
-        .fixed_pos(area.right_top() + vec2(-12.0, 12.0))
+        .fixed_pos(super::top_right::section_anchor(area))
         .show(ctx, |ui| {
             Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(250.0);
+                ui.set_width(super::top_right::SECTION_CONTENT);
                 ui.strong("Section view");
                 ui.label("Cuts the part with a flat plane so you can see inside.");
                 ui.add_space(4.0);

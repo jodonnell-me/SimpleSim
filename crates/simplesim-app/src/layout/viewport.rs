@@ -7,7 +7,7 @@ use egui_phosphor::regular as icons;
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::editors;
-use crate::layout::{COMING_LATER, heads_up_row, work_tree};
+use crate::layout::{COMING_LATER, heads_up_row, top_right, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
@@ -136,13 +136,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         .response
         .rect;
     // The row's size is measured while it is drawn and used for the next frame.
-    let size_id = egui::Id::unique("heads_up_row_size");
+    let size_id = heads_up_row::size_id();
     let measured: Option<egui::Vec2> = ctx.data(|d| d.get_temp(size_id));
-    let reserved = if app.view.section_on {
-        heads_up_row::SECTION_PANEL
-    } else {
-        heads_up_row::RIGHT_MARGIN
-    };
+    let reserved = top_right::reserved_width(app.view.section_on, app.view.iso_open);
     let guess = measured.unwrap_or(vec2(0.0, 24.0));
     let placed = heads_up_row::place(area, info, guess, reserved);
     let row_rect = ui
@@ -157,6 +153,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         )
         .response
         .rect;
+    ctx.data_mut(|d| d.insert_temp(heads_up_row::rect_id(), row_rect));
     if measured.is_none_or(|m| (m - row_rect.size()).abs().max_elem() > 0.5) {
         ctx.data_mut(|d| d.insert_temp(size_id, row_rect.size()));
         ctx.request_repaint();

@@ -17,6 +17,7 @@ pub mod status_strip;
 pub mod study_drag;
 pub mod study_manager;
 pub mod toolbar;
+pub mod top_right;
 pub mod viewport;
 pub mod work_tree;
 

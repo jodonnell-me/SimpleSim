@@ -12,7 +12,7 @@
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
-│ Work tree    │ Part info  [sym][deformed][fit][iso] [cube]│ [Results][Agent][Props][Mat] │
+│ Work tree    │ Part info [sym][deformed]…[iso] [cube]     │ [Results][Agent][Props][Mat] │
 │ ▸ Part       │ (left)   (buttons centred)    (top right)  │                              │
 │ ▸ Material   │                                            │  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
@@ -58,8 +58,11 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   with scale, zoom to fit, max/min markers, isometric view. The row is centred whatever the
   number of buttons. On a narrow window it moves right so it never covers the part info
   (kept a small gap from it); if it still does not fit it goes on a line of its own below the
-  part info, centred. The top right stays free for the Section panel and the corner view
-  cube. The work tree overlay starts below the part info and does not move with the row.
+  part info, centred (and still clear of the top right). The top right stays free for the
+  Section panel, the Iso / clip panel and the corner view cube; the row keeps clear of
+  whichever panel is open. The work tree overlay starts below the part info and does not
+  move with the row, except that when the row wraps onto its own line the overlay moves down
+  by the row's height.
 - **Triad** (bottom left), Z up.
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or

@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Local mesh controls** now shape the mesh. A control on faces (3D) or edges (2D), a sphere (a circle on a 2D shape) or a box (a rectangle) asks for a smaller element size there; the size grows back to the overall size at the control's growth rate. Several controls work together (the smallest size wins). A control finer than the smallest allowed element size, or not finer than the overall size, is not silently changed: the mesh carries a note saying so. A control with a size or radius of zero, a growth rate of 1 or less, or a box with no volume is refused with a plain message before the run. No file-format change.
 - Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
 
 ## v0.5.0 — M5 Studies (2026-12-18)

@@ -38,6 +38,12 @@ impl Project {
         self.check_ids(&mut out);
         self.check_references(&mut out);
         self.check_materials(&mut out);
+        for c in &self.mesh_cells {
+            out.extend(crate::mesh_controls::mesh_control_problems(
+                &c.settings,
+                &format!("Mesh settings '{}'", c.name),
+            ));
+        }
         for s in &self.studies {
             self.check_study(s, &mut out);
         }

@@ -9,6 +9,10 @@ use crate::layout::results_tab;
 
 /// Draws the tab bar and the chosen tab.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    // The 2D shape panel takes the place of the tabs while it is open.
+    if crate::editors::section::show(app, ui) {
+        return;
+    }
     ui.horizontal(|ui| {
         for tab in RightTab::ALL {
             ui.selectable_value(&mut app.right_tab, tab, tab.label());

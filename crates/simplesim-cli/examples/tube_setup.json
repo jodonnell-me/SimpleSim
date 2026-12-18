@@ -1,0 +1,28 @@
+[
+  { "command": "set_project_name", "name": "Pressurised tube" },
+  { "step": "import_step", "name": "Tube", "path": "tube.step" },
+  {
+    "command": "add_material",
+    "material": {
+      "id": 0, "name": "Steel", "youngs_modulus": 200000, "poisson_ratio": 0.3,
+      "density": 7.85e-9, "yield_strength": 250, "ultimate_strength": 400,
+      "notes": "", "source": { "type": "user" }
+    }
+  },
+  { "step": "new_study_2d", "name": "Pressurised tube", "dimension": { "type": "axisymmetric" }, "part": 1, "section_name": "Wall", "axis": "z" },
+  { "command": "set_study_material", "study": 4, "material": 2 },
+  {
+    "command": "set_mesh_settings", "study": 4,
+    "settings": { "element": "quadratic", "size": { "type": "auto" }, "min_size": null, "curvature": null, "controls": [] }
+  },
+  {
+    "command": "add_fixture", "study": 4, "name": "Bottom end slides radially",
+    "target": { "type": "edges", "section": 3, "edges": [2] },
+    "kind": { "type": "roller" }
+  },
+  {
+    "command": "add_load", "study": 4, "name": "Bore pressure",
+    "target": { "type": "edges", "section": 3, "edges": [1] },
+    "kind": { "type": "pressure", "value": 100 }
+  }
+]

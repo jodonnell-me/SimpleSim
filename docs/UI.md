@@ -106,6 +106,16 @@ SolidWorks defaults, all rebindable in Settings:
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.
+- On the work tree's Part row: **Replace with a newer STEP file…** Pick the changed CAD
+  file; after it is read, a dialog shows the re-import report ("6 of 7 faces found in
+  the new file (4 unchanged, 2 found by position)", then one line per fixture, load or
+  face group that lost faces, with what each lost face was) and **Replace** / **Cancel**.
+  2D sections of the part are cut again from the new file; a section that cannot be
+  updated (for example a load uses an edge the new shape lacks) keeps its old shape and
+  the report says why. Replace is one undo step. A fixture, load or face group that lost all its faces stays
+  in the tree with ⚠ and the hover text "on no faces (needs faces: pick them again)".
+  Command line: `simplesim-cli reimport <file.ssim> [--part <name>] <new.step>` prints the
+  same report and saves.
 - On a tree item: edit, rename, suppress, delete, copy to another study.
 - Anywhere: **Ask AI about this** (sends the item to the Agent tab).
 
@@ -123,7 +133,8 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
     for axisymmetric; a slider with a typed position in display units, over the part's
     extent; **Flip side**) or ○ **a flat face** (click it; a face that is not flat is
     refused with a message).
-  - **Axis** (axisymmetric only): the user always picks it — X / Y / Z through the origin,
+  - **Axis** (axisymmetric only): the user always picks it. A new panel starts with no axis
+    chosen and OK greyed ("Pick the axis: …"). X / Y / Z through the origin,
     or click a round face (cylinder or cone axis) or a straight edge (the part's CAD edges
     are read in the background while this choice is on). The half on the far side of the
     axis is dropped automatically; if the part is not the same on both sides, the note

@@ -183,6 +183,8 @@ impl Editor {
 pub struct Setup {
     /// A CAD file being read on a background thread, if any.
     pub import: Option<ImportJob>,
+    /// "Replace with a newer STEP file": the read in progress and the report dialog.
+    pub reimport: crate::reimport::ReimportState,
     /// The editor that is open, if any.
     pub editor: Option<Editor>,
     /// The search text of the Materials tab.
@@ -202,6 +204,7 @@ impl Setup {
     /// started, so their ids no longer mean anything).
     pub fn reset(&mut self) {
         self.import = None;
+        self.reimport = crate::reimport::ReimportState::default();
         self.editor = None;
         self.rename = None;
         self.idle_selection.clear();
@@ -368,6 +371,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     if app.setup.import.is_some() {
         ctx.request_repaint_after(Duration::from_millis(200));
     }
+    crate::reimport::frame(app, ctx);
     // Hidden faces come back when the editor closes.
     if app.setup.editor.is_none() {
         app.view.hidden_faces.clear();
@@ -450,6 +454,8 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
         return;
     };
     let editor = make(app.doc.project(), study);
+    // The 2D shape panel and an editor never stay open together.
+    section::close_panel(app);
     app.setup.editor = Some(editor);
     app.setup.idle_selection.clear();
     app.settings.tree_open = true;
@@ -470,7 +476,7 @@ pub fn open_with_face(
 
 /// Opens the file dialog and starts reading the chosen CAD file.
 fn start_import(app: &mut SimpleSimApp) {
-    if app.setup.import.is_some() {
+    if app.setup.import.is_some() || app.setup.reimport.job.is_some() {
         app.status_note = "Wait for the current import to finish".into();
         return;
     }

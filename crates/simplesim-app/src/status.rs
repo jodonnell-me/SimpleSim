@@ -6,7 +6,7 @@ use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyId};
 
 use crate::results::ResultsPanel;
 use crate::run::RunWorker;
-use crate::summary::{fixture_summary, fmt_number, load_summary};
+use crate::summary::{fixture_summary, fmt_number, load_summary, needs_faces};
 
 /// Whether an item is ready or needs attention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,19 +164,27 @@ pub fn material_health(project: &Project, study: Option<&Study>) -> Health {
     Health::from_bool(ok)
 }
 
-/// True if the study has at least one fixture that is not switched off.
+/// True if the study has at least one fixture that is not switched off, and none that
+/// is switched on needs faces.
 pub fn fixtures_health(project: &Project, study: Option<&Study>) -> Health {
     let ok = study
         .and_then(|s| project.fixture_cell(s.fixture_cell))
-        .is_some_and(|c| c.fixtures.iter().any(|f| !f.suppressed));
+        .is_some_and(|c| {
+            let on = || c.fixtures.iter().filter(|f| !f.suppressed);
+            on().next().is_some() && !on().any(|f| needs_faces(project, &f.target))
+        });
     Health::from_bool(ok)
 }
 
-/// True if the study has at least one load that is not switched off.
+/// True if the study has at least one load that is not switched off, and none that is
+/// switched on needs faces.
 pub fn loads_health(project: &Project, study: Option<&Study>) -> Health {
     let ok = study
         .and_then(|s| project.load_cell(s.load_cell))
-        .is_some_and(|c| c.loads.iter().any(|l| !l.suppressed));
+        .is_some_and(|c| {
+            let on = || c.loads.iter().filter(|l| !l.suppressed);
+            on().next().is_some() && !on().any(|l| needs_faces(project, &l.target))
+        });
     Health::from_bool(ok)
 }
 
@@ -260,7 +268,11 @@ pub fn tree_rows(
         .map(|g| TreeChild {
             id: Some(g.id.0),
             name: g.name.clone(),
-            summary: format!("{} faces", g.faces.len()),
+            summary: if g.faces.is_empty() {
+                "No faces (needs faces: pick them again)".to_owned()
+            } else {
+                format!("{} faces", g.faces.len())
+            },
         })
         .collect();
     // A 2D study has edge groups (of its own section) instead of face groups.

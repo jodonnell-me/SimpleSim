@@ -85,6 +85,11 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         .active_study()
         .and_then(|s| section::display_request(project, s));
     let mut panel = SectionPanel::new(project, part_id, spec.kind, bounds);
+    // The hook stands in for the user's choice: Z through the origin.
+    if spec.kind == StudyType::Axisymmetric {
+        panel.axis =
+            crate::editors::section::AxisChoice::World(crate::editors::section::WorldAxis::Z);
+    }
     let computed = match existing {
         Some(request) => compute(&part_data, &request)?,
         None => {

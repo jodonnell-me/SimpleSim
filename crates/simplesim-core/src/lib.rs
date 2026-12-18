@@ -9,13 +9,14 @@ pub mod geom;
 pub mod ids;
 pub mod materials;
 pub mod model;
+pub mod reimport;
 pub mod run;
 pub mod session;
 pub mod stress;
 pub mod units;
 pub mod validate;
 
-pub use command::{CellKind, Command, CommandError, Outcome};
+pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use model::*;

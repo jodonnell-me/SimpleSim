@@ -221,6 +221,15 @@ fn bad_arguments_are_tool_errors_in_plain_english() {
         )
         .contains("999")
     );
+    // A replaced CAD file would arrive without its contents.
+    assert!(
+        c.fails(
+            "apply_command",
+            json!({"command": {"command": "replace_part_geometry", "part": 1,
+            "step": {"file_name": "a.step", "sha256": "00", "size_bytes": 0}, "faces": []}})
+        )
+        .contains("cannot be replaced from JSON")
+    );
     // Wrong units.
     c.ok(
         "apply_command",

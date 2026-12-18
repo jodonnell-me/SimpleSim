@@ -9,6 +9,11 @@
 //! [`DIRECTION_TOLERANCE`]. Edges named by targets and edge groups must be edges of the
 //! section, when the section's edges are known (a section from a version 1 file has
 //! none until it is updated).
+//!
+//! [`Project::warnings`] lists things that leave the project valid (it can still be
+//! saved and changed) but must be fixed before a study runs: a face group or a face
+//! target with no faces "needs faces" (a re-imported CAD file can leave one like that;
+//! it is kept, never deleted).
 
 use crate::geom::Vec3;
 use crate::ids::EdgeId;
@@ -35,6 +40,45 @@ impl Project {
         self.check_materials(&mut out);
         for s in &self.studies {
             self.check_study(s, &mut out);
+        }
+        out.into_iter().map(|message| Problem { message }).collect()
+    }
+
+    /// Lists things that do not make the project invalid but must be fixed before a
+    /// study that uses them can run (empty = none). Today: every face group, fixture,
+    /// load and mesh control whose face list is empty "needs faces" (for example after a
+    /// re-imported CAD file lost all its faces; see `crate::reimport`). Suppressed
+    /// fixtures and loads are skipped, as in the app's checks before a run.
+    pub fn warnings(&self) -> Vec<Problem> {
+        let mut out: Vec<String> = Vec::new();
+        for g in &self.face_groups {
+            if g.faces.is_empty() {
+                out.push(needs_faces(&format!("Face group '{}'", g.name)));
+            }
+        }
+        let empty = |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.is_empty());
+        for c in &self.fixture_cells {
+            for f in c
+                .fixtures
+                .iter()
+                .filter(|f| !f.suppressed && empty(&f.target))
+            {
+                out.push(needs_faces(&format!("Fixture '{}'", f.name)));
+            }
+        }
+        for c in &self.load_cells {
+            for l in c.loads.iter().filter(|l| !l.suppressed && empty(&l.target)) {
+                out.push(needs_faces(&format!("Load '{}'", l.name)));
+            }
+        }
+        for c in &self.mesh_cells {
+            for m in &c.settings.controls {
+                if let MeshRegion::Target { target } = &m.region
+                    && empty(target)
+                {
+                    out.push(needs_faces(&format!("A mesh control in '{}'", c.name)));
+                }
+            }
         }
         out.into_iter().map(|message| Problem { message }).collect()
     }
@@ -482,6 +526,12 @@ impl Project {
             ));
         }
     }
+}
+
+/// The "needs faces" message for an item with an empty face list (for example after a
+/// re-imported CAD file lost all its faces; see `crate::reimport`).
+fn needs_faces(who: &str) -> String {
+    format!("{who} needs faces: it has none. Pick its faces again, or delete it.")
 }
 
 /// Edge ids in `edges` that are not edges of `sec`. Empty when the section's edges are

@@ -191,6 +191,9 @@ pub enum AxisChoice {
     },
     /// "Click a round face or a straight edge" chosen, nothing clicked yet.
     Waiting,
+    /// Nothing chosen yet. A new axisymmetric panel starts here: the user always picks
+    /// the axis, so OK stays greyed until they do.
+    None,
 }
 
 /// What the panel does when OK is clicked.
@@ -417,7 +420,11 @@ impl SectionPanel {
             position: middle,
             flip: false,
             face: None,
-            axis: AxisChoice::World(WorldAxis::Z),
+            axis: if axisymmetric {
+                AxisChoice::None
+            } else {
+                AxisChoice::World(WorldAxis::Z)
+            },
             thickness: input_text(
                 project
                     .display_units
@@ -516,7 +523,7 @@ impl SectionPanel {
                 direction: a.unit(),
             }),
             AxisChoice::Picked { axis, .. } => Some(*axis),
-            AxisChoice::Waiting => None,
+            AxisChoice::Waiting | AxisChoice::None => None,
         }
     }
 
@@ -527,7 +534,14 @@ impl SectionPanel {
             .ok_or_else(|| "Import a part first.".to_owned())?;
         let axis = self.axis_line();
         if self.is_axisymmetric() && axis.is_none() {
-            return Err("Click a round face or a straight edge to set the axis.".into());
+            return Err(match self.axis {
+                AxisChoice::Waiting => "Click a round face or a straight edge to set the axis.",
+                _ => {
+                    "Pick the axis: X, Y or Z through the origin, or click a round face or a \
+                     straight edge."
+                }
+            }
+            .into());
         }
         let source = match self.source {
             SourceChoice::FlatFace => {
@@ -584,6 +598,12 @@ impl SectionPanel {
     /// plain-English reason OK is greyed, if any.
     pub fn check(&self, project: &Project) -> Result<Arc<Computed>, String> {
         let request = self.request(project)?;
+        if self.bounds.is_none()
+            && self.source == SourceChoice::Plane
+            && matches!(self.plane, PlaneChoice::Across(_))
+        {
+            return Err("Waiting for the part to load.".into());
+        }
         if self.kind() == StudyType::PlaneStress {
             self.thickness_mm(project)?;
         }
@@ -856,6 +876,24 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         close_panel(app);
     }
 
+    // Opening any other editor closes the panel: its face and edge clicks are the
+    // editor's.
+    if app.setup.editor.is_some() && app.section.panel.is_some() {
+        close_panel(app);
+    }
+    // The part's drawing may arrive after the panel opened: take its size then.
+    if let Some(panel) = app.section.panel.as_ref()
+        && panel.bounds.is_none()
+        && let Some(b) = part_bounds(app, panel.part)
+        && let Some(panel) = app.section.panel.as_mut()
+    {
+        panel.bounds = Some(b);
+        if matches!(panel.mode, PanelMode::New(_))
+            && let PlaneChoice::Across(a) = panel.plane
+        {
+            panel.position = 0.5 * (component(b.0, a) + component(b.1, a));
+        }
+    }
     // The Measure tool and the panel both use the view's pick overlay; Measure wins.
     if crate::measure::is_open(app) && app.section.panel.is_some() {
         app.section.panel = None;
@@ -903,10 +941,18 @@ fn panel_clicks(app: &mut SimpleSimApp) {
                 face: Some(face),
                 hide: false,
                 ..
-            } if clicked == panel.part && panel.source == SourceChoice::FlatFace => {
+            } if clicked == panel.part
+                && (panel.source == SourceChoice::FlatFace || axis_picking(panel)) =>
+            {
                 let kind = part.and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));
-                if kind == Some(FaceKind::Plane) {
+                if panel.source == SourceChoice::FlatFace && kind == Some(FaceKind::Plane) {
                     panel.face = Some(face);
+                } else if axis_picking(panel) {
+                    // Round faces give the axis even while the CAD edges are still loading.
+                    match axis_from_pick(part, &panel.edges, simplesim_mesh::Pick::Face(face)) {
+                        Ok(choice) => panel.axis = choice,
+                        Err(message) => note = Some(message),
+                    }
                 } else {
                     note = Some("That face is not flat. Click a flat face.");
                 }
@@ -1185,7 +1231,12 @@ fn draw_body(
         SourceChoice::Plane => draw_plane(panel, project, ui),
         SourceChoice::FlatFace => {
             let text = match panel.face {
-                Some(face) => format!("Face {} picked.", face.0),
+                Some(face) => {
+                    let kind = project
+                        .part(panel.part)
+                        .and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));
+                    format!("{} picked.", editors::face_label(face, kind))
+                }
                 None => "Click a flat face in the view.".to_owned(),
             };
             ui.label(text);
@@ -1317,6 +1368,9 @@ fn draw_axis(panel: &mut SectionPanel, ui: &mut Ui) {
             ui.label(RichText::new(text).weak());
         }
         AxisChoice::World(_) => {}
+        AxisChoice::None => {
+            ui.label(RichText::new("Choose the axis the part turns about.").weak());
+        }
     }
 }
 
@@ -1472,7 +1526,18 @@ mod tests {
     fn axisymmetric_axis_choices() {
         let (p, part) = project();
         let mut panel = plane(&p, part, StudyType::Axisymmetric);
-        // Starts on Z through the origin, with the plane through the axis.
+        // The user always picks the axis: nothing is chosen at first, so there is
+        // nothing to cut and OK stays greyed.
+        assert_eq!(panel.axis, AxisChoice::None);
+        assert_eq!(
+            panel.request(&p).unwrap_err(),
+            "Pick the axis: X, Y or Z through the origin, or click a round face or a straight edge."
+        );
+        assert_eq!(
+            panel.check(&p).unwrap_err(),
+            "Pick the axis: X, Y or Z through the origin, or click a round face or a straight edge."
+        );
+        panel.axis = AxisChoice::World(WorldAxis::Z);
         let r = request(&panel, &p);
         assert_eq!(
             r.axis,
@@ -1697,6 +1762,7 @@ mod tests {
     fn a_ready_shape_opens_ok_and_a_failed_cut_shows_its_message() {
         let (p, part) = project();
         let mut panel = plane(&p, part, StudyType::Axisymmetric);
+        panel.axis = AxisChoice::World(WorldAxis::Z);
         let request = request(&panel, &p);
         panel.feed.set_ready(request.clone(), Arc::new(computed()));
         assert!(panel.check(&p).is_ok());
@@ -1867,6 +1933,8 @@ mod tests {
         // A plane across Z with the axis along Z: the axis does not lie in the plane.
         {
             let panel = app.section.panel.as_mut().unwrap();
+            assert_eq!(panel.axis, AxisChoice::None);
+            panel.axis = AxisChoice::World(WorldAxis::Z);
             panel.plane = PlaneChoice::Across(WorldAxis::Z);
             panel.position = 15.0;
         }
@@ -1888,5 +1956,77 @@ mod tests {
         let section = app.doc.project().section(study.section.unwrap()).unwrap();
         assert!(section.axis.is_some());
         assert!(!section.edges.is_empty());
+    }
+
+    #[test]
+    fn ok_waits_for_the_part_size_and_the_panel_takes_it_when_it_arrives() {
+        let (p, part) = project();
+        let mut panel = SectionPanel::new(&p, part, StudyType::PlaneStrain, None);
+        panel
+            .feed
+            .set_ready(panel.request(&p).unwrap(), Arc::new(computed()));
+        assert_eq!(
+            panel.check(&p).unwrap_err(),
+            "Waiting for the part to load."
+        );
+        panel.bounds = bounds();
+        assert!(panel.check(&p).is_ok());
+    }
+
+    #[test]
+    fn opening_another_editor_closes_the_panel() {
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        let (p, part) = project();
+        app.doc = crate::document::Document::from_recovered(p);
+        app.doc
+            .apply(Command::NewStudy {
+                name: "Study 1".into(),
+                dimension: Dimension::Solid3d,
+                part: Some(part),
+                section: None,
+            })
+            .unwrap();
+        let panel = SectionPanel::new(app.doc.project(), part, StudyType::PlaneStress, bounds());
+        app.section.panel = Some(panel);
+        app.pending_action = Some(Action::AddFixed);
+        app.handle_pending_action();
+        assert!(app.section.panel.is_none());
+        assert!(app.setup.editor.is_some());
+        // Also when an editor is opened some other way (a double-click in the tree).
+        let panel = SectionPanel::new(app.doc.project(), part, StudyType::PlaneStress, bounds());
+        app.section.panel = Some(panel);
+        frame(&mut app, &egui::Context::default());
+        assert!(app.section.panel.is_none());
+    }
+
+    #[test]
+    fn a_round_face_click_sets_the_axis_even_while_the_edges_are_loading() {
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        let (p, part) = project();
+        app.doc = crate::document::Document::from_recovered(p);
+        let mut panel =
+            SectionPanel::new(app.doc.project(), part, StudyType::Axisymmetric, bounds());
+        panel.axis = AxisChoice::Waiting;
+        app.section.panel = Some(panel);
+        // A plain face click, as the view sends while no pick overlay is up.
+        app.view.push_event(ViewEvent::FaceClick {
+            part,
+            face: Some(FaceId(2)),
+            add: false,
+            hide: false,
+        });
+        panel_clicks(&mut app);
+        let axis = &app.section.panel.as_ref().unwrap().axis;
+        assert!(matches!(axis, AxisChoice::Picked { label, .. } if label.contains("cylinder")));
+        // A flat face is explained, not dropped.
+        app.section.panel.as_mut().unwrap().axis = AxisChoice::Waiting;
+        app.view.push_event(ViewEvent::FaceClick {
+            part,
+            face: Some(FaceId(1)),
+            add: false,
+            hide: false,
+        });
+        panel_clicks(&mut app);
+        assert!(app.status_note.contains("not round"), "{}", app.status_note);
     }
 }

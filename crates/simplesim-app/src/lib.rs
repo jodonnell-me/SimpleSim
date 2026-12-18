@@ -20,5 +20,9 @@ pub mod settings;
 pub mod shortcut_box;
 pub mod status;
 pub mod summary;
+pub mod user_materials;
 pub mod view3d;
 pub mod view_cube;
+
+#[cfg(test)]
+mod testing;

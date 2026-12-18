@@ -65,6 +65,11 @@ pub fn background(dark: bool) -> ([f32; 3], [f32; 3]) {
 }
 
 impl Uniforms {
+    /// True when the section view is on.
+    fn section_on(&self) -> bool {
+        self.extra[1] > 0.5
+    }
+
     /// Builds the uniforms for one frame.
     pub fn new(
         view_proj: Mat4,
@@ -118,12 +123,17 @@ struct Targets {
 /// The 3D renderer. Create it with [`Renderer::new`] once a device exists.
 pub struct Renderer {
     surface_pipeline: wgpu::RenderPipeline,
+    front_pipeline: wgpu::RenderPipeline,
+    back_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     bg_pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     targets: Option<Targets>,
     tri_buf: Option<(wgpu::Buffer, u32)>,
+    /// The cut face of a section view of results, kept apart so that moving the plane
+    /// only uploads this.
+    cap_buf: Option<(wgpu::Buffer, u32)>,
     line_buf: Option<(wgpu::Buffer, u32)>,
     texture_id: Option<egui::TextureId>,
 }
@@ -176,6 +186,7 @@ impl Renderer {
                         fs: &str,
                         buffers: &[Option<wgpu::VertexBufferLayout>],
                         topology: wgpu::PrimitiveTopology,
+                        cull: Option<wgpu::Face>,
                         depth: wgpu::DepthStencilState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -188,6 +199,7 @@ impl Renderer {
                 },
                 primitive: wgpu::PrimitiveState {
                     topology,
+                    cull_mode: cull,
                     ..Default::default()
                 },
                 depth_stencil: Some(depth),
@@ -224,17 +236,47 @@ impl Renderer {
             slope_scale: 1.0,
             clamp: 0.0,
         };
+        let surface_layout = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &tri_attrs,
+        })];
+        // Without a section view: every triangle, whichever way it faces.
         let surface_pipeline = pipeline(
             "surface",
             "vs_surface",
             "fs_surface",
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &tri_attrs,
-            })],
+            &surface_layout,
             wgpu::PrimitiveTopology::TriangleList,
+            None,
             depth(true, wgpu::CompareFunction::Less, surface_bias),
+        );
+        // With a section view: faces seen from the front as usual...
+        let front_pipeline = pipeline(
+            "surface (front)",
+            "vs_surface",
+            "fs_surface",
+            &surface_layout,
+            wgpu::PrimitiveTopology::TriangleList,
+            Some(wgpu::Face::Back),
+            depth(true, wgpu::CompareFunction::Less, surface_bias),
+        );
+        // Faces seen from behind (the inside of the part, which a section view shows as the
+        // cut face) are pulled slightly towards the viewer instead, so that edge lines on
+        // the far wall, which lie in those faces, stay hidden behind the cut face.
+        let back_bias = wgpu::DepthBiasState {
+            constant: -3,
+            slope_scale: 0.0,
+            clamp: 0.0,
+        };
+        let back_pipeline = pipeline(
+            "surface (seen from behind)",
+            "vs_surface",
+            "fs_surface",
+            &surface_layout,
+            wgpu::PrimitiveTopology::TriangleList,
+            Some(wgpu::Face::Front),
+            depth(true, wgpu::CompareFunction::Less, back_bias),
         );
         let line_pipeline = pipeline(
             "edges",
@@ -246,6 +288,7 @@ impl Renderer {
                 attributes: &line_attrs,
             })],
             wgpu::PrimitiveTopology::LineList,
+            None,
             depth(false, wgpu::CompareFunction::LessEqual, Default::default()),
         );
         let bg_pipeline = pipeline(
@@ -254,23 +297,43 @@ impl Renderer {
             "fs_bg",
             &[],
             wgpu::PrimitiveTopology::TriangleList,
+            None,
             depth(false, wgpu::CompareFunction::Always, Default::default()),
         );
         Self {
             surface_pipeline,
+            front_pipeline,
+            back_pipeline,
             line_pipeline,
             bg_pipeline,
             uniform_buf,
             bind_group,
             targets: None,
             tri_buf: None,
+            cap_buf: None,
             line_buf: None,
             texture_id: None,
         }
     }
 
-    /// Replaces the drawn triangles and edge lines.
+    /// Replaces the cut face drawn with a section view of results (empty for none).
+    pub fn set_cap(&mut self, device: &wgpu::Device, cap: &[Vertex]) {
+        self.cap_buf = (!cap.is_empty()).then(|| {
+            (
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("cut face"),
+                    contents: bytemuck::cast_slice(cap),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                cap.len() as u32,
+            )
+        });
+    }
+
+    /// Replaces the drawn triangles and edge lines (and removes the cut face; set it again
+    /// with [`Renderer::set_cap`]).
     pub fn set_geometry(&mut self, device: &wgpu::Device, tris: &[Vertex], lines: &[LineVertex]) {
+        self.cap_buf = None;
         let make = |label: &str, bytes: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -353,7 +416,6 @@ impl Renderer {
         queue: &wgpu::Queue,
         size: [u32; 2],
         uniforms: &Uniforms,
-        show_edges: bool,
     ) {
         self.ensure_targets(device, size);
         let Some(targets) = self.targets.as_ref() else {
@@ -390,12 +452,24 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.bg_pipeline);
             pass.draw(0..3, 0..1);
-            if let Some((buf, n)) = &self.tri_buf {
-                pass.set_pipeline(&self.surface_pipeline);
-                pass.set_vertex_buffer(0, buf.slice(..));
-                pass.draw(0..*n, 0..1);
+            // Under a section view the inside of the part is the cut face; see `back_bias`.
+            let passes: &[&wgpu::RenderPipeline] = if uniforms.section_on() {
+                &[&self.front_pipeline, &self.back_pipeline]
+            } else {
+                &[&self.surface_pipeline]
+            };
+            for (pipeline, buffer) in passes.iter().flat_map(|p| {
+                [&self.tri_buf, &self.cap_buf]
+                    .into_iter()
+                    .map(move |b| (*p, b))
+            }) {
+                if let Some((buf, n)) = buffer {
+                    pass.set_pipeline(pipeline);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..*n, 0..1);
+                }
             }
-            if show_edges && let Some((buf, n)) = &self.line_buf {
+            if let Some((buf, n)) = &self.line_buf {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);

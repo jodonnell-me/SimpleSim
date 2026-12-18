@@ -31,7 +31,7 @@ impl Health {
 /// One item listed under a work tree row (a fixture, a load, a face group).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeChild {
-    /// Global id of the fixture or load, if the item can be edited from the tree.
+    /// Global id of the fixture, load or face group, if the item can be edited from the tree.
     pub id: Option<u64>,
     /// The item's name.
     pub name: String,
@@ -258,7 +258,7 @@ pub fn tree_rows(
         .face_groups
         .iter()
         .map(|g| TreeChild {
-            id: None,
+            id: Some(g.id.0),
             name: g.name.clone(),
             summary: format!("{} faces", g.faces.len()),
         })

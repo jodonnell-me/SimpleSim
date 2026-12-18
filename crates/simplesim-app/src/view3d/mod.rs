@@ -8,7 +8,9 @@
 //! * Face picking: the viewport collects clicks in [`ViewState::events`]; the editor calls
 //!   [`ViewState::take_events`] each frame and turns [`ViewEvent::FaceClick`] into
 //!   commands. It tells the view which faces to draw as selected with
-//!   [`ViewState::selected_faces`].
+//!   [`ViewState::selected_faces`]. Ctrl-click adds or removes a face, Alt-click hides it
+//!   ([`ViewState::hidden_faces`]). A right click sets [`ViewState::menu_face`], which the
+//!   app's face menu reads.
 //! * Symbols: drawn automatically from the active study's fixtures and loads
 //!   ([`symbols::symbols_for`]); [`ViewState::show_symbols`] switches them.
 //! * Results: [`ViewState::set_results`] draws a [`ResultsView`] (a node value over the
@@ -22,6 +24,7 @@ pub mod parts;
 pub mod render;
 pub mod scene;
 pub mod slice;
+pub mod style;
 pub mod symbols;
 mod viridis_table;
 pub mod widget;
@@ -36,6 +39,7 @@ pub use colormap::ColorMap;
 pub use parts::{PartDisplays, PartState, shown_part};
 pub use scene::{PartDisplay, ResultsSurface, ResultsView};
 pub use slice::{Axis, SectionPlane};
+pub use style::DisplayStyle;
 pub use symbols::{Symbol, SymbolKind, symbols_for};
 
 /// Something the user did in the 3D view that the rest of the app should react to.
@@ -50,6 +54,9 @@ pub enum ViewEvent {
         /// True when Ctrl was held: add or remove the face instead of replacing the
         /// selection. The editor decides what to do with it.
         add: bool,
+        /// True when Alt was held: hide the face while picking, so faces behind it can
+        /// be reached. The editor decides what to do with it.
+        hide: bool,
     },
     /// A left click while the Measure tool is open: the face, edge or corner under the
     /// cursor, or `None` for empty space.
@@ -66,6 +73,10 @@ pub enum ViewEvent {
         /// Where the ray hit the drawn surface (mm; deformed if the deformed shape is
         /// shown).
         point: [f64; 3],
+        /// The plotted value at the point when it is on a section view's cut face
+        /// (interpolated, so it matches the colour under the cursor); `None` on the
+        /// outer surface, where the value of `node` is used.
+        value: Option<f64>,
     },
 }
 
@@ -80,8 +91,10 @@ pub struct ViewState {
     /// The displacement scale for the deformed shape. The results view must show this to
     /// the user.
     pub deform_scale: f64,
-    /// Draw the CAD edges.
-    pub show_edges: bool,
+    /// How the part is drawn (shaded, with edges, wireframe or mesh).
+    pub style: DisplayStyle,
+    /// A note about the style, drawn over the view when it cannot be shown as asked.
+    pub style_note: Option<&'static str>,
     /// Section view on? (Per session; not saved with the project.)
     pub section_on: bool,
     /// The section plane. Only used while `section_on`.
@@ -90,6 +103,12 @@ pub struct ViewState {
     pub selected_faces: BTreeSet<FaceId>,
     /// The face under the cursor in the last frame.
     pub hover_face: Option<FaceId>,
+    /// The face a right click landed on (while no results are shown), for the face menu.
+    /// `None` after a right click on empty space.
+    pub menu_face: Option<FaceId>,
+    /// Faces hidden while picking (Alt-click). They are not drawn and cannot be picked
+    /// until the editor closes. The app clears them.
+    pub hidden_faces: BTreeSet<FaceId>,
     /// What the Measure tool draws over the view (edges, corners, picks), while it is open.
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
@@ -113,7 +132,8 @@ impl ViewState {
             show_symbols: true,
             show_deformed: false,
             deform_scale: 1.0,
-            show_edges: true,
+            style: DisplayStyle::default(),
+            style_note: None,
             section_on: false,
             section: SectionPlane {
                 axis: Axis::Z,
@@ -122,6 +142,8 @@ impl ViewState {
             },
             selected_faces: BTreeSet::new(),
             hover_face: None,
+            menu_face: None,
+            hidden_faces: BTreeSet::new(),
             measure: None,
             results: None,
             results_rev: 0,
@@ -235,17 +257,19 @@ impl ViewState {
     /// The node under a screen position given in normalised device coordinates (x right,
     /// y up, both -1 to 1) for a view with the given width / height. Only while results
     /// are shown.
-    pub fn probe(&self, ndc: glam::Vec2, aspect: f32) -> Option<(usize, Vec3)> {
+    pub fn probe(&self, ndc: glam::Vec2, aspect: f32) -> Option<scene::ProbeHit> {
         let surface = self.gpu.results_surface.as_ref()?;
         let (origin, dir) = self.camera.ray(ndc, aspect);
-        surface.pick_node(origin, dir)
+        surface.pick_probe(origin, dir)
     }
 
     /// Forgets everything tied to the previous project (selection, results, clicks) and
-    /// frames the new part. Keeps the display switches (symbols, edges).
+    /// frames the new part. Keeps the display switches (symbols, style).
     pub fn reset(&mut self) {
         self.selected_faces.clear();
         self.hover_face = None;
+        self.hidden_faces.clear();
+        self.menu_face = None;
         self.measure = None;
         self.set_results(None);
         self.show_deformed = false;
@@ -369,5 +393,210 @@ mod tests {
             );
         }
         assert_ne!(plain_pixel, cut_pixel, "the cut changes the picture");
+    }
+
+    /// Pixels in the edge colour (a very dark blue-grey; no plot or part colour is that
+    /// close to it).
+    fn dark_pixels(image: &crate::screenshot::Image) -> usize {
+        let near = |a: u8, b: i32| (i32::from(a) - b).abs() <= 4;
+        image
+            .rgba
+            .chunks(4)
+            .filter(|p| near(p[0], 20) && near(p[1], 20) && near(p[2], 25))
+            .count()
+    }
+
+    /// Pixels that differ from a picture of the empty view (the part or the plot).
+    fn covered_pixels(image: &crate::screenshot::Image, empty: &crate::screenshot::Image) -> usize {
+        image
+            .rgba
+            .chunks(4)
+            .zip(empty.rgba.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count()
+    }
+
+    #[test]
+    fn the_four_styles_draw_differently_and_with_the_section_view() {
+        use crate::screenshot::{headless_device, render_image};
+        use crate::view3d::scene::test_data::box_display;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        // A second edge on the top face, which the cut takes away.
+        let mut display = box_display();
+        display
+            .edges
+            .push(vec![[0.0, 0.0, 30.0], [10.0, 0.0, 30.0]]);
+        let part = PartDisplay::new(std::sync::Arc::new(display));
+        let shown = ViewInput {
+            part: Some((PartId(1), &part)),
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let nothing = ViewInput {
+            part: None,
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let size = [320, 240];
+        let empty = render_image(&mut ViewState::new(), &nothing, &device, &queue, size).unwrap();
+        let draw = |style: DisplayStyle, section: bool| {
+            let mut v = ViewState::new();
+            v.style = style;
+            if section {
+                v.set_section_from_text("z", part.bounding_box()).unwrap();
+            }
+            let image = render_image(&mut v, &shown, &device, &queue, size).unwrap();
+            (image, v.style_note)
+        };
+        let (shaded, _) = draw(DisplayStyle::Shaded, false);
+        let (edges, _) = draw(DisplayStyle::ShadedWithEdges, false);
+        let (wire, _) = draw(DisplayStyle::Wireframe, false);
+        let (mesh, note) = draw(DisplayStyle::Mesh, false);
+        assert_eq!(dark_pixels(&shaded), 0, "shaded has no lines");
+        assert!(dark_pixels(&edges) > 0, "edges are drawn");
+        assert!(
+            covered_pixels(&wire, &empty) * 10 < covered_pixels(&shaded, &empty),
+            "wireframe leaves the faces empty"
+        );
+        assert!(dark_pixels(&wire) > 0, "wireframe draws the CAD edges");
+        assert_eq!(note, Some("No mesh yet \u{2014} Run first"));
+        assert_eq!(mesh.rgba, edges.rgba, "no mesh: drawn as shaded with edges");
+        // The section view still cuts in every style.
+        for style in DisplayStyle::ALL {
+            let (whole, _) = draw(style, false);
+            let (cut, _) = draw(style, true);
+            assert_ne!(
+                whole.rgba, cut.rgba,
+                "{style:?}: the cut changes the picture"
+            );
+        }
+    }
+
+    #[test]
+    fn edges_on_the_far_wall_are_hidden_behind_the_cut_face() {
+        use crate::screenshot::headless_device;
+        use crate::view3d::scene::test_data::box_display;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        // An edge across the bottom of the box (z = 0): with the cut at z = 15 the bottom is
+        // the far wall, seen from inside through the cut. Another on the outside of the
+        // +X wall below the cut, which stays visible.
+        let far = vec![[2.0, 2.0, 0.0], [8.0, 18.0, 0.0], [2.0, 18.0, 0.0]];
+        let near = vec![[10.0, 2.0, 3.0], [10.0, 18.0, 12.0]];
+        let with = |edge: &Vec<[f64; 3]>| {
+            let mut display = box_display();
+            display.edges.push(edge.clone());
+            PartDisplay::new(std::sync::Arc::new(display))
+        };
+        let draw = |part: &PartDisplay, from_above: bool| {
+            let input = ViewInput {
+                part: Some((PartId(1), part)),
+                symbols: &[],
+                dark: false,
+                message: None,
+            };
+            // Looking straight down: the first frame shows the part from the isometric
+            // corner, so turn the camera after it.
+            let mut v = ViewState::new();
+            v.set_section_from_text("z", part.bounding_box()).unwrap();
+            let mut renderer = render::Renderer::new(&device);
+            v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+            if from_above {
+                v.show_view(StandardView::Top);
+            }
+            let uniforms = v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+            renderer.draw(&device, &queue, [320, 240], &uniforms);
+            let (rgba, width, height) = renderer.read_pixels(&device, &queue).unwrap();
+            let image = crate::screenshot::Image {
+                width,
+                height,
+                rgba,
+            };
+            dark_pixels(&image)
+        };
+        let plain_part = PartDisplay::new(std::sync::Arc::new(box_display()));
+        let plain = draw(&plain_part, true);
+        assert_eq!(
+            draw(&with(&far), true),
+            plain,
+            "the far wall's edge shows through the cut face"
+        );
+        // The edge on the outside of the kept wall is still drawn (seen from the corner).
+        let corner_plain = draw(&plain_part, false);
+        let corner = draw(&with(&near), false);
+        assert!(corner > corner_plain + 10, "{corner} {corner_plain}");
+    }
+
+    #[test]
+    fn mesh_style_draws_the_mesh_edges_of_a_plot_and_the_section_clips_them() {
+        use crate::screenshot::{headless_device, render_image};
+        use crate::view3d::scene::test_data::two_tets;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        let mesh = std::sync::Arc::new(two_tets());
+        let input = ViewInput {
+            part: None,
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let draw = |style: DisplayStyle, section: Option<&str>| {
+            let mut v = ViewState::new();
+            v.style = style;
+            v.set_results(Some(ResultsView {
+                displacement: vec![[0.0; 3]; mesh.nodes.len()],
+                values: mesh.nodes.iter().map(|p| p[2]).collect(),
+                mesh: std::sync::Arc::clone(&mesh),
+                range: [0.0, 10.0],
+                color_map: ColorMap::Viridis,
+                bands: 0,
+                reverse: false,
+            }));
+            if let Some(text) = section {
+                v.set_section_from_text(text, None).unwrap();
+            }
+            let image = render_image(&mut v, &input, &device, &queue, [320, 240]).unwrap();
+            (image, v.style_note)
+        };
+        let (shaded, _) = draw(DisplayStyle::Shaded, None);
+        let (with_mesh, note) = draw(DisplayStyle::Mesh, None);
+        assert!(note.is_none(), "a plot carries its mesh");
+        assert!(
+            dark_pixels(&with_mesh) > dark_pixels(&shaded) + 50,
+            "mesh edges are drawn"
+        );
+        // Contours stay in the mesh and the edges styles, and the cut still works.
+        let (edges, _) = draw(DisplayStyle::ShadedWithEdges, None);
+        assert_eq!(edges.rgba, shaded.rgba, "a plot has no CAD edges to add");
+        let (wire, wire_note) = draw(DisplayStyle::Wireframe, None);
+        assert_eq!(wire.rgba, shaded.rgba, "a plot is never hidden");
+        assert!(wire_note.is_some());
+        let (cut, _) = draw(DisplayStyle::Mesh, Some("x=2"));
+        assert_ne!(cut.rgba, with_mesh.rgba);
+        assert!(
+            dark_pixels(&cut) < dark_pixels(&with_mesh),
+            "edges are clipped too"
+        );
     }
 }

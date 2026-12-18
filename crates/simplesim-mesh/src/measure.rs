@@ -61,6 +61,17 @@ pub enum EdgeKind {
     Other,
 }
 
+impl EdgeKind {
+    /// Plain-English word for the edge's shape.
+    pub fn words(self) -> &'static str {
+        match self {
+            EdgeKind::Line => "straight",
+            EdgeKind::Circle => "circular",
+            EdgeKind::Other => "curved",
+        }
+    }
+}
+
 /// A circle found on an edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Circle {
@@ -154,7 +165,8 @@ pub struct PairFacts {
     /// `to - from` (mm): the X, Y and Z parts of the shortest distance.
     pub delta: [f64; 3],
     /// Angle between them in degrees: between two flat faces, the angle inside the
-    /// material (0 to 180); between lines, axes and planes, the sharper angle (0 to 90).
+    /// material (0 to 180; parallel faces 0 whichever way they point); between lines,
+    /// axes, circles and planes, the sharper angle (0 to 90).
     pub angle_degrees: Option<f64>,
     /// Distance between the centres of two circles, or the axes of two cylinders, or a
     /// centre and an axis (mm).
@@ -194,8 +206,42 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// Opens the part's CAD file in Gmsh and runs `f` with the volume's tag. The model is
-/// cleared afterwards.
+/// A fingerprint of a part's CAD file, to tell whether Gmsh already holds it.
+fn part_key(part: &Part) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    part.step.file_name.hash(&mut h);
+    part.step.bytes.hash(&mut h);
+    h.finish()
+}
+
+/// How many times each part's CAD file has been read into Gmsh by this module (for tests).
+static READS: std::sync::Mutex<Vec<(u64, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn count_read(key: u64) {
+    let mut reads = READS.lock().unwrap_or_else(|p| p.into_inner());
+    match reads.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, n)) => *n += 1,
+        None => reads.push((key, 1)),
+    }
+}
+
+/// How many times `part`'s CAD file has been read into Gmsh for measuring since the
+/// program started. Measuring the same part again straight away reads nothing new, so
+/// this stays put (tests use it to check that).
+#[doc(hidden)]
+pub fn cad_reads(part: &Part) -> usize {
+    let key = part_key(part);
+    let reads = READS.lock().unwrap_or_else(|p| p.into_inner());
+    reads.iter().find(|(k, _)| *k == key).map_or(0, |(_, n)| *n)
+}
+
+/// Runs `f` with the part's CAD file open in Gmsh and the volume's tag.
+///
+/// Reading the file is the slow part, so the model is left in Gmsh afterwards and the next
+/// call for the same part reuses it. The Gmsh lock is still taken for every call; anything
+/// else that uses Gmsh clears the model (see [`Session::loaded_key`]), so the next measure
+/// then reads the file again. Measuring only reads the model, never changes it.
 fn with_solid<T>(
     part: &Part,
     f: impl FnOnce(&mut Session, i32) -> Result<T, MeshError>,
@@ -206,30 +252,36 @@ fn with_solid<T>(
             "This part's CAD file is not loaded, so it cannot be measured.".into(),
         ));
     }
+    let key = part_key(part);
     let ext = cad_extension(&part.step.file_name, bytes)?;
-    let file = TempFile::write(&ext, bytes)?;
     let mut s = Session::new()?;
-    let result = (|| {
-        let mut volumes = open_solid(&mut s, file.path(), false)?;
+    let cached = s.loaded_key() == Some(key);
+    let mut volumes = if cached { s.entities(3)? } else { Vec::new() };
+    if !cached {
+        let file = TempFile::write(&ext, bytes)?;
+        count_read(key);
+        volumes = open_solid(&mut s, file.path(), false)?;
         if volumes.is_empty() {
             volumes = open_solid(&mut s, file.path(), true)?;
         }
-        let Some(&(_, volume)) = volumes.first() else {
-            return Err(MeshError::Input(
-                "SimpleSim could not find the solid body to measure.".into(),
-            ));
-        };
-        f(&mut s, volume)
-    })();
-    let _ = s.clear();
-    result
+        if !volumes.is_empty() {
+            s.set_loaded_key(key);
+        }
+    }
+    let Some(&(_, volume)) = volumes.first() else {
+        return Err(MeshError::Input(
+            "SimpleSim could not find the solid body to measure.".into(),
+        ));
+    };
+    f(&mut s, volume)
 }
 
 fn read_vertex(s: &mut Session, tag: i32) -> Result<CadVertex, MeshError> {
-    let (lo, _) = s.bounding_box(0, tag)?;
+    // The corner's own position, not its bounding box (OpenCASCADE pads boxes by the
+    // shape's tolerance).
     Ok(CadVertex {
         id: tag as u32,
-        position: lo,
+        position: s.point_position(tag)?,
     })
 }
 
@@ -354,7 +406,12 @@ fn angle_between(a: Dir, b: Dir) -> f64 {
             },
         ) => {
             // The inside angle of two flat faces: 180 degrees minus the angle between
-            // the outward normals (a box's neighbouring faces give 90, opposite faces 0).
+            // the outward normals (a box's neighbouring faces give 90). Parallel faces
+            // are 0 whichever way they point (opposite faces of a box, or the two
+            // coplanar faces of a step), as SolidWorks reports them.
+            if norm(cross(n1, n2)) <= 1e-9 * norm(n1) * norm(n2) {
+                return 0.0;
+            }
             let c = (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1.0, 1.0);
             180.0 - c.acos().to_degrees()
         }
@@ -397,7 +454,8 @@ fn centre_distance(a: Centre, b: Centre) -> f64 {
     }
 }
 
-fn kind_text(kind: FaceKind) -> &'static str {
+/// Plain-English word for a face's shape ("flat", "cylindrical", ...).
+pub fn face_kind_words(kind: FaceKind) -> &'static str {
     match kind {
         FaceKind::Plane => "flat",
         FaceKind::Cylinder => "cylindrical",
@@ -486,7 +544,7 @@ pub fn measure(
                             id.0
                         )));
                     };
-                    item.title = format!("Face {} ({})", id.0, kind_text(face.kind));
+                    item.title = format!("Face {} ({})", id.0, face_kind_words(face.kind));
                     item.area = Some(s.occ_mass(2, tag)?);
                     item.perimeter = face_perimeter(s, tag)?;
                     item.position = Some((
@@ -606,7 +664,9 @@ fn sig6(v: f64) -> String {
     if text == "-0" { "0".into() } else { text }
 }
 
-fn with_unit(units: DisplayUnits, q: Quantity, internal: f64) -> String {
+/// A value with its unit in the project's display units, e.g. "100 mm" (six significant
+/// digits).
+pub fn with_unit(units: DisplayUnits, q: Quantity, internal: f64) -> String {
     format!(
         "{} {}",
         sig6(units.to_display(q, internal)),

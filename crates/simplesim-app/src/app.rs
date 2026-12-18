@@ -121,6 +121,7 @@ impl SimpleSimApp {
             .and_then(|s| eframe::get_value::<UiSettings>(s, STORAGE_KEY))
             .unwrap_or_default();
         let mut app = Self::with_settings(settings);
+        app.setup.user_library = crate::user_materials::UserLibrary::load_default();
         app.render_state = cc.wgpu_render_state.clone();
         if let Some(path) = startup {
             app.open_path(&path);
@@ -467,6 +468,12 @@ impl eframe::App for SimpleSimApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, STORAGE_KEY, &self.settings);
+    }
+
+    fn on_exit(&mut self) {
+        // Background reads and measurements may still be inside Gmsh; let them finish
+        // before the process shuts down.
+        simplesim_mesh::wait_idle();
     }
 }
 

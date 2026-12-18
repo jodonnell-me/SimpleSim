@@ -94,7 +94,7 @@ pub fn render_image(
     let mut renderer = Renderer::new(device);
     let aspect = size[0] as f32 / size[1].max(1) as f32;
     let uniforms = view.prepare(device, &mut renderer, input, aspect);
-    renderer.draw(device, queue, size, &uniforms, view.show_edges);
+    renderer.draw(device, queue, size, &uniforms);
     let (rgba, width, height) = renderer.read_pixels(device, queue)?;
     Ok(Image {
         width,
@@ -440,6 +440,12 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: a section view, for example `z`, `x=12.5` or `-y` (see
         // `ViewState::set_section_from_text`).
         view.set_section_from_text(&text, display.as_ref().and_then(|d| d.bounding_box()))?;
+    }
+    if let Ok(text) = std::env::var("SIMPLESIM_STYLE") {
+        // For checks: the display style, for example `wireframe` or `mesh`.
+        view.style = crate::view3d::DisplayStyle::from_text(&text).ok_or_else(|| {
+            format!("'{text}' is not a style. Use shaded, edges, wireframe or mesh.")
+        })?;
     }
     if solve {
         let study = loaded

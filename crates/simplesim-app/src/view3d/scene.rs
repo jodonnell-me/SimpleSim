@@ -4,6 +4,7 @@
 //! Ported from FEASolver (`fea-gui/src/scene.rs`, same owner, GPL) and adapted to
 //! SimpleSim's `DisplayMesh` and `FeMesh`. Units are mm; the world is Z up.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -12,7 +13,7 @@ use simplesim_core::FaceId;
 use simplesim_core::run::{DisplayMesh, FeMesh, Point};
 
 use super::colormap::ColorMap;
-use super::slice::{CapTri, SectionPlane, slice_mesh};
+use super::slice::{CapTri, SectionPlane, SliceIndex, slice_mesh_indexed};
 
 /// How far past the section plane (mm) a picked point may be and still count as on the
 /// kept side, so the cut face itself can be picked.
@@ -174,20 +175,43 @@ impl PartDisplay {
     }
 
     /// Like [`PartDisplay::pick`], but ignores the part of the surface that a section view
-    /// has cut away.
+    /// has cut away, and the faces seen from behind (through the cut).
     pub fn pick_clipped(
         &self,
         origin: Vec3,
         dir: Vec3,
         clip: Option<&SectionPlane>,
     ) -> Option<(Hit, FaceId)> {
+        self.pick_filtered(origin, dir, clip, &BTreeSet::new())
+    }
+
+    /// [`PartDisplay::pick_clipped`] that also ignores the faces in `hidden` (hidden faces
+    /// cannot be hit).
+    pub fn pick_filtered(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        clip: Option<&SectionPlane>,
+        hidden: &BTreeSet<FaceId>,
+    ) -> Option<(Hit, FaceId)> {
+        let faces = &self.mesh.triangle_faces;
         let hit = pick_triangles_where(
             origin,
             dir,
-            self.mesh
-                .triangles
-                .iter()
-                .map(|t| self.tri_corners(t).unwrap_or([Vec3::splat(f32::NAN); 3])),
+            self.mesh.triangles.iter().enumerate().map(|(i, t)| {
+                let is_hidden = faces.get(i).is_some_and(|f| hidden.contains(f));
+                match self.tri_corners(t) {
+                    // With a section view on, the inside of the part is seen through the
+                    // cut (and drawn as the cut face), so a face seen from behind is not
+                    // there to pick.
+                    Some([a, b, c]) if clip.is_some() && (b - a).cross(c - a).dot(dir) > 0.0 => {
+                        [Vec3::splat(f32::NAN); 3]
+                    }
+                    // A NaN corner never hits, so a hidden triangle is skipped.
+                    Some(corners) if !is_hidden => corners,
+                    _ => [Vec3::splat(f32::NAN); 3],
+                }
+            }),
             |p| clip.is_none_or(|c| c.keeps(p, CLIP_TOLERANCE)),
         )?;
         let face = *self.mesh.triangle_faces.get(hit.tri)?;
@@ -196,13 +220,22 @@ impl PartDisplay {
 
     /// Shaded triangles. `tint` gives the overlay colour of each CAD face.
     pub fn vertices(&self, tint: impl Fn(FaceId) -> [f32; 4]) -> Vec<Vertex> {
+        self.vertices_except(tint, &BTreeSet::new())
+    }
+
+    /// [`Self::vertices`] without the triangles of the faces in `hidden`.
+    pub fn vertices_except(
+        &self,
+        tint: impl Fn(FaceId) -> [f32; 4],
+        hidden: &BTreeSet<FaceId>,
+    ) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.mesh.triangles.len() * 3);
         for (i, t) in self.mesh.triangles.iter().enumerate() {
-            let tint = self
-                .mesh
-                .triangle_faces
-                .get(i)
-                .map_or(NO_TINT, |f| tint(*f));
+            let face = self.mesh.triangle_faces.get(i).copied();
+            if face.is_some_and(|f| hidden.contains(&f)) {
+                continue;
+            }
+            let tint = face.map_or(NO_TINT, &tint);
             for &v in t {
                 let n = self.mesh.normals.get(v as usize).map_or(Vec3::Z, to_vec3);
                 out.push(Vertex {
@@ -292,6 +325,23 @@ pub struct ResultsSurface {
     pub clip: Option<SectionPlane>,
     /// The cut face, sliced from the mesh (empty without a section plane).
     pub cap: Vec<CapTri>,
+    /// Which elements lie where along each axis, built the first time a plane across
+    /// that axis is used, so that moving the plane only looks at the elements it crosses.
+    index: [Option<SliceIndex>; 3],
+}
+
+/// Where the probe landed: the nearest node, the point, and (on the cut face) the value
+/// interpolated at the point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProbeHit {
+    /// The node nearest to the point.
+    pub node: usize,
+    /// The point hit (mm).
+    pub point: Vec3,
+    /// The plotted value at the point when it is on the cut face (linear between the
+    /// values at the cut edges' ends, exactly what the colour shows); `None` on the
+    /// outer surface, where the value of the nearest node is used.
+    pub value: Option<f64>,
 }
 
 impl ResultsSurface {
@@ -325,21 +375,38 @@ impl ResultsSurface {
             pos,
             clip: None,
             cap: Vec::new(),
+            index: [None, None, None],
         }
     }
 
     /// Cuts the surface with a section plane: slices the finite element mesh (as drawn,
     /// so the deformed shape is cut where it is) to make the cut face.
     pub fn with_section(mut self, view: &ResultsView, plane: SectionPlane) -> Self {
-        self.cap = slice_mesh(
-            &view.mesh.tets,
-            &view.mesh.mid,
+        self.set_section(view, Some(plane));
+        self
+    }
+
+    /// Moves, or with `None` removes, the section plane. Only the cut face is made again:
+    /// the surface stays as it is, and the elements near the plane are found through an
+    /// index kept for each axis.
+    pub fn set_section(&mut self, view: &ResultsView, plane: Option<SectionPlane>) {
+        self.clip = plane;
+        let Some(plane) = plane else {
+            self.cap = Vec::new();
+            return;
+        };
+        let slot = plane.axis.index();
+        let mesh = &view.mesh;
+        let index = self.index[slot]
+            .get_or_insert_with(|| SliceIndex::build(&mesh.tets, &mesh.mid, &self.pos, plane.axis));
+        self.cap = slice_mesh_indexed(
+            &mesh.tets,
+            &mesh.mid,
             &self.pos,
             &view.values,
             &plane,
+            index,
         );
-        self.clip = Some(plane);
-        self
     }
 
     /// Lowest and highest corner of the drawn surface (mm).
@@ -364,6 +431,27 @@ impl ResultsSurface {
         Some(((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-6)))
     }
 
+    /// The edges of the finite element mesh on the drawn surface, as line segments (each
+    /// shared edge once). The section plane clips them in the shader.
+    pub fn mesh_edge_vertices(&self) -> Vec<LineVertex> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for t in &self.tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if seen.insert((a.min(b), a.max(b))) {
+                    out.push(LineVertex {
+                        pos: self.pos[a].to_array(),
+                    });
+                    out.push(LineVertex {
+                        pos: self.pos[b].to_array(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// Flat-shaded triangles carrying the node values.
     pub fn vertices(&self, values: &[f64]) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.tris.len() * 3);
@@ -379,17 +467,25 @@ impl ResultsSurface {
                 });
             }
         }
-        if let Some(plane) = &self.clip {
-            let (normal, _) = plane.normal_and_offset();
-            for t in &self.cap {
-                for k in 0..3 {
-                    out.push(Vertex {
-                        pos: t.pos[k].to_array(),
-                        normal: normal.to_array(),
-                        value: t.value[k],
-                        tint: CAP_TINT,
-                    });
-                }
+        out
+    }
+
+    /// The cut face as triangles carrying the interpolated values (empty without a
+    /// section plane).
+    pub fn cap_vertices(&self) -> Vec<Vertex> {
+        let Some(plane) = &self.clip else {
+            return Vec::new();
+        };
+        let (normal, _) = plane.normal_and_offset();
+        let mut out = Vec::with_capacity(self.cap.len() * 3);
+        for t in &self.cap {
+            for k in 0..3 {
+                out.push(Vertex {
+                    pos: t.pos[k].to_array(),
+                    normal: normal.to_array(),
+                    value: t.value[k],
+                    tint: CAP_TINT,
+                });
             }
         }
         out
@@ -398,6 +494,13 @@ impl ResultsSurface {
     /// The node nearest to where a ray first hits the surface, and the hit point (mm).
     /// Used by the probe. Only corner nodes can be picked.
     pub fn pick_node(&self, origin: Vec3, dir: Vec3) -> Option<(usize, Vec3)> {
+        self.pick_probe(origin, dir).map(|h| (h.node, h.point))
+    }
+
+    /// Where a ray first hits the surface or the cut face: the nearest node, the point
+    /// and, on the cut face, the value interpolated at the point (so the number matches
+    /// the colour under the cursor).
+    pub fn pick_probe(&self, origin: Vec3, dir: Vec3) -> Option<ProbeHit> {
         let clip = self.clip.as_ref();
         let surface = pick_triangles_where(
             origin,
@@ -405,16 +508,19 @@ impl ResultsSurface {
             self.tris.iter().map(|t| t.map(|n| self.pos[n])),
             |p| clip.is_none_or(|c| c.keeps(p, CLIP_TOLERANCE)),
         )
-        .map(|h| (h.dist, self.tris[h.tri].to_vec()));
+        .map(|h| (h.dist, self.tris[h.tri].to_vec(), None));
         // The cut face: its corners lie on mesh edges; any of the edge's nodes can be
-        // the nearest one.
+        // the nearest one. The value is linear across the triangle.
         let cut = pick_triangles(origin, dir, self.cap.iter().map(|t| t.pos)).map(|h| {
+            let t = &self.cap[h.tri];
+            let value: f32 = (0..3).map(|k| h.bary[k] * t.value[k]).sum();
             (
                 h.dist,
-                self.cap[h.tri].nodes.iter().flatten().copied().collect(),
+                t.nodes.iter().flatten().copied().collect::<Vec<usize>>(),
+                Some(f64::from(value)),
             )
         });
-        let (dist, candidates): (f32, Vec<usize>) = match (surface, cut) {
+        let (dist, candidates, value) = match (surface, cut) {
             (Some(a), Some(b)) => {
                 if b.0 <= a.0 + CLIP_TOLERANCE {
                     b
@@ -434,7 +540,7 @@ impl ResultsSurface {
             );
             da.total_cmp(&db)
         })?;
-        Some((node, point))
+        Some(ProbeHit { node, point, value })
     }
 }
 
@@ -569,6 +675,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_face_is_neither_picked_nor_drawn() {
+        let part = PartDisplay::new(Arc::new(box_display()));
+        let hidden = BTreeSet::from([FaceId(6)]);
+        // The top face is hidden, so the ray from above reaches the face behind it, the
+        // bottom (-Z, id 5), instead.
+        let (_, face) = part
+            .pick_filtered(Vec3::new(3.0, 5.0, 100.0), -Vec3::Z, None, &hidden)
+            .unwrap();
+        assert_eq!(face, FaceId(5));
+        // Showing it again brings the top back.
+        let (_, face) = part
+            .pick_filtered(Vec3::new(3.0, 5.0, 100.0), -Vec3::Z, None, &BTreeSet::new())
+            .unwrap();
+        assert_eq!(face, FaceId(6));
+        // Drawing leaves out the six triangles of the hidden face.
+        let v = part.vertices_except(|_| NO_TINT, &hidden);
+        assert_eq!(v.len(), 30);
+    }
+
+    #[test]
     fn display_vertices_carry_the_face_tint() {
         let part = PartDisplay::new(Arc::new(box_display()));
         let v = part.vertices(|f| {
@@ -642,8 +768,10 @@ mod tests {
         assert!(total > 1.0, "{total}");
         // The cut face is drawn with the node values, marked so it is never a back face.
         let drawn = surface.vertices(&view.values);
-        assert_eq!(drawn.len(), (surface.tris.len() + surface.cap.len()) * 3);
-        assert!(drawn.iter().filter(|v| v.tint == CAP_TINT).count() == surface.cap.len() * 3);
+        assert_eq!(drawn.len(), surface.tris.len() * 3);
+        let cap_drawn = surface.cap_vertices();
+        assert_eq!(cap_drawn.len(), surface.cap.len() * 3);
+        assert!(cap_drawn.iter().all(|v| v.tint == CAP_TINT));
         // A ray from +X (the cut-away side) hits the cut face at x = 3, not the far side.
         let (node, point) = surface
             .pick_node(Vec3::new(100.0, 2.0, 2.0), -Vec3::X)
@@ -658,27 +786,116 @@ mod tests {
     }
 
     #[test]
-    fn picking_a_part_looks_through_the_cut_away_side() {
+    fn picking_a_part_looks_through_the_cut_away_side_and_ignores_the_inside() {
         let part = PartDisplay::new(Arc::new(box_display()));
         let plane = SectionPlane {
             axis: super::super::slice::Axis::Z,
             offset: 15.0,
             flip: false,
         };
-        // Down from above the top face (z = 30) is cut away: the bottom is what is found.
-        let (_, face) = part
-            .pick_clipped(Vec3::new(5.0, 10.0, 100.0), -Vec3::Z, Some(&plane))
-            .unwrap();
-        assert_eq!(face, FaceId(5));
-        // Flipped, the top is kept and the bottom is cut away.
+        // Down from above, the top (z = 30) is cut away. What is left in the ray's way is
+        // the bottom seen from inside, which is the cut face on screen: nothing to pick.
+        let above = Vec3::new(5.0, 10.0, 100.0);
+        assert!(part.pick_clipped(above, -Vec3::Z, Some(&plane)).is_none());
+        // Without the cut, the top face is found as before.
+        let (_, face) = part.pick_clipped(above, -Vec3::Z, None).unwrap();
+        assert_eq!(face, FaceId(6));
+        // Flipped, the top is kept and the bottom is cut away: the top is found from above.
         let flipped = SectionPlane {
             flip: true,
             ..plane
         };
-        let (_, face) = part
-            .pick_clipped(Vec3::new(5.0, 10.0, 100.0), -Vec3::Z, Some(&flipped))
-            .unwrap();
+        let (_, face) = part.pick_clipped(above, -Vec3::Z, Some(&flipped)).unwrap();
         assert_eq!(face, FaceId(6));
+        // From below the bottom is a front face and is kept, and flipped it is cut away
+        // with nothing real behind it.
+        let below = Vec3::new(5.0, 10.0, -100.0);
+        let (_, face) = part.pick_clipped(below, Vec3::Z, Some(&plane)).unwrap();
+        assert_eq!(face, FaceId(5));
+        assert!(
+            part.pick_clipped(below, Vec3::Z, Some(&flipped)).is_none(),
+            "the inside of the top is the cut face"
+        );
+        // A side face seen from outside is still picked through a cut elsewhere.
+        let (_, face) = part
+            .pick_clipped(Vec3::new(50.0, 10.0, 5.0), -Vec3::X, Some(&plane))
+            .unwrap();
+        assert_eq!(face, FaceId(2));
+    }
+
+    #[test]
+    fn the_probe_value_on_the_cut_face_is_interpolated_at_the_point() {
+        // Values linear in position: v = 2x + 3y - z + 5, at the nodes of two tets.
+        let mesh = Arc::new(two_tets());
+        let field = |p: &[f64; 3]| 2.0 * p[0] + 3.0 * p[1] - p[2] + 5.0;
+        let view = ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: mesh.nodes.iter().map(field).collect(),
+            mesh,
+            range: [0.0, 40.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+        };
+        let plane = SectionPlane {
+            axis: super::super::slice::Axis::X,
+            offset: 3.0,
+            flip: false,
+        };
+        let surface = ResultsSurface::new(&view, None).with_section(&view, plane);
+        // Several rays from the cut-away side, none of them near a node: the value is the
+        // field at the hit point (exact for a linear field), not the nearest node's value.
+        let mut checked = 0;
+        for (y, z) in [
+            (1.0_f32, 1.0_f32),
+            (2.0, 2.5),
+            (1.5, 4.0),
+            (4.0, 1.0),
+            (5.0, 4.5),
+        ] {
+            let Some(hit) = surface.pick_probe(Vec3::new(100.0, y, z), -Vec3::X) else {
+                continue;
+            };
+            let value = hit.value.expect("a cut-face hit carries its own value");
+            let p = hit.point;
+            let exact = field(&[f64::from(p.x), f64::from(p.y), f64::from(p.z)]);
+            assert!((value - exact).abs() < 1e-3, "{value} vs {exact} at {p:?}");
+            let nearest = view.values[hit.node];
+            assert!((value - nearest).abs() > 0.05, "not just the nearest node");
+            checked += 1;
+        }
+        assert!(checked >= 3, "only {checked} rays hit the cut face");
+        // A hit on the outer surface carries no value of its own.
+        let hit = surface
+            .pick_probe(Vec3::new(-100.0, 2.0, 2.0), Vec3::X)
+            .unwrap();
+        assert_eq!(hit.value, None);
+    }
+
+    #[test]
+    fn moving_the_plane_changes_only_the_cut_face() {
+        let view = results();
+        let mut surface = ResultsSurface::new(&view, None);
+        let tris = surface.tris.clone();
+        let pos = surface.pos.clone();
+        let mut plane = SectionPlane {
+            axis: super::super::slice::Axis::X,
+            offset: 2.0,
+            flip: false,
+        };
+        surface.set_section(&view, Some(plane));
+        let first = surface.cap.clone();
+        plane.offset = 6.0;
+        surface.set_section(&view, Some(plane));
+        assert_ne!(first, surface.cap, "the cut face moved");
+        assert_eq!(surface.tris, tris, "the surface is the same");
+        assert_eq!(surface.pos, pos);
+        // The same cut as a surface built from scratch.
+        let fresh = ResultsSurface::new(&view, None).with_section(&view, plane);
+        assert_eq!(fresh.cap, surface.cap);
+        surface.set_section(&view, None);
+        assert!(surface.cap.is_empty() && surface.clip.is_none());
+        assert!(surface.cap_vertices().is_empty());
     }
 
     #[test]

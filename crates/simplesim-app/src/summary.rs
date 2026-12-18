@@ -5,6 +5,8 @@ use simplesim_core::{
     Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind, Project, Target,
 };
 
+use crate::editors::gravity::gravity_text;
+
 /// A number without needless decimals: `1` for 1.0, `2.5` for 2.5, `0.001` for 0.001.
 pub fn fmt_number(value: f64) -> String {
     if !value.is_finite() {
@@ -77,7 +79,7 @@ pub fn load_summary(project: &Project, load: &Load) -> String {
             }
         }
         LoadKind::Pressure { value } => format!("Pressure {} MPa {target}", fmt_number(*value)),
-        LoadKind::Gravity { .. } => "Gravity on the whole part".into(),
+        LoadKind::Gravity { acceleration } => gravity_text(*acceleration),
         LoadKind::Torque { value, .. } => {
             format!("Torque {} N·mm {target}", fmt_number(*value))
         }
@@ -172,6 +174,6 @@ mod tests {
     fn gravity_is_on_the_whole_part() {
         let project = Project::new("p");
         let l = load(LoadKind::standard_gravity(), Target::Body);
-        assert_eq!(load_summary(&project, &l), "Gravity on the whole part");
+        assert_eq!(load_summary(&project, &l), "Gravity 1 g, down");
     }
 }

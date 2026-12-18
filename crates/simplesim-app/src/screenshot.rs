@@ -381,7 +381,7 @@ pub fn deformed_from_env(value: Option<&str>) -> bool {
 }
 
 /// The legend of a solved picture. The colour bar is always drawn. With `deformed`, the view
-/// shows the deformed shape at the suggested scale (as a new run does in the window) and the
+/// shows the deformed shape at the suggested scale and the
 /// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
 pub fn legend_for_results(
     results: &simplesim_core::run::RunResults,
@@ -400,8 +400,9 @@ pub fn legend_for_results(
 }
 
 /// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first,
-/// the von Mises results are drawn with the colour legend, and the deformed shape is shown
-/// at the suggested scale with its "Shown N× larger" label (as a new run does in the window).
+/// the von Mises results are drawn with the colour legend at true size. With the environment
+/// hook `SIMPLESIM_DEFORMED=1` the deformed shape is shown at the suggested scale with its
+/// "Shown N× larger" label.
 pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> {
     if solve
         && !input.is_some_and(|p| {

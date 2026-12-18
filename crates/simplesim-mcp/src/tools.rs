@@ -1705,7 +1705,7 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         "reactions": reactions,
         "max_equivalent_strain": {
             "value": max(&r.equivalent_strain()),
-            "unit": "",
+            "unit": "none",
             "note": "Von Mises equivalent strain sqrt(2/3 e':e') (no unit); strains use engineering shears.",
         },
         "checks": checks,

@@ -327,8 +327,9 @@ pub fn csv_string(
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
          Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
          TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),{} (no limit where the stress is zero),\
-         Strain XX,Strain YY,Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,\
-         Equivalent strain",
+         Strain XX (no unit),Strain YY (no unit),Strain ZZ (no unit),\
+         Shear strain XY (no unit),Shear strain YZ (no unit),Shear strain ZX (no unit),\
+         Equivalent strain (no unit)",
         fos_title(criterion)
     );
     let magnitude = results.displacement_magnitude();
@@ -702,9 +703,10 @@ mod tests {
             lines[0],
             "Node,X (mm),Y (mm),Z (mm),UX (mm),UY (mm),UZ (mm),Displacement magnitude (mm),\
              SXX (MPa),SYY (MPa),SZZ (MPa),TXY (MPa),TYZ (MPa),TZX (MPa),Von Mises (MPa),\
-             Factor of safety (von Mises) (no limit where the stress is zero),Strain XX,\
-             Strain YY,Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,\
-             Equivalent strain"
+             Factor of safety (von Mises) (no limit where the stress is zero),\
+             Strain XX (no unit),Strain YY (no unit),Strain ZZ (no unit),\
+             Shear strain XY (no unit),Shear strain YZ (no unit),Shear strain ZX (no unit),\
+             Equivalent strain (no unit)"
         );
         assert_eq!(
             lines[2],

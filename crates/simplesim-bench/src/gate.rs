@@ -3,7 +3,7 @@
 //! Never loosen these numbers: a failing case means the solver or mesher needs fixing, or
 //! the case is wrong (and then it is the case that changes, with a cited source).
 
-use crate::case::{Case, QuantityKind};
+use crate::case::{Case, Level, QuantityKind};
 use crate::run::{RunRecord, SizeLabel};
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +109,19 @@ pub fn check_errors(kind: QuantityKind, e: &Errors) -> Vec<GateCheck> {
 /// Gate every measure of `case` from its run `records` (all records may be passed; other
 /// cases and Tet4 records are ignored).
 pub fn evaluate(case: &Case, records: &[RunRecord]) -> Vec<MeasureGate> {
+    evaluate_at(case, records, Level::Nightly)
+}
+
+/// The name of the check that stands in for the fine-mesh checks of a case whose fine
+/// mesh runs nightly only (see `Case::fine_level`).
+pub const FINE_NIGHTLY_ONLY: &str = "fine mesh runs nightly only";
+
+/// [`evaluate`] for a run at `level`. When the case's fine mesh does not run at `level`,
+/// the fine-mesh band and the medium-to-fine check are left to the nightly run and a
+/// [`FINE_NIGHTLY_ONLY`] line says so; the default-mesh band and the coarse-to-medium
+/// check are made as always.
+pub fn evaluate_at(case: &Case, records: &[RunRecord], level: Level) -> Vec<MeasureGate> {
+    let fine_runs = case.fine_level <= level;
     case.measures
         .iter()
         .map(|m| {
@@ -124,7 +137,7 @@ pub fn evaluate(case: &Case, records: &[RunRecord]) -> Vec<MeasureGate> {
                         .and_then(|r| r.measures.iter().find(|x| x.name == m.name))
                         .and_then(|x| x.error)
                 };
-                check_errors(
+                let all = check_errors(
                     m.component.kind(),
                     &Errors {
                         coarse: error_at(SizeLabel::Coarse),
@@ -132,7 +145,24 @@ pub fn evaluate(case: &Case, records: &[RunRecord]) -> Vec<MeasureGate> {
                         fine: error_at(SizeLabel::Fine),
                         auto: error_at(SizeLabel::Auto),
                     },
-                )
+                );
+                if fine_runs {
+                    all
+                } else {
+                    // check_errors order: fine band, default band, coarse→medium,
+                    // medium→fine.
+                    vec![
+                        all[1].clone(),
+                        all[2].clone(),
+                        GateCheck {
+                            name: FINE_NIGHTLY_ONLY.into(),
+                            passed: true,
+                            detail: "the fine-mesh band and the medium-to-fine check run \
+                                     in the nightly benchmarks"
+                                .into(),
+                        },
+                    ]
+                }
             } else {
                 Vec::new()
             };

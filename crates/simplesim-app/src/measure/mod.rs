@@ -402,10 +402,9 @@ pub fn all_text(sections: &[Section]) -> String {
 
 /// Draws the Measure panel in place of the work tree.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
-    // Keep the same height as the tree, so the overlay does not shrink and jump.
-    let full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
-    ui.set_min_height(full);
-
+    // A fixed panel height (as the editors do), so the overlay does not jump about as
+    // values come and go; the values scroll inside it.
+    ui.set_min_height((ui.ctx().content_rect().height() - 380.0).clamp(260.0, 470.0));
     let mut done = false;
     ui.label(RichText::new("Measure").strong().size(15.0));
     ui.horizontal(|ui| {
@@ -509,7 +508,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .id_salt("measure_values")
         .auto_shrink([false, false])
-        .max_height(full - 150.0)
+        .max_height((ui.available_height() - 8.0).max(140.0))
         .show(ui, |ui| {
             for (index, section) in sections.iter().enumerate() {
                 ui.horizontal(|ui| {

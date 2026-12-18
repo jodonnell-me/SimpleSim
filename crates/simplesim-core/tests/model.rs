@@ -92,6 +92,7 @@ fn full() -> Project {
             origin: v(0.0, 0.0, 0.0),
             direction: UP,
         }),
+        edges: Default::default(),
     });
     let eg = EdgeGroupId(p.allocate_id());
     p.edge_groups.push(EdgeGroup {
@@ -221,7 +222,7 @@ fn has(p: &Project, needle: &str) -> bool {
 #[test]
 fn new_project_is_empty_and_valid() {
     let p = Project::new("Bracket");
-    assert_eq!(p.format_version, 1);
+    assert_eq!(p.format_version, FORMAT_VERSION);
     assert_eq!(p.display_units, DisplayUnits::MmNMpa);
     assert!(p.parts.is_empty() && p.studies.is_empty() && p.materials.is_empty());
     assert!(p.validate().is_empty());
@@ -377,5 +378,156 @@ fn rule8_faces_exist_on_part() {
     // No CAD faces listed: skip the check.
     let mut p = full();
     p.parts[0].faces = Arc::new(vec![]);
+    assert_eq!(p.validate(), vec![]);
+}
+
+// ---------------------------------------------------------------------------------
+// 2D rules (issue #104). The section in `full()` is the plane Y = 0 with u = X, v = Z
+// and the symmetry axis along Z through the origin.
+
+fn sec_edge(id: u32) -> SectionEdge {
+    SectionEdge {
+        id: EdgeId(id),
+        kind: EdgeKind::Line,
+        length: 1.0,
+        start: v(0.0, 0.0, 0.0),
+        end: v(1.0, 0.0, 0.0),
+        midpoint: v(0.5, 0.0, 0.0),
+        fingerprint: format!("line-{id}"),
+    }
+}
+
+#[test]
+fn rule9_edges_exist_in_section() {
+    let mut p = full();
+    p.sections[0].edges = Arc::new(vec![sec_edge(0), sec_edge(1)]);
+    assert_eq!(p.validate(), vec![]);
+    p.edge_groups[0].edges.push(EdgeId(5));
+    assert!(has(
+        &p,
+        "Edge group 'left' includes edge 5, which is not on section 'cut'."
+    ));
+    let mut p = full();
+    p.sections[0].edges = Arc::new(vec![sec_edge(0), sec_edge(1)]);
+    p.load_cells[1].loads[0].target = Target::Edges {
+        section: p.sections[0].id,
+        edges: vec![EdgeId(7)],
+    };
+    assert!(has(
+        &p,
+        "Load 'Edge pressure' uses edge 7, which is not on section 'cut'."
+    ));
+}
+
+#[test]
+fn rule10_target_on_the_study_section() {
+    let mut p = full();
+    let mut other = p.sections[0].clone();
+    other.id = SectionId(p.allocate_id());
+    other.name = "other".into();
+    let other_id = other.id;
+    p.sections.push(other);
+    p.load_cells[1].loads[0].target = Target::Edges {
+        section: other_id,
+        edges: vec![EdgeId(1)],
+    };
+    assert!(has(
+        &p,
+        "Load 'Edge pressure' is on section 'other', but study 'Static plane' uses section 'cut'."
+    ));
+    let mut p = full();
+    let mut other = p.sections[0].clone();
+    other.id = SectionId(p.allocate_id());
+    other.name = "other".into();
+    let other_id = other.id;
+    p.sections.push(other);
+    p.edge_groups[0].section = other_id;
+    assert!(has(
+        &p,
+        "Fixture 'Roller' is on section 'other', but study 'Static axi' uses section 'cut'."
+    ));
+}
+
+#[test]
+fn rule11_force_in_section_plane() {
+    let force = |f: Vec3| LoadKind::Force {
+        direction: ForceDirection::Vector { force: f },
+        distribution: ForceDistribution::Total,
+    };
+    let mut p = full();
+    p.load_cells[1].loads[0].kind = force(v(10.0, 0.0, -5.0));
+    assert_eq!(p.validate(), vec![]);
+    p.load_cells[1].loads[0].kind = force(v(10.0, 1.0, 0.0));
+    assert!(has(
+        &p,
+        "Load 'Edge pressure' points out of the section plane. In 2D study 'Static plane' a force must lie in the section plane."
+    ));
+}
+
+#[test]
+fn rule12_axisymmetric_gravity_along_axis() {
+    let mut p = full();
+    let id = LoadId(p.allocate_id());
+    p.load_cells[1].loads.push(Load {
+        id,
+        name: "Weight".into(),
+        suppressed: false,
+        target: Target::Body,
+        kind: LoadKind::standard_gravity(),
+    });
+    assert_eq!(p.validate(), vec![]);
+    p.load_cells[1].loads[1].kind = LoadKind::Gravity {
+        acceleration: v(-9806.65, 0.0, 0.0),
+    };
+    let msgs: Vec<String> = p.validate().into_iter().map(|x| x.message).collect();
+    assert_eq!(
+        msgs,
+        vec![
+            "Load 'Weight' is gravity, which in axisymmetric study 'Static axi' can only act along the symmetry axis."
+        ]
+    );
+}
+
+#[test]
+fn rule13_section_axes() {
+    let mut p = full();
+    p.sections[0].axes.u = v(2.0, 0.0, 0.0);
+    assert!(has(
+        &p,
+        "Section 'cut': its in-plane directions (u and v) must each be 1 long."
+    ));
+    let mut p = full();
+    p.sections[0].axes.v = v(0.6, 0.0, 0.8);
+    assert!(has(
+        &p,
+        "Section 'cut': its in-plane directions (u and v) must be at right angles."
+    ));
+    let mut p = full();
+    p.sections[0].axes.v = v(0.0, 1.0, 0.0);
+    assert!(has(
+        &p,
+        "Section 'cut': its in-plane directions (u and v) must lie in the section plane."
+    ));
+    let mut p = full();
+    p.sections[0].axis = Some(Axis {
+        origin: v(0.0, 0.0, 0.0),
+        direction: v(1.0, 0.0, 0.0),
+    });
+    assert!(has(
+        &p,
+        "Section 'cut': the symmetry axis must point along the second in-plane direction (v)."
+    ));
+    let mut p = full();
+    p.sections[0].axis = Some(Axis {
+        origin: v(0.0, 5.0, 0.0),
+        direction: UP,
+    });
+    assert!(has(
+        &p,
+        "Section 'cut': the symmetry axis must lie in the section plane."
+    ));
+    // A tiny rounding error is fine.
+    let mut p = full();
+    p.sections[0].axes.u = v(1.0 + 1e-12, 1e-13, 0.0);
     assert_eq!(p.validate(), vec![]);
 }

@@ -161,6 +161,28 @@ pub enum Command {
         /// Section (2D only).
         section: Option<SectionId>,
     },
+    /// Creates a 2D study in one step: a new section of `part` and a study (with its own
+    /// new cells) that uses it. One undo step removes both. Refused for
+    /// [`Dimension::Solid3d`]. `Outcome::created` lists the section id first, then the
+    /// study and its material, mesh, fixture and load cells (as for `NewStudy`).
+    NewStudy2d {
+        /// Study name.
+        name: String,
+        /// The 2D flavour (plane stress, plane strain or axisymmetric).
+        dimension: Dimension,
+        /// Part to analyse (and cut the section from).
+        part: PartId,
+        /// Name of the new section.
+        section_name: String,
+        /// How the section is cut.
+        source: SectionSource,
+        /// In-plane axes (axisymmetric: `v` along the symmetry axis, `u` radial).
+        axes: InPlaneAxes,
+        /// Symmetry axis (axisymmetric only).
+        axis: Option<Axis>,
+        /// Edges of the 2D shape.
+        edges: Vec<SectionEdge>,
+    },
     /// Changes a study's dimension and section.
     SetStudyDimension {
         /// The study.
@@ -247,8 +269,18 @@ pub enum Command {
         axes: InPlaneAxes,
         /// Symmetry axis (axisymmetric only).
         axis: Option<Axis>,
+        /// Edges of the 2D shape.
+        edges: Vec<SectionEdge>,
     },
-    /// Replaces a section's source, axes and symmetry axis.
+    /// Replaces a section's source, axes, symmetry axis and edges.
+    ///
+    /// Fixtures, loads, mesh controls and edge groups that use edges of this section are
+    /// carried over to the new edges by fingerprint (an edge keeps its place in a target
+    /// when the new shape has an edge with the same fingerprint, under its new id). If any
+    /// of them uses an edge the new shape does not have, the command is refused and names
+    /// them. Always send the full edge list of the new shape: an empty `edges` list
+    /// means "not known", clears the section's edges and leaves targets as they are
+    /// (they are checked again once edges are known).
     UpdateSection {
         /// The section.
         id: SectionId,
@@ -258,6 +290,8 @@ pub enum Command {
         axes: InPlaneAxes,
         /// New symmetry axis.
         axis: Option<Axis>,
+        /// New edges of the 2D shape.
+        edges: Vec<SectionEdge>,
     },
     /// Adds a named set of section edges.
     AddEdgeGroup {
@@ -333,7 +367,9 @@ impl Command {
             Self::SetFaceGroupFaces { id, .. } => format!("Change the faces of {}", l(id.0)),
             Self::AddMaterial { material } => format!("Add material '{}'", material.name),
             Self::UpdateMaterial { id, .. } => format!("Change {}", l(id.0)),
-            Self::NewStudy { name, .. } => format!("Add study '{name}'"),
+            Self::NewStudy { name, .. } | Self::NewStudy2d { name, .. } => {
+                format!("Add study '{name}'")
+            }
             Self::SetStudyDimension { study, .. } => {
                 format!("Change the dimension of {}", l(study.0))
             }
@@ -628,53 +664,38 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             dimension,
             part,
             section,
+        } => new_study(p, name, *dimension, *part, *section, fx),
+        Command::NewStudy2d {
+            name,
+            dimension,
+            part,
+            section_name,
+            source,
+            axes,
+            axis,
+            edges,
         } => {
-            let id = StudyId(p.allocate_id());
-            let material_cell = MaterialCellId(p.allocate_id());
-            let mesh_cell = MeshCellId(p.allocate_id());
-            let fixture_cell = FixtureCellId(p.allocate_id());
-            let load_cell = LoadCellId(p.allocate_id());
-            p.material_cells.push(MaterialCell {
-                id: material_cell,
-                name: "Material".into(),
-                material: None,
-            });
-            p.mesh_cells.push(MeshCell {
-                id: mesh_cell,
-                name: "Mesh".into(),
-                settings: MeshSettings::default(),
-            });
-            p.fixture_cells.push(FixtureCell {
-                id: fixture_cell,
-                name: "Fixtures".into(),
-                fixtures: Vec::new(),
-            });
-            p.load_cells.push(LoadCell {
-                id: load_cell,
-                name: "Loads".into(),
-                loads: Vec::new(),
-            });
-            p.studies.push(Study {
-                id,
-                name: name.clone(),
-                kind: StudyKind::StaticStress,
-                dimension: *dimension,
-                section: *section,
+            if !dimension.is_2d() {
+                return Err(CommandError::Rejected(
+                    "A 2D study needs a 2D type: plane stress, plane strain or axisymmetric."
+                        .into(),
+                ));
+            }
+            if p.part(*part).is_none() {
+                return Err(not_found("part", part.0));
+            }
+            let sec = SectionId(p.allocate_id());
+            p.sections.push(Section {
+                id: sec,
+                name: section_name.clone(),
                 part: *part,
-                material_cell,
-                mesh_cell,
-                fixture_cell,
-                load_cell,
-                solver_settings: SolverSettings::default(),
-                status: StudyStatus::NeedsReRun,
+                source: source.clone(),
+                axes: *axes,
+                axis: *axis,
+                edges: Arc::new(edges.clone()),
             });
-            fx.created.extend([
-                id.0,
-                material_cell.0,
-                mesh_cell.0,
-                fixture_cell.0,
-                load_cell.0,
-            ]);
+            fx.created.push(sec.0);
+            new_study(p, name, *dimension, Some(*part), Some(sec), fx);
         }
         Command::SetStudyDimension {
             study: sid,
@@ -796,6 +817,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             source,
             axes,
             axis,
+            edges,
         } => {
             let id = SectionId(p.allocate_id());
             p.sections.push(Section {
@@ -805,6 +827,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 source: source.clone(),
                 axes: *axes,
                 axis: *axis,
+                edges: Arc::new(edges.clone()),
             });
             fx.created.push(id.0);
         }
@@ -813,13 +836,22 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             source,
             axes,
             axis,
+            edges,
         } => {
+            let old = p
+                .section(*id)
+                .ok_or_else(|| not_found("section", id.0))?
+                .clone();
+            if !edges.is_empty() {
+                remap_section_edges(p, &old, edges)?;
+            }
             let s = p
                 .section_mut(*id)
                 .ok_or_else(|| not_found("section", id.0))?;
             s.source = source.clone();
             s.axes = *axes;
             s.axis = *axis;
+            s.edges = Arc::new(edges.clone());
             let sid = *id;
             fx.touched = studies_with(p, |s| s.section == Some(sid));
         }
@@ -880,6 +912,157 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let new = copy_cell(p, *sid, *cell, fx)?;
             assign_cell(p, *sid, *cell, Some(new))?;
             fx.touched.push(*sid);
+        }
+    }
+    Ok(())
+}
+
+/// Adds a study with its own new material, mesh, fixture and load cells.
+fn new_study(
+    p: &mut Project,
+    name: &str,
+    dimension: Dimension,
+    part: Option<PartId>,
+    section: Option<SectionId>,
+    fx: &mut Effects,
+) {
+    let id = StudyId(p.allocate_id());
+    let material_cell = MaterialCellId(p.allocate_id());
+    let mesh_cell = MeshCellId(p.allocate_id());
+    let fixture_cell = FixtureCellId(p.allocate_id());
+    let load_cell = LoadCellId(p.allocate_id());
+    p.material_cells.push(MaterialCell {
+        id: material_cell,
+        name: "Material".into(),
+        material: None,
+    });
+    p.mesh_cells.push(MeshCell {
+        id: mesh_cell,
+        name: "Mesh".into(),
+        settings: MeshSettings::default(),
+    });
+    p.fixture_cells.push(FixtureCell {
+        id: fixture_cell,
+        name: "Fixtures".into(),
+        fixtures: Vec::new(),
+    });
+    p.load_cells.push(LoadCell {
+        id: load_cell,
+        name: "Loads".into(),
+        loads: Vec::new(),
+    });
+    p.studies.push(Study {
+        id,
+        name: name.to_string(),
+        kind: StudyKind::StaticStress,
+        dimension,
+        section,
+        part,
+        material_cell,
+        mesh_cell,
+        fixture_cell,
+        load_cell,
+        solver_settings: SolverSettings::default(),
+        status: StudyStatus::NeedsReRun,
+    });
+    fx.created.extend([
+        id.0,
+        material_cell.0,
+        mesh_cell.0,
+        fixture_cell.0,
+        load_cell.0,
+    ]);
+}
+
+/// Where an edge of section `old` goes in the new edge list: the new edge with the same
+/// fingerprint (if several share it, the one with the same id, else the first); or,
+/// when the old edge is not known (old edges empty or missing), the new edge with the
+/// same id. `None` when the new shape has no such edge.
+fn map_edge(old: &Section, new: &[SectionEdge], e: EdgeId) -> Option<EdgeId> {
+    match old.edge(e) {
+        Some(o) => {
+            let mut same = new.iter().filter(|n| n.fingerprint == o.fingerprint);
+            let first = same.next()?;
+            if first.id == e {
+                return Some(e);
+            }
+            Some(same.find(|n| n.id == e).map_or(first.id, |n| n.id))
+        }
+        None => new.iter().find(|n| n.id == e).map(|n| n.id),
+    }
+}
+
+/// Re-maps every edge list that refers to section `old` (fixture, load and mesh-control
+/// targets, and edge groups) onto `new` by fingerprint. Refuses, changing nothing, if any
+/// uses an edge the new shape does not have, naming each user.
+fn remap_section_edges(
+    p: &mut Project,
+    old: &Section,
+    new: &[SectionEdge],
+) -> Result<(), CommandError> {
+    let sid = old.id;
+    let map_all = |edges: &[EdgeId]| -> Option<Vec<EdgeId>> {
+        edges.iter().map(|e| map_edge(old, new, *e)).collect()
+    };
+    // First pass: find every user that would lose an edge.
+    let mut missing: Vec<String> = Vec::new();
+    for (who, t) in all_targets(p) {
+        if let Target::Edges { section, edges } = t
+            && *section == sid
+            && map_all(edges).is_none()
+        {
+            missing.push(capitalise(&who));
+        }
+    }
+    for g in &p.edge_groups {
+        if g.section == sid && map_all(&g.edges).is_none() {
+            missing.push(format!("Edge group '{}'", g.name));
+        }
+    }
+    if !missing.is_empty() {
+        let msg: Vec<String> = missing
+            .iter()
+            .map(|who| {
+                format!(
+                    "{who} uses edges that the new 2D shape does not have. Change or delete it first."
+                )
+            })
+            .collect();
+        return Err(CommandError::Rejected(msg.join(" ")));
+    }
+    // Second pass: re-map (every lookup succeeds now).
+    let remap = |edges: &mut Vec<EdgeId>| {
+        if let Some(m) = map_all(edges) {
+            *edges = m;
+        }
+    };
+    let remap_target = |t: &mut Target| {
+        if let Target::Edges { section, edges } = t
+            && *section == sid
+        {
+            remap(edges);
+        }
+    };
+    for c in &mut p.fixture_cells {
+        for f in &mut c.fixtures {
+            remap_target(&mut f.target);
+        }
+    }
+    for c in &mut p.load_cells {
+        for l in &mut c.loads {
+            remap_target(&mut l.target);
+        }
+    }
+    for c in &mut p.mesh_cells {
+        for m in &mut c.settings.controls {
+            if let MeshRegion::Target { target } = &mut m.region {
+                remap_target(target);
+            }
+        }
+    }
+    for g in &mut p.edge_groups {
+        if g.section == sid {
+            remap(&mut g.edges);
         }
     }
     Ok(())

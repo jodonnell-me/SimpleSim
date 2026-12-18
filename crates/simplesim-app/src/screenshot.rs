@@ -709,6 +709,7 @@ mod tests {
         let doc = Document::new();
         let study = doc.active_study().unwrap().id;
         let results = RunResults {
+            dimension: simplesim_core::Dimension::Solid3d,
             study,
             inputs_hash: String::new(),
             mesh: Arc::new(FeMesh::default()),

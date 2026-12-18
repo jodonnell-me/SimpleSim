@@ -108,6 +108,7 @@ fn full() -> Project {
             origin: v(0.0, 0.0, 0.0),
             direction: UP,
         }),
+        edges: Default::default(),
     });
     let eg = EdgeGroupId(p.allocate_id());
     p.edge_groups.push(EdgeGroup {
@@ -289,7 +290,7 @@ fn zip_layout() {
     let e = entries(&file::to_bytes(&p).unwrap());
     assert_eq!(e[0].0, "project.json");
     let json = String::from_utf8(e[0].1.clone()).unwrap();
-    assert!(json.contains("\"format_version\": 1"));
+    assert!(json.contains("\"format_version\": 2"));
     for part in &p.parts {
         let name = format!("parts/{}.step", part.id);
         let entry = e.iter().find(|(n, _)| *n == name).unwrap();
@@ -356,14 +357,14 @@ fn newer_format_is_refused() {
     let bytes = tampered(|e| {
         let s = String::from_utf8(e[0].1.clone()).unwrap();
         e[0].1 = s
-            .replace("\"format_version\": 1", "\"format_version\": 2")
+            .replace("\"format_version\": 2", "\"format_version\": 3")
             .into_bytes();
     });
     let err = file::from_bytes(&bytes).unwrap_err();
-    assert!(matches!(err, FileError::TooNew { found: 2 }));
+    assert!(matches!(err, FileError::TooNew { found: 3 }));
     assert_eq!(
         err.to_string(),
-        "This project was saved by a newer version of SimpleSim (file version 2). Please update SimpleSim to open it."
+        "This project was saved by a newer version of SimpleSim (file version 3). Please update SimpleSim to open it."
     );
 }
 
@@ -477,7 +478,10 @@ fn write_format_v1_sample() {
 #[test]
 fn format_v1_sample_opens() {
     let p = file::open(&sample_path()).unwrap();
-    assert_eq!(p.format_version, 1);
+    // Opening upgrades the project to the current format (v1 -> v2 adds section edges).
+    assert_eq!(p.format_version, FORMAT_VERSION);
+    assert_eq!(p.sections.len(), 1);
+    assert!(p.sections[0].edges.is_empty());
     assert_eq!(p.name, "Format 1 sample");
     assert_eq!(p.parts.len(), 2);
     assert_eq!(p.parts[0].name, "Bracket");
@@ -491,4 +495,93 @@ fn format_v1_sample_opens() {
     assert_eq!(p.studies[2].dimension, Dimension::Axisymmetric);
     assert_eq!(p.materials[0].youngs_modulus, 210000.0);
     assert_eq!(p.next_id, 22);
+}
+
+/// A version 1 `project.json`, written by hand: one part, a section with an axis, an
+/// edge group, an edge-pressure load and a plane-strain study on the section.
+fn v1_json(step: &StepFile) -> String {
+    format!(
+        r#"{{
+  "format_version": 1,
+  "name": "Hand-written v1",
+  "display_units": "mm_n_mpa",
+  "next_id": 12,
+  "parts": [{{
+    "id": 1, "name": "Washer",
+    "step": {{"file_name": "w.step", "sha256": "{sha}", "size_bytes": {size}}},
+    "faces": []
+  }}],
+  "face_groups": [],
+  "materials": [],
+  "material_cells": [{{"id": 4, "name": "Material", "material": null}}],
+  "mesh_cells": [{{"id": 5, "name": "Mesh", "settings": {{"element": "linear",
+    "size": {{"type": "auto"}}, "min_size": null, "curvature": null, "controls": []}}}}],
+  "fixture_cells": [{{"id": 6, "name": "Fixtures", "fixtures": [{{"id": 8, "name": "Fixed 1",
+    "suppressed": false, "target": {{"type": "edge_group", "group": 3}},
+    "kind": {{"type": "fixed"}}}}]}}],
+  "load_cells": [{{"id": 7, "name": "Loads", "loads": [{{"id": 9, "name": "Edge pressure",
+    "suppressed": false, "target": {{"type": "edges", "section": 2, "edges": [4]}},
+    "kind": {{"type": "pressure", "value": 2.0}}}}]}}],
+  "sections": [{{
+    "id": 2, "name": "Cut", "part": 1,
+    "source": {{"type": "plane", "origin": {{"x": 0.0, "y": 0.0, "z": 0.0}},
+                "normal": {{"x": 0.0, "y": 1.0, "z": 0.0}}}},
+    "axes": {{"u": {{"x": 1.0, "y": 0.0, "z": 0.0}}, "v": {{"x": 0.0, "y": 0.0, "z": 1.0}}}},
+    "axis": {{"origin": {{"x": 0.0, "y": 0.0, "z": 0.0}}, "direction": {{"x": 0.0, "y": 0.0, "z": 1.0}}}}
+  }}],
+  "edge_groups": [{{"id": 3, "name": "Bore", "section": 2, "edges": [1, 2]}}],
+  "studies": [{{
+    "id": 11, "name": "Plane strain", "kind": "static_stress",
+    "dimension": {{"type": "plane_strain"}}, "section": 2, "part": 1,
+    "material_cell": 4, "mesh_cell": 5, "fixture_cell": 6, "load_cell": 7,
+    "solver_settings": {{}}, "status": "needs_re_run"
+  }}]
+}}"#,
+        sha = step.sha256,
+        size = step.size_bytes
+    )
+}
+
+#[test]
+fn hand_written_v1_file_migrates_to_v2() {
+    let step = StepFile::new("w.step", b"ISO-10303-21; washer".to_vec());
+    let json = v1_json(&step);
+    let bytes = make_zip(&[
+        ("project.json".into(), json.into_bytes()),
+        ("parts/1.step".into(), step.bytes.to_vec()),
+    ]);
+    let p = file::from_bytes(&bytes).unwrap();
+    assert_eq!(p.format_version, 2);
+    assert_eq!(p.sections.len(), 1);
+    assert!(p.sections[0].edges.is_empty());
+    assert_eq!(p.sections[0].name, "Cut");
+    assert_eq!(p.edge_groups[0].edges, vec![EdgeId(1), EdgeId(2)]);
+    assert_eq!(p.studies[0].dimension, Dimension::PlaneStrain);
+    assert_eq!(p.studies[0].section, Some(SectionId(2)));
+    assert!(p.validate().is_empty(), "{:?}", p.validate());
+
+    // Saves as version 2 with an "edges" list, and the round trip is equal.
+    let saved = file::to_bytes(&p).unwrap();
+    let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
+    assert!(json.contains("\"format_version\": 2"));
+    assert!(json.contains("\"edges\": []"));
+    assert_eq!(file::from_bytes(&saved).unwrap(), p);
+}
+
+#[test]
+fn section_edges_round_trip() {
+    let mut p = full();
+    let edge = |id: u32, fp: &str| SectionEdge {
+        id: EdgeId(id),
+        kind: EdgeKind::Line,
+        length: 10.0,
+        start: v(0.0, 0.0, 0.0),
+        end: v(10.0, 0.0, 0.0),
+        midpoint: v(5.0, 0.0, 0.0),
+        fingerprint: fp.into(),
+    };
+    p.sections[0].edges = Arc::new(vec![edge(0, "line:10:a"), edge(1, "line:10:b")]);
+    let back = file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
+    assert_eq!(back.sections[0].edges.len(), 2);
 }

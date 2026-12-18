@@ -31,6 +31,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label(&app.status_note);
             }
         }
+        if let Some(text) = app.recovery.status_text(std::time::Instant::now()) {
+            ui.weak(text);
+        }
         if let Some((checks, notes)) = current_checks(app) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 show_checks(&checks, &notes, ui, dark);

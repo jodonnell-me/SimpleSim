@@ -310,6 +310,7 @@ impl SimpleSimApp {
                 Outcome::Finished(results) => {
                     self.results.set_results(*results, &mut self.view);
                     self.status_note = "Run finished".into();
+                    self.recovery.request_write();
                 }
                 // The old results stay on screen.
                 Outcome::Cancelled => self.status_note = "Run cancelled".into(),

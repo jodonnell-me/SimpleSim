@@ -96,6 +96,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 ## Keys and mouse
 SolidWorks defaults, all rebindable in Settings:
 - Middle-drag rotate, Ctrl+middle-drag pan, wheel zoom, F zoom to fit.
+- **Autosave:** a recovery copy is written every 2 minutes while there are unsaved changes (status bar "Autosaved … ago"); after a crash the next start offers Restore / Discard / Later for each copy.
 - Ctrl+1…7 standard views. Ctrl+N/O/S new/open/save. Ctrl+Z/Y undo/redo.
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.

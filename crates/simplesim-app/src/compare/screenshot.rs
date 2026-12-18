@@ -126,10 +126,11 @@ pub(crate) fn run(out: &Path, loaded: Loaded, solve: bool, mode: &str) -> Result
     } else {
         0.0
     };
-    let panes_area = Rect::from_min_max(
+    let under_bar = Rect::from_min_max(
         pos2(0.0, BAR_HEIGHT),
         pos2(screen.right(), screen.bottom() - bottom),
     );
+    let (panes_area, legend_area) = layout::split_legend(under_bar);
     let rects = layout::pane_rects(panes_area, compare.panes.len());
     let aspects: Vec<f32> = rects.iter().map(super::view::aspect_of).collect();
     compare.fit_cameras(&aspects);
@@ -181,6 +182,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, solve: bool, mode: &str) -> Result
             &model,
         );
         let painter = ui.painter().clone();
+        painter.rect_filled(legend_area, 0.0, ui.visuals().panel_fill);
         for (index, rect) in rects.iter().enumerate() {
             draw_lines(
                 &painter,
@@ -220,7 +222,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, solve: bool, mode: &str) -> Result
                 .then(|| plots::deform_label(compare.deform_scale));
             legend::draw(
                 &painter,
-                panes_area,
+                legend_area,
                 compare.plot(),
                 &plots::legend_title(compare.plot(), criterion),
                 range,

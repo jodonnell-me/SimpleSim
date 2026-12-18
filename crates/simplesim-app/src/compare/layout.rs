@@ -6,6 +6,20 @@ use egui::{Rect, pos2};
 /// Gap between two panes (points); a thin line is drawn in it.
 pub const GAP: f32 = 2.0;
 
+/// Width of the strip on the right that holds the one colour bar of every pane (points),
+/// so the colour bar never covers a pane. Fits a legend title up to 200 points long.
+pub const LEGEND_STRIP: f32 = 236.0;
+
+/// Splits the area under the bar into the panes' area (left) and the colour bar's strip
+/// (right, [`LEGEND_STRIP`] wide).
+pub fn split_legend(area: Rect) -> (Rect, Rect) {
+    let x = (area.right() - LEGEND_STRIP).max(area.left());
+    (
+        Rect::from_min_max(area.min, pos2(x, area.bottom())),
+        Rect::from_min_max(pos2(x, area.top()), area.max),
+    )
+}
+
 /// The rectangles of `count` equal panes inside `area`, in study order (left to right,
 /// then top to bottom). One pane fills the area; more than four are not laid out (Compare
 /// never shows more than four).
@@ -38,6 +52,26 @@ mod tests {
 
     fn area() -> Rect {
         Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(1202.0, 802.0))
+    }
+
+    #[test]
+    fn the_colour_bar_covers_no_pane() {
+        let whole = Rect::from_min_size(pos2(0.0, 34.0), egui::vec2(1280.0, 740.0));
+        let (panes, strip) = split_legend(whole);
+        assert_eq!(strip.width(), LEGEND_STRIP);
+        for count in 2..=4 {
+            let rects = pane_rects(panes, count);
+            // Every title width the strip is made for, with and without the deformed label.
+            for title in [0.0, 120.0, 200.0] {
+                for deform in [false, true] {
+                    let legend = crate::results::legend::panel_rect(strip, title, deform);
+                    assert!(strip.contains_rect(legend), "{count} panes, title {title}");
+                    for r in &rects {
+                        assert!(!legend.intersects(*r), "{count} panes: {legend:?} on {r:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

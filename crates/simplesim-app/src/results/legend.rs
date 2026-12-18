@@ -16,6 +16,21 @@ const BAR_WIDTH: f32 = 18.0;
 /// Number of colour slices in the bar.
 const SLICES: usize = 64;
 
+/// Where [`draw`] puts the legend's panel in `area`: the bottom-right corner, 190 points
+/// wide or wider for a title `title_width` points long, taller when the deformed-shape
+/// label is shown.
+pub fn panel_rect(area: Rect, title_width: f32, deform: bool) -> Rect {
+    let deform_height = if deform { 22.0 } else { 0.0 };
+    let size = vec2(
+        190.0_f32.max(title_width + 20.0),
+        BAR_HEIGHT + 22.0 + deform_height + 24.0,
+    );
+    Rect::from_min_size(
+        pos2(area.right() - 12.0 - size.x, area.bottom() - 12.0 - size.y),
+        size,
+    )
+}
+
 /// Draws the legend in the bottom-right corner of `area` (the work tree overlay sits on
 /// the left). `title` is the colour bar's title (see `plots::legend_title`); `range` is
 /// the colour range of the shown plot; `deform` is the deformed-shape label, if that
@@ -40,23 +55,12 @@ pub fn draw(
     };
 
     let title_height = 22.0;
-    let deform_height = if deform.is_some() { 22.0 } else { 0.0 };
     let title_font = FontId::proportional(13.0);
     let title_width = painter
         .layout_no_wrap(title.to_owned(), title_font.clone(), foreground)
         .size()
         .x;
-    let panel_size = vec2(
-        190.0_f32.max(title_width + 20.0),
-        BAR_HEIGHT + title_height + deform_height + 24.0,
-    );
-    let panel = Rect::from_min_size(
-        pos2(
-            area.right() - 12.0 - panel_size.x,
-            area.bottom() - 12.0 - panel_size.y,
-        ),
-        panel_size,
-    );
+    let panel = panel_rect(area, title_width, deform.is_some());
     painter.rect_filled(panel, 6.0, background);
 
     let top_left = panel.left_top() + vec2(10.0, 10.0);

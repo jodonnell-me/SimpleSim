@@ -121,10 +121,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
     } else {
         0.0
     };
-    let panes_area = Rect::from_min_max(
+    let under_bar = Rect::from_min_max(
         pos2(area.left(), bar.bottom()),
         pos2(area.right(), area.bottom() - bottom),
     );
+    // The one colour bar has its own strip on the right, so it covers no pane.
+    let (panes_area, legend_area) = layout::split_legend(under_bar);
+    ui.painter()
+        .rect_filled(legend_area, 0.0, ui.visuals().panel_fill);
     draw_bar(app, ui, bar);
 
     let rects = layout::pane_rects(panes_area, app.compare.panes.len());
@@ -143,7 +147,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
             .then(|| plots::deform_label(app.compare.deform_scale));
         legend::draw(
             &painter,
-            panes_area,
+            legend_area,
             plot,
             &plots::legend_title(plot, settings.criterion),
             range,

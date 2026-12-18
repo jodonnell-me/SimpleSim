@@ -5,6 +5,7 @@
 mod bar;
 mod cantilever;
 mod cook;
+mod gravity_bar;
 mod kirsch;
 mod lame;
 mod macneal_harder;
@@ -18,6 +19,7 @@ mod torsion;
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use cook::cook;
+pub use gravity_bar::gravity_bar;
 pub use kirsch::kirsch;
 pub use lame::lame;
 pub use macneal_harder::{
@@ -39,6 +41,7 @@ use crate::case::Case;
 pub fn all() -> Vec<Case> {
     vec![
         bar(),
+        gravity_bar(),
         cantilever(),
         cantilever_stress(),
         nafems_le1(),

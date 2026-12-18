@@ -16,8 +16,12 @@ pub enum Action {
     AddForce,
     /// Add a pressure load.
     AddPressure,
+    /// Add gravity on the whole part.
+    AddGravity,
     /// Create the mesh.
     Mesh,
+    /// Make or change a face group.
+    FaceGroup,
     /// Open the Measure tool.
     Measure,
     /// Run the study.
@@ -44,7 +48,9 @@ impl Action {
             Self::AddRoller => "Roller support",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
+            Self::AddGravity => "Gravity",
             Self::Mesh => "Mesh",
+            Self::FaceGroup => "Face group",
             Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",

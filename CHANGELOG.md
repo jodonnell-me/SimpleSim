@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M2)
+- Gravity: Load ▾ → Gravity opens an editor. It pulls straight down (−Z) at 1 g by default; choose up, ±X or ±Y, or "opposite to a picked face's normal" (click one flat face). The size is a multiple of g (1 g = 9.80665 m/s², the standard value). The work tree shows it as "Gravity 1 g, down"; a purple arrow marks it at the centre of the part. Double-click it to edit. Results with gravity use the new gravity solver.
+- The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app is in the same release. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
+- Face groups: Face group in the toolbar names a set of faces on the part. Edit, rename or delete them from the work tree's Face groups folder. Deleting a group that a fixture or load uses is refused, with the name of that fixture or load.
+- Fixed, Roller, Force and Pressure can apply to a face group instead of picked faces ("Apply to").
+- Selecting faces: a plain click picks only that face; Ctrl-click adds or removes a face; Alt-click hides a face so you can reach the faces behind it (hidden faces come back when the editor closes).
+- Right-click a face in the 3D view for: add fixture here, add load here, add to face group, new face group with this face, hide. Measure is greyed until the measure tool arrives.
 - Press **Space** for the view cube: a small cube at the cursor that turns the view to a face, an edge or a corner. Click one to look at it; Esc closes it. The heads-up "View cube" button opens the same cube.
 - Press **S** for the shortcut box at the cursor: type to find any command by name, and right-click a command to pin or unpin it. Pins are kept in your app settings (not in the project). Keys do nothing while you are typing in a text box.
 - Measure tool: toolbar **Measure** opens a panel where you click faces, edges and corners in the 3D view to read areas, perimeters, radii and diameters, lengths, positions, the shortest distance between two picks (with its X, Y and Z parts, drawn in the view), angles, and the distance between two hole centres. With nothing picked it shows the part's volume and mass (from the study's material). Values follow the project's units and can be copied. Exact values from the CAD model.
@@ -12,6 +18,7 @@ All notable user-visible changes. Newest first.
 - Max/min markers: the Max/min button over the 3D view shows two labels on the model, at the highest and the lowest value of the plot on screen (for example "Max 205 MPa" and "Min 0 MPa"). They follow the deformed shape and change with the plot. The setting is remembered.
 - Built-in material library of 32 materials in three groups (metals, plastics, 3D printing). Each one names its public source; hover the values to read it. Values marked "typical value, to be checked" have not yet been compared with the named source.
 - The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app follows in a later step. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
+- Display styles and symbols: the Style button over the 3D view offers Shaded, Shaded with edges, Wireframe (only the CAD edges) and Mesh (the finite element mesh once you have run; before that it says "No mesh yet — Run first"). The eye button shows or hides the fixture and load symbols. Both choices are remembered between runs and work with the section view and with result colours.
 
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".

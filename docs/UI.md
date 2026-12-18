@@ -100,7 +100,7 @@ SolidWorks defaults, all rebindable in Settings:
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
 - **Space** — orientation popup with a clickable view cube (faces, edges, corners).
-- Ctrl-click to add/remove faces; Alt-click hides a face while picking.
+- While an editor is open, clicking a face adds it, and clicking a picked face again removes it (like SolidWorks); Ctrl-click does the same. Outside an editor a plain click selects just that face and Ctrl-click adds or removes. Alt-click hides a face while picking.
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.

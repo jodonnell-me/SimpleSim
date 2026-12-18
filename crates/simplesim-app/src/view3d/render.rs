@@ -353,7 +353,6 @@ impl Renderer {
         queue: &wgpu::Queue,
         size: [u32; 2],
         uniforms: &Uniforms,
-        show_edges: bool,
     ) {
         self.ensure_targets(device, size);
         let Some(targets) = self.targets.as_ref() else {
@@ -395,7 +394,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);
             }
-            if show_edges && let Some((buf, n)) = &self.line_buf {
+            if let Some((buf, n)) = &self.line_buf {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);

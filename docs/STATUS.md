@@ -3,33 +3,35 @@
 _Last updated: 2026-12-18_
 
 ## Now
-**M4 — 2D and axisymmetric is done** (version 0.4.0). The owner makes the git tag `v0.4.0`
-on the GitHub Releases page (and `v0.3.1` if still missing); the Release workflow then
+**M5 — Studies is done** (version 0.5.0). The owner makes the git tag `v0.5.0` on the
+GitHub Releases page (and `v0.4.0` / `v0.3.1` if still missing); the Release workflow then
 builds the Windows download.
 
-M4 was GitHub milestone "M4 2D and axisymmetric": issues #103–#112 and #136 (PRs #113–#137).
-Built early in the same release (milestones M6, M7, M9): MCP server (#116), autosave and
-crash recovery (#117), export (#118), animation and mesh quality plot (#119), principal
-stresses / Tresca / brittle safety factors (#120), STEP re-import (#121).
+M5 was GitHub milestone "M5 Studies": issues #140–#144, PRs #139 and #145–#150. Owner
+decisions (open question 8, `docs/UI.md`, mock-ups `docs/ui/m5-*-mockup.png`): one study
+manager for 2D and 3D, only Material links between them; Compare 2–4 studies side by side,
+one shared scale, no difference plot; automatic re-run on by default, switch in Run ▾; no
+new dependency.
+- #141: `ResultsStore` (`results/store.rs`) keeps the latest results and run time of every study.
+- #140: `simplesim_core::cells` link / copy rules, `DuplicateStudy`, runs refuse fixtures or
+  loads on another part (`RunError::WrongPart`); CLI steps and MCP tools for link, copy,
+  unlink and duplicate.
+- #144: Run ▾ menu, "Run all studies that need a re-run", automatic re-run (`auto_rerun.rs`).
+- #143: Compare (`compare/`).
+- #142: study manager (`layout/study_manager.rs`, `layout/study_drag.rs`).
+Pictures: `docs/screenshots/m5-*.png`.
 
-**Now: M5 — Studies** (GitHub milestone "M5 Studies", version 0.5.0): study manager with
-cells, link by drag / copy by Ctrl+drag, compare studies side by side, automatic re-run.
-Owner decisions recorded 2026-12-18 (open question 8, `docs/UI.md`, mock-ups
-`docs/ui/m5-*-mockup.png`): one manager for 2D and 3D, only Material links between them;
-Compare 2–4 side by side, shared scale, no difference plot; automatic re-run on by
-default, switch in Run ▾; no new dependency.
-
-M5 progress: #142 done — study manager rebuilt (`layout/study_manager.rs` draws, new `layout/study_drag.rs` holds the rules: `columns`, `judge`, `drop_cell`, `unlink`, `duplicate`, `rename`, `request_delete` / `confirm_delete`, `open_cell`; `UiSettings.study_zoom`; screenshot hook `SIMPLESIM_STUDIES=1|drag|zoom=0.5` in `screenshot_studies.rs`, pictures `docs/screenshots/m5-study-manager-*.png`). #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
-latest results and run time of every study in memory; the results panel follows the active
-study and each study's Results cell reads the store.
-#143 done — Compare (crates/simplesim-app/src/compare/): 2–4 studies side by side with one
-shared colour scale, linked cameras and the probe read in every pane; 2D and 3D together.
-#144 done — Run ▾ menu, "Run all studies that need a re-run" and the automatic re-run
-(`crates/simplesim-app/src/auto_rerun.rs`: `AutoRerun` decision logic with a fake-clock-friendly
-`update(&Frame)`, `RunQueue`, `AutoState` on `app.auto`; switch `UiSettings::auto_rerun`,
-default on). Picture: `docs/screenshots/m5-run-menu.png`.
+**Next: M6 — Full static feature set** (hinge, prescribed displacement and elastic
+fixtures; torque, bearing and remote loads; mesh controls; strain, reactions, diagrams,
+iso/clip, hot spots; path graphs, soft springs, orthotropic materials). Before building,
+ask the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md.
 
 Known follow-ups (not blocking):
+- M5: the single view's colour bar writes a tiny lowest value as "2.08e-5" (Compare's bar
+  rounds it to the top value's decimals); use the same wording in the single view.
+- M5: a run refused because a fixture or load is on another part could also say how to fix
+  it ("pick the faces again"); the drag picture does not show the reason label by the
+  pointer; Compare has no max/min pins and no section slider of its own.
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,
   not gated); typed element sizes get no extra refinement near holes (#136 notes).
 - Export writes the von Mises factor of safety, not the chosen criterion (#124).

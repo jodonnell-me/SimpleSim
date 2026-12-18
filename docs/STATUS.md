@@ -74,6 +74,11 @@ simplesim --screenshot out.bmp file.ssim`. Pictures: `docs/screenshots/m6-remote
 the plain part, not the whole window; the orthotropic one shows typed example values, the real editor
 starts with empty boxes). Open points: edge picking needs Gmsh to
 read the edges (faces and axes work without); a run is refused until #153 / #157 / #158 land.
+M6 #176 (rotatable view cube): `view_cube::{interact, drag_camera, CubeEvent}` (the cubes take a `half`
+size; drag = `Camera::orbit`), the corner cube in `layout/corner_cube.rs` (`show`, `rect`, `hidden`,
+called from one line in `viewport.rs`), `section_panel::contents` split out for the screenshot hook
+`SIMPLESIM_CUBE=corner|popup|section` (`screenshot_cube.rs`). The popup cube area is now 200 points
+so a corner of the cube is not cut off. Pictures `docs/screenshots/m6-cube-*.png`.
 
 Known follow-ups (not blocking):
 - M5: the drag picture does not show the reason label by the pointer; Compare has no

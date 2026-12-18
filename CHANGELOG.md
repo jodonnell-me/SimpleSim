@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Square corners everywhere**: buttons, menus, popups, text boxes, tabs, windows, tooltips, the work tree and the labels and panels drawn in the 3D view no longer have rounded corners, in Light and Dark mode.
 - **Export** writes the factor of safety by the criterion chosen in the Results tab (not always von Mises). The VTU field and the CSV column say which: "Factor of safety (Tresca)". A material that lacks a strength the criterion needs gets no VTU field and an empty CSV column, and the app's status line and the command line say so ("The factor of safety by Mohr-Coulomb was left out: the material has no compressive strength."). `simplesim-cli export` takes `--criterion` (as `solve` does).
 - The colour bar of the single view writes its two ends like Compare's bar. The end with the larger size is written as before. The smaller end uses that end's decimals, raised to what it needs for two significant figures but by at most one more ("1.2" – "8", "0.5" – "8", "-50" – "120"). If it needs more than that, a value that is not zero is never written "0": it reads "< 0.1" (or "< 1", by the larger end's decimals, and "> -0.1" when negative), for example "< 0.1" – "25.9". Only an exact zero reads "0". Compare's scale text follows the same rule (it used to read "0.0").
 - A run refused because a fixture, load or mesh control is on another part now says how to fix it: "Fixture 'Hold' is on part 'B', but this study analyses part 'A'. Open the fixture and pick the faces on part 'A' again."

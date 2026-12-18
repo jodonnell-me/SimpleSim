@@ -542,6 +542,7 @@ impl SimpleSimApp {
 impl eframe::App for SimpleSimApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::layout::square_corners(&ctx);
         ctx.set_theme(if self.settings.dark {
             Theme::Dark
         } else {

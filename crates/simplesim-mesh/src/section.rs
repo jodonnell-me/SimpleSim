@@ -5,12 +5,13 @@
 //! * **Plane:** the common part of the solid and a large flat rectangle on the cutting
 //!   plane is the cut face(s). **Flat face:** the common part of that face and the same
 //!   kind of rectangle (a copy of the face that no longer belongs to the solid).
-//! * **Axisymmetric:** each piece of the cut is compared with the half plane on the near
-//!   side of the axis, `(p − o)·u ≥ 0`. A piece wholly on the near side is kept (it may
-//!   touch the axis, like a solid round bar), one wholly on the far side is dropped, and a
-//!   piece on both sides is kept only when it is its own mirror image about the axis
-//!   (then its near half is kept): otherwise the shape "crosses the axis" and is refused.
-//!   An axis that does not lie in the plane is refused the same way.
+//! * **Axisymmetric:** every piece of the cut is cut again at the axis; what lies on the
+//!   near side, `(p − o)·u ≥ 0`, is kept and the far side is dropped (owner decision,
+//!   `docs/UI.md`). The shape is refused ([`CROSSES_AXIS`]) only when nothing is left on
+//!   the near side or the axis does not lie in the plane. The far side is then reflected
+//!   across the axis and compared with the near side; when they differ by more than 1e-6
+//!   of the kept area the shape still uses the near side, with the plain-English note
+//!   [`NOT_SYMMETRIC_NOTE`] (never silently).
 //! * The solid and everything else is then removed, so only the 2D shape is left.
 //!
 //! Edges are numbered in an order that depends on geometry only (their midpoints, rounded
@@ -48,9 +49,12 @@ const GMSH_TRI6: i32 = 9;
 /// Directions closer than this (sine of the angle) count as parallel / in the plane; the
 /// same value as `simplesim_core::validate::DIRECTION_TOLERANCE`.
 const DIRECTION_TOLERANCE: f64 = 1e-6;
-/// Relative area below which a piece of a cut counts as empty.
+/// Area (relative to the part diagonal squared) below which a piece of a cut is a sliver.
 const EMPTY_AREA: f64 = 1e-9;
-/// Relative tolerance of the mirror-image check for a piece across the axis.
+/// Note when the two sides of the axis differ (the far side is still dropped).
+pub const NOT_SYMMETRIC_NOTE: &str = "The part is not the same on both sides of the axis. The 2D shape uses the side you picked only.";
+/// Relative tolerance (of the kept area) of the check that the two sides are mirror
+/// images.
 const MIRROR_TOLERANCE: f64 = 1e-6;
 
 /// The 2D shape of a section, for drawing and picking edges in the app, and the edge
@@ -70,6 +74,9 @@ pub struct SectionShape {
     pub positions: Vec<Point>,
     /// Triangles (indices into `positions`), counter-clockwise in the (u, v) plane.
     pub triangles: Vec<[u32; 3]>,
+    /// Plain-English notes for the user, for example [`NOT_SYMMETRIC_NOTE`]. Empty when
+    /// there is nothing to say.
+    pub notes: Vec<String>,
 }
 
 /// An edge of the cut found in Gmsh: its curve tag and facts.
@@ -86,6 +93,8 @@ struct Cut {
     edges: Vec<CutEdge>,
     /// Bounding-box diagonal of the part (mm).
     part_diag: f64,
+    /// Plain-English notes about the cut.
+    notes: Vec<String>,
 }
 
 fn v3(p: V) -> Vec3 {
@@ -234,7 +243,7 @@ fn surfaces(pairs: &[(i32, i32)]) -> Vec<i32> {
 
 /// Cut the part loaded in `s` (solid `volume`) and leave only the 2D shape in the model.
 /// With `axis` (origin, unit direction, unit radial direction u), the far half is dropped
-/// (see the module notes). Returns the kept faces.
+/// (see the module notes). Returns the kept faces and plain-English notes.
 ///
 /// Gmsh's intersection of two flat faces returns nothing when one lies wholly inside the
 /// other, so the halves are found with cuts: the near part of a piece is the piece minus
@@ -247,7 +256,7 @@ fn cut_faces(
     point: V,
     n: V,
     axis: Option<(V, V, V)>,
-) -> Result<Vec<i32>, MeshError> {
+) -> Result<(Vec<i32>, Vec<String>), MeshError> {
     let (lo, hi) = s.bounding_box(3, volume)?;
     let centre = scale(add(lo, hi), 0.5);
     let full = match source {
@@ -271,6 +280,7 @@ fn cut_faces(
     };
     let mut kept: Vec<i32> = Vec::new();
     let mut extra: Vec<i32> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     match axis {
         None => kept = full,
         Some((o, d, u)) => {
@@ -290,49 +300,71 @@ fn cut_faces(
             let far_tool = half_plane(-1.0)?;
             extra.extend([near_tool, far_tool]);
             extra.extend(full.iter().copied());
+            // Every piece is cut at the axis: the near part is kept, the far part dropped.
+            let mut far_all: Vec<i32> = Vec::new();
             for piece in full {
-                let area = s.occ_mass(2, piece)?;
-                let far = surfaces(&s.occ_boolean_entities(
+                let tool = |t: i32| [(2, t)];
+                let near = surfaces(&s.occ_boolean_entities(
                     0,
                     &[(2, piece)],
-                    &[(2, near_tool)],
+                    &tool(far_tool),
                     false,
                     false,
                 )?);
-                let far_area = total_area(s, &far)?;
-                extra.extend(far.iter().copied().filter(|t| *t != piece));
-                if far_area <= area * EMPTY_AREA {
-                    // Wholly on the near side (it may touch the axis).
-                    kept.push(piece);
-                } else if far_area >= area * (1.0 - EMPTY_AREA) {
-                    // Wholly on the far side: dropped.
-                } else {
-                    let c = s.occ_center_of_mass(2, piece)?;
-                    let r = dot(sub(c, o), u);
-                    let mirror = (far_area - area / 2.0).abs() <= MIRROR_TOLERANCE * area
-                        && r.abs() <= MIRROR_TOLERANCE * part_diag;
-                    if !mirror {
-                        return Err(MeshError::Input(CROSSES_AXIS.into()));
+                let far = surfaces(&s.occ_boolean_entities(
+                    0,
+                    &[(2, piece)],
+                    &tool(near_tool),
+                    false,
+                    false,
+                )?);
+                // Slivers along the axis (numerical left-overs) are not part of either side.
+                let sliver = EMPTY_AREA * part_diag * part_diag;
+                for t in near {
+                    if s.occ_mass(2, t)? > sliver {
+                        kept.push(t)
+                    } else {
+                        extra.push(t)
                     }
-                    let near = surfaces(&s.occ_boolean_entities(
-                        0,
-                        &[(2, piece)],
-                        &[(2, far_tool)],
-                        false,
-                        false,
-                    )?);
-                    kept.extend(near);
+                }
+                for t in far {
+                    if s.occ_mass(2, t)? > sliver {
+                        far_all.push(t)
+                    } else {
+                        extra.push(t)
+                    }
+                }
+            }
+            extra.extend(far_all.iter().copied());
+            // Is the far half the mirror image of the near half? Reflect a copy of it
+            // across the plane through the axis at right angles to the section, and
+            // measure what the two halves do not share.
+            if !kept.is_empty() && !far_all.is_empty() {
+                let near_area = total_area(s, &kept)?;
+                let far_pairs: Vec<(i32, i32)> = far_all.iter().map(|t| (2, *t)).collect();
+                let mirrored = surfaces(&s.occ_copy(&far_pairs)?);
+                extra.extend(mirrored.iter().copied());
+                let m: Vec<(i32, i32)> = mirrored.iter().map(|t| (2, *t)).collect();
+                s.occ_mirror(&m, [u[0], u[1], u[2], -dot(u, o)])?;
+                let k: Vec<(i32, i32)> = kept.iter().map(|t| (2, *t)).collect();
+                let near_only = surfaces(&s.occ_boolean_entities(0, &k, &m, false, false)?);
+                let far_only = surfaces(&s.occ_boolean_entities(0, &m, &k, false, false)?);
+                let differ = total_area(s, &near_only)? + total_area(s, &far_only)?;
+                extra.extend(
+                    near_only
+                        .iter()
+                        .chain(&far_only)
+                        .filter(|t| !kept.contains(t) && !mirrored.contains(t)),
+                );
+                if differ > MIRROR_TOLERANCE * near_area {
+                    notes.push(NOT_SYMMETRIC_NOTE.to_owned());
                 }
             }
         }
     }
     if kept.is_empty() {
         return Err(MeshError::Input(match (source, axis) {
-            (_, Some(_)) => {
-                "Nothing of the 2D shape is on the kept side of the axis. Pick another axis \
-                 or cut plane."
-                    .into()
-            }
+            (_, Some(_)) => CROSSES_AXIS.into(),
             (SectionSource::Plane { .. }, None) => {
                 "The cutting plane does not go through the part.".into()
             }
@@ -370,7 +402,7 @@ fn cut_faces(
             stray.len()
         )));
     }
-    Ok(copies)
+    Ok((copies, notes))
 }
 
 /// Facts of curve `tag`: kind, length, ends (in a direction-free order), midpoint by
@@ -529,13 +561,14 @@ fn make_cut(
     let origin = axis.map_or(point, |a| a.origin.to_array());
     let frame = frame_of(axes, n, origin, axis_dir)?;
     let axis_frame = axis_dir.map(|d| (origin, d, frame.u));
-    let faces = cut_faces(s, volume, part_diag, source, point, n, axis_frame)?;
+    let (faces, notes) = cut_faces(s, volume, part_diag, source, point, n, axis_frame)?;
     let edges = cut_edges(s, &faces, part_diag)?;
     Ok(Cut {
         frame,
         faces,
         edges,
         part_diag,
+        notes,
     })
 }
 
@@ -632,6 +665,7 @@ pub fn section_shape(
             outline,
             positions,
             triangles,
+            notes: cut.notes,
         })
     })
 }
@@ -676,7 +710,7 @@ pub fn suggest_axes(
         let d = axis_in_plane(axis, point, n, part_diag)?;
         let o = axis.origin.to_array();
         let w = cross(n, d);
-        let faces = cut_faces(s, volume, part_diag, source, point, n, None)?;
+        let (faces, _) = cut_faces(s, volume, part_diag, source, point, n, None)?;
         // Area-weighted centre of the whole cut.
         let (mut a, mut c) = (0.0, [0.0; 3]);
         for f in faces {
@@ -732,6 +766,7 @@ pub fn plane_from_axis(axis: &Axis) -> Option<SectionSource> {
 ///   the axis are put exactly on it (r = 0).
 /// * Size: [`MeshSize::Auto`] uses [`auto_size`] of the shape's diagonal; `min_size` and
 ///   `curvature` as in [`mesh_part`](crate::mesh_part).
+/// * `notes` carries the shape's notes (for example [`NOT_SYMMETRIC_NOTE`]).
 /// * Progress and Cancel as in [`mesh_part`](crate::mesh_part): Cancel is checked between
 ///   the steps. The returned mesh has passed [`FeMesh::validate`].
 pub fn mesh_section(
@@ -755,7 +790,9 @@ pub fn mesh_section(
         check_stored_edges(section, &cut.edges)?;
         check_cancel(control)?;
         set_progress(control, 0.1);
-        mesh_cut(s, &cut, settings, section.axis.is_some(), control)
+        let mut mesh = mesh_cut(s, &cut, settings, section.axis.is_some(), control)?;
+        mesh.notes = cut.notes;
+        Ok(mesh)
     })?;
     check_cancel(control)?;
     mesh.validate().map_err(MeshError::Gmsh)?;

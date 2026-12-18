@@ -28,7 +28,8 @@ pub use measure::{
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
 };
 pub use section::{
-    CROSSES_AXIS, SectionShape, mesh_section, plane_from_axis, section_shape, suggest_axes,
+    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
+    suggest_axes,
 };
 pub use session::{is_available, library_path, wait_idle};
 pub use volume::{

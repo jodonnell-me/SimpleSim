@@ -147,6 +147,8 @@ pub struct Api {
     pub occ_synchronize: unsafe extern "C" fn(Ierr),
     /// `gmshModelOccRemove`: (dim, tag) pairs, count, recursive.
     pub occ_remove: unsafe extern "C" fn(*const c_int, usize, c_int, Ierr),
+    /// `gmshModelOccMirror`: (dim, tag) pairs, count, plane a, b, c, d.
+    pub occ_mirror: unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, f64, Ierr),
     /// `gmshModelOccCopy`: (dim, tag) pairs, count, output pairs, output count.
     pub occ_copy: unsafe extern "C" fn(*const c_int, usize, *mut *mut c_int, *mut usize, Ierr),
     // Profile building blocks (points, lines, wires, surfaces, extrusion, loft); used
@@ -246,6 +248,7 @@ impl Api {
             occ_synchronize: sym!("gmshModelOccSynchronize"),
             occ_remove: sym!("gmshModelOccRemove"),
             occ_copy: sym!("gmshModelOccCopy"),
+            occ_mirror: sym!("gmshModelOccMirror"),
             occ_add_point: sym!("gmshModelOccAddPoint"),
             occ_add_line: sym!("gmshModelOccAddLine"),
             occ_add_curve_loop: sym!("gmshModelOccAddCurveLoop"),

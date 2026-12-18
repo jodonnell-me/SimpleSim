@@ -735,6 +735,21 @@ impl Session {
             .collect())
     }
 
+    /// Reflect OpenCASCADE entities in place across the plane a·x + b·y + c·z + d = 0.
+    pub fn occ_mirror(
+        &mut self,
+        entities: &[(i32, i32)],
+        plane: [f64; 4],
+    ) -> Result<(), MeshError> {
+        let flat: Vec<c_int> = entities.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let [a, b, c, d] = plane;
+        let mut ierr = 0;
+        // SAFETY: `flat` holds (dim, tag) pairs and outlives the call; the plane
+        // coefficients are plain numbers.
+        unsafe { (self.api.occ_mirror)(flat.as_ptr(), flat.len(), a, b, c, d, &mut ierr) };
+        self.check(ierr)
+    }
+
     /// Add a flat OpenCASCADE surface bounded by the closed polygon through `points`
     /// (mm, all on one plane); returns the surface tag.
     pub fn occ_add_polygon_surface(&mut self, points: &[[f64; 3]]) -> Result<i32, MeshError> {

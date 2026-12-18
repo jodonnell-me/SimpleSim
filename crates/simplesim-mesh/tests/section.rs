@@ -14,8 +14,8 @@ use simplesim_core::{
     Section, SectionId, SectionSource, StepFile, Vec3,
 };
 use simplesim_mesh::{
-    CROSSES_AXIS, MeshError, Solid, build_step, import_cad, mesh_section, section_shape,
-    suggest_axes,
+    CROSSES_AXIS, MeshError, NOT_SYMMETRIC_NOTE, Solid, build_step, import_cad, mesh_section,
+    section_shape, suggest_axes,
 };
 
 fn gmsh_ready() -> bool {
@@ -368,6 +368,61 @@ fn plate_mesh_tri3_and_tri6() {
         &RunControl::new(),
     );
     assert!(matches!(r, Err(MeshError::Input(m)) if m.contains("no longer matches")));
+
+    // A stored edge that the cut no longer has (the stored list is longer) is refused too.
+    let mut longer = shape.edges.clone();
+    let mut gone = longer[0].clone();
+    gone.id = simplesim_core::EdgeId(shape.edges.len() as u32 + 1);
+    longer.push(gone);
+    sec.edges = Arc::new(longer);
+    let r = mesh_section(
+        &part,
+        &sec,
+        &settings(ElementOrder::Linear, MeshSize::Auto),
+        &RunControl::new(),
+    );
+    assert!(matches!(r, Err(MeshError::Input(m)) if m.contains("no longer matches")));
+}
+
+#[test]
+fn point_symmetric_shape_keeps_the_near_half_with_a_note() {
+    if !gmsh_ready() {
+        return;
+    }
+    // A parallelogram prism: point-symmetric about the origin, so both sides of the Y axis
+    // have the same area, but it is not its own mirror image across that axis.
+    let part = part_from(
+        "parallelogram.step",
+        &Solid::prism(
+            vec![[-20.0, -5.0], [0.0, -5.0], [20.0, 5.0], [0.0, 5.0]],
+            0.0,
+            10.0,
+        ),
+    );
+    let source = SectionSource::Plane {
+        origin: v(0.0, 0.0, 5.0),
+        normal: v(0.0, 0.0, 1.0),
+    };
+    let axis = Axis {
+        origin: v(0.0, 0.0, 5.0),
+        direction: v(0.0, 1.0, 0.0),
+    };
+    let shape = section_shape(&part, &source, &xy_axes(), Some(&axis)).expect("near half");
+    // The near side (x ≥ 0) is the triangle (0, −5), (20, 5), (0, 5): area 100.
+    assert!(rel(shape.area, 100.0) < 1e-9, "area {}", shape.area);
+    assert_eq!(shape.edges.len(), 3);
+    assert_eq!(shape.notes, vec![NOT_SYMMETRIC_NOTE.to_string()]);
+    let sec = section(&part, source, xy_axes(), Some(axis));
+    let m = mesh_section(
+        &part,
+        &sec,
+        &settings(ElementOrder::Linear, MeshSize::Auto),
+        &RunControl::new(),
+    )
+    .expect("mesh");
+    assert_eq!(m.notes, vec![NOT_SYMMETRIC_NOTE.to_string()]);
+    let frame = m.plane.expect("plane");
+    assert!(m.nodes.iter().all(|p| local(&frame, *p)[0] >= 0.0));
 }
 
 #[test]
@@ -380,6 +435,7 @@ fn tube_cut_through_axis_one_wall_or_two() {
     // Axisymmetric: one wall, 30 × 200.
     let axi = section_shape(&part, &source, &axes, Some(&axis)).expect("axisymmetric");
     assert!(rel(axi.area, 30.0 * 200.0) < 1e-9, "area {}", axi.area);
+    assert!(axi.notes.is_empty(), "{:?}", axi.notes);
     assert_eq!(axi.edges.len(), 4);
     assert!(
         axi.edges
@@ -429,13 +485,22 @@ fn axis_crossing_is_refused_and_a_bar_on_the_axis_is_allowed() {
     let err = section_shape(&part, &across, &xy_axes(), Some(&axis));
     assert_eq!(err, Err(MeshError::Input(CROSSES_AXIS.into())));
 
-    // A solid bar off the axis but crossing it: refused.
+    // A solid bar off the axis but crossing it: the near side is kept, with a note.
     let bar = part_from(
         "bar.step",
         &Solid::cuboid([-10.0, -10.0, 0.0], [40.0, 20.0, 100.0]),
     );
     let (through, _, _) = tube_cut();
-    let err = section_shape(&bar, &through, &axes, Some(&axis));
+    let near = section_shape(&bar, &through, &axes, Some(&axis)).expect("near side");
+    assert!(rel(near.area, 30.0 * 100.0) < 1e-9, "area {}", near.area);
+    assert_eq!(near.notes, vec![NOT_SYMMETRIC_NOTE.to_string()]);
+
+    // Nothing on the near side: refused.
+    let far_bar = part_from(
+        "far.step",
+        &Solid::cuboid([-40.0, -10.0, 0.0], [30.0, 20.0, 100.0]),
+    );
+    let err = section_shape(&far_bar, &through, &axes, Some(&axis));
     assert_eq!(err, Err(MeshError::Input(CROSSES_AXIS.into())));
 
     // A solid round bar on the axis: allowed, and the kept half touches the axis.
@@ -445,6 +510,7 @@ fn axis_crossing_is_refused_and_a_bar_on_the_axis_is_allowed() {
     );
     let shape = section_shape(&round, &through, &axes, Some(&axis)).expect("round bar");
     assert!(rel(shape.area, 20.0 * 100.0) < 1e-9);
+    assert!(shape.notes.is_empty(), "{:?}", shape.notes);
     let sec = section(&round, through, axes, Some(axis));
     let m = mesh_section(
         &round,

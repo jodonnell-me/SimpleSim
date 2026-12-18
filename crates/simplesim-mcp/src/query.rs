@@ -10,7 +10,9 @@ use crate::units::{quantity, shown, shown_vec, vector};
 use serde_json::{Value, json};
 use simplesim_core::hot_spots::{Extreme, hot_spots};
 use simplesim_core::model::Dimension;
-use simplesim_core::results_sampling::{PathSpec, ResultField, sample_path, sample_points};
+use simplesim_core::results_sampling::{
+    PathSpec, PointValue, ResultField, sample_path, sample_points,
+};
 use simplesim_core::section_forces::section_forces;
 use simplesim_core::{DisplayUnits, Quantity};
 
@@ -32,7 +34,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     vec![
         tool(
             "sample_points",
-            "Reads a result of the last run at points. A point outside the part has no value (null), never 0. 2D studies: the point is taken into the 2D plane (axisymmetric: its distance from the axis). Changes nothing.",
+            "Reads a result of the last run at points. A point outside the part has no value (null), never 0. A point just outside (up to 5 % of an element's size, e.g. on a curved face) gets the nearest element's value with near_boundary: true and a note. 2D studies: the point is taken into the 2D plane (axisymmetric: its distance from the axis). Changes nothing.",
             json!({
                 "study": study_schema(),
                 "field": field_schema(),
@@ -42,7 +44,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "sample_path",
-            "Reads a result of the last run along a straight line from start to end (or along a chain of points), with evenly spaced points; gives the distance along the path and the value. Points outside the part have no value (gaps), never 0. Changes nothing.",
+            "Reads a result of the last run along a straight line from start to end (or along a chain of points), with evenly spaced points; gives the distance along the path and the value. Points outside the part have no value (gaps), never 0; points just outside (up to 5 % of an element's size) get the nearest element's value with near_boundary: true. Changes nothing.",
             json!({
                 "study": study_schema(),
                 "field": field_schema(),
@@ -55,7 +57,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "section_forces",
-            "Cuts the part at evenly spaced stations from start to end, each cut square to the line, and gives the force and moment carried across each cut: axial force (positive = tension), two shear forces, torque and two bending moments about the cut's centre, in the cut's axes (axis_2 is world Z made square to the line, or world X for a vertical line; axis_1 = axis_2 x line). These are what the part beyond the cut puts on the part before it. 2D: only axial force, in-plane shear (shear_1) and in-plane bending (bending_2); plane strain gives values per 1 mm of thickness; axisymmetric studies are refused. Changes nothing.",
+            "Cuts the part at evenly spaced stations from start to end, each cut square to the line, and gives the force and moment carried across each cut: axial force (positive = tension), two shear forces, torque and two bending moments about the cut's centre, in the cut's axes (axis_2 is world Z made square to the line, or world X for a vertical line; axis_1 = axis_2 x line). These are what the part beyond the cut puts on the part before it. 2D: only axial force, in-plane shear (shear_1) and in-plane bending (bending_2); plane strain gives values per 1 mm of thickness; axisymmetric studies are refused. The forces come from the averaged nodal stress, so a force that statics says is zero (e.g. the axial force of a pure-bending cut) shows a small value: recovery error that falls as the mesh gets finer. Changes nothing.",
             json!({
                 "study": study_schema(),
                 "start": vector_schema("Start point"),
@@ -144,6 +146,31 @@ fn field_value(units: DisplayUnits, field: ResultField, v: f64) -> Value {
     }
 }
 
+/// One sample row: `value` (null outside the part) and `near_boundary` (true when the
+/// point is just outside and the value is the nearest element's), with a note then.
+fn sample_row(
+    units: DisplayUnits,
+    field: ResultField,
+    mut row: Value,
+    v: Option<PointValue>,
+) -> Value {
+    match v {
+        None => {
+            row["value"] = Value::Null;
+            row["near_boundary"] = json!(false);
+            row["note"] = json!("Outside the part.");
+        }
+        Some(v) => {
+            row["value"] = field_value(units, field, v.value);
+            row["near_boundary"] = json!(!v.inside);
+            if !v.inside {
+                row["note"] = json!("Just outside the part; value taken from the nearest element.");
+            }
+        }
+    }
+    row
+}
+
 fn tool_sample_points(state: &mut State, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let field = field_arg(args)?;
@@ -154,21 +181,25 @@ fn tool_sample_points(state: &mut State, args: &Value) -> ToolResult {
     let units = state.units();
     let values = sample_points(results, field, &points)?;
     let outside = values.iter().filter(|v| v.is_none()).count();
+    let near = values.iter().flatten().filter(|v| !v.inside).count();
     let samples: Vec<Value> = points
         .iter()
         .zip(&values)
         .map(|(p, v)| {
-            json!({
-                "point": shown_vec(units, Quantity::Length, *p),
-                "value": v.map(|v| field_value(units, field, v)),
-            })
+            sample_row(
+                units,
+                field,
+                json!({"point": shown_vec(units, Quantity::Length, *p)}),
+                *v,
+            )
         })
         .collect();
     let message = format!(
-        "{} at {} point(s); {} outside the part.",
+        "{} at {} point(s); {} outside the part; {} just outside (value taken from the nearest element).",
         field.label(),
         points.len(),
-        outside
+        outside,
+        near
     );
     Ok((
         message,
@@ -192,21 +223,30 @@ fn tool_sample_path(state: &mut State, args: &Value) -> ToolResult {
     let units = state.units();
     let samples = sample_path(results, field, &path)?;
     let gaps = samples.iter().filter(|s| s.value.is_none()).count();
+    let near = samples
+        .iter()
+        .filter(|s| s.value.is_some_and(|v| !v.inside))
+        .count();
     let rows: Vec<Value> = samples
         .iter()
         .map(|s| {
-            json!({
-                "distance": shown(units, Quantity::Length, s.distance),
-                "point": shown_vec(units, Quantity::Length, s.point),
-                "value": s.value.map(|v| field_value(units, field, v)),
-            })
+            sample_row(
+                units,
+                field,
+                json!({
+                    "distance": shown(units, Quantity::Length, s.distance),
+                    "point": shown_vec(units, Quantity::Length, s.point),
+                }),
+                s.value,
+            )
         })
         .collect();
     let message = format!(
-        "{} along the path at {} points; {} outside the part (gaps).",
+        "{} along the path at {} points; {} outside the part (gaps); {} just outside (value taken from the nearest element).",
         field.label(),
         samples.len(),
-        gaps
+        gaps,
+        near
     );
     Ok((
         message,

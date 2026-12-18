@@ -721,6 +721,17 @@ impl ResultField {
     }
 }
 
+/// A result read at one point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointValue {
+    /// The value (the field's units).
+    pub value: f64,
+    /// True when the point is inside an element. False when it is just outside the part
+    /// (within [`BOUNDARY_TOLERANCE`], e.g. on a curved face) and the value is taken from
+    /// the nearest element: callers show this, never hide it.
+    pub inside: bool,
+}
+
 /// Reads one result field at points inside a mesh (build once, sample many points).
 #[derive(Debug, Clone)]
 pub struct FieldSampler<'a> {
@@ -748,14 +759,19 @@ impl<'a> FieldSampler<'a> {
         })
     }
 
-    /// The field's value at `p` (mm), or `None` if the point is outside the part.
-    pub fn at(&self, p: Point) -> Option<f64> {
+    /// The field's value at `p` (mm), or `None` if the point is outside the part (more
+    /// than [`BOUNDARY_TOLERANCE`] outside every element). A point just outside (within
+    /// that allowance) gets the nearest element's value with `inside = false`.
+    pub fn at(&self, p: Point) -> Option<PointValue> {
         let loc = self.locator.locate(p)?;
         let v = loc.value(&self.values);
-        Some(match self.yield_strength {
-            Some(sy) if v > 0.0 => sy / v,
-            Some(_) => f64::INFINITY,
-            None => v,
+        Some(PointValue {
+            value: match self.yield_strength {
+                Some(sy) if v > 0.0 => sy / v,
+                Some(_) => f64::INFINITY,
+                None => v,
+            },
+            inside: loc.inside,
         })
     }
 
@@ -765,12 +781,13 @@ impl<'a> FieldSampler<'a> {
     }
 }
 
-/// `field` read at each of `points` (mm); `None` for points outside the part.
+/// `field` read at each of `points` (mm); `None` for points outside the part, and
+/// `inside = false` for points just outside that read the nearest element.
 pub fn sample_points(
     results: &RunResults,
     field: ResultField,
     points: &[Point],
-) -> Result<Vec<Option<f64>>, String> {
+) -> Result<Vec<Option<PointValue>>, String> {
     if points.len() > MAX_POINTS {
         return Err(format!("Ask for at most {MAX_POINTS} points at a time."));
     }
@@ -812,8 +829,9 @@ pub struct PathSample {
     pub distance: f64,
     /// The point (mm).
     pub point: Point,
-    /// The value there; `None` where the path is outside the part (a gap, not a zero).
-    pub value: Option<f64>,
+    /// The value there; `None` where the path is outside the part (a gap, not a zero);
+    /// `inside = false` where it is just outside and reads the nearest element.
+    pub value: Option<PointValue>,
 }
 
 impl PathSpec {
@@ -1326,7 +1344,8 @@ mod tests {
             match p.value {
                 Some(v) => {
                     assert!(inside, "value outside at x = {}", p.point[0]);
-                    assert!((v - linear(p.point)).abs() < 1e-10);
+                    assert!(v.inside);
+                    assert!((v.value - linear(p.point)).abs() < 1e-10);
                 }
                 None => assert!(!inside, "gap inside at x = {}", p.point[0]),
             }
@@ -1413,7 +1432,17 @@ mod tests {
                 .contains("axisymmetric")
         );
         let fos = sample_points(&r, ResultField::FactorOfSafety, &[[1.0; 3]]).unwrap();
-        assert!((fos[0].unwrap() - 2.5).abs() < 1e-12);
+        assert!((fos[0].unwrap().value - 2.5).abs() < 1e-12);
+        // Just outside a face: the nearest element's value, marked not inside.
+        let near = sample_points(
+            &r,
+            ResultField::StressXX,
+            &[[2.01, 1.0, 1.0], [1.0; 3], [3.0, 1.0, 1.0]],
+        )
+        .unwrap();
+        assert_eq!(near[0].map(|v| v.inside), Some(false));
+        assert_eq!(near[1].map(|v| v.inside), Some(true));
+        assert!(near[2].is_none());
         r.yield_strength = None;
         assert!(ResultField::FactorOfSafety.values(&r).is_err());
     }

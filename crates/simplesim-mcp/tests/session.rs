@@ -444,6 +444,20 @@ fn a_cantilever_from_import_to_results() {
         pts["samples"][1]["value"].is_null(),
         "outside point has no value"
     );
+    assert_eq!(pts["samples"][0]["near_boundary"], false);
+    assert_eq!(pts["samples"][1]["near_boundary"], false);
+    // 0.05 mm past the tip face (well under 5 % of a 5 mm element): flagged, not hidden.
+    let near = c.ok(
+        "sample_points",
+        json!({"field": "uz", "points": [{"x": 200.05, "y": 10, "z": 10, "unit": "mm"}]}),
+    );
+    assert_eq!(near["samples"][0]["near_boundary"], true);
+    assert!(
+        near["samples"][0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("nearest element")
+    );
     let path = c.ok(
         "sample_path",
         json!({"start": {"x": -10, "y": 10, "z": 10, "unit": "mm"},

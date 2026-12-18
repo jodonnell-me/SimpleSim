@@ -22,6 +22,13 @@
 //! Z), **e₁** = **e₂** × **n**, so (**e₁**, **e₂**, **n**) is right-handed. 2D: **e₂** is
 //! the section plane's normal and **e₁** = **e₂** × **n** lies in the plane.
 //!
+//! **Accuracy.** The forces come from the averaged nodal stress, which is not in exact
+//! equilibrium, so a resultant that statics says is zero shows a small value. This is
+//! stress-recovery error and falls as the mesh gets finer: on a 200 × 20 × 20 mm Tet10
+//! cantilever with a 1000 N tip load, the axial force on a pure-bending cut at x = 103 mm
+//! is 79, 39 and 19 N with 20, 40 and 60 elements along the beam (shear and moment stay
+//! within 1.2 % and 0.01 %; see `simplesim-solver/tests/section_forces.rs`).
+//!
 //! The stress used is the nodal (averaged) stress of the run, read inside each element
 //! with its shape functions (Tet10 / Tri6: quadratic; Tet4 / Tri3: linear). Each element
 //! is cut by its straight corner shape (curved Tet10 / Tri6 sides are cut as straight).

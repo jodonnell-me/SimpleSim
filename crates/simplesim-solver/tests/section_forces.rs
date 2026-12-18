@@ -50,7 +50,8 @@ fn cantilever_shear_and_moment_diagrams_tet10() {
         13,
     )
     .unwrap();
-    let (mut worst_v, mut worst_m, mut worst_n, mut worst_t) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    let (mut worst_v, mut worst_m, mut worst_n, mut worst_t, mut worst_v1) =
+        (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for st in &stations {
         let x = st.point[0];
         let f = st.forces.expect("the cut crosses the beam");
@@ -74,6 +75,7 @@ fn cantilever_shear_and_moment_diagrams_tet10() {
         worst_m = worst_m.max(em);
         worst_n = worst_n.max(f.axial.abs() / p.abs());
         worst_t = worst_t.max(f.torque.unwrap().abs() / (p.abs() * l));
+        worst_v1 = worst_v1.max(f.shear_1.abs() / p.abs());
     }
     println!(
         "cantilever Tet10: worst shear error {:.3} %, worst moment error {:.3} %, \
@@ -83,6 +85,13 @@ fn cantilever_shear_and_moment_diagrams_tet10() {
     );
     assert!(worst_v < 0.02, "shear error {worst_v}");
     assert!(worst_m < 0.03, "moment error {worst_m}");
+    // Regression ceilings, not issue tolerances: observed bounds of the recovery error of
+    // the averaged nodal stress on this mesh (|N| up to 8.9 % of |P|, |V1| up to 0.29 %,
+    // |T| up to 3.8e-7 |P| L at the time of writing). These forces are zero by statics;
+    // the ceilings catch a regression, they do not claim accuracy.
+    assert!(worst_n < 0.15, "axial force / |P| {worst_n}");
+    assert!(worst_v1 < 0.01, "off-axis shear / |P| {worst_v1}");
+    assert!(worst_t < 1e-4, "torque / (|P| L) {worst_t}");
 }
 
 /// Bar 100 × 10 × 10 mm in tension, F = 10 000 N on x = 100, held by the test-only

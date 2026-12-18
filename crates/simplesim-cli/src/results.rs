@@ -4,7 +4,9 @@
 
 use simplesim_core::hot_spots::{Extreme, hot_spots};
 use simplesim_core::model::Dimension;
-use simplesim_core::results_sampling::{PathSpec, ResultField, sample_path, sample_points};
+use simplesim_core::results_sampling::{
+    PathSpec, PointValue, ResultField, sample_path, sample_points,
+};
 use simplesim_core::run::{Point, RunResults};
 use simplesim_core::section_forces::section_forces;
 use std::fmt::Write as _;
@@ -81,6 +83,19 @@ fn value_text(field: ResultField, v: f64) -> String {
     }
 }
 
+/// A sampled value, "outside the part", or the value with "(just outside the part, value
+/// taken from the nearest element)".
+fn sampled_text(field: ResultField, v: Option<PointValue>) -> String {
+    match v {
+        None => "outside the part".into(),
+        Some(v) if v.inside => value_text(field, v.value),
+        Some(v) => format!(
+            "{} (just outside the part, value taken from the nearest element)",
+            value_text(field, v.value)
+        ),
+    }
+}
+
 fn point_text(p: Point) -> String {
     format!("({:.4}, {:.4}, {:.4}) mm", p[0], p[1], p[2])
 }
@@ -96,7 +111,7 @@ pub(crate) fn query_text(
     match query {
         Query::Point(p) => {
             let v = sample_points(results, field, &[*p])?;
-            let shown = v[0].map_or("outside the part".to_string(), |v| value_text(field, v));
+            let shown = sampled_text(field, v[0]);
             let _ = writeln!(text, "{} at {}: {shown}", field.label(), point_text(*p));
         }
         Query::Path(points) => {
@@ -122,9 +137,7 @@ pub(crate) fn query_text(
             );
             let _ = writeln!(text, "distance (mm)\tx (mm)\ty (mm)\tz (mm)\tvalue");
             for s in samples {
-                let v = s
-                    .value
-                    .map_or("outside".to_string(), |v| value_text(field, v));
+                let v = sampled_text(field, s.value);
                 let _ = writeln!(
                     text,
                     "{:.4}\t{:.4}\t{:.4}\t{:.4}\t{v}",

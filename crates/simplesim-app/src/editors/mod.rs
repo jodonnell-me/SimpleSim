@@ -461,28 +461,31 @@ pub fn close_for_panel(app: &mut SimpleSimApp) {
 /// box starts (the middle of the part).
 fn open_mesh(app: &mut SimpleSimApp) {
     open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s)));
-    let units = app.doc.project().display_units;
     let bounds = app.view.gpu.bounds;
     let Some(study) = app.doc.active_study() else {
         return;
     };
     let project = app.doc.project();
-    let (auto, approximate) = if study.dimension.is_2d() {
-        let diag = study
+    let two_d = study.dimension.is_2d();
+    // 2D: the plain rule from the outline (no Gmsh). 3D: the mesher's own size, read on
+    // another thread (Gmsh may be busy with a run), so the editor opens at once.
+    let auto_2d = two_d.then(|| {
+        study
             .section
             .and_then(|s| project.section(s))
-            .and_then(|s| outline_diagonal(&s.edges));
-        (diag.map(simplesim_mesh::auto_size), true)
-    } else {
-        let auto = study
-            .part
-            .and_then(|p| project.part(p))
-            .and_then(|part| simplesim_mesh::automatic_element_size(part).ok());
-        (auto, false)
-    };
-    let two_d = study.dimension.is_2d();
+            .and_then(|s| outline_diagonal(&s.edges))
+            .map(simplesim_mesh::auto_size)
+    });
+    let part = (!two_d)
+        .then(|| study.part.and_then(|p| project.part(p)).cloned())
+        .flatten();
     if let Some(Editor::Mesh(m)) = app.setup.editor.as_mut() {
-        m.set_auto_size(auto, approximate, units);
+        if let Some(auto) = auto_2d {
+            m.set_auto_size(auto, true);
+        }
+        if let Some(part) = &part {
+            m.start_auto(part);
+        }
         if !two_d && let Some((lo, hi)) = bounds {
             let c = (lo + hi) * 0.5;
             m.set_anchor([f64::from(c.x), f64::from(c.y), f64::from(c.z)]);

@@ -87,11 +87,12 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
             let d = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
             (d > 0.0).then(|| simplesim_mesh::auto_size(d))
         });
-        editor.set_auto_size(auto, true, units);
+        editor.set_auto_size(auto, true);
     } else if let Some(p) = &part_ref {
-        editor.set_auto_size(simplesim_mesh::automatic_element_size(p).ok(), false, units);
+        editor.set_auto_size(simplesim_mesh::automatic_element_size(p).ok(), false);
     }
     editor.slider = 0.62;
+    editor.touched = true;
     let auto = editor.auto_size.unwrap_or(4.0);
     let (lo, hi) = display
         .as_ref()

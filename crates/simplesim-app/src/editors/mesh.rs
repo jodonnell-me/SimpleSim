@@ -10,7 +10,8 @@
 //! is not built.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{Color32, DragValue, Painter, Pos2, RichText, Slider, Stroke, Ui};
 use simplesim_core::{
@@ -18,6 +19,7 @@ use simplesim_core::{
     MeshSize, PartId, Project, Quantity, SectionId, Study, Target, Vec3,
 };
 
+use super::section::BgJob;
 use super::{Click, Verdict, header};
 use crate::settings::UiMode;
 use crate::summary::fmt_number;
@@ -189,15 +191,42 @@ struct Estimate {
     key: String,
     /// The answer of the job, once it has one.
     slot: Arc<Mutex<Option<Result<usize, String>>>>,
-    /// The last good count and the key it was for.
+    /// The last good count.
     shown: Option<usize>,
+    /// A job is running (only one at a time).
+    running: bool,
+}
+
+/// The automatic size being read from the part on another thread.
+#[derive(Default)]
+struct AutoJob(Option<BgJob<Result<f64, String>>>);
+
+impl std::fmt::Debug for AutoJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "AutoJob({})",
+            if self.0.is_some() { "running" } else { "idle" }
+        )
+    }
+}
+
+/// Automatic sizes already read, by the hash of the part's CAD file.
+fn auto_cache() -> &'static Mutex<HashMap<String, f64>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
 }
 
 /// The state of the Mesh editor.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct MeshEditor {
     /// The element order chosen.
     pub element: ElementOrder,
+    /// The overall size as stored when the editor opened. It stays what OK sets until the
+    /// user moves the slider or types (`touched`), so OK without edits changes nothing.
+    pub stored: MeshSize,
+    /// The user changed the overall size.
+    pub touched: bool,
     /// Slider position, 0 (Coarse) to 1 (Fine); [`CENTRE`] is Automatic.
     pub slider: f64,
     /// "Type a size instead" is on.
@@ -221,6 +250,7 @@ pub struct MeshEditor {
     /// A point near the part, where a new ball or box starts (mm).
     pub anchor: [f64; 3],
     estimate: Estimate,
+    auto_job: AutoJob,
 }
 
 impl MeshEditor {
@@ -240,6 +270,8 @@ impl MeshEditor {
         };
         let mut editor = Self {
             element: settings.element,
+            stored: settings.size,
+            touched: false,
             slider: CENTRE,
             typed,
             typed_text,
@@ -252,6 +284,7 @@ impl MeshEditor {
             section: study.section,
             anchor: [0.0; 3],
             estimate: Estimate::default(),
+            auto_job: AutoJob::default(),
         };
         if editor.two_d
             && let Some((origin, _)) = study
@@ -264,18 +297,65 @@ impl MeshEditor {
         editor
     }
 
-    /// Tells the editor the automatic size (mm). A size already set that lies within the
-    /// slider's range (3 times coarser to 4 times finer) goes back on the slider.
-    pub fn set_auto_size(&mut self, auto: Option<f64>, approximate: bool, units: DisplayUnits) {
+    /// Tells the editor the automatic size (mm). A stored size within the slider's range
+    /// (3 times coarser to 4 times finer) is shown on the slider; the stored size itself is
+    /// not changed (see [`Self::stored`]).
+    pub fn set_auto_size(&mut self, auto: Option<f64>, approximate: bool) {
         self.auto_size = auto.filter(|a| *a > 0.0 && a.is_finite());
         self.auto_is_approximate = approximate;
-        if self.typed
-            && let Some(a) = self.auto_size
-            && let Some(size) = self.typed_size_mm(units)
-            && let Some(s) = factor_slider(size / a)
+        if self.touched {
+            return;
+        }
+        if let Some(a) = self.auto_size {
+            match self.stored {
+                MeshSize::Value { size } => {
+                    if let Some(s) = factor_slider(size / a) {
+                        self.slider = s;
+                        self.typed = false;
+                    }
+                }
+                MeshSize::Auto => self.slider = CENTRE,
+            }
+        }
+    }
+
+    /// Starts reading the automatic size of `part` on another thread (the answer is
+    /// picked up by [`Self::poll_auto`]); a size read before for the same CAD file is used
+    /// at once.
+    pub fn start_auto(&mut self, part: &simplesim_core::Part) {
+        if let Ok(cache) = auto_cache().lock()
+            && let Some(a) = cache.get(&part.step.sha256)
         {
-            self.slider = s;
-            self.typed = false;
+            self.set_auto_size(Some(*a), false);
+            return;
+        }
+        let part = part.clone();
+        self.auto_job = AutoJob(BgJob::start("auto-size", move || {
+            let r = simplesim_mesh::automatic_element_size(&part).map_err(|e| e.to_string());
+            if let (Ok(a), Ok(mut c)) = (&r, auto_cache().lock()) {
+                c.insert(part.step.sha256.clone(), *a);
+            }
+            r
+        }));
+    }
+
+    /// Picks up the automatic size when its thread has finished. True while it is still
+    /// being read.
+    pub fn poll_auto(&mut self) -> bool {
+        let Some(job) = &self.auto_job.0 else {
+            return false;
+        };
+        match job.poll() {
+            Ok(None) => true,
+            Ok(Some(r)) => {
+                self.auto_job = AutoJob(None);
+                self.set_auto_size(r.ok(), false);
+                false
+            }
+            Err(()) => {
+                self.auto_job = AutoJob(None);
+                false
+            }
         }
     }
 
@@ -297,6 +377,9 @@ impl MeshEditor {
 
     /// The overall size the editor stands for: `Auto` at the centre of the slider.
     pub fn overall(&self, units: DisplayUnits) -> Result<MeshSize, String> {
+        if !self.touched {
+            return Ok(self.stored);
+        }
         if self.typed {
             return self
                 .typed_size_mm(units)
@@ -516,7 +599,9 @@ impl MeshEditor {
         let mut settings = self.settings(project, study).ok()?;
         settings = project.resolve_mesh_settings(&settings);
         let key = format!("{:?}{:?}", settings.size, settings.controls);
-        if key != self.estimate.key && !ui.input(|i| i.pointer.any_down()) {
+        if key != self.estimate.key && !self.estimate.running && !ui.input(|i| i.pointer.any_down())
+        {
+            self.estimate.running = true;
             self.estimate.key = key;
             self.estimate.slot = Arc::new(Mutex::new(None));
             let slot = self.estimate.slot.clone();
@@ -534,8 +619,9 @@ impl MeshEditor {
             && let Some(r) = s.take()
         {
             self.estimate.shown = r.ok();
+            self.estimate.running = false;
         }
-        if self.estimate.shown.is_none() {
+        if self.estimate.shown.is_none() || self.estimate.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(300));
         }
@@ -585,6 +671,14 @@ pub fn draw(
     verdict: &Verdict,
 ) -> Click {
     let click = header(ui, "Mesh", verdict);
+    if editor.poll_auto() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    if mode != UiMode::Advanced {
+        // A hidden local size cannot be picked into.
+        editor.selected = None;
+    }
     let units = project.display_units;
     let u = units.unit_label(Quantity::Length);
     ui.add_space(4.0);
@@ -608,7 +702,12 @@ pub fn draw(
     ui.add_enabled_ui(!editor.typed && editor.auto_size.is_some(), |ui| {
         ui.horizontal(|ui| {
             ui.label("Coarse");
-            ui.add(Slider::new(&mut editor.slider, 0.0..=1.0).show_value(false));
+            if ui
+                .add(Slider::new(&mut editor.slider, 0.0..=1.0).show_value(false))
+                .changed()
+            {
+                editor.touched = true;
+            }
             ui.label("Fine");
         });
     });
@@ -654,7 +753,19 @@ pub fn draw(
                 .weak(),
         );
     }
-    ui.checkbox(&mut editor.typed, "Type a size instead");
+    let shown_mm = editor.overall_mm(units);
+    if ui
+        .checkbox(&mut editor.typed, "Type a size instead")
+        .changed()
+    {
+        editor.touched = true;
+        if editor.typed
+            && let Some(mm) = shown_mm
+        {
+            // Start from the size shown now.
+            editor.typed_text = fmt_number(units.to_display(Quantity::Length, mm));
+        }
+    }
     if editor.typed {
         if editor.typed_text.is_empty()
             && let Some(mm) = editor.overall_mm(units)
@@ -662,7 +773,12 @@ pub fn draw(
             editor.typed_text = fmt_number(units.to_display(Quantity::Length, mm));
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut editor.typed_text).desired_width(70.0));
+            if ui
+                .add(egui::TextEdit::singleline(&mut editor.typed_text).desired_width(70.0))
+                .changed()
+            {
+                editor.touched = true;
+            }
             ui.label(u);
         });
     }
@@ -680,12 +796,25 @@ pub fn draw(
             .weak(),
         );
     }
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new("Draft results are approximate. Run again at high quality to check them.")
+    if editor.element == ElementOrder::Linear {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Draft results are approximate. Run again at high quality to check them.",
+            )
             .weak(),
-    );
+        );
+    }
     click
+}
+
+/// The three entries of the "+ Add local size" menu.
+pub fn add_menu_words(two_d: bool) -> (&'static str, &'static str, &'static str) {
+    if two_d {
+        ("On edges", "In a circle", "In a rectangle")
+    } else {
+        ("On faces", "In a ball", "In a box")
+    }
 }
 
 fn draw_local_sizes(editor: &mut MeshEditor, project: &Project, ui: &mut Ui, units: DisplayUnits) {
@@ -722,11 +851,7 @@ fn draw_local_sizes(editor: &mut MeshEditor, project: &Project, ui: &mut Ui, uni
             other => other,
         };
     }
-    let (on_picks, ball, rect) = if editor.two_d {
-        ("On edges", "In a circle", "In a rectangle")
-    } else {
-        ("On faces", "In a ball", "In a box")
-    };
+    let (on_picks, ball, rect) = add_menu_words(editor.two_d);
     ui.menu_button("+ Add local size", |ui| {
         if ui.button(on_picks).clicked() {
             editor.add_on_picks(units);
@@ -823,6 +948,18 @@ pub fn draw_overlay(
         )
     };
     let u = units.unit_label(Quantity::Length);
+    // A label spot 18 points beyond `edge`, on the line from the centre through it, so
+    // the outline never runs through the text.
+    let outside = |centre: Option<Pos2>, edge: Option<Pos2>| -> Option<Pos2> {
+        let (c, e) = (centre?, edge?);
+        let dir = (e - c).normalized();
+        let dir = if dir.x.is_finite() && dir.y.is_finite() {
+            dir
+        } else {
+            egui::vec2(0.0, 1.0)
+        };
+        Some(e + dir * 18.0)
+    };
     for (i, d) in editor.drafts.iter().enumerate() {
         let colour = MeshEditor::colour(i);
         let width = if editor.selected == Some(i) { 3.0 } else { 1.8 };
@@ -847,7 +984,10 @@ pub fn draw_overlay(
                         .collect();
                     painter.add(egui::Shape::line(pts, stroke));
                 }
-                label_at = proj([centre[0], centre[1] - radius, centre[2]]);
+                label_at = outside(
+                    proj(*centre),
+                    proj([centre[0], centre[1], centre[2] - radius]),
+                );
             }
             DraftRegion::Box { min, max } => {
                 let c = |k: usize| -> [f64; 3] {
@@ -867,14 +1007,19 @@ pub fn draw_overlay(
                         }
                     }
                 }
-                label_at = proj([min[0], min[1], min[2]]);
+                let mid = [
+                    (min[0] + max[0]) / 2.0,
+                    (min[1] + max[1]) / 2.0,
+                    (min[2] + max[2]) / 2.0,
+                ];
+                label_at = outside(proj(mid), proj([min[0], min[1], min[2]]));
             }
             _ => {}
         }
         if let Some(at) = label_at {
             painter.text(
-                at + egui::vec2(0.0, 12.0),
-                egui::Align2::CENTER_TOP,
+                at,
+                egui::Align2::CENTER_CENTER,
                 text,
                 egui::FontId::proportional(13.0),
                 colour,
@@ -916,8 +1061,9 @@ mod tests {
     fn the_centre_is_automatic_and_other_positions_scale_the_automatic_size() {
         let (doc, study) = open();
         let mut e = MeshEditor::new(doc.project(), &study);
-        e.set_auto_size(Some(4.0), false, MM);
+        e.set_auto_size(Some(4.0), false);
         assert_eq!(e.overall(MM), Ok(MeshSize::Auto));
+        e.touched = true;
         e.slider = 1.0;
         assert_eq!(e.overall(MM), Ok(MeshSize::Value { size: 1.0 }));
         e.slider = 0.0;
@@ -929,6 +1075,7 @@ mod tests {
         let (doc, study) = open();
         let mut e = MeshEditor::new(doc.project(), &study);
         e.typed = true;
+        e.touched = true;
         e.typed_text = "0.5".into();
         assert_eq!(
             e.overall(DisplayUnits::MmNMpa),
@@ -945,24 +1092,15 @@ mod tests {
 
     #[test]
     fn an_existing_size_opens_on_the_slider_when_it_fits() {
-        let (mut doc, study) = open();
-        doc.apply(Command::SetMeshSettings {
-            study: study.id,
-            settings: MeshSettings {
-                size: MeshSize::Value { size: 2.0 },
-                ..MeshSettings::default()
-            },
-        })
-        .unwrap();
-        let study = doc.active_study().unwrap().clone();
+        let (doc, study) = with_size(2.0);
         let mut e = MeshEditor::new(doc.project(), &study);
         assert!(e.typed);
-        e.set_auto_size(Some(4.0), false, MM);
+        e.set_auto_size(Some(4.0), false);
         assert!(!e.typed);
         assert_eq!(e.overall(MM), Ok(MeshSize::Value { size: 2.0 }));
         // Out of range stays typed.
         let mut far = MeshEditor::new(doc.project(), &study);
-        far.set_auto_size(Some(100.0), false, MM);
+        far.set_auto_size(Some(100.0), false);
         assert!(far.typed);
     }
 
@@ -986,7 +1124,7 @@ mod tests {
         let (mut doc, study) = open();
         let before = doc.project().clone();
         let mut e = MeshEditor::new(doc.project(), &study);
-        e.set_auto_size(Some(4.0), false, MM);
+        e.set_auto_size(Some(4.0), false);
         e.add_ball(MM);
         e.add_box(MM);
         assert_eq!(e.drafts.len(), 2);
@@ -1062,6 +1200,89 @@ mod tests {
         assert!(boxed.label(MM, true).starts_with("Rectangle"));
         assert_eq!(element_text(35_212), "\u{2248} 35 000 elements");
         assert_eq!(element_text(12), "\u{2248} 12 elements");
+    }
+
+    fn with_size(size: f64) -> (Document, Study) {
+        let (mut doc, study) = open();
+        doc.apply(Command::SetMeshSettings {
+            study: study.id,
+            settings: MeshSettings {
+                size: MeshSize::Value { size },
+                ..MeshSettings::default()
+            },
+        })
+        .unwrap();
+        let study = doc.active_study().unwrap().clone();
+        (doc, study)
+    }
+
+    #[test]
+    fn opening_and_pressing_ok_without_edits_changes_nothing() {
+        // 1.2345 mm would round to 1.23 on the slider; 1.01 x Auto is within the snap
+        // of the centre; Auto stays Auto.
+        for size in [1.2345, 4.04, 0.8165] {
+            let (doc, study) = with_size(size);
+            let mut e = MeshEditor::new(doc.project(), &study);
+            assert_eq!(e.command(doc.project(), &study), Ok(None));
+            e.set_auto_size(Some(4.0), false);
+            assert_eq!(e.command(doc.project(), &study), Ok(None), "size {size}");
+            assert_eq!(e.overall(MM), Ok(MeshSize::Value { size }));
+        }
+        let (doc, study) = open();
+        let mut e = MeshEditor::new(doc.project(), &study);
+        e.set_auto_size(Some(4.0), false);
+        assert_eq!(e.command(doc.project(), &study), Ok(None));
+    }
+
+    #[test]
+    fn moving_the_slider_afterwards_does_change_the_size() {
+        let (doc, study) = with_size(1.2345);
+        let mut e = MeshEditor::new(doc.project(), &study);
+        e.set_auto_size(Some(4.0), false);
+        e.touched = true;
+        e.slider = CENTRE;
+        assert_eq!(e.overall(MM), Ok(MeshSize::Auto));
+        assert!(e.command(doc.project(), &study).unwrap().is_some());
+    }
+
+    #[test]
+    fn cancel_changes_nothing_and_simple_mode_leaves_local_sizes_alone() {
+        let (doc, study) = open();
+        let before = doc.project().clone();
+        let mut e = MeshEditor::new(doc.project(), &study);
+        e.add_ball(MM);
+        drop(e); // Cancel: the editor is simply dropped.
+        assert_eq!(doc.project(), &before);
+
+        // Drawing in Simple mode deselects and keeps every draft as it is.
+        let mut e = MeshEditor::new(doc.project(), &study);
+        e.add_ball(MM);
+        e.add_on_picks(MM);
+        let drafts = e.drafts.clone();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            draw(
+                &mut e,
+                doc.project(),
+                Some(&study),
+                ui,
+                UiMode::Simple,
+                &Ok(None),
+            );
+        });
+        out.textures_delta.clear();
+        assert_eq!(e.selected, None);
+        assert_eq!(e.drafts, drafts);
+        assert!(e.faces().is_none());
+    }
+
+    #[test]
+    fn the_add_menu_words_follow_the_study_kind() {
+        assert_eq!(add_menu_words(false), ("On faces", "In a ball", "In a box"));
+        assert_eq!(
+            add_menu_words(true),
+            ("On edges", "In a circle", "In a rectangle")
+        );
     }
 
     #[test]

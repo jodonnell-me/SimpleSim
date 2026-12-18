@@ -174,7 +174,8 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
     square to the normal, gives the other of the two.
   An axis closer than 1° to the main direction is refused
   (`orthotropic::PARALLEL_LIMIT_DEG`). `SetMaterialOrientation { cell, orientation }`
-  works the vectors out (`orthotropic::resolve_orientation`). `cell_summary` names the
+  works the vectors out (`orthotropic::resolve_orientation`). The directions only change
+  results (the inputs hash, "needs re-run") when the cell's material is orthotropic. `cell_summary` names the
   direction for an orthotropic material ("Pine (orthotropic), direction 1 along X,
   layers stacked in Z").
 - `source`: built-in or user. Built-in materials carry a source note for every value.
@@ -227,7 +228,9 @@ kind = force { vector or normal, total | per face } | pressure { value }
 ```
 A remote load's `connection` (file version 4) says how the point is joined to its faces:
 `rigid` (default; the faces move as one rigid body with the point) or `flexible` (the
-faces may deform). The solver refuses flexible until issue #153.
+faces may deform). The solver refuses flexible until issue #153. A rigid connection is
+left out when saved (like `free_parts: stop`), so version 3 remote loads keep their
+inputs hash.
 Every item has a user-editable **name** and a **suppress** switch (temporarily off).
 
 ### Mesh settings

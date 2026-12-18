@@ -1173,9 +1173,16 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
             let d = present(args, "edge_direction")
                 .and_then(Value::as_object)
                 .ok_or_else(|| "Source edge needs \"edge_direction\" (x, y, z).".to_string())?;
-            let c = |k: &str| d.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let c = |k: &str| -> Result<f64, String> {
+                d.get(k)
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        format!("\"edge_direction\" needs \"{k}\" as a number (give x, y and z).")
+                    })
+            };
             OrientationSource::Edge {
-                direction: simplesim_core::Vec3::new(c("x"), c("y"), c("z")),
+                direction: simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?),
                 stacked: part_axis(args, "stacked", PartAxis::Z)?,
             }
         }

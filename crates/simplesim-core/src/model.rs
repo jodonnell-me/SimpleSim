@@ -596,8 +596,9 @@ pub enum LoadKind {
         /// Point mass (t).
         mass: Option<f64>,
         /// How the point is joined to the faces. Added in file format version 4
-        /// (older files: rigid).
-        #[serde(default)]
+        /// (older files: rigid). Left out when saved while it is rigid, so a remote
+        /// load from a version 3 file keeps its inputs hash.
+        #[serde(default, skip_serializing_if = "RemoteConnection::is_rigid")]
         connection: RemoteConnection,
     },
 }
@@ -612,6 +613,13 @@ pub enum RemoteConnection {
     /// The faces may deform; the load is shared out so that it adds up to the same
     /// force and moment about the point.
     Flexible,
+}
+
+impl RemoteConnection {
+    /// True for [`RemoteConnection::Rigid`] (the default).
+    pub fn is_rigid(&self) -> bool {
+        *self == Self::Rigid
+    }
 }
 
 impl LoadKind {

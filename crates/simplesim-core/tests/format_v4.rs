@@ -462,9 +462,41 @@ fn default_orientation_and_settings_do_not_change_an_isotropic_hash() {
         material: material("Steel", None),
     })
     .unwrap();
+    let before = mark_up_to_date(&mut t.s);
+    t.s = Session::new(before.clone());
     let p = t.s.project();
     assert!(p.material_cell(t.cell).unwrap().orientation.is_default());
-    assert!(study_inputs_hash(p, t.study).is_some());
+    let h0 = study_inputs_hash(p, t.study).unwrap();
+    // A different direction for an isotropic material: same hash, no re-run needed.
+    t.s.apply(Command::SetMaterialOrientation {
+        cell: t.cell,
+        orientation: OrientationSource::PartAxes {
+            direction1: PartAxis::Z,
+            stacked: PartAxis::Y,
+        },
+    })
+    .unwrap();
+    let p = t.s.project();
+    assert!(!p.material_cell(t.cell).unwrap().orientation.is_default());
+    assert_eq!(study_inputs_hash(p, t.study).unwrap(), h0);
+    for st in [t.study, t.other] {
+        assert_eq!(p.study(st).unwrap().status, StudyStatus::UpToDate);
+    }
+    // Explicit default settings and a rigid remote load hash as if the fields did not
+    // exist (they are left out); a flexible one changes the hash.
+    let remote = |connection| LoadKind::Remote {
+        point: Vec3::new(0.0, 0.0, 100.0),
+        force: Vec3::new(10.0, 0.0, 0.0),
+        moment: Vec3::default(),
+        mass: None,
+        connection,
+    };
+    let rigid = serde_json::to_value(remote(RemoteConnection::Rigid)).unwrap();
+    assert!(rigid.get("connection").is_none(), "{rigid}");
+    assert_eq!(
+        serde_json::to_value(remote(RemoteConnection::Flexible)).unwrap()["connection"],
+        "flexible"
+    );
     assert_eq!(
         serde_json::to_string(&SolverSettings::default()).unwrap(),
         "{}"

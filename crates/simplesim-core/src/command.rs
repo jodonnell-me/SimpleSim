@@ -256,8 +256,9 @@ pub enum Command {
     /// Sets the material directions of a material cell (used by orthotropic
     /// materials). The unit vectors are worked out from `orientation` (a picked face is
     /// looked up on its part); refused, in plain English, when they cannot be (see
-    /// `crate::orthotropic::resolve_orientation`). Every study using the cell needs a
-    /// re-run.
+    /// `crate::orthotropic::resolve_orientation`). When the cell's material is
+    /// orthotropic every study using the cell needs a re-run; an isotropic material's
+    /// results do not depend on the directions, so its studies stay as they are.
     SetMaterialOrientation {
         /// The material cell.
         cell: MaterialCellId,
@@ -827,7 +828,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             if let Some(c) = p.material_cell_mut(*cell) {
                 c.orientation = resolved;
             }
-            fx.touched = cell_users(p, CellKind::Material, cell.0);
+            // Only an orthotropic material's results depend on the directions (the same
+            // rule as `study_inputs_hash`), so only then do the studies need a re-run.
+            if cell_is_orthotropic(p, *cell) {
+                fx.touched = cell_users(p, CellKind::Material, cell.0);
+            }
         }
         Command::SetMeshSettings {
             study: sid,
@@ -1049,6 +1054,14 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
         }
     }
     Ok(())
+}
+
+/// True when the material chosen in material cell `cell` is orthotropic.
+pub(crate) fn cell_is_orthotropic(p: &Project, cell: MaterialCellId) -> bool {
+    p.material_cell(cell)
+        .and_then(|c| c.material)
+        .and_then(|m| p.material(m))
+        .is_some_and(|m| m.orthotropic.is_some())
 }
 
 /// Adds a study with its own new material, mesh, fixture and load cells.

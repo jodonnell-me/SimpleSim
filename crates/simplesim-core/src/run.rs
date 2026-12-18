@@ -635,7 +635,7 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 
 /// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension (with the
 /// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values
-/// (with the orthotropic values), the material directions, mesh settings and the
+/// (with the orthotropic values), the material directions (orthotropic materials only), mesh settings and the
 /// unsuppressed fixtures and loads (face and edge groups resolved to their members). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
@@ -662,9 +662,11 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         .and_then(|c| c.material)
         .and_then(|m| project.material(m));
     let orthotropic = chosen.and_then(|m| m.orthotropic.as_ref());
+    // The directions only matter for an orthotropic material: an isotropic one gives
+    // the same results whichever way they point.
     let orientation = material_cell
         .map(|c| &c.orientation)
-        .filter(|o| !o.is_default());
+        .filter(|o| orthotropic.is_some() && !o.is_default());
     let material = chosen.map(|m| {
         (
             m.youngs_modulus,

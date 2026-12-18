@@ -180,6 +180,13 @@ fn orthotropic_material_orientation_and_solver_settings() {
         json!({"source": "part_axes", "direction1": "z", "stacked": "z"}),
     );
     assert!(msg.contains("Choose two different axes"), "{msg}");
+    for bad in [json!({"x": 1, "y": 0}), json!({"x": 1, "y": "0", "z": 0})] {
+        let msg = c.fails(
+            "set_material_orientation",
+            json!({"source": "edge", "edge_direction": bad}),
+        );
+        assert!(msg.contains("as a number"), "{msg}");
+    }
     c.ok("undo", json!({}));
     let info = c.ok("project_info", json!({}));
     assert_eq!(

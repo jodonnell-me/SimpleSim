@@ -761,8 +761,34 @@ fn format_v3_sample_opens() {
     let saved = file::to_bytes(&p).unwrap();
     let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
     assert!(json.contains("\"format_version\": 4"));
-    assert!(json.contains("\"connection\": \"rigid\""));
+    // A rigid connection is the default and is left out, as `free_parts: stop` is.
+    assert!(!json.contains("\"connection\""));
     assert_eq!(file::from_bytes(&saved).unwrap(), p);
+}
+
+/// The inputs hash of every study in the version 3 sample is exactly what the version 3
+/// code gave (computed once with the version 3 code on this same file), so results
+/// made before version 4 do not show as out of date. The 3D study has a remote load.
+#[test]
+fn format_v3_sample_keeps_its_inputs_hashes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v3_sample.ssim");
+    let p = file::open(&path).unwrap();
+    let hash = |name: &str| {
+        let s = p.studies.iter().find(|s| s.name == name).unwrap();
+        run::study_inputs_hash(&p, s.id).unwrap()
+    };
+    assert_eq!(
+        hash("Static 3D"),
+        "9c3c90da8139f5897a6211670beb43ff8aa578d39c18d5a1476ce4257ebcc658"
+    );
+    assert_eq!(
+        hash("Static plane"),
+        "2bec32761fa34bb09395a76e492fe5170be332e57bc8857760fbcf8be1bbbb8d"
+    );
+    assert_eq!(
+        hash("Static axi"),
+        "da272f0c52f2dfeefbdae2ee1007e0b770679c171db8bcf401a4cfbda0d3b48d"
+    );
 }
 
 /// Every field added in format version 4 survives save and open.

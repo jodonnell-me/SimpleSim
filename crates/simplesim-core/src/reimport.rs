@@ -693,7 +693,7 @@ pub(crate) fn replace_part_geometry(
                 ..before.clone()
             },
         };
-        if after != before {
+        if after != before && crate::command::cell_is_orthotropic(p, p.material_cells[i].id) {
             direction_cells.push(p.material_cells[i].id);
         }
         p.material_cells[i].orientation = after;

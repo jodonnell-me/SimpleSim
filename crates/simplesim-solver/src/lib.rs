@@ -8,10 +8,16 @@
 mod checks;
 mod constraints;
 mod element;
+#[allow(dead_code)] // used by the 2D solve (wired in with the 2D mesh types)
+mod element2d;
 mod loads;
+#[allow(dead_code)] // used by the 2D solve (wired in with the 2D mesh types)
+mod loads2d;
 pub mod ordering;
 mod solve;
 mod study;
+#[cfg(test)]
+mod tests2d;
 
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study};

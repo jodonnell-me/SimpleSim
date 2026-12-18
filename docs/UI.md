@@ -246,6 +246,47 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
   `SIMPLESIM_PLOT=hoop|radial|axial|stress-u|stress-v` with `simplesim --screenshot out.bmp
   --run file.ssim`. Examples in `docs/screenshots/2d-*.png`.
 
+## M6 — full static feature set
+Owner decisions 2026-12-18 (open question 9). Mock-ups:
+[fixtures and loads](ui/m6-fixtures-loads-mockup.png) ·
+[mesh controls](ui/m6-mesh-controls-mockup.png) · [results views](ui/m6-results-mockup.png).
+The mock-ups were drawn **before** the answers; where they differ, this text wins (for
+example: the hinge has no "free to slide" tick box; the soft-springs choice is off by
+default; the orthotropic direction can also come from a picked edge or face).
+
+- **Fixture ▾** gains Hinge (round faces only), Prescribed displacement (tick a direction
+  to set it; unticked = free; 2D: right/up or radial/axial) and Elastic support (normal
+  stiffness, per area or total). **Load ▾** gains Torque (axis from the picked round face
+  or X/Y/Z through a typed point; reverse tick box), Bearing load (force vector; cosine
+  push over the half of the hole facing the force) and Remote load / mass (point, force,
+  moment, optional mass; connection **Rigid** (default) or Flexible). Hinge, Torque,
+  Bearing and Remote load are greyed in 2D studies with the hover text "3D studies only".
+  Each editor works like the existing ones (OK / Cancel, blue selection box, live
+  symbols as drawn in the mock-up). Each OK is one undo step.
+- **Mesh editor:** element choice and an **overall size slider** (Coarse ↔ Fine, with the
+  size and an element estimate; "Type a size instead") in Simple and Advanced mode;
+  **Local sizes** (on faces or edges, in a ball or circle, in a box or rectangle, each with
+  a size and growth) in Advanced mode only. The listed controls are drawn in the view while
+  the editor is open (tinted faces; ball and box outlines).
+- **Results tab:** strain plots (equivalent strain, components, principal strains; no unit),
+  a **Reactions** table (each fixture, sum of reactions, applied loads, balance error;
+  moments on request), the **Hot spots** list (5 by default, up to 20; click a row to pin
+  and turn to it) and **Picked points** (probe → "Keep this point"; copy, export CSV,
+  clear).
+- **Diagram** (toolbar): **Shear and moment between two points** (pick or type A and B;
+  graphs of shear, moment, axial force and torque along A→B) and **Graph along a path**
+  (straight line A→B or a chain of edges). Export CSV.
+- **Iso / clip** (heads-up button): show only where the value is ≥ or ≤ a level, or an iso
+  surface at the level; slider over the colour-bar range; the rest of the part is a light
+  ghost. The probe and colour bar still read the full result.
+- **Study settings → Parts without enough fixtures:** Stop and say what is missing
+  (default) · Soft springs · Inertia relief. When on, the status strip says so after
+  every run.
+- **Materials tab → New → Orthotropic:** E1, E2, E3, G12, G13, G23, ν12, ν13, ν23 (plus
+  density and strengths). The direction is set per study in its Material cell: along part
+  X, Y or Z (with "layers stacked in Z" for 3D printing), or from a picked straight edge
+  or flat face; arrows show directions 1, 2, 3 on the part while editing.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

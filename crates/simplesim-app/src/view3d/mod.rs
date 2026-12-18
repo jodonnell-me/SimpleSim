@@ -56,6 +56,14 @@ pub enum ViewEvent {
         /// be reached. The editor decides what to do with it.
         hide: bool,
     },
+    /// A left click while the Measure tool is open: the face, edge or corner under the
+    /// cursor, or `None` for empty space.
+    MeasureClick {
+        /// The part that was clicked.
+        part: PartId,
+        /// What was picked.
+        pick: Option<simplesim_mesh::Pick>,
+    },
     /// A left click on the results surface.
     NodeProbe {
         /// Index of the nearest corner node (into `FeMesh::nodes`).
@@ -93,6 +101,8 @@ pub struct ViewState {
     /// Faces hidden while picking (Alt-click). They are not drawn and cannot be picked
     /// until the editor closes. The app clears them.
     pub hidden_faces: BTreeSet<FaceId>,
+    /// What the Measure tool draws over the view (edges, corners, picks), while it is open.
+    pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
     events: Vec<ViewEvent>,
@@ -125,6 +135,7 @@ impl ViewState {
             hover_face: None,
             menu_face: None,
             hidden_faces: BTreeSet::new(),
+            measure: None,
             results: None,
             results_rev: 0,
             events: Vec::new(),
@@ -250,6 +261,7 @@ impl ViewState {
         self.hover_face = None;
         self.hidden_faces.clear();
         self.menu_face = None;
+        self.measure = None;
         self.set_results(None);
         self.show_deformed = false;
         self.section_on = false;

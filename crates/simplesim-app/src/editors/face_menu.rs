@@ -14,6 +14,7 @@ use super::{
     Editor, FaceGroupEditor, FixtureEditor, LoadChoice, LoadEditor, apply_and_report, face_label,
     open_with_face,
 };
+use crate::actions::Action;
 use crate::app::SimpleSimApp;
 
 /// The kind of "here" entry.
@@ -95,8 +96,20 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Force))
         });
     }
-    ui.add_enabled(false, Button::new("Measure"))
-        .on_disabled_hover_text("Coming in this version");
+    // Measure replaces an open editor, so it is offered only when no editor is open.
+    let measure = match app.setup.editor {
+        Some(_) => Err("Finish or cancel the open editor first".to_owned()),
+        None => Ok(()),
+    };
+    if here_button(
+        ui,
+        "Measure",
+        "Open the Measure tool and click faces, edges or corners",
+        &measure,
+    ) {
+        ui.close();
+        crate::measure::handle_action(app, Action::Measure);
+    }
 
     let editing_group = matches!(app.setup.editor, Some(Editor::FaceGroup(_)));
     let mut chosen: Option<FaceGroupId> = None;

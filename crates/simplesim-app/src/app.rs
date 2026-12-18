@@ -94,6 +94,8 @@ pub struct SimpleSimApp {
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
     /// the Materials tab's search.
     pub setup: editors::Setup,
+    /// The Measure tool: what is picked and the numbers read off the part.
+    pub measure: crate::measure::MeasureState,
     /// The graphics device the 3D view draws with (none in tests).
     pub render_state: Option<egui_wgpu::RenderState>,
     /// Set once the user has chosen to close without saving.
@@ -137,6 +139,7 @@ impl SimpleSimApp {
             results: ResultsPanel::new(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
+            measure: crate::measure::MeasureState::new(),
             render_state: None,
             allow_close: false,
             last_title: String::new(),
@@ -152,6 +155,7 @@ impl SimpleSimApp {
                 self.view.reset();
                 self.forget_run();
                 self.setup.reset();
+                self.measure.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -176,7 +180,9 @@ impl SimpleSimApp {
                 | Action::PlotDisplacement
                 | Action::PlotFactorOfSafety => self.run_action(action),
                 _ => {
-                    if !editors::handle_action(self, action) {
+                    if !crate::measure::handle_action(self, action)
+                        && !editors::handle_action(self, action)
+                    {
                         self.status_note = action.not_connected_note();
                     }
                 }
@@ -211,6 +217,7 @@ impl SimpleSimApp {
                 self.view.reset();
                 self.forget_run();
                 self.setup.reset();
+                self.measure.reset();
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -408,7 +415,9 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        crate::measure::frame(self, &ctx);
         editors::frame(self, &ctx);
+        crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));

@@ -18,6 +18,12 @@ pub enum Quantity {
     Moment,
     /// Acceleration (internal mm/s²).
     Acceleration,
+    /// Area (internal mm²).
+    Area,
+    /// Volume (internal mm³).
+    Volume,
+    /// Mass (internal tonne, t).
+    Mass,
 }
 
 /// The unit system shown to the user for a project.
@@ -43,12 +49,24 @@ const MPA_PER_PA: f64 = 1e-6;
 const T_PER_MM3_PER_LB_IN3: f64 = 0.45359237e-3 / 16387.064;
 /// 1 kg/m³ = 1e-3 t / 1e9 mm³.
 const T_PER_MM3_PER_KG_M3: f64 = 1e-12;
+/// 1 lb (avoirdupois pound) = 0.45359237 kg exactly (NIST SP 811, Appendix B); 1 kg = 1e-3 t.
+const T_PER_LB: f64 = 0.45359237e-3;
+/// 1 kg = 1e-3 t.
+const T_PER_KG: f64 = 1e-3;
 
 impl DisplayUnits {
     /// Size of one display unit expressed in internal units.
     fn factor(self, q: Quantity) -> f64 {
         use Quantity::*;
         match (self, q) {
+            // Mass is shown in kg (mm and SI systems) or lb: the tonne is the internal
+            // unit but nobody weighs a bracket in tonnes.
+            (Self::MmNMpa | Self::Si, Mass) => T_PER_KG,
+            (Self::Ips, Mass) => T_PER_LB,
+            (Self::Ips, Area) => MM_PER_IN * MM_PER_IN,
+            (Self::Si, Area) => MM_PER_M * MM_PER_M,
+            (Self::Ips, Volume) => MM_PER_IN * MM_PER_IN * MM_PER_IN,
+            (Self::Si, Volume) => MM_PER_M * MM_PER_M * MM_PER_M,
             (Self::MmNMpa, _) => 1.0,
             (Self::Ips, Length) => MM_PER_IN,
             (Self::Ips, Force) => N_PER_LBF,
@@ -97,6 +115,14 @@ impl DisplayUnits {
             (Self::Si, Density) => "kg/m³",
             (Self::Si, Moment) => "N·m",
             (Self::Si, Acceleration) => "m/s²",
+            (Self::MmNMpa, Area) => "mm²",
+            (Self::Ips, Area) => "in²",
+            (Self::Si, Area) => "m²",
+            (Self::MmNMpa, Volume) => "mm³",
+            (Self::Ips, Volume) => "in³",
+            (Self::Si, Volume) => "m³",
+            (Self::MmNMpa | Self::Si, Mass) => "kg",
+            (Self::Ips, Mass) => "lb",
         }
     }
 }
@@ -123,6 +149,29 @@ mod tests {
     }
 
     #[test]
+    fn area_volume_and_mass_conversions() {
+        // 1 in^2 = 645.16 mm^2 and 1 in^3 = 16387.064 mm^3 (exact, from 25.4 mm/in).
+        assert!(rel(DisplayUnits::Ips.from_display(Quantity::Area, 1.0), 645.16) < 1e-12);
+        assert!(
+            rel(
+                DisplayUnits::Ips.from_display(Quantity::Volume, 1.0),
+                16387.064
+            ) < 1e-12
+        );
+        assert!(rel(DisplayUnits::Si.from_display(Quantity::Area, 1.0), 1e6) < 1e-12);
+        assert!(rel(DisplayUnits::Si.from_display(Quantity::Volume, 1.0), 1e9) < 1e-12);
+        // 1 kg = 1e-3 t; 1 lb = 0.45359237 kg.
+        assert!(rel(DisplayUnits::MmNMpa.from_display(Quantity::Mass, 1.0), 1e-3) < 1e-12);
+        assert!(
+            rel(
+                DisplayUnits::Ips.from_display(Quantity::Mass, 1.0),
+                0.45359237e-3
+            ) < 1e-12
+        );
+        assert_eq!(DisplayUnits::MmNMpa.unit_label(Quantity::Mass), "kg");
+    }
+
+    #[test]
     fn round_trip_all() {
         let qs = [
             Quantity::Length,
@@ -131,6 +180,9 @@ mod tests {
             Quantity::Density,
             Quantity::Moment,
             Quantity::Acceleration,
+            Quantity::Area,
+            Quantity::Volume,
+            Quantity::Mass,
         ];
         for u in [DisplayUnits::MmNMpa, DisplayUnits::Ips, DisplayUnits::Si] {
             for q in qs {

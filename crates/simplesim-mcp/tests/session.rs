@@ -534,3 +534,122 @@ fn a_gravity_load_and_a_displacement_fixture_use_the_typed_helpers() {
     assert_eq!(info["studies"][0]["loads"][0]["target"]["type"], "body");
     assert_eq!(info["studies"][0]["loads"][0]["kind"]["type"], "gravity");
 }
+
+/// A saved project with a part, 3D studies "One" and "Two" and a 2D study "Flat".
+fn cells_project(dir: &std::path::Path) -> String {
+    use simplesim_core::*;
+    let mut s = Session::new(Project::new("Cells"));
+    s.apply(Command::AddPart {
+        name: "Plate".into(),
+        step: StepFile::new("plate.step", b"x".to_vec()),
+        faces: vec![],
+    })
+    .unwrap();
+    for name in ["One", "Two"] {
+        s.apply(Command::NewStudy {
+            name: name.into(),
+            dimension: Dimension::Solid3d,
+            part: Some(PartId(1)),
+            section: None,
+        })
+        .unwrap();
+    }
+    s.apply(Command::NewStudy2d {
+        name: "Flat".into(),
+        dimension: Dimension::PlaneStrain,
+        part: PartId(1),
+        section_name: "Cut".into(),
+        source: SectionSource::Plane {
+            origin: Vec3::default(),
+            normal: Vec3::new(0.0, 0.0, 1.0),
+        },
+        axes: InPlaneAxes {
+            u: Vec3::new(1.0, 0.0, 0.0),
+            v: Vec3::new(0.0, 1.0, 0.0),
+        },
+        axis: None,
+        edges: vec![],
+    })
+    .unwrap();
+    let path = dir.join("cells.ssim");
+    file::save(s.project(), &path).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn cell_tools_link_copy_unlink_duplicate_and_refuse_in_plain_english() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = initialized();
+    c.ok("project_open", json!({"path": cells_project(dir.path())}));
+    c.ok(
+        "set_material",
+        json!({"study": "One", "library": "aisi 1020"}),
+    );
+
+    // Link by name; project_info shows the summary and who shares it.
+    c.ok(
+        "link_cell",
+        json!({"from": "One", "to": "Two", "cell": "material"}),
+    );
+    let info = c.ok("project_info", json!({}));
+    let one = &info["studies"][0]["cell_info"]["material"];
+    assert_eq!(one["summary"], "Steel, AISI 1020 hot rolled");
+    assert_eq!(one["shared_with"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        info["studies"][0]["cell_info"]["mesh"]["summary"],
+        "Draft (Tet4)"
+    );
+
+    // One call is one undo step.
+    c.ok("undo", json!({}));
+    let info = c.ok("project_info", json!({}));
+    assert!(
+        info["studies"][0]["cell_info"]["material"]["shared_with"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    c.ok("redo", json!({}));
+
+    // Unlink gives Two its own copy; unlinking again is refused.
+    c.ok("unlink_cell", json!({"study": "Two", "cell": "material"}));
+    let message = c.fails("unlink_cell", json!({"study": "Two", "cell": "material"}));
+    assert!(message.contains("not linked"), "{message}");
+
+    // Copy, with a 3D to 2D refusal that is plain English, never a panic.
+    c.ok("copy_cell", json!({"from": 2, "to": "Two", "cell": "mesh"}));
+    let message = c.fails(
+        "link_cell",
+        json!({"from": "One", "to": "Flat", "cell": "fixtures"}),
+    );
+    assert!(
+        message.contains("Fixtures on faces cannot go to a 2D study"),
+        "{message}"
+    );
+    let message = c.fails(
+        "link_cell",
+        json!({"from": "One", "to": "Flat", "cell": "mesh"}),
+    );
+    assert!(message.contains("Only the material"), "{message}");
+    let message = c.fails(
+        "link_cell",
+        json!({"from": "One", "to": "Two", "cell": "wheels"}),
+    );
+    assert!(message.contains("Unknown cell"), "{message}");
+    let message = c.fails("link_cell", json!({"from": "One", "cell": "mesh"}));
+    assert!(message.contains("\"to\" is missing"), "{message}");
+
+    // Duplicate: one undo step, new study first in `created`.
+    let data = c.ok(
+        "duplicate_study",
+        json!({"study": "One", "name": "One copy"}),
+    );
+    assert_eq!(data["created"].as_array().unwrap().len(), 5);
+    let info = c.ok("project_info", json!({}));
+    assert_eq!(info["studies"].as_array().unwrap().len(), 4);
+    assert_eq!(info["studies"][3]["name"], "One copy");
+    c.ok("undo", json!({}));
+    let info = c.ok("project_info", json!({}));
+    assert_eq!(info["studies"].as_array().unwrap().len(), 3);
+    assert!(info["problems"].as_array().unwrap().is_empty());
+}

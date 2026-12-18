@@ -363,6 +363,15 @@ pub enum Command {
         /// Which cell.
         cell: CellKind,
     },
+    /// Adds a study like `study` (same kind, dimension, part and section) with copies
+    /// (new ids) of its material, mesh, fixture and load cells. One undo step. The new
+    /// study's id is first in [`Outcome::created`]; it needs a run.
+    DuplicateStudy {
+        /// The study to copy.
+        study: StudyId,
+        /// Name of the new study.
+        name: String,
+    },
     /// Gives the study its own copy of a cell it shares; an error if not shared.
     UnlinkCell {
         /// The study.
@@ -445,6 +454,9 @@ impl Command {
                 l(from_study.0),
                 l(to_study.0)
             ),
+            Self::DuplicateStudy { study, name } => {
+                format!("Duplicate {} as '{name}'", l(study.0))
+            }
             Self::UnlinkCell { study, cell } => {
                 format!("Unlink the {} of {}", cell.noun(), l(study.0))
             }
@@ -930,9 +942,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             cell,
         } => {
             two_different(*from_study, *to_study, "link")?;
-            let source = study(p, *from_study)?.clone();
+            study(p, *from_study)?;
             let old = study_cell(study(p, *to_study)?, *cell);
-            assign_cell(p, *to_study, *cell, study_cell(&source, *cell))?;
+            crate::cells::link_check(p, *from_study, *to_study, *cell)
+                .map_err(CommandError::Rejected)?;
+            crate::cells::apply_link(p, *from_study, *to_study, *cell);
             prune_cell(p, *cell, old);
             fx.touched.push(*to_study);
         }
@@ -942,11 +956,36 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             cell,
         } => {
             two_different(*from_study, *to_study, "copy")?;
+            study(p, *from_study)?;
             let old = study_cell(study(p, *to_study)?, *cell);
+            crate::cells::link_check(p, *from_study, *to_study, *cell)
+                .map_err(CommandError::Rejected)?;
             let new = copy_cell(p, *from_study, *cell, fx)?;
             assign_cell(p, *to_study, *cell, Some(new))?;
             prune_cell(p, *cell, old);
             fx.touched.push(*to_study);
+        }
+        Command::DuplicateStudy { study: sid, name } => {
+            if name.trim().is_empty() {
+                return Err(CommandError::Rejected("Give the new study a name.".into()));
+            }
+            let src = study(p, *sid)?.clone();
+            let id = StudyId(p.allocate_id());
+            fx.created.push(id.0);
+            let material_cell = MaterialCellId(copy_cell(p, *sid, CellKind::Material, fx)?);
+            let mesh_cell = MeshCellId(copy_cell(p, *sid, CellKind::Mesh, fx)?);
+            let fixture_cell = FixtureCellId(copy_cell(p, *sid, CellKind::Fixtures, fx)?);
+            let load_cell = LoadCellId(copy_cell(p, *sid, CellKind::Loads, fx)?);
+            p.studies.push(Study {
+                id,
+                name: name.clone(),
+                material_cell,
+                mesh_cell,
+                fixture_cell,
+                load_cell,
+                status: StudyStatus::NeedsReRun,
+                ..src
+            });
         }
         Command::UnlinkCell { study: sid, cell } => {
             let raw = study_cell(study(p, *sid)?, *cell).ok_or(CommandError::NotLinked)?;

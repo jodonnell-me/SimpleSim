@@ -4,6 +4,7 @@
 //! goes through [`simplesim_core::Session::apply`], so the command line has no features
 //! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
 
+mod cells;
 mod two_d;
 
 use serde::Deserialize;
@@ -59,6 +60,8 @@ enum Step {
     },
     /// Cuts the 2D shape from a part and adds the section and a 2D study (one undo step).
     NewStudy2d(Box<two_d::NewStudy2dStep>),
+    /// A cell step: link, copy, unlink or duplicate study.
+    Cell(cells::CellStep),
     /// Undoes the last change.
     Undo,
     /// Redoes the last undone change.
@@ -783,6 +786,7 @@ fn summary(project: &Project) -> String {
             "     Fixtures: {fixtures}. Loads: {loads}. Status: {}.",
             status_name(study.status)
         );
+        text.push_str(&cells::info_lines(project, study.id));
     }
 
     let problems = project.validate();
@@ -895,6 +899,15 @@ fn read_script(path: &Path) -> Result<Vec<Step>, CliError> {
 }
 
 fn parse_step(value: Value) -> Result<Step, String> {
+    let step_name = value.get("step").and_then(Value::as_str).unwrap_or("");
+    if matches!(
+        step_name,
+        "link_cell" | "copy_cell" | "unlink_cell" | "duplicate_study"
+    ) {
+        return serde_json::from_value::<cells::CellStep>(value)
+            .map(Step::Cell)
+            .map_err(|e| e.to_string());
+    }
     if value.get("step").is_some() {
         let step = serde_json::from_value::<CliStep>(value).map_err(|e| e.to_string())?;
         Ok(match step {
@@ -946,6 +959,7 @@ fn apply_step(
             let notes: String = notes.iter().map(|n| format!("\n  Note: {n}")).collect();
             Ok((format!("{description}{notes}"), created))
         }
+        Step::Cell(step) => cells::apply(session, step),
         Step::Undo => session
             .undo()
             .map(|description| (format!("Undo: {description}"), Vec::new()))

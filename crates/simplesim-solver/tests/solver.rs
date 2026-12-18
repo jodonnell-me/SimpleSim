@@ -486,3 +486,36 @@ fn run_study_plain_english_errors() {
     let err = run_study(s.project(), study, |_, _, _| Ok(mesh.clone()), &c).unwrap_err();
     assert_eq!(err, RunError::Cancelled);
 }
+
+#[test]
+fn run_refuses_targets_on_another_part() {
+    let (mut s, study) = bar_project(true);
+    let o = s
+        .apply(Command::AddPart {
+            name: "Other".into(),
+            step: StepFile::new("other.step", b"x".to_vec()),
+            faces: vec![],
+        })
+        .unwrap();
+    s.apply(Command::SetStudyPart {
+        study,
+        part: Some(PartId(o.created[0])),
+    })
+    .unwrap();
+    let mesh = box_mesh([100.0, 10.0, 10.0], [2, 1, 1], false, 0.0);
+    let err = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, RunError::WrongPart(_)), "{err}");
+    assert!(
+        err.to_string().contains("is on part '")
+            && err
+                .to_string()
+                .contains("but this study analyses part 'Other'."),
+        "{err}"
+    );
+}

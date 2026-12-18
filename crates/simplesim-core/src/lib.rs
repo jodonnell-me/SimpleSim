@@ -2,6 +2,7 @@
 //!
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
+pub mod cells;
 pub mod command;
 pub mod export;
 pub mod file;

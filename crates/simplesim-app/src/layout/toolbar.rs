@@ -68,7 +68,11 @@ pub fn groups() -> Vec<Group> {
             rows: vec![
                 vec![
                     Entry::Button(button("Material", icons::DROP, Some(Action::Material))),
-                    Entry::Button(button("Face group", icons::SQUARES_FOUR, None)),
+                    Entry::Button(button(
+                        "Face group",
+                        icons::SQUARES_FOUR,
+                        Some(Action::FaceGroup),
+                    )),
                 ],
                 vec![
                     Entry::Menu {
@@ -248,7 +252,6 @@ mod tests {
             "Bearing",
             "Compare",
             "Diagram",
-            "Face group",
             "Hinge",
             "New study",
             "Remote load",
@@ -288,6 +291,7 @@ mod tests {
             "Pressure",
             "Gravity",
             "Mesh",
+            "Face group",
             "Run",
             "Stop",
             "Plot",

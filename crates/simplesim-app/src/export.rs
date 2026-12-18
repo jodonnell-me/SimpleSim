@@ -86,6 +86,17 @@ pub fn view_png(
         .ok_or_else(|| "The picture could not be made.".to_string())
 }
 
+/// "Saved <file>", with the note that the factor of safety was left out when it was (only
+/// VTU and CSV files hold it; a picture shows the plot as it is).
+pub fn saved_text(path: &Path, kind: ExportKind, left_out: Option<String>) -> String {
+    match (kind, left_out) {
+        (ExportKind::Vtu | ExportKind::Csv, Some(note)) => {
+            format!("Saved {}. {note}", path.display())
+        }
+        _ => format!("Saved {}", path.display()),
+    }
+}
+
 /// Asks where to save, with the right extension added if the name has none.
 fn pick_path(kind: ExportKind, suggested_stem: &str) -> Option<PathBuf> {
     let ext = kind.extension();
@@ -132,8 +143,12 @@ impl SimpleSimApp {
                 return;
             }
         };
+        let left_out = self
+            .results
+            .results()
+            .and_then(|r| export::fos_left_out_note(r, criterion));
         match outcome {
-            Ok(()) => self.status_note = format!("Saved {}", path.display()),
+            Ok(()) => self.status_note = saved_text(path, kind, left_out),
             Err(e) => self.error = Some(e.to_string()),
         }
     }
@@ -197,6 +212,21 @@ mod tests {
         let window = ColorImage::new([4, 4], vec![Color32::BLACK; 16]);
         let rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(20.0, 20.0));
         assert!(view_png(&window, rect, 1.0).is_err());
+    }
+
+    #[test]
+    fn saved_text_names_a_left_out_factor_of_safety() {
+        let path = Path::new("a.csv");
+        assert_eq!(saved_text(path, ExportKind::Csv, None), "Saved a.csv");
+        let note = "The factor of safety by Mohr-Coulomb was left out: the material has no compressive strength.";
+        assert_eq!(
+            saved_text(path, ExportKind::Csv, Some(note.into())),
+            format!("Saved a.csv. {note}")
+        );
+        assert_eq!(
+            saved_text(path, ExportKind::Png, Some(note.into())),
+            "Saved a.csv"
+        );
     }
 
     #[test]

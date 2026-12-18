@@ -567,7 +567,8 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     text
 }
 
-/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>] [--criterion <name>]`: meshes and solves the
+/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>] [--criterion <name>]`:
+/// meshes and solves the
 /// study (the first one without `--study`), then writes the results to a VTU file (ParaView)
 /// and/or a CSV file (one row per node, in the project's display units). Nothing is saved
 /// in the project.
@@ -631,6 +632,7 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     )
     .map_err(|e| CliError::Failed(e.to_string()))?;
     let failed = |e: simplesim_core::export::ExportError| CliError::Failed(e.to_string());
+    let note = simplesim_core::export::fos_left_out_note(&results, criterion);
     if let Some(file) = &vtu {
         simplesim_core::export::write_vtu(&results, criterion, Path::new(file)).map_err(failed)?;
         writeln!(out, "Wrote {file} (VTU, for ParaView)").map_err(output_error)?;
@@ -644,6 +646,9 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         )
         .map_err(failed)?;
         writeln!(out, "Wrote {file} (CSV, one row per node)").map_err(output_error)?;
+    }
+    if let Some(note) = note {
+        writeln!(out, "Note: {note}").map_err(output_error)?;
     }
     Ok(())
 }

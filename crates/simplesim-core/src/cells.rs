@@ -143,13 +143,18 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
     let own = p.part(part).map_or_else(String::new, |x| x.name.clone());
     let mut out = Vec::new();
     for kind in [CellKind::Fixtures, CellKind::Loads, CellKind::Mesh] {
+        let item = match kind {
+            CellKind::Fixtures => "fixture",
+            CellKind::Loads => "load",
+            _ => "mesh control",
+        };
         for (what, on) in on_other_part(p, s, kind, part) {
             let other = p
                 .part(on)
                 .map_or_else(|| on.to_string(), |x| x.name.clone());
             out.push(format!(
                 "{what} is on part '{other}', but this study analyses part '{own}'. \
-                 Open it and pick the faces again."
+                 Open the {item} and pick the faces on part '{own}' again."
             ));
         }
     }

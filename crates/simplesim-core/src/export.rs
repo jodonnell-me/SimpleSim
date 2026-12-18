@@ -206,6 +206,7 @@ pub fn vtu_string(results: &RunResults, criterion: FosCriterion) -> Result<Strin
         1,
         results.von_mises.iter().map(|&v| vec![v]),
     );
+    // A missing strength leaves the field out; `fos_left_out_note` tells the user.
     if let Ok(fos) = results.factor_of_safety_by(criterion) {
         data_array(
             &mut t,
@@ -253,6 +254,21 @@ pub fn vtu_string(results: &RunResults, criterion: FosCriterion) -> Result<Strin
 /// "Factor of safety (Tresca)", and so on, so a file says which criterion made it.
 pub fn fos_title(criterion: FosCriterion) -> String {
     format!("Factor of safety ({})", criterion.short_name())
+}
+
+/// A plain-English note when the factor of safety by `criterion` cannot go into an export
+/// because the material lacks a strength the criterion needs, otherwise `None`. The VTU
+/// file then has no factor-of-safety field and the CSV column is empty; callers show the
+/// note next to "Saved" so the omission is never silent.
+pub fn fos_left_out_note(results: &RunResults, criterion: FosCriterion) -> Option<String> {
+    match results.factor_of_safety_by(criterion) {
+        Ok(_) => None,
+        Err(missing) => Some(format!(
+            "The factor of safety by {} was left out: the material has no {}.",
+            criterion.short_name(),
+            missing.missing.join(" and no ")
+        )),
+    }
 }
 
 /// Writes the results to a VTU file (see [`vtu_string`]).
@@ -866,5 +882,31 @@ mod tests {
                 .contains("Factor of safety (max normal)")
         );
         assert!(csv.lines().nth(1).unwrap().ends_with(','));
+    }
+
+    #[test]
+    fn a_left_out_factor_of_safety_is_explained() {
+        let r = results(tet4_mesh());
+        assert_eq!(fos_left_out_note(&r, FosCriterion::VonMises), None);
+        assert_eq!(fos_left_out_note(&r, FosCriterion::Tresca), None);
+        assert_eq!(
+            fos_left_out_note(&r, FosCriterion::MohrCoulomb).unwrap(),
+            "The factor of safety by Mohr-Coulomb was left out: the material has no \
+             ultimate (tensile) strength and no compressive strength."
+        );
+        let mut one = results(tet4_mesh());
+        one.ultimate_strength = Some(400.0);
+        assert_eq!(
+            fos_left_out_note(&one, FosCriterion::MaxNormal).unwrap(),
+            "The factor of safety by max normal was left out: the material has no \
+             compressive strength."
+        );
+        let mut none = results(tet4_mesh());
+        none.yield_strength = None;
+        assert!(
+            fos_left_out_note(&none, FosCriterion::VonMises)
+                .unwrap()
+                .contains("no yield strength")
+        );
     }
 }

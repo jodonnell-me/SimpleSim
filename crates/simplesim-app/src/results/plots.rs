@@ -452,35 +452,66 @@ pub fn legend_labels(plot: Plot, range: [f64; 2]) -> [String; 9] {
     })
 }
 
-/// The two ends of a range as text with one shared number of decimals: those of the end
-/// with the larger size. An end that is not zero but would round to zero at those decimals
-/// is never written as a zero: it reads "< 0.1" (or "> -0.1" when negative), the decimals
-/// being the shared ones. Only an end that is exactly zero reads "0". Very large or very
-/// small ranges (written in scientific notation) keep each end's own form.
+/// The two ends of a range as text. The end with the larger size is written as
+/// [`format_value`] writes it. The smaller end uses that end's decimals, raised to the
+/// decimals it needs for two significant figures (trailing zeros dropped: 1.2, 0.5), but at
+/// most one more. If it needs more than that, it is never written as a zero: it reads
+/// "< 0.1" (or "> -0.1" when negative), the limit having the larger end's decimals. Only an
+/// end that is exactly zero reads "0". Very large or very small ranges (scientific
+/// notation) keep each end's own form.
+///
+/// Examples: `[1.2, 8]` gives "1.2" and "8"; `[2.08e-5, 25.9]` gives "< 0.1" and "25.9";
+/// `[0.004, 120]` gives "< 1" and "120".
 pub fn range_ends(range: [f64; 2]) -> [String; 2] {
     let [lo, hi] = range;
-    let larger = if lo.abs() > hi.abs() { lo } else { hi };
-    let text = format_value(larger);
-    if text.contains('e') || !lo.is_finite() || !hi.is_finite() {
+    if !lo.is_finite() || !hi.is_finite() {
         return [format_value(lo), format_value(hi)];
     }
-    let decimals = text.split_once('.').map_or(0, |(_, d)| d.len());
-    let step = 10f64.powi(-(decimals as i32));
-    let write = |v: f64| {
-        if v == 0.0 {
-            "0".to_string()
-        } else if (v * 10f64.powi(decimals as i32)).round() == 0.0 {
-            let limit = format!("{step:.decimals$}");
-            if v > 0.0 {
+    let lo_is_smaller = lo.abs() <= hi.abs();
+    let (small, big) = if lo_is_smaller { (lo, hi) } else { (hi, lo) };
+    let big_text = format_value(big);
+    if big_text.contains('e') {
+        return [format_value(lo), format_value(hi)];
+    }
+    let shared = big_text.split_once('.').map_or(0, |(_, d)| d.len());
+    let small_text = if small == 0.0 {
+        "0".to_string()
+    } else {
+        let needed = decimals_for_two_figures(small);
+        if needed <= shared + 1 {
+            {
+                let decimals = needed.max(shared);
+                format!("{small:.decimals$}")
+            }
+        } else {
+            let limit = format!("{:.shared$}", 10f64.powi(-(shared as i32)));
+            if small > 0.0 {
                 format!("< {limit}")
             } else {
                 format!("> -{limit}")
             }
-        } else {
-            format!("{v:.decimals$}")
         }
     };
-    [write(lo), write(hi)]
+    if lo_is_smaller {
+        [small_text, big_text]
+    } else {
+        [big_text, small_text]
+    }
+}
+
+/// The decimals that write a non-zero `v` with two significant figures, trailing zeros
+/// dropped (1.2 gives 1, 0.5 gives 1, 0.004 gives 3, 50.3 gives 0).
+fn decimals_for_two_figures(v: f64) -> usize {
+    let text = format!("{:.1e}", v.abs());
+    let Some((mantissa, exponent)) = text.split_once('e') else {
+        return 0;
+    };
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let mut decimals = (1 - exponent).max(0) as usize;
+    if mantissa.ends_with('0') && decimals > 0 {
+        decimals -= 1;
+    }
+    decimals
 }
 
 /// A value with its unit, for the probe: "250 MPa", "2.5", "≥ 10".
@@ -759,31 +790,25 @@ mod tests {
     }
 
     #[test]
-    fn colour_bar_ends_share_decimals_and_never_read_zero_for_a_value() {
-        // The smaller end takes the larger end's decimals (as Compare's bar does).
+    fn colour_bar_ends_follow_the_two_figure_rule_and_never_read_zero_for_a_value() {
+        let ends = |lo: f64, hi: f64| range_ends([lo, hi]).map(|t| t.replace('\u{2212}', "-"));
+        let t = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        assert_eq!(ends(1.2, 8.0), t("1.2", "8"));
+        assert_eq!(ends(0.5, 8.0), t("0.5", "8"));
+        assert_eq!(ends(2.08e-5, 25.9), t("< 0.1", "25.9"));
+        assert_eq!(ends(0.004, 120.0), t("< 1", "120"));
+        assert_eq!(ends(0.0, 25.9), t("0", "25.9"));
+        assert_eq!(ends(-50.3, 120.4), t("-50", "120"));
+        assert_eq!(ends(-0.004, 120.0), t("> -1", "120"));
+        assert_eq!(ends(1.0e-7, 2.5e-5), t("1e-7", "2.5e-5"));
+        // The larger end can be the low one (all values negative).
+        assert_eq!(ends(-120.0, -0.004), t("-120", "> -1"));
+        // The legend's first and last labels are these ends.
         let labels = legend_labels(Plot::VonMises, [2.08e-5, 25.9]);
-        assert_eq!(labels[0], "< 0.1");
-        assert_eq!(labels[8], "25.9");
-        assert_eq!(legend_labels(Plot::VonMises, [0.0, 25.9])[0], "0");
-        assert_eq!(legend_labels(Plot::VonMises, [28.0, 298.0])[0], "28");
-        // A tiny value beside a whole-number top end is not turned into "0".
-        assert_eq!(
-            range_ends([0.004, 120.0]),
-            ["< 1".to_string(), "120".to_string()]
-        );
-        assert_eq!(
-            range_ends([0.004, 0.12]),
-            ["< 0.01".to_string(), "0.12".to_string()]
-        );
-        assert_eq!(range_ends([-0.004, 120.0])[0], "> -1");
-        // Scientific ranges keep each end's own form, so nothing is rounded away.
-        assert_eq!(
-            range_ends([1.0e-7, 2.5e-5]),
-            ["1e-7".to_string(), "2.5e-5".to_string()]
-        );
-        // Only an exact zero reads "0"; any other end never does.
+        assert_eq!((labels[0].as_str(), labels[8].as_str()), ("< 0.1", "25.9"));
+        // Only an exact zero reads "0".
         for (lo, hi) in [(1e-9, 50.0), (-1e-9, 50.0), (0.3, 4000.0), (0.0004, 9.0)] {
-            assert_ne!(range_ends([lo, hi])[0], "0", "{lo}");
+            assert_ne!(ends(lo, hi)[0], "0", "{lo}");
         }
     }
 }

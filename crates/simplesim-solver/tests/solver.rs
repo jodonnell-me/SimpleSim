@@ -28,6 +28,8 @@ fn bar(quadratic: bool, distort: f64, cells: [usize; 3]) -> (FeMesh, SolvedField
         fixtures: &[],
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     let extra = bar_constraints(&mesh, 10.0);
     let r = solve_with_extra_constraints(&input, &extra, &RunControl::new()).unwrap();
@@ -92,6 +94,8 @@ fn cantilever(quadratic: bool, cells: [usize; 3]) -> (FeMesh, SolvedFields) {
         fixtures: &fixtures,
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     (mesh, r)
@@ -162,6 +166,8 @@ fn free_part_and_empty_target() {
         fixtures: &[],
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     let c = RunControl::new();
     assert_eq!(solve(&input, &c).unwrap_err(), SolveError::NoFixtures);
@@ -207,6 +213,8 @@ fn pressure_total_and_direction() {
             fixtures: &fixtures,
             loads: &loads,
             face_groups: &[],
+            dimension: simplesim_core::Dimension::Solid3d,
+            edge_groups: &[],
         };
         let r = solve(&input, &RunControl::new()).unwrap();
         // The face at x = L has outward normal +x, so the load is -100 N in x.
@@ -242,6 +250,8 @@ fn normal_and_per_face_forces() {
         fixtures: &fixtures,
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     assert!((r.applied_total[0] + 50.0).abs() < 1e-9);
@@ -261,6 +271,8 @@ fn cancel_before_call() {
         fixtures: &fixtures,
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     let c = RunControl::new();
     c.cancel();
@@ -282,6 +294,8 @@ fn unsupported_kinds() {
         fixtures: &fixtures,
         loads: &loads,
         face_groups: &[],
+        dimension: simplesim_core::Dimension::Solid3d,
+        edge_groups: &[],
     };
     assert!(matches!(
         solve(&input, &RunControl::new()),
@@ -406,6 +420,8 @@ fn run_study_matches_bar() {
             fixtures: &p.fixture_cell(st.fixture_cell).unwrap().fixtures,
             loads: &p.load_cell(st.load_cell).unwrap().loads,
             face_groups: &p.face_groups,
+            dimension: simplesim_core::Dimension::Solid3d,
+            edge_groups: &[],
         },
         &RunControl::new(),
     )

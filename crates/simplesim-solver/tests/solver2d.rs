@@ -1,0 +1,670 @@
+//! Acceptance tests of 2D studies through `solve` and `run_study_2d` (issue #106):
+//! plane stress, plane strain and axisymmetric on hand-built Tri3 / Tri6 meshes (no
+//! Gmsh). The element-level tests (patch tests, rigid-body modes, load totals) are in
+//! `src/tests2d.rs`. Reference values cite their sources; tolerances are those of the
+//! issue.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::needless_range_loop)]
+
+mod common;
+
+use common::steel;
+use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl};
+use simplesim_core::*;
+use simplesim_solver::{
+    RunError, SolveError, SolveInput, SolvedFields, run_study, run_study_2d, solve,
+};
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+const E: f64 = 200_000.0;
+const NU: f64 = 0.3;
+const SECTION: SectionId = SectionId(1);
+
+/// Edge ids of the parameter square's sides s = 0, s = 1, t = 0, t = 1.
+const S0: EdgeId = EdgeId(1);
+const S1: EdgeId = EdgeId(2);
+const T0: EdgeId = EdgeId(3);
+const T1: EdgeId = EdgeId(4);
+
+fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// A structured Tri3 / Tri6 mesh of the parameter square mapped by `map` into section
+/// coordinates (u, v), placed in the world by `frame`. Triangles are counter-clockwise
+/// in (u, v) when `map` keeps orientation; mid-edge nodes are mapped too (curved edges).
+fn mesh2d(
+    cells: [usize; 2],
+    quadratic: bool,
+    frame: PlaneFrame,
+    map: impl Fn(f64, f64) -> [f64; 2],
+) -> FeMesh {
+    let k = if quadratic { 2 } else { 1 };
+    let (fs, ft) = (k * cells[0], k * cells[1]);
+    let id = |i: usize, j: usize| i * (ft + 1) + j;
+    let mut nodes = Vec::new();
+    for i in 0..=fs {
+        for j in 0..=ft {
+            nodes.push(frame.to_world(map(i as f64 / fs as f64, j as f64 / ft as f64)));
+        }
+    }
+    let mut tris = Vec::new();
+    let mut tri_mid = Vec::new();
+    for ci in 0..cells[0] {
+        for cj in 0..cells[1] {
+            let (i, j) = (k * ci, k * cj);
+            let corners = [(i, j), (i + k, j), (i + k, j + k), (i, j + k)];
+            for t in [[0, 1, 2], [0, 2, 3]] {
+                let c = t.map(|x| corners[x]);
+                tris.push(c.map(|(a, b)| id(a, b)));
+                if quadratic {
+                    tri_mid.push(
+                        [[0, 1], [1, 2], [2, 0]]
+                            .map(|[a, b]| id((c[a].0 + c[b].0) / 2, (c[a].1 + c[b].1) / 2)),
+                    );
+                }
+            }
+        }
+    }
+    let mut edge_segs: BTreeMap<EdgeId, Vec<[usize; 2]>> = BTreeMap::new();
+    for cj in 0..cells[1] {
+        edge_segs
+            .entry(S0)
+            .or_default()
+            .push([id(0, k * cj), id(0, k * cj + k)]);
+        edge_segs
+            .entry(S1)
+            .or_default()
+            .push([id(fs, k * cj + k), id(fs, k * cj)]);
+    }
+    for ci in 0..cells[0] {
+        edge_segs
+            .entry(T0)
+            .or_default()
+            .push([id(k * ci, 0), id(k * ci + k, 0)]);
+        edge_segs
+            .entry(T1)
+            .or_default()
+            .push([id(k * ci, ft), id(k * ci + k, ft)]);
+    }
+    let mesh = FeMesh {
+        nodes,
+        tris,
+        tri_mid,
+        edge_segs,
+        plane: Some(frame),
+        ..FeMesh::default()
+    };
+    mesh.validate().unwrap();
+    mesh
+}
+
+fn edges(e: &[EdgeId]) -> Target {
+    Target::Edges {
+        section: SECTION,
+        edges: e.to_vec(),
+    }
+}
+
+fn fixture(name: &str, e: &[EdgeId], kind: FixtureKind) -> Fixture {
+    Fixture {
+        id: FixtureId(1),
+        name: name.into(),
+        suppressed: false,
+        target: edges(e),
+        kind,
+    }
+}
+
+fn load(name: &str, target: Target, kind: LoadKind) -> Load {
+    Load {
+        id: LoadId(1),
+        name: name.into(),
+        suppressed: false,
+        target,
+        kind,
+    }
+}
+
+fn pressure(e: &[EdgeId], p: f64) -> Load {
+    load("Pressure", edges(e), LoadKind::Pressure { value: p })
+}
+
+fn run(
+    mesh: &FeMesh,
+    dimension: Dimension,
+    fixtures: &[Fixture],
+    loads: &[Load],
+) -> Result<SolvedFields, SolveError> {
+    solve(
+        &SolveInput {
+            mesh,
+            material: &steel(),
+            fixtures,
+            loads,
+            face_groups: &[],
+            dimension,
+            edge_groups: &[],
+        },
+        &RunControl::new(),
+    )
+}
+
+fn nodes_on(mesh: &FeMesh, e: EdgeId) -> Vec<usize> {
+    let mut v: Vec<usize> = mesh.edge_segs[&e].iter().flatten().copied().collect();
+    if mesh.is_quadratic() {
+        // Mid nodes of the edge's segments.
+        for &[a, b] in &mesh.edge_segs[&e] {
+            for (t, m) in mesh.tris.iter().zip(&mesh.tri_mid) {
+                for (k, [i, j]) in [[0, 1], [1, 2], [2, 0]].iter().enumerate() {
+                    if (t[*i] == a && t[*j] == b) || (t[*i] == b && t[*j] == a) {
+                        v.push(m[k]);
+                    }
+                }
+            }
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn unit(a: Point) -> Point {
+    let l = dot(a, a).sqrt();
+    a.map(|x| x / l)
+}
+
+/// Plane stress cantilever in a tilted plane (u = (1, 1, 0)/√2, v = Z): L = 10, h = 1,
+/// t = 2 mm, Tri6 40 × 4 cells, end s = 0 fixed, force P = 1 N along −v on the end
+/// s = 1 (total on the plate thickness). Reference: Timoshenko beam theory
+/// δ = P L³/(3 E I) + P L/(κ G A), I = t h³/12, A = t h, κ = 5/6 (Timoshenko & Goodier,
+/// *Theory of Elasticity*, 3rd ed., §21 — to be checked). Tip deflection within 1 %.
+/// Also: no movement out of the plane, σ_nn = 0, reaction = −load, force balance.
+#[test]
+fn cantilever_in_a_tilted_plane() {
+    let (l, h, t, p) = (10.0, 1.0, 2.0, 1.0);
+    let frame = PlaneFrame {
+        origin: [10.0, 20.0, 30.0],
+        u: unit([1.0, 1.0, 0.0]),
+        v: [0.0, 0.0, 1.0],
+    };
+    let mesh = mesh2d([40, 4], true, frame, |s, tt| [s * l, tt * h]);
+    let force = frame.v.map(|x| -p * x);
+    let loads = [load(
+        "Tip",
+        edges(&[S1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(force[0], force[1], force[2]),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    )];
+    let fixtures = [fixture("Wall", &[S0], FixtureKind::Fixed)];
+    let r = run(
+        &mesh,
+        Dimension::PlaneStress { thickness: t },
+        &fixtures,
+        &loads,
+    )
+    .unwrap();
+    let end = nodes_on(&mesh, S1);
+    let tip = end
+        .iter()
+        .map(|&i| dot(r.displacement[i], frame.v))
+        .sum::<f64>()
+        / end.len() as f64;
+    let g = E / (2.0 * (1.0 + NU));
+    let i_ = t * h.powi(3) / 12.0;
+    let want = -(p * l.powi(3) / (3.0 * E * i_) + p * l / (5.0 / 6.0 * g * t * h));
+    let err = (tip - want).abs() / want.abs();
+    println!(
+        "2D cantilever tip {tip:e} vs {want:e}: {:.3} %",
+        100.0 * err
+    );
+    assert!(err < 0.01);
+    let n = frame.normal();
+    let smax = r.von_mises.iter().copied().fold(0.0, f64::max);
+    for (d, s) in r.displacement.iter().zip(&r.stress) {
+        assert!(dot(*d, n).abs() < 1e-12 * want.abs());
+        assert!(frame.stress_to_section(s)[2].abs() < 1e-9 * smax);
+    }
+    for k in 0..3 {
+        assert!((r.applied_total[k] - force[k]).abs() < 1e-12);
+        assert!((r.reaction_total[k] + force[k]).abs() < 1e-8);
+        assert!((r.support_reactions[0][k] + force[k]).abs() < 1e-8);
+    }
+    assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+    assert!(r.checks.residual < 1e-9, "{:?}", r.checks);
+}
+
+/// Lamé thick cylinder (Timoshenko & Goodier, 3rd ed., §28 — to be checked): with
+/// A = p a²/(b² − a²), B = p a² b²/(b² − a²), σ_θθ = A + B/r² and, in plane strain,
+/// u_r = (1 + ν)/E · ((1 − 2ν) A r + B/r).
+fn lame(p: f64, a: f64, b: f64, r: f64) -> (f64, f64) {
+    let aa = p * a * a / (b * b - a * a);
+    let bb = p * a * a * b * b / (b * b - a * a);
+    (
+        (1.0 + NU) / E * ((1.0 - 2.0 * NU) * aa * r + bb / r),
+        aa + bb / (r * r),
+    )
+}
+
+const RI: f64 = 50.0;
+const RO: f64 = 100.0;
+const P: f64 = 10.0;
+
+/// Axisymmetric frame: axis along world Z through the origin, radial direction X.
+fn axi_frame() -> PlaneFrame {
+    PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 0.0, 1.0],
+    }
+}
+
+/// Axisymmetric Lamé cylinder through `solve`: wall strip r ∈ [50, 100], a ∈ [0, 6],
+/// Tri6 16 × 2, rollers on both ends (plane strain along the axis), 10 MPa on the bore.
+/// Bore u_r within 0.1 %, hoop stress at the bore within 1 % (from the world tensor via
+/// `stress_to_section`). Axial totals are zero and balance.
+#[test]
+fn lame_axisymmetric_solve() {
+    let frame = axi_frame();
+    let mesh = mesh2d([16, 2], true, frame, |s, t| [RI + s * (RO - RI), 6.0 * t]);
+    let fixtures = [fixture("Ends", &[T0, T1], FixtureKind::Roller)];
+    let r = run(
+        &mesh,
+        Dimension::Axisymmetric,
+        &fixtures,
+        &[pressure(&[S0], P)],
+    )
+    .unwrap();
+    let (u_want, hoop_want) = lame(P, RI, RO, RI);
+    for i in nodes_on(&mesh, S0) {
+        let ur = dot(r.displacement[i], frame.u);
+        let hoop = frame.stress_to_section(&r.stress[i])[2];
+        let (eu, eh) = (
+            (ur - u_want).abs() / u_want,
+            (hoop - hoop_want).abs() / hoop_want,
+        );
+        assert!(eu < 1e-3, "bore u_r {ur} vs {u_want}");
+        assert!(eh < 1e-2, "hoop {hoop} vs {hoop_want}");
+    }
+    // Radial forces cancel round the circle: the totals are axial, and zero here.
+    assert!(dot(r.applied_total, r.applied_total).sqrt() < 1e-9);
+    assert!(dot(r.reaction_total, r.reaction_total).sqrt() < 1e-6);
+    assert!(r.checks.residual < 1e-9);
+}
+
+/// A solid cylinder (r ∈ [0, 10], a ∈ [0, 20]) standing on a roller, pressure p on the
+/// top: the exact solution σ_aa = −p, σ_rr = σ_θθ = 0, u_r = ν p r / E is in the element
+/// space, so it is reproduced to rounding (1e-9 of p), axis nodes included (their u_r = 0
+/// is set automatically). The roller carries the whole axial load p π R² and the
+/// automatic axis support carries none.
+#[test]
+fn solid_cylinder_on_the_axis() {
+    let (rad, h, p) = (10.0, 20.0, 5.0);
+    let frame = axi_frame();
+    for quadratic in [false, true] {
+        let mesh = mesh2d([4, 6], quadratic, frame, |s, t| [rad * s, h * t]);
+        let fixtures = [fixture("Floor", &[T0], FixtureKind::Roller)];
+        let r = run(
+            &mesh,
+            Dimension::Axisymmetric,
+            &fixtures,
+            &[pressure(&[T1], p)],
+        )
+        .unwrap();
+        for (i, x) in mesh.nodes.iter().enumerate() {
+            let s = frame.stress_to_section(&r.stress[i]);
+            for (k, want) in [(0, 0.0), (1, -p), (2, 0.0), (3, 0.0)] {
+                assert!(
+                    (s[k] - want).abs() < 1e-9 * p,
+                    "q{quadratic} node {i} {k}: {s:?}"
+                );
+            }
+            let ur = dot(r.displacement[i], frame.u);
+            assert!((ur - NU * p * x[0] / E).abs() < 1e-10 * NU * p * rad / E);
+        }
+        let total = p * PI * rad * rad;
+        assert!((r.applied_total[2] + total).abs() < 1e-10 * total);
+        assert!((r.support_reactions[0][2] - total).abs() < 1e-8 * total);
+        assert!((r.reaction_total[2] - total).abs() < 1e-8 * total);
+        assert!(r.checks.force_balance < 1e-9);
+    }
+}
+
+/// Plane-strain Lamé quarter ring through `solve` (curved Tri6 16 × 24, symmetry rollers
+/// on the straight edges, 10 MPa on the bore): bore u_r within 0.1 %, hoop within 1 %;
+/// σzz = ν (σxx + σyy) at every node to 1e-12 (world tensor, plane = XY).
+#[test]
+fn lame_plane_strain_quarter_ring_solve() {
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let mesh = mesh2d([16, 24], true, frame, |s, t| {
+        let (rr, th) = (RI + s * (RO - RI), t * PI / 2.0);
+        [rr * th.cos(), rr * th.sin()]
+    });
+    let fixtures = [fixture("Symmetry", &[T0, T1], FixtureKind::Roller)];
+    let r = run(
+        &mesh,
+        Dimension::PlaneStrain,
+        &fixtures,
+        &[pressure(&[S0], P)],
+    )
+    .unwrap();
+    let (u_want, hoop_want) = lame(P, RI, RO, RI);
+    for i in nodes_on(&mesh, S0) {
+        let x = mesh.nodes[i];
+        let rr = x[0].hypot(x[1]);
+        let (c, s) = (x[0] / rr, x[1] / rr);
+        let d = r.displacement[i];
+        let ur = d[0] * c + d[1] * s;
+        let st = r.stress[i];
+        let hoop = st[0] * s * s + st[1] * c * c - 2.0 * st[3] * s * c;
+        assert!(
+            (ur - u_want).abs() / u_want < 1e-3,
+            "bore u {ur} vs {u_want}"
+        );
+        assert!(
+            (hoop - hoop_want).abs() / hoop_want < 1e-2,
+            "hoop {hoop} vs {hoop_want}"
+        );
+    }
+    let scale = r
+        .stress
+        .iter()
+        .flat_map(|s| [s[0].abs(), s[1].abs()])
+        .fold(0.0, f64::max);
+    for s in &r.stress {
+        assert!((s[2] - NU * (s[0] + s[1])).abs() < 1e-12 * scale);
+        assert!(s[4].abs() < 1e-12 * scale && s[5].abs() < 1e-12 * scale);
+    }
+    // Force balance; the pressure on the quarter bore totals p·R_i in X and in Y.
+    assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+    assert!((r.applied_total[0] - P * RI).abs() < 1e-9 * P * RI);
+}
+
+/// Gravity totals through `solve`: ρ a V with V = t A (plane stress), A per 1 mm (plane
+/// strain), π (r₂² − r₁²) h (axisymmetric, Pappus), to 1e-10; a pressure on the axial
+/// end of an axisymmetric strip totals p π (r₂² − r₁²).
+#[test]
+fn load_totals_through_solve() {
+    let (r1, r2, h) = (4.0, 9.0, 3.0);
+    let frame = axi_frame();
+    let rho = steel().density;
+    let g = 9806.65;
+    for quadratic in [false, true] {
+        let mesh = mesh2d([5, 3], quadratic, frame, |s, t| [r1 + s * (r2 - r1), h * t]);
+        let gravity = load(
+            "Weight",
+            Target::Body,
+            LoadKind::Gravity {
+                acceleration: v3(0.0, 0.0, -g),
+            },
+        );
+        let fixtures = [fixture("Floor", &[T0], FixtureKind::Fixed)];
+        for (dim, vol) in [
+            (
+                Dimension::PlaneStress { thickness: 1.5 },
+                1.5 * (r2 - r1) * h,
+            ),
+            (Dimension::PlaneStrain, (r2 - r1) * h),
+            (Dimension::Axisymmetric, PI * (r2 * r2 - r1 * r1) * h),
+        ] {
+            let r = run(&mesh, dim, &fixtures, std::slice::from_ref(&gravity)).unwrap();
+            let want = -rho * g * vol;
+            assert!(
+                (r.applied_total[2] - want).abs() < 1e-10 * want.abs(),
+                "{dim:?}"
+            );
+            assert!(r.applied_total[0].abs() < 1e-10 * want.abs());
+            assert!(r.checks.force_balance < 1e-9);
+        }
+        let r = run(
+            &mesh,
+            Dimension::Axisymmetric,
+            &fixtures,
+            &[pressure(&[T1], 2.0)],
+        )
+        .unwrap();
+        let want = -2.0 * PI * (r2 * r2 - r1 * r1);
+        assert!((r.applied_total[2] - want).abs() < 1e-10 * want.abs());
+    }
+}
+
+/// Free parts are found before solving, with 2D rigid motions: plane studies have two
+/// slides and a spin, axisymmetric studies only the slide along the axis.
+#[test]
+fn free_motion_in_2d() {
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let mesh = mesh2d([4, 2], false, frame, |s, t| [10.0 + 20.0 * s, 8.0 * t]);
+    let push = [pressure(&[T1], 1.0)];
+    // A roller on the bottom edge holds Y and the spin; X is free.
+    let roller = [fixture("Floor", &[T0], FixtureKind::Roller)];
+    let err = run(&mesh, Dimension::PlaneStrain, &roller, &push).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "The part can slide in X \u{2014} add a fixture or roller."
+    );
+    // Axisymmetric (axis = Y here): the same roller holds the axial slide, so it solves.
+    assert!(run(&mesh, Dimension::Axisymmetric, &roller, &push).is_ok());
+    // A roller on the bore holds only radial movement: free to slide along the axis.
+    let bore = [fixture("Bore", &[S0], FixtureKind::Roller)];
+    let err = run(&mesh, Dimension::Axisymmetric, &bore, &push).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "The part can slide along the axis \u{2014} add a fixture or roller."
+    );
+    // Plane: rollers on two parallel edges leave the slide along them free.
+    let walls = [fixture("Walls", &[S0, S1], FixtureKind::Roller)];
+    let err = run(
+        &mesh,
+        Dimension::PlaneStress { thickness: 1.0 },
+        &walls,
+        &push,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "The part can slide in Y \u{2014} add a fixture or roller."
+    );
+}
+
+/// What a 2D study refuses, in plain English.
+#[test]
+fn refusals_in_2d() {
+    let frame = axi_frame();
+    let mesh = mesh2d([2, 2], false, frame, |s, t| [5.0 + s, t]);
+    let fixed = [fixture("Floor", &[T0], FixtureKind::Fixed)];
+    let off_plane = load(
+        "Push",
+        edges(&[T1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(0.0, 5.0, 1.0),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    );
+    let err = run(&mesh, Dimension::PlaneStrain, &fixed, &[off_plane]).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("must lie in the plane of the 2D shape"),
+        "{err}"
+    );
+    let sideways = load(
+        "Weight",
+        Target::Body,
+        LoadKind::Gravity {
+            acceleration: v3(-9806.65, 0.0, 0.0),
+        },
+    );
+    let err = run(&mesh, Dimension::Axisymmetric, &fixed, &[sideways]).unwrap_err();
+    assert!(
+        err.to_string().contains("gravity must act along the axis"),
+        "{err}"
+    );
+    let err = run(&mesh, Dimension::Solid3d, &fixed, &[pressure(&[T1], 1.0)]).unwrap_err();
+    assert!(err.to_string().contains("given a 2D mesh"), "{err}");
+    let faces = Fixture {
+        target: Target::Faces {
+            part: PartId(1),
+            faces: vec![FaceId(1)],
+        },
+        ..fixed[0].clone()
+    };
+    let err = run(
+        &mesh,
+        Dimension::PlaneStrain,
+        &[faces],
+        &[pressure(&[T1], 1.0)],
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("pick edges of the 2D shape"),
+        "{err}"
+    );
+    // A shape on the far side of the axis.
+    let across = mesh2d([2, 2], false, frame, |s, t| [-0.5 + s, t]);
+    let err = run(
+        &across,
+        Dimension::Axisymmetric,
+        &fixed,
+        &[pressure(&[T1], 1.0)],
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("across the axis"), "{err}");
+}
+
+/// The whole pipeline: a project with an axisymmetric study (NewStudy2d), edge targets
+/// and a material, run by `run_study_2d` with a mesher callback that leaves `plane`
+/// unset. Results equal a direct `solve` on the same mesh to 1e-12, carry the dimension,
+/// and give section components and hoop stress. `run_study` refuses the 2D study.
+#[test]
+fn run_study_2d_pipeline() {
+    let mut s = Session::new(Project::new("Ring"));
+    let part = PartId(
+        s.apply(Command::AddPart {
+            name: "Ring".into(),
+            step: StepFile::new("ring.step", b"STEP".to_vec()),
+            faces: Vec::new(),
+        })
+        .unwrap()
+        .created[0],
+    );
+    let out = s
+        .apply(Command::NewStudy2d {
+            name: "Ring 2D".into(),
+            dimension: Dimension::Axisymmetric,
+            part,
+            section_name: "Ring section".into(),
+            source: SectionSource::Plane {
+                origin: v3(0.0, 0.0, 0.0),
+                normal: v3(0.0, -1.0, 0.0),
+            },
+            axes: InPlaneAxes {
+                u: v3(1.0, 0.0, 0.0),
+                v: v3(0.0, 0.0, 1.0),
+            },
+            axis: Some(Axis {
+                origin: v3(0.0, 0.0, 0.0),
+                direction: v3(0.0, 0.0, 1.0),
+            }),
+            edges: Vec::new(),
+        })
+        .unwrap();
+    let section = SectionId(out.created[0]);
+    let study = StudyId(out.created[1]);
+    let mat = MaterialId(
+        s.apply(Command::AddMaterial { material: steel() })
+            .unwrap()
+            .created[0],
+    );
+    s.apply(Command::SetStudyMaterial {
+        study,
+        material: Some(mat),
+    })
+    .unwrap();
+    let on = |e: &[EdgeId]| Target::Edges {
+        section,
+        edges: e.to_vec(),
+    };
+    s.apply(Command::AddFixture {
+        study,
+        name: "Ends".into(),
+        target: on(&[T0, T1]),
+        kind: FixtureKind::Roller,
+    })
+    .unwrap();
+    s.apply(Command::AddLoad {
+        study,
+        name: "Bore pressure".into(),
+        target: on(&[S0]),
+        kind: LoadKind::Pressure { value: P },
+    })
+    .unwrap();
+    let mut mesh = mesh2d([8, 2], true, axi_frame(), |a, t| {
+        [RI + a * (RO - RI), 6.0 * t]
+    });
+    mesh.plane = None;
+    let p = s.project();
+    assert!(matches!(
+        run_study(p, study, |_, _, _| Ok(mesh.clone()), &RunControl::new()),
+        Err(RunError::WrongMesher(_))
+    ));
+    let r = run_study_2d(
+        p,
+        study,
+        |pt, sec, _settings, _c| {
+            assert_eq!(pt.id, part);
+            assert_eq!(sec.id, section);
+            Ok(mesh.clone())
+        },
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert_eq!(r.dimension, Dimension::Axisymmetric);
+    assert_eq!(r.mesh.plane, Some(axi_frame()));
+    let st = p.study(study).unwrap();
+    let direct = solve(
+        &SolveInput {
+            mesh: &r.mesh,
+            material: &steel(),
+            fixtures: &p.fixture_cell(st.fixture_cell).unwrap().fixtures,
+            loads: &p.load_cell(st.load_cell).unwrap().loads,
+            face_groups: &p.face_groups,
+            dimension: st.dimension,
+            edge_groups: &p.edge_groups,
+        },
+        &RunControl::new(),
+    )
+    .unwrap();
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1e-300);
+    for (a, b) in r.displacement.iter().zip(&direct.displacement) {
+        assert!((0..3).all(|k| close(a[k], b[k])));
+    }
+    let hoop = r.hoop_stress().unwrap();
+    let comps = r.section_components().unwrap();
+    let (_, hoop_want) = lame(P, RI, RO, RI);
+    let bore = nodes_on(&r.mesh, S0);
+    for i in bore {
+        assert_eq!(hoop[i], comps[i][2]);
+        assert!(
+            (hoop[i] - hoop_want).abs() / hoop_want < 0.05,
+            "{}",
+            hoop[i]
+        );
+    }
+}

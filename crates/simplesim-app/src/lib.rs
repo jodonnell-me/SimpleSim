@@ -17,9 +17,11 @@ pub mod results;
 pub mod run;
 pub mod screenshot;
 pub mod settings;
+pub mod shortcut_box;
 pub mod status;
 pub mod summary;
 pub mod view3d;
+pub mod view_cube;
 
 #[cfg(test)]
 mod testing;

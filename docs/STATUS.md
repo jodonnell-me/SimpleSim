@@ -18,6 +18,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
   `cad_reads` counter tests it); CLI `measure ... list` uses display units and plain words;
   `simplesim_mesh::wait_idle()` is called from `App::on_exit` and by app tests that start Gmsh jobs
   (`testing::WaitForGmsh`), the suspected cause of the intermittent Windows access violation.
+- M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view is live (same action as the Section heads-up button); Measure runs the toolbar Measure action; Probe stays greyed until connected (#82).
 - M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
   CAD edges and corners (edges and corners are picked within a few pixels, corners first). It shows
   every value that applies: face area, perimeter, radius/diameter, centre; edge length (arc length),

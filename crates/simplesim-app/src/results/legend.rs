@@ -61,7 +61,7 @@ pub fn draw(
         .size()
         .x;
     let panel = panel_rect(area, title_width, deform.is_some());
-    painter.rect_filled(panel, 6.0, background);
+    painter.rect_filled(panel, 0.0, background);
 
     let top_left = panel.left_top() + vec2(10.0, 10.0);
     painter.text(top_left, Align2::LEFT_TOP, title, title_font, foreground);

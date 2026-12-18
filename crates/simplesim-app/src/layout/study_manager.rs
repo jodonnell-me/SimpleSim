@@ -383,12 +383,12 @@ fn draw_cell(
 
     let painter = ui.painter_at(rect);
     if let Some(t) = tint {
-        painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 3.0, t);
+        painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 0.0, t);
     }
     if let Some(c) = outline {
         painter.rect_stroke(
             rect.shrink2(Vec2::new(0.0, 1.0)),
-            3.0,
+            0.0,
             Stroke::new(1.5, c),
             egui::StrokeKind::Inside,
         );

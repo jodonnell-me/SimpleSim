@@ -22,7 +22,7 @@ pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
         .show(ctx, |ui| {
             Frame::NONE
                 .fill(fill)
-                .corner_radius(6)
+                .corner_radius(0)
                 .inner_margin(8)
                 .show(ui, |ui| {
                     ui.set_width(OVERLAY_WIDTH);

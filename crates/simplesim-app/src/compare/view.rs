@@ -482,7 +482,7 @@ pub fn draw_lines(painter: &Painter, at: egui::Pos2, lines: &[(String, bool)], d
     let height: f32 = galleys.iter().map(|g| g.size().y + 2.0).sum();
     painter.rect_filled(
         Rect::from_min_size(at, vec2(width, height)).expand(5.0),
-        5.0,
+        0.0,
         background,
     );
     let mut y = at.y;

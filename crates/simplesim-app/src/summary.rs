@@ -28,8 +28,24 @@ fn count(n: usize, singular: &str, plural: &str) -> String {
     }
 }
 
-/// Where something acts: "on 2 faces", "on the whole part", "on face group 'Ends'".
+/// True when a target has no faces to act on (a face list or face group that is empty,
+/// for example after a re-imported CAD file lost all its faces): it "needs faces".
+pub fn needs_faces(project: &Project, target: &Target) -> bool {
+    match target {
+        Target::Faces { faces, .. } => faces.is_empty(),
+        Target::FaceGroup { group } => project
+            .face_group(*group)
+            .is_some_and(|g| g.faces.is_empty()),
+        _ => false,
+    }
+}
+
+/// Where something acts: "on 2 faces", "on the whole part", "on face group 'Ends'", or
+/// "on no faces (needs faces)".
 pub fn target_text(project: &Project, target: &Target) -> String {
+    if needs_faces(project, target) {
+        return "on no faces (needs faces: pick them again)".into();
+    }
     match target {
         Target::Faces { faces, .. } => format!("on {}", count(faces.len(), "face", "faces")),
         Target::FaceGroup { group } => match project.face_group(*group) {

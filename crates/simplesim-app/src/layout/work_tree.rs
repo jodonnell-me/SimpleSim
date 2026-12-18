@@ -87,7 +87,14 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 ui.label(row.title);
             })
             .response;
-        response.on_hover_text(&row.summary);
+        if row.title == "Part" {
+            // Right-click the Part row: "Replace with a newer STEP file…".
+            let response = response.interact(Sense::click());
+            response.context_menu(|ui| crate::reimport::part_menu(app, ui));
+            response.on_hover_text(&row.summary);
+        } else {
+            response.on_hover_text(&row.summary);
+        }
         return;
     }
     ui.horizontal(|ui| {

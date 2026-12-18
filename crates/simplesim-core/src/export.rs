@@ -1,0 +1,784 @@
+//! Export of results to files other programs can read: VTU (ParaView), CSV (spreadsheets)
+//! and PNG (pictures).
+//!
+//! An export does not change the project, so it is not a [`crate::Command`] (like Measure).
+//! The app and the command line call the same functions.
+//!
+//! * VTU is written in the internal units (mm, MPa) and says so in the field names, for
+//!   example "Displacement (mm)". ASCII, VTK file version 1.0 (ParaView 5.x reads it).
+//! * CSV is written in the project's display units, with the unit in each column title.
+//! * Numbers are written with `{:e}`, which is the shortest text that reads back as the
+//!   same `f64`, so a file holds exactly the values in [`RunResults`].
+//! * [`png_bytes`] writes a PNG without any library: the data is stored in uncompressed
+//!   deflate blocks. The files are larger than with compression, but valid.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use crate::run::{FeMesh, RunResults};
+use crate::units::{DisplayUnits, Quantity};
+
+/// VTK cell type of a 4-node tetrahedron (`VTK_TETRA`).
+pub const VTK_TETRA: u8 = 10;
+/// VTK cell type of a 10-node tetrahedron (`VTK_QUADRATIC_TETRA`).
+pub const VTK_QUADRATIC_TETRA: u8 = 24;
+
+/// VTK cell type of a 3-node triangle (`VTK_TRIANGLE`).
+pub const VTK_TRIANGLE: u8 = 5;
+/// VTK cell type of a 6-node triangle (`VTK_QUADRATIC_TRIANGLE`).
+pub const VTK_QUADRATIC_TRIANGLE: u8 = 22;
+
+/// What a VTU file holds for a factor of safety with no limit (zero stress). `inf` is not
+/// written because the VTK ASCII reader may not parse it.
+pub const VTU_NO_LIMIT: f64 = 1e300;
+
+/// Why an export failed. The text is plain English.
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    /// The file could not be written.
+    #[error("The file could not be written: {0}")]
+    Io(String),
+    /// The results do not fit together (for example fewer stress values than nodes).
+    #[error("The results cannot be exported: {0}")]
+    Inconsistent(String),
+}
+
+/// One cell of the exported mesh: VTK cell type and node numbers in VTK order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VtkCell {
+    /// VTK cell type number.
+    pub kind: u8,
+    /// Node numbers in VTK order.
+    pub nodes: Vec<usize>,
+}
+
+/// The cells of a mesh in VTK order. Tet4 gives type 10 with the four corners. Tet10 gives
+/// type 24 with the four corners and then the mid-edge nodes: SimpleSim stores them in the
+/// same order as VTK (`TET_EDGES`: 01, 12, 02, 03, 13, 23), so no reordering is needed.
+///
+/// 2D meshes give triangles: Tri3 is type 5, Tri6 is type 22 (see `triangle_cells`).
+pub fn vtk_cells(mesh: &FeMesh) -> Vec<VtkCell> {
+    if mesh.is_2d() {
+        return triangle_cells(mesh);
+    }
+    let quadratic = mesh.is_quadratic();
+    mesh.tets
+        .iter()
+        .enumerate()
+        .map(|(i, corners)| {
+            let mut nodes = corners.to_vec();
+            if quadratic && let Some(mid) = mesh.mid.get(i) {
+                nodes.extend_from_slice(mid);
+            }
+            VtkCell {
+                kind: if quadratic {
+                    VTK_QUADRATIC_TETRA
+                } else {
+                    VTK_TETRA
+                },
+                nodes,
+            }
+        })
+        .collect()
+}
+
+/// 2D meshes: Tri3 is VTK 5; Tri6 is VTK 22 with the mid-edge nodes of edges (0,1), (1,2),
+/// (2,0), which is how `FeMesh::tri_mid` stores them.
+fn triangle_cells(mesh: &FeMesh) -> Vec<VtkCell> {
+    let quadratic = mesh.is_quadratic();
+    mesh.tris
+        .iter()
+        .enumerate()
+        .map(|(i, corners)| {
+            let mut nodes = corners.to_vec();
+            if quadratic && let Some(mid) = mesh.tri_mid.get(i) {
+                nodes.extend_from_slice(mid);
+            }
+            VtkCell {
+                kind: if quadratic {
+                    VTK_QUADRATIC_TRIANGLE
+                } else {
+                    VTK_TRIANGLE
+                },
+                nodes,
+            }
+        })
+        .collect()
+}
+
+fn check(results: &RunResults) -> Result<(), ExportError> {
+    let n = results.mesh.nodes.len();
+    let bad = |what: &str, len: usize| {
+        Err(ExportError::Inconsistent(format!(
+            "there are {n} nodes but {len} {what} values"
+        )))
+    };
+    if results.displacement.len() != n {
+        return bad("displacement", results.displacement.len());
+    }
+    if results.stress.len() != n {
+        return bad("stress", results.stress.len());
+    }
+    if results.von_mises.len() != n {
+        return bad("von Mises", results.von_mises.len());
+    }
+    Ok(())
+}
+
+fn num(text: &mut String, value: f64) {
+    let _ = write!(text, "{value:e}");
+}
+
+fn data_array(
+    text: &mut String,
+    name: &str,
+    components: usize,
+    rows: impl Iterator<Item = Vec<f64>>,
+) {
+    let _ = writeln!(
+        text,
+        "<DataArray type=\"Float64\" Name=\"{name}\" NumberOfComponents=\"{components}\" format=\"ascii\">"
+    );
+    for row in rows {
+        for (i, v) in row.iter().enumerate() {
+            if i > 0 {
+                text.push(' ');
+            }
+            num(text, *v);
+        }
+        text.push('\n');
+    }
+    text.push_str("</DataArray>\n");
+}
+
+/// The text of a VTU file (VTK XML UnstructuredGrid, ASCII) for the results.
+///
+/// Point data: "Displacement (mm)" (vector), "Displacement magnitude (mm)",
+/// "Stress (MPa)" (6 components: xx, yy, zz, xy, yz, xz), "Von Mises stress (MPa)" and,
+/// when the material has a yield strength, "Factor of safety". Where the stress is zero
+/// the factor of safety has no limit; the VTU shows it as [`VTU_NO_LIMIT`] (`1e300`),
+/// because some readers cannot parse `inf`.
+///
+/// # Errors
+/// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
+pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
+    check(results)?;
+    let mesh = &results.mesh;
+    let cells = vtk_cells(mesh);
+    let mut t = String::new();
+    t.push_str("<?xml version=\"1.0\"?>\n");
+    t.push_str("<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" byte_order=\"LittleEndian\">\n");
+    t.push_str("<UnstructuredGrid>\n");
+    let _ = writeln!(
+        t,
+        "<Piece NumberOfPoints=\"{}\" NumberOfCells=\"{}\">",
+        mesh.nodes.len(),
+        cells.len()
+    );
+    t.push_str("<PointData>\n");
+    data_array(
+        &mut t,
+        "Displacement (mm)",
+        3,
+        results.displacement.iter().map(|u| u.to_vec()),
+    );
+    data_array(
+        &mut t,
+        "Displacement magnitude (mm)",
+        1,
+        results
+            .displacement_magnitude()
+            .into_iter()
+            .map(|v| vec![v]),
+    );
+    data_array(
+        &mut t,
+        "Stress (MPa)",
+        6,
+        results.stress.iter().map(|s| s.to_vec()),
+    );
+    data_array(
+        &mut t,
+        "Von Mises stress (MPa)",
+        1,
+        results.von_mises.iter().map(|&v| vec![v]),
+    );
+    if let Some(fos) = results.factor_of_safety() {
+        data_array(
+            &mut t,
+            "Factor of safety",
+            1,
+            fos.into_iter()
+                .map(|v| vec![if v.is_finite() { v } else { VTU_NO_LIMIT }]),
+        );
+    }
+    t.push_str("</PointData>\n");
+    t.push_str("<Points>\n");
+    data_array(
+        &mut t,
+        "Points (mm)",
+        3,
+        mesh.nodes.iter().map(|p| p.to_vec()),
+    );
+    t.push_str("</Points>\n");
+    t.push_str("<Cells>\n");
+    t.push_str("<DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">\n");
+    for cell in &cells {
+        let line: Vec<String> = cell.nodes.iter().map(|n| n.to_string()).collect();
+        t.push_str(&line.join(" "));
+        t.push('\n');
+    }
+    t.push_str("</DataArray>\n");
+    t.push_str("<DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\">\n");
+    let mut offset = 0usize;
+    for cell in &cells {
+        offset += cell.nodes.len();
+        let _ = writeln!(t, "{offset}");
+    }
+    t.push_str("</DataArray>\n");
+    t.push_str("<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">\n");
+    for cell in &cells {
+        let _ = writeln!(t, "{}", cell.kind);
+    }
+    t.push_str("</DataArray>\n");
+    t.push_str("</Cells>\n");
+    t.push_str("</Piece>\n</UnstructuredGrid>\n</VTKFile>\n");
+    Ok(t)
+}
+
+/// Writes the results to a VTU file (see [`vtu_string`]).
+///
+/// # Errors
+/// [`ExportError`] when the results do not fit together or the file cannot be written.
+pub fn write_vtu(results: &RunResults, path: &Path) -> Result<(), ExportError> {
+    let text = vtu_string(results)?;
+    write_file(path, text.as_bytes())
+}
+
+/// The text of a CSV file: one row per node, in the project's display units. Columns:
+/// node (from 1), x, y, z, ux, uy, uz, |u|, σxx, σyy, σzz, τxy, τyz, τzx, von Mises and
+/// factor of safety (empty when the material has no yield strength; the words "no limit"
+/// where the stress is zero, as the column title says). The first row holds
+/// the column titles with their units.
+///
+/// # Errors
+/// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
+pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, ExportError> {
+    check(results)?;
+    let len = units.unit_label(Quantity::Length);
+    let stress = units.unit_label(Quantity::Stress);
+    let to_len = |v: f64| units.to_display(Quantity::Length, v);
+    let to_stress = |v: f64| units.to_display(Quantity::Stress, v);
+    let mut t = String::new();
+    let _ = writeln!(
+        t,
+        "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
+         Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
+         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety (no limit where the stress is zero)"
+    );
+    let magnitude = results.displacement_magnitude();
+    let fos = results.factor_of_safety();
+    for (i, p) in results.mesh.nodes.iter().enumerate() {
+        let _ = write!(t, "{}", i + 1);
+        let mut put = |v: f64| {
+            t.push(',');
+            num(&mut t, v);
+        };
+        for c in p {
+            put(to_len(*c));
+        }
+        for c in &results.displacement[i] {
+            put(to_len(*c));
+        }
+        put(to_len(magnitude[i]));
+        for c in &results.stress[i] {
+            put(to_stress(*c));
+        }
+        put(to_stress(results.von_mises[i]));
+        t.push(',');
+        if let Some(fos) = &fos {
+            if fos[i].is_finite() {
+                num(&mut t, fos[i]);
+            } else {
+                t.push_str("no limit");
+            }
+        }
+        t.push('\n');
+    }
+    Ok(t)
+}
+
+/// Writes the results to a CSV file (see [`csv_string`]).
+///
+/// # Errors
+/// [`ExportError`] when the results do not fit together or the file cannot be written.
+pub fn write_csv(
+    results: &RunResults,
+    units: DisplayUnits,
+    path: &Path,
+) -> Result<(), ExportError> {
+    let text = csv_string(results, units)?;
+    write_file(path, text.as_bytes())
+}
+
+/// Writes bytes to a file, with a plain-English error.
+///
+/// # Errors
+/// [`ExportError::Io`] when the file cannot be written.
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+    std::fs::write(path, bytes).map_err(|e| ExportError::Io(format!("{} ({e})", path.display())))
+}
+
+fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc
+}
+
+fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = !crc32_update(crc32_update(!0, kind), data);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// A PNG file (8-bit RGB, no compression) of a picture given as tightly packed RGBA bytes,
+/// top row first. The alpha channel is dropped. Returns `None` when `rgba` is not
+/// `width * height * 4` bytes long or the size is zero.
+pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    // Each row: filter byte 0 (none) and the RGB bytes.
+    let mut raw = Vec::with_capacity(height as usize * (1 + 3 * width as usize));
+    for row in rgba.chunks_exact(width as usize * 4) {
+        raw.push(0);
+        for x in 0..width as usize {
+            raw.extend_from_slice(&row[x * 4..x * 4 + 3]);
+        }
+    }
+    // zlib stream made of stored (uncompressed) deflate blocks of at most 65535 bytes.
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        let n = block.len() as u16;
+        z.extend_from_slice(&n.to_le_bytes());
+        z.extend_from_slice(&(!n).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]);
+    push_chunk(&mut out, b"IHDR", &header);
+    push_chunk(&mut out, b"IDAT", &z);
+    push_chunk(&mut out, b"IEND", &[]);
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::StudyId;
+    use crate::run::SolveChecks;
+    use std::sync::Arc;
+
+    fn results(mesh: FeMesh) -> RunResults {
+        let n = mesh.nodes.len();
+        let von_mises = [100.0, 200.0, 50.0, 25.0, 40.0];
+        RunResults {
+            study: StudyId(1),
+            dimension: crate::model::Dimension::Solid3d,
+            inputs_hash: String::new(),
+            mesh: Arc::new(mesh),
+            // Magnitude 5 i exactly (3-4-5).
+            displacement: (0..n)
+                .map(|i| [3.0 * i as f64, 0.0, 4.0 * i as f64])
+                .collect(),
+            stress: (0..n)
+                .map(|i| [i as f64, 2.0, 0.0, 0.5, 0.0, 0.125])
+                .collect(),
+            von_mises: (0..n).map(|i| von_mises[i % 5]).collect(),
+            yield_strength: Some(200.0),
+            ultimate_strength: None,
+            compressive_strength: None,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            checks: SolveChecks::default(),
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        }
+    }
+
+    fn tet4_mesh() -> FeMesh {
+        FeMesh {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ],
+            tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
+            ..FeMesh::default()
+        }
+    }
+
+    fn tet10_mesh() -> FeMesh {
+        // Two tetrahedra sharing the face 0-1-2. Mid-edge order: 01, 12, 02, 03, 13, 23.
+        FeMesh {
+            nodes: (0..14).map(|i| [i as f64, 0.0, 0.0]).collect(),
+            tets: vec![[0, 1, 2, 3], [0, 1, 2, 4]],
+            mid: vec![[5, 6, 7, 8, 9, 10], [5, 6, 7, 11, 12, 13]],
+            ..FeMesh::default()
+        }
+    }
+
+    const TET4_EXPECTED: &str = "\
+<?xml version=\"1.0\"?>
+<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" byte_order=\"LittleEndian\">
+<UnstructuredGrid>
+<Piece NumberOfPoints=\"5\" NumberOfCells=\"2\">
+<PointData>
+<DataArray type=\"Float64\" Name=\"Displacement (mm)\" NumberOfComponents=\"3\" format=\"ascii\">
+0e0 0e0 0e0
+3e0 0e0 4e0
+6e0 0e0 8e0
+9e0 0e0 1.2e1
+1.2e1 0e0 1.6e1
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Displacement magnitude (mm)\" NumberOfComponents=\"1\" format=\"ascii\">
+0e0
+5e0
+1e1
+1.5e1
+2e1
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Stress (MPa)\" NumberOfComponents=\"6\" format=\"ascii\">
+0e0 2e0 0e0 5e-1 0e0 1.25e-1
+1e0 2e0 0e0 5e-1 0e0 1.25e-1
+2e0 2e0 0e0 5e-1 0e0 1.25e-1
+3e0 2e0 0e0 5e-1 0e0 1.25e-1
+4e0 2e0 0e0 5e-1 0e0 1.25e-1
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Von Mises stress (MPa)\" NumberOfComponents=\"1\" format=\"ascii\">
+1e2
+2e2
+5e1
+2.5e1
+4e1
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Factor of safety\" NumberOfComponents=\"1\" format=\"ascii\">
+2e0
+1e0
+4e0
+8e0
+5e0
+</DataArray>
+</PointData>
+<Points>
+<DataArray type=\"Float64\" Name=\"Points (mm)\" NumberOfComponents=\"3\" format=\"ascii\">
+0e0 0e0 0e0
+1e0 0e0 0e0
+0e0 1e0 0e0
+0e0 0e0 1e0
+1e0 1e0 1e0
+</DataArray>
+</Points>
+<Cells>
+<DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">
+0 1 2 3
+1 2 3 4
+</DataArray>
+<DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\">
+4
+8
+</DataArray>
+<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">
+10
+10
+</DataArray>
+</Cells>
+</Piece>
+</UnstructuredGrid>
+</VTKFile>
+";
+
+    #[test]
+    fn tet4_file_matches_the_hand_written_one() {
+        let text = vtu_string(&results(tet4_mesh())).unwrap();
+        assert_eq!(text, TET4_EXPECTED);
+    }
+
+    #[test]
+    fn tet10_cells_use_the_vtk_order() {
+        let text = vtu_string(&results(tet10_mesh())).unwrap();
+        let cells = "\
+<Cells>
+<DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">
+0 1 2 3 5 6 7 8 9 10
+0 1 2 4 5 6 7 11 12 13
+</DataArray>
+<DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\">
+10
+20
+</DataArray>
+<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">
+24
+24
+</DataArray>
+</Cells>
+";
+        assert!(text.contains(cells), "{text}");
+        assert!(text.contains("<Piece NumberOfPoints=\"14\" NumberOfCells=\"2\">"));
+    }
+
+    #[test]
+    fn triangle_cells_are_vtk_5_and_22() {
+        let plane = crate::run::PlaneFrame {
+            origin: [0.0; 3],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 1.0, 0.0],
+        };
+        let tri3 = FeMesh {
+            nodes: (0..4).map(|i| [i as f64, 0.0, 0.0]).collect(),
+            tris: vec![[0, 1, 2], [0, 2, 3]],
+            plane: Some(plane),
+            ..FeMesh::default()
+        };
+        let cells = vtk_cells(&tri3);
+        assert_eq!(cells[1].kind, VTK_TRIANGLE);
+        assert_eq!(cells[1].nodes, vec![0, 2, 3]);
+        let tri6 = FeMesh {
+            nodes: (0..8).map(|i| [i as f64, 0.0, 0.0]).collect(),
+            tris: vec![[0, 1, 2]],
+            tri_mid: vec![[3, 4, 5]],
+            plane: Some(plane),
+            ..FeMesh::default()
+        };
+        let cells = vtk_cells(&tri6);
+        assert_eq!(cells[0].kind, VTK_QUADRATIC_TRIANGLE);
+        assert_eq!(cells[0].nodes, vec![0, 1, 2, 3, 4, 5]);
+        let text = vtu_string(&results(tri6)).unwrap();
+        assert!(text.contains("0 1 2 3 4 5\n"));
+        assert!(text.contains("<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">\n22\n"));
+    }
+
+    #[test]
+    fn no_yield_strength_means_no_factor_of_safety() {
+        let mut r = results(tet4_mesh());
+        r.yield_strength = None;
+        assert!(!vtu_string(&r).unwrap().contains("Factor of safety"));
+        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        // The last column is empty.
+        assert!(csv.lines().nth(1).unwrap().ends_with(','));
+    }
+
+    #[test]
+    fn mismatched_results_are_refused() {
+        let mut r = results(tet4_mesh());
+        r.stress.pop();
+        assert!(matches!(vtu_string(&r), Err(ExportError::Inconsistent(_))));
+    }
+
+    #[test]
+    fn csv_in_mm_and_in_metres() {
+        let r = results(tet4_mesh());
+        let mm = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        let lines: Vec<&str> = mm.lines().collect();
+        assert_eq!(lines.len(), 6);
+        assert_eq!(
+            lines[0],
+            "Node,X (mm),Y (mm),Z (mm),UX (mm),UY (mm),UZ (mm),Displacement magnitude (mm),\
+             SXX (MPa),SYY (MPa),SZZ (MPa),TXY (MPa),TYZ (MPa),TZX (MPa),Von Mises (MPa),\
+             Factor of safety (no limit where the stress is zero)"
+        );
+        assert_eq!(
+            lines[2],
+            "2,1e0,0e0,0e0,3e0,0e0,4e0,5e0,1e0,2e0,0e0,5e-1,0e0,1.25e-1,2e2,1e0"
+        );
+        let si = csv_string(&r, DisplayUnits::Si).unwrap();
+        let lines: Vec<&str> = si.lines().collect();
+        assert!(lines[0].starts_with("Node,X (m),Y (m),Z (m),UX (m)"));
+        assert!(lines[0].contains("SXX (Pa)"));
+        // Node 2: x = 1 mm = 1e-3 m; 1 MPa = 1e6 Pa; the factor of safety has no unit.
+        assert_eq!(
+            lines[2],
+            "2,1e-3,0e0,0e0,3e-3,0e0,4e-3,5e-3,1e6,2e6,0e0,5e5,0e0,1.25e5,2e8,1e0"
+        );
+    }
+
+    /// The numbers in a named VTU data array.
+    fn vtu_numbers(text: &str, name: &str) -> Vec<f64> {
+        let start = text.find(&format!("Name=\"{name}\"")).unwrap();
+        let body = &text[start..];
+        let body = &body[body.find('>').unwrap() + 1..];
+        let body = &body[..body.find("</DataArray>").unwrap()];
+        body.split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn values_round_trip_exactly() {
+        let mut r = results(tet4_mesh());
+        r.displacement[1] = [std::f64::consts::PI, 1.0 / 3.0, -2.0e-17];
+        r.stress[2] = [1.0e-300, 123_456_789.987_654_33, -0.1, 0.2, 0.3, 1e300];
+        r.von_mises[3] = 0.1 + 0.2;
+        let text = vtu_string(&r).unwrap();
+        let u: Vec<f64> = r.displacement.iter().flatten().copied().collect();
+        assert_eq!(vtu_numbers(&text, "Displacement (mm)"), u);
+        let s: Vec<f64> = r.stress.iter().flatten().copied().collect();
+        assert_eq!(vtu_numbers(&text, "Stress (MPa)"), s);
+        assert_eq!(vtu_numbers(&text, "Von Mises stress (MPa)"), r.von_mises);
+        let p: Vec<f64> = r.mesh.nodes.iter().flatten().copied().collect();
+        assert_eq!(vtu_numbers(&text, "Points (mm)"), p);
+        // CSV in mm: same values (factor 1, so exact).
+        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        let row: Vec<f64> = csv
+            .lines()
+            .nth(2)
+            .unwrap()
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert_eq!(&row[4..7], &r.displacement[1]);
+    }
+
+    #[test]
+    fn zero_stress_means_no_limit_never_inf() {
+        let mut r = results(tet4_mesh());
+        r.von_mises[0] = 0.0;
+        let text = vtu_string(&r).unwrap();
+        assert!(text.contains("Name=\"Factor of safety\""));
+        assert!(!text.contains("inf") && !text.contains("NaN"));
+        assert_eq!(vtu_numbers(&text, "Factor of safety")[0], VTU_NO_LIMIT);
+        assert!(text.contains("\n1e300\n"));
+        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        assert!(csv.lines().nth(1).unwrap().ends_with(",no limit"));
+        assert!(
+            csv.lines()
+                .next()
+                .unwrap()
+                .ends_with("(no limit where the stress is zero)")
+        );
+        assert!(!csv.contains("inf"));
+    }
+
+    #[test]
+    fn files_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = results(tet4_mesh());
+        let vtu = dir.path().join("a.vtu");
+        let csv = dir.path().join("a.csv");
+        write_vtu(&r, &vtu).unwrap();
+        write_csv(&r, DisplayUnits::MmNMpa, &csv).unwrap();
+        assert_eq!(std::fs::read_to_string(&vtu).unwrap(), TET4_EXPECTED);
+        assert_eq!(std::fs::read_to_string(&csv).unwrap().lines().count(), 6);
+        let bad = dir.path().join("no_such_folder").join("a.vtu");
+        assert!(matches!(write_vtu(&r, &bad), Err(ExportError::Io(_))));
+    }
+
+    /// A tiny PNG reader for the test: size, and the RGB bytes of the stored data.
+    fn read_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+        assert_eq!(
+            &bytes[..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
+        let mut pos = 8;
+        let (mut w, mut h) = (0, 0);
+        let mut idat = Vec::new();
+        let mut ended = false;
+        while pos < bytes.len() {
+            let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &bytes[pos + 4..pos + 8];
+            let data = &bytes[pos + 8..pos + 8 + len];
+            let crc = u32::from_be_bytes(bytes[pos + 8 + len..pos + 12 + len].try_into().unwrap());
+            assert_eq!(crc, !crc32_update(crc32_update(!0, kind), data), "crc");
+            match kind {
+                b"IHDR" => {
+                    w = u32::from_be_bytes(data[0..4].try_into().unwrap());
+                    h = u32::from_be_bytes(data[4..8].try_into().unwrap());
+                    assert_eq!(&data[8..], &[8, 2, 0, 0, 0]);
+                }
+                b"IDAT" => idat.extend_from_slice(data),
+                b"IEND" => ended = true,
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        assert!(ended);
+        // zlib header, stored blocks, Adler-32.
+        assert_eq!(&idat[..2], &[0x78, 0x01]);
+        let mut raw = Vec::new();
+        let mut p = 2;
+        loop {
+            let last = idat[p] == 1;
+            let n = u16::from_le_bytes([idat[p + 1], idat[p + 2]]) as usize;
+            let nn = u16::from_le_bytes([idat[p + 3], idat[p + 4]]);
+            assert_eq!(nn, !(n as u16));
+            raw.extend_from_slice(&idat[p + 5..p + 5 + n]);
+            p += 5 + n;
+            if last {
+                break;
+            }
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        assert_eq!(&idat[p..], &((b << 16) | a).to_be_bytes());
+        (w, h, raw)
+    }
+
+    #[test]
+    fn png_has_the_right_size_and_pixels() {
+        let (w, h) = (3u32, 2u32);
+        let rgba: Vec<u8> = (0..w * h)
+            .flat_map(|i| [i as u8, 10 + i as u8, 20 + i as u8, 255])
+            .collect();
+        let png = png_bytes(w, h, &rgba).unwrap();
+        let (rw, rh, raw) = read_png(&png);
+        assert_eq!((rw, rh), (w, h));
+        assert_eq!(raw.len(), (h * (1 + 3 * w)) as usize);
+        // Second row, second pixel.
+        let i = (1 + 3 * w) as usize + 1 + 3;
+        assert_eq!(&raw[i..i + 3], &[4, 14, 24]);
+        assert_eq!(raw[0], 0);
+    }
+
+    #[test]
+    fn big_png_uses_several_blocks() {
+        let (w, h) = (300u32, 300u32);
+        let rgba = vec![200u8; (w * h * 4) as usize];
+        let (rw, rh, raw) = read_png(&png_bytes(w, h, &rgba).unwrap());
+        assert_eq!((rw, rh), (w, h));
+        assert_eq!(raw.len(), (h * (1 + 3 * w)) as usize);
+    }
+
+    #[test]
+    fn png_refuses_wrong_sizes() {
+        assert!(png_bytes(2, 2, &[0; 15]).is_none());
+        assert!(png_bytes(0, 2, &[]).is_none());
+    }
+}

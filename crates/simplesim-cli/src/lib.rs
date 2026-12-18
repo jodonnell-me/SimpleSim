@@ -26,13 +26,16 @@ Usage:
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
   simplesim-cli import <part.step|part.iges> <file.ssim>
+  simplesim-cli reimport <file.ssim> [--part <part name or id>] <new.step|new.iges>
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
   simplesim-cli section <file.ssim> <section name or number>
       lists the edges of a 2D shape (numbers for scripts)
+  simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
+  simplesim-cli mcp
   simplesim-cli --version | help";
 
 /// Why the command line stopped early.
@@ -106,10 +109,13 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "info" => cmd_info(rest, out),
         "run" => cmd_run(rest, out),
         "import" => cmd_import(rest, out),
+        "reimport" => cmd_reimport(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "measure" => cmd_measure(rest, out),
         "section" => cmd_section(rest, out),
+        "export" => cmd_export(rest, out),
+        "mcp" => cmd_mcp(rest),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
 }
@@ -248,6 +254,77 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         project_path.display()
     )
     .map_err(output_error)
+}
+
+/// `reimport <file.ssim> [--part <name or id>] <new.step>`: replaces a part's CAD file
+/// with a newer version (`ReplacePartGeometry`), prints the re-import report (which
+/// faces were found, what lost faces) and saves the project. `--part` may be left out
+/// when the project has one part. Sections of the part get their new 2D shape
+/// (`simplesim_mesh::reimport_sections`); one that cannot be updated keeps its old shape
+/// and the report says why.
+fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, part_arg) = split_args(args, Some("--part"))?;
+    let [project_path, part_path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "reimport needs a project file and the new CAD file, e.g. \
+             simplesim-cli reimport bracket.ssim --part Bracket bracket-v2.step"
+                .into(),
+        ));
+    };
+    let project_path = Path::new(project_path);
+    let part_path = Path::new(part_path);
+    let project = file::open(project_path).map_err(file_error)?;
+    let part = match part_arg {
+        Some(want) => project
+            .parts
+            .iter()
+            .find(|p| p.name == want || p.id.0.to_string() == want)
+            .ok_or_else(|| CliError::Failed(format!("The project has no part named '{want}'.")))?,
+        None => match project.parts.as_slice() {
+            [only] => only,
+            [] => return Err(CliError::Failed("The project has no part.".into())),
+            _ => {
+                return Err(CliError::Usage(
+                    "The project has several parts. Say which one with --part <name>.".into(),
+                ));
+            }
+        },
+    };
+    let part_id = part.id;
+    let bytes = std::fs::read(part_path)
+        .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", part_path.display())))?;
+    let file_name = part_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step")
+        .to_string();
+    let faces = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
+    let step = StepFile::new(file_name, bytes);
+    let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
+    let mut report = simplesim_core::reimport::plan(&project, part_id, &faces, &sections.updated())
+        .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
+    report.kept_reasons = sections.kept;
+    writeln!(
+        out,
+        "Re-importing part '{}' from {}:",
+        report.part_name,
+        part_path.display()
+    )
+    .map_err(output_error)?;
+    for line in report.lines() {
+        writeln!(out, "  {line}").map_err(output_error)?;
+    }
+    let mut session = Session::new(project);
+    session
+        .apply(Command::ReplacePartGeometry {
+            part: part_id,
+            step,
+            faces,
+            sections: sections.edges,
+        })
+        .map_err(|e| CliError::Failed(e.to_string()))?;
+    file::save(session.project(), project_path).map_err(file_error)?;
+    writeln!(out, "Saved {}", project_path.display()).map_err(output_error)
 }
 
 /// Reads a STEP or IGES file through Gmsh and returns its faces. Used by both `import` and
@@ -402,6 +479,80 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     text
 }
 
+/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>]`: meshes and solves the
+/// study (the first one without `--study`), then writes the results to a VTU file (ParaView)
+/// and/or a CSV file (one row per node, in the project's display units). Nothing is saved
+/// in the project.
+fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let mut positional = Vec::new();
+    let (mut study_name, mut vtu, mut csv) = (None, None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let slot = match arg.as_str() {
+            "--study" => &mut study_name,
+            "--vtu" => &mut vtu,
+            "--csv" => &mut csv,
+            _ if arg.starts_with("--") => {
+                return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
+            }
+            _ => {
+                positional.push(arg.clone());
+                continue;
+            }
+        };
+        let Some(value) = rest.next() else {
+            return Err(CliError::Usage(format!("{arg} needs a value.")));
+        };
+        *slot = Some(value.clone());
+    }
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "export needs one project file, e.g. simplesim-cli export bracket.ssim --vtu out.vtu"
+                .into(),
+        ));
+    };
+    if vtu.is_none() && csv.is_none() {
+        return Err(CliError::Usage(
+            "export needs --vtu <file> or --csv <file> (or both).".into(),
+        ));
+    }
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let study = match &study_name {
+        Some(name) => project
+            .studies
+            .iter()
+            .find(|s| &s.name == name)
+            .ok_or_else(|| {
+                CliError::Failed(format!("This project has no study called '{name}'."))
+            })?,
+        None => project
+            .studies
+            .first()
+            .ok_or_else(|| CliError::Failed("This project has no study to export.".into()))?,
+    };
+    let control = simplesim_core::run::RunControl::new();
+    let results = simplesim_solver::run_study(
+        &project,
+        study.id,
+        |part, settings, ctl| {
+            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+        },
+        &control,
+    )
+    .map_err(|e| CliError::Failed(e.to_string()))?;
+    let failed = |e: simplesim_core::export::ExportError| CliError::Failed(e.to_string());
+    if let Some(file) = &vtu {
+        simplesim_core::export::write_vtu(&results, Path::new(file)).map_err(failed)?;
+        writeln!(out, "Wrote {file} (VTU, for ParaView)").map_err(output_error)?;
+    }
+    if let Some(file) = &csv {
+        simplesim_core::export::write_csv(&results, project.display_units, Path::new(file))
+            .map_err(failed)?;
+        writeln!(out, "Wrote {file} (CSV, one row per node)").map_err(output_error)?;
+    }
+    Ok(())
+}
+
 /// `measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <name>]`: the Measure
 /// tool without the window. Nothing picked: the whole part's volume, mass (from the
 /// study's material), surface area and centre of mass. One pick: its area, perimeter,
@@ -532,6 +683,23 @@ fn cmd_section(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     out.write_all(text.as_bytes()).map_err(output_error)
 }
 
+/// `mcp`: runs the headless MCP server. Reads one JSON-RPC message per line from standard
+/// input and writes one reply per line to standard output until the input ends. Only
+/// replies go to standard output (the CAD kernel's own messages are moved to standard
+/// error), and nothing listens on the network.
+fn cmd_mcp(args: &[String]) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    if !positional.is_empty() {
+        return Err(CliError::Usage(
+            "mcp takes no arguments: simplesim-cli mcp".into(),
+        ));
+    }
+    let replies = simplesim_mesh::reserve_stdout().map_err(CliError::Failed)?;
+    let stdin = std::io::stdin();
+    simplesim_mcp::serve(stdin.lock(), std::io::BufWriter::new(replies))
+        .map_err(|e| CliError::Failed(format!("The MCP session stopped: {e}")))
+}
+
 /// `gmsh`: says whether the Gmsh library was found, where, and its version.
 fn cmd_gmsh(out: &mut impl Write) -> Result<(), CliError> {
     let path = simplesim_mesh::library_path().map_err(|e| CliError::Failed(e.to_string()))?;
@@ -624,6 +792,13 @@ fn summary(project: &Project) -> String {
         let _ = writeln!(text, "Problems:");
         for problem in &problems {
             let _ = writeln!(text, "  - {}", problem.message);
+        }
+    }
+    let warnings = project.warnings();
+    if !warnings.is_empty() {
+        let _ = writeln!(text, "Needs attention before running:");
+        for warning in &warnings {
+            let _ = writeln!(text, "  - {}", warning.message);
         }
     }
     text

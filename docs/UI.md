@@ -106,6 +106,16 @@ SolidWorks defaults, all rebindable in Settings:
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.
+- On the work tree's Part row: **Replace with a newer STEP file…** Pick the changed CAD
+  file; after it is read, a dialog shows the re-import report ("6 of 7 faces found in
+  the new file (4 unchanged, 2 found by position)", then one line per fixture, load or
+  face group that lost faces, with what each lost face was) and **Replace** / **Cancel**.
+  2D sections of the part are cut again from the new file; a section that cannot be
+  updated (for example a load uses an edge the new shape lacks) keeps its old shape and
+  the report says why. Replace is one undo step. A fixture, load or face group that lost all its faces stays
+  in the tree with ⚠ and the hover text "on no faces (needs faces: pick them again)".
+  Command line: `simplesim-cli reimport <file.ssim> [--part <name>] <new.step>` prints the
+  same report and saves.
 - On a tree item: edit, rename, suppress, delete, copy to another study.
 - Anywhere: **Ask AI about this** (sends the item to the Agent tab).
 
@@ -189,6 +199,12 @@ once per measuring session; picking more things does not read it again.
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
+- **Export results:** the Export button in the quick-access row (after Save; greyed until
+  there are results) offers VTU (ParaView), CSV (one row per node, in the project's
+  display units) and PNG (the 3D view as it is on screen, with its legend). Exports do
+  not change the project, so they are not undoable commands. Where the stress is zero the
+  factor of safety has no limit: VTU files show it as 1e300, CSV files say "no limit". A File menu does not exist
+  yet; the button moves into it when the menu is added.
 - Plot list (Plot ▾ menu and the Results tab ticks): von Mises stress, displacement,
   principal stress P1 / P2 / P3, Tresca stress (max shear, P1 − P3), factor of safety. The
   principal and Tresca plots are not ticked by default, so the cycle stays short.

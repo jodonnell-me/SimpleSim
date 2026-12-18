@@ -114,6 +114,17 @@ pub fn is_round_off(v: Point, i: usize) -> bool {
     c > 0.0 && c < 1.0e-6 * largest
 }
 
+/// The note under the table for a 2D study: the run's own note ("Results are per 1 mm of
+/// thickness", "Forces are totals around the full circle") and what it means for the
+/// reactions.
+pub fn two_d_note(note: &str) -> String {
+    if note.starts_with("Forces are totals") {
+        format!("{note}; the radial forces balance themselves, so only the axial force shows.")
+    } else {
+        format!("{note}: the forces are per 1 mm, not for the whole part.")
+    }
+}
+
 /// The size of a force or moment vector in display units, as text.
 pub fn size_text(units: DisplayUnits, q: Quantity, v: Point) -> String {
     format_value(units.to_display(q, size(v)))
@@ -474,6 +485,16 @@ mod tests {
             size_text(DisplayUnits::MmNMpa, Quantity::Force, [3.0, 4.0, 0.0]),
             "5"
         );
+    }
+
+    #[test]
+    fn the_2d_notes_say_what_the_forces_mean() {
+        use crate::results::plane2d::results_note;
+        let axi = two_d_note(results_note(Dimension::Axisymmetric).unwrap());
+        assert!(axi.contains("totals around the full circle"), "{axi}");
+        assert!(axi.contains("radial forces balance themselves"), "{axi}");
+        let strain = two_d_note(results_note(Dimension::PlaneStrain).unwrap());
+        assert!(strain.contains("per 1 mm"), "{strain}");
     }
 
     #[test]

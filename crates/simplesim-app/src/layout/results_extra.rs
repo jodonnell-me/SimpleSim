@@ -45,6 +45,7 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     let units = app.doc.project().display_units;
+    let dimension = results.dimension;
     let table = reactions::table(results);
     let moments = app.results.reactions().show_moments;
     let focused = app.results.reactions().focus.as_ref().map(|f| f.fixture);
@@ -118,6 +119,9 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     .weak()
                     .small(),
                 );
+            }
+            if let Some(note) = crate::results::plane2d::results_note(dimension) {
+                ui.label(RichText::new(reactions::two_d_note(note)).weak().small());
             }
             ui.checkbox(&mut moments_now, "Show moments (about the origin)");
         });
@@ -195,6 +199,9 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     .weak()
                     .small(),
                 );
+                if let Some(hint) = hot_spots::signed_hint(plot) {
+                    ui.label(RichText::new(hint).weak().small());
+                }
                 for row in rows {
                     let text = format!("{}  {}  {}", row.rank, row.value, row.place);
                     if ui
@@ -273,10 +280,13 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let plot = app.results.plots().current();
     let criterion = app.results.criterion();
     let can_keep = app.results.probe().is_some();
+    // Every kept point has a row, also when the shown plot has no value for it.
     let rows = app
         .results
         .results()
-        .and_then(|r| picked::rows(app.results.picked(), r, plot, criterion));
+        .map(|r| picked::rows(app.results.picked(), r, plot, criterion))
+        .unwrap_or_default();
+    let none_kept = app.results.picked().is_empty();
     let mut keep = false;
     let mut clear = false;
     let mut copy: Option<String> = None;
@@ -295,26 +305,30 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     keep = true;
                 }
             });
-            let Some(rows) = rows.as_ref().filter(|r| !r.is_empty()) else {
+            if none_kept {
                 ui.label(RichText::new("No points kept yet.").weak());
                 return;
-            };
+            }
+            let rows = &rows;
             let titles = picked::titles(plot, units);
+            // The note column is drawn when a row has a note, so a point just outside the
+            // part or a plot with no value is explained in the table itself.
+            let with_note = rows
+                .iter()
+                .any(|r| !picked::cells(r, plot, units)[6].is_empty());
+            let shown = if with_note { 7 } else { 6 };
             egui::ScrollArea::horizontal()
                 .id_salt("picked_scroll")
                 .show(ui, |ui| {
                     Grid::new("picked_grid").striped(true).show(ui, |ui| {
-                        for title in &titles[..6] {
+                        for title in &titles[..shown] {
                             ui.label(RichText::new(title).strong());
                         }
                         ui.end_row();
                         for row in rows {
                             let cells = picked::cells(row, plot, units);
-                            for (i, cell) in cells[..6].iter().enumerate() {
-                                let r = ui.label(cell);
-                                if i == 4 && !cells[6].is_empty() {
-                                    r.on_hover_text(&cells[6]);
-                                }
+                            for cell in &cells[..shown] {
+                                ui.label(cell);
                             }
                             ui.end_row();
                         }
@@ -351,8 +365,8 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.ctx().copy_text(text);
         app.status_note = "Copied the picked points".into();
     }
-    if export && let Some(rows) = &rows {
-        export_csv(app, picked::csv(rows, plot, units));
+    if export && !rows.is_empty() {
+        export_csv(app, picked::csv(&rows, plot, units));
     }
 }
 
@@ -492,5 +506,44 @@ mod tests {
         );
         app.results.clear_picked();
         assert!(app.results.picked().is_empty());
+    }
+
+    /// Every text the UI drew in one frame (after a first frame that loads the fonts).
+    fn texts(app: &mut SimpleSimApp) -> String {
+        let ctx = egui::Context::default();
+        let mut out = String::new();
+        for pass in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| show(app, ui));
+            if pass == 1 {
+                for clipped in &output.shapes {
+                    if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                        out.push_str(t.galley.text());
+                        out.push('\n');
+                    }
+                }
+            }
+            output.textures_delta.clear();
+        }
+        out
+    }
+
+    #[test]
+    fn kept_points_are_listed_when_the_shown_plot_has_no_value_for_them() {
+        let mut app = app();
+        app.results.keep_point([2.0, 3.0, 1.0]);
+        app.results.select(Plot::MeshQuality);
+        let text = texts(&mut app);
+        assert!(!text.contains("No points kept yet."), "{text}");
+        assert!(text.contains(picked::NO_VALUE), "{text}");
+        assert!(text.contains("Displacement (mm)"), "{text}");
+        // The note column is in the table, not only on hover.
+        assert!(text.contains("Note"), "{text}");
+    }
+
+    #[test]
+    fn no_points_kept_says_so() {
+        let mut app = app();
+        let text = texts(&mut app);
+        assert!(text.contains("No points kept yet."), "{text}");
     }
 }

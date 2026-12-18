@@ -65,6 +65,39 @@ pub fn extreme_for(plot: Plot) -> Extreme {
     }
 }
 
+/// A hint for plots whose values can be negative (stress and strain components, shears, the
+/// middle principal values): the list holds the largest positive values, so the most
+/// negative ones need the smallest principal value instead. `None` for plots that are
+/// never negative or that already list their lowest values.
+pub fn signed_hint(plot: Plot) -> Option<&'static str> {
+    match plot {
+        Plot::StrainX
+        | Plot::StrainY
+        | Plot::StrainZ
+        | Plot::ShearXY
+        | Plot::ShearYZ
+        | Plot::ShearZX
+        | Plot::StrainU
+        | Plot::StrainV
+        | Plot::StrainRadial
+        | Plot::StrainAxial
+        | Plot::StrainHoop
+        | Plot::PrincipalE1
+        | Plot::PrincipalE2
+        | Plot::HoopStress
+        | Plot::RadialStress
+        | Plot::AxialStress
+        | Plot::StressU
+        | Plot::StressV
+        | Plot::PrincipalP1
+        | Plot::PrincipalP2 => Some(
+            "Largest positive values only. Use P3 or E3 (the smallest principal value) for the \
+             most negative ones.",
+        ),
+        _ => None,
+    }
+}
+
 /// One row of the list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -285,6 +318,23 @@ mod tests {
         assert_eq!(rows[0].spot.node, 4);
         assert_eq!(rows[0].value, "3e-4", "no unit, and never rounded to 0");
         assert_eq!(rows[1].value, "1.5e-4");
+    }
+
+    #[test]
+    fn signed_plots_say_that_negative_values_are_not_listed() {
+        assert!(signed_hint(Plot::StrainX).unwrap().contains("P3 or E3"));
+        assert!(signed_hint(Plot::HoopStress).is_some());
+        for plot in [
+            Plot::VonMises,
+            Plot::Displacement,
+            Plot::Tresca,
+            Plot::EquivalentStrain,
+            Plot::FactorOfSafety,
+            Plot::PrincipalP3,
+            Plot::PrincipalE3,
+        ] {
+            assert_eq!(signed_hint(plot), None, "{plot:?}");
+        }
     }
 
     #[test]

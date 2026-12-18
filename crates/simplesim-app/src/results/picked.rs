@@ -49,8 +49,9 @@ impl PickedPoints {
 /// What a kept point reads in the shown results.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
-    /// The shown plot's value there.
-    pub value: f64,
+    /// The shown plot's value there, or `None` when the plot has no value to give (the
+    /// mesh quality plot is per element, or a strain plot on a run without strain).
+    pub value: Option<f64>,
     /// Total displacement there (mm).
     pub displacement: f64,
     /// False when the point is just outside the part and the nearest element was read.
@@ -68,55 +69,105 @@ pub struct Row {
     pub reading: Option<Reading>,
 }
 
-/// Reads every point in the shown results. `None` when the plot is not available.
+/// The cell text for a plot with no value at a point.
+pub const NO_VALUE: &str = "no value for this plot";
+/// The note of a point just outside the part.
+pub const JUST_OUTSIDE: &str = "just outside the part: value from the nearest element";
+/// The note of a point the results do not reach.
+pub const NOT_REACHED: &str = "The results do not reach this point.";
+
+/// Reads every point in the shown results. Every kept point has a row: a plot that has no
+/// value (mesh quality, strain on a run without strain) still lists the point and its
+/// displacement, with the value cell saying so.
 pub fn rows(
     points: &PickedPoints,
     results: &RunResults,
     plot: Plot,
     criterion: FosCriterion,
-) -> Option<Vec<Row>> {
-    let data = plots::plot_data(results, plot, criterion)?;
+) -> Vec<Row> {
+    let data = plots::plot_data(results, plot, criterion);
     let displacement = results.displacement_magnitude();
     let locator = Locator::new(&results.mesh, &results.dimension);
-    Some(
-        points
-            .points()
-            .iter()
-            .enumerate()
-            .map(|(i, &point)| Row {
-                number: i + 1,
-                point,
-                reading: locator.locate(point).map(|loc| Reading {
-                    value: loc.value(&data.values),
-                    displacement: loc.value(&displacement),
-                    inside: loc.inside,
-                }),
-            })
-            .collect(),
-    )
+    points
+        .points()
+        .iter()
+        .enumerate()
+        .map(|(i, &point)| Row {
+            number: i + 1,
+            point,
+            reading: locator.locate(point).map(|loc| Reading {
+                value: match &data {
+                    // Mesh quality is one value per element; the nodal "worst" is not a
+                    // value at a point.
+                    Some(d) if plot != Plot::MeshQuality => Some(loc.value(&d.values)),
+                    _ => None,
+                },
+                displacement: loc.value(&displacement),
+                inside: loc.inside,
+            }),
+        })
+        .collect()
+}
+
+/// A number with three significant figures, trailing zeros dropped, the same rule for
+/// every row: 0.0154 reads "0.0154", 12.3456 reads "12.3", 1234.5 reads "1230" (never
+/// rounded to zero: below 1e-4 or from 1e6 it is written in scientific notation).
+pub fn sig3(value: f64) -> String {
+    if !value.is_finite() {
+        return "-".into();
+    }
+    if value == 0.0 {
+        return "0".into();
+    }
+    let a = value.abs();
+    if !(1.0e-4..1.0e6).contains(&a) {
+        let text = format!("{value:.2e}");
+        return match text.split_once('e') {
+            Some((m, e)) => format!("{}e{e}", trim_zeros(m)),
+            None => text,
+        };
+    }
+    let magnitude = a.log10().floor() as i32;
+    let decimals = (2 - magnitude).max(0) as usize;
+    let rounded = format!("{value:.decimals$}");
+    if decimals == 0 {
+        // 1234.5 to three figures is 1230 (round the digits, keep the size).
+        let scale = 10f64.powi(magnitude - 2);
+        return format!("{}", (value / scale).round() * scale);
+    }
+    trim_zeros(&rounded)
+}
+
+/// Removes trailing zeros after a decimal point ("1.50" gives "1.5", "2.00" gives "2").
+fn trim_zeros(text: &str) -> String {
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text.to_string()
+    }
 }
 
 /// The cell texts of a row in display units: number, X, Y, Z, value, displacement, note.
-/// A value that is not zero never reads "0" (see [`plots::format_value`]).
+/// Numbers use [`sig3`], so a value that is not zero never reads "0".
 pub fn cells(row: &Row, plot: Plot, units: DisplayUnits) -> [String; 7] {
-    let length = |v: f64| plots::format_value(units.to_display(Quantity::Length, v));
+    let length = |v: f64| sig3(units.to_display(Quantity::Length, v));
     let [x, y, z] = row.point.map(length);
+    let unit = units.unit_label(Quantity::Length);
     match &row.reading {
         Some(r) => [
             row.number.to_string(),
             x,
             y,
             z,
-            plots::value_text(plot, r.value),
-            format!(
-                "{} {}",
-                length(r.displacement),
-                units.unit_label(Quantity::Length)
-            ),
+            match r.value {
+                Some(v) => plots::value_text(plot, v),
+                None => NO_VALUE.to_string(),
+            },
+            format!("{} {unit}", length(r.displacement)),
             if r.inside {
                 String::new()
             } else {
-                "just outside the part: nearest element".to_string()
+                JUST_OUTSIDE.to_string()
             },
         ],
         None => [
@@ -126,15 +177,9 @@ pub fn cells(row: &Row, plot: Plot, units: DisplayUnits) -> [String; 7] {
             z,
             "outside the part".to_string(),
             "outside the part".to_string(),
-            "The results do not reach this point.".to_string(),
+            NOT_REACHED.to_string(),
         ],
     }
-}
-
-/// The value column's title: the plot's name with its unit ("Von Mises stress (MPa)"); a
-/// strain has no unit, so it reads "Strain in X (εx)".
-fn plot_title(plot: Plot, unit: &str) -> String {
-    format!("{}{unit}", plot.label())
 }
 
 /// The column titles, with the plot and the display length unit.
@@ -150,15 +195,15 @@ pub fn titles(plot: Plot, units: DisplayUnits) -> [String; 7] {
         format!("X ({len})"),
         format!("Y ({len})"),
         format!("Z ({len})"),
-        // The legend title already carries the unit, for example "Von Mises stress (MPa)".
-        plot_title(plot, &unit),
+        format!("{}{unit}", plot.label()),
         format!("Displacement ({len})"),
         "Note".into(),
     ]
 }
 
 /// The table as CSV text: titles, then a row per point with full-precision numbers (the
-/// shortest text that reads back as the same number), so nothing is rounded away.
+/// shortest text that reads back as the same number), so nothing is rounded away. The last
+/// two columns say whether the point is inside the part and repeat the note.
 pub fn csv(rows: &[Row], plot: Plot, units: DisplayUnits) -> String {
     let quote = |s: &str| {
         if s.contains([',', '"', '\n']) {
@@ -171,32 +216,39 @@ pub fn csv(rows: &[Row], plot: Plot, units: DisplayUnits) -> String {
     let t = titles(plot, units);
     let mut head: Vec<String> = t[..6].iter().map(|s| quote(s)).collect();
     head.push("Inside the part".into());
+    head.push("Note".into());
     text.push_str(&head.join(","));
     text.push('\n');
     let len = |v: f64| units.to_display(Quantity::Length, v);
     for row in rows {
         let [x, y, z] = row.point.map(len);
-        let (value, disp, inside) = match &row.reading {
+        let (value, disp, inside, note) = match &row.reading {
             Some(r) => (
-                format!("{:e}", r.value),
+                r.value.map(|v| format!("{v:e}")).unwrap_or_default(),
                 format!("{:e}", len(r.displacement)),
                 if r.inside { "yes" } else { "no" },
+                match (r.value, r.inside) {
+                    (None, _) => NO_VALUE,
+                    (_, false) => JUST_OUTSIDE,
+                    _ => "",
+                },
             ),
-            None => (String::new(), String::new(), "outside"),
+            None => (String::new(), String::new(), "outside", NOT_REACHED),
         };
         text.push_str(&format!(
-            "{},{x:e},{y:e},{z:e},{value},{disp},{inside}\n",
-            row.number
+            "{},{x:e},{y:e},{z:e},{value},{disp},{inside},{}\n",
+            row.number,
+            quote(note)
         ));
     }
     text
 }
 
-/// The table as tab-separated text for pasting into a spreadsheet.
+/// The table as tab-separated text for pasting into a spreadsheet, with the note column.
 pub fn copy_text(rows: &[Row], plot: Plot, units: DisplayUnits) -> String {
-    let mut lines = vec![titles(plot, units)[..6].join("\t")];
+    let mut lines = vec![titles(plot, units).join("\t")];
     for row in rows {
-        lines.push(cells(row, plot, units)[..6].join("\t"));
+        lines.push(cells(row, plot, units).join("\t"));
     }
     lines.join("\n")
 }
@@ -254,11 +306,12 @@ mod tests {
             "the same place twice is kept once"
         );
         let r = tet_results();
-        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises).unwrap();
+        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
         let reading = rows[0].reading.as_ref().unwrap();
         // Von Mises = 1 * x + 2 * y + 3 * z (corner values 0, 10, 20, 30 at 10 mm):
         // 2 + 6 + 3 = 11 MPa; displacement = x/10 + 2 y/10 + 3 z/10 = 1.1 mm.
-        assert!((reading.value - 11.0).abs() < 1e-9, "{}", reading.value);
+        let value = reading.value.unwrap();
+        assert!((value - 11.0).abs() < 1e-9, "{value}");
         assert!(
             (reading.displacement - 1.1).abs() < 1e-9,
             "{}",
@@ -273,10 +326,10 @@ mod tests {
         kept.keep([2.0, 3.0, 1.0]);
         kept.keep([500.0, 0.0, 0.0]);
         let mut r = tet_results();
-        let first = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises).unwrap();
+        let first = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
         r.von_mises = vec![0.0, 20.0, 40.0, 60.0];
-        let second = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises).unwrap();
-        let v = |rows: &[Row]| rows[0].reading.as_ref().unwrap().value;
+        let second = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
+        let v = |rows: &[Row]| rows[0].reading.as_ref().unwrap().value.unwrap();
         assert!(
             (v(&second) - 2.0 * v(&first)).abs() < 1e-9,
             "doubled stress, doubled value"
@@ -303,7 +356,7 @@ mod tests {
             tets: vec![[0, 1, 2, 3]],
             ..Default::default()
         });
-        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises).unwrap();
+        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
         let ips = cells(&rows[0], Plot::VonMises, DisplayUnits::Ips);
         assert_eq!(
             &ips[..4],
@@ -315,9 +368,9 @@ mod tests {
         let mut lines = text.lines();
         assert_eq!(
             lines.next().unwrap(),
-            "#,X (mm),Y (mm),Z (mm),Von Mises stress (MPa),Displacement (mm),Inside the part"
+            "#,X (mm),Y (mm),Z (mm),Von Mises stress (MPa),Displacement (mm),Inside the part,Note"
         );
-        assert_eq!(lines.next().unwrap(), "1,2.54e1,0e0,0e0,1e-4,2e-5,yes");
+        assert_eq!(lines.next().unwrap(), "1,2.54e1,0e0,0e0,1e-4,2e-5,yes,");
         assert!(lines.next().is_none());
     }
 
@@ -329,11 +382,16 @@ mod tests {
         kept.keep([1.0, 1.0, 1.0]);
         let mut r = tet_results();
         r.strain = vec![[3.0e-4, 0.0, 0.0, 0.0, 0.0, 0.0]; 4];
-        let rows = rows(&kept, &r, Plot::StrainX, FosCriterion::VonMises).unwrap();
+        let rows = rows(&kept, &r, Plot::StrainX, FosCriterion::VonMises);
         let text = copy_text(&rows, Plot::StrainX, DisplayUnits::MmNMpa);
         let second = text.lines().nth(1).unwrap();
         assert_eq!(second.split('\t').nth(4), Some("3e-4"));
         assert_eq!(text.lines().count(), 2);
+        assert_eq!(
+            text.lines().next().unwrap().split('\t').count(),
+            7,
+            "the note column"
+        );
     }
 
     #[test]
@@ -344,5 +402,81 @@ mod tests {
         assert_eq!(kept.points().len(), 2);
         kept.clear();
         assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn a_plot_with_no_value_still_lists_the_points_and_their_displacement() {
+        let mut kept = PickedPoints::default();
+        kept.keep([2.0, 3.0, 1.0]);
+        let r = tet_results();
+        // Mesh quality is per element; a run without strain has no strain plots.
+        for plot in [Plot::MeshQuality, Plot::StrainX] {
+            let mut run = r.clone();
+            run.strain.clear();
+            let rows = rows(&kept, &run, plot, FosCriterion::VonMises);
+            assert_eq!(rows.len(), 1, "{plot:?}");
+            let reading = rows[0].reading.as_ref().unwrap();
+            assert_eq!(reading.value, None);
+            let c = cells(&rows[0], plot, DisplayUnits::MmNMpa);
+            assert_eq!(c[4], NO_VALUE);
+            assert_eq!(c[5], "1.1 mm", "the displacement is still read");
+            let text = copy_text(&rows, plot, DisplayUnits::MmNMpa);
+            assert!(text.contains(NO_VALUE), "{text}");
+            let file = csv(&rows, plot, DisplayUnits::MmNMpa);
+            assert!(
+                file.lines()
+                    .nth(1)
+                    .unwrap()
+                    .ends_with(&format!("yes,{NO_VALUE}")),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_point_just_outside_says_so_in_the_row_the_copy_and_the_file() {
+        let row = Row {
+            number: 1,
+            point: [1.0, 2.0, 3.0],
+            reading: Some(Reading {
+                value: Some(5.0),
+                displacement: 0.0154,
+                inside: false,
+            }),
+        };
+        let c = cells(&row, Plot::VonMises, DisplayUnits::MmNMpa);
+        assert_eq!(c[6], JUST_OUTSIDE);
+        assert!(
+            copy_text(
+                std::slice::from_ref(&row),
+                Plot::VonMises,
+                DisplayUnits::MmNMpa
+            )
+            .contains(JUST_OUTSIDE)
+        );
+        assert!(csv(&[row], Plot::VonMises, DisplayUnits::MmNMpa).contains(JUST_OUTSIDE));
+    }
+
+    #[test]
+    fn numbers_have_three_significant_figures_in_every_row() {
+        for (value, text) in [
+            (0.0154, "0.0154"),
+            (0.0154321, "0.0154"),
+            (0.02, "0.02"),
+            (12.3456, "12.3"),
+            (1.5, "1.5"),
+            (123.456, "123"),
+            (1234.5, "1230"),
+            (0.0, "0"),
+            (2.0e-5, "2e-5"),
+            (1.236e-7, "1.24e-7"),
+            (-0.0154, "-0.0154"),
+        ] {
+            assert_eq!(sig3(value), text, "{value}");
+        }
+        // Never zero for a value that is not zero.
+        for v in [1e-30, -3e-12, 4.9e-5, 0.00011] {
+            assert_ne!(sig3(v), "0", "{v}");
+        }
     }
 }

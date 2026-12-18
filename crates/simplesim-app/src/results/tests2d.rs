@@ -511,8 +511,7 @@ fn a_real_run_fills_the_store_with_its_time_and_the_next_run_replaces_it() {
     app.doc = doc;
     app.doc.set_active_study(study);
     let ctx = egui::Context::default();
-    let mut run_once = |app: &mut crate::app::SimpleSimApp,
-                        previous: Option<std::time::Instant>| {
+    let run_once = |app: &mut crate::app::SimpleSimApp, previous: Option<std::time::Instant>| {
         app.start_run();
         assert!(app.error.is_none(), "{:?}", app.error);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);

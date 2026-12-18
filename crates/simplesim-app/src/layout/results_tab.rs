@@ -2,8 +2,9 @@
 //! and minimum, the draft-mesh note, the deformed shape, and the colour scale.
 //! Plots themselves are drawn by the 3D view and [`crate::results`].
 
-use egui::{Button, Checkbox, RichText, Ui};
+use egui::{Button, Checkbox, ComboBox, RichText, Ui};
 use egui_phosphor::regular as icons;
+use simplesim_core::stress::FosCriterion;
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
@@ -46,9 +47,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let draft = app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
     let current = app.results.plots().current();
-    let data = plots::plot_data(results, current);
+    let criterion = app.results.criterion();
+    let data = plots::plot_data(results, current, criterion);
     let available = app.results.available_plots();
-    let fos_available = app.results.is_available(Plot::FactorOfSafety);
+    let fos_problem = app.results.unavailable_reason(Plot::FactorOfSafety);
 
     ui.horizontal(|ui| {
         let can_step = available.len() > 1;
@@ -71,26 +73,28 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if let Some(data) = &data {
         ui.label(plots::summary(current, data));
     }
+    if current == Plot::FactorOfSafety {
+        ui.label(RichText::new(format!("Criterion: {}", criterion.label())).weak());
+    }
     ui.separator();
 
     ui.label("Plots in the cycle");
     let mut on = true;
     ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
-    for plot in [Plot::Displacement, Plot::FactorOfSafety] {
+    for plot in Plot::ALL.into_iter().filter(|p| *p != Plot::VonMises) {
         let mut ticked = app.results.plots().is_ticked(plot);
-        let enabled = plot != Plot::FactorOfSafety || fos_available;
+        let problem = app.results.unavailable_reason(plot);
+        let enabled = problem.is_none();
         let response = ui.add_enabled(enabled, Checkbox::new(&mut ticked, plot.label()));
-        let response = if enabled {
-            response
-        } else {
-            response.on_disabled_hover_text(
-                "The factor of safety needs a yield strength for the material",
-            )
+        let response = match &problem {
+            Some(reason) => response.on_disabled_hover_text(reason.as_str()),
+            None => response,
         };
         if response.changed() {
             app.results.plots_mut().set_ticked(plot, ticked);
         }
     }
+    criterion_choice(app, ui, criterion, fos_problem.as_deref());
     ui.separator();
 
     let mut deformed = app.view.show_deformed;
@@ -133,6 +137,40 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.label(RichText::new("Click the model to read a value.").weak());
     }
     colour_choice(app, ui);
+}
+
+/// The factor-of-safety criterion (a display choice, not saved in the project). When the
+/// material lacks a strength the criterion needs, says so under the choice.
+fn criterion_choice(
+    app: &mut SimpleSimApp,
+    ui: &mut Ui,
+    criterion: FosCriterion,
+    problem: Option<&str>,
+) {
+    let mut chosen = criterion;
+    ui.horizontal(|ui| {
+        ui.label("Safety criterion:");
+        ComboBox::from_id_salt("fos_criterion")
+            .selected_text(chosen.label())
+            .show_ui(ui, |ui| {
+                for c in FosCriterion::ALL {
+                    ui.selectable_value(&mut chosen, c, c.label())
+                        .on_hover_text(c.hint());
+                }
+            })
+            .response
+            .on_hover_text("How the factor of safety is worked out from the stress");
+    });
+    if chosen != criterion {
+        app.results.set_criterion(chosen);
+    }
+    if let Some(reason) = problem {
+        ui.label(
+            RichText::new(reason)
+                .color(attention_color(app.settings.dark))
+                .small(),
+        );
+    }
 }
 
 /// The Viridis / Rainbow choice. Remembered between runs (in the window settings).

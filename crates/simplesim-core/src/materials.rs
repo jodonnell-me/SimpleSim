@@ -55,6 +55,19 @@ struct Row {
     yield_mpa: Option<f64>,
     ultimate_mpa: f64,
     reference: &'static str,
+    /// Ultimate compressive strength (positive), only where a source names one.
+    compressive_mpa: Option<f64>,
+    /// Where the compressive strength comes from (added to the reference).
+    compressive_reference: &'static str,
+}
+
+impl Row {
+    /// Adds a compressive strength (MPa, positive) with the source that names it.
+    fn with_compressive(mut self, mpa: f64, reference: &'static str) -> Row {
+        self.compressive_mpa = Some(mpa);
+        self.compressive_reference = reference;
+        self
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -77,6 +90,8 @@ const fn row(
         yield_mpa,
         ultimate_mpa,
         reference,
+        compressive_mpa: None,
+        compressive_reference: "",
     }
 }
 
@@ -229,6 +244,10 @@ fn rows() -> Vec<Row> {
             None,
             214.0,
             "ASTM A48 class 30 (minimum tensile 207 MPa; the 214 MPa used is the ASM typical value); ASM Handbook Vol. 1 for E and density. Brittle: no yield point, and much stronger in compression. Typical value, to be checked.",
+        )
+        .with_compressive(
+            752.0,
+            "Compressive strength 752 MPa (109 kpsi) for ASTM No. 30 grey cast iron: Budynas & Nisbett, Shigley's Mechanical Engineering Design, 10th ed., Table A-24. Typical value, to be checked.",
         ),
         // Plastics.
         row(
@@ -436,9 +455,14 @@ fn build(r: &Row) -> Material {
         density: density_from_kg_per_m3(r.kg_m3),
         yield_strength: r.yield_mpa,
         ultimate_strength: Some(r.ultimate_mpa),
+        compressive_strength: r.compressive_mpa,
         notes: String::new(),
         source: MaterialSource::BuiltIn {
-            reference: r.reference.to_owned(),
+            reference: if r.compressive_reference.is_empty() {
+                r.reference.to_owned()
+            } else {
+                format!("{} {}", r.reference, r.compressive_reference)
+            },
         },
     }
 }
@@ -562,5 +586,23 @@ mod tests {
         }
         assert_eq!(session.project().materials.len(), count);
         assert!(session.project().validate().is_empty());
+    }
+
+    #[test]
+    fn only_materials_with_a_named_source_have_a_compressive_strength() {
+        let with: Vec<Material> = starter_materials()
+            .into_iter()
+            .filter(|m| m.compressive_strength.is_some())
+            .collect();
+        assert_eq!(with.len(), 1);
+        let iron = &with[0];
+        assert_eq!(iron.name, "Grey cast iron, ASTM A48 class 30");
+        assert_eq!(iron.compressive_strength, Some(752.0));
+        let r = reference(iron);
+        assert!(
+            r.contains("Table A-24") && r.contains("to be checked"),
+            "{r}"
+        );
+        assert!(iron.compressive_strength > iron.ultimate_strength);
     }
 }

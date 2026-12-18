@@ -310,6 +310,15 @@ fn draw_editor(app: &mut SimpleSimApp, ui: &mut Ui) {
                     ui.label(format!("Ultimate strength ({stress}), optional"));
                     ui.add(TextEdit::singleline(&mut draft.ultimate_strength).desired_width(200.0));
                     ui.end_row();
+                    ui.label(format!("Compressive strength ({stress}), optional"))
+                        .on_hover_text(
+                            "For brittle materials such as cast iron: used by the Mohr-Coulomb and max normal stress safety factors. Type it as a positive number.",
+                        );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.compressive_strength)
+                            .desired_width(200.0),
+                    );
+                    ui.end_row();
                 });
             ui.label("Notes");
             ui.add(
@@ -485,6 +494,7 @@ fn same_values(a: &Material, b: &Material) -> bool {
         && a.density == b.density
         && a.yield_strength == b.yield_strength
         && a.ultimate_strength == b.ultimate_strength
+        && a.compressive_strength == b.compressive_strength
         && a.notes == b.notes
 }
 

@@ -3,7 +3,7 @@
 //! active study (adding it to the project first if it is not there yet).
 
 use egui::{RichText, ScrollArea, TextEdit, Ui};
-use simplesim_core::materials::starter_materials;
+use simplesim_core::materials::{MaterialGroup, builtin_materials};
 use simplesim_core::{
     Command, CommandError, DisplayUnits, Material, MaterialId, Project, Quantity, StudyId,
 };
@@ -37,9 +37,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         .filter(|m| matches_filter(&m.name, &filter))
         .cloned()
         .collect();
-    let starters: Vec<Material> = starter_materials()
+    let starters: Vec<(MaterialGroup, Material)> = builtin_materials()
         .into_iter()
-        .filter(|m| matches_filter(&m.name, &filter))
+        .filter(|(_, m)| matches_filter(&m.name, &filter))
         .collect();
 
     let mut assign = None;
@@ -60,9 +60,21 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             if starters.is_empty() && in_project.is_empty() {
                 ui.label(RichText::new("No material matches the search.").weak());
             }
-            for material in &starters {
-                if material_row(ui, material, units, current.as_deref(), study.is_some()) {
-                    assign = Some(material.clone());
+            for group in MaterialGroup::ALL {
+                let in_group: Vec<&Material> = starters
+                    .iter()
+                    .filter(|(g, _)| *g == group)
+                    .map(|(_, m)| m)
+                    .collect();
+                if in_group.is_empty() {
+                    continue;
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(group.label()).italics());
+                for material in in_group {
+                    if material_row(ui, material, units, current.as_deref(), study.is_some()) {
+                        assign = Some(material.clone());
+                    }
                 }
             }
         });
@@ -99,7 +111,10 @@ fn material_row(
             }
         });
     });
-    ui.label(RichText::new(property_line(units, material)).weak());
+    let values = ui.label(RichText::new(property_line(units, material)).weak());
+    if let simplesim_core::MaterialSource::BuiltIn { reference } = &material.source {
+        values.on_hover_text(format!("Source: {reference}"));
+    }
     ui.add_space(4.0);
     clicked
 }
@@ -193,6 +208,7 @@ pub fn assign_material(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use simplesim_core::materials::starter_materials;
 
     #[test]
     fn assign_adds_the_material_once_and_sets_the_study_cell() {

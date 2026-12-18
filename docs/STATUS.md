@@ -13,6 +13,7 @@ confirming nightly run on main (run 50183481615) was green: 25 of 25 gated resul
 their bands, the speed models up to 0.88 M unknowns (8.9 GB), and the FieldCraft comparison.
 
 ## Done
+- M2: built-in material library (#77): 32 materials (13 metals, 11 plastics, 8 3D-printing) with `builtin_materials()` returning `(MaterialGroup, Material)`; `starter_materials()` kept (same order). Source named per material; all except the original four metals say "typical value, to be checked" because the books and datasheets could not be read from the cloud session. The Materials tab groups them and shows the source on hover. No file-format change.
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
   solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k

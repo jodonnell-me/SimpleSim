@@ -9,6 +9,13 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+simplesim-core.workspace = true
+simplesim-mesh.workspace = true
+simplesim-solver.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

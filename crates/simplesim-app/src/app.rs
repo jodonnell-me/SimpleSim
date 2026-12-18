@@ -104,6 +104,8 @@ pub struct SimpleSimApp {
     pub view_cube: crate::view_cube::ViewCubePopup,
     /// The shortcut box (S): command search and pinned tools.
     pub shortcut_box: crate::shortcut_box::ShortcutBox,
+    /// Export of results: where the 3D view is, and a picture on its way.
+    pub export: crate::export::ExportState,
     /// Writes recovery copies while the project has unsaved changes.
     pub recovery: crate::recovery::Recovery,
     /// Recovery copies from an earlier crash that the user has not answered yet.
@@ -157,6 +159,7 @@ impl SimpleSimApp {
             render_state: None,
             view_cube: Default::default(),
             shortcut_box: Default::default(),
+            export: Default::default(),
             recovery: crate::recovery::Recovery::disabled(),
             recovered: Vec::new(),
             allow_close: false,
@@ -532,6 +535,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        self.poll_export();
         crate::measure::frame(self, &ctx);
         editors::section::frame(self, &ctx);
         editors::frame(self, &ctx);

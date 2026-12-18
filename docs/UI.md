@@ -214,6 +214,12 @@ once per measuring session; picking more things does not read it again.
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
+- **Export results:** the Export button in the quick-access row (after Save; greyed until
+  there are results) offers VTU (ParaView), CSV (one row per node, in the project's
+  display units) and PNG (the 3D view as it is on screen, with its legend). Exports do
+  not change the project, so they are not undoable commands. Where the stress is zero the
+  factor of safety has no limit: VTU files show it as 1e300, CSV files say "no limit". A File menu does not exist
+  yet; the button moves into it when the menu is added.
 - Plot list (Plot ▾ menu and the Results tab ticks): von Mises stress, displacement,
   principal stress P1 / P2 / P3, Tresca stress (max shear, P1 − P3), factor of safety. The
   principal and Tresca plots are not ticked by default, so the cycle stays short.

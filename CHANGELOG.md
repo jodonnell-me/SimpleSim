@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M2)
+- Materials tab: the list is grouped (metals, plastics, 3D printing, My materials) and search covers them all. New material, or Copy and edit on any built-in material, makes your own material with checked values (for example "Poisson's ratio must be between 0 and 0.5"). My materials is kept on this computer and shared by all projects; Edit and Delete work on your own materials. A project keeps the values it copied when you assign a material.
 - Gravity: Load ▾ → Gravity opens an editor. It pulls straight down (−Z) at 1 g by default; choose up, ±X or ±Y, or "opposite to a picked face's normal" (click one flat face). The size is a multiple of g (1 g = 9.80665 m/s², the standard value). The work tree shows it as "Gravity 1 g, down"; a purple arrow marks it at the centre of the part. Double-click it to edit. Results with gravity use the new gravity solver.
 - The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app is in the same release. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
 - Face groups: Face group in the toolbar names a set of faces on the part. Edit, rename or delete them from the work tree's Face groups folder. Deleting a group that a fixture or load uses is refused, with the name of that fixture or load.

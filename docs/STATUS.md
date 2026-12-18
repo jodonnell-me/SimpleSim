@@ -12,6 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: Materials tab (#78): the list is grouped (Metals / Plastics / 3D printing / My materials) and searched across all groups. "New material" and "Copy and edit" (on any built-in) open an editor in the tab with OK / Cancel; Edit and Delete work on My materials. My materials is a personal library file in the SimpleSim settings folder (shared by all projects); assigning still copies a material into the project through AddMaterial / SetStudyMaterial, one undo step. Values are typed in the project's display units and checked with plain-English messages. Library edits are saved at once and are not in the project undo history. Module `user_materials` (no project file-format change).
 - M2: Measure follow-ups (#99): parallel faces give 0 degrees whichever way they face and the angle
   conventions are written down in docs/UI.md; corner positions come from the corner itself; the part's
   CAD file stays open in Gmsh between measurements (cache cleared by anything else that uses Gmsh;

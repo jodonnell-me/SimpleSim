@@ -121,6 +121,7 @@ impl SimpleSimApp {
             .and_then(|s| eframe::get_value::<UiSettings>(s, STORAGE_KEY))
             .unwrap_or_default();
         let mut app = Self::with_settings(settings);
+        app.setup.user_library = crate::user_materials::UserLibrary::load_default();
         app.render_state = cc.wgpu_render_state.clone();
         if let Some(path) = startup {
             app.open_path(&path);

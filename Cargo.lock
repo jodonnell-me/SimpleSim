@@ -3608,6 +3608,7 @@ dependencies = [
  "glam",
  "rfd",
  "serde",
+ "serde_json",
  "simplesim-core",
  "simplesim-mesh",
  "simplesim-solver",

@@ -10,6 +10,7 @@ pub mod app;
 pub mod args;
 pub mod document;
 pub mod editors;
+pub mod export;
 pub mod import;
 pub mod layout;
 pub mod measure;

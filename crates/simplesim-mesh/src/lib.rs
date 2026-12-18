@@ -17,6 +17,7 @@ mod quality;
 mod reimport;
 mod section;
 mod session;
+mod stdio;
 mod thickness;
 mod volume;
 
@@ -39,6 +40,7 @@ pub use section::{
     suggest_axes,
 };
 pub use session::{is_available, library_path, wait_idle};
+pub use stdio::reserve_stdout;
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
 };

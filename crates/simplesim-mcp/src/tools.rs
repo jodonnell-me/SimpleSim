@@ -1,0 +1,1056 @@
+//! The MCP tools. Each one reads its arguments, goes through `Session::apply` (one undo
+//! step per call) and returns a plain-English message with structured data.
+
+use crate::units::{quantity, shown, shown_vec, vector};
+use serde_json::{Value, json};
+use simplesim_core::file;
+use simplesim_core::materials::builtin_materials;
+use simplesim_core::model::{
+    Dimension, ElementOrder, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Material,
+    MaterialSource, MeshSettings, MeshSize, Project, StepFile, StudyStatus, Target,
+};
+use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
+use simplesim_core::{
+    Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity, Session, StudyId,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// What a tool returns: the message and the data, or a plain-English failure.
+pub(crate) type ToolResult = Result<(String, Value), String>;
+
+/// Everything the server remembers between calls.
+pub(crate) struct State {
+    session: Session,
+    /// Where the project was last opened from or saved to.
+    path: Option<PathBuf>,
+    /// The last results of each study (by id) with the inputs they were made from.
+    results: HashMap<u64, (String, RunResults)>,
+}
+
+impl State {
+    pub(crate) fn new() -> Self {
+        Self {
+            session: Session::new(Project::new("Untitled project")),
+            path: None,
+            results: HashMap::new(),
+        }
+    }
+
+    fn replace_project(&mut self, project: Project, path: Option<PathBuf>) {
+        self.session = Session::new(project);
+        self.path = path;
+        self.results.clear();
+    }
+
+    fn project(&self) -> &Project {
+        self.session.project()
+    }
+
+    fn units(&self) -> DisplayUnits {
+        self.project().display_units
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Definitions
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+        },
+    })
+}
+
+fn quantity_schema(what: &str) -> Value {
+    json!({
+        "type": "object",
+        "description": format!("{what}, with its unit, e.g. {{\"value\": 50, \"unit\": \"mm\"}}."),
+        "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
+        "required": ["value", "unit"],
+    })
+}
+
+fn vector_schema(what: &str) -> Value {
+    json!({
+        "type": "object",
+        "description": format!("{what}: x, y, z (missing ones are 0) and one unit, e.g. {{\"x\": 0, \"y\": 0, \"z\": -500, \"unit\": \"N\"}}."),
+        "properties": {
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "z": {"type": "number"}, "unit": {"type": "string"},
+        },
+        "required": ["unit"],
+    })
+}
+
+fn study_schema() -> Value {
+    json!({
+        "description": "The study: its id (a number) or its name. May be left out when the project has one study.",
+        "oneOf": [{"type": "integer"}, {"type": "string"}],
+    })
+}
+
+fn target_properties() -> Value {
+    json!({
+        "study": study_schema(),
+        "name": {"type": "string", "description": "A name for the work tree (optional)."},
+        "faces": {"type": "array", "items": {"type": "integer"},
+            "description": "Face numbers of the study's part (see project_info)."},
+        "face_group": {"type": "integer", "description": "A face group id, instead of faces."},
+    })
+}
+
+/// The tool list for `tools/list`.
+pub(crate) fn definitions() -> Vec<Value> {
+    let mut fixture = target_properties();
+    merge(
+        &mut fixture,
+        json!({
+            "kind": {"type": "string", "enum": ["fixed", "roller", "hinge", "displacement"],
+                "description": "Fixed holds the faces still; roller lets them slide in their plane; hinge lets a cylinder turn; displacement moves them by a set amount."},
+            "x": quantity_schema("Displacement in X (kind displacement only)"),
+            "y": quantity_schema("Displacement in Y (kind displacement only)"),
+            "z": quantity_schema("Displacement in Z (kind displacement only)"),
+        }),
+    );
+    let mut load = target_properties();
+    merge(
+        &mut load,
+        json!({
+            "kind": {"type": "string", "enum": ["force", "pressure", "gravity"]},
+            "force": vector_schema("The force (kind force)"),
+            "normal": quantity_schema("A force along the face normal, positive pushes into the face (kind force, instead of force)"),
+            "distribution": {"type": "string", "enum": ["total", "per_face"],
+                "description": "Kind force: share the value between the faces (total, default) or apply it to each face."},
+            "pressure": quantity_schema("The pressure, positive pushes into the face (kind pressure)"),
+            "acceleration": vector_schema("The acceleration (kind gravity; default 1 g down, -Z)"),
+        }),
+    );
+    vec![
+        tool(
+            "project_new",
+            "Starts a new empty project. The project in memory is replaced.",
+            json!({"name": {"type": "string"}}),
+            &[],
+        ),
+        tool(
+            "project_open",
+            "Opens a .ssim project file. The project in memory is replaced.",
+            json!({"path": {"type": "string"}}),
+            &["path"],
+        ),
+        tool(
+            "project_save",
+            "Saves the project. Without a path it saves to the file it was opened from or last saved to.",
+            json!({"path": {"type": "string"}}),
+            &[],
+        ),
+        tool(
+            "project_info",
+            "Describes the project: parts with their faces (kind, area, centre), studies, cells, sections, edge groups and problems. Numbers are in the project's display units.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "import_part",
+            "Reads a STEP or IGES file as a part. If the project has no study yet, it also makes one static study for the part.",
+            json!({"path": {"type": "string"}, "name": {"type": "string"}}),
+            &["path"],
+        ),
+        tool(
+            "apply_command",
+            "Applies any SimpleSim command given as JSON (the same JSON as in simplesim-cli run scripts), for example {\"command\": \"new_study\", ...}. One undo step.",
+            json!({"command": {"type": "object"}}),
+            &["command"],
+        ),
+        tool("undo", "Undoes the last change.", json!({}), &[]),
+        tool("redo", "Redoes the last undone change.", json!({}), &[]),
+        tool(
+            "add_fixture",
+            "Adds a support to a study. Pick faces (or a face group).",
+            fixture,
+            &["kind"],
+        ),
+        tool(
+            "add_load",
+            "Adds a load to a study. Force and pressure need faces (or a face group); gravity acts on the whole part.",
+            load,
+            &["kind"],
+        ),
+        tool(
+            "set_material",
+            "Chooses the material of a study: a built-in one by name (library), one already in the project (material_id), or a new one you describe (custom).",
+            json!({
+                "study": study_schema(),
+                "library": {"type": "string", "description": "Name of a built-in material, e.g. \"Steel\"."},
+                "material_id": {"type": "integer"},
+                "custom": {"type": "object", "description": "A new material.",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "youngs_modulus": quantity_schema("Young's modulus"),
+                        "poisson_ratio": {"type": "number"},
+                        "density": quantity_schema("Density"),
+                        "yield_strength": quantity_schema("Yield strength (optional)"),
+                        "ultimate_strength": quantity_schema("Ultimate strength (optional)"),
+                        "compressive_strength": quantity_schema("Compressive strength (optional)"),
+                    },
+                    "required": ["name", "youngs_modulus", "poisson_ratio", "density"]},
+            }),
+            &[],
+        ),
+        tool(
+            "set_mesh",
+            "Sets the mesh of a study: draft (linear) or high quality (quadratic) elements, and the size (a length, or \"auto\").",
+            json!({
+                "study": study_schema(),
+                "quality": {"type": "string", "enum": ["draft", "high"]},
+                "size": {"description": "\"auto\" or a length like {\"value\": 5, \"unit\": \"mm\"}."},
+            }),
+            &[],
+        ),
+        tool(
+            "run_study",
+            "Meshes and solves a study. This waits until the run ends. The results are kept for results_summary (they are not saved in the project file).",
+            json!({"study": study_schema()}),
+            &[],
+        ),
+        tool(
+            "results_summary",
+            "The main results of the last run of a study: maximum von Mises stress, maximum displacement, factor of safety and the solve checks.",
+            json!({"study": study_schema()}),
+            &[],
+        ),
+    ]
+}
+
+fn merge(into: &mut Value, more: Value) {
+    if let (Some(a), Value::Object(b)) = (into.as_object_mut(), more) {
+        a.extend(b);
+    }
+}
+
+/// True if there is a tool with this name.
+pub(crate) fn exists(name: &str) -> bool {
+    definitions()
+        .iter()
+        .any(|d| d.get("name").and_then(Value::as_str) == Some(name))
+}
+
+/// Runs one tool. `args` is a JSON object.
+pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
+    match name {
+        "project_new" => project_new(state, args),
+        "project_open" => project_open(state, args),
+        "project_save" => project_save(state, args),
+        "project_info" => Ok(project_info(state)),
+        "import_part" => import_part(state, args),
+        "apply_command" => apply_command(state, args),
+        "undo" => undo(state),
+        "redo" => redo(state),
+        "add_fixture" => add_fixture(state, args),
+        "add_load" => add_load(state, args),
+        "set_material" => set_material(state, args),
+        "set_mesh" => set_mesh(state, args),
+        "run_study" => run_study(state, args),
+        "results_summary" => results_summary(state, args),
+        other => Err(format!("Unknown tool '{other}'.")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Argument helpers
+
+fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(format!("\"{key}\" must be text.")),
+    }
+}
+
+fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    optional_str(args, key)?.ok_or_else(|| format!("\"{key}\" is missing."))
+}
+
+fn present<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+    args.get(key).filter(|v| !v.is_null())
+}
+
+fn command_error(e: simplesim_core::CommandError) -> String {
+    e.to_string()
+}
+
+/// Finds the study named by `args["study"]` (an id or a name); with no `study` given,
+/// the project's only study.
+fn study_id(project: &Project, args: &Value) -> Result<StudyId, String> {
+    match present(args, "study") {
+        Some(Value::Number(n)) => {
+            let id = n
+                .as_u64()
+                .ok_or_else(|| "\"study\" must be a whole number or a name.".to_string())?;
+            project
+                .study(StudyId(id))
+                .map(|s| s.id)
+                .ok_or_else(|| format!("There is no study with id {id}."))
+        }
+        Some(Value::String(name)) => {
+            let found: Vec<_> = project.studies.iter().filter(|s| &s.name == name).collect();
+            match found.as_slice() {
+                [one] => Ok(one.id),
+                [] => Err(format!("This project has no study called '{name}'.")),
+                _ => Err(format!(
+                    "More than one study is called '{name}'. Use the study id instead."
+                )),
+            }
+        }
+        Some(_) => Err("\"study\" must be a whole number or a name.".into()),
+        None => match project.studies.as_slice() {
+            [one] => Ok(one.id),
+            [] => Err("This project has no study yet. Import a part first.".into()),
+            _ => Err("This project has several studies. Say which one with \"study\".".into()),
+        },
+    }
+}
+
+/// The target of a fixture or load: the faces (or face group) given in `args`.
+fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target, String> {
+    if let Some(group) = present(args, "face_group") {
+        let id = group
+            .as_u64()
+            .ok_or_else(|| "\"face_group\" must be a whole number.".to_string())?;
+        return Ok(Target::FaceGroup {
+            group: FaceGroupId(id),
+        });
+    }
+    let part = project
+        .study(study)
+        .and_then(|s| s.part)
+        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let list = present(args, "faces")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Say which faces with \"faces\" (see project_info).".to_string())?;
+    let faces = list
+        .iter()
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(FaceId)
+                .ok_or_else(|| "\"faces\" must be a list of whole face numbers.".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if faces.is_empty() {
+        return Err("\"faces\" is empty. Pick at least one face.".into());
+    }
+    Ok(Target::Faces { part, faces })
+}
+
+// ---------------------------------------------------------------------------------------
+// Project tools
+
+fn project_new(state: &mut State, args: &Value) -> ToolResult {
+    let name = optional_str(args, "name")?.unwrap_or("Untitled project");
+    state.replace_project(Project::new(name), None);
+    Ok((
+        format!("Started a new project '{name}'."),
+        json!({"name": name}),
+    ))
+}
+
+fn project_open(state: &mut State, args: &Value) -> ToolResult {
+    let path = PathBuf::from(required_str(args, "path")?);
+    let project = file::open(&path).map_err(|e| e.to_string())?;
+    let name = project.name.clone();
+    state.replace_project(project, Some(path.clone()));
+    Ok((
+        format!("Opened '{name}' from {}.", path.display()),
+        json!({"name": name, "path": path.display().to_string()}),
+    ))
+}
+
+fn project_save(state: &mut State, args: &Value) -> ToolResult {
+    let path = match optional_str(args, "path")? {
+        Some(p) => PathBuf::from(p),
+        None => state
+            .path
+            .clone()
+            .ok_or_else(|| "This project has no file yet. Give a \"path\".".to_string())?,
+    };
+    file::save(state.project(), &path).map_err(|e| e.to_string())?;
+    state.session.mark_saved();
+    state.path = Some(path.clone());
+    Ok((
+        format!("Saved the project to {}.", path.display()),
+        json!({"path": path.display().to_string()}),
+    ))
+}
+
+fn project_info(state: &State) -> (String, Value) {
+    let p = state.project();
+    let u = p.display_units;
+    let parts: Vec<Value> = p
+        .parts
+        .iter()
+        .map(|part| {
+            let faces: Vec<Value> = part
+                .faces
+                .iter()
+                .map(|f| {
+                    json!({
+                        "id": f.id.0,
+                        "kind": format!("{:?}", f.kind).to_lowercase(),
+                        "area": shown(u, Quantity::Area, f.area),
+                        "centroid": shown_vec(u, Quantity::Length, [f.centroid.x, f.centroid.y, f.centroid.z]),
+                        "normal": f.normal.map(|n| json!({"x": n.x, "y": n.y, "z": n.z})),
+                        "radius": f.radius.map(|r| shown(u, Quantity::Length, r)),
+                    })
+                })
+                .collect();
+            json!({"id": part.id.0, "name": part.name, "file": part.step.file_name, "faces": faces})
+        })
+        .collect();
+    let studies: Vec<Value> = p
+        .studies
+        .iter()
+        .map(|s| {
+            let material = p
+                .material_cell(s.material_cell)
+                .and_then(|c| c.material)
+                .and_then(|id| p.material(id))
+                .map(|m| json!({"id": m.id.0, "name": m.name}));
+            let fixtures: Vec<Value> = p
+                .fixture_cell(s.fixture_cell)
+                .map(|c| {
+                    c.fixtures
+                        .iter()
+                        .map(|f| {
+                            json!({"id": f.id.0, "name": f.name, "suppressed": f.suppressed,
+                                "target": serde_json::to_value(&f.target).unwrap_or(Value::Null),
+                                "kind": serde_json::to_value(&f.kind).unwrap_or(Value::Null)})
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let loads: Vec<Value> = p
+                .load_cell(s.load_cell)
+                .map(|c| {
+                    c.loads
+                        .iter()
+                        .map(|l| {
+                            json!({"id": l.id.0, "name": l.name, "suppressed": l.suppressed,
+                                "target": serde_json::to_value(&l.target).unwrap_or(Value::Null),
+                                "kind": serde_json::to_value(&l.kind).unwrap_or(Value::Null)})
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mesh = p.mesh_cell(s.mesh_cell).map(|c| {
+                json!({
+                    "quality": match c.settings.element {
+                        ElementOrder::Linear => "draft",
+                        ElementOrder::Quadratic => "high",
+                    },
+                    "size": match c.settings.size {
+                        MeshSize::Auto => json!("auto"),
+                        MeshSize::Value { size } => shown(u, Quantity::Length, size),
+                    },
+                })
+            });
+            json!({
+                "id": s.id.0, "name": s.name,
+                "dimension": dimension_name(&s.dimension),
+                "part": s.part.map(|id| id.0),
+                "section": s.section.map(|id| id.0),
+                "status": status_name(s.status),
+                "material": material, "mesh": mesh,
+                "fixtures": fixtures, "loads": loads,
+                "has_results": state.results.contains_key(&s.id.0),
+                "cells": {
+                    "material": s.material_cell.0, "mesh": s.mesh_cell.0,
+                    "fixture": s.fixture_cell.0, "load": s.load_cell.0,
+                },
+            })
+        })
+        .collect();
+    let named = |items: Vec<(u64, &str)>| -> Vec<Value> {
+        items
+            .into_iter()
+            .map(|(id, name)| json!({"id": id, "name": name}))
+            .collect()
+    };
+    let cells = json!({
+        "material": named(p.material_cells.iter().map(|c| (c.id.0, c.name.as_str())).collect()),
+        "mesh": named(p.mesh_cells.iter().map(|c| (c.id.0, c.name.as_str())).collect()),
+        "fixture": named(p.fixture_cells.iter().map(|c| (c.id.0, c.name.as_str())).collect()),
+        "load": named(p.load_cells.iter().map(|c| (c.id.0, c.name.as_str())).collect()),
+    });
+    let sections: Vec<Value> = p
+        .sections
+        .iter()
+        .map(|s| json!({"id": s.id.0, "name": s.name, "part": s.part.0}))
+        .collect();
+    let edge_groups: Vec<Value> = p
+        .edge_groups
+        .iter()
+        .map(|g| json!({"id": g.id.0, "name": g.name, "section": g.section.0}))
+        .collect();
+    let face_groups: Vec<Value> = p
+        .face_groups
+        .iter()
+        .map(|g| {
+            json!({"id": g.id.0, "name": g.name, "part": g.part.0,
+                "faces": g.faces.iter().map(|f| f.0).collect::<Vec<_>>()})
+        })
+        .collect();
+    let materials: Vec<Value> = p
+        .materials
+        .iter()
+        .map(|m| json!({"id": m.id.0, "name": m.name}))
+        .collect();
+    let problems: Vec<String> = p.validate().into_iter().map(|x| x.message).collect();
+    let data = json!({
+        "name": p.name,
+        "display_units": units_name(u),
+        "file": state.path.as_ref().map(|x| x.display().to_string()),
+        "can_undo": state.session.can_undo(),
+        "can_redo": state.session.can_redo(),
+        "parts": parts, "studies": studies, "materials": materials,
+        "face_groups": face_groups, "cells": cells,
+        "sections": sections, "edge_groups": edge_groups,
+        "problems": problems,
+    });
+    (
+        format!(
+            "Project '{}': {} part(s), {} study(ies).",
+            p.name,
+            p.parts.len(),
+            p.studies.len()
+        ),
+        data,
+    )
+}
+
+fn units_name(units: DisplayUnits) -> &'static str {
+    match units {
+        DisplayUnits::MmNMpa => "mm, N, MPa",
+        DisplayUnits::Ips => "inch, pound-force, psi",
+        DisplayUnits::Si => "m, N, Pa",
+    }
+}
+
+fn dimension_name(dimension: &Dimension) -> &'static str {
+    match dimension {
+        Dimension::Solid3d => "3D solid",
+        Dimension::PlaneStress { .. } => "2D plane stress",
+        Dimension::PlaneStrain => "2D plane strain",
+        Dimension::Axisymmetric => "2D axisymmetric",
+    }
+}
+
+fn status_name(status: StudyStatus) -> &'static str {
+    match status {
+        StudyStatus::UpToDate => "up to date",
+        StudyStatus::NeedsReRun => "needs re-run",
+        StudyStatus::Running => "running",
+        StudyStatus::Failed => "last run failed",
+    }
+}
+
+fn import_part(state: &mut State, args: &Value) -> ToolResult {
+    let path = Path::new(required_str(args, "path")?);
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step")
+        .to_string();
+    let name = match optional_str(args, "name")? {
+        Some(n) => n.to_string(),
+        None => path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Part")
+            .to_string(),
+    };
+    let imported = simplesim_mesh::import_cad(&file_name, &bytes).map_err(|e| e.to_string())?;
+    let face_count = imported.faces.len();
+    let make_study = state.project().studies.is_empty();
+    let (part, study) = state
+        .session
+        .apply_group(format!("Import part '{name}'"), |group| {
+            let part = group
+                .apply(Command::AddPart {
+                    name: name.clone(),
+                    step: StepFile::new(file_name.clone(), bytes.clone()),
+                    faces: imported.faces.clone(),
+                })?
+                .created
+                .first()
+                .copied()
+                .ok_or_else(|| {
+                    simplesim_core::CommandError::Rejected("The part was not added.".into())
+                })?;
+            let study = if make_study {
+                group
+                    .apply(Command::NewStudy {
+                        name: "Study 1".into(),
+                        dimension: Dimension::Solid3d,
+                        part: Some(PartId(part)),
+                        section: None,
+                    })?
+                    .created
+                    .first()
+                    .copied()
+            } else {
+                None
+            };
+            Ok((part, study))
+        })
+        .map_err(command_error)?;
+    let note = if study.is_some() {
+        " and made 'Study 1'"
+    } else {
+        ""
+    };
+    Ok((
+        format!("Imported '{name}' ({face_count} faces){note}. See project_info for the faces."),
+        json!({"part": part, "study": study, "faces": face_count}),
+    ))
+}
+
+fn apply_command(state: &mut State, args: &Value) -> ToolResult {
+    let command = present(args, "command")
+        .ok_or_else(|| "\"command\" is missing. Give a command as a JSON object.".to_string())?;
+    let command: Command = serde_json::from_value(command.clone())
+        .map_err(|e| format!("That is not a known command: {e}"))?;
+    if matches!(command, Command::AddPart { .. }) {
+        return Err(
+            "A part cannot be added from JSON because its CAD file is missing. \
+                    Use import_part instead."
+                .into(),
+        );
+    }
+    if matches!(command, Command::ReplacePartGeometry { .. }) {
+        return Err(
+            "A part's CAD file cannot be replaced from JSON because the new file is \
+             missing. Use simplesim-cli reimport or the app instead."
+                .into(),
+        );
+    }
+    applied(state, command)
+}
+
+/// Applies one command and shapes the reply.
+fn applied(state: &mut State, command: Command) -> ToolResult {
+    let outcome = state.session.apply(command).map_err(command_error)?;
+    Ok((
+        format!("Done: {}.", outcome.description),
+        json!({"description": outcome.description, "created": outcome.created}),
+    ))
+}
+
+fn undo(state: &mut State) -> ToolResult {
+    match state.session.undo() {
+        Some(d) => Ok((format!("Undid: {d}."), json!({"description": d}))),
+        None => Err("There is nothing to undo.".into()),
+    }
+}
+
+fn redo(state: &mut State) -> ToolResult {
+    match state.session.redo() {
+        Some(d) => Ok((format!("Redid: {d}."), json!({"description": d}))),
+        None => Err("There is nothing to redo.".into()),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Typed helpers
+
+fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let target = face_target(state.project(), study, args)?;
+    let kind_name = required_str(args, "kind")?;
+    let kind = match kind_name {
+        "fixed" => FixtureKind::Fixed,
+        "roller" => FixtureKind::Roller,
+        "hinge" => FixtureKind::Hinge,
+        "displacement" => {
+            let axis = |key: &str| -> Result<Option<f64>, String> {
+                present(args, key)
+                    .map(|v| quantity(v, Quantity::Length, &format!("the displacement {key}")))
+                    .transpose()
+            };
+            let (x, y, z) = (axis("x")?, axis("y")?, axis("z")?);
+            if x.is_none() && y.is_none() && z.is_none() {
+                return Err("A displacement needs at least one of x, y or z.".into());
+            }
+            FixtureKind::Displacement { x, y, z }
+        }
+        other => {
+            return Err(format!(
+                "Unknown fixture kind '{other}'. Use fixed, roller, hinge or displacement."
+            ));
+        }
+    };
+    let name = optional_str(args, "name")?.map_or_else(
+        || default_fixture_name(kind_name).to_string(),
+        str::to_string,
+    );
+    applied(
+        state,
+        Command::AddFixture {
+            study,
+            name,
+            target,
+            kind,
+        },
+    )
+}
+
+fn default_fixture_name(kind: &str) -> &'static str {
+    match kind {
+        "roller" => "Roller support",
+        "hinge" => "Hinge",
+        "displacement" => "Set movement",
+        _ => "Fixed support",
+    }
+}
+
+fn add_load(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let kind_name = required_str(args, "kind")?;
+    let (target, kind, default_name) = match kind_name {
+        "force" => {
+            let direction = match (present(args, "force"), present(args, "normal")) {
+                (Some(_), Some(_)) => {
+                    return Err("Give either \"force\" or \"normal\", not both.".into());
+                }
+                (Some(v), None) => ForceDirection::Vector {
+                    force: vector(v, Quantity::Force, "the force")?,
+                },
+                (None, Some(v)) => ForceDirection::Normal {
+                    magnitude: quantity(v, Quantity::Force, "the normal force")?,
+                },
+                (None, None) => {
+                    return Err("A force needs \"force\" (x, y, z, unit) or \"normal\".".into());
+                }
+            };
+            let distribution = match optional_str(args, "distribution")? {
+                None | Some("total") => ForceDistribution::Total,
+                Some("per_face") => ForceDistribution::PerFace,
+                Some(other) => {
+                    return Err(format!(
+                        "Unknown distribution '{other}'. Use total or per_face."
+                    ));
+                }
+            };
+            (
+                face_target(state.project(), study, args)?,
+                LoadKind::Force {
+                    direction,
+                    distribution,
+                },
+                "Force",
+            )
+        }
+        "pressure" => {
+            let v = present(args, "pressure")
+                .ok_or_else(|| "A pressure load needs \"pressure\" (value, unit).".to_string())?;
+            (
+                face_target(state.project(), study, args)?,
+                LoadKind::Pressure {
+                    value: quantity(v, Quantity::Stress, "the pressure")?,
+                },
+                "Pressure",
+            )
+        }
+        "gravity" => {
+            let kind = match present(args, "acceleration") {
+                Some(v) => LoadKind::Gravity {
+                    acceleration: vector(v, Quantity::Acceleration, "the acceleration")?,
+                },
+                None => LoadKind::standard_gravity(),
+            };
+            (Target::Body, kind, "Gravity")
+        }
+        other => {
+            return Err(format!(
+                "Unknown load kind '{other}'. Use force, pressure or gravity \
+                 (other loads: use apply_command)."
+            ));
+        }
+    };
+    let name = optional_str(args, "name")?
+        .unwrap_or(default_name)
+        .to_string();
+    applied(
+        state,
+        Command::AddLoad {
+            study,
+            name,
+            target,
+            kind,
+        },
+    )
+}
+
+fn set_material(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let chosen = [
+        present(args, "library").is_some(),
+        present(args, "material_id").is_some(),
+        present(args, "custom").is_some(),
+    ];
+    if chosen.iter().filter(|c| **c).count() != 1 {
+        return Err("Give exactly one of \"library\", \"material_id\" or \"custom\".".into());
+    }
+    if let Some(id) = present(args, "material_id") {
+        let id = id
+            .as_u64()
+            .ok_or_else(|| "\"material_id\" must be a whole number.".to_string())?;
+        return applied(
+            state,
+            Command::SetStudyMaterial {
+                study,
+                material: Some(MaterialId(id)),
+            },
+        );
+    }
+    let material = if let Some(name) = optional_str(args, "library")? {
+        find_builtin(name)?
+    } else {
+        custom_material(present(args, "custom").unwrap_or(&Value::Null))?
+    };
+    let label = format!("Set material to '{}'", material.name);
+    state
+        .session
+        .apply_group(label.clone(), |group| {
+            let id = group
+                .apply(Command::AddMaterial { material })?
+                .created
+                .first()
+                .copied()
+                .ok_or_else(|| {
+                    simplesim_core::CommandError::Rejected("The material was not added.".into())
+                })?;
+            group.apply(Command::SetStudyMaterial {
+                study,
+                material: Some(MaterialId(id)),
+            })?;
+            Ok(id)
+        })
+        .map(|id| (format!("Done: {label}."), json!({"material": id})))
+        .map_err(command_error)
+}
+
+/// Finds a built-in material by name: an exact match (any letter case), else the one
+/// material whose name contains the text. Several matches is an error listing them.
+fn find_builtin(name: &str) -> Result<Material, String> {
+    let library = builtin_materials();
+    let wanted = name.trim().to_lowercase();
+    if let Some((_, m)) = library
+        .iter()
+        .find(|(_, m)| m.name.to_lowercase() == wanted)
+    {
+        return Ok(m.clone());
+    }
+    let found: Vec<&Material> = library
+        .iter()
+        .map(|(_, m)| m)
+        .filter(|m| !wanted.is_empty() && m.name.to_lowercase().contains(&wanted))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => {
+            let names: Vec<&str> = library.iter().map(|(_, m)| m.name.as_str()).collect();
+            Err(format!(
+                "There is no built-in material called '{name}'. The built-in materials are: {}.",
+                names.join("; ")
+            ))
+        }
+        many => {
+            let names: Vec<&str> = many.iter().map(|m| m.name.as_str()).collect();
+            Err(format!(
+                "'{name}' fits more than one built-in material: {}. Give the full name.",
+                names.join("; ")
+            ))
+        }
+    }
+}
+
+fn custom_material(v: &Value) -> Result<Material, String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "\"custom\" must be an object.".to_string())?;
+    let get = |key: &str| obj.get(key).filter(|v| !v.is_null());
+    let name = get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "The material needs a \"name\".".to_string())?
+        .to_string();
+    let need = |key: &str| get(key).ok_or_else(|| format!("The material needs \"{key}\"."));
+    let youngs_modulus = quantity(need("youngs_modulus")?, Quantity::Stress, "Young's modulus")?;
+    let poisson_ratio = need("poisson_ratio")?
+        .as_f64()
+        .ok_or_else(|| "\"poisson_ratio\" must be a number.".to_string())?;
+    let density = quantity(need("density")?, Quantity::Density, "the density")?;
+    let strength = |key: &str, what: &str| {
+        get(key)
+            .map(|v| quantity(v, Quantity::Stress, what))
+            .transpose()
+    };
+    Ok(Material {
+        id: MaterialId(0),
+        name,
+        youngs_modulus,
+        poisson_ratio,
+        density,
+        yield_strength: strength("yield_strength", "the yield strength")?,
+        ultimate_strength: strength("ultimate_strength", "the ultimate strength")?,
+        compressive_strength: strength("compressive_strength", "the compressive strength")?,
+        notes: String::new(),
+        source: MaterialSource::User,
+    })
+}
+
+fn set_mesh(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let current: MeshSettings = state
+        .project()
+        .study(study)
+        .and_then(|s| state.project().mesh_cell(s.mesh_cell))
+        .map(|c| c.settings.clone())
+        .ok_or_else(|| "The study has no mesh settings.".to_string())?;
+    let mut settings = current;
+    if let Some(q) = optional_str(args, "quality")? {
+        settings.element = match q {
+            "draft" => ElementOrder::Linear,
+            "high" => ElementOrder::Quadratic,
+            other => return Err(format!("Unknown quality '{other}'. Use draft or high.")),
+        };
+    }
+    match present(args, "size") {
+        None => {}
+        Some(Value::String(s)) if s == "auto" => settings.size = MeshSize::Auto,
+        Some(v) => {
+            let size = quantity(v, Quantity::Length, "the element size")?;
+            if size <= 0.0 {
+                return Err("The element size must be more than 0.".into());
+            }
+            settings.size = MeshSize::Value { size };
+        }
+    }
+    applied(state, Command::SetMeshSettings { study, settings })
+}
+
+// ---------------------------------------------------------------------------------------
+// Run and results
+
+fn run_study(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let control = RunControl::new();
+    let results = simplesim_solver::run_study(
+        state.project(),
+        study,
+        |part, settings, ctl| {
+            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+        },
+        &control,
+    )
+    .map_err(|e| e.to_string())?;
+    let hash = study_inputs_hash(state.project(), study).unwrap_or_default();
+    let summary = summarize(state.units(), state.project(), study, &results);
+    state.results.insert(study.0, (hash, results));
+    Ok(("The study ran. ".to_string() + &headline(&summary), summary))
+}
+
+fn results_summary(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let (hash, results) = state
+        .results
+        .get(&study.0)
+        .ok_or_else(|| "This study has no results yet. Run it first with run_study.".to_string())?;
+    let now = study_inputs_hash(state.project(), study).unwrap_or_default();
+    if *hash != now {
+        return Err(
+            "The study changed after its last run, so those results are out of date. \
+                    Run it again with run_study."
+                .into(),
+        );
+    }
+    let summary = summarize(state.units(), state.project(), study, results);
+    Ok((headline(&summary), summary))
+}
+
+fn headline(summary: &Value) -> String {
+    let get = |k: &str| {
+        let v = &summary[k];
+        format!(
+            "{} {}",
+            v["value"]
+                .as_f64()
+                .map_or("?".to_string(), |x| format!("{x:.6}")),
+            v["unit"].as_str().unwrap_or("")
+        )
+    };
+    format!(
+        "Maximum von Mises stress {}; maximum displacement {}.",
+        get("max_von_mises"),
+        get("max_displacement")
+    )
+}
+
+fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResults) -> Value {
+    let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
+    let mesh = &r.mesh;
+    let (fos, fos_note) = match r.factor_of_safety() {
+        Some(fos) => {
+            let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            if min.is_finite() {
+                (
+                    json!(min),
+                    "Minimum factor of safety (yield strength / von Mises).",
+                )
+            } else {
+                (
+                    Value::Null,
+                    "No limit: there is no stress anywhere in the part.",
+                )
+            }
+        }
+        None => (
+            Value::Null,
+            "Not available: the material has no yield strength.",
+        ),
+    };
+    let checks: Vec<Value> = r
+        .checks
+        .lines()
+        .into_iter()
+        .map(|l| json!({"ok": l.ok, "text": l.text}))
+        .collect();
+    let name = project.study(study).map(|s| s.name.clone());
+    json!({
+        "study": {"id": study.0, "name": name},
+        "mesh": {
+            "element": mesh.element_name(),
+            "elements": mesh.element_count(),
+            "nodes": mesh.nodes.len(),
+            "notes": mesh.notes,
+        },
+        "max_von_mises": shown(units, Quantity::Stress, max(&r.von_mises)),
+        "max_displacement": shown(units, Quantity::Length, max(&r.displacement_magnitude())),
+        "min_factor_of_safety": {"value": fos, "note": fos_note},
+        "applied_total": shown_vec(units, Quantity::Force, r.applied_total),
+        "reaction_total": shown_vec(units, Quantity::Force, r.reaction_total),
+        "checks": checks,
+        "all_checks_ok": r.checks.all_ok(),
+        "mesh_seconds": r.mesh_seconds,
+        "solve_seconds": r.solve_seconds,
+    })
+}

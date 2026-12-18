@@ -1,0 +1,655 @@
+//! Compare: 2 to 4 studies side by side (`docs/UI.md`, "Compare"; owner decision
+//! 2026-12-18, `docs/OPEN_QUESTIONS.md` question 8).
+//!
+//! The toolbar's Compare button splits the 3D view into one pane per ticked study. Every
+//! pane draws its study's stored results (see [`crate::results::ResultsStore`]) with the
+//! same plot and **one shared colour scale** (never a scale per pane), the cameras move
+//! together ([`camera::LinkedCameras`]) and a click reads the same point in every pane
+//! ([`probe::read_at`]). 2D and 3D studies can be compared; there is no difference plot.
+//!
+//! Compare is a view mode only: it is not saved and changes nothing in the project, so it
+//! is not a command. Esc or Compare again leaves it.
+//!
+//! The parts that need no window (ticks, plot list, shared scale, pane views, cameras,
+//! probe) are here and in the submodules, and are unit-tested; [`view`] draws the panes in
+//! the window and [`screenshot`] for `simplesim --screenshot` with `SIMPLESIM_COMPARE=1`.
+
+pub mod camera;
+pub mod layout;
+pub mod probe;
+pub mod scale;
+pub mod screenshot;
+pub mod view;
+
+use std::sync::Arc;
+
+use glam::Vec3;
+use simplesim_core::run::{PlaneFrame, Point, RunResults};
+use simplesim_core::stress::FosCriterion;
+use simplesim_core::{Dimension, Project, StudyId};
+
+use crate::results::plots::{self, Plot, PlotData};
+use crate::results::{ResultsStore, Shape, Spin};
+use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, ViewState};
+
+pub use camera::LinkedCameras;
+pub use probe::Reading;
+
+/// Hover text of the greyed Compare button while the project has only one study.
+pub const NEEDS_TWO: &str = "Needs two studies";
+/// Shown when a fifth study is ticked.
+pub const AT_MOST_FOUR: &str = "Compare shows at most four studies. Untick one first.";
+/// Shown when the last but one study is unticked.
+pub const AT_LEAST_TWO: &str = "Compare needs at least two studies.";
+/// Shown in a pane whose study has no up-to-date results.
+pub const RUN_TO_COMPARE: &str = "Run to compare";
+/// The most panes Compare shows.
+pub const MAX_PANES: usize = 4;
+
+/// True when the project has at least two studies, so Compare can be used.
+pub fn can_compare(project: &Project) -> bool {
+    project.studies.len() >= 2
+}
+
+/// The studies ticked when Compare opens: the active study and the next study (in the
+/// study manager's order, going round) that has results; if no other study has results,
+/// simply the next study.
+pub fn default_ticks(
+    project: &Project,
+    store: &ResultsStore,
+    active: Option<StudyId>,
+) -> Vec<StudyId> {
+    let ids: Vec<StudyId> = project.studies.iter().map(|s| s.id).collect();
+    if ids.len() < 2 {
+        return ids;
+    }
+    let start = active
+        .and_then(|a| ids.iter().position(|id| *id == a))
+        .unwrap_or(0);
+    let others = (1..ids.len()).map(|k| ids[(start + k) % ids.len()]);
+    let next = others
+        .clone()
+        .find(|id| store.get(*id).is_some())
+        .or_else(|| others.clone().next());
+    let mut ticked = vec![ids[start]];
+    ticked.extend(next);
+    in_study_order(project, ticked)
+}
+
+/// Ticks or unticks `study`. At most [`MAX_PANES`] and at least two studies stay ticked;
+/// a refused change returns the plain-English reason.
+pub fn toggle_tick(
+    project: &Project,
+    ticked: &mut Vec<StudyId>,
+    study: StudyId,
+) -> Result<(), &'static str> {
+    if let Some(i) = ticked.iter().position(|s| *s == study) {
+        if ticked.len() <= 2 {
+            return Err(AT_LEAST_TWO);
+        }
+        ticked.remove(i);
+    } else {
+        if ticked.len() >= MAX_PANES {
+            return Err(AT_MOST_FOUR);
+        }
+        ticked.push(study);
+        *ticked = in_study_order(project, std::mem::take(ticked));
+    }
+    Ok(())
+}
+
+/// `ticked` sorted as the studies are listed in the project, without studies that are gone.
+fn in_study_order(project: &Project, ticked: Vec<StudyId>) -> Vec<StudyId> {
+    project
+        .studies
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| ticked.contains(id))
+        .collect()
+}
+
+/// The view settings every pane shares (session settings of the single view).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneSettings {
+    /// Factor-of-safety criterion.
+    pub criterion: FosCriterion,
+    /// Colour map.
+    pub color_map: ColorMap,
+    /// Spin into 3D (axisymmetric panes).
+    pub spin: Spin,
+    /// Show thickness (plane-stress panes).
+    pub show_thickness: bool,
+    /// Deformed shape on.
+    pub show_deformed: bool,
+    /// True when the single view shows the deformed shape at true size.
+    pub true_scale: bool,
+    /// Animation on, and where it is (0 to 1).
+    pub animate: Option<f64>,
+    /// Display style.
+    pub style: DisplayStyle,
+    /// Section view (not used on flat 2D panes, which a cut would hide).
+    pub section: Option<SectionPlane>,
+}
+
+impl Default for PaneSettings {
+    fn default() -> Self {
+        Self {
+            criterion: FosCriterion::default(),
+            color_map: ColorMap::Viridis,
+            spin: Spin::Off,
+            show_thickness: false,
+            show_deformed: false,
+            true_scale: false,
+            animate: None,
+            style: DisplayStyle::default(),
+            section: None,
+        }
+    }
+}
+
+/// What a pane's built view was made from; when it changes the view is built again.
+#[derive(Debug, Clone, PartialEq)]
+struct BuiltKey {
+    results: usize,
+    plot: Plot,
+    criterion: FosCriterion,
+    shape: Shape,
+}
+
+/// One study's pane.
+pub struct Pane {
+    /// The study shown.
+    pub study: StudyId,
+    /// The pane's own 3D view (camera set from [`LinkedCameras`] each frame).
+    pub view: ViewState,
+    /// The study's up-to-date results, if it has them.
+    pub results: Option<Arc<RunResults>>,
+    /// The shown plot's numbers for this study (of the 2D result for 2D studies).
+    pub data: Option<PlotData>,
+    /// How the result is drawn (3D, flat, spun, slab).
+    pub shape: Shape,
+    /// The largest displacement (mm).
+    pub max_displacement: Option<f64>,
+    key: Option<BuiltKey>,
+    /// The drawn view with the pane's own range (the shared range is put in when drawn).
+    built: Option<ResultsView>,
+    /// For a spun or slab view: the 2D node of each drawn node.
+    source: Option<Arc<Vec<usize>>>,
+    /// The range and colour map the view was last given.
+    applied: Option<([u64; 2], ColorMap)>,
+}
+
+impl Pane {
+    fn new(study: StudyId) -> Self {
+        let mut view = ViewState::new();
+        view.show_symbols = false;
+        Self {
+            study,
+            view,
+            results: None,
+            data: None,
+            shape: Shape::Solid,
+            max_displacement: None,
+            key: None,
+            built: None,
+            source: None,
+            applied: None,
+        }
+    }
+
+    /// True for a 2D result drawn flat (its camera stays face-on in its own frame).
+    pub fn is_flat(&self) -> bool {
+        self.shape == Shape::Flat
+    }
+
+    /// The face-on direction of a flat pane (towards the viewer, screen up).
+    pub fn face_on(&self) -> Option<(Vec3, Vec3)> {
+        let frame: PlaneFrame = self.results.as_ref()?.mesh.plane?;
+        self.shape.camera(&frame)
+    }
+
+    /// Centre and radius (mm) of what the pane draws, undeformed.
+    pub fn bounds(&self) -> Option<(Vec3, f32)> {
+        let nodes = &self.built.as_ref()?.mesh.nodes;
+        let (lo, hi) = simplesim_core::run::bounds_of(nodes)?;
+        let v = |p: Point| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+        let (lo, hi) = (v(lo), v(hi));
+        Some(((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-6)))
+    }
+
+    /// The position of a drawn node where it is drawn (deformed by `scale` if given).
+    fn drawn_position(&self, node: usize, scale: Option<f64>) -> Option<Point> {
+        let built = self.built.as_ref()?;
+        let p = *built.mesh.nodes.get(node)?;
+        let d = scale
+            .and_then(|s| built.displacement.get(node).map(|u| u.map(|c| c * s)))
+            .unwrap_or([0.0; 3]);
+        Some([p[0] + d[0], p[1] + d[1], p[2] + d[2]])
+    }
+}
+
+/// The probe of Compare: the point that was clicked and what every pane reads there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompareProbe {
+    /// The study whose pane was clicked.
+    pub clicked: StudyId,
+    /// The world point every other pane reads (mm, undeformed).
+    pub point: Point,
+    /// Where the clicked pane drew its marker (the hit on the drawn surface).
+    pub hit: Point,
+    /// Each ticked study's reading, in pane order.
+    pub readings: Vec<(StudyId, Reading)>,
+}
+
+/// Compare mode: which studies are ticked, the chosen plot, the panes, cameras and probe.
+pub struct CompareState {
+    on: bool,
+    ticked: Vec<StudyId>,
+    plot: Plot,
+    /// A short note in the bar (a refused tick).
+    pub note: Option<String>,
+    /// The panes, one per ticked study in study order.
+    pub panes: Vec<Pane>,
+    /// The linked cameras.
+    pub cameras: LinkedCameras,
+    /// Fit every pane on the next frame.
+    pub fit_pending: bool,
+    /// The shared colour range of the shown plot, once a pane has results.
+    pub shared_range: Option<[f64; 2]>,
+    /// The deformed-shape scale every pane uses.
+    pub deform_scale: f64,
+    probe: Option<CompareProbe>,
+}
+
+impl Default for CompareState {
+    fn default() -> Self {
+        Self {
+            on: false,
+            ticked: Vec::new(),
+            plot: Plot::VonMises,
+            note: None,
+            panes: Vec::new(),
+            cameras: LinkedCameras::new(crate::view3d::Camera::default()),
+            fit_pending: false,
+            shared_range: None,
+            deform_scale: 1.0,
+            probe: None,
+        }
+    }
+}
+
+impl CompareState {
+    /// True while Compare is shown.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// The ticked studies, in study order.
+    pub fn ticked(&self) -> &[StudyId] {
+        &self.ticked
+    }
+
+    /// The plot every pane shows.
+    pub fn plot(&self) -> Plot {
+        self.plot
+    }
+
+    /// The probe, if one is placed.
+    pub fn probe(&self) -> Option<&CompareProbe> {
+        self.probe.as_ref()
+    }
+
+    /// Opens Compare with the default ticks, the plot of the single view (von Mises when
+    /// that plot does not apply to every ticked study) and the cameras looking the way
+    /// `start` looks.
+    pub fn enter(
+        &mut self,
+        project: &Project,
+        store: &ResultsStore,
+        active: Option<StudyId>,
+        (plot, criterion): (Plot, FosCriterion),
+        start: crate::view3d::Camera,
+    ) {
+        *self = Self {
+            on: true,
+            ticked: default_ticks(project, store, active),
+            plot,
+            cameras: LinkedCameras::new(start),
+            fit_pending: true,
+            ..Self::default()
+        };
+        if !self.plots(project, store, criterion).contains(&plot) {
+            self.plot = Plot::VonMises;
+        }
+    }
+
+    /// Leaves Compare and frees the panes (their meshes and drawing buffers).
+    pub fn leave(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Ticks or unticks a study (the bar's tick boxes). A refusal is kept in
+    /// [`CompareState::note`].
+    pub fn toggle(&mut self, project: &Project, study: StudyId) {
+        match toggle_tick(project, &mut self.ticked, study) {
+            Ok(()) => {
+                self.note = None;
+                self.probe = None;
+                self.fit_pending = true;
+            }
+            Err(reason) => self.note = Some(reason.to_string()),
+        }
+    }
+
+    /// Chooses the plot every pane shows.
+    pub fn set_plot(&mut self, plot: Plot) {
+        if plot != self.plot {
+            self.plot = plot;
+            self.probe = None;
+        }
+    }
+
+    /// Removes the probe.
+    pub fn clear_probe(&mut self) {
+        self.probe = None;
+    }
+
+    /// The plots every ticked study can show (see [`scale::common_plots`]); the factor of
+    /// safety only when every study with results has the strengths `criterion` needs.
+    pub fn plots(
+        &self,
+        project: &Project,
+        store: &ResultsStore,
+        criterion: FosCriterion,
+    ) -> Vec<Plot> {
+        let dims: Vec<Dimension> = self
+            .ticked
+            .iter()
+            .filter_map(|id| project.study(*id).map(|s| s.dimension))
+            .collect();
+        let fos_ok = self.ticked.iter().all(|id| {
+            store
+                .get(*id)
+                .is_none_or(|r| criterion.check(&r.results.strengths()).is_ok())
+        });
+        scale::common_plots(&dims, fos_ok)
+    }
+
+    /// Once per frame: matches the panes to the ticked studies, builds each pane's plot
+    /// from its study's up-to-date results, works out the shared colour range and gives
+    /// it to every pane, and passes on the shared view settings. Only changes a pane's
+    /// view when something changed.
+    pub fn sync(&mut self, project: &Project, store: &ResultsStore, settings: &PaneSettings) {
+        self.ticked = in_study_order(project, std::mem::take(&mut self.ticked));
+        // A newly ticked study may not have the shown plot (hoop stress next to a 3D study).
+        if !self
+            .plots(project, store, settings.criterion)
+            .contains(&self.plot)
+        {
+            self.set_plot(Plot::VonMises);
+        }
+        let mut old = std::mem::take(&mut self.panes);
+        for study in &self.ticked {
+            let pane = match old.iter().position(|p| p.study == *study) {
+                Some(i) => old.swap_remove(i),
+                None => Pane::new(*study),
+            };
+            self.panes.push(pane);
+        }
+        let plot = self.plot;
+        for pane in &mut self.panes {
+            let fresh = store
+                .is_fresh(project, pane.study)
+                .then(|| store.get(pane.study).map(|r| Arc::clone(&r.results)))
+                .flatten();
+            let key = fresh.as_ref().map(|r| {
+                let shape = Shape::choose(r.dimension, settings.spin, settings.show_thickness);
+                BuiltKey {
+                    results: Arc::as_ptr(r) as usize,
+                    plot,
+                    criterion: settings.criterion,
+                    shape,
+                }
+            });
+            if key == pane.key {
+                continue;
+            }
+            pane.key = key.clone();
+            pane.applied = None;
+            pane.results = fresh;
+            pane.data = None;
+            pane.built = None;
+            pane.source = None;
+            pane.max_displacement = None;
+            pane.shape = key.as_ref().map_or(Shape::Solid, |k| k.shape);
+            if let (Some(r), Some(k)) = (&pane.results, &key) {
+                pane.data = scale::pane_data(r, k.plot, k.criterion);
+                pane.max_displacement = scale::max_displacement(r);
+                if let Some(flat) = plots::build_view(r, k.plot, k.criterion, settings.color_map) {
+                    let shaped = crate::results::plane2d::shaped_view(flat, k.shape);
+                    pane.built = Some(shaped.view);
+                    pane.source = shaped.source;
+                }
+            }
+            // The probe was read from the old results.
+            self.probe = None;
+        }
+
+        let shared = scale::shared_range(
+            self.panes
+                .iter()
+                .filter_map(|p| p.data.as_ref())
+                .map(|d| d.range),
+        );
+        self.shared_range = shared;
+        self.deform_scale = if settings.true_scale {
+            1.0
+        } else {
+            self.panes
+                .iter()
+                .filter_map(|p| p.results.as_ref())
+                .map(|r| plots::rounded_scale(plots::suggested_scale(r)))
+                .reduce(f64::min)
+                .unwrap_or(1.0)
+        };
+
+        for pane in &mut self.panes {
+            let wanted = shared.map(|r| (r.map(f64::to_bits), settings.color_map));
+            match (&pane.built, shared) {
+                (Some(built), Some(range)) => {
+                    if pane.applied != wanted {
+                        let mut view = built.clone();
+                        view.range = range;
+                        view.color_map = settings.color_map;
+                        pane.view.set_results(Some(view));
+                        pane.applied = wanted;
+                    }
+                }
+                _ => {
+                    if pane.view.showing_results() {
+                        pane.view.set_results(None);
+                    }
+                    pane.applied = None;
+                }
+            }
+            let flat = pane.is_flat();
+            let view = &mut pane.view;
+            view.flat = flat;
+            view.style = settings.style;
+            view.show_symbols = false;
+            view.show_deformed = settings.show_deformed;
+            view.deform_scale = self.deform_scale;
+            view.animate = settings.animate.is_some();
+            view.animation_phase = settings.animate.unwrap_or(0.0);
+            let section = settings.section.filter(|_| !flat);
+            view.section_on = section.is_some();
+            if let Some(plane) = section {
+                view.section = plane;
+            }
+        }
+    }
+
+    /// Fits the shared 3D camera round every 3D pane, and each flat 2D pane face-on round
+    /// its own shape: on entering, after a tick change, after F, or when a pane first has
+    /// results. `aspects` are the panes' width / height, in pane order.
+    pub fn fit_cameras(&mut self, aspects: &[f32]) {
+        if self.fit_pending {
+            self.cameras.shared_fitted = false;
+            self.cameras.forget_flat();
+            self.fit_pending = false;
+        }
+        let solid: Vec<(Vec3, f32)> = self
+            .panes
+            .iter()
+            .filter(|p| !p.is_flat())
+            .filter_map(Pane::bounds)
+            .collect();
+        if !self.cameras.shared_fitted
+            && let Some(aspect) = aspects.first()
+            && !solid.is_empty()
+        {
+            self.cameras.fit_shared(&solid, *aspect);
+        }
+        for (pane, aspect) in self.panes.iter().zip(aspects) {
+            if pane.is_flat()
+                && !self.cameras.has_flat(pane.study)
+                && let (Some(dir), Some(bounds)) = (pane.face_on(), pane.bounds())
+            {
+                self.cameras.fit_flat(pane.study, dir, bounds, *aspect);
+            }
+        }
+    }
+
+    /// Gives each pane's view its camera from the linked cameras (before drawing it).
+    pub fn place_cameras(&mut self) {
+        for pane in &mut self.panes {
+            pane.view.camera = self.cameras.camera(pane.study, pane.is_flat());
+            // The cameras are fitted by `fit_cameras`, not by each pane.
+            pane.view.fit_done();
+        }
+    }
+
+    /// A click in the pane of `study` hit drawn node `node` at `hit` (`value`: the value
+    /// at the point when it is on a section's cut face). Reads the same point in every
+    /// pane: the clicked pane its own value; every other pane at the point (the clicked
+    /// node's place, or the point itself on a cut face when the shape is not deformed).
+    pub fn probe_click(&mut self, study: StudyId, node: usize, hit: Point, value: Option<f64>) {
+        let Some(clicked) = self.panes.iter().find(|p| p.study == study) else {
+            return;
+        };
+        let Some(data) = &clicked.data else {
+            return;
+        };
+        let deformed = clicked.view.drawn_scale().is_some();
+        let own_node = match &clicked.source {
+            Some(source) => match source.get(node) {
+                Some(n) => *n,
+                None => return,
+            },
+            None => node,
+        };
+        let Some(own_value) = value.or_else(|| data.values.get(own_node).copied()) else {
+            return;
+        };
+        let point = match value {
+            Some(_) if !deformed => hit,
+            _ => match clicked.drawn_position(node, None) {
+                Some(p) => p,
+                None => return,
+            },
+        };
+        let readings = self
+            .panes
+            .iter()
+            .map(|p| {
+                let reading = if p.study == study {
+                    Reading::Value {
+                        node: own_node,
+                        value: own_value,
+                        distance: 0.0,
+                        far: false,
+                    }
+                } else {
+                    match (&p.results, &p.data) {
+                        (Some(r), Some(d)) => {
+                            probe::read_at(&r.mesh, r.dimension, &d.values, point)
+                        }
+                        _ => Reading::Outside,
+                    }
+                };
+                (p.study, reading)
+            })
+            .collect();
+        self.probe = Some(CompareProbe {
+            clicked: study,
+            point,
+            hit,
+            readings,
+        });
+    }
+
+    /// Reads a world point in every pane (the screenshot hook `SIMPLESIM_COMPARE_PROBE`):
+    /// like a click, but no pane is the clicked one.
+    pub fn probe_point(&mut self, point: Point) {
+        let readings = self
+            .panes
+            .iter()
+            .map(|p| {
+                let reading = match (&p.results, &p.data) {
+                    (Some(r), Some(d)) => probe::read_at(&r.mesh, r.dimension, &d.values, point),
+                    _ => Reading::Outside,
+                };
+                (p.study, reading)
+            })
+            .collect();
+        self.probe = Some(CompareProbe {
+            clicked: StudyId(0),
+            point,
+            hit: point,
+            readings,
+        });
+    }
+
+    /// The line under the panes: "1: 152 MPa · 2: 149 MPa".
+    pub fn probe_line(&self) -> Option<String> {
+        let probe = self.probe.as_ref()?;
+        let parts: Vec<String> = probe
+            .readings
+            .iter()
+            .enumerate()
+            .map(|(i, (_, r))| probe::reading_text(i + 1, self.plot, r))
+            .collect();
+        Some(parts.join(" \u{b7} "))
+    }
+
+    /// Where each pane draws the probe marker and its label: the clicked pane at the hit,
+    /// the others at the node they read (deformed as drawn). `None` for a pane that read
+    /// nothing.
+    pub fn probe_marker(&self, index: usize) -> Option<(Point, String)> {
+        let probe = self.probe.as_ref()?;
+        let pane = self.panes.get(index)?;
+        let (_, reading) = probe.readings.iter().find(|(s, _)| *s == pane.study)?;
+        let text = probe::reading_text(index + 1, self.plot, reading);
+        if pane.study == probe.clicked {
+            return Some((probe.hit, text));
+        }
+        let Reading::Value { node, .. } = reading else {
+            return None;
+        };
+        let results = pane.results.as_ref()?;
+        if results.mesh.is_2d() && !pane.is_flat() {
+            // Spun or slab: the 2D node lies in the section plane, maybe far round the
+            // axis from the point; the point itself is where this pane reads.
+            return Some((probe.point, text));
+        }
+        let p = *results.mesh.nodes.get(*node)?;
+        let scale = pane.view.drawn_scale();
+        let d = scale
+            .and_then(|s| results.displacement.get(*node).map(|u| u.map(|c| c * s)))
+            .unwrap_or([0.0; 3]);
+        Some(([p[0] + d[0], p[1] + d[1], p[2] + d[2]], text))
+    }
+}
+
+#[cfg(test)]
+mod tests;

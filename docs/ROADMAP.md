@@ -46,16 +46,16 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [x] Solve checks: force balance, residual, free-moving part detection
 
 ## M4 — 2D and axisymmetric
-- [ ] New study types: plane stress (with thickness), plane strain, axisymmetric
-- [ ] 2D shape from the part: cut with a plane, or use a flat face; axis check for
+- [x] New study types: plane stress (with thickness), plane strain, axisymmetric
+- [x] 2D shape from the part: cut with a plane, or use a flat face; axis check for
       axisymmetric
-- [ ] 2D mesh (Gmsh triangles): Tri3 draft, Tri6 high quality
-- [ ] Edge picking and edge groups; fixed, roller, force and pressure on edges; gravity
+- [x] 2D mesh (Gmsh triangles): Tri3 draft, Tri6 high quality
+- [x] Edge picking and edge groups; fixed, roller, force and pressure on edges; gravity
       on the whole section
-- [ ] Results: 2D plots; hoop stress for axisymmetric; option to spin the result into 3D
-- [ ] Benchmarks: NAFEMS LE1 (plane stress), Lamé thick cylinder (axisymmetric and plane
+- [x] Results: 2D plots; hoop stress for axisymmetric; option to spin the result into 3D
+- [x] Benchmarks: NAFEMS LE1 (plane stress), Lamé thick cylinder (axisymmetric and plane
       strain), Kirsch plate with hole (plane stress)
-- [ ] Every later milestone builds its loads, supports and results for 3D and 2D together
+- [x] Every later milestone builds its loads, supports and results for 3D and 2D together
       where they apply (torque, bearing, hinge and remote load are 3D only)
 
 ## M5 — Studies
@@ -66,21 +66,23 @@ Final window layout (adjustable later), only the M1 buttons active.
 ## M6 — Full static feature set
 - [ ] Fixtures: hinge, prescribed displacement, elastic support
 - [ ] Loads: torque, bearing, remote load/mass
-- [ ] Mesh controls (size slider, local faces, sphere/box), mesh quality plot
+- [ ] Mesh controls (size slider, local faces, sphere/box), mesh quality plot (mesh
+      quality plot built early, 0.4.0)
 - [ ] Strain, reactions, shear/moment diagrams, iso/clip, hot-spot list
-- [ ] Export VTU (ParaView), CSV, PNG
-- [ ] STEP re-import keeping fixtures and loads
-- [ ] Principal stresses (P1, P2, P3) and Tresca (max shear) plots; factor of safety by
+- [x] Export VTU (ParaView), CSV, PNG (built early, 0.4.0)
+- [x] STEP re-import keeping fixtures and loads (built early, 0.4.0)
+- [x] Principal stresses (P1, P2, P3) and Tresca (max shear) plots; factor of safety by
       max shear, Mohr-Coulomb or max normal stress for brittle materials (owner decision
-      2026-12-18)
+      2026-12-18; built early, 0.4.0)
 - [ ] Results along a path (graph) and a list of values at picked points; deformation
       animation; soft springs / inertia relief for parts without full fixtures;
-      orthotropic materials (wood, 3D printing) (owner decision 2026-12-18)
+      orthotropic materials (wood, 3D printing) (owner decision 2026-12-18; deformation
+      animation built early, 0.4.0)
 
 ## M7 — AI assistant
 - [ ] MCP server in the app: read the model, suggest changes (Apply / Reject)
 - [ ] Agent tab: status, suggestions, log with undo; "Ask AI about this"
-- [ ] Headless MCP with full access (for automated testing)
+- [x] Headless MCP with full access (for automated testing) (built early, 0.4.0)
 
 ## M8 — Examples and help
 - [ ] Eight examples: bracket, plate with hole, shaft in torsion, pressure tube,
@@ -91,7 +93,7 @@ Final window layout (adjustable later), only the M1 buttons active.
 
 ## M9 — Release 1.0
 - [ ] Polish pass, performance pass
-- [ ] Autosave and crash recovery verified
+- [ ] Autosave and crash recovery verified (built early in 0.4.0; verify at M9)
 - [ ] Portable Windows zip, tagged v1.0
 
 ## After 1.0

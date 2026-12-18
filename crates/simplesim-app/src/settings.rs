@@ -10,6 +10,13 @@ fn symbols_on() -> bool {
     true
 }
 
+fn full_zoom() -> f32 {
+    1.0
+}
+
+/// Smallest and largest zoom of the study manager (1.0 is 100 %).
+pub const STUDY_ZOOM_RANGE: (f32, f32) = (0.4, 1.5);
+
 /// Storage key used by eframe.
 pub const STORAGE_KEY: &str = "simplesim_ui";
 
@@ -66,6 +73,10 @@ pub struct UiSettings {
     /// Show the fixture and load symbols (on by default), remembered between runs.
     #[serde(default = "symbols_on")]
     pub show_symbols: bool,
+    /// Zoom of the study manager (1.0 is 100 %), remembered between runs. Below 0.6
+    /// each study shows as a compact block.
+    #[serde(default = "full_zoom")]
+    pub study_zoom: f32,
 }
 
 impl Default for UiSettings {
@@ -77,12 +88,13 @@ impl Default for UiSettings {
             tree_open: true,
             tree_width: 260.0,
             right_width: 320.0,
-            study_height: 170.0,
+            study_height: 240.0,
             color_map: ColorMap::default(),
             pinned_commands: default_pins(),
             max_min_pins: false,
             display_style: DisplayStyle::default(),
             show_symbols: true,
+            study_zoom: 1.0,
         }
     }
 }
@@ -105,6 +117,12 @@ impl UiSettings {
         self.tree_width = self.tree_width.clamp(180.0, 480.0);
         self.right_width = self.right_width.clamp(220.0, 640.0);
         self.study_height = self.study_height.clamp(90.0, 400.0);
+        self.study_zoom = if self.study_zoom.is_finite() {
+            self.study_zoom
+                .clamp(STUDY_ZOOM_RANGE.0, STUDY_ZOOM_RANGE.1)
+        } else {
+            1.0
+        };
         self
     }
 }
@@ -203,6 +221,40 @@ mod tests {
         let loaded: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
         assert_eq!(loaded.pinned_commands, default_pins());
         assert_eq!(loaded.pinned_commands.len(), 6);
+    }
+
+    #[test]
+    fn study_zoom_round_trips_and_old_files_get_full_size() {
+        let s = UiSettings {
+            study_zoom: 0.5,
+            ..UiSettings::default()
+        };
+        let mut storage = MemoryStorage::default();
+        eframe::set_value(&mut storage, STORAGE_KEY, &s);
+        let back: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(back.study_zoom, 0.5);
+
+        // A file from before the zoom existed.
+        storage.set_string(
+            STORAGE_KEY,
+            "(dark:false,mode:Simple,tree_style:Overlay,tree_open:true,tree_width:260.0,\
+             right_width:320.0,study_height:170.0)"
+                .to_string(),
+        );
+        let old: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(old.study_zoom, 1.0);
+    }
+
+    #[test]
+    fn study_zoom_is_kept_in_range() {
+        for (given, wanted) in [(0.01, 0.4), (9.0, 1.5), (0.8, 0.8), (f32::NAN, 1.0)] {
+            let s = UiSettings {
+                study_zoom: given,
+                ..UiSettings::default()
+            }
+            .clamped();
+            assert_eq!(s.study_zoom, wanted);
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ Owner decisions recorded 2026-12-18 (open question 8, `docs/UI.md`, mock-ups
 Compare 2–4 side by side, shared scale, no difference plot; automatic re-run on by
 default, switch in Run ▾; no new dependency.
 
-M5 progress: #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
+M5 progress: #142 done — study manager rebuilt (`layout/study_manager.rs` draws, new `layout/study_drag.rs` holds the rules: `columns`, `judge`, `drop_cell`, `unlink`, `duplicate`, `rename`, `request_delete` / `confirm_delete`, `open_cell`; `UiSettings.study_zoom`; screenshot hook `SIMPLESIM_STUDIES=1|drag|zoom=0.5` in `screenshot_studies.rs`, pictures `docs/screenshots/m5-study-manager-*.png`). #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
 latest results and run time of every study in memory; the results panel follows the active
 study and each study's Results cell reads the store.
 

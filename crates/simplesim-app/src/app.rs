@@ -108,6 +108,8 @@ pub struct SimpleSimApp {
     pub shortcut_box: crate::shortcut_box::ShortcutBox,
     /// Export of results: where the 3D view is, and a picture on its way.
     pub export: crate::export::ExportState,
+    /// The study manager: rename box, delete question and zoom messages.
+    pub studies: layout::study_drag::ManagerState,
     /// Writes recovery copies while the project has unsaved changes.
     pub recovery: crate::recovery::Recovery,
     /// Recovery copies from an earlier crash that the user has not answered yet.
@@ -163,6 +165,7 @@ impl SimpleSimApp {
             view_cube: Default::default(),
             shortcut_box: Default::default(),
             export: Default::default(),
+            studies: Default::default(),
             recovery: crate::recovery::Recovery::disabled(),
             recovered: Vec::new(),
             allow_close: false,

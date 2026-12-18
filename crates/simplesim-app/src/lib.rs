@@ -20,6 +20,7 @@ pub mod results;
 pub mod run;
 pub mod screenshot;
 pub mod screenshot2d;
+pub mod screenshot_studies;
 pub mod settings;
 pub mod shortcut_box;
 pub mod status;

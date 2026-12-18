@@ -1108,6 +1108,27 @@ mod tests {
         }
     }
 
+    /// A run with soft springs or inertia relief always prints its check line (#157),
+    /// not only when it warns.
+    #[test]
+    fn results_text_always_prints_the_free_parts_line() {
+        let mut r = results(Some(260.0), None);
+        r.checks.free_parts = Some(simplesim_core::run::FreePartsUsed::SoftSprings {
+            spring_share: 1e-8,
+            rigid_motion: 1e-9,
+            elastic_motion: 0.02,
+        });
+        let text = results_text("Study 1", &r, FosCriterion::VonMises);
+        assert!(
+            text.contains(
+                "\u{2713} Soft springs on \u{2014} results assume the part is held only by weak springs."
+            ),
+            "{text}"
+        );
+        r.checks.free_parts = None;
+        assert!(!results_text("Study 1", &r, FosCriterion::VonMises).contains("Soft springs"));
+    }
+
     #[test]
     fn results_text_prints_principal_tresca_and_the_chosen_criterion() {
         let r = results(Some(260.0), Some(800.0));

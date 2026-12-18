@@ -705,8 +705,11 @@ pub(crate) fn solve_inner(
                 .cloned()
                 .collect();
             let (fs, _) = springs::spring_forces(&soft, &u, n_dof, 0);
+            let (rigid_motion, elastic_motion) = free_parts::rigid_split_3d(&mesh.nodes, &u);
             free_used = Some(FreePartsUsed::SoftSprings {
                 spring_share: free_parts::spring_share(&fs, &applied),
+                rigid_motion,
+                elastic_motion,
             });
         }
         _ => {}

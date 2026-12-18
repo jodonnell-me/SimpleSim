@@ -101,9 +101,17 @@ fn self_balanced_bar_matches_the_fixed_model() {
             );
             assert!(diff < 0.005, "{free:?} stress differs by {diff}");
             match used {
-                FreePartsUsed::SoftSprings { spring_share } => {
+                FreePartsUsed::SoftSprings {
+                    spring_share,
+                    rigid_motion,
+                    elastic_motion,
+                } => {
                     assert_eq!(free, FreeParts::SoftSprings);
                     assert!(spring_share < 1e-3, "spring share {spring_share}");
+                    assert!(
+                        rigid_motion <= elastic_motion,
+                        "{rigid_motion} vs {elastic_motion}"
+                    );
                 }
                 FreePartsUsed::InertiaRelief {
                     support_share,
@@ -186,28 +194,191 @@ fn inertia_relief_free_bar_has_a_linear_stress() {
     }
 }
 
-/// An off-centre load also turns the part: inertia relief balances force and moment, so
-/// the hold points still take ≈ 0 and the checks pass (a side force at one end of the
-/// bar).
+/// Beam statics of a free bar along x (length `l`, mass per length `mu`, density
+/// `rho`), loaded at its far end by `p` across the bar and balanced by inertia relief:
+/// a = p / (mu l) across, α = M_c / J_c with M_c = p l / 2 and J_c = mu l (l² + h²) / 12
+/// (rigid-body dynamics of a uniform rectangular bar; J_c of a rectangle about its centre,
+/// e.g. Meriam & Kraige, *Engineering Mechanics: Dynamics*, table of mass moments of
+/// inertia — to be checked). The part beyond a cut at x (d = l − x) carries the end load
+/// and the inertia loads −ρ (a + α × r) (d'Alembert); their moment about the cut centroid
+/// and their force across, by integrating that linear field over the part beyond the cut:
+///
+///   M(x) = p d − mu [a d²/2 + α (d³/3 + (x − l/2) d²/2)] − ρ α I d,
+///   V(x) = p − mu [a d + α (d²/2 + (x − l/2) d)],
+///
+/// with I = ∫ z'² dA over the cross-section (the axial inertia force ρ α z' turns about
+/// the cut as well). Signs: p, a, V along the load; M and α about the axis (load × bar).
+struct FreeBeam {
+    l: f64,
+    mu: f64,
+    rho: f64,
+    i_area: f64,
+    p: f64,
+    a: f64,
+    alpha: f64,
+}
+
+impl FreeBeam {
+    fn new(l: f64, h: f64, area: f64, i_area: f64, rho: f64, p: f64) -> Self {
+        let mu = rho * area;
+        let a = p / (mu * l);
+        let alpha = (p * l / 2.0) / (mu * l * (l * l + h * h) / 12.0);
+        Self {
+            l,
+            mu,
+            rho,
+            i_area,
+            p,
+            a,
+            alpha,
+        }
+    }
+
+    fn moment(&self, x: f64) -> f64 {
+        let d = self.l - x;
+        self.p * d
+            - self.mu
+                * (self.a * d * d / 2.0
+                    + self.alpha * (d * d * d / 3.0 + (x - self.l / 2.0) * d * d / 2.0))
+            - self.rho * self.alpha * self.i_area * d
+    }
+
+    fn shear(&self, x: f64) -> f64 {
+        let d = self.l - x;
+        self.p - self.mu * (self.a * d + self.alpha * (d * d / 2.0 + (x - self.l / 2.0) * d))
+    }
+}
+
+/// 3D free bar 100 × 10 × 10 mm (Tet10, 40 × 8 × 8 cells), side force P = 500 N down (−Z) on the end
+/// x = L, inertia relief. The angular acceleration about Y and the acceleration in Z
+/// match [`FreeBeam`] (rigid-body dynamics; to 1e-9, the mass properties are exact on
+/// this mesh). The section forces at cuts from 0.2 L to 0.8 L (bending about Y, shear in
+/// Z, from the stresses) match the beam statics with the inertia loads: moment within
+/// 3 % and shear within 2 % of their largest values along the bar (the #156 section-force
+/// tolerances, judged against the largest value because M falls to 0 at the free ends).
+/// The top-fibre σxx at mid-span is within 5 % of M c / I (flexure formula, Gere &
+/// Goodno, eq. 5-13 — to be checked). The hold points take ≈ 0. The shear comes from the
+/// averaged nodal shear stress, whose recovery error falls with the mesh (5.4 % at
+/// 20 × 4 × 4 cells, 1.5 % at 40 × 8 × 8), hence this mesh; the moment is within 0.23 %
+/// on both.
 #[test]
-fn inertia_relief_balances_a_moment_too() {
-    let mesh = box_mesh([L, 10.0, 10.0], [10, 2, 2], true, 0.2);
-    let loads = [force("Side", PART, &[X1], [0.0, 0.0, -500.0])];
+fn inertia_relief_off_centre_load_3d_matches_beam_statics() {
+    let (b, h, p0) = (10.0, 10.0, 500.0);
+    let mesh = box_mesh([L, b, h], [40, 8, 8], true, 0.0);
+    let loads = [force("Side", PART, &[X1], [0.0, 0.0, -p0])];
     let r = run_free(&mesh, &[], &loads, FreeParts::InertiaRelief).unwrap();
     let Some(FreePartsUsed::InertiaRelief {
         support_share,
+        acceleration,
         angular_acceleration,
-        ..
     }) = r.checks.free_parts
     else {
         panic!("reported");
     };
-    println!("hold share {support_share:.1e}, alpha {angular_acceleration:?}");
+    let rho = steel().density;
+    let i_area = b * h * h * h / 12.0;
+    // Load along −Z; turning about +Y (x̂ × −ẑ = +ŷ).
+    let beam = FreeBeam::new(L, h, b * h, i_area, rho, p0);
+    println!(
+        "3D: a = {acceleration:?} (want z {}), alpha = {angular_acceleration:?} (want y {}), hold share {support_share:.1e}",
+        -beam.a, beam.alpha
+    );
+    assert!((acceleration[2] + beam.a).abs() < 1e-9 * beam.a);
+    assert!((angular_acceleration[1] - beam.alpha).abs() < 1e-9 * beam.alpha);
     assert!(support_share < 1e-6);
-    // M about the centre (x = 50) is −500 N × 50 mm about −Y... the part turns about Y.
-    assert!(angular_acceleration[1].abs() > 0.0);
-    assert!(angular_acceleration[0].abs() < 1e-9 * angular_acceleration[1].abs());
+    let cuts = simplesim_core::section_forces::section_forces_of(
+        &mesh,
+        &r.stress,
+        &Dimension::Solid3d,
+        [0.2 * L, b / 2.0, h / 2.0],
+        [0.8 * L, b / 2.0, h / 2.0],
+        13,
+    )
+    .unwrap();
+    let m_max = cuts
+        .iter()
+        .map(|c| beam.moment(c.point[0]).abs())
+        .fold(0.0, f64::max);
+    let v_max = cuts
+        .iter()
+        .map(|c| beam.shear(c.point[0]).abs())
+        .fold(0.0, f64::max);
+    let (mut worst_m, mut worst_v) = (0.0_f64, 0.0_f64);
+    for c in &cuts {
+        let f = c.forces.unwrap();
+        let x = c.point[0];
+        // bending_1 is about e1 = Y; shear_2 along e2 = Z (the load is −Z: V = −p0 …).
+        let (m, v) = (f.bending_1.unwrap(), f.shear_2.unwrap());
+        println!(
+            "x = {x:5.1}: M = {m:10.2} (want {:10.2}), V = {v:8.3} (want {:8.3})",
+            beam.moment(x),
+            -beam.shear(x)
+        );
+        worst_m = worst_m.max((m - beam.moment(x)).abs() / m_max);
+        worst_v = worst_v.max((v + beam.shear(x)).abs() / v_max);
+    }
+    println!(
+        "3D: worst moment error {:.3} %, worst shear error {:.3} %",
+        100.0 * worst_m,
+        100.0 * worst_v
+    );
+    assert!(worst_m < 0.03, "moment {worst_m}");
+    assert!(worst_v < 0.02, "shear {worst_v}");
+    let top = nearest(&mesh, [L / 2.0, b / 2.0, h]);
+    let want = beam.moment(L / 2.0) * (h / 2.0) / i_area;
+    let got = r.stress[top][0];
+    println!("3D mid-span top fibre: sigma = {got:.4} MPa (flexure {want:.4})");
+    assert!((got - want).abs() < 0.05 * want.abs(), "{got} vs {want}");
     assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
+}
+
+/// Soft springs with a tiny unbalance (one end pulled 1e-6 harder): the springs take
+/// far less than 0.1 % of the load, but the part drifts on them further than it
+/// stretches. The check line says how far, as a warning; the drift stays in the
+/// displacements (rule 6).
+#[test]
+fn soft_spring_drift_is_reported_and_warned() {
+    let mesh = box_mesh([L, 10.0, 10.0], [10, 2, 2], true, 0.0);
+    let loads = [
+        force("Left", PART, &[X0], [-F, 0.0, 0.0]),
+        force("Right", PART, &[X1], [F * (1.0 + 1e-6), 0.0, 0.0]),
+    ];
+    let r = run_free(&mesh, &[], &loads, FreeParts::SoftSprings).unwrap();
+    let Some(FreePartsUsed::SoftSprings {
+        spring_share,
+        rigid_motion,
+        elastic_motion,
+    }) = r.checks.free_parts
+    else {
+        panic!("reported");
+    };
+    let line = r.checks.lines()[2].clone();
+    println!(
+        "drift: share {spring_share:.1e}, rigid {rigid_motion:.4} mm, elastic {elastic_motion:.4} mm\n{}",
+        line.text
+    );
+    assert!(spring_share < 1e-3);
+    assert!(rigid_motion > elastic_motion);
+    assert!(!line.ok && !r.checks.all_ok());
+    assert!(
+        line.text.contains("as a whole on the soft springs"),
+        "{}",
+        line.text
+    );
+    // The drift is in the displacements, not removed: the mean x movement is about the
+    // rigid motion.
+    let mean: f64 = r.displacement.iter().map(|u| u[0]).sum::<f64>() / r.displacement.len() as f64;
+    assert!(
+        (mean - rigid_motion).abs() < 0.1 * rigid_motion,
+        "{mean} vs {rigid_motion}"
+    );
+    // The stresses do not change with the drift: still F / A within 0.5 %.
+    let worst = r
+        .stress
+        .iter()
+        .map(|s| (s[0] - SIGMA).abs() / SIGMA)
+        .fold(0.0, f64::max);
+    assert!(worst < 0.005, "{worst}");
 }
 
 /// Loads that do not balance cannot be held by soft springs: plain refusal.
@@ -247,7 +418,7 @@ fn stop_keeps_the_old_behaviour() {
     let s = run_free(&mesh, &fixtures, &loads, FreeParts::SoftSprings).unwrap();
     assert_eq!(s.support_reactions.len(), 1);
     match s.checks.free_parts {
-        Some(FreePartsUsed::SoftSprings { spring_share }) => assert!(spring_share < 1e-6),
+        Some(FreePartsUsed::SoftSprings { spring_share, .. }) => assert!(spring_share < 1e-6),
         other => panic!("{other:?}"),
     }
     assert!((s.support_reactions[0][0] + F).abs() < 1e-3 * F);
@@ -455,7 +626,7 @@ fn plane_stress_strip_soft_springs_and_inertia_relief() {
             );
             assert!(worst < 0.005, "{free:?} {worst}");
             assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
-            if let Some(FreePartsUsed::SoftSprings { spring_share }) = r.checks.free_parts {
+            if let Some(FreePartsUsed::SoftSprings { spring_share, .. }) = r.checks.free_parts {
                 assert!(spring_share < 1e-3);
             }
         }
@@ -542,4 +713,86 @@ fn axisymmetric_tube_axial_only() {
     );
     assert!(worst < 0.005, "{worst}");
     assert!(s.checks.all_ok(), "{:?}", s.checks.lines());
+}
+
+/// 2D plane stress free strip 100 × 10 mm, t = 2 mm (Tri6, 80 × 16 cells), force P = 200 N across the
+/// strip (+v) on the end u = L, inertia relief: the angular term of the 2D inertia
+/// relief. Acceleration and turn match [`FreeBeam`] (to 1e-9); the in-plane shear and
+/// bending at cuts from 0.2 L to 0.8 L match the beam statics with the inertia loads
+/// (moment within 3 %, shear within 2 % of their largest values, as in 3D); the hold
+/// points take ≈ 0. The shear's recovery error falls with the mesh (5.7 %, 1.6 %, 0.43 %
+/// at 20 × 4, 40 × 8, 80 × 16 cells), hence this mesh.
+#[test]
+fn inertia_relief_off_centre_load_2d_turns_the_strip() {
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let (h, t, p) = (10.0, 2.0, 200.0);
+    let dim = Dimension::PlaneStress { thickness: t };
+    let mesh = rect2d(frame, [0.0, 0.0], [L, h], [80, 16], true);
+    let r = solve_2d(
+        &mesh,
+        dim,
+        &[edge_force("Side", S1, Vec3::new(0.0, p, 0.0))],
+        FreeParts::InertiaRelief,
+    );
+    let Some(FreePartsUsed::InertiaRelief {
+        support_share,
+        acceleration,
+        angular_acceleration,
+    }) = r.checks.free_parts
+    else {
+        panic!("reported");
+    };
+    let rho = steel().density;
+    let beam = FreeBeam::new(L, h, h * t, t * h * h * h / 12.0, rho, p);
+    println!(
+        "2D: a = {acceleration:?} (want y {}), alpha = {angular_acceleration:?} (want z {})",
+        beam.a, beam.alpha
+    );
+    assert!((acceleration[1] - beam.a).abs() < 1e-9 * beam.a);
+    assert!((angular_acceleration[2] - beam.alpha).abs() < 1e-9 * beam.alpha);
+    assert!(support_share < 1e-6);
+    let cuts = simplesim_core::section_forces::section_forces_of(
+        &mesh,
+        &r.stress,
+        &dim,
+        [0.2 * L, h / 2.0, 0.0],
+        [0.8 * L, h / 2.0, 0.0],
+        13,
+    )
+    .unwrap();
+    let m_max = cuts
+        .iter()
+        .map(|c| beam.moment(c.point[0]).abs())
+        .fold(0.0, f64::max);
+    let v_max = cuts
+        .iter()
+        .map(|c| beam.shear(c.point[0]).abs())
+        .fold(0.0, f64::max);
+    let (mut worst_m, mut worst_v) = (0.0_f64, 0.0_f64);
+    for c in &cuts {
+        let f = c.forces.unwrap();
+        let x = c.point[0];
+        // 2D: bending_2 about the plane normal (z), shear_1 along e1 = z × x = y.
+        println!(
+            "x = {x:5.1}: M = {:10.3} (want {:10.3}), V = {:8.4} (want {:8.4})",
+            f.bending_2,
+            beam.moment(x),
+            f.shear_1,
+            beam.shear(x)
+        );
+        worst_m = worst_m.max((f.bending_2 - beam.moment(x)).abs() / m_max);
+        worst_v = worst_v.max((f.shear_1 - beam.shear(x)).abs() / v_max);
+    }
+    println!(
+        "2D: worst moment error {:.3} %, worst shear error {:.3} %",
+        100.0 * worst_m,
+        100.0 * worst_v
+    );
+    assert!(worst_m < 0.03, "moment {worst_m}");
+    assert!(worst_v < 0.02, "shear {worst_v}");
+    assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
 }

@@ -387,16 +387,17 @@ pub(crate) fn solve_2d(
             relief = Some(r);
         }
         FreeParts::SoftSprings => {
-            let size = local
+            // Axisymmetric: E × the axial extent (the springs act along the axis).
+            let (lo, hi) = local
                 .iter()
-                .flat_map(|p| [p[0], p[1]])
+                .map(|p| p[1])
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
                     (lo.min(v), hi.max(v))
                 });
             let scale = match kind {
                 Kind2d::PlaneStress(t) => m.youngs_modulus * t,
                 Kind2d::PlaneStrain => m.youngs_modulus,
-                Kind2d::Axisymmetric => m.youngs_modulus * (size.1 - size.0),
+                Kind2d::Axisymmetric => m.youngs_modulus * (hi - lo),
             };
             let dirs: &[[f64; 3]] = if axi {
                 &[[0.0, 1.0, 0.0]]
@@ -518,8 +519,11 @@ pub(crate) fn solve_2d(
                 .cloned()
                 .collect();
             let (fs, _) = springs::spring_forces(&soft, &u, n_dof, 0);
+            let (rigid_motion, elastic_motion) = free_parts::rigid_split_2d(&local, &u, axi);
             free_used = Some(FreePartsUsed::SoftSprings {
                 spring_share: free_parts::spring_share(&fs, &applied),
+                rigid_motion,
+                elastic_motion,
             });
         }
         _ => {}

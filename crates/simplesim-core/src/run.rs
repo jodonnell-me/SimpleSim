@@ -382,6 +382,14 @@ pub enum FreePartsUsed {
         /// force magnitudes at the nodes / sum of the applied nodal force magnitudes); a
         /// fraction, OK up to [`SOFT_SPRING_SHARE_LIMIT`].
         spring_share: f64,
+        /// How far the part moved as a whole on the springs (mm): the largest movement
+        /// of a node in the best-fit rigid-body motion of the displacements (least
+        /// squares). It stays in the results (never removed silently); the check warns
+        /// when it is larger than `elastic_motion`.
+        rigid_motion: f64,
+        /// The largest movement of a node once that rigid-body motion is taken away (mm):
+        /// the part's own bending and stretching.
+        elastic_motion: f64,
     },
     /// The loads balanced by the part's own inertia, held at three points (3-2-1).
     InertiaRelief {
@@ -399,7 +407,11 @@ impl FreePartsUsed {
     /// True when the springs or hold points take no more than their limit.
     pub fn ok(&self) -> bool {
         match *self {
-            Self::SoftSprings { spring_share } => spring_share <= SOFT_SPRING_SHARE_LIMIT,
+            Self::SoftSprings {
+                spring_share,
+                rigid_motion,
+                elastic_motion,
+            } => spring_share <= SOFT_SPRING_SHARE_LIMIT && rigid_motion <= elastic_motion,
             Self::InertiaRelief { support_share, .. } => support_share <= INERTIA_SUPPORT_LIMIT,
         }
     }
@@ -408,23 +420,50 @@ impl FreePartsUsed {
     /// soft springs or inertia relief says so).
     pub fn line(&self) -> CheckLine {
         match *self {
-            Self::SoftSprings { spring_share } if self.ok() => CheckLine {
-                ok: true,
-                text: format!(
-                    "\u{2713} Soft springs on \u{2014} results assume the part is held only by weak \
-                     springs. They take {:.4} % of the load.",
-                    spring_share * 100.0
-                ),
-            },
-            Self::SoftSprings { spring_share } => CheckLine {
-                ok: false,
-                text: format!(
-                    "\u{26a0} Soft springs on \u{2014} results assume the part is held only by weak \
-                     springs, but they take {:.3} % of the load, so the loads do not balance. \
-                     Add fixtures that hold the part, or use inertia relief.",
-                    spring_share * 100.0
-                ),
-            },
+            Self::SoftSprings {
+                spring_share,
+                rigid_motion,
+                elastic_motion,
+            } => {
+                let moved = format!(
+                    "The part moved about {} mm as a whole on the soft springs (its own bending \
+                     and stretching: {} mm).",
+                    length_text(rigid_motion),
+                    length_text(elastic_motion)
+                );
+                if self.ok() {
+                    CheckLine {
+                        ok: true,
+                        text: format!(
+                            "\u{2713} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs. They take {:.4} % of the load. {moved}",
+                            spring_share * 100.0
+                        ),
+                    }
+                } else if spring_share > SOFT_SPRING_SHARE_LIMIT {
+                    CheckLine {
+                        ok: false,
+                        text: format!(
+                            "\u{26a0} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs, but they take {:.3} % of the load, so the loads do \
+                             not balance. {moved} Add fixtures that hold the part, or use inertia \
+                             relief.",
+                            spring_share * 100.0
+                        ),
+                    }
+                } else {
+                    CheckLine {
+                        ok: false,
+                        text: format!(
+                            "\u{26a0} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs. {moved} That is more than the part's own movement, \
+                             so the displacement plot shows mostly that drift (the stresses do \
+                             not change with it). The loads do not quite balance: check them, \
+                             add fixtures, or use inertia relief."
+                        ),
+                    }
+                }
+            }
             Self::InertiaRelief { support_share, .. } if self.ok() => CheckLine {
                 ok: true,
                 text: format!(
@@ -443,6 +482,16 @@ impl FreePartsUsed {
                 ),
             },
         }
+    }
+}
+
+/// A length (mm) in a check line: 3 decimals from 0.001 mm up, else 3 significant figures
+/// in powers of ten (so a small value is never written as 0).
+fn length_text(v: f64) -> String {
+    if v == 0.0 || v.abs() >= 1e-3 {
+        format!("{v:.3}")
+    } else {
+        format!("{v:.2e}")
     }
 }
 
@@ -1021,7 +1070,11 @@ mod tests {
     #[test]
     fn free_parts_lines_always_say_which_method_was_used() {
         let soft = SolveChecks {
-            free_parts: Some(FreePartsUsed::SoftSprings { spring_share: 2e-5 }),
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 2e-5,
+                rigid_motion: 1e-6,
+                elastic_motion: 0.05,
+            }),
             ..Default::default()
         };
         assert!(soft.all_ok());
@@ -1037,11 +1090,36 @@ mod tests {
             lines[2].text
         );
         let heavy = SolveChecks {
-            free_parts: Some(FreePartsUsed::SoftSprings { spring_share: 0.02 }),
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 0.02,
+                rigid_motion: 1e-6,
+                elastic_motion: 0.05,
+            }),
             ..Default::default()
         };
         assert!(!heavy.all_ok());
         assert!(heavy.lines()[2].text.contains("2.000 % of the load"));
+        // A drift larger than the part's own movement is a warning, with the number.
+        let drift = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 1e-6,
+                rigid_motion: 12.0,
+                elastic_motion: 0.05,
+            }),
+            ..Default::default()
+        };
+        assert!(!drift.all_ok());
+        let text = &drift.lines()[2].text;
+        assert!(
+            text.contains("The part moved about 12.000 mm as a whole on the soft springs"),
+            "{text}"
+        );
+        assert!(text.contains("0.050 mm"));
+        assert!(
+            soft.lines()[2].text.contains("about 1.00e-6 mm"),
+            "{}",
+            soft.lines()[2].text
+        );
         let relief = SolveChecks {
             free_parts: Some(FreePartsUsed::InertiaRelief {
                 support_share: 1e-14,

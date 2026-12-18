@@ -10,12 +10,16 @@
 //! solvers for parts that are not fully held (for example the "Use soft springs to
 //! stabilize the model" option of SOLIDWORKS Simulation — to be checked). The springs
 //! together are [`SOFT_SPRING_FACTOR`] (1e-9) times a stiffness scale of the part
-//! (E × part size in 3D and axisymmetric, E × thickness in plane stress, E × 1 mm in
-//! plane strain), shared equally between the nodes. With loads that balance, the springs
+//! (E × part size in 3D, E × axial length in axisymmetric, E × thickness in plane
+//! stress, E × 1 mm in plane strain), shared equally between the nodes. With loads that balance, the springs
 //! take only the force of the part's elastic movement times that factor; the run reports
 //! their share of the load ([`FreePartsUsed::SoftSprings`]) and warns above
-//! [`SOFT_SPRING_SHARE_LIMIT`] (0.1 %). Loads that do not balance cannot be held by such
-//! weak springs: the part would move away, and the run says so.
+//! [`SOFT_SPRING_SHARE_LIMIT`] (0.1 %). A small unbalance under that limit can still let
+//! the part drift on the weak springs, so the run also fits the best rigid-body motion to
+//! the displacements (least squares) and says how far the part moved as a whole; the
+//! check warns when that is more than the part's own bending and stretching (the drift
+//! stays in the results, it is not removed). Loads that do not balance at all cannot be
+//! held by such weak springs: the part would move away, and the run says so.
 //!
 //! # Inertia relief
 //! The applied loads are balanced by the part's own inertia (d'Alembert's principle:
@@ -153,6 +157,86 @@ pub(crate) fn spring_share(fs: &[f64], f: &[f64]) -> f64 {
     };
     let load = mag(f);
     if load > 0.0 { mag(fs) / load } else { 0.0 }
+}
+
+/// How far the part moved as a whole, and how much it moved on top of that (mm): the
+/// largest node movement of the best-fit rigid-body motion t + ω × (x − c) of the
+/// displacements `u` (3 per node; least squares over the nodes, c their mean: then
+/// t = mean(u) and (Σ |r|² I − r rᵀ) ω = Σ r × u), and the largest node movement of
+/// u minus that motion.
+pub(crate) fn rigid_split_3d(nodes: &[Point], u: &[f64]) -> (f64, f64) {
+    let n = nodes.len().max(1) as f64;
+    let mut c = [0.0; 3];
+    let mut t = [0.0; 3];
+    for (i, x) in nodes.iter().enumerate() {
+        for k in 0..3 {
+            c[k] += x[k] / n;
+            t[k] += u[3 * i + k] / n;
+        }
+    }
+    let mut a = [[0.0; 3]; 3];
+    let mut b = [0.0; 3];
+    for (i, x) in nodes.iter().enumerate() {
+        let r = sub(*x, c);
+        let rr = dot(r, r);
+        for p in 0..3 {
+            for q in 0..3 {
+                a[p][q] += if p == q { rr } else { 0.0 } - r[p] * r[q];
+            }
+        }
+        let m = cross(r, [u[3 * i], u[3 * i + 1], u[3 * i + 2]]);
+        for k in 0..3 {
+            b[k] += m[k];
+        }
+    }
+    let w = solve3(a, b).unwrap_or([0.0; 3]);
+    let (mut rigid, mut elastic) = (0.0_f64, 0.0_f64);
+    for (i, x) in nodes.iter().enumerate() {
+        let spin = cross(w, sub(*x, c));
+        let g: Point = std::array::from_fn(|k| t[k] + spin[k]);
+        let e: Point = std::array::from_fn(|k| u[3 * i + k] - g[k]);
+        rigid = rigid.max(norm(g));
+        elastic = elastic.max(norm(e));
+    }
+    (rigid, elastic)
+}
+
+/// [`rigid_split_3d`] for a 2D solve (`u` 3 per node in section axes, the third zero):
+/// plane studies fit two translations and the turn about the normal; axisymmetric the
+/// axial translation only.
+pub(crate) fn rigid_split_2d(local: &[Pt2], u: &[f64], axi: bool) -> (f64, f64) {
+    let n = local.len().max(1) as f64;
+    let mut c = [0.0; 2];
+    let mut t = [0.0; 2];
+    for (i, x) in local.iter().enumerate() {
+        for k in 0..2 {
+            c[k] += x[k] / n;
+            t[k] += u[3 * i + k] / n;
+        }
+    }
+    let mut w = 0.0;
+    if axi {
+        t[0] = 0.0;
+    } else {
+        let (mut num, mut den) = (0.0, 0.0);
+        for (i, x) in local.iter().enumerate() {
+            let r = [x[0] - c[0], x[1] - c[1]];
+            num += r[0] * u[3 * i + 1] - r[1] * u[3 * i];
+            den += r[0] * r[0] + r[1] * r[1];
+        }
+        if den > 0.0 {
+            w = num / den;
+        }
+    }
+    let (mut rigid, mut elastic) = (0.0_f64, 0.0_f64);
+    for (i, x) in local.iter().enumerate() {
+        let r = [x[0] - c[0], x[1] - c[1]];
+        let g = [t[0] - w * r[1], t[1] + w * r[0]];
+        let e = [u[3 * i] - g[0], u[3 * i + 1] - g[1]];
+        rigid = rigid.max(g[0].hypot(g[1]));
+        elastic = elastic.max(e[0].hypot(e[1]));
+    }
+    (rigid, elastic)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -584,6 +668,48 @@ mod tests {
         assert!((x3 - 1.0 / 120.0).abs() < 1e-15, "{x3}");
         let xyz: f64 = rule.iter().map(|(l, w)| w * l[1] * l[2] * l[3]).sum();
         assert!((xyz - 1.0 / 720.0).abs() < 1e-15, "{xyz}");
+    }
+
+    /// A rigid motion (translation + small turn) plus a known stretch splits into the two.
+    #[test]
+    fn rigid_split_separates_drift_from_deformation() {
+        let nodes: Vec<Point> = (0..27)
+            .map(|i| {
+                [
+                    (i % 3) as f64 * 10.0,
+                    ((i / 3) % 3) as f64 * 5.0,
+                    (i / 9) as f64 * 5.0,
+                ]
+            })
+            .collect();
+        let (t, w) = ([3.0, -1.0, 2.0], [0.0, 0.01, 0.0]);
+        let c = [10.0, 5.0, 5.0];
+        let mut u = Vec::new();
+        for x in &nodes {
+            let spin = cross(w, sub(*x, c));
+            // Stretch along x about the centre: 0.001 (x − 10), no net motion.
+            u.extend([
+                t[0] + spin[0] + 0.001 * (x[0] - 10.0),
+                t[1] + spin[1],
+                t[2] + spin[2],
+            ]);
+        }
+        let (rigid, elastic) = rigid_split_3d(&nodes, &u);
+        assert!((elastic - 0.01).abs() < 1e-12, "{elastic}");
+        let want = nodes
+            .iter()
+            .map(|x| norm(std::array::from_fn(|k| t[k] + cross(w, sub(*x, c))[k])))
+            .fold(0.0, f64::max);
+        assert!((rigid - want).abs() < 1e-12, "{rigid} vs {want}");
+        let local: Vec<Pt2> = nodes.iter().map(|p| [p[0], p[1]]).collect();
+        let u2: Vec<f64> = local
+            .iter()
+            .flat_map(|p| [2.0 - 0.01 * (p[1] - 5.0), 1.0 + 0.01 * (p[0] - 10.0), 0.0])
+            .collect();
+        let (r2, e2) = rigid_split_2d(&local, &u2, false);
+        assert!(e2 < 1e-12 && r2 > 2.0);
+        let (ra, ea) = rigid_split_2d(&local, &u2, true);
+        assert!((ra - 1.0).abs() < 0.11 && ea > 1.0);
     }
 
     #[test]

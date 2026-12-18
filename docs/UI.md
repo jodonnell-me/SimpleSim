@@ -92,6 +92,9 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Active study:** light green background and a green border on its column. Other
   states: amber marker = needs re-run, animated stripe = running, red marker = failed.
 - **M5 decisions (owner, 2026-12-18; mock-up `ui/m5-study-manager-mockup.png`):**
+  (The three M5 mock-ups were drawn before the answers; where they differ, for example
+  the Compare "difference" pane, this text wins. Small details such as the 1 s wait and
+  the status texts come from the mock-ups.)
   - Each column shows the study name, a kind tag ("3D", "2D plane stress", "2D plane
     strain", "2D axisym.") and six cells: Geometry, Material, Mesh, Fixtures, Loads,
     Results. Each cell has a one-line summary ("Steel AISI 1020", "Draft (Tet4)",
@@ -104,7 +107,8 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
     click the Results cell = show that study's results.
   - 2D and 3D studies share one manager. **Only Material** links or copies between a 2D
     and a 3D study. Geometry, Mesh, Fixtures and Loads link only 3D with 3D or 2D with 2D
-    (2D fixtures and loads also need the same 2D shape). Reason shown, e.g. "Fixtures on
+    (2D fixtures and loads also need the same 2D shape: they sit on that shape's edges,
+    so this is a technical limit, not a choice). Reason shown, e.g. "Fixtures on
     faces cannot go to a 2D study — 2D studies use edges".
 - **Automatic re-run** (owner decision 2026-12-18; mock-up `ui/m5-auto-rerun-mockup.png`):
   after a change, the **active** study runs again by itself if its last run took 10 s or

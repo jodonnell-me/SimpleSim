@@ -360,7 +360,12 @@ pub fn draw_legend(
     // The overlay is premultiplied (egui's blending), so each channel is added over the
     // picture, scaled by what the overlay leaves uncovered.
     let overlay = read_texture(device, queue, &target, width, height)?;
-    for (dst, src) in image.rgba.chunks_exact_mut(4).zip(overlay.chunks_exact(4)) {
+    let pixels = image.rgba.len().min(overlay.len()) / 4;
+    for i in 0..pixels {
+        let (dst, src) = (
+            &mut image.rgba[i * 4..i * 4 + 4],
+            &overlay[i * 4..i * 4 + 4],
+        );
         let keep = 255 - u32::from(src[3]);
         for c in 0..3 {
             let mixed = u32::from(src[c]) + (u32::from(dst[c]) * keep + 127) / 255;

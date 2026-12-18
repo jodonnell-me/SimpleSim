@@ -162,9 +162,38 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
   --screenshot out.bmp file.ssim` draws the face-on view of a 2D study made from the
   project's part (or of its active 2D study); add `,panel` (for example `axisym,panel`) to
   draw the part with the cut preview and the panel beside it.
-- Picking selects **edges** instead of faces; the work tree and editors say "edges"; Edge
-  group replaces Face group. Fixed, roller, force, pressure on edges; gravity on the whole
-  section (axisymmetric: along the axis only). 3D-only items are greyed.
+- Picking selects **edges** instead of faces (the work tree and the editors say "edges"):
+  - Edges are picked on the screen within a few pixels of the line, like Measure. The edge
+    under the pointer turns blue, selected edges are heavy orange. A click selects one edge;
+    in an editor a click adds the edge and a click on a picked edge removes it (Ctrl-click
+    does the same outside an editor: add or remove). **Alt-click** picks the next-nearest edge
+    under the pointer (within the same few pixels), which is the edge behind when two edges lie
+    on top of each other, and may be a close neighbour otherwise.
+  - **Edge group** takes the place of Face group in the toolbar while a 2D study is active.
+    The editor makes, renames, changes and deletes a named set of edges of the shape; the
+    work tree row is "Edge groups". A group a fixture or load uses cannot be deleted (the
+    message names the user). One undo step for rename plus edges.
+  - **Fixed** and **Roller** ("slides along the edge, held straight into it") pick edges or
+    an edge group. **Force** is typed along the shape's two in-plane directions (plane
+    studies: right and up on screen, with the world axis they match; axisymmetric: radial
+    and axial) or along the edge normal; the value is a total shared by the edges or per
+    edge. Under the force fields: axisymmetric "Total force around the full circle.", plane
+    strain "Forces are per 1 mm of thickness.", plane stress "Forces act on the whole
+    thickness of the plate." **Pressure** is positive into the edge. **Gravity** acts on the
+    whole section: in plane studies up, down, left or right (default: down, the in-plane
+    direction closest to −Z); in axisymmetric studies along the axis only, the two radial
+    choices are greyed with the hover text "In an axisymmetric study gravity can only act
+    along the axis."
+  - 3D-only items (Hinge, Torque, Bearing, Remote load) stay greyed in 2D studies with the
+    hover text "3D studies only".
+  - Symbols are drawn on the edges in the face-on view (the eye button hides them): a green
+    hatch on the outside of a fixed edge, blue wheels for a roller, red arrows for forces and
+    pressure (pointing the way they push, into the material for a positive pressure) and one
+    purple "g" arrow for gravity.
+  - Each editor's OK is one undo step. Double-click an item in the work tree to change it.
+  - Checking it without a window: add `,setup` to `SIMPLESIM_SECTION2D` (for example
+    `stress,setup`) to draw a fixed left edge, a roller on the hole (or the bottom edge when there is no hole), a pressure on the right
+    edge and the top edge selected.
 - Results: shown flat with the same plots, plus hoop, radial and axial stress for
   axisymmetric. A heads-up **Spin into 3D** button (Off / Full 360° / ¾ cut-away) spins an
   axisymmetric result into 3D for viewing only. Plane stress has an optional "Show

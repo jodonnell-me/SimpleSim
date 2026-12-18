@@ -9,6 +9,8 @@
 //! * no `,panel`: the face-on 2D shape view (what the window shows after OK).
 //! * `,panel`: the 3D part with the cut preview and the 2D shape panel beside it (what the
 //!   window shows while the panel is open).
+//! * `,setup`: the face-on view with a set-up on the shape's edges: a fixed left edge, a
+//!   roller on the hole (or the bottom edge), a pressure on the right edge and the top edge selected.
 //!
 //! The picture is made by the same code as the window ([`crate::view3d::section2d`] and
 //! [`crate::editors::section`]); the study is made with the same commands as OK.
@@ -34,6 +36,8 @@ pub struct Spec {
     pub kind: StudyType,
     /// Draw the panel and the preview instead of the face-on view.
     pub panel: bool,
+    /// Add a fixed, a roller and a pressure on the edges and select the top edge.
+    pub setup: bool,
 }
 
 /// Reads the hook's text, for example `axisym,panel`.
@@ -41,6 +45,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
     let mut spec = Spec {
         kind: StudyType::PlaneStress,
         panel: false,
+        setup: false,
     };
     for word in text.split(',').map(|w| w.trim().to_ascii_lowercase()) {
         match word.as_str() {
@@ -48,9 +53,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             "strain" => spec.kind = StudyType::PlaneStrain,
             "axisym" | "axisymmetric" => spec.kind = StudyType::Axisymmetric,
             "panel" => spec.panel = true,
+            "setup" => spec.setup = true,
             other => {
                 return Err(format!(
-                    "'{other}' is not a 2D shape setting. Use stress, strain, axisym or panel."
+                    "'{other}' is not a 2D shape setting. Use stress, strain, axisym, panel or setup."
                 ));
             }
         }
@@ -101,6 +107,10 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
             computed
         }
     };
+    let mut selected = std::collections::BTreeSet::new();
+    if spec.setup && !spec.panel {
+        selected = set_up_edges(&mut doc, &computed)?;
+    }
     let (device, queue) = screenshot::headless_device()?;
     let mut view = ViewState::new();
     if spec.panel {
@@ -108,13 +118,84 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
             out, doc, panel, &computed, &display, part_id, &device, &queue,
         )
     } else {
-        flat_picture(out, &computed, &mut view, &device, &queue)
+        flat_picture(out, &doc, &computed, &selected, &mut view, &device, &queue)
     }
+}
+
+/// The straight edge whose middle is furthest along `along` (a direction in the plane),
+/// in the given sense.
+fn extreme_edge(computed: &Computed, along: [f64; 3], sign: f64) -> Option<simplesim_core::EdgeId> {
+    let frame = &computed.shape.frame;
+    let score = |m: &Vec3| {
+        let rel = [
+            m.x - frame.origin[0],
+            m.y - frame.origin[1],
+            m.z - frame.origin[2],
+        ];
+        sign * (rel[0] * along[0] + rel[1] * along[1] + rel[2] * along[2])
+    };
+    computed
+        .shape
+        .edges
+        .iter()
+        .filter(|e| e.kind == simplesim_core::EdgeKind::Line)
+        .max_by(|a, b| score(&a.midpoint).total_cmp(&score(&b.midpoint)))
+        .map(|e| e.id)
+}
+
+/// Adds a fixed left edge, a roller on the hole (else the bottom edge) and a pressure on the right edge to the
+/// active 2D study. Returns the top edge, to be drawn as selected.
+fn set_up_edges(
+    doc: &mut crate::document::Document,
+    computed: &Computed,
+) -> Result<std::collections::BTreeSet<simplesim_core::EdgeId>, String> {
+    use simplesim_core::{Command, FixtureKind, LoadKind, Target};
+    let study = doc.active_study().ok_or("The project has no study.")?;
+    let (study_id, section) = (study.id, study.section.ok_or("The study has no 2D shape.")?);
+    let frame = &computed.shape.frame;
+    let left = extreme_edge(computed, frame.u, -1.0);
+    let right = extreme_edge(computed, frame.u, 1.0);
+    let bottom = extreme_edge(computed, frame.v, -1.0);
+    let top = extreme_edge(computed, frame.v, 1.0);
+    let on = |edge: Option<simplesim_core::EdgeId>| Target::Edges {
+        section,
+        edges: edge.into_iter().collect(),
+    };
+    // A curved edge (a hole) is held by a roller when there is one; else the bottom edge.
+    let hole = computed
+        .shape
+        .edges
+        .iter()
+        .find(|e| e.kind != simplesim_core::EdgeKind::Line)
+        .map(|e| e.id);
+    let roller = hole.or(bottom);
+    let mut apply = |c: Command| doc.apply(c).map(|_| ()).map_err(|e| e.to_string());
+    apply(Command::AddFixture {
+        study: study_id,
+        name: "Fixed 1".into(),
+        target: on(left),
+        kind: FixtureKind::Fixed,
+    })?;
+    apply(Command::AddFixture {
+        study: study_id,
+        name: "Roller 1".into(),
+        target: on(roller),
+        kind: FixtureKind::Roller,
+    })?;
+    apply(Command::AddLoad {
+        study: study_id,
+        name: "Pressure 1".into(),
+        target: on(right),
+        kind: LoadKind::Pressure { value: 10.0 },
+    })?;
+    Ok(top.into_iter().collect())
 }
 
 fn flat_picture(
     out: &Path,
+    doc: &crate::document::Document,
     computed: &Computed,
+    selected: &std::collections::BTreeSet<simplesim_core::EdgeId>,
     view: &mut ViewState,
     device: &egui_wgpu::wgpu::Device,
     queue: &egui_wgpu::wgpu::Queue,
@@ -133,14 +214,15 @@ fn flat_picture(
     let camera = view.camera;
     screenshot::draw_overlay(&mut image, device, queue, |ui, screen| {
         let painter = ui.ctx().layer_painter(egui::LayerId::background());
-        section2d::draw_flat(
-            &painter,
-            &camera,
-            screen,
-            computed,
-            Default::default(),
-            false,
-        );
+        let marks = section2d::Marks {
+            hover: None,
+            selected: Some(selected),
+            clear: false,
+        };
+        section2d::draw_flat(&painter, &camera, screen, computed, marks, false);
+        if let Some(study) = doc.active_study() {
+            section2d::draw_symbols(&painter, &camera, screen, computed, doc.project(), study);
+        }
     })?;
     write(out, &image)
 }
@@ -216,16 +298,19 @@ mod tests {
             parse("1").unwrap(),
             Spec {
                 kind: StudyType::PlaneStress,
-                panel: false
+                panel: false,
+                setup: false
             }
         );
         assert_eq!(
             parse("axisym,panel").unwrap(),
             Spec {
                 kind: StudyType::Axisymmetric,
-                panel: true
+                panel: true,
+                setup: false
             }
         );
+        assert!(parse("stress,setup").unwrap().setup);
         assert!(parse("round").unwrap_err().contains("'round'"));
     }
 }

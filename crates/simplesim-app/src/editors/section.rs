@@ -15,6 +15,7 @@
 //! plain data and are unit-tested without Gmsh; the tests that cut a real part skip
 //! when Gmsh is not installed.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -22,8 +23,8 @@ use std::time::Duration;
 use egui::{Button, RichText, Slider, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
-    Axis, Command, Dimension, FaceId, FaceKind, InPlaneAxes, Part, PartId, Project, Quantity,
-    SectionId, SectionSource, Study, StudyId, Vec3,
+    Axis, Command, Dimension, EdgeId, FaceId, FaceKind, InPlaneAxes, Part, PartId, Project,
+    Quantity, SectionId, SectionSource, Study, StudyId, Vec3,
 };
 use simplesim_mesh::SectionShape;
 
@@ -708,6 +709,14 @@ pub struct SectionState {
     pub display: ShapeFeed,
     /// The section the camera was last turned face-on to.
     pub aligned: Option<SectionId>,
+    /// The edge under the pointer in the face-on view.
+    pub hover_edge: Option<EdgeId>,
+    /// The edges selected while no editor is open.
+    pub idle_edges: BTreeSet<EdgeId>,
+    /// The edges drawn as selected: the open editor's picks, else `idle_edges`.
+    pub edge_selection: BTreeSet<EdgeId>,
+    /// The section the edge selection belongs to.
+    pub edges_for: Option<SectionId>,
 }
 
 impl SectionState {
@@ -828,6 +837,7 @@ pub fn open_edit(app: &mut SimpleSimApp, section: SectionId) {
     let part = app.doc.project().section(section).map(|s| s.part);
     let bounds = part.and_then(|p| part_bounds(app, p));
     editors::close_for_panel(app);
+    clear_edge_marks(app);
     app.section.panel = SectionPanel::edit(app.doc.project(), &study, bounds);
     app.settings.tree_open = true;
 }
@@ -908,6 +918,14 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
     app.view.flat = flat_view(app);
     align_camera(app);
+    super::edges::frame(app);
+}
+
+/// Forgets the edge selection and hover (the edge ids may have changed).
+pub fn clear_edge_marks(app: &mut SimpleSimApp) {
+    app.section.idle_edges.clear();
+    app.section.edge_selection.clear();
+    app.section.hover_edge = None;
 }
 
 /// Closes the panel and the axis picking it started.
@@ -1168,6 +1186,8 @@ fn apply_ok(app: &mut SimpleSimApp, panel: SectionPanel, computed: Arc<Computed>
                 app.section.display.set_ready(section, computed);
             }
             app.section.aligned = None;
+            // UpdateSection may have given the edges new ids: forget what was selected.
+            clear_edge_marks(app);
             app.status_note = description;
             close_panel(app);
         }
@@ -2028,5 +2048,28 @@ mod tests {
         });
         panel_clicks(&mut app);
         assert!(app.status_note.contains("not round"), "{}", app.status_note);
+    }
+
+    #[test]
+    fn changing_the_shape_clears_the_selected_edges() {
+        let (p, part) = project();
+        let panel = plane(&p, part, StudyType::PlaneStress);
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        app.doc = crate::document::Document::from_recovered(p);
+        for c in panel.commands(app.doc.project(), &computed()).unwrap() {
+            app.doc.apply(c).unwrap();
+        }
+        let study = app.doc.project().studies[0].clone();
+        app.doc.set_active_study(study.id);
+        app.section.idle_edges.insert(EdgeId(2));
+        app.section.edge_selection.insert(EdgeId(2));
+        app.section.hover_edge = Some(EdgeId(2));
+        let edit = SectionPanel::edit(app.doc.project(), &study, bounds()).unwrap();
+        let computed = Arc::new(computed());
+        app.section.panel = None;
+        apply_ok(&mut app, edit, computed);
+        assert!(app.section.idle_edges.is_empty());
+        assert!(app.section.edge_selection.is_empty());
+        assert_eq!(app.section.hover_edge, None);
     }
 }

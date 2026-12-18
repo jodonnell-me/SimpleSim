@@ -70,6 +70,12 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] Strain, reactions, shear/moment diagrams, iso/clip, hot-spot list
 - [ ] Export VTU (ParaView), CSV, PNG
 - [ ] STEP re-import keeping fixtures and loads
+- [ ] Principal stresses (P1, P2, P3) and Tresca (max shear) plots; factor of safety by
+      max shear, Mohr-Coulomb or max normal stress for brittle materials (owner decision
+      2026-12-18)
+- [ ] Results along a path (graph) and a list of values at picked points; deformation
+      animation; soft springs / inertia relief for parts without full fixtures;
+      orthotropic materials (wood, 3D printing) (owner decision 2026-12-18)
 
 ## M7 — AI assistant
 - [ ] MCP server in the app: read the model, suggest changes (Apply / Reject)
@@ -89,5 +95,14 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [ ] Portable Windows zip, tagged v1.0
 
 ## After 1.0
-PDF report · multibody (bonded) · built-in AI chat · thermal · frequency · buckling ·
-shells and beams · nonlinear and contact · CFD.
+PDF report · multibody (bonded) · connectors (bolts, pins, springs, welds, rigid links) ·
+built-in AI chat · thermal (and thermal stress, NAFEMS LE11) · frequency · buckling ·
+shells and beams · nonlinear and contact · CFD. (Owner decision 2026-12-18: assemblies,
+connectors and thermal stress stay after 1.0.)
+
+## Ideas (not planned yet)
+SolidWorks linear-static features we do not have, kept for later (owner decision
+2026-12-18): split lines (load or fixture on part of a face) · load by equation ·
+centrifugal load · cylindrical fixtures (radial / round the axis / along the axis) ·
+local coordinate systems · adaptive meshing with a convergence graph · error estimate
+plot · design study (parameter sweep) · submodelling.

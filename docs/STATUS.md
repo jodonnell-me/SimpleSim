@@ -12,6 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: gravity editor (#76) — Load ▾ → Gravity: down (−Z) at 1 g by default, up, ±X, ±Y or opposite a picked flat face's normal; size as a multiple of g (1 g = 9810 mm/s²). Creates `LoadKind::Gravity` on `Target::Body` through AddLoad / UpdateLoad (one undo step); work tree row "Gravity 1 g, down"; purple gravity arrow at the part centre. Results with gravity wait for the solver (#75).
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
   solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k
@@ -136,7 +137,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 ## Next
 M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
 styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
-gravity (the roller fixture was built in M3); full material library (open question 3).
+gravity solving (#75; the editor is done in #76, the roller fixture was built in M3); full material library (open question 3).
 
 Follow-ups from M3:
 - Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the

@@ -3,14 +3,21 @@
 _Last updated: 2026-12-18_
 
 ## Now
-**M2 — Everyday tools is done** (version 0.3.1; the owner decided 2026-12-18 that M2 ships as
-0.3.1 because it comes after 0.3.0). The owner makes the git tag `v0.3.1` on the GitHub
-Releases page (and `v0.3.0` / `v0.1.0` / `v0.0.2` if still missing); the Release workflow then
-builds the Windows download.
+**M4 — 2D and axisymmetric is in progress** (will ship as 0.4.0; owner decision 2026-12-18).
+GitHub milestone "M4 2D and axisymmetric": issues #103–#112. Order: core data model (#104)
+→ section cut and 2D mesh (#105) and 2D solver (#106) in parallel → CLI (#107), 2D study
+panel (#109), edge picking (#110) → benchmarks (#108), 2D results and spin (#111) →
+release (#112).
 
-M2 was GitHub milestone "M2 Everyday tools": issues #75–#85, #96, #99 (PRs #86–#101).
+Owner decisions for M4 (2026-12-18): plane through the part or flat face; axis always
+picked by the user; far half dropped automatically, crossing shapes refused; results flat
+plus "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality; no new
+dependency. New agent team: see `docs/WORKFLOW.md`.
+
+The owner still makes the git tag `v0.3.1` on the GitHub Releases page if missing.
 
 ## Done
+- M4: decisions recorded (open question 7 answered, mock-up `docs/ui/m4-2d-section-mockup.png`, `docs/UI.md` 2D studies); new agent team (Opus builder, Sonnet builders, Haiku scribe, Sonnet reviewers) in `docs/WORKFLOW.md`, `CLAUDE.md` and `.claude/agents/` — #103.
 - M2: `simplesim --screenshot --run` draws the colour legend (same code as the window, painted by egui and composited) at true size; `SIMPLESIM_DEFORMED=1` shows the deformed shape with its "Shown N× larger" label. The drawing tests skip without a GPU, the hook parsing is unit-tested — #85 / PR #91.
 - M2: Materials tab (#78): the list is grouped (Metals / Plastics / 3D printing / My materials) and searched across all groups. "New material" and "Copy and edit" (on any built-in) open an editor in the tab with OK / Cancel; Edit and Delete work on My materials. My materials is a personal library file in the SimpleSim settings folder (shared by all projects); assigning still copies a material into the project through AddMaterial / SetStudyMaterial, one undo step. Values are typed in the project's display units and checked with plain-English messages. Library edits are saved at once and are not in the project undo history. Module `user_materials` (no project file-format change).
 - M2: Measure follow-ups (#99): parallel faces give 0 degrees whichever way they face and the angle

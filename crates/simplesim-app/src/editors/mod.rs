@@ -430,6 +430,8 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
         return;
     };
     let editor = make(app.doc.project(), study);
+    // The 2D shape panel and an editor never stay open together.
+    section::close_panel(app);
     app.setup.editor = Some(editor);
     app.setup.idle_selection.clear();
     app.settings.tree_open = true;

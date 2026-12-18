@@ -24,6 +24,7 @@ Usage:
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
   simplesim-cli import <part.step|part.iges> <file.ssim>
+  simplesim-cli reimport <file.ssim> [--part <part name or id>] <new.step|new.iges>
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
@@ -97,6 +98,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "info" => cmd_info(rest, out),
         "run" => cmd_run(rest, out),
         "import" => cmd_import(rest, out),
+        "reimport" => cmd_reimport(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "measure" => cmd_measure(rest, out),
@@ -240,6 +242,77 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         project_path.display()
     )
     .map_err(output_error)
+}
+
+/// `reimport <file.ssim> [--part <name or id>] <new.step>`: replaces a part's CAD file
+/// with a newer version (`ReplacePartGeometry`), prints the re-import report (which
+/// faces were found, what lost faces) and saves the project. `--part` may be left out
+/// when the project has one part. Sections of the part get their new 2D shape
+/// (`simplesim_mesh::reimport_sections`); one that cannot be updated keeps its old shape
+/// and the report says why.
+fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, part_arg) = split_args(args, Some("--part"))?;
+    let [project_path, part_path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "reimport needs a project file and the new CAD file, e.g. \
+             simplesim-cli reimport bracket.ssim --part Bracket bracket-v2.step"
+                .into(),
+        ));
+    };
+    let project_path = Path::new(project_path);
+    let part_path = Path::new(part_path);
+    let project = file::open(project_path).map_err(file_error)?;
+    let part = match part_arg {
+        Some(want) => project
+            .parts
+            .iter()
+            .find(|p| p.name == want || p.id.0.to_string() == want)
+            .ok_or_else(|| CliError::Failed(format!("The project has no part named '{want}'.")))?,
+        None => match project.parts.as_slice() {
+            [only] => only,
+            [] => return Err(CliError::Failed("The project has no part.".into())),
+            _ => {
+                return Err(CliError::Usage(
+                    "The project has several parts. Say which one with --part <name>.".into(),
+                ));
+            }
+        },
+    };
+    let part_id = part.id;
+    let bytes = std::fs::read(part_path)
+        .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", part_path.display())))?;
+    let file_name = part_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step")
+        .to_string();
+    let faces = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
+    let step = StepFile::new(file_name, bytes);
+    let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
+    let mut report = simplesim_core::reimport::plan(&project, part_id, &faces, &sections.updated())
+        .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
+    report.kept_reasons = sections.kept;
+    writeln!(
+        out,
+        "Re-importing part '{}' from {}:",
+        report.part_name,
+        part_path.display()
+    )
+    .map_err(output_error)?;
+    for line in report.lines() {
+        writeln!(out, "  {line}").map_err(output_error)?;
+    }
+    let mut session = Session::new(project);
+    session
+        .apply(Command::ReplacePartGeometry {
+            part: part_id,
+            step,
+            faces,
+            sections: sections.edges,
+        })
+        .map_err(|e| CliError::Failed(e.to_string()))?;
+    file::save(session.project(), project_path).map_err(file_error)?;
+    writeln!(out, "Saved {}", project_path.display()).map_err(output_error)
 }
 
 /// Reads a STEP or IGES file through Gmsh and returns its faces. Used by both `import` and
@@ -669,6 +742,13 @@ fn summary(project: &Project) -> String {
         let _ = writeln!(text, "Problems:");
         for problem in &problems {
             let _ = writeln!(text, "  - {}", problem.message);
+        }
+    }
+    let warnings = project.warnings();
+    if !warnings.is_empty() {
+        let _ = writeln!(text, "Needs attention before running:");
+        for warning in &warnings {
+            let _ = writeln!(text, "  - {}", warning.message);
         }
     }
     text

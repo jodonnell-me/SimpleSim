@@ -51,7 +51,7 @@ and output only (CLAUDE.md rule 7).
 | `project_save` | `path?` | Saves; without a path, to the file opened or saved last. |
 | `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material, mesh, fixtures, loads, status), materials, face groups, cells, sections, edge groups, problems. |
 | `import_part` | `path`, `name?` | Reads a STEP/IGES file as a part. If the project has no study, also makes "Study 1" (one undo step). |
-| `apply_command` | `command` | Any `simplesim_core::Command` as JSON, the same JSON as in `simplesim-cli run` scripts. New commands (for example the 2D studies of M4) work with no new tool. `add_part` is refused: use `import_part`. |
+| `apply_command` | `command` | Any `simplesim_core::Command` as JSON, the same JSON as in `simplesim-cli run` scripts. New commands (for example the 2D studies of M4) work with no new tool. `add_part` is refused: use `import_part`. `replace_part_geometry` is refused too (the new file would be missing): use `simplesim-cli reimport` or the app. |
 | `undo`, `redo` | – | One step back or forward. |
 | `add_fixture` | `kind` (`fixed`, `roller`, `hinge`, `displacement`), `faces` or `face_group`, `study?`, `name?`, `x?`/`y?`/`z?` (lengths, for `displacement`) | Adds a support. |
 | `add_load` | `kind` (`force`, `pressure`, `gravity`), `faces` or `face_group`, `study?`, `name?`; force: `force` (vector, N) or `normal` (force) and `distribution?` (`total` or `per_face`); pressure: `pressure`; gravity: `acceleration?` (vector; default 1 g down) | Adds a load. Gravity acts on the whole part. Other loads: `apply_command`. |

@@ -636,6 +636,13 @@ fn apply_command(state: &mut State, args: &Value) -> ToolResult {
                 .into(),
         );
     }
+    if matches!(command, Command::ReplacePartGeometry { .. }) {
+        return Err(
+            "A part's CAD file cannot be replaced from JSON because the new file is \
+             missing. Use simplesim-cli reimport or the app instead."
+                .into(),
+        );
+    }
     applied(state, command)
 }
 

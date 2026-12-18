@@ -46,6 +46,41 @@ fn a_saved_case_opens_with_its_setup() {
     );
 }
 
+/// A 2D case saves as a 2D study with its section, edge fixtures and edge loads, and the
+/// saved file opens again.
+#[test]
+fn a_saved_2d_case_opens_with_its_section_and_edge_setup() {
+    use simplesim_core::{Dimension, Target};
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lame-axisym.ssim");
+    let case = cases::lame_axisym();
+    save_case(&case, &path, ElementOrder::Quadratic, SizeLabel::Medium).unwrap();
+    let project = simplesim_core::file::open(&path).unwrap();
+    let study = &project.studies[0];
+    assert_eq!(study.dimension, Dimension::Axisymmetric);
+    let section = study.section.expect("a 2D study has a section");
+    let fixtures = &project.fixture_cell(study.fixture_cell).unwrap().fixtures;
+    assert_eq!(fixtures.len(), 2);
+    for f in fixtures {
+        assert!(
+            matches!(&f.target, Target::Edges { section: s, edges } if *s == section && edges.len() == 1)
+        );
+    }
+    let loads = &project.load_cell(study.load_cell).unwrap().loads;
+    assert_eq!(loads.len(), 1);
+    assert!(matches!(&loads[0].target, Target::Edges { .. }));
+    let mesh = &project.mesh_cell(study.mesh_cell).unwrap().settings;
+    assert_eq!(
+        mesh.size,
+        MeshSize::Value {
+            size: case.sizes[1]
+        }
+    );
+}
+
 #[test]
 fn a_case_with_a_bench_only_support_is_refused() {
     let dir = tempfile::tempdir().unwrap();

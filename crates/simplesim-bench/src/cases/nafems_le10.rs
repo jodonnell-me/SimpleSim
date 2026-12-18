@@ -122,6 +122,7 @@ pub fn nafems_le10() -> Case {
         sizes: [450.0, 130.0, 75.0],
         level: Level::Nightly,
         extra_constraints: Some(line_support),
+        two_d: None,
     }
 }
 

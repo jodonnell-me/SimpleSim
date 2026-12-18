@@ -1,4 +1,4 @@
-//! The pass bands of docs/BENCHMARKS.md, applied to Tet10 results. Tet4 is only recorded.
+//! The pass bands of docs/BENCHMARKS.md, applied to Tet10 (2D cases: Tri6) results. Tet4 (Tri3) is only recorded.
 //!
 //! Never loosen these numbers: a failing case means the solver or mesher needs fixing, or
 //! the case is wrong (and then it is the case that changes, with a cited source).
@@ -116,7 +116,11 @@ pub fn evaluate(case: &Case, records: &[RunRecord]) -> Vec<MeasureGate> {
                 let error_at = |label: SizeLabel| {
                     records
                         .iter()
-                        .find(|r| r.case == case.name && r.element == "Tet10" && r.size == label)
+                        .find(|r| {
+                            r.case == case.name
+                                && r.element == case.high_element()
+                                && r.size == label
+                        })
                         .and_then(|r| r.measures.iter().find(|x| x.name == m.name))
                         .and_then(|x| x.error)
                 };

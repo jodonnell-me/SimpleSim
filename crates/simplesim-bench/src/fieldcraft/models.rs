@@ -202,6 +202,7 @@ fn bracket() -> Model {
         sizes: [8.0, 5.0, 3.0],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     };
     let (e, nu, rho) = material(&case);
     let fieldcraft = step_bytes(&case).map(|step| FieldcraftModel {

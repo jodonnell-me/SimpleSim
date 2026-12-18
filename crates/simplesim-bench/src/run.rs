@@ -2,14 +2,18 @@
 //! it with `simplesim_mesh::mesh_part`, solves it with `simplesim_solver::run_study`, and
 //! records the measured values and their errors.
 
-use crate::case::{Case, Component, Fields, Geometry, Level, Location, Measure, resolve_faces};
+use crate::case::{
+    Case, Component, Fields, Geometry, Level, Location, Measure, SectionFrom, TwoD, resolve_edges,
+    resolve_faces,
+};
 use crate::gate::{self, MeasureGate};
 use crate::sample;
 use serde::{Deserialize, Serialize};
 use simplesim_core::run::{FeMesh, RunControl};
 use simplesim_core::{
-    Command, Dimension, ElementOrder, Face, Material, MaterialId, MaterialSource, MeshSettings,
-    MeshSize, PartId, Project, Session, StepFile, StudyId, Target,
+    Axis, Command, Dimension, ElementOrder, Face, InPlaneAxes, Material, MaterialId,
+    MaterialSource, MeshSettings, MeshSize, PartId, Project, SectionId, SectionSource, Session,
+    StepFile, StudyId, Target, Vec3,
 };
 use simplesim_solver::{SolveInput, SolvedFields};
 use std::path::PathBuf;
@@ -130,7 +134,7 @@ pub struct MeasureResult {
 pub struct RunRecord {
     /// Case name.
     pub case: String,
-    /// "Tet4" or "Tet10".
+    /// "Tet4" or "Tet10" (2D cases: "Tri3" or "Tri6").
     pub element: String,
     /// Which mesh size.
     pub size: SizeLabel,
@@ -140,7 +144,7 @@ pub struct RunRecord {
     pub nodes: usize,
     /// Number of elements.
     pub elements: usize,
-    /// Number of equations (3 per node).
+    /// Number of equations (3 per node; 2D cases: 2 per node).
     pub equations: usize,
     /// Time spent meshing (s).
     pub mesh_seconds: f64,
@@ -364,6 +368,9 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
             case: case.name.clone(),
             message: e.to_string(),
         })?;
+    if let Some(two_d) = &case.two_d {
+        return prepare_2d(case, two_d, file_name, bytes, imported.faces);
+    }
     let project_error = |message: String| BenchError::Project {
         case: case.name.clone(),
         message,
@@ -465,6 +472,172 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
     })
 }
 
+fn vec3(v: [f64; 3]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+/// Builds a 2D case into a project through core commands: part, material, the section cut
+/// from the part (`section_shape`), a 2D study with the section's edges, then the edge
+/// fixtures and edge loads (edges found by their geometry).
+fn prepare_2d(
+    case: &Case,
+    two_d: &TwoD,
+    file_name: String,
+    bytes: Vec<u8>,
+    faces: Vec<Face>,
+) -> Result<Prepared, BenchError> {
+    let project_error = |message: String| BenchError::Project {
+        case: case.name.clone(),
+        message,
+    };
+    let case_error = |message: String| BenchError::Case {
+        case: case.name.clone(),
+        message,
+    };
+    let mut s = Session::new(Project::new(&case.name));
+    let apply = |s: &mut Session, cmd: Command| {
+        s.apply(cmd)
+            .map(|o| o.created)
+            .map_err(|e| project_error(e.to_string()))
+    };
+    let first = |created: Vec<u64>| created.first().copied().unwrap_or(0);
+    let part = PartId(first(apply(
+        &mut s,
+        Command::AddPart {
+            name: case.name.clone(),
+            step: StepFile::new(file_name, bytes),
+            faces: faces.clone(),
+        },
+    )?));
+    let material = MaterialId(first(apply(
+        &mut s,
+        Command::AddMaterial {
+            material: Material {
+                id: MaterialId(0),
+                name: format!("{} material", case.name),
+                youngs_modulus: case.material.youngs_modulus,
+                poisson_ratio: case.material.poisson_ratio,
+                density: case.material.density,
+                yield_strength: case.material.yield_strength,
+                ultimate_strength: None,
+                compressive_strength: None,
+                notes: "Benchmark material".into(),
+                source: MaterialSource::User,
+            },
+        },
+    )?));
+    // The section: a flat face of the part, or the upright plane through the axis.
+    let axis = two_d.section.axis.map(|(origin, direction)| Axis {
+        origin: vec3(origin),
+        direction: vec3(direction),
+    });
+    let source = match &two_d.section.from {
+        SectionFrom::FlatFace(pick) => {
+            let ids = resolve_faces(&faces, std::slice::from_ref(pick))
+                .map_err(|e| case_error(format!("section: {e}")))?;
+            match ids.as_slice() {
+                [face] => SectionSource::FlatFace { face: *face },
+                _ => {
+                    return Err(case_error(format!(
+                        "section: the pick must match exactly one face, it matched {}",
+                        ids.len()
+                    )));
+                }
+            }
+        }
+        SectionFrom::ThroughAxis => axis
+            .as_ref()
+            .and_then(simplesim_mesh::plane_from_axis)
+            .ok_or_else(|| {
+                case_error("section: a section through the axis needs an axis".into())
+            })?,
+    };
+    let part_ref = s
+        .project()
+        .part(part)
+        .cloned()
+        .ok_or_else(|| project_error("the part was not added".into()))?;
+    let axes = match two_d.section.axes {
+        Some((u, v)) => InPlaneAxes {
+            u: vec3(u),
+            v: vec3(v),
+        },
+        None => simplesim_mesh::suggest_axes(&part_ref, &source, axis.as_ref()).map_err(|e| {
+            BenchError::Geometry {
+                case: case.name.clone(),
+                message: e.to_string(),
+            }
+        })?,
+    };
+    let shape =
+        simplesim_mesh::section_shape(&part_ref, &source, &axes, axis.as_ref()).map_err(|e| {
+            BenchError::Geometry {
+                case: case.name.clone(),
+                message: e.to_string(),
+            }
+        })?;
+    let created = apply(
+        &mut s,
+        Command::NewStudy2d {
+            name: case.name.clone(),
+            dimension: two_d.dimension,
+            part,
+            section_name: format!("{} section", case.name),
+            source,
+            axes,
+            axis,
+            edges: shape.edges.clone(),
+        },
+    )?;
+    let (section, study) = match created.as_slice() {
+        [section, study, ..] => (SectionId(*section), StudyId(*study)),
+        _ => return Err(project_error("the 2D study was not created".into())),
+    };
+    apply(
+        &mut s,
+        Command::SetStudyMaterial {
+            study,
+            material: Some(material),
+        },
+    )?;
+    for f in &two_d.fixtures {
+        let edges = resolve_edges(&shape.edges, &f.edges)
+            .map_err(|e| case_error(format!("fixture '{}': {e}", f.name)))?;
+        apply(
+            &mut s,
+            Command::AddFixture {
+                study,
+                name: f.name.clone(),
+                target: Target::Edges { section, edges },
+                kind: f.kind.clone(),
+            },
+        )?;
+    }
+    for l in &two_d.loads {
+        let target = if matches!(l.kind, simplesim_core::LoadKind::Gravity { .. }) {
+            Target::Body
+        } else {
+            let edges = resolve_edges(&shape.edges, &l.edges)
+                .map_err(|e| case_error(format!("load '{}': {e}", l.name)))?;
+            Target::Edges { section, edges }
+        };
+        apply(
+            &mut s,
+            Command::AddLoad {
+                study,
+                name: l.name.clone(),
+                target,
+                kind: l.kind.clone(),
+            },
+        )?;
+    }
+    Ok(Prepared {
+        session: s,
+        study,
+        faces,
+    })
+}
+
 /// What a finished solve hands to the measuring code.
 struct Solved {
     mesh: std::sync::Arc<FeMesh>,
@@ -487,6 +660,26 @@ fn solve_prepared(
         .map_err(|e| e.to_string())?;
     let project = prep.session.project();
     let control = RunControl::new();
+    if case.two_d.is_some() {
+        let r = simplesim_solver::run_study_2d(
+            project,
+            prep.study,
+            |p, sec, st, c| simplesim_mesh::mesh_section(p, sec, st, c).map_err(|e| e.to_string()),
+            &control,
+        )
+        .map_err(|e| e.to_string())?;
+        return Ok(Solved {
+            mesh: r.mesh,
+            fields: Fields {
+                displacement: r.displacement,
+                stress: r.stress,
+                von_mises: r.von_mises,
+            },
+            force_balance: r.checks.force_balance,
+            mesh_seconds: r.mesh_seconds,
+            solve_seconds: r.solve_seconds,
+        });
+    }
     let mesher = |part: &simplesim_core::Part,
                   settings: &MeshSettings,
                   ctl: &RunControl|
@@ -625,8 +818,8 @@ pub fn run_once(
     size: SizeLabel,
 ) -> RunRecord {
     let element = match order {
-        ElementOrder::Linear => "Tet4",
-        ElementOrder::Quadratic => "Tet10",
+        ElementOrder::Linear => case.draft_element(),
+        ElementOrder::Quadratic => case.high_element(),
     };
     let mut record = RunRecord {
         case: case.name.clone(),
@@ -692,7 +885,7 @@ pub fn run_case(case: &Case, progress: &mut dyn FnMut(&str)) -> Vec<RunRecord> {
     let mut records = Vec::new();
     let failed = |why: String| -> Vec<RunRecord> {
         let mut out = Vec::new();
-        for element in ["Tet4", "Tet10"] {
+        for element in [case.draft_element(), case.high_element()] {
             for size in SizeLabel::ALL {
                 out.push(RunRecord {
                     case: case.name.clone(),
@@ -722,9 +915,9 @@ pub fn run_case(case: &Case, progress: &mut dyn FnMut(&str)) -> Vec<RunRecord> {
                 "{} {} {}",
                 case.name,
                 if order == ElementOrder::Quadratic {
-                    "Tet10"
+                    case.high_element()
                 } else {
-                    "Tet4"
+                    case.draft_element()
                 },
                 size.name()
             ));

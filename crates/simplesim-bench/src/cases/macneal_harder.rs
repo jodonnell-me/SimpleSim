@@ -82,6 +82,7 @@ fn straight(name: &str, description: &str, load: LoadSpec, measure: Measure) -> 
         sizes: [10.0, 6.0, 4.0],
         level: Level::Pr,
         extra_constraints: None,
+        two_d: None,
     }
 }
 
@@ -270,6 +271,7 @@ fn curved(name: &str, description: &str, force: Vec3, measure: Measure) -> Case 
         sizes: [10.0, 6.0, 3.5],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 
@@ -404,6 +406,7 @@ fn twisted(
         sizes: [32.0, 20.0, 12.0],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 
@@ -511,6 +514,7 @@ fn thick_cylinder(name: &str, nu: f64, gated: bool) -> Case {
         sizes: [1.2, 0.8, 0.5],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

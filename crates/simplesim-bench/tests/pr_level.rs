@@ -42,7 +42,8 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
             r.size,
             r.failure
         );
-        assert!(r.nodes > 0 && r.equations == 3 * r.nodes);
+        let dofs = if r.element.starts_with("Tri") { 2 } else { 3 };
+        assert!(r.nodes > 0 && r.equations == dofs * r.nodes);
         // Force balance is a solve check: reactions equal the load.
         let fb = r
             .force_balance_error
@@ -50,6 +51,23 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
         assert!(fb < 1e-6, "{} force balance {fb}", r.case);
     }
     assert!(report.records.iter().any(|r| r.element == "Tet4"));
+    // The 2D cases run at the pull-request level too: Tri6 gated, Tri3 recorded.
+    for name in [
+        "nafems-le1-2d",
+        "lame-axisym",
+        "lame-plane-strain",
+        "kirsch-2d",
+    ] {
+        for element in ["Tri6", "Tri3"] {
+            assert!(
+                report
+                    .records
+                    .iter()
+                    .any(|r| r.case == name && r.element == element),
+                "{name} {element} did not run at the pull-request level"
+            );
+        }
+    }
     for g in report.gates.iter().filter(|g| g.gated) {
         assert!(!g.checks.is_empty());
         for c in &g.checks {

@@ -15,7 +15,7 @@ use simplesim_mesh::Solid;
 /// at the hole edge (Kirsch 1898; Timoshenko & Goodier, *Theory of Elasticity*, 3rd ed.,
 /// section 35 (section number from memory, to be checked against the book), eq. 3.35 form), which is `3 sigma` at `theta = 90 deg`, the point on the
 /// hole edge across the load direction. Units: MPa.
-fn hole_edge_stress(sigma: f64) -> f64 {
+pub(super) fn hole_edge_stress(sigma: f64) -> f64 {
     3.0 * sigma
 }
 
@@ -109,6 +109,7 @@ pub fn kirsch() -> Case {
         sizes: [8.0, 1.5, 0.9],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 use simplesim_core::run::FeMesh;
-use simplesim_core::{Face, FaceId, FaceKind, FixtureKind, LoadKind};
+use simplesim_core::{
+    Dimension, EdgeId, EdgeKind, Face, FaceId, FaceKind, FixtureKind, LoadKind, SectionEdge,
+};
 use simplesim_mesh::Solid;
 
 /// How much of the suite a run covers.
@@ -302,6 +304,164 @@ pub struct Fields {
 /// that sets this is solved with `simplesim_solver::solve_with_extra_constraints`.
 pub type ExtraConstraints = fn(&FeMesh) -> Vec<(usize, usize)>;
 
+/// Which edges of a 2D section a fixture or load refers to. Edges are found by their
+/// geometry (never by id), like faces in 3D.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdgePick {
+    /// Edges whose start, end and midpoint all lie on the plane `normal . p = offset`
+    /// (mm, `normal` a unit vector): "the straight edge at x = 0" is
+    /// `OnPlane { normal: [1, 0, 0], offset: 0 }`.
+    OnPlane {
+        /// Unit normal of the plane.
+        normal: [f64; 3],
+        /// Offset of the plane along the normal (mm).
+        offset: f64,
+    },
+    /// The edge whose midpoint is `radius` (mm) from the point `centre`, to within 1e-3 mm
+    /// (arcs of a circle about `centre`).
+    MidpointRadius {
+        /// Centre (mm).
+        centre: [f64; 3],
+        /// Distance of the edge's midpoint from the centre (mm).
+        radius: f64,
+    },
+    /// Among the curved (not straight) edges, the one whose midpoint is farthest from, or
+    /// nearest to, `centre`.
+    Curved {
+        /// Reference point (mm).
+        centre: [f64; 3],
+        /// True: the farthest curved edge; false: the nearest.
+        farthest: bool,
+    },
+}
+
+/// Distance (mm) within which section edge facts count as equal.
+const EDGE_TOLERANCE: f64 = 1e-3;
+
+impl EdgePick {
+    /// Short text for error messages.
+    pub fn describe(&self) -> String {
+        format!("{self:?}")
+    }
+
+    /// The ids of the edges of `edges` this pick selects (empty when none).
+    pub fn select(&self, edges: &[SectionEdge]) -> Vec<EdgeId> {
+        let p = |v: &simplesim_core::Vec3| [v.x, v.y, v.z];
+        let dist = |a: [f64; 3], b: [f64; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
+        match self {
+            EdgePick::OnPlane { normal, offset } => {
+                let off = |q: [f64; 3]| q[0] * normal[0] + q[1] * normal[1] + q[2] * normal[2];
+                edges
+                    .iter()
+                    .filter(|e| {
+                        [&e.start, &e.end, &e.midpoint]
+                            .iter()
+                            .all(|v| (off(p(v)) - offset).abs() <= EDGE_TOLERANCE)
+                    })
+                    .map(|e| e.id)
+                    .collect()
+            }
+            EdgePick::MidpointRadius { centre, radius } => edges
+                .iter()
+                .filter(|e| (dist(p(&e.midpoint), *centre) - radius).abs() <= EDGE_TOLERANCE)
+                .map(|e| e.id)
+                .collect(),
+            EdgePick::Curved { centre, farthest } => {
+                let mut best: Option<(EdgeId, f64)> = None;
+                for e in edges.iter().filter(|e| e.kind != EdgeKind::Line) {
+                    let d = dist(p(&e.midpoint), *centre);
+                    let better = best.is_none_or(|(_, b)| if *farthest { d > b } else { d < b });
+                    if better {
+                        best = Some((e.id, d));
+                    }
+                }
+                best.into_iter().map(|(id, _)| id).collect()
+            }
+        }
+    }
+}
+
+/// The ids of the edges picked by `set`. Each pick must match at least one edge.
+pub fn resolve_edges(edges: &[SectionEdge], set: &[EdgePick]) -> Result<Vec<EdgeId>, String> {
+    let mut out: Vec<EdgeId> = Vec::new();
+    for pick in set {
+        let found = pick.select(edges);
+        if found.is_empty() {
+            return Err(format!(
+                "no edge of the 2D shape matches {}",
+                pick.describe()
+            ));
+        }
+        for id in found {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A support on section edges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeFixtureSpec {
+    /// Name shown in the project.
+    pub name: String,
+    /// The edges it holds.
+    pub edges: Vec<EdgePick>,
+    /// What it does (`Fixed`, `Roller`, ...).
+    pub kind: FixtureKind,
+}
+
+/// A load on section edges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeLoadSpec {
+    /// Name shown in the project.
+    pub name: String,
+    /// The edges it acts on.
+    pub edges: Vec<EdgePick>,
+    /// What it does (`Pressure`, `Force`, ...).
+    pub kind: LoadKind,
+}
+
+/// How the 2D section is cut from the part.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SectionFrom {
+    /// A flat face of the part (found by its facts); the in-plane axes are suggested.
+    FlatFace(FacePick),
+    /// The upright plane through the symmetry axis (`SectionSpec::axis` must be set).
+    ThroughAxis,
+}
+
+/// The 2D section of a case.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionSpec {
+    /// Where the section comes from.
+    pub from: SectionFrom,
+    /// In-plane axes `(u, v)` (unit vectors); `None` lets the mesher suggest them. For an
+    /// axisymmetric section `v` is along the axis and `u` points to the kept side.
+    pub axes: Option<([f64; 3], [f64; 3])>,
+    /// Symmetry axis `(origin, direction)` for an axisymmetric section.
+    pub axis: Option<([f64; 3], [f64; 3])>,
+}
+
+/// The 2D set-up of a case: dimension, section, edge fixtures and edge loads. A case
+/// with this set runs through `simplesim_mesh::mesh_section` and
+/// `simplesim_solver::run_study_2d` on Tri3 (draft) and Tri6 (high quality) meshes; its
+/// `fixtures` and `loads` (face based) stay empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TwoD {
+    /// Plane stress (with its thickness), plane strain or axisymmetric.
+    pub dimension: Dimension,
+    /// The section.
+    pub section: SectionSpec,
+    /// Supports on edges.
+    pub fixtures: Vec<EdgeFixtureSpec>,
+    /// Loads on edges.
+    pub loads: Vec<EdgeLoadSpec>,
+}
+
 /// One benchmark.
 #[derive(Debug, Clone)]
 pub struct Case {
@@ -328,9 +488,26 @@ pub struct Case {
     pub level: Level,
     /// Bench-only constraints, if the case needs them.
     pub extra_constraints: Option<ExtraConstraints>,
+    /// Set for a 2D case (plane stress, plane strain, axisymmetric): the section, edge
+    /// fixtures and edge loads. Gated on Tri6; Tri3 is only recorded.
+    pub two_d: Option<TwoD>,
 }
 
 impl Case {
+    /// Name of the high quality element the case is gated on: "Tri6" (2D) or "Tet10".
+    pub fn high_element(&self) -> &'static str {
+        if self.two_d.is_some() {
+            "Tri6"
+        } else {
+            "Tet10"
+        }
+    }
+
+    /// Name of the draft element: "Tri3" (2D) or "Tet4".
+    pub fn draft_element(&self) -> &'static str {
+        if self.two_d.is_some() { "Tri3" } else { "Tet4" }
+    }
+
     /// Checks the case itself is well formed (used by the tests and by the runner before
     /// it starts): sizes strictly decreasing and positive, sources present, at least one
     /// fixture, load and measure.
@@ -345,7 +522,17 @@ impl Case {
         if self.name.is_empty() || self.description.is_empty() {
             return Err("a case needs a name and a description".into());
         }
-        if self.fixtures.is_empty() || self.loads.is_empty() || self.measures.is_empty() {
+        let (n_fixtures, n_loads) = match &self.two_d {
+            Some(t) => (t.fixtures.len(), t.loads.len()),
+            None => (self.fixtures.len(), self.loads.len()),
+        };
+        if self.two_d.is_some() && !(self.fixtures.is_empty() && self.loads.is_empty()) {
+            return Err(format!(
+                "case '{}': a 2D case holds its fixtures and loads in `two_d`",
+                self.name
+            ));
+        }
+        if n_fixtures == 0 || n_loads == 0 || self.measures.is_empty() {
             return Err(format!(
                 "case '{}': needs a fixture, a load and a measure",
                 self.name
@@ -355,6 +542,12 @@ impl Case {
             if m.source.trim().is_empty() {
                 return Err(format!(
                     "case '{}', measure '{}': the reference value has no source",
+                    self.name, m.name
+                ));
+            }
+            if self.two_d.is_some() && !matches!(m.location, Location::Point(_)) {
+                return Err(format!(
+                    "case '{}', measure '{}': a 2D case reads values at points",
                     self.name, m.name
                 ));
             }
@@ -433,6 +626,100 @@ mod tests {
         assert_eq!(got.len(), 3);
         // Nothing matches: a clear error.
         assert!(resolve_faces(&faces, &[FacePick::cylinder(10.0)]).is_err());
+    }
+
+    fn edge(id: u32, kind: EdgeKind, start: [f64; 3], end: [f64; 3], mid: [f64; 3]) -> SectionEdge {
+        let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+        SectionEdge {
+            id: EdgeId(id),
+            kind,
+            length: 1.0,
+            start: v(start),
+            end: v(end),
+            midpoint: v(mid),
+            fingerprint: format!("e{id}"),
+        }
+    }
+
+    #[test]
+    fn edge_picks_use_the_edge_facts() {
+        let edges = vec![
+            edge(
+                1,
+                EdgeKind::Line,
+                [0.0, 1.0, 0.0],
+                [0.0, 5.0, 0.0],
+                [0.0, 3.0, 0.0],
+            ),
+            edge(
+                2,
+                EdgeKind::Line,
+                [1.0, 0.0, 0.0],
+                [5.0, 0.0, 0.0],
+                [3.0, 0.0, 0.0],
+            ),
+            edge(
+                3,
+                EdgeKind::Arc,
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.8, 0.6, 0.0],
+            ),
+            edge(
+                4,
+                EdgeKind::Other,
+                [5.0, 0.0, 0.0],
+                [0.0, 5.0, 0.0],
+                [3.5, 3.5, 0.0],
+            ),
+        ];
+        let on = |n: [f64; 3], d: f64| EdgePick::OnPlane {
+            normal: n,
+            offset: d,
+        };
+        assert_eq!(on([1.0, 0.0, 0.0], 0.0).select(&edges), vec![EdgeId(1)]);
+        assert_eq!(on([0.0, 1.0, 0.0], 0.0).select(&edges), vec![EdgeId(2)]);
+        let r = EdgePick::MidpointRadius {
+            centre: [0.0; 3],
+            radius: 1.0,
+        };
+        assert_eq!(r.select(&edges), vec![EdgeId(3)]);
+        let far = EdgePick::Curved {
+            centre: [0.0; 3],
+            farthest: true,
+        };
+        let near = EdgePick::Curved {
+            centre: [0.0; 3],
+            farthest: false,
+        };
+        assert_eq!(far.select(&edges), vec![EdgeId(4)]);
+        assert_eq!(near.select(&edges), vec![EdgeId(3)]);
+        // A union without repeats; a pick that matches nothing is an error.
+        let got = resolve_edges(&edges, &[far.clone(), far, near]).unwrap();
+        assert_eq!(got, vec![EdgeId(4), EdgeId(3)]);
+        assert!(resolve_edges(&edges, &[on([0.0, 0.0, 1.0], 9.0)]).is_err());
+    }
+
+    #[test]
+    fn two_d_cases_hold_their_setup_in_two_d() {
+        for c in [
+            crate::cases::nafems_le1_2d(),
+            crate::cases::lame_axisym(),
+            crate::cases::lame_plane_strain(),
+            crate::cases::kirsch_2d(),
+        ] {
+            assert!(c.check().is_ok(), "{:?}", c.check());
+            assert_eq!((c.high_element(), c.draft_element()), ("Tri6", "Tri3"));
+            assert!(c.gated);
+        }
+        let mut c = crate::cases::kirsch_2d();
+        c.fixtures = crate::cases::bar().fixtures;
+        assert!(c.check().unwrap_err().contains("two_d"));
+        let mut c = crate::cases::kirsch_2d();
+        if let Some(t) = c.two_d.as_mut() {
+            t.loads.clear();
+        }
+        assert!(c.check().unwrap_err().contains("needs a fixture"));
     }
 
     #[test]

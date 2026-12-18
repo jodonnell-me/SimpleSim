@@ -90,6 +90,7 @@ pub fn cook() -> Case {
         sizes: [8.0, 4.0, 2.0],
         level: Level::Pr,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

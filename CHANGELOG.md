@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Local mesh controls** now shape the mesh. A control on faces (3D) or edges (2D), a sphere (a circle on a 2D shape) or a box (a rectangle) asks for a smaller element size there; the size grows back to the overall size at the control's growth rate. Several controls work together (the smallest size wins). A control finer than the smallest allowed element size, or not finer than the overall size, is not silently changed: the mesh carries a note saying so. A control with a size or radius of zero, a growth rate of 1 or less, or a box with no volume is refused with a plain message before the run. No file-format change.
+
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".
 - **Automatic re-run**, on by default: after a change (including undo and redo) that makes the active study's results out of date, a study whose last run took 10 s or less runs again by itself 1 s after your last change. Keep editing: a new change restarts the wait, or cancels an automatic run and starts it again. The results show "Out of date – re-running…" meanwhile and the status bar says "Re-ran automatically in 3 s" afterwards. A study that never ran is never started by itself, runs over 10 s still say "Out of date – Run to update", and renaming does not trigger a run. The switch is a personal setting, not saved in the project.

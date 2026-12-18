@@ -124,6 +124,11 @@ impl PlaneFrame {
 
     /// A 2D stress state (σuu, σvv, σnn, τuv) in MPa, where n = u × v (axisymmetric:
     /// σrr, σaa, σθθ, τra), rotated into world components (xx, yy, zz, xy, yz, zx).
+    ///
+    /// Second-order tensor transformation: σ = Σ σ_ab a ⊗ b over the orthonormal frame
+    /// (u, v, n), i.e. σ_world = R σ_local Rᵀ with R = [u v n] as columns (e.g.
+    /// Timoshenko & Goodier, *Theory of Elasticity*, 3rd ed., ch. 9 — chapter to be
+    /// checked). Out-of-plane shears are zero for a 2D state.
     pub fn stress_to_world(&self, s: [f64; 4]) -> [f64; 6] {
         let [suu, svv, snn, tuv] = s;
         let (u, v, n) = (self.u, self.v, self.normal());
@@ -138,7 +143,8 @@ impl PlaneFrame {
 
     /// World stress components (xx, yy, zz, xy, yz, zx) in MPa resolved in the section
     /// frame: (σuu, σvv, σnn, τuv), where n = u × v (axisymmetric: σrr, σaa, σθθ, τra).
-    /// The inverse of [`PlaneFrame::stress_to_world`] for a 2D state.
+    /// The inverse of [`PlaneFrame::stress_to_world`] for a 2D state: σ_ab = aᵀ σ b
+    /// (same tensor transformation rule).
     pub fn stress_to_section(&self, s: &[f64; 6]) -> [f64; 4] {
         let [xx, yy, zz, xy, yz, zx] = *s;
         let m = [[xx, xy, zx], [xy, yy, yz], [zx, yz, zz]];
@@ -161,7 +167,8 @@ impl PlaneFrame {
     }
 }
 
-/// Signed area (mm²) of the triangle with corners `t`, measured in the (u, v) plane of
+/// Signed area (mm²) of the triangle with corners `t` (half the 2D cross product of two
+/// edge vectors), measured in the (u, v) plane of
 /// `frame`: positive when the corners run counter-clockwise seen from the normal
 /// u × v. Indices must be in range.
 pub fn tri_area(frame: &PlaneFrame, nodes: &[Point], t: &[usize; 3]) -> f64 {

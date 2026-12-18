@@ -91,9 +91,13 @@ pub fn estimate_element_count(part: &Part, settings: &MeshSettings) -> Result<us
                 } => {
                     let mut a = 0.0;
                     for f in faces {
-                        a += s
-                            .occ_mass(2, i32::try_from(f.0).unwrap_or(-1))
-                            .unwrap_or(0.0);
+                        let tag = i32::try_from(f.0).unwrap_or(-1);
+                        a += s.occ_mass(2, tag).map_err(|_| {
+                            MeshError::Input(format!(
+                                "Face {} of a mesh control could not be measured.",
+                                f.0
+                            ))
+                        })?;
                     }
                     (a, 0.0)
                 }
@@ -125,6 +129,10 @@ pub fn estimate_element_count(part: &Part, settings: &MeshSettings) -> Result<us
         })
     })();
     let _ = s.clear();
+    if matches!(result, Err(MeshError::Gmsh(_))) {
+        // A failed read can leave the STEP parser unusable for later files.
+        let _ = s.reset();
+    }
     result
 }
 

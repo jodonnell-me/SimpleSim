@@ -519,6 +519,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_MESH_EDITOR") {
+        // For checks: the Mesh editor beside the part (see `screenshot_mesh`).
+        return crate::screenshot_mesh::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_EDITOR") {
         // For checks: an editor next to the 3D view with its symbols (see
         // `screenshot_editor`).

@@ -91,6 +91,19 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         let painter = ui.painter_at(area);
         crate::view3d::section2d::draw_preview(&painter, &app.view.camera, area, &preview);
     }
+    if let Some(editors::Editor::Mesh(m)) = app.setup.editor.as_ref()
+        && app.settings.mode == crate::settings::UiMode::Advanced
+    {
+        // Balls and boxes of the mesh editor's local sizes.
+        let painter = ui.painter_at(area);
+        editors::mesh::draw_overlay(
+            &painter,
+            &app.view.camera,
+            area,
+            m,
+            app.doc.project().display_units,
+        );
+    }
     if app.view.menu_face.is_some() {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }

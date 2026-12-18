@@ -185,7 +185,13 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
                         Some(s) => editor.verdict(doc.project(), s),
                         None => Err("Add a study first.".to_owned()),
                     };
-                    editor.draw(doc.project(), study, ui, &verdict);
+                    editor.draw(
+                        doc.project(),
+                        study,
+                        ui,
+                        crate::settings::UiMode::Advanced,
+                        &verdict,
+                    );
                 });
         });
     })?;

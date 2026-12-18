@@ -1,6 +1,7 @@
 //! Fixture and load symbols: small green cones on fixed faces, blue cones on roller faces,
-//! red arrows for forces and red arrows normal to the face for pressure. Drawn as 3D
-//! shapes at the face centres, sized from the part's bounding box.
+//! red arrows for forces, red arrows normal to the face for pressure and one purple arrow
+//! at the centre for gravity. Drawn as 3D shapes at the face centres, sized from the part's
+//! bounding box.
 
 use glam::Vec3;
 use simplesim_core::{
@@ -15,6 +16,8 @@ pub const FIXTURE_COLOR: [f32; 3] = [0.10, 0.62, 0.25];
 pub const ROLLER_COLOR: [f32; 3] = [0.12, 0.42, 0.85];
 /// Colour of load arrows (red).
 pub const LOAD_COLOR: [f32; 3] = [0.85, 0.14, 0.14];
+/// Colour of the gravity arrow (purple), so it does not read as a face load.
+pub const GRAVITY_COLOR: [f32; 3] = [0.5, 0.2, 0.72];
 
 /// What a symbol stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub enum SymbolKind {
     Force,
     /// A pressure: a red arrow into the face (or out of it for suction).
     Pressure,
+    /// Gravity on the whole part: one purple arrow at the centre of the part.
+    Gravity,
 }
 
 /// One symbol to draw.
@@ -95,7 +100,8 @@ fn anchor_on_face(
 }
 
 /// All symbols for the study's fixtures and loads on the shown part. Suppressed items are
-/// left out, as are gravity and torque (they have no face to draw on).
+/// left out, as is torque (it has no face to draw on). Gravity is drawn once, at the centre
+/// of the part.
 pub fn symbols_for(
     project: &Project,
     study: &Study,
@@ -124,6 +130,23 @@ pub fn symbols_for(
     }
     if let Some(cell) = project.load_cell(study.load_cell) {
         for load in cell.loads.iter().filter(|l| !l.suppressed) {
+            if let (Target::Body, LoadKind::Gravity { acceleration }) = (&load.target, &load.kind) {
+                let direction = Vec3::new(
+                    acceleration.x as f32,
+                    acceleration.y as f32,
+                    acceleration.z as f32,
+                )
+                .normalize_or_zero();
+                if direction != Vec3::ZERO {
+                    out.push(Symbol {
+                        kind: SymbolKind::Gravity,
+                        anchor: display.center,
+                        direction,
+                        normal: direction,
+                    });
+                }
+                continue;
+            }
             for face in target_faces(project, &load.target, part) {
                 let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
                     continue;
@@ -245,6 +268,11 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
                     length * 0.2,
                     color,
                 );
+            }
+            SymbolKind::Gravity => {
+                // Centred on the part: the arrow's middle is at the centre of the box.
+                let tip = s.anchor + s.direction * (length * 0.5);
+                arrow(&mut out, tip, s.direction, length, GRAVITY_COLOR);
             }
             SymbolKind::Force | SymbolKind::Pressure => {
                 // The arrow always touches the face: it arrives at the face when it
@@ -375,6 +403,30 @@ mod tests {
         // Colours: green for the fixture, red for the others.
         assert!(verts.iter().any(|v| v.tint[..3] == FIXTURE_COLOR));
         assert!(verts.iter().any(|v| v.tint[..3] == LOAD_COLOR));
+        assert!(verts.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
+    }
+
+    #[test]
+    fn gravity_is_one_purple_arrow_at_the_centre_of_the_part() {
+        let (mut s, _part, display) = project_with_box();
+        let study = s.project().studies[0].id;
+        s.apply(Command::AddLoad {
+            study,
+            name: "Gravity 1 g, down".into(),
+            target: Target::Body,
+            kind: LoadKind::Gravity {
+                acceleration: V3::new(0.0, 0.0, -simplesim_core::STANDARD_GRAVITY.z.abs()),
+            },
+        })
+        .unwrap();
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], _part, &display);
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].kind, SymbolKind::Gravity);
+        assert_eq!(syms[0].anchor, display.center);
+        assert_eq!(syms[0].direction, Vec3::new(0.0, 0.0, -1.0));
+        let verts = symbol_vertices(&syms, display.radius);
+        assert!(verts.iter().any(|v| v.tint[..3] == GRAVITY_COLOR));
         assert!(verts.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
     }
 

@@ -23,3 +23,6 @@ pub mod summary;
 pub mod user_materials;
 pub mod view3d;
 pub mod view_cube;
+
+#[cfg(test)]
+mod testing;

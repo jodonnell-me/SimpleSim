@@ -22,8 +22,29 @@ use crate::MeshError;
 use crate::ffi::{Api, library_names};
 
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
-/// The process-wide Gmsh lock. The flag says whether Gmsh has been initialised.
-static LOCK: Mutex<bool> = Mutex::new(false);
+/// What the process-wide Gmsh lock protects.
+struct State {
+    /// Whether Gmsh has been initialised.
+    initialised: bool,
+    /// Fingerprint of the CAD file the Gmsh model currently holds, if the Measure tool
+    /// loaded it (see [`Session::loaded_key`]).
+    loaded: Option<u64>,
+}
+
+/// The process-wide Gmsh lock.
+static LOCK: Mutex<State> = Mutex::new(State {
+    initialised: false,
+    loaded: None,
+});
+
+/// Waits until no thread is using Gmsh (takes the Gmsh lock and lets go of it again).
+///
+/// Call it before the program exits: a background thread that is still inside Gmsh or
+/// OpenCASCADE when the process shuts down can crash it. It does not start Gmsh and
+/// returns at once when Gmsh was never used.
+pub fn wait_idle() {
+    drop(LOCK.lock().unwrap_or_else(|p| p.into_inner()));
+}
 
 fn candidates() -> Vec<PathBuf> {
     let names = library_names();
@@ -134,7 +155,7 @@ fn cstr(s: &str) -> Result<CString, MeshError> {
 /// Exclusive access to the (global) Gmsh model. Dropping it releases the lock.
 pub struct Session {
     api: &'static Api,
-    _guard: MutexGuard<'static, bool>,
+    guard: MutexGuard<'static, State>,
 }
 
 impl Session {
@@ -142,15 +163,15 @@ impl Session {
     pub fn new() -> Result<Session, MeshError> {
         let api = api()?;
         let mut guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let first = !*guard;
+        let first = !guard.initialised;
         if first {
             let mut ierr: c_int = 0;
             // SAFETY: no arguments, don't read config files, don't run the GUI.
             unsafe { (api.initialize)(0, std::ptr::null_mut(), 0, 0, &mut ierr) };
             check(api, ierr)?;
-            *guard = true;
+            guard.initialised = true;
         }
-        let mut s = Session { api, _guard: guard };
+        let mut s = Session { api, guard };
         if first {
             s.set_number("General.Terminal", 0.0)?;
         }
@@ -185,6 +206,7 @@ impl Session {
     /// OpenCASCADE STEP parser keeps its error state and refuses every later file
     /// until Gmsh is re-initialised.
     pub fn reset(&mut self) -> Result<(), MeshError> {
+        self.guard.loaded = None;
         let mut ierr = 0;
         // SAFETY: plain call with an error out-parameter; no model data is kept.
         unsafe { (self.api.finalize)(&mut ierr) };
@@ -195,8 +217,35 @@ impl Session {
         self.set_number("General.Terminal", 0.0)
     }
 
+    /// Fingerprint of the CAD file the model holds, if [`Session::set_loaded_key`] said so
+    /// and nothing has cleared the model since. Every user of Gmsh clears the model before
+    /// loading its own, which is what keeps this honest.
+    pub fn loaded_key(&self) -> Option<u64> {
+        self.guard.loaded
+    }
+
+    /// Records that the model now holds the CAD file with this fingerprint.
+    pub fn set_loaded_key(&mut self, key: u64) {
+        self.guard.loaded = Some(key);
+    }
+
+    /// Position of a CAD corner (dim 0), from the corner itself.
+    pub fn point_position(&mut self, tag: i32) -> Result<[f64; 3], MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: no parameters (a point has none); Gmsh fills `p` with `n` doubles.
+        unsafe { (self.api.get_value)(0, tag, std::ptr::null(), 0, &mut p, &mut n, &mut ierr) };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        match v.as_slice() {
+            [x, y, z, ..] => Ok([*x, *y, *z]),
+            _ => Err(MeshError::Gmsh(format!("corner {tag} has no position"))),
+        }
+    }
+
     /// Remove the current model.
     pub fn clear(&mut self) -> Result<(), MeshError> {
+        self.guard.loaded = None;
         let mut ierr = 0;
         // SAFETY: plain call with an error out-parameter.
         unsafe { (self.api.clear)(&mut ierr) };

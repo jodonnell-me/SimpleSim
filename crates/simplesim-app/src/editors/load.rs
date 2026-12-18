@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 
 use egui::Ui;
 use simplesim_core::{
-    Command, FaceId, ForceDirection, ForceDistribution, Load, LoadId, LoadKind, PartId, Project,
-    Quantity, Study, Target, Vec3,
+    Command, FaceGroupId, FaceId, ForceDirection, ForceDistribution, Load, LoadId, LoadKind,
+    PartId, Project, Quantity, Study, Target, Vec3,
 };
 
-use super::{Click, Verdict, face_box, header, input_text, load_names, next_name, value_of};
+use super::face_group;
+use super::{Click, Verdict, header, input_text, load_names, next_name, value_of};
 
 /// Which load the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub struct LoadEditor {
     pub components: [String; 3],
     /// Whether the value is shared between the faces or applies to each face.
     pub distribution: ForceDistribution,
+    /// A face group of the part to use instead of the picked faces, if chosen.
+    pub group: Option<FaceGroupId>,
 }
 
 impl LoadEditor {
@@ -73,26 +76,33 @@ impl LoadEditor {
             value: String::new(),
             components: [String::new(), String::new(), String::new()],
             distribution: ForceDistribution::Total,
+            group: None,
         }
     }
 
     /// The editor for an existing load. `None` if the load is not a force or pressure on
     /// faces (those are edited in a later version).
     pub fn edit(project: &Project, _study: &Study, load: &Load) -> Option<Self> {
-        let Target::Faces { part, faces } = &load.target else {
-            return None;
+        let (part, faces, group) = match &load.target {
+            Target::Faces { part, faces } => (*part, faces.iter().copied().collect(), None),
+            Target::FaceGroup { group } => {
+                let g = project.face_group(*group)?;
+                (g.part, BTreeSet::new(), Some(*group))
+            }
+            _ => return None,
         };
         let units = project.display_units;
         let mut editor = Self {
             edit: Some(load.id),
-            part: Some(*part),
+            part: Some(part),
             name: load.name.clone(),
-            faces: faces.iter().copied().collect(),
+            faces,
             choice: LoadChoice::Force,
             direction: Direction::Normal,
             value: String::new(),
             components: [String::new(), String::new(), String::new()],
             distribution: ForceDistribution::Total,
+            group,
         };
         match &load.kind {
             LoadKind::Force {
@@ -128,9 +138,7 @@ impl LoadEditor {
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
         let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        if self.faces.is_empty() {
-            return Err("Pick at least one face in the 3D view.".into());
-        }
+        let target = face_group::target_of(project, part, &self.faces, self.group)?;
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the load a name.".into());
@@ -192,10 +200,6 @@ impl LoadEditor {
                     distribution: self.distribution,
                 }
             }
-        };
-        let target = Target::Faces {
-            part,
-            faces: self.faces.iter().copied().collect(),
         };
         let name = name.to_owned();
         Ok(Some(match self.edit {
@@ -283,7 +287,13 @@ pub fn draw(editor: &mut LoadEditor, project: &Project, ui: &mut Ui, verdict: &V
             ui.label("Positive pushes into the face.");
         }
     }
-    face_box(project, editor.part, &mut editor.faces, ui);
+    face_group::target_choice(
+        project,
+        editor.part,
+        &mut editor.faces,
+        &mut editor.group,
+        ui,
+    );
     click
 }
 

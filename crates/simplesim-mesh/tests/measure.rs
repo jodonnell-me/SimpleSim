@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use simplesim_core::model::{Part, StepFile};
 use simplesim_core::{DisplayUnits, FaceId, FaceKind, PartId};
-use simplesim_mesh::{EdgeKind, Pick, Solid, build_step, import_cad, measure, topology};
+use simplesim_mesh::{EdgeKind, Pick, Solid, build_step, cad_reads, import_cad, measure, topology};
 
 fn gmsh_ready() -> bool {
     if simplesim_mesh::is_available() {
@@ -297,4 +297,86 @@ fn unknown_pick_is_a_plain_error() {
     let part = part_of(&Solid::cuboid([0.0; 3], [1.0, 1.0, 1.0]));
     let e = measure(&part, &[Pick::Edge(9999)], None).unwrap_err();
     assert!(e.to_string().contains("no edge number 9999"), "{e}");
+}
+
+#[test]
+fn parallel_faces_pointing_the_same_way_are_0_degrees() {
+    if !gmsh_ready() {
+        return;
+    }
+    // A step: two flat faces both facing +Z, at different heights (coplanar-style).
+    let solid = Solid::cuboid([0.0; 3], [100.0, 20.0, 10.0])
+        .fuse(Solid::cuboid([0.0, 0.0, 10.0], [50.0, 20.0, 5.0]));
+    let part = part_of(&solid);
+    let ups: Vec<FaceId> = part
+        .faces
+        .iter()
+        .filter(|f| f.normal.is_some_and(|n| (n.z - 1.0).abs() < 1e-9))
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(ups.len(), 2, "{:?}", part.faces);
+    let p = measure(&part, &[Pick::Face(ups[0]), Pick::Face(ups[1])], None)
+        .unwrap()
+        .pair
+        .unwrap();
+    near(p.angle_degrees.unwrap(), 0.0, 1e-9);
+    // Opposite faces are still 0.
+    let top = face_with_normal(&part, [0.0, 0.0, 1.0]);
+    let bottom = face_with_normal(&part, [0.0, 0.0, -1.0]);
+    let p = measure(&part, &[Pick::Face(top), Pick::Face(bottom)], None)
+        .unwrap()
+        .pair
+        .unwrap();
+    near(p.angle_degrees.unwrap(), 0.0, 1e-9);
+}
+
+#[test]
+fn corners_are_exact_not_padded_bounding_boxes() {
+    if !gmsh_ready() {
+        return;
+    }
+    let part = part_of(&Solid::cuboid([1.25, -3.5, 7.125], [10.5, 20.25, 3.0]));
+    let topo = topology(&part).unwrap();
+    assert_eq!(topo.vertices.len(), 8);
+    for x in [1.25, 11.75] {
+        for y in [-3.5, 16.75] {
+            for z in [7.125, 10.125] {
+                assert!(
+                    topo.vertices.iter().any(|v| {
+                        (v.position[0] - x).abs() < 1e-12
+                            && (v.position[1] - y).abs() < 1e-12
+                            && (v.position[2] - z).abs() < 1e-12
+                    }),
+                    "no corner at ({x}, {y}, {z}): {:?}",
+                    topo.vertices
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn measuring_the_same_part_again_does_not_read_the_cad_file_again() {
+    if !gmsh_ready() {
+        return;
+    }
+    let part = part_of(&Solid::cuboid([0.0; 3], [100.0, 20.0, 10.0]));
+    let top = face_with_normal(&part, [0.0, 0.0, 1.0]);
+    // Another test using Gmsh at the same moment clears the shared model, which makes the
+    // next measurement read the file again; so allow a few tries. Never caching would
+    // fail every one of them.
+    let mut cached = false;
+    for _ in 0..10 {
+        measure(&part, &[], None).unwrap();
+        let before = cad_reads(&part);
+        assert!(before >= 1);
+        let m = measure(&part, &[Pick::Face(top)], None).unwrap();
+        near(m.items[0].area.unwrap(), 2000.0, 1e-9);
+        if cad_reads(&part) == before {
+            cached = true;
+            break;
+        }
+    }
+    assert!(cached, "every measurement read the CAD file again");
+    simplesim_mesh::wait_idle();
 }

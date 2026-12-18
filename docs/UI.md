@@ -100,7 +100,7 @@ SolidWorks defaults, all rebindable in Settings:
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
 - **Space** — orientation popup with a clickable view cube (faces, edges, corners).
-- Ctrl-click to add/remove faces; Alt-click hides a face while picking.
+- While an editor is open, clicking a face adds it, and clicking a picked face again removes it (like SolidWorks); Ctrl-click does the same. Outside an editor a plain click selects just that face and Ctrl-click adds or removes. Alt-click hides a face while picking.
 
 ## Right-click menus
 - On a face: add fixture here, add load here, measure, add to face group, hide.
@@ -130,6 +130,18 @@ edges and corners in the view (click again to remove; Done closes). The panel li
 that applies to the picks, in the display units; click a value or a copy button to copy it.
 Nothing picked: the whole part (volume, mass from the study's material, surface area, centre of
 mass). Same numbers from `simplesim-cli measure`.
+
+Angle conventions (same as SolidWorks, and the same in the app and the command line):
+- **Two flat faces:** the angle inside the material, 0 to 180 degrees (a box's neighbouring
+  faces: 90). Parallel faces are 0 whichever way they face (opposite faces of a block, or
+  the two same-facing faces of a step).
+- **Two straight edges or cylinder axes:** the sharper angle, 0 to 90.
+- **Flat face and a straight edge or axis:** the angle between the line and the plane,
+  0 to 90 (a line along the face is 0, one square to it is 90).
+- **Flat face and a circle:** the sharper angle between the face and the circle's plane,
+  0 to 90. Two circles: the same, between their planes.
+Corner positions are the corners' exact coordinates. The part is read from the CAD file
+once per measuring session; picking more things does not read it again.
 
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von

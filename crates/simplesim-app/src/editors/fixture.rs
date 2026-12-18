@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 
 use egui::Ui;
 use simplesim_core::{
-    Command, FaceId, Fixture, FixtureId, FixtureKind, PartId, Project, Study, Target,
+    Command, FaceGroupId, FaceId, Fixture, FixtureId, FixtureKind, PartId, Project, Study, Target,
 };
 
-use super::{Click, Verdict, face_box, fixture_names, header, next_name};
+use super::face_group;
+use super::{Click, Verdict, fixture_names, header, next_name};
 
 /// Which support the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,8 @@ pub struct FixtureEditor {
     pub name: String,
     /// The picked faces.
     pub faces: BTreeSet<FaceId>,
+    /// A face group of the part to use instead of the picked faces, if chosen.
+    pub group: Option<FaceGroupId>,
 }
 
 impl FixtureEditor {
@@ -95,40 +98,42 @@ impl FixtureEditor {
             support,
             name: next_name(support.base_name(), taken.iter().map(String::as_str)),
             faces: BTreeSet::new(),
+            group: None,
         }
     }
 
     /// The editor for an existing fixture. `None` if the fixture is not a Fixed or Roller
-    /// support on faces (other kinds are edited in a later version).
-    pub fn edit(_project: &Project, _study: &Study, fixture: &Fixture) -> Option<Self> {
+    /// support on faces or a face group (other kinds are edited in a later version).
+    pub fn edit(project: &Project, _study: &Study, fixture: &Fixture) -> Option<Self> {
         let support = SupportType::from_kind(&fixture.kind)?;
-        let Target::Faces { part, faces } = &fixture.target else {
-            return None;
+        let (part, faces, group) = match &fixture.target {
+            Target::Faces { part, faces } => (*part, faces.iter().copied().collect(), None),
+            Target::FaceGroup { group } => {
+                let g = project.face_group(*group)?;
+                (g.part, BTreeSet::new(), Some(*group))
+            }
+            _ => return None,
         };
         Some(Self {
             edit: Some(fixture.id),
-            part: Some(*part),
+            part: Some(part),
             support,
             name: fixture.name.clone(),
-            faces: faces.iter().copied().collect(),
+            faces,
+            group,
         })
     }
 
     /// The command OK applies: `AddFixture` for a new fixture, `UpdateFixture` for an
-    /// existing one. Refused (with the reason) until at least one face is picked.
-    pub fn command(&self, study: &Study) -> Verdict {
+    /// existing one. Refused (with the reason) until at least one face is picked or a face
+    /// group is chosen.
+    pub fn command(&self, project: &Project, study: &Study) -> Verdict {
         let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        if self.faces.is_empty() {
-            return Err("Pick at least one face in the 3D view.".into());
-        }
+        let target = face_group::target_of(project, part, &self.faces, self.group)?;
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the fixture a name.".into());
         }
-        let target = Target::Faces {
-            part,
-            faces: self.faces.iter().copied().collect(),
-        };
         let name = name.to_owned();
         let kind = self.support.kind();
         Ok(Some(match self.edit {
@@ -162,7 +167,13 @@ pub fn draw(
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut editor.name).desired_width(160.0));
     });
-    face_box(project, editor.part, &mut editor.faces, ui);
+    face_group::target_choice(
+        project,
+        editor.part,
+        &mut editor.faces,
+        &mut editor.group,
+        ui,
+    );
     click
 }
 
@@ -206,11 +217,11 @@ mod tests {
         let mut editor = FixtureEditor::new(doc.project(), study);
         assert_eq!(editor.name, "Fixed 1");
         assert_eq!(
-            editor.command(study),
+            editor.command(doc.project(), study),
             Err("Pick at least one face in the 3D view.".to_owned())
         );
         editor.faces.insert(FaceId(1));
-        assert!(matches!(editor.command(study), Ok(Some(_))));
+        assert!(matches!(editor.command(doc.project(), study), Ok(Some(_))));
     }
 
     #[test]
@@ -221,7 +232,7 @@ mod tests {
         let mut editor = FixtureEditor::new(doc.project(), &study);
         editor.faces.insert(FaceId(2));
         editor.faces.insert(FaceId(1));
-        let command = editor.command(&study).unwrap().unwrap();
+        let command = editor.command(doc.project(), &study).unwrap().unwrap();
         doc.apply(command).unwrap();
 
         let fixtures = &doc.project().fixture_cells[0].fixtures;
@@ -243,7 +254,8 @@ mod tests {
         let study = doc.active_study().unwrap().clone();
         let mut editor = FixtureEditor::new(doc.project(), &study);
         editor.faces.insert(FaceId(1));
-        doc.apply(editor.command(&study).unwrap().unwrap()).unwrap();
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
         let before = doc.project().clone();
 
         let fixture = doc.project().fixture_cells[0].fixtures[0].clone();
@@ -251,7 +263,7 @@ mod tests {
         assert_eq!(edit.edit, Some(fixture.id));
         edit.name = "Base".into();
         edit.faces.insert(FaceId(2));
-        let command = edit.command(&study).unwrap().unwrap();
+        let command = edit.command(doc.project(), &study).unwrap().unwrap();
         assert!(matches!(command, Command::UpdateFixture { .. }));
         doc.apply(command).unwrap();
         assert_eq!(doc.project().fixture_cells[0].fixtures.len(), 1);
@@ -269,7 +281,7 @@ mod tests {
         editor.faces.insert(FaceId(1));
         editor.name = "   ".into();
         assert_eq!(
-            editor.command(study),
+            editor.command(doc.project(), study),
             Err("Give the fixture a name.".to_owned())
         );
     }
@@ -284,7 +296,7 @@ mod tests {
         assert_eq!(editor.name, "Roller 1");
         assert_eq!(editor.support.title(), "Roller support");
         editor.faces.insert(FaceId(2));
-        let command = editor.command(&study).unwrap().unwrap();
+        let command = editor.command(doc.project(), &study).unwrap().unwrap();
         assert!(matches!(
             command,
             Command::AddFixture {
@@ -316,13 +328,15 @@ mod tests {
         let study = doc.active_study().unwrap().clone();
         let mut editor = FixtureEditor::new_of(doc.project(), &study, SupportType::Roller);
         editor.faces.insert(FaceId(1));
-        doc.apply(editor.command(&study).unwrap().unwrap()).unwrap();
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
 
         let fixture = doc.project().fixture_cells[0].fixtures[0].clone();
         let mut edit = FixtureEditor::edit(doc.project(), &study, &fixture).unwrap();
         assert_eq!(edit.support, SupportType::Roller);
         edit.faces.insert(FaceId(2));
-        doc.apply(edit.command(&study).unwrap().unwrap()).unwrap();
+        doc.apply(edit.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
         let fixtures = &doc.project().fixture_cells[0].fixtures;
         assert_eq!(fixtures.len(), 1);
         assert_eq!(fixtures[0].kind, FixtureKind::Roller);
@@ -334,7 +348,8 @@ mod tests {
         let study = doc.active_study().unwrap().clone();
         let mut fixed = FixtureEditor::new(doc.project(), &study);
         fixed.faces.insert(FaceId(1));
-        doc.apply(fixed.command(&study).unwrap().unwrap()).unwrap();
+        doc.apply(fixed.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
         let roller = FixtureEditor::new_of(doc.project(), &study, SupportType::Roller);
         assert_eq!(roller.name, "Roller 1");
         let fixed_again = FixtureEditor::new(doc.project(), &study);
@@ -347,7 +362,7 @@ mod tests {
         let study = doc.active_study().unwrap();
         let editor = FixtureEditor::new(doc.project(), study);
         assert_eq!(
-            editor.command(study),
+            editor.command(doc.project(), study),
             Err("Import a part first.".to_owned())
         );
     }

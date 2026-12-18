@@ -13,6 +13,7 @@ use simplesim_core::{FaceId, PartId};
 use super::render::{ContourParams, Renderer, Uniforms};
 use super::scene::{HOVER_TINT, NO_TINT, PartDisplay, ResultsSurface, SELECTED_TINT};
 use super::slice::Axis;
+use super::style::DisplayStyle;
 use super::symbols::{Symbol, symbol_vertices};
 use super::{StandardView, ViewEvent, ViewState};
 
@@ -36,8 +37,10 @@ struct SceneKey {
     part: Option<(PartId, usize)>,
     hover: Option<FaceId>,
     selected: BTreeSet<FaceId>,
+    hidden: BTreeSet<FaceId>,
     symbols: Vec<Symbol>,
     show_symbols: bool,
+    style: DisplayStyle,
     results_rev: u64,
     deformed: bool,
     scale_bits: u64,
@@ -93,8 +96,10 @@ impl ViewState {
                 .map(|(id, p)| (id, std::sync::Arc::as_ptr(&p.mesh) as usize)),
             hover: self.hover_face,
             selected: self.selected_faces.clone(),
+            hidden: self.hidden_faces.clone(),
             symbols: input.symbols.to_vec(),
             show_symbols: self.show_symbols,
+            style: self.style,
             results_rev: self.results_revision(),
             deformed: self.show_deformed,
             scale_bits: self.deform_scale.to_bits(),
@@ -104,6 +109,8 @@ impl ViewState {
                 .and(self.section_plane())
                 .map(|p| (p.axis, p.flip, p.offset.to_bits())),
         };
+        let (plan, note) = self.style.plan(self.results.is_some());
+        self.style_note = note;
         if self.gpu.key.as_ref() != Some(&key) {
             let mut tris;
             let mut lines = Vec::new();
@@ -115,6 +122,9 @@ impl ViewState {
                     surface = surface.with_section(res, plane);
                 }
                 tris = surface.vertices(&res.values);
+                if plan.mesh_edges {
+                    lines = surface.mesh_edge_vertices();
+                }
                 self.gpu.results_surface = Some(surface);
             } else {
                 self.gpu.results_surface = None;
@@ -123,19 +133,35 @@ impl ViewState {
                 if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
-                    tris = part.vertices(|f| {
-                        if selected.contains(&f) {
-                            SELECTED_TINT
-                        } else if hover == Some(f) {
-                            HOVER_TINT
-                        } else {
-                            NO_TINT
-                        }
-                    });
+                    tris = part.vertices_except(
+                        |f| {
+                            if selected.contains(&f) {
+                                SELECTED_TINT
+                            } else if hover == Some(f) {
+                                HOVER_TINT
+                            } else {
+                                NO_TINT
+                            }
+                        },
+                        &self.hidden_faces,
+                    );
+                    if plan.fill_only_marked {
+                        // Wireframe: only the selected and hovered faces stay filled.
+                        tris = tris
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .filter(|t| t[0].tint[3] > 0.0)
+                            .flatten()
+                            .copied()
+                            .collect();
+                    }
                     if self.show_symbols {
                         tris.extend(symbol_vertices(input.symbols, part.radius));
                     }
-                    lines = part.edge_vertices();
+                    if plan.cad_edges {
+                        lines = part.edge_vertices();
+                    }
                 }
             }
             renderer.set_geometry(device, &tris, &lines);
@@ -251,7 +277,7 @@ pub fn show(
     if view.results.is_none()
         && let (Some((o, d)), Some((_, part))) = (ray, input.part)
     {
-        picked = part.pick_clipped(o, d, view.section_plane().as_ref());
+        picked = part.pick_filtered(o, d, view.section_plane().as_ref(), &view.hidden_faces);
         hover = picked.map(|(_, f)| f);
     }
     if let Some(overlay) = view.measure.as_mut() {
@@ -281,8 +307,17 @@ pub fn show(
         view.hover_face = hover;
         ui.ctx().request_repaint();
     }
+    if response.clicked_by(PointerButton::Secondary) {
+        view.menu_face = if view.results.is_none() && input.part.is_some() {
+            picked.map(|(_, f)| f)
+        } else {
+            None
+        };
+        ui.ctx().request_repaint();
+    }
     if response.clicked_by(PointerButton::Primary) {
         let add = ui.input(|i| i.modifiers.command);
+        let hide = ui.input(|i| i.modifiers.alt);
         if view.results.is_some() {
             if let Some(p) = response.interact_pointer_pos()
                 && let Some((node, point)) = view.probe(ndc(p), aspect)
@@ -304,6 +339,7 @@ pub fn show(
                 part,
                 face: picked.map(|(_, f)| f),
                 add,
+                hide,
             });
         }
         ui.ctx().request_repaint();
@@ -332,7 +368,7 @@ pub fn show(
         (rect.width() * ppp).round() as u32,
         (rect.height() * ppp).round() as u32,
     ];
-    renderer.draw(&rs.device, &rs.queue, size, &uniforms, view.show_edges);
+    renderer.draw(&rs.device, &rs.queue, size, &uniforms);
     let texture = renderer.egui_texture(&rs.device, &mut rs.renderer.write());
     view.gpu.renderer = Some(renderer);
     if let Some(tex) = texture {
@@ -348,6 +384,15 @@ pub fn show(
         crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
     }
     draw_triad(&painter, rect, view);
+    if let Some(note) = view.style_note {
+        painter.text(
+            rect.center_bottom() + egui::vec2(0.0, -16.0),
+            Align2::CENTER_BOTTOM,
+            note,
+            FontId::proportional(14.0),
+            Color32::from_gray(if input.dark { 200 } else { 70 }),
+        );
+    }
     if let Some((text, problem)) = &input.message {
         let color = if *problem {
             Color32::from_rgb(200, 60, 60)

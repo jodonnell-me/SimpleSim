@@ -667,3 +667,185 @@ fn no_direction_along_the_normal_is_refused_in_2d() {
         )
     );
 }
+
+/// Pure shear in each material plane, with three different shear moduli (G12 = 5000,
+/// G13 = 4000, G23 = 3000 MPa), for the aligned directions and for tilted ones whose
+/// rotation matrix is not symmetric: the material stress τ (e_i ⊗ e_j + e_j ⊗ e_i) is
+/// applied as uniform tractions σ n on the six faces of a free box (held only against
+/// rigid motion), so the exact answer is the uniform strain with γ_ij = τ / G_ij in
+/// material axes and nothing else (Hooke's law, the definition of G_ij). With rigid
+/// motion removed by u(0) = 0, u_y = u_z = 0 at (L, 0, 0) and u_z = 0 at (0, W, 0), the
+/// displacement is u = G x with G = [[ε_xx, γ_xy, γ_xz], [0, ε_yy, γ_yz], [0, 0, ε_zz]]
+/// (world strains). Tet4 and Tet10 on distorted meshes, every node to 1e-9.
+#[test]
+fn pure_shear_in_each_material_plane_gives_tau_over_g() {
+    let o = values();
+    let m = ortho(o);
+    let g = [
+        [0.0, o.g12, o.g13],
+        [o.g12, 0.0, o.g23],
+        [o.g13, o.g23, 0.0],
+    ];
+    let tau = 20.0;
+    let size = [12.0, 9.0, 7.0];
+    let aligned = orient([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let tilted = orient(
+        [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0],
+        [2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0],
+    );
+    // The tilted rotation (rows = directions) is not symmetric.
+    assert!((tilted.direction1.z - tilted.direction3.x).abs() > 0.5);
+    for quadratic in [false, true] {
+        let mesh = box_mesh(size, [3, 3, 2], quadratic, 0.15);
+        let o0 = nearest(&mesh, [0.0, 0.0, 0.0]);
+        let ox = nearest(&mesh, [size[0], 0.0, 0.0]);
+        let oy = nearest(&mesh, [0.0, size[1], 0.0]);
+        let extra = [(o0, 0), (o0, 1), (o0, 2), (ox, 1), (ox, 2), (oy, 2)];
+        for or in [&aligned, &tilted] {
+            let d = [
+                [or.direction1.x, or.direction1.y, or.direction1.z],
+                [or.direction2.x, or.direction2.y, or.direction2.z],
+                [or.direction3.x, or.direction3.y, or.direction3.z],
+            ];
+            for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+                // World stress σ = τ (d_i ⊗ d_j + d_j ⊗ d_i) and strain ε = σ / (2 G_ij).
+                let sig: [[f64; 3]; 3] = std::array::from_fn(|p| {
+                    std::array::from_fn(|q| tau * (d[i][p] * d[j][q] + d[j][p] * d[i][q]))
+                });
+                let eps: [[f64; 3]; 3] =
+                    std::array::from_fn(|p| std::array::from_fn(|q| sig[p][q] / (2.0 * g[i][j])));
+                // Tractions on the faces 1 x=0, 2 x=L, 3 y=0, 4 y=W, 5 z=0, 6 z=H.
+                let mut loads = Vec::new();
+                for (axis, area) in [
+                    (0, size[1] * size[2]),
+                    (1, size[0] * size[2]),
+                    (2, size[0] * size[1]),
+                ] {
+                    for (sign, face) in [(-1.0, 2 * axis as u32 + 1), (1.0, 2 * axis as u32 + 2)] {
+                        let t: [f64; 3] = std::array::from_fn(|p| sign * sig[p][axis] * area);
+                        loads.push(force("Shear", PART, &[FaceId(face)], t));
+                    }
+                }
+                let r = solve_with_extra_constraints(
+                    &input(&mesh, &m, Some(or), &[], &loads, Dimension::Solid3d),
+                    &extra,
+                    &RunControl::new(),
+                )
+                .unwrap();
+                let gm = [
+                    [eps[0][0], 2.0 * eps[0][1], 2.0 * eps[0][2]],
+                    [0.0, eps[1][1], 2.0 * eps[1][2]],
+                    [0.0, 0.0, eps[2][2]],
+                ];
+                let mut worst = 0.0_f64;
+                for (p, u) in mesh.nodes.iter().zip(&r.displacement) {
+                    let want = mat_vec(&gm, *p);
+                    for k in 0..3 {
+                        worst = worst.max((u[k] - want[k]).abs());
+                    }
+                }
+                let scale = tau / g[i][j] * size[0];
+                println!(
+                    "pure shear {}{} q{quadratic} tilted {}: gamma = {:e}, worst {:e}",
+                    i + 1,
+                    j + 1,
+                    std::ptr::eq(or, &tilted),
+                    tau / g[i][j],
+                    worst / scale
+                );
+                assert!(
+                    worst < 1e-9 * scale,
+                    "{i}{j} q{quadratic}: {:e}",
+                    worst / scale
+                );
+                // And the stress is the applied one at every node.
+                for s in &r.stress {
+                    let want = [
+                        sig[0][0], sig[1][1], sig[2][2], sig[0][1], sig[1][2], sig[2][0],
+                    ];
+                    for k in 0..6 {
+                        assert!((s[k] - want[k]).abs() < 1e-7 * tau, "{s:?} vs {want:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Plane strain pull along u with material directions 1 and 2 in the plane at 30° from u
+/// (a full, non-diagonal in-plane D) and 3 along the normal. Hand result (Hooke's law in
+/// material axes with ε_33 = 0): σ11 = σ c², σ22 = σ s², τ12 = −σ c s,
+/// σ33 = E3 (ν13 σ11 / E1 + ν23 σ22 / E2), then ε11 = σ11/E1 − ν12 σ22/E1 − ν13 σ33/E1,
+/// ε22 = σ22/E2 − ν12 σ11/E1 − ν23 σ33/E2, γ12 = τ12/G12 (ν_ji/E_j = ν_ij/E_i), turned
+/// back to (u, v). Checked at every node (Tri3, Tri6) and σ_nn = σ33 at every node.
+#[test]
+fn plane_strain_pull_with_turned_material_axes() {
+    let o = values();
+    let m = ortho(o);
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [0.0, 1.0, 0.0],
+        v: [0.0, 0.0, 1.0],
+    };
+    let n = cross(frame.u, frame.v);
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let d1 = [0, 1, 2].map(|k| c * frame.u[k] + s * frame.v[k]);
+    let d2 = [0, 1, 2].map(|k| -s * frame.u[k] + c * frame.v[k]);
+    let or = orient(d1, d2);
+    assert!((dot(cross(d1, d2), n) - 1.0).abs() < 1e-12);
+    let (a, b, sigma) = (30.0, 8.0, 25.0);
+    let (s11, s22, t12) = (sigma * c * c, sigma * s * s, -sigma * c * s);
+    let s33 = o.e3 * (o.nu13 * s11 / o.e1 + o.nu23 * s22 / o.e2);
+    let e11 = s11 / o.e1 - o.nu12 * s22 / o.e1 - o.nu13 * s33 / o.e1;
+    let e22 = s22 / o.e2 - o.nu12 * s11 / o.e1 - o.nu23 * s33 / o.e2;
+    let g12 = t12 / o.g12;
+    let euu = e11 * c * c + e22 * s * s - g12 * c * s;
+    let evv = e11 * s * s + e22 * c * c + g12 * c * s;
+    let guv = 2.0 * (e11 - e22) * c * s + g12 * (c * c - s * s);
+    for quadratic in [false, true] {
+        let mesh = rect2d([8, 3], quadratic, frame, a, b);
+        let o0 = node_at(&mesh, &frame, [0.0, 0.0]);
+        let mut extra: Vec<(usize, usize)> = (0..mesh.nodes.len())
+            .filter(|&i| frame.to_local(mesh.nodes[i])[0].abs() < 1e-9)
+            .map(|i| (i, 0))
+            .collect();
+        extra.push((o0, 1));
+        let r = solve_with_extra_constraints(
+            &input(
+                &mesh,
+                &m,
+                Some(&or),
+                &[],
+                &[pull(frame.u.map(|k| k * sigma * b))],
+                Dimension::PlaneStrain,
+            ),
+            &extra,
+            &RunControl::new(),
+        )
+        .unwrap();
+        let mut worst = 0.0_f64;
+        for (p, u) in mesh.nodes.iter().zip(&r.displacement) {
+            let q = frame.to_local(*p);
+            let want = [euu * q[0], evv * q[1] + guv * q[0]];
+            let got = [dot(*u, frame.u), dot(*u, frame.v)];
+            worst = worst
+                .max((got[0] - want[0]).abs())
+                .max((got[1] - want[1]).abs());
+        }
+        let scale = (euu * a).abs();
+        println!(
+            "orthotropic plane strain q{quadratic}: worst {:e}, sigma_nn {s33}",
+            worst / scale
+        );
+        assert!(worst < 1e-9 * scale, "q{quadratic}: {:e}", worst / scale);
+        for st in &r.stress {
+            let sec = frame.stress_to_section(st);
+            assert!((sec[0] - sigma).abs() < 1e-7 * sigma, "{sec:?}");
+            assert!((sec[2] - s33).abs() < 1e-7 * sigma, "{sec:?} vs {s33}");
+            assert!(
+                sec[1].abs() < 1e-7 * sigma && sec[3].abs() < 1e-7 * sigma,
+                "{sec:?}"
+            );
+        }
+    }
+}

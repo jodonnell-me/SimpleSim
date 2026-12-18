@@ -213,10 +213,11 @@ fn run_with(
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();
-    if material.orthotropic.is_some() {
-        // Shown with the solve checks (and their hover) next to the mesh notes.
-        mesh.notes
-            .push(crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE.to_string());
+    let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
+    if material.orthotropic.is_some() && !mesh.notes.iter().any(|n| n == note) {
+        // Shown with the solve checks (and their hover) next to the mesh notes; once,
+        // even if the mesher hands back a mesh that already has it.
+        mesh.notes.push(note.to_string());
     }
     control.update(|p| {
         p.stage = Stage::Done;

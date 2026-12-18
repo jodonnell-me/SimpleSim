@@ -168,6 +168,25 @@ fn orthotropic_material_runs_with_the_criteria_note() {
             .any(|n| n == simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE)
     );
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    // Once only, even when the mesher hands back a mesh that already carries it.
+    let mut noted = mesh.clone();
+    noted
+        .notes
+        .push(simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE.to_string());
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(noted.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    let count = r
+        .mesh
+        .notes
+        .iter()
+        .filter(|n| *n == simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE)
+        .count();
+    assert_eq!(count, 1);
     // An isotropic run has no such note.
     let (s, study, _) = bar_study();
     let r = run_study(

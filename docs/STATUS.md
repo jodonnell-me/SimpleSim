@@ -1,16 +1,15 @@
 # Status
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
 
 ## Now
-**M3 — Trust (accuracy and speed proof) is done** (version 0.3.0). The owner makes the git
-tag `v0.3.0` on the GitHub Releases page (and the earlier `v0.1.0` / `v0.0.2` if still
-missing); the Release workflow then builds the Windows download. M2 is not done yet; when it
-is, it releases as 0.2.0.
-
-M3 was GitHub milestone "M3 Trust": issues #36–#46, #59, #63, #64, #70, #73 (PRs #47–#74). The
-confirming nightly run on main (run 50183481615) was green: 25 of 25 gated results inside
-their bands, the speed models up to 0.88 M unknowns (8.9 GB), and the FieldCraft comparison.
+**M2 — Everyday tools has started** (M3 = 0.3.0 is done; the owner tags `v0.3.0` on the
+Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0. Plan: GitHub milestone "M2 Everyday tools", issues #75–#85:
+- #75 solver gravity → #76 gravity editor
+- #77 built-in material library (~30) → #78 materials tab + personal user materials
+- #79 section view, #80 display styles + symbols, #81 max/min markers
+- #82 Space view cube + S-key shortcut box, #83 measure tool, #84 face groups + Ctrl/Alt-click
+- #85 screenshots draw the legend
 
 ## Done
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
@@ -157,6 +156,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-18 | Owner (M2): ~30 built-in materials (metals, plastics, 3D printing) with a public source per material, not MatWeb; section view = one plane normal to X/Y/Z with slider and flip; max/min = two labelled pins (hot-spot list stays M6); measure tool = everything in docs/UI.md; gravity = −Z 1 g default, ±X/±Y/±Z or opposite a picked face normal, multiple of g; display style, symbols on/off and max/min pins on/off are personal app settings; S-key pins are a personal setting; citations marked "to be checked" stay as they are. |
 | 2026-12-17 | Owner (M3): the ~1 M speed row is the bracket at 0.88 M unknowns (9.1 GB, fits 16 GB); the LE10 medium goes back to 480 k; the scoreboard notes that a 1 M thick plate does not fit 16 GB yet. Lower-precision or iterative solving goes to the M9 performance pass. |
 | 2026-12-17 | Owner: a task that fails review twice moves to an Opus agent (docs/WORKFLOW.md). The solver memory fix #64 goes to Opus directly. Owner (M3): fix solver memory in M3 so the ~1 M-unknown speed model fits (#64); the automatic-mesh guard stays at ~36 k nodes with a plain-English note when it keeps the mesh coarser than thin walls need (#59). |
 | 2026-12-17 | Owner (M3): MacNeal–Harder curved beam in-plane is gated against the closed-form curved-beam value 0.08856 (SimpleSim and two hand calculations agree to 0.05 %); the remembered paper value 0.08734 is recorded as unverified. Straight-bar twist uses Saint-Venant theory (0.0341) instead of the unverified paper value 0.03208. The default mesh must resolve thin walls (2–3 elements through the thickness), accepting slower runs on thin parts (#59). |

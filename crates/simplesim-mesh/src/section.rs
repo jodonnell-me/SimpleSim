@@ -33,10 +33,9 @@ use crate::fit::{
     EdgeFingerprintInput, V, add, cross, dot, edge_fingerprint, norm, scale, snapped, sub, unit,
 };
 use crate::import::{TempFile, cad_extension, open_solid};
+use crate::section_size::{COARSE_NOTE_2D, EdgeLine, GRADING, Spot, auto_size_2d};
 use crate::session::Session;
-use crate::volume::{
-    DEFAULT_CURVATURE, MESHING_SHARE, auto_size, check_cancel, check_settings, set_progress,
-};
+use crate::volume::{DEFAULT_CURVATURE, MESHING_SHARE, check_cancel, check_settings, set_progress};
 
 /// The message for an axisymmetric shape that does not lie on one side of its axis.
 pub const CROSSES_AXIS: &str = "The 2D shape crosses the axis. Pick another axis or cut plane.";
@@ -764,9 +763,14 @@ pub fn plane_from_axis(axis: &Axis) -> Option<SectionSource> {
 ///   (axisymmetric: origin on the axis, u radial, v along the axis). Triangles run
 ///   counter-clockwise in (u, v). Axisymmetric nodes within 1e-9 of the section size of
 ///   the axis are put exactly on it (r = 0).
-/// * Size: [`MeshSize::Auto`] uses [`auto_size`] of the shape's diagonal; `min_size` and
-///   `curvature` as in [`mesh_part`](crate::mesh_part).
-/// * `notes` carries the shape's notes (for example [`NOT_SYMMETRIC_NOTE`]).
+/// * Size: [`MeshSize::Auto`] starts from [`auto_size`](crate::auto_size) of the shape's
+///   diagonal, caps it at the narrowest width / 2.5 and makes the mesh finer close to
+///   curved edges (3 times the curvature setting's elements per full circle, growing away
+///   from the edge), within an element-count guard (see the `section_size` module).
+///   `Value { size }` is used as given. `min_size` and `curvature` as in
+///   [`mesh_part`](crate::mesh_part).
+/// * `notes` carries the shape's notes (for example [`NOT_SYMMETRIC_NOTE`]) and
+///   [`COARSE_NOTE_2D`] when the guard kept the automatic mesh coarser.
 /// * Progress and Cancel as in [`mesh_part`](crate::mesh_part): Cancel is checked between
 ///   the steps. The returned mesh has passed [`FeMesh::validate`].
 pub fn mesh_section(
@@ -791,7 +795,9 @@ pub fn mesh_section(
         check_cancel(control)?;
         set_progress(control, 0.1);
         let mut mesh = mesh_cut(s, &cut, settings, section.axis.is_some(), control)?;
-        mesh.notes = cut.notes;
+        let mut notes = cut.notes;
+        notes.append(&mut mesh.notes);
+        mesh.notes = notes;
         Ok(mesh)
     })?;
     check_cancel(control)?;
@@ -834,12 +840,29 @@ fn mesh_cut(
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
     let diag = outline_diagonal(&cut.edges).unwrap_or(cut.part_diag);
-    let size = match settings.size {
-        MeshSize::Auto => auto_size(diag),
-        MeshSize::Value { size } => size,
+    let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
+    let mut notes: Vec<String> = Vec::new();
+    let (size, spots) = match settings.size {
+        MeshSize::Auto => {
+            let lines: Vec<EdgeLine> = cut
+                .edges
+                .iter()
+                .map(|e| EdgeLine {
+                    pts: e.outline.iter().map(|p| cut.frame.to_local(*p)).collect(),
+                    curved: e.edge.kind != EdgeKind::Line,
+                })
+                .collect();
+            let area = total_area(s, &cut.faces)?;
+            let plan = auto_size_2d(&lines, area, diag, curvature);
+            if plan.coarse {
+                notes.push(COARSE_NOTE_2D.to_owned());
+            }
+            (plan.size, plan.spots)
+        }
+        MeshSize::Value { size } => (size, Vec::new()),
     };
     let min_size = settings.min_size.unwrap_or(size / 10.0).min(size);
-    let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
+    set_spot_field(s, &cut.frame, &spots, size, min_size)?;
     // Gmsh options persist between runs, so set every one we rely on.
     s.set_number("Mesh.MeshSizeMax", size)?;
     s.set_number("Mesh.MeshSizeMin", min_size)?;
@@ -874,7 +897,45 @@ fn mesh_cut(
     }
     check_cancel(control)?;
     let snap = axisymmetric.then_some(1e-9 * diag);
-    build_mesh(&xyz, &raw_tris, tri_n, &raw_lines, line_n, cut.frame, snap)
+    let mut mesh = build_mesh(&xyz, &raw_tris, tri_n, &raw_lines, line_n, cut.frame, snap)?;
+    mesh.notes = notes;
+    Ok(mesh)
+}
+
+/// Make the finer spots of the automatic 2D size Gmsh's background size: one ball per
+/// spot (its size inside, growing by [`GRADING`] of the distance to `size` outside), the
+/// smallest of them wins. Spots are never finer than `min_size`. Nothing is set without
+/// spots. The fields belong to the model, which `with_part` clears afterwards.
+fn set_spot_field(
+    s: &mut Session,
+    frame: &PlaneFrame,
+    spots: &[Spot],
+    size: f64,
+    min_size: f64,
+) -> Result<(), MeshError> {
+    let mut balls: Vec<f64> = Vec::with_capacity(spots.len());
+    for spot in spots {
+        let inner = spot.size.max(min_size);
+        if inner >= size {
+            continue;
+        }
+        let c = frame.to_world(spot.at);
+        let b = s.field_add("Ball")?;
+        s.field_set_number(b, "Radius", spot.radius)?;
+        s.field_set_number(b, "Thickness", (size - inner) / GRADING)?;
+        s.field_set_number(b, "VIn", inner)?;
+        s.field_set_number(b, "VOut", size)?;
+        s.field_set_number(b, "XCenter", c[0])?;
+        s.field_set_number(b, "YCenter", c[1])?;
+        s.field_set_number(b, "ZCenter", c[2])?;
+        balls.push(f64::from(b));
+    }
+    if balls.is_empty() {
+        return Ok(());
+    }
+    let min = s.field_add("Min")?;
+    s.field_set_numbers(min, "FieldsList", &balls)?;
+    s.field_set_as_background(min)
 }
 
 /// Convert Gmsh's nodes and elements into a 2D [`FeMesh`]: compact node numbers (in tag

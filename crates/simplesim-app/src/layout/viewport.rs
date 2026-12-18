@@ -51,13 +51,6 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             )),
         ),
     };
-    // The flat view of a 2D study draws the shape itself; the 3D part is not drawn.
-    let flat = app.view.flat;
-    let (part, message) = if flat {
-        (None, editors::section::display_message(app))
-    } else {
-        (part, message)
-    };
     let symbols = match (part, app.doc.active_study()) {
         (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
         _ => Vec::new(),
@@ -71,32 +64,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         dark: app.settings.dark,
         message,
     };
-    let shape = if flat {
-        editors::section::displayed_shape(app)
-    } else {
-        None
-    };
-    if let Some(shape) = &shape {
-        crate::view3d::section2d::apply_fit(&mut app.view, area, shape);
-    }
     let response = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
-    if let Some(shape) = &shape {
-        let painter = ui.painter_at(area);
-        crate::view3d::section2d::draw_flat(
-            &painter,
-            &app.view.camera,
-            area,
-            shape,
-            crate::view3d::section2d::Marks {
-                clear: app.view.showing_results(),
-                ..Default::default()
-            },
-            app.settings.dark,
-        );
-    } else if let Some(preview) = editors::section::preview(app) {
-        let painter = ui.painter_at(area);
-        crate::view3d::section2d::draw_preview(&painter, &app.view.camera, area, &preview);
-    }
     if app.view.menu_face.is_some() {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
@@ -180,7 +148,6 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     if animate.clicked() {
         app.view.animate = !app.view.animate;
     }
-    crate::layout::spin_button::show(app, ui);
     if ui
         .add(Button::new(
             RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),

@@ -124,21 +124,6 @@ impl Camera {
         self.rot = Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize();
     }
 
-    /// Looks along any direction (keeps the target and zoom): `back` points from the
-    /// target towards the viewer and `up` is screen up. `up` is made square to `back`;
-    /// when the two are parallel (or either is zero) another up is chosen.
-    pub fn look_along(&mut self, back: Vec3, up: Vec3) {
-        let Some(back) = back.try_normalize() else {
-            return;
-        };
-        let up = (up - back * up.dot(back))
-            .try_normalize()
-            .or_else(|| (Vec3::Z - back * back.z).try_normalize())
-            .unwrap_or(Vec3::Y);
-        let right = up.cross(back);
-        self.rot = Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize();
-    }
-
     /// Frames a bounding sphere in a viewport of the given aspect ratio (width / height)
     /// so the whole sphere is visible.
     pub fn fit(&mut self, center: Vec3, radius: f32, aspect: f32) {

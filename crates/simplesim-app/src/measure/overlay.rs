@@ -77,7 +77,7 @@ impl Overlay {
 }
 
 /// World to screen for one frame.
-pub(crate) struct Projector {
+struct Projector {
     view_proj: Mat4,
     centre: Pos2,
     half: Vec2,
@@ -86,7 +86,7 @@ pub(crate) struct Projector {
 }
 
 impl Projector {
-    pub(crate) fn new(camera: &Camera, rect: Rect, aspect: f32) -> Self {
+    fn new(camera: &Camera, rect: Rect, aspect: f32) -> Self {
         Self {
             view_proj: camera.view_proj(aspect),
             centre: rect.center(),
@@ -97,7 +97,7 @@ impl Projector {
     }
 
     /// Screen position and depth along the view direction (mm); `None` behind the eye.
-    pub(crate) fn project(&self, p: Vec3) -> Option<(Pos2, f32)> {
+    fn project(&self, p: Vec3) -> Option<(Pos2, f32)> {
         let clip = self.view_proj * p.extend(1.0);
         if clip.w <= 1e-6 {
             return None;
@@ -114,7 +114,7 @@ impl Projector {
 }
 
 /// Distance from `p` to the segment `a`-`b` (screen pixels) and where along it (0 to 1).
-pub(crate) fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> (f32, f32) {
+fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> (f32, f32) {
     let ab = b - a;
     let len2 = ab.length_sq();
     let t = if len2 <= 1e-12 {

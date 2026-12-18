@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Key, Modifiers};
 use simplesim_core::run::{Progress, RunControl, RunResults};
 use simplesim_core::{Command, MeshSettings, Project, StudyId};
-use simplesim_solver::{RunError, run_study, run_study_2d};
+use simplesim_solver::{RunError, run_study};
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
@@ -89,7 +89,14 @@ impl RunWorker {
         let project = project.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = solve_study(&project, study, &worker_control);
+            let result = run_study(
+                &project,
+                study,
+                |part, settings, ctl| {
+                    simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+                },
+                &worker_control,
+            );
             // The window may have closed the run already: nobody is listening then.
             let _ = tx.send(result);
         });
@@ -190,37 +197,6 @@ impl RunWorker {
     }
 }
 
-/// Solves `study` of `project` on this thread: 3D studies with the part mesher, 2D studies
-/// (plane stress, plane strain, axisymmetric) with the section mesher. Used by the
-/// background run and by `simplesim --screenshot --run`.
-pub fn solve_study(
-    project: &Project,
-    study: StudyId,
-    control: &RunControl,
-) -> Result<RunResults, RunError> {
-    let is_2d = project.study(study).is_some_and(|s| s.dimension.is_2d());
-    if is_2d {
-        run_study_2d(
-            project,
-            study,
-            |part, section, settings, ctl| {
-                simplesim_mesh::mesh_section(part, section, settings, ctl)
-                    .map_err(|e| e.to_string())
-            },
-            control,
-        )
-    } else {
-        run_study(
-            project,
-            study,
-            |part, settings, ctl| {
-                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-            },
-            control,
-        )
-    }
-}
-
 /// Seconds as plain English for the progress strip: "Elapsed 12 s".
 pub fn elapsed_text(elapsed: Duration) -> String {
     format!("Elapsed {} s", elapsed.as_secs())
@@ -291,7 +267,6 @@ impl SimpleSimApp {
             Action::PlotPrincipalP2 => self.select_plot(Plot::PrincipalP2),
             Action::PlotPrincipalP3 => self.select_plot(Plot::PrincipalP3),
             Action::PlotTresca => self.select_plot(Plot::Tresca),
-            Action::Plot2d(plot) => self.select_plot(plot),
             _ => {}
         }
     }

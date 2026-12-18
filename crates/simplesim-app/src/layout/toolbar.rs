@@ -7,7 +7,6 @@ use egui_phosphor::regular as icons;
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
-use crate::results::Plot;
 
 /// One button. `action: None` means the button is greyed ("Coming in a later version").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,28 +61,7 @@ pub fn groups() -> Vec<Group> {
                     icons::UPLOAD_SIMPLE,
                     Some(Action::ImportPart),
                 ))],
-                vec![Entry::Menu {
-                    label: "New study",
-                    icon: icons::PLUS_SQUARE,
-                    items: vec![
-                        button("Static (3D)", icons::CUBE, Some(Action::NewStudy3d)),
-                        button(
-                            "Static 2D — plane stress (thin plate)",
-                            icons::SQUARE,
-                            Some(Action::NewStudyPlaneStress),
-                        ),
-                        button(
-                            "Static 2D — plane strain (long body)",
-                            icons::RECTANGLE,
-                            Some(Action::NewStudyPlaneStrain),
-                        ),
-                        button(
-                            "Static 2D — axisymmetric (round body)",
-                            icons::CYLINDER,
-                            Some(Action::NewStudyAxisymmetric),
-                        ),
-                    ],
-                }],
+                vec![Entry::Button(button("New study", icons::PLUS_SQUARE, None))],
             ],
         },
         Group {
@@ -173,31 +151,6 @@ pub fn groups() -> Vec<Group> {
                             "Tresca stress (max shear)",
                             icons::SCISSORS,
                             Some(Action::PlotTresca),
-                        ),
-                        button(
-                            "Hoop stress (around the axis)",
-                            icons::CIRCLE_DASHED,
-                            Some(Action::Plot2d(Plot::HoopStress)),
-                        ),
-                        button(
-                            "Radial stress",
-                            icons::ARROWS_OUT_LINE_HORIZONTAL,
-                            Some(Action::Plot2d(Plot::RadialStress)),
-                        ),
-                        button(
-                            "Axial stress",
-                            icons::ARROWS_OUT_LINE_VERTICAL,
-                            Some(Action::Plot2d(Plot::AxialStress)),
-                        ),
-                        button(
-                            "Stress in the u direction",
-                            icons::ARROW_RIGHT,
-                            Some(Action::Plot2d(Plot::StressU)),
-                        ),
-                        button(
-                            "Stress in the v direction",
-                            icons::ARROW_UP_RIGHT,
-                            Some(Action::Plot2d(Plot::StressV)),
                         ),
                         button(
                             "Factor of safety",
@@ -325,6 +278,7 @@ mod tests {
             "Compare",
             "Diagram",
             "Hinge",
+            "New study",
             "Remote load",
             "Torque",
         ];
@@ -363,8 +317,6 @@ mod tests {
             "Gravity",
             "Mesh",
             "Face group",
-            "New study",
-            "Static (3D)",
             "Run",
             "Stop",
             "Plot",

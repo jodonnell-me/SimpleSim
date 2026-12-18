@@ -19,7 +19,6 @@ pub mod reimport;
 pub mod results;
 pub mod run;
 pub mod screenshot;
-pub mod screenshot2d;
 pub mod settings;
 pub mod shortcut_box;
 pub mod status;

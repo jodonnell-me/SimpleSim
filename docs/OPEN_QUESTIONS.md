@@ -15,5 +15,9 @@ Decisions still to make. Claude adds to this list; the owner answers.
 4. ~~**Icons.**~~ Answered 2026-12-17: Phosphor icons (MIT).
 5. **Example tour scripts.** Wording and steps for each guided tour (M8).
 6. ~~**Gmsh version.**~~ Answered 2026-12-17: pin 4.13.1.
-7. **2D section workflow.** Exactly how the user picks the 2D section (plane through the
-   part, flat face, which side of the axis) — Claude proposes a mock-up in M4.
+7. ~~**2D section workflow.**~~ Answered 2026-12-18 (mock-up `docs/ui/m4-2d-section-mockup.png`):
+   a plane through the part or a flat face; the user always picks the axis for
+   axisymmetric (X/Y/Z through the origin, round face or straight edge); the far half is
+   dropped automatically and a shape that crosses the axis is refused; results flat plus
+   "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality (draft and high-quality triangles); M4 ships
+   as 0.4.0; no new dependency.

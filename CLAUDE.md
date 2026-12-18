@@ -8,8 +8,12 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
   1. accuracy trade-offs (anything that could make results less accurate),
   2. GUI layout or look changes that differ from [docs/UI.md](docs/UI.md),
   3. new dependencies or licences.
-- Agent roles and the build → review → merge loop: [docs/WORKFLOW.md](docs/WORKFLOW.md).
-  A task that fails review twice moves to an Opus agent (owner decision 2026-12-17).
+- Team (owner decision 2026-12-18): **Opus builder** for complex numerical/geometric work,
+  file formats and accuracy root-causes; **Sonnet builders** (main builders, in parallel);
+  **Haiku scribe** for docs and pictures (no code); **Sonnet reviewers** for every PR
+  (Opus-built PRs are also reviewed by the orchestrator). A Sonnet task that fails review
+  twice moves to the Opus builder. Roles and the build → review → merge loop:
+  [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
 ## Working with the owner
 - **Ask before assuming.** The owner prefers many clear, multiple-choice questions when

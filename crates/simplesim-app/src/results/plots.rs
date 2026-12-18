@@ -261,6 +261,7 @@ mod tests {
 
     fn results(von_mises: Vec<f64>, yield_strength: Option<f64>) -> RunResults {
         RunResults {
+            dimension: simplesim_core::Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
             mesh: Arc::new(FeMesh::default()),

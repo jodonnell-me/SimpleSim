@@ -2,6 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Plan for 2D studies agreed: pick the 2D shape with a plane through the part or a flat face; for round parts you pick the axis yourself; results can be spun into 3D. Mock-up in `docs/ui/m4-2d-section-mockup.png`.
+- Project files are now file version 2: 2D sections remember the edges of their shape, so fixtures and loads stay on the same edges when the section changes. Older files open as before and are upgraded when saved; a file saved by this version needs this version or newer to open.
+- Groundwork for 2D studies (plane stress, plane strain, axisymmetric): a 2D study and its section can be made in one step (one undo), and the project checks give plain messages for forces that point out of the section plane, gravity that is not along the symmetry axis of an axisymmetric study, edges that are not on the section, and section directions that are not set up correctly. Nothing in the app uses this yet.
+
 ## v0.3.1 — M2 Everyday tools (2026-12-18)
 - `simplesim --screenshot` now draws the colour legend (bottom right) for a solved project, at true size by default. Set `SIMPLESIM_DEFORMED=1` to show the deformed shape with its "Shown N× larger" label, so benchmark pictures explain themselves.
 - Materials tab: the list is grouped (metals, plastics, 3D printing, My materials) and search covers them all. New material, or Copy and edit on any built-in material, makes your own material with checked values (for example "Poisson's ratio must be between 0 and 0.5"). My materials is kept on this computer and shared by all projects; Edit and Delete work on your own materials. A project keeps the values it copied when you assign a material.

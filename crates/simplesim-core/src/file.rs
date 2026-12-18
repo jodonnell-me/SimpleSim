@@ -28,6 +28,10 @@
 //!    `format_version`), and add one arm for it in [`migrate`].
 //! 3. Commit a sample file saved by the old version in `tests/data/` (the existing
 //!    `format_v1_sample.ssim` stays) and add a test that opens it and checks key values.
+//!
+//! Version history:
+//! - 1: first version.
+//! - 2: sections store their edges (`Section::edges`); v1 sections get an empty list.
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -247,7 +251,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
 }
 
 /// Upgrades project JSON from format version `from` to [`FORMAT_VERSION`], one step at a
-/// time. Version 1 is the first version, so there is nothing to do yet.
+/// time.
 fn migrate(mut value: Value, from: u32) -> Result<Value, FileError> {
     let mut version = from;
     while version < FORMAT_VERSION {
@@ -258,12 +262,30 @@ fn migrate(mut value: Value, from: u32) -> Result<Value, FileError> {
 }
 
 /// Upgrades project JSON from `version` to `version + 1`. Add one arm per format bump.
-#[allow(clippy::match_single_binding)] // grows one arm per format bump
-fn migrate_one_step(_value: Value, version: u32) -> Result<Value, FileError> {
+fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
     match version {
-        // 1 => migrate_v1_to_v2(_value),   (example for the next format bump)
+        1 => migrate_v1_to_v2(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
     }
+}
+
+/// Version 2 stores the edges of each 2D section. Version 1 files did not, so every
+/// section gets an empty edge list ("not known yet"); the app works the edges out again
+/// from the part when the section is next updated.
+fn migrate_v1_to_v2(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    if let Some(sections) = obj.get_mut("sections").and_then(Value::as_array_mut) {
+        for section in sections {
+            let s = section.as_object_mut().ok_or_else(|| {
+                FileError::Damaged("A section in the project file could not be read.".into())
+            })?;
+            s.entry("edges").or_insert_with(|| Value::Array(Vec::new()));
+        }
+    }
+    obj.insert("format_version".into(), Value::from(2u32));
+    Ok(value)
 }

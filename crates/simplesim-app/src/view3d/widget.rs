@@ -603,6 +603,7 @@ mod tests {
             mid: Vec::new(),
             face_tris: BTreeMap::from([(FaceId(1), tris)]),
             notes: Vec::new(),
+            ..Default::default()
         }
     }
 

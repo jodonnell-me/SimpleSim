@@ -12,9 +12,9 @@
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
-│ Work tree    │ Part info     [scale][section][style][sym] │ [Results][Agent][Props][Mat] │
-│ ▸ Part       │ [deformed][fit][max/min]            ⬡cube  │                              │
-│ ▸ Material   │                                    (corner)│  tab content                 │
+│ Work tree    │ Part info [sym][deformed]…[iso] [cube]     │ [Results][Agent][Props][Mat] │
+│ ▸ Part       │ (left)   (buttons centred)    (top right)  │                              │
+│ ▸ Material   │                                            │  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
 │ ▸ Loads      │                                            │                              │
 │ ▸ Mesh       │                                            │                              │
@@ -53,9 +53,16 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 
 ## Centre: 3D viewport
 - **Part info** (top left): part name, material, study status.
-- **Heads-up buttons** (top): scale readout/options, section view, display style (shaded /
+- **Heads-up buttons** (top, **centred** on the width of the view): scale readout/options, section view, display style (shaded /
   with edges / wireframe / mesh), show/hide load and fixture symbols, deformed shape on/off
-  with scale, zoom to fit, max/min markers, isometric view, view cube button.
+  with scale, zoom to fit, max/min markers, isometric view. The row is centred whatever the
+  number of buttons. On a narrow window it moves right so it never covers the part info
+  (kept a small gap from it); if it still does not fit it goes on a line of its own below the
+  part info, centred (and still clear of the top right). The top right stays free for the
+  Section panel, the Iso / clip panel and the corner view cube; the row keeps clear of
+  whichever panel is open. The work tree overlay starts below the part info and does not
+  move with the row, except that when the row wraps onto its own line the overlay moves down
+  by the row's height.
 - **Corner cube** (top right of the 3D view, always shown): a small view cube that turns
   with the model. Click a face, edge or corner to look at it; drag it with the left mouse
   button to turn the model live (left/right about Z, up/down to tilt; Z stays up, the same

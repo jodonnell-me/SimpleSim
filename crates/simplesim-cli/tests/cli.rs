@@ -595,3 +595,41 @@ fn solve_explains_what_is_missing() {
     assert_eq!(code(&o), 1);
     assert!(stderr(&o).contains("Nope"), "{}", stderr(&o));
 }
+
+#[test]
+fn solve_includes_the_weight_of_a_gravity_load() {
+    if !gmsh_ready() {
+        return;
+    }
+    use simplesim_core::*;
+    let dir = TempDir::new().unwrap();
+    let path = box_project(dir.path(), false);
+    // The same load the app's Gravity editor makes: down, 1 g, on the whole part.
+    let mut session = Session::new(simplesim_core::file::open(&path).unwrap());
+    let study = session.project().studies[0].id;
+    session
+        .apply(Command::AddLoad {
+            study,
+            name: "Gravity 1 g, down".into(),
+            target: Target::Body,
+            kind: LoadKind::Gravity {
+                acceleration: Vec3::new(0.0, 0.0, -9810.0),
+            },
+        })
+        .unwrap();
+    simplesim_core::file::save(session.project(), &path).unwrap();
+
+    let o = cli(&["solve", s(&path)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    let applied = vector_line(&text, "Applied load total");
+    let reaction = vector_line(&text, "Reaction total");
+    // Weight = density × volume × g = 7.85e-9 t/mm³ × 20 000 mm³ × 9810 mm/s² ≈ 1.5402 N.
+    let weight = 7.85e-9 * 20_000.0 * 9810.0;
+    assert!((applied[2] + weight).abs() < 1e-5, "{text}");
+    assert!((applied[0] - 1000.0).abs() < 1e-6, "{text}");
+    for k in 0..3 {
+        assert!((applied[k] + reaction[k]).abs() < 1e-3, "{text}");
+    }
+    assert!(text.contains("\u{2713} Forces balance ("), "{text}");
+}

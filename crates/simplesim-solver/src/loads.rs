@@ -10,6 +10,7 @@
 //! 1985, 1129-1148, degree 4).
 
 use crate::SolveError;
+use crate::element::{self, MAX_NN};
 use simplesim_core::run::Point;
 use std::collections::HashMap;
 
@@ -213,6 +214,78 @@ pub(crate) fn add_face_load(
     Ok(area)
 }
 
+/// Adds the consistent nodal forces of a uniform body force per unit volume `b`
+/// (N/mm³; for gravity b = ρ a, ρ in t/mm³ and a in mm/s²) over every element:
+/// f_i = ∫ N_i b dV (Zienkiewicz & Taylor, 7th ed., ch. 2, "body forces"; ch. 9 for the
+/// isoparametric volume element dV = det J dξ dη dζ). `conn` holds `nn` nodes per element
+/// (corners, then mid-edge nodes). For a straight Tet4 this is b V / 4 per corner; for a
+/// straight Tet10 the corners get −b V / 20 and the mid-edges b V / 5 (Zienkiewicz &
+/// Taylor, ch. 9; Cook et al., *Concepts and Applications of Finite Element Analysis*,
+/// 4th ed., consistent nodal loads of the quadratic tetrahedron). A curved Tet10 has
+/// N_i det J of degree 5, so the integral uses a 4 x 4 x 4 Gauss–Legendre rule on the
+/// collapsed (Duffy) cube, exact to degree 7 after the collapse's Jacobian (Stroud,
+/// *Approximate Calculation of Multiple Integrals*, 1971, conical product rules). The
+/// nodes of Gauss–Legendre n = 4 are ±0.3399810435848563, ±0.8611363115940526 with
+/// weights 0.6521451548625461 and 0.3478548451374539 (Abramowitz & Stegun table 25.4).
+/// Returns the volume (mm³).
+pub(crate) fn add_body_force(
+    nodes: &[Point],
+    conn: &[usize],
+    nn: usize,
+    b: [f64; 3],
+    f: &mut [f64],
+) -> Result<f64, SolveError> {
+    const GP: [(f64, f64); 4] = [
+        (-0.861_136_311_594_052_6, 0.347_854_845_137_453_9),
+        (-0.339_981_043_584_856_3, 0.652_145_154_862_546_1),
+        (0.339_981_043_584_856_3, 0.652_145_154_862_546_1),
+        (0.861_136_311_594_052_6, 0.347_854_845_137_453_9),
+    ];
+    // (volume coordinates, weight incl. dV factors) of the rule on the reference tet.
+    let mut rule: Vec<([f64; 4], f64)> = Vec::new();
+    if nn == 4 {
+        rule.push(([0.25; 4], 1.0 / 6.0));
+    } else {
+        // x = u, y = v (1 − u), z = w (1 − u)(1 − v); dx dy dz = (1 − u)² (1 − v) du dv dw.
+        for (gu, wu) in GP {
+            let u = 0.5 * (gu + 1.0);
+            for (gv, wv) in GP {
+                let v = 0.5 * (gv + 1.0);
+                for (gw, ww) in GP {
+                    let w = 0.5 * (gw + 1.0);
+                    let (x, y, z) = (u, v * (1.0 - u), w * (1.0 - u) * (1.0 - v));
+                    rule.push((
+                        [1.0 - x - y - z, x, y, z],
+                        0.125 * wu * wv * ww * (1.0 - u) * (1.0 - u) * (1.0 - v),
+                    ));
+                }
+            }
+        }
+    }
+    let mut volume = 0.0;
+    for el in conn.chunks_exact(nn) {
+        let mut x = [[0.0; 3]; MAX_NN];
+        for (i, &n) in el.iter().enumerate() {
+            x[i] = nodes[n];
+        }
+        for (l, w) in &rule {
+            let (det, _) = element::gradients(nn, &x, l).ok_or_else(|| {
+                SolveError::Numerical(
+                    "An element is inverted, so its weight cannot be found.".into(),
+                )
+            })?;
+            let n = element::shape_values(nn, l);
+            volume += w * det;
+            for (i, &node) in el.iter().enumerate() {
+                for k in 0..3 {
+                    f[3 * node + k] += w * det * n[i] * b[k];
+                }
+            }
+        }
+    }
+    Ok(volume)
+}
+
 /// The offset of `x` from the axis (perpendicular to the unit direction `axis`) and its
 /// squared length.
 fn perp_offset(x: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> ([f64; 3], f64) {
@@ -319,6 +392,117 @@ mod tests {
                 assert!(force[k].abs() < 1e-10 * t / radius, "force {force:?}");
             }
             assert!((moment - t).abs() < 1e-10 * t, "moment {moment} vs {t}");
+        }
+    }
+
+    /// Mono-variable polynomial (coefficients, lowest power first) product.
+    fn pmul(a: &[f64], b: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; a.len() + b.len() - 1];
+        for (i, x) in a.iter().enumerate() {
+            for (j, y) in b.iter().enumerate() {
+                out[i + j] += x * y;
+            }
+        }
+        out
+    }
+
+    fn factorial(n: usize) -> f64 {
+        (1..=n).map(|i| i as f64).product()
+    }
+
+    /// Integral over the unit tetrahedron of the product of three one-variable polynomials
+    /// in X, Y, Z, from the exact monomial formula
+    /// int X^p Y^q Z^r dV = p! q! r! / (p + q + r + 3)! (Eisenberg & Malvern, "On finite
+    /// element integration in natural co-ordinates", Int. J. Numer. Meth. Eng. 7, 1973).
+    fn tet_integral(px: &[f64], py: &[f64], pz: &[f64]) -> f64 {
+        let mut sum = 0.0;
+        for (p, cx) in px.iter().enumerate() {
+            for (q, cy) in py.iter().enumerate() {
+                for (r, cz) in pz.iter().enumerate() {
+                    sum += cx * cy * cz * factorial(p) * factorial(q) * factorial(r)
+                        / factorial(p + q + r + 3);
+                }
+            }
+        }
+        sum
+    }
+
+    /// A Tet10 whose nodes are the exact image of the unit tetrahedron under the quadratic
+    /// map x_k = X_k (1 + c_k X_k) (so a curved element whose Jacobian is
+    /// det = prod (1 + 2 c_k X_k), of degree 3). The isoparametric element reproduces a
+    /// quadratic map exactly, so the true volume and moments are known in closed form.
+    /// The nodal forces of a body force e_k must give: sum f = V and sum f x_k =
+    /// int x_k dV, both to 1e-12 (the integrand N det is of degree 5).
+    #[test]
+    fn curved_tet10_body_force_moments_are_exact() {
+        let c = [0.3, -0.2, 0.25];
+        let map = |p: [f64; 3]| -> [f64; 3] { std::array::from_fn(|k| p[k] * (1.0 + c[k] * p[k])) };
+        let mut xs: Vec<[f64; 3]> = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        for [a, b] in simplesim_core::run::TET_EDGES {
+            let m = std::array::from_fn(|k| 0.5 * (xs[a][k] + xs[b][k]));
+            xs.push(m);
+        }
+        let nodes: Vec<[f64; 3]> = xs.iter().map(|&p| map(p)).collect();
+        let conn: Vec<usize> = (0..10).collect();
+        // d_k = 1 + 2 c_k t; g_k = t (1 + c_k t)
+        let d: Vec<Vec<f64>> = c.iter().map(|ck| vec![1.0, 2.0 * ck]).collect();
+        let g: Vec<Vec<f64>> = c.iter().map(|ck| vec![0.0, 1.0, *ck]).collect();
+        let volume = tet_integral(&d[0], &d[1], &d[2]);
+        for k in 0..3 {
+            let mut b = [0.0; 3];
+            b[k] = 1.0;
+            let mut f = vec![0.0; 30];
+            let v = add_body_force(&nodes, &conn, 10, b, &mut f).unwrap();
+            assert!(
+                (v - volume).abs() < 1e-12 * volume,
+                "volume {v} vs {volume}"
+            );
+            let total: f64 = (0..10).map(|i| f[3 * i + k]).sum();
+            assert!((total - volume).abs() < 1e-12 * volume);
+            let moment: f64 = (0..10).map(|i| f[3 * i + k] * nodes[i][k]).sum();
+            let mut polys = [d[0].clone(), d[1].clone(), d[2].clone()];
+            polys[k] = pmul(&g[k], &d[k]);
+            let want = tet_integral(&polys[0], &polys[1], &polys[2]);
+            assert!(
+                (moment - want).abs() < 1e-12,
+                "direction {k}: moment {moment} vs {want}"
+            );
+        }
+    }
+
+    /// Straight tetrahedra: Tet4 gives V/4 per corner; Tet10 gives -V/20 per corner and
+    /// V/5 per mid-edge node (Zienkiewicz & Taylor, ch. 9).
+    #[test]
+    fn straight_elements_have_the_textbook_nodal_weights() {
+        let mut xs: Vec<[f64; 3]> = vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.5, 0.5, 4.0],
+        ];
+        let v = 2.0 * 3.0 * 4.0 / 6.0;
+        let mut f4 = vec![0.0; 12];
+        add_body_force(&xs, &[0, 1, 2, 3], 4, [0.0, 0.0, 1.0], &mut f4).unwrap();
+        for i in 0..4 {
+            assert!((f4[3 * i + 2] - v / 4.0).abs() < 1e-13);
+        }
+        for [a, b] in simplesim_core::run::TET_EDGES {
+            let m = std::array::from_fn(|k| 0.5 * (xs[a][k] + xs[b][k]));
+            xs.push(m);
+        }
+        let conn: Vec<usize> = (0..10).collect();
+        let mut f10 = vec![0.0; 30];
+        add_body_force(&xs, &conn, 10, [0.0, 0.0, 1.0], &mut f10).unwrap();
+        for i in 0..4 {
+            assert!((f10[3 * i + 2] + v / 20.0).abs() < 1e-13, "corner {i}");
+        }
+        for i in 4..10 {
+            assert!((f10[3 * i + 2] - v / 5.0).abs() < 1e-13, "mid {i}");
         }
     }
 }

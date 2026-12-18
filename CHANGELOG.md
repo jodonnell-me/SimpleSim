@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased (M2)
+- Materials tab: the list is grouped (metals, plastics, 3D printing, My materials) and search covers them all. New material, or Copy and edit on any built-in material, makes your own material with checked values (for example "Poisson's ratio must be between 0 and 0.5"). My materials is kept on this computer and shared by all projects; Edit and Delete work on your own materials. A project keeps the values it copied when you assign a material.
 - Built-in material library of 32 materials in three groups (metals, plastics, 3D printing). Each one names its public source; hover the values to read it. Values marked "typical value, to be checked" have not yet been compared with the named source.
 - The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app follows in a later step. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
 

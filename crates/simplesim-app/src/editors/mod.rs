@@ -120,6 +120,10 @@ pub struct Setup {
     pub editor: Option<Editor>,
     /// The search text of the Materials tab.
     pub material_filter: String,
+    /// The personal library ("My materials"), loaded when the app starts.
+    pub user_library: crate::user_materials::UserLibrary,
+    /// The material editor open in the Materials tab, if any.
+    pub material_editor: Option<crate::user_materials::MaterialEditor>,
 }
 
 impl Setup {

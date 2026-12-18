@@ -18,4 +18,5 @@ pub mod screenshot;
 pub mod settings;
 pub mod status;
 pub mod summary;
+pub mod user_materials;
 pub mod view3d;

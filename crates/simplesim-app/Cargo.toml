@@ -24,6 +24,7 @@ bytemuck.workspace = true
 glam.workspace = true
 rfd.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 simplesim-core.workspace = true
 simplesim-mesh.workspace = true
 simplesim-solver.workspace = true

@@ -11,9 +11,32 @@ use simplesim_core::{
 use crate::app::SimpleSimApp;
 use crate::document::Document;
 use crate::summary::fmt_number;
+use crate::user_materials::{EditorKind, MaterialEditor};
 
-/// Draws the search box and the two lists.
+/// What the user picked in the list this frame.
+enum Pick {
+    /// Put the material in the active study.
+    Assign(Material),
+    /// Open a copy of a built-in material in the editor.
+    Copy(Material),
+    /// Open one of My materials in the editor.
+    Edit(Material),
+}
+
+/// Draws the search box and the lists, or the material editor while it is open.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    if app.setup.material_editor.is_some() {
+        draw_editor(app, ui);
+        return;
+    }
+    if let Some(error) = app.setup.user_library.load_error() {
+        ui.label(
+            RichText::new(format!(
+                "My materials could not be read: {error}. New and changed materials are not saved."
+            ))
+            .color(ui.visuals().error_fg_color),
+        );
+    }
     ui.horizontal(|ui| {
         ui.label("Search");
         ui.add(
@@ -21,6 +44,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 .hint_text("Type part of a name")
                 .desired_width(200.0),
         );
+        if ui.button("New material").clicked() {
+            app.setup.material_editor = Some(MaterialEditor::new_material());
+        }
     });
     ui.add_space(4.0);
 
@@ -41,8 +67,17 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         .into_iter()
         .filter(|(_, m)| matches_filter(&m.name, &filter))
         .collect();
+    let mine: Vec<Material> = app
+        .setup
+        .user_library
+        .materials()
+        .iter()
+        .filter(|m| matches_filter(&m.name, &filter))
+        .cloned()
+        .collect();
+    let library_is_empty = app.setup.user_library.materials().is_empty();
 
-    let mut assign = None;
+    let mut pick = None;
     ScrollArea::vertical()
         .id_salt("materials_list")
         .auto_shrink([false, false])
@@ -50,14 +85,22 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             if !in_project.is_empty() {
                 ui.label(RichText::new("In this project").strong());
                 for material in &in_project {
-                    if material_row(ui, material, units, current.as_deref(), study.is_some()) {
-                        assign = Some(material.clone());
+                    let row = material_row(
+                        ui,
+                        material,
+                        units,
+                        current.as_deref(),
+                        study.is_some(),
+                        None,
+                    );
+                    if row.is_some() {
+                        pick = row;
                     }
                 }
                 ui.add_space(8.0);
             }
             ui.label(RichText::new("Starter materials").strong());
-            if starters.is_empty() && in_project.is_empty() {
+            if starters.is_empty() && in_project.is_empty() && mine.is_empty() {
                 ui.label(RichText::new("No material matches the search.").weak());
             }
             for group in MaterialGroup::ALL {
@@ -72,30 +115,83 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.add_space(4.0);
                 ui.label(RichText::new(group.label()).italics());
                 for material in in_group {
-                    if material_row(ui, material, units, current.as_deref(), study.is_some()) {
-                        assign = Some(material.clone());
+                    let row = material_row(
+                        ui,
+                        material,
+                        units,
+                        current.as_deref(),
+                        study.is_some(),
+                        Some(Extra::CopyAndEdit),
+                    );
+                    if row.is_some() {
+                        pick = row;
                     }
+                }
+            }
+
+            ui.add_space(8.0);
+            ui.label(RichText::new("My materials").strong());
+            if mine.is_empty() {
+                let text = if library_is_empty {
+                    "None yet. Use New material, or Copy and edit on a built-in material."
+                } else {
+                    "No material matches the search."
+                };
+                ui.label(RichText::new(text).weak());
+            }
+            for material in &mine {
+                let row = material_row(
+                    ui,
+                    material,
+                    units,
+                    current.as_deref(),
+                    study.is_some(),
+                    Some(Extra::Edit),
+                );
+                if row.is_some() {
+                    pick = row;
                 }
             }
         });
 
-    if let (Some(material), Some(study)) = (assign, study) {
-        match assign_material(&mut app.doc, study, &material) {
-            Ok(_) => app.status_note = format!("Assigned {}", material.name),
-            Err(e) => app.error = Some(e.to_string()),
+    match pick {
+        Some(Pick::Assign(material)) => {
+            if let Some(study) = study {
+                match assign_material(&mut app.doc, study, &material) {
+                    Ok(_) => app.status_note = format!("Assigned {}", material.name),
+                    Err(e) => app.error = Some(e.to_string()),
+                }
+            }
         }
+        Some(Pick::Copy(material)) => {
+            app.setup.material_editor = Some(MaterialEditor::copy_of(&material, units));
+        }
+        Some(Pick::Edit(material)) => {
+            app.setup.material_editor = Some(MaterialEditor::edit(&material, units));
+        }
+        None => {}
     }
 }
 
-/// One material: name, main values, and the Assign button. True when Assign was clicked.
+/// The extra button on a row, besides Assign.
+#[derive(Clone, Copy)]
+enum Extra {
+    /// Built-in materials: copy into My materials and edit the copy.
+    CopyAndEdit,
+    /// My materials: edit this one.
+    Edit,
+}
+
+/// One material: name, main values, and the buttons. Returns what was clicked.
 fn material_row(
     ui: &mut Ui,
     material: &Material,
     units: DisplayUnits,
     current: Option<&str>,
     has_study: bool,
-) -> bool {
-    let mut clicked = false;
+    extra: Option<Extra>,
+) -> Option<Pick> {
+    let mut pick = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new(&material.name).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -107,16 +203,155 @@ fn material_row(
                 .on_disabled_hover_text("Add a study first")
                 .clicked()
             {
-                clicked = true;
+                pick = Some(Pick::Assign(material.clone()));
+            }
+            let extra_clicked = match extra {
+                Some(Extra::CopyAndEdit) => ui.small_button("Copy and edit").clicked(),
+                Some(Extra::Edit) => ui.small_button("Edit").clicked(),
+                None => false,
+            };
+            if extra_clicked {
+                pick = Some(match extra {
+                    Some(Extra::Edit) => Pick::Edit(material.clone()),
+                    _ => Pick::Copy(material.clone()),
+                });
             }
         });
     });
     let values = ui.label(RichText::new(property_line(units, material)).weak());
-    if let simplesim_core::MaterialSource::BuiltIn { reference } = &material.source {
-        values.on_hover_text(format!("Source: {reference}"));
+    match &material.source {
+        simplesim_core::MaterialSource::BuiltIn { reference } => {
+            values.on_hover_text(format!("Source: {reference}"));
+        }
+        simplesim_core::MaterialSource::User => {
+            values.on_hover_text("Your own material, saved in My materials");
+        }
     }
     ui.add_space(4.0);
-    clicked
+    pick
+}
+
+/// The material editor (New material, Copy and edit, Edit material), drawn in place of the
+/// list. OK saves to My materials; Cancel or a delete closes it.
+fn draw_editor(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let units = app.doc.project().display_units;
+    let Some(mut editor) = app.setup.material_editor.take() else {
+        return;
+    };
+    let stress = units.unit_label(Quantity::Stress);
+    let density = units.unit_label(Quantity::Density);
+    let mut ok = false;
+    let mut cancel = false;
+    let mut delete_now = false;
+    let mut delete_ask = false;
+    let mut keep = false;
+
+    ScrollArea::vertical()
+        .id_salt("material_editor")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.label(RichText::new(editor.title()).strong());
+            ui.horizontal(|ui| {
+                if ui.button("✓ OK").clicked() {
+                    ok = true;
+                }
+                if ui.button("✗ Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+            for error in &editor.errors {
+                ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+            }
+            ui.add_space(4.0);
+
+            let draft = &mut editor.draft;
+            egui::Grid::new("material_fields")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Name");
+                    ui.add(TextEdit::singleline(&mut draft.name).desired_width(200.0));
+                    ui.end_row();
+                    ui.label(format!("Young's modulus E ({stress})"));
+                    ui.add(TextEdit::singleline(&mut draft.youngs_modulus).desired_width(200.0));
+                    ui.end_row();
+                    ui.label("Poisson's ratio ν");
+                    ui.add(TextEdit::singleline(&mut draft.poisson_ratio).desired_width(200.0));
+                    ui.end_row();
+                    ui.label(format!("Density ρ ({density})"));
+                    ui.add(TextEdit::singleline(&mut draft.density).desired_width(200.0));
+                    ui.end_row();
+                    ui.label(format!("Yield strength ({stress}), optional"));
+                    ui.add(TextEdit::singleline(&mut draft.yield_strength).desired_width(200.0));
+                    ui.end_row();
+                    ui.label(format!("Ultimate strength ({stress}), optional"));
+                    ui.add(TextEdit::singleline(&mut draft.ultimate_strength).desired_width(200.0));
+                    ui.end_row();
+                });
+            ui.label("Notes");
+            ui.add(
+                TextEdit::multiline(&mut draft.notes)
+                    .desired_width(260.0)
+                    .desired_rows(3),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Projects that already use this material keep the values they copied.",
+                )
+                .weak(),
+            );
+
+            if let EditorKind::Edit(_) = editor.kind {
+                ui.add_space(6.0);
+                if editor.confirm_delete {
+                    ui.label(format!(
+                        "Delete '{}' from My materials? Projects keep their own copy.",
+                        editor.draft.name.trim()
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Yes, delete").clicked() {
+                            delete_now = true;
+                        }
+                        if ui.button("Keep it").clicked() {
+                            keep = true;
+                        }
+                    });
+                } else if ui.button("Delete material").clicked() {
+                    delete_ask = true;
+                }
+            }
+        });
+
+    if keep {
+        editor.confirm_delete = false;
+    }
+    if delete_ask {
+        editor.confirm_delete = true;
+    }
+    if cancel {
+        return;
+    }
+    if delete_now {
+        if let EditorKind::Edit(id) = editor.kind {
+            let name = editor.draft.name.trim().to_owned();
+            match app.setup.user_library.delete(id) {
+                Ok(()) => app.status_note = format!("Deleted {name} from My materials"),
+                Err(message) => app.error = Some(message),
+            }
+        }
+        return;
+    }
+    if ok {
+        match app.setup.user_library.save_material(&editor, units) {
+            Ok(_) => {
+                app.status_note = format!("Saved {} to My materials", editor.draft.name.trim());
+                return;
+            }
+            Err(errors) => editor.errors = errors,
+        }
+    }
+    app.setup.material_editor = Some(editor);
 }
 
 /// The main values in display units, with unit labels, for example
@@ -280,6 +515,47 @@ mod tests {
         let si = property_line(DisplayUnits::Si, &steel);
         assert!(si.contains("Pa") && si.contains("kg/m³"), "{si}");
         assert!(si.contains("7870 kg/m³"), "{si}");
+    }
+
+    #[test]
+    fn assigning_a_user_material_is_one_undo_step() {
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let draft = crate::user_materials::MaterialDraft {
+            name: "Test rubber".into(),
+            youngs_modulus: "5".into(),
+            poisson_ratio: "0.45".into(),
+            density: "1100".into(),
+            ..Default::default()
+        };
+        let material = draft
+            .to_material(
+                DisplayUnits::MmNMpa,
+                MaterialId(1),
+                simplesim_core::MaterialSource::User,
+            )
+            .unwrap();
+        assign_material(&mut doc, study, &material).unwrap();
+        assert_eq!(
+            doc.undo_description(),
+            Some("Assign material 'Test rubber'")
+        );
+        assert_eq!(
+            doc.project().materials[0].source,
+            simplesim_core::MaterialSource::User
+        );
+        doc.undo().unwrap();
+        assert!(doc.project().materials.is_empty());
+    }
+
+    #[test]
+    fn copy_and_edit_opens_the_built_in_values_in_the_editor() {
+        let steel = starter_materials().remove(0);
+        let editor = MaterialEditor::copy_of(&steel, DisplayUnits::MmNMpa);
+        assert_eq!(editor.draft.name, "Steel, AISI 1020 hot rolled (copy)");
+        assert_eq!(editor.draft.youngs_modulus, "200000");
+        assert_eq!(editor.draft.poisson_ratio, "0.29");
+        assert_eq!(editor.draft.density, "7.87e-9");
     }
 
     #[test]

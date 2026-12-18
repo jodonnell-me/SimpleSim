@@ -59,6 +59,8 @@ pub enum Action {
     Plot2d(crate::results::Plot),
     /// Switch the section view (the cut through the part) on or off.
     ToggleSection,
+    /// Open or leave Compare (studies side by side). A view mode, not a command.
+    Compare,
 }
 
 impl Action {
@@ -92,6 +94,7 @@ impl Action {
             Self::PlotTresca => "Tresca stress plot",
             Self::Plot2d(plot) => plot.label(),
             Self::ToggleSection => "Section view",
+            Self::Compare => "Compare",
         }
     }
 

@@ -34,6 +34,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.view.animation_phase = crate::view3d::animation::phase_at(seconds);
         ctx.request_repaint();
     }
+    // Compare: the studies side by side take the view's place.
+    if app.compare.is_on() {
+        crate::compare::view::show(app, ui, area);
+        return;
+    }
 
     // What to draw: the study's part (or the first part) once its drawing is ready.
     let project = app.doc.project();

@@ -509,6 +509,12 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         );
     }
     let loaded = load(input)?;
+    if let Ok(mode) = std::env::var("SIMPLESIM_COMPARE")
+        && !matches!(mode.trim(), "" | "0")
+    {
+        // For checks: Compare, the studies side by side (see `compare::screenshot`).
+        return crate::compare::screenshot::run(out, loaded, solve, &mode);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_SECTION2D") {
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);

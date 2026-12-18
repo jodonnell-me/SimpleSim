@@ -10,6 +10,7 @@
 //! at a time (the tests do this).
 
 mod protocol;
+mod query;
 mod tools;
 mod units;
 

@@ -523,6 +523,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the Mesh editor beside the part (see `screenshot_mesh`).
         return crate::screenshot_mesh::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_EDITOR") {
+        // For checks: an editor next to the 3D view with its symbols (see
+        // `screenshot_editor`).
+        return crate::screenshot_editor::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_STUDIES") {
         // For checks: the study manager under the 3D view (see `screenshot_studies`).
         return crate::screenshot_studies::run(out, loaded, &text, solve);
@@ -953,18 +958,18 @@ mod tests {
         };
         let part = PartDisplay::new(Arc::new(box_display()));
         let symbols = [
-            Symbol {
-                kind: SymbolKind::Fixture,
-                anchor: glam::Vec3::new(10.0, 10.0, 15.0),
-                direction: glam::Vec3::X,
-                normal: glam::Vec3::X,
-            },
-            Symbol {
-                kind: SymbolKind::Force,
-                anchor: glam::Vec3::new(5.0, 10.0, 30.0),
-                direction: -glam::Vec3::Z,
-                normal: glam::Vec3::Z,
-            },
+            Symbol::new(
+                SymbolKind::Fixture,
+                glam::Vec3::new(10.0, 10.0, 15.0),
+                glam::Vec3::X,
+                glam::Vec3::X,
+            ),
+            Symbol::new(
+                SymbolKind::Force,
+                glam::Vec3::new(5.0, 10.0, 30.0),
+                -glam::Vec3::Z,
+                glam::Vec3::Z,
+            ),
         ];
         let input = ViewInput {
             part: Some((PartId(1), &part)),

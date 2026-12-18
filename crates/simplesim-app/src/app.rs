@@ -678,6 +678,24 @@ mod tests {
     }
 
     #[test]
+    fn the_new_fixture_and_load_buttons_open_their_editors() {
+        for (action, title) in [
+            (Action::AddHinge, "Hinge"),
+            (Action::AddDisplacement, "Prescribed displacement"),
+            (Action::AddElastic, "Elastic support"),
+            (Action::AddTorque, "Torque"),
+            (Action::AddBearing, "Bearing load"),
+        ] {
+            let mut app = SimpleSimApp::with_settings(UiSettings::default());
+            app.pending_action = Some(action);
+            app.handle_pending_action();
+            assert_eq!(app.pending_action, None);
+            let editor = app.setup.editor.as_ref().unwrap();
+            assert_eq!(editor.title(), title);
+        }
+    }
+
+    #[test]
     fn save_and_open_round_trip_through_the_app() {
         let path = temp_file("app-round-trip");
         let mut app = SimpleSimApp::with_settings(UiSettings::default());

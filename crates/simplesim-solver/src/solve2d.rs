@@ -31,9 +31,10 @@ use crate::element2d::{
 };
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
 use crate::solve::{
-    CANCEL_STRIDE, LinearSystem, SolveError, SolveInput, SolvedFields, check_cancel, reactions,
-    set_stage, solve_linear,
+    CANCEL_STRIDE, LinearSystem, SolveError, SolveInput, SolvedFields, check_cancel,
+    reactions_with_springs, set_stage, solve_linear,
 };
+use crate::springs::{self, Spring};
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, von_mises};
 use simplesim_core::validate::DIRECTION_TOLERANCE;
 use simplesim_core::{
@@ -186,6 +187,7 @@ pub(crate) fn solve_2d(
             }
         }
     }
+    let mut springs: Vec<Spring> = Vec::new();
     let mut any_fixture = false;
     for (fi, fx) in input
         .fixtures
@@ -244,11 +246,22 @@ pub(crate) fn solve_2d(
                     }
                 }
             }
-            _ => {
+            FixtureKind::Hinge => {
                 return Err(SolveError::NotSupported(format!(
-                    "'{}': this kind of support cannot be used in a 2D study.",
+                    "'{}' is a hinge, which works in 3D studies only.",
                     fx.name
                 )));
+            }
+            FixtureKind::Elastic { stiffness_per_area } => {
+                // Springs along the edge normal, in section axes (see `springs`).
+                let k = *stiffness_per_area;
+                if !(k > 0.0 && k.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': an elastic support needs a stiffness above zero.",
+                        fx.name
+                    )));
+                }
+                springs.extend(springs::edge_springs(&local, &segs, kind, k, fi));
             }
         }
         any_fixture = true;
@@ -266,7 +279,10 @@ pub(crate) fn solve_2d(
         return Err(SolveError::NoFixtures);
     }
     let frames: Vec<Option<NodeFrame>> = cons.into_frames();
-    if let Some(message) = checks::free_motion_message_2d(&local, &frames, axi, frame) {
+    let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
+    if let Some(message) =
+        checks::free_motion_message_2d(&local, &frames, &spring_blocks, axi, frame)
+    {
         return Err(SolveError::FreeMotion(message));
     }
 
@@ -362,6 +378,7 @@ pub(crate) fn solve_2d(
             frames: &frames,
             f: &f,
             element_count: mesh.tris.len(),
+            springs: &springs,
         },
         |e, nodes, ke| {
             let mut k2 = [0.0; MAX_ND2 * MAX_ND2];
@@ -421,12 +438,23 @@ pub(crate) fn solve_2d(
 
     // Reactions and totals in section axes, then in world axes. Axisymmetric: axial part
     // only (see the module notes).
-    let (r_local, supports_local, mut force_scale) =
-        reactions(&frames, &internal, &f, input.fixtures.len());
+    let (r_local, supports_local, mut force_scale) = reactions_with_springs(
+        &frames,
+        &springs,
+        &u,
+        &mut internal,
+        &f,
+        input.fixtures.len(),
+    );
     if axi {
-        // Judge the axial balance against axial forces only.
+        // Judge the axial balance against axial forces only (springs included).
+        let (fs, _) = springs::spring_forces(&springs, &u, n_dof, 0);
         force_scale = (0..n_nodes)
-            .map(|n| f[3 * n + 1].abs() + (internal[3 * n + 1] - f[3 * n + 1]).abs())
+            .map(|n| {
+                f[3 * n + 1].abs()
+                    + (internal[3 * n + 1] - f[3 * n + 1]).abs()
+                    + fs[3 * n + 1].abs()
+            })
             .sum();
     }
     let mut applied_local = [0.0; 3];

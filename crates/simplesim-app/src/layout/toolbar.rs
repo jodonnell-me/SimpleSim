@@ -133,6 +133,26 @@ pub fn groups() -> Vec<Group> {
                             Some(Action::PlotDisplacement),
                         ),
                         button(
+                            "Principal stress P1",
+                            icons::ARROW_UP,
+                            Some(Action::PlotPrincipalP1),
+                        ),
+                        button(
+                            "Principal stress P2",
+                            icons::ARROWS_DOWN_UP,
+                            Some(Action::PlotPrincipalP2),
+                        ),
+                        button(
+                            "Principal stress P3",
+                            icons::ARROW_DOWN,
+                            Some(Action::PlotPrincipalP3),
+                        ),
+                        button(
+                            "Tresca stress (max shear)",
+                            icons::SCISSORS,
+                            Some(Action::PlotTresca),
+                        ),
+                        button(
                             "Factor of safety",
                             icons::SHIELD_CHECK,
                             Some(Action::PlotFactorOfSafety),

@@ -63,6 +63,7 @@ fn full() -> Project {
         density: 7.85e-9,
         yield_strength: Some(250.0),
         ultimate_strength: None,
+        compressive_strength: None,
         notes: String::new(),
         source: MaterialSource::BuiltIn {
             reference: "test".into(),
@@ -290,7 +291,7 @@ fn zip_layout() {
     let e = entries(&file::to_bytes(&p).unwrap());
     assert_eq!(e[0].0, "project.json");
     let json = String::from_utf8(e[0].1.clone()).unwrap();
-    assert!(json.contains("\"format_version\": 2"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     for part in &p.parts {
         let name = format!("parts/{}.step", part.id);
         let entry = e.iter().find(|(n, _)| *n == name).unwrap();
@@ -357,14 +358,20 @@ fn newer_format_is_refused() {
     let bytes = tampered(|e| {
         let s = String::from_utf8(e[0].1.clone()).unwrap();
         e[0].1 = s
-            .replace("\"format_version\": 2", "\"format_version\": 3")
+            .replace(
+                &format!("\"format_version\": {FORMAT_VERSION}"),
+                &format!("\"format_version\": {}", FORMAT_VERSION + 1),
+            )
             .into_bytes();
     });
     let err = file::from_bytes(&bytes).unwrap_err();
-    assert!(matches!(err, FileError::TooNew { found: 3 }));
+    let newer = FORMAT_VERSION + 1;
+    assert!(matches!(err, FileError::TooNew { found } if found == newer));
     assert_eq!(
         err.to_string(),
-        "This project was saved by a newer version of SimpleSim (file version 3). Please update SimpleSim to open it."
+        format!(
+            "This project was saved by a newer version of SimpleSim (file version {newer}). Please update SimpleSim to open it."
+        )
     );
 }
 
@@ -543,7 +550,7 @@ fn v1_json(step: &StepFile) -> String {
 }
 
 #[test]
-fn hand_written_v1_file_migrates_to_v2() {
+fn hand_written_v1_file_migrates_to_current() {
     let step = StepFile::new("w.step", b"ISO-10303-21; washer".to_vec());
     let json = v1_json(&step);
     let bytes = make_zip(&[
@@ -551,7 +558,8 @@ fn hand_written_v1_file_migrates_to_v2() {
         ("parts/1.step".into(), step.bytes.to_vec()),
     ]);
     let p = file::from_bytes(&bytes).unwrap();
-    assert_eq!(p.format_version, 2);
+    // v1 -> v2 -> v3 (and on to the current version).
+    assert_eq!(p.format_version, FORMAT_VERSION);
     assert_eq!(p.sections.len(), 1);
     assert!(p.sections[0].edges.is_empty());
     assert_eq!(p.sections[0].name, "Cut");
@@ -560,10 +568,10 @@ fn hand_written_v1_file_migrates_to_v2() {
     assert_eq!(p.studies[0].section, Some(SectionId(2)));
     assert!(p.validate().is_empty(), "{:?}", p.validate());
 
-    // Saves as version 2 with an "edges" list, and the round trip is equal.
+    // Saves as the current version with an "edges" list, and the round trip is equal.
     let saved = file::to_bytes(&p).unwrap();
     let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
-    assert!(json.contains("\"format_version\": 2"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     assert!(json.contains("\"edges\": []"));
     assert_eq!(file::from_bytes(&saved).unwrap(), p);
 }
@@ -584,4 +592,123 @@ fn section_edges_round_trip() {
     let back = file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap();
     assert_eq!(back, p);
     assert_eq!(back.sections[0].edges.len(), 2);
+}
+
+/// A version 2 `project.json`, written by hand: one part, two materials (a steel with a
+/// yield strength, a cast iron with only an ultimate strength), a 3D study using the
+/// cast iron, and a section with one known edge.
+fn v2_json(step: &StepFile) -> String {
+    format!(
+        r#"{{
+  "format_version": 2,
+  "name": "Hand-written v2",
+  "display_units": "mm_n_mpa",
+  "next_id": 14,
+  "parts": [{{
+    "id": 1, "name": "Bracket",
+    "step": {{"file_name": "b.step", "sha256": "{sha}", "size_bytes": {size}}},
+    "faces": []
+  }}],
+  "face_groups": [],
+  "materials": [
+    {{"id": 2, "name": "Steel", "youngs_modulus": 210000.0, "poisson_ratio": 0.3,
+      "density": 7.85e-9, "yield_strength": 250.0, "ultimate_strength": 400.0,
+      "notes": "", "source": {{"type": "user"}}}},
+    {{"id": 3, "name": "Cast iron", "youngs_modulus": 100000.0, "poisson_ratio": 0.26,
+      "density": 7.2e-9, "yield_strength": null, "ultimate_strength": 214.0,
+      "notes": "brittle", "source": {{"type": "built_in", "reference": "test"}}}}
+  ],
+  "material_cells": [{{"id": 4, "name": "Material", "material": 3}}],
+  "mesh_cells": [{{"id": 5, "name": "Mesh", "settings": {{"element": "quadratic",
+    "size": {{"type": "auto"}}, "min_size": null, "curvature": null, "controls": []}}}}],
+  "fixture_cells": [{{"id": 6, "name": "Fixtures", "fixtures": []}}],
+  "load_cells": [{{"id": 7, "name": "Loads", "loads": []}}],
+  "sections": [{{
+    "id": 8, "name": "Cut", "part": 1,
+    "source": {{"type": "plane", "origin": {{"x": 0.0, "y": 0.0, "z": 0.0}},
+                "normal": {{"x": 0.0, "y": 1.0, "z": 0.0}}}},
+    "axes": {{"u": {{"x": 1.0, "y": 0.0, "z": 0.0}}, "v": {{"x": 0.0, "y": 0.0, "z": 1.0}}}},
+    "axis": null,
+    "edges": [{{"id": 0, "kind": "line", "length": 10.0,
+      "start": {{"x": 0.0, "y": 0.0, "z": 0.0}}, "end": {{"x": 10.0, "y": 0.0, "z": 0.0}},
+      "midpoint": {{"x": 5.0, "y": 0.0, "z": 0.0}}, "fingerprint": "line:10"}}]
+  }}],
+  "edge_groups": [],
+  "studies": [{{
+    "id": 13, "name": "Static 1", "kind": "static_stress",
+    "dimension": {{"type": "solid3d"}}, "section": null, "part": 1,
+    "material_cell": 4, "mesh_cell": 5, "fixture_cell": 6, "load_cell": 7,
+    "solver_settings": {{}}, "status": "needs_re_run"
+  }}]
+}}"#,
+        sha = step.sha256,
+        size = step.size_bytes
+    )
+}
+
+#[test]
+fn hand_written_v2_file_migrates_to_current() {
+    let step = StepFile::new("b.step", b"ISO-10303-21; bracket".to_vec());
+    let bytes = make_zip(&[
+        ("project.json".into(), v2_json(&step).into_bytes()),
+        ("parts/1.step".into(), step.bytes.to_vec()),
+    ]);
+    let p = file::from_bytes(&bytes).unwrap();
+    assert_eq!(p.format_version, FORMAT_VERSION);
+    assert_eq!(p.name, "Hand-written v2");
+    // v2 -> v3: every material gets an unknown compressive strength; nothing else moves.
+    assert_eq!(p.materials.len(), 2);
+    assert!(p.materials.iter().all(|m| m.compressive_strength.is_none()));
+    assert_eq!(p.materials[0].yield_strength, Some(250.0));
+    assert_eq!(p.materials[0].ultimate_strength, Some(400.0));
+    assert_eq!(p.materials[1].yield_strength, None);
+    assert_eq!(p.materials[1].ultimate_strength, Some(214.0));
+    assert_eq!(p.materials[1].notes, "brittle");
+    assert_eq!(p.sections[0].edges.len(), 1);
+    assert_eq!(p.sections[0].edges[0].fingerprint, "line:10");
+    assert_eq!(p.studies[0].dimension, Dimension::Solid3d);
+    assert!(p.validate().is_empty(), "{:?}", p.validate());
+
+    // Saves as the current version with the new field, and the round trip is equal.
+    let saved = file::to_bytes(&p).unwrap();
+    let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
+    assert!(json.contains("\"compressive_strength\": null"));
+    assert_eq!(file::from_bytes(&saved).unwrap(), p);
+}
+
+#[test]
+fn compressive_strength_round_trips_and_must_be_positive() {
+    let mut p = full();
+    p.materials[0].compressive_strength = Some(752.0);
+    let back = file::from_bytes(&file::to_bytes(&p).unwrap()).unwrap();
+    assert_eq!(back.materials[0].compressive_strength, Some(752.0));
+    assert_eq!(back, p);
+    p.materials[0].compressive_strength = Some(-752.0);
+    let problems = p.validate();
+    assert!(
+        problems.iter().any(|q| q
+            .message
+            .contains("compressive strength must be above zero")),
+        "{problems:?}"
+    );
+    assert!(file::to_bytes(&p).is_err());
+}
+
+/// `format_v2_sample.ssim` was saved by format version 2 (the `full()` project of that
+/// version, named "Format 2 sample"). Frozen: never regenerate it.
+#[test]
+fn format_v2_sample_opens() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v2_sample.ssim");
+    let p = file::open(&path).unwrap();
+    assert_eq!(p.format_version, FORMAT_VERSION);
+    assert_eq!(p.name, "Format 2 sample");
+    assert_eq!(p.parts.len(), 2);
+    assert_eq!(p.studies.len(), 3);
+    assert_eq!(p.materials.len(), 1);
+    assert_eq!(p.materials[0].name, "Steel");
+    assert_eq!(p.materials[0].yield_strength, Some(250.0));
+    // v2 -> v3: the compressive strength is not known.
+    assert_eq!(p.materials[0].compressive_strength, None);
+    assert_eq!(p.next_id, 22);
 }

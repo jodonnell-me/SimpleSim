@@ -170,16 +170,54 @@ fn error_reply(id: &Value, code: i64, message: &str) -> Value {
 }
 
 /// Runs an MCP session: reads one JSON message per line from `input` until it ends,
-/// writes each reply as one line to `output` and flushes it. Returns an error only when
+/// writes each reply as one line to `output` and flushes it. A line that is not valid
+/// UTF-8 gets a parse-error reply and the session goes on. Returns an error only when
 /// reading or writing fails.
 pub fn serve(input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
     let mut server = Server::new();
-    for line in input.lines() {
+    for line in input.split(b'\n') {
         let line = line?;
-        if let Some(reply) = server.handle_line(&line) {
+        let reply = match String::from_utf8(line) {
+            Ok(text) => server.handle_line(&text),
+            Err(_) => Some(
+                error_reply(
+                    &Value::Null,
+                    PARSE_ERROR,
+                    "That line is not valid text (UTF-8).",
+                )
+                .to_string(),
+            ),
+        };
+        if let Some(reply) = reply {
             writeln!(output, "{reply}")?;
             output.flush()?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_line_that_is_not_utf8_gets_a_parse_error_and_the_session_goes_on() {
+        let mut input = Vec::new();
+        input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        input.extend_from_slice(b"{\"bad\": \"\xff\xfe\"}\n");
+        input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+        let mut output = Vec::new();
+        serve(input.as_slice(), &mut output).unwrap();
+        let replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0]["id"], 1);
+        assert_eq!(replies[1]["error"]["code"], PARSE_ERROR);
+        assert!(replies[1]["id"].is_null());
+        assert_eq!(replies[2]["id"], 2);
+    }
 }

@@ -102,6 +102,10 @@ pub struct SimpleSimApp {
     pub view_cube: crate::view_cube::ViewCubePopup,
     /// The shortcut box (S): command search and pinned tools.
     pub shortcut_box: crate::shortcut_box::ShortcutBox,
+    /// Writes recovery copies while the project has unsaved changes.
+    pub recovery: crate::recovery::Recovery,
+    /// Recovery copies from an earlier crash that the user has not answered yet.
+    pub recovered: Vec<crate::recovery::Found>,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -123,6 +127,8 @@ impl SimpleSimApp {
         let mut app = Self::with_settings(settings);
         app.setup.user_library = crate::user_materials::UserLibrary::load_default();
         app.render_state = cc.wgpu_render_state.clone();
+        app.recovery = crate::recovery::Recovery::at_default_location();
+        app.recovered = crate::recovery::find_default();
         if let Some(path) = startup {
             app.open_path(&path);
         }
@@ -148,6 +154,8 @@ impl SimpleSimApp {
             render_state: None,
             view_cube: Default::default(),
             shortcut_box: Default::default(),
+            recovery: crate::recovery::Recovery::disabled(),
+            recovered: Vec::new(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -185,7 +193,11 @@ impl SimpleSimApp {
                 | Action::Stop
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
-                | Action::PlotFactorOfSafety => self.run_action(action),
+                | Action::PlotFactorOfSafety
+                | Action::PlotPrincipalP1
+                | Action::PlotPrincipalP2
+                | Action::PlotPrincipalP3
+                | Action::PlotTresca => self.run_action(action),
                 Action::ToggleSection => {
                     let on = !self.view.section_on;
                     self.view.set_section_on(on);
@@ -238,6 +250,7 @@ impl SimpleSimApp {
             }
             Discard::Close => {
                 self.allow_close = true;
+                self.recovery.close();
                 if let Some(ctx) = ctx {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
@@ -344,12 +357,93 @@ impl SimpleSimApp {
         }
     }
 
+    /// Writes the recovery copy when it is due, and asks again soon while there are
+    /// unsaved changes (the window sleeps when nothing happens).
+    fn autosave(&mut self, ctx: &egui::Context) {
+        if let Err(message) = self.recovery.check(&self.doc, std::time::Instant::now()) {
+            self.status_note = message;
+        }
+        if self.doc.is_modified() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(15));
+        }
+    }
+
+    /// Restores recovery copy `index` as the open project, or reports why it cannot be.
+    pub fn restore_recovered(&mut self, index: usize) {
+        if index >= self.recovered.len() {
+            return;
+        }
+        let found = self.recovered.remove(index);
+        match found.project {
+            Ok(project) => {
+                self.doc = Document::from_recovered(*project);
+                self.view.reset();
+                self.forget_run();
+                self.setup.reset();
+                self.measure.reset();
+                self.recovery.adopt(found.path);
+                self.status_note = format!("Restored \"{}\". Save it to keep it", found.name);
+            }
+            Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    /// Deletes recovery copy `index` for good.
+    pub fn discard_recovered(&mut self, index: usize) {
+        if index >= self.recovered.len() {
+            return;
+        }
+        let found = self.recovered.remove(index);
+        if let Err(message) = crate::recovery::discard(&found.path) {
+            self.error = Some(message);
+        }
+    }
+
     /// Keeps the window title in step with the file name and the `*`.
     fn sync_title(&mut self, ctx: &egui::Context) {
         let title = self.doc.title();
         if title != self.last_title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.last_title = title;
+        }
+    }
+
+    /// "SimpleSim closed unexpectedly": restore, discard or decide later, one copy at a time.
+    fn recovery_dialog(&mut self, ctx: &egui::Context) {
+        if self.confirm.is_some() || self.error.is_some() || self.doc.is_modified() {
+            return;
+        }
+        let Some(found) = self.recovered.first() else {
+            return;
+        };
+        let question = found.question(std::time::SystemTime::now());
+        let usable = found.project.is_ok();
+        let mut restore = false;
+        let mut discard = false;
+        let mut later = false;
+        Modal::new(Id::unique("recovery question")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new(question).size(15.0));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if usable && ui.button(RichText::new("Restore").strong()).clicked() {
+                    restore = true;
+                }
+                if ui.button("Discard").clicked() {
+                    discard = true;
+                }
+                if ui.button("Later").clicked() {
+                    later = true;
+                }
+            });
+        });
+        if restore {
+            self.restore_recovered(0);
+        } else if discard {
+            self.discard_recovered(0);
+        } else if later {
+            // Keep the file for the next start; stop asking in this session.
+            self.recovered.remove(0);
         }
     }
 
@@ -397,6 +491,8 @@ impl SimpleSimApp {
             }
         }
 
+        self.recovery_dialog(ctx);
+
         if let Some(message) = self.error.clone() {
             let mut dismissed = false;
             let modal = Modal::new(Id::unique("error message")).show(ctx, |ui| {
@@ -425,6 +521,7 @@ impl eframe::App for SimpleSimApp {
         self.intercept_close(&ctx);
         self.shortcuts(&ctx);
         self.sync_title(&ctx);
+        self.autosave(&ctx);
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
@@ -471,6 +568,8 @@ impl eframe::App for SimpleSimApp {
     }
 
     fn on_exit(&mut self) {
+        // A normal exit: the window only closes after Save, Don't save or no changes.
+        self.recovery.close();
         // Background reads and measurements may still be inside Gmsh; let them finish
         // before the process shuts down.
         simplesim_mesh::wait_idle();
@@ -653,6 +752,67 @@ mod tests {
         press(&ctx, &mut app, Key::Space);
         press(&ctx, &mut app, Key::Escape);
         assert!(!app.view_cube.is_open());
+    }
+
+    #[test]
+    fn a_crashed_session_is_restored_as_a_changed_project() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("simplesim-app-{}-crash", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let before = {
+            let mut app = SimpleSimApp::with_settings(UiSettings::default());
+            app.recovery =
+                crate::recovery::Recovery::new(Some(dir.clone()), Duration::from_secs(1));
+            modify(&mut app);
+            app.recovery.request_write();
+            app.autosave(&ctx);
+            assert!(app.recovery.written_path().is_some());
+            app.doc.project().clone()
+            // Dropped without a clean close: a crash.
+        };
+
+        let mut next = SimpleSimApp::with_settings(UiSettings::default());
+        next.recovery = crate::recovery::Recovery::new(Some(dir.clone()), Duration::from_secs(1));
+        next.recovered = crate::recovery::find(&dir);
+        assert_eq!(next.recovered.len(), 1);
+        next.restore_recovered(0);
+        assert!(next.error.is_none());
+        assert_eq!(next.doc.project(), &before);
+        assert!(next.doc.is_modified(), "the title shows it needs saving");
+        assert!(next.doc.path().is_none(), "the original file is untouched");
+        assert!(next.recovered.is_empty());
+
+        // Until it is saved, the old copy stays, so a second crash loses nothing.
+        assert_eq!(crate::recovery::find(&dir).len(), 1);
+        // The restored project is saved: the recovery copy goes.
+        let path = temp_file("crash-saved");
+        assert!(next.save_to(&path));
+        next.autosave(&ctx);
+        assert!(crate::recovery::find(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn discarding_a_recovery_copy_deletes_it() {
+        use std::time::Duration;
+        let dir =
+            std::env::temp_dir().join(format!("simplesim-app-{}-discard", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        app.recovery = crate::recovery::Recovery::new(Some(dir.clone()), Duration::from_secs(1));
+        modify(&mut app);
+        app.recovery.request_write();
+        app.autosave(&ctx);
+        drop(app);
+        let mut next = SimpleSimApp::with_settings(UiSettings::default());
+        next.recovered = crate::recovery::find(&dir);
+        next.discard_recovered(0);
+        assert!(crate::recovery::find(&dir).is_empty());
+        assert!(next.error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

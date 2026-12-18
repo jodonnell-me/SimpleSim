@@ -81,6 +81,7 @@ fn steel() -> Material {
         density: 7.85e-9,
         yield_strength: Some(250.0),
         ultimate_strength: None,
+        compressive_strength: None,
         notes: String::new(),
         source: MaterialSource::User,
     }
@@ -311,6 +312,8 @@ fn results(dimension: Dimension, frame: PlaneFrame, states: &[[f64; 4]]) -> RunR
         stress,
         mesh: Arc::new(mesh),
         yield_strength: None,
+        ultimate_strength: None,
+        compressive_strength: None,
         reaction_total: [0.0; 3],
         applied_total: [0.0; 3],
         checks: SolveChecks::default(),

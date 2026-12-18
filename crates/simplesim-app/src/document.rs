@@ -18,6 +18,9 @@ pub struct Document {
     session: Session,
     path: Option<PathBuf>,
     active_study: Option<StudyId>,
+    /// True for a project restored from a recovery copy: it counts as changed until it is
+    /// saved, although its undo history is empty.
+    recovered: bool,
 }
 
 impl Default for Document {
@@ -42,6 +45,18 @@ impl Document {
             session: Session::new(session.project().clone()),
             path: None,
             active_study: None,
+            recovered: false,
+        }
+    }
+
+    /// A project restored from a recovery copy. It has no file yet and counts as changed,
+    /// so closing asks first and saving asks for a name. The original file is not touched.
+    pub fn from_recovered(project: Project) -> Self {
+        Self {
+            session: Session::new(project),
+            path: None,
+            active_study: None,
+            recovered: true,
         }
     }
 
@@ -52,6 +67,7 @@ impl Document {
             session: Session::new(project),
             path: Some(path.to_path_buf()),
             active_study: None,
+            recovered: false,
         })
     }
 
@@ -60,6 +76,7 @@ impl Document {
         file::save(self.session.project(), path)?;
         self.path = Some(path.to_path_buf());
         self.session.mark_saved();
+        self.recovered = false;
         Ok(())
     }
 
@@ -96,7 +113,7 @@ impl Document {
 
     /// True if there are changes since the last save or open.
     pub fn is_modified(&self) -> bool {
-        self.session.is_modified()
+        self.recovered || self.session.is_modified()
     }
 
     /// The current project.
@@ -267,6 +284,19 @@ mod tests {
         let reopened = Document::open(&path).unwrap();
         assert_eq!(reopened.project(), doc.project());
         assert!(!reopened.is_modified());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_recovered_project_counts_as_changed_until_saved() {
+        let source = sample();
+        let mut doc = Document::from_recovered(source.project().clone());
+        assert!(doc.is_modified());
+        assert_eq!(doc.title(), "SimpleSim – Untitled*");
+        assert_eq!(doc.project(), source.project());
+        let path = temp_file("recovered");
+        doc.save_to(&path).unwrap();
+        assert!(!doc.is_modified());
         let _ = std::fs::remove_file(&path);
     }
 

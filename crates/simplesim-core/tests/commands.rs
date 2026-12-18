@@ -126,6 +126,7 @@ fn every_command_undoes_and_redoes() {
             source: section_source(),
             axes: axes(),
             axis: None,
+            edges: vec![],
         },
         Command::AddEdgeGroup {
             name: "Edges".into(),
@@ -207,6 +208,7 @@ fn every_command_undoes_and_redoes() {
                 origin: Vec3::default(),
                 direction: Vec3::new(0.0, 1.0, 0.0),
             }),
+            edges: vec![],
         },
         Command::SetStudyDimension {
             study: B,
@@ -366,6 +368,7 @@ fn failing_commands_change_nothing() {
         source: section_source(),
         axes: axes(),
         axis: None,
+        edges: vec![],
     })
     .unwrap();
     let sec = SectionId(s.project().next_id - 1);
@@ -774,12 +777,14 @@ fn every_variant() -> Vec<Command> {
             source: section_source(),
             axes: axes(),
             axis: None,
+            edges: vec![],
         },
         Command::UpdateSection {
             id: SectionId(1),
             source: section_source(),
             axes: axes(),
             axis: None,
+            edges: vec![],
         },
         Command::AddEdgeGroup {
             name: "e".into(),
@@ -984,4 +989,231 @@ fn a_one_command_group_keeps_its_label_and_groups_track_saves_and_redo() {
     .unwrap();
     assert!(!s.can_redo());
     assert_eq!(s.project().name, "C");
+}
+
+// ---------------------------------------------------------------------------------
+// 2D studies (issue #104).
+
+fn edge(id: u32, fingerprint: &str) -> SectionEdge {
+    SectionEdge {
+        id: EdgeId(id),
+        kind: EdgeKind::Line,
+        length: 10.0,
+        start: Vec3::new(0.0, 0.0, 0.0),
+        end: Vec3::new(10.0, 0.0, 0.0),
+        midpoint: Vec3::new(5.0, 0.0, 0.0),
+        fingerprint: fingerprint.into(),
+    }
+}
+
+fn new_study_2d(dimension: Dimension, edges: Vec<SectionEdge>) -> Command {
+    Command::NewStudy2d {
+        name: "Plane 1".into(),
+        dimension,
+        part: PART,
+        section_name: "Cut 1".into(),
+        source: section_source(),
+        axes: axes(),
+        axis: None,
+        edges,
+    }
+}
+
+#[test]
+fn new_study_2d_is_one_undo_step() {
+    let mut s = base();
+    let before = s.project().clone();
+    let first = before.next_id;
+    let o = s
+        .apply(new_study_2d(
+            Dimension::PlaneStress { thickness: 2.0 },
+            vec![edge(1, "a"), edge(2, "b")],
+        ))
+        .unwrap();
+    assert_eq!(o.description, "Add study 'Plane 1'");
+    assert_eq!(o.created, (first..first + 6).collect::<Vec<_>>());
+    let after = s.project().clone();
+    let sec = after.section(SectionId(o.created[0])).unwrap();
+    assert_eq!(sec.name, "Cut 1");
+    assert_eq!(sec.part, PART);
+    assert_eq!(sec.edges.len(), 2);
+    let st = after.study(StudyId(o.created[1])).unwrap();
+    assert_eq!(st.section, Some(sec.id));
+    assert_eq!(st.part, Some(PART));
+    assert_eq!(st.dimension, Dimension::PlaneStress { thickness: 2.0 });
+    assert_eq!(st.material_cell.0, o.created[2]);
+    assert_eq!(st.load_cell.0, o.created[5]);
+    assert!(after.validate().is_empty());
+
+    assert_eq!(s.undo().as_deref(), Some("Add study 'Plane 1'"));
+    assert_eq!(s.project(), &before);
+    s.redo().unwrap();
+    assert_eq!(s.project(), &after);
+}
+
+#[test]
+fn new_study_2d_is_refused_for_3d() {
+    let mut s = base();
+    assert_refused(
+        &mut s,
+        new_study_2d(Dimension::Solid3d, vec![]),
+        "A 2D study needs a 2D type: plane stress, plane strain or axisymmetric.",
+    );
+}
+
+#[test]
+fn new_study_2d_axisymmetric_needs_good_axes() {
+    let mut s = base();
+    // Axis along v (Y) in the Z = 0 section plane: fine.
+    let mut cmd = new_study_2d(Dimension::Axisymmetric, vec![]);
+    if let Command::NewStudy2d { axis, .. } = &mut cmd {
+        *axis = Some(Axis {
+            origin: Vec3::default(),
+            direction: Vec3::new(0.0, 2.0, 0.0),
+        });
+    }
+    s.apply(cmd.clone()).unwrap();
+    // Axis along u: refused.
+    if let Command::NewStudy2d { axis, .. } = &mut cmd {
+        *axis = Some(Axis {
+            origin: Vec3::default(),
+            direction: Vec3::new(1.0, 0.0, 0.0),
+        });
+    }
+    assert_refused(
+        &mut s,
+        cmd,
+        "the symmetry axis must point along the second in-plane direction (v)",
+    );
+}
+
+/// A 2D study on a section with edges a, b, c (ids 1, 2, 3), a fixture on edge a,
+/// a load on edge c and an edge group {b, c}. Returns (session, section, group).
+fn two_d_setup() -> (Session, SectionId, EdgeGroupId, StudyId) {
+    let mut s = base();
+    let o = s
+        .apply(new_study_2d(
+            Dimension::PlaneStrain,
+            vec![edge(1, "a"), edge(2, "b"), edge(3, "c")],
+        ))
+        .unwrap();
+    let sec = SectionId(o.created[0]);
+    let study = StudyId(o.created[1]);
+    let g = s
+        .apply(Command::AddEdgeGroup {
+            name: "Bore".into(),
+            section: sec,
+            edges: vec![EdgeId(2), EdgeId(3)],
+        })
+        .unwrap();
+    let group = EdgeGroupId(g.created[0]);
+    s.apply(Command::AddFixture {
+        study,
+        name: "Fixed 1".into(),
+        target: Target::Edges {
+            section: sec,
+            edges: vec![EdgeId(1)],
+        },
+        kind: FixtureKind::Fixed,
+    })
+    .unwrap();
+    s.apply(Command::AddLoad {
+        study,
+        name: "Push".into(),
+        target: Target::Edges {
+            section: sec,
+            edges: vec![EdgeId(3)],
+        },
+        kind: LoadKind::Pressure { value: 1.0 },
+    })
+    .unwrap();
+    (s, sec, group, study)
+}
+
+fn update_section(sec: SectionId, edges: Vec<SectionEdge>) -> Command {
+    Command::UpdateSection {
+        id: sec,
+        source: section_source(),
+        axes: axes(),
+        axis: None,
+        edges,
+    }
+}
+
+#[test]
+fn update_section_remaps_edges_by_fingerprint() {
+    let (mut s, sec, group, study) = two_d_setup();
+    let before = s.project().clone();
+    s.apply(update_section(
+        sec,
+        vec![edge(10, "c"), edge(11, "a"), edge(12, "b"), edge(13, "new")],
+    ))
+    .unwrap();
+    let p = s.project();
+    assert_eq!(p.section(sec).unwrap().edges.len(), 4);
+    assert_eq!(
+        p.edge_group(group).unwrap().edges,
+        vec![EdgeId(12), EdgeId(10)]
+    );
+    let st = p.study(study).unwrap();
+    let fixture = &p.fixture_cell(st.fixture_cell).unwrap().fixtures[0];
+    assert_eq!(
+        fixture.target,
+        Target::Edges {
+            section: sec,
+            edges: vec![EdgeId(11)]
+        }
+    );
+    let load = &p.load_cell(st.load_cell).unwrap().loads[0];
+    assert_eq!(
+        load.target,
+        Target::Edges {
+            section: sec,
+            edges: vec![EdgeId(10)]
+        }
+    );
+    assert!(p.validate().is_empty());
+    s.undo();
+    assert_eq!(s.project(), &before);
+}
+
+#[test]
+fn update_section_refuses_and_names_users_of_lost_edges() {
+    let (mut s, sec, _, _) = two_d_setup();
+    // Edge "a" is gone: the fixture uses it.
+    assert_refused(
+        &mut s,
+        update_section(sec, vec![edge(1, "b"), edge(2, "c")]),
+        "Fixture 'Fixed 1' uses edges that the new 2D shape does not have. Change or delete it first.",
+    );
+    // Edge "c" is gone: the load and the edge group use it.
+    let err = s
+        .apply(update_section(sec, vec![edge(1, "a"), edge(2, "b")]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Load 'Push' uses edges that the new 2D shape does not have."));
+    assert!(err.contains("Edge group 'Bore' uses edges that the new 2D shape does not have."));
+    assert!(!err.contains("Fixed 1"));
+}
+
+#[test]
+fn update_section_with_no_edges_clears_them_and_keeps_targets() {
+    let (mut s, sec, group, _) = two_d_setup();
+    s.apply(update_section(sec, vec![])).unwrap();
+    let p = s.project();
+    assert!(p.section(sec).unwrap().edges.is_empty());
+    assert_eq!(
+        p.edge_group(group).unwrap().edges,
+        vec![EdgeId(2), EdgeId(3)]
+    );
+    // Once edges are known again, the old ids are kept where they exist.
+    s.apply(update_section(
+        sec,
+        vec![edge(1, "x"), edge(2, "y"), edge(3, "z")],
+    ))
+    .unwrap();
+    assert_eq!(
+        s.project().edge_group(group).unwrap().edges,
+        vec![EdgeId(2), EdgeId(3)]
+    );
 }

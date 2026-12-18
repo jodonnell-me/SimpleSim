@@ -2,9 +2,22 @@
 //!
 //! Material rules: E > 0, 0 <= nu < 0.5 (strictly incompressible 0.5 is rejected
 //! because the solver would divide by zero), density > 0.
+//!
+//! Section rules (see `docs/DATA_MODEL.md`, "2D and axisymmetric"): `axes.u` and
+//! `axes.v` are unit vectors at right angles in the section plane; a symmetry axis
+//! is parallel to `axes.v` (either sign) and lies in the section plane. Directions are compared to
+//! [`DIRECTION_TOLERANCE`]. Edges named by targets and edge groups must be edges of the
+//! section, when the section's edges are known (a section from a version 1 file has
+//! none until it is updated).
 
+use crate::geom::Vec3;
+use crate::ids::EdgeId;
 use crate::model::*;
 use std::collections::HashSet;
+
+/// How far (as a length or a cosine) a unit direction may be off and still count as
+/// unit, at right angles, parallel or in the plane.
+pub const DIRECTION_TOLERANCE: f64 = 1e-6;
 
 /// A problem found in a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,14 +111,23 @@ impl Project {
             }
         }
         for e in &self.edge_groups {
-            if self.section(e.section).is_none() {
-                out.push(format!(
+            match self.section(e.section) {
+                None => out.push(format!(
                     "Edge group '{}' uses section {}, which does not exist.",
                     e.name, e.section
-                ));
+                )),
+                Some(sec) => {
+                    for id in unknown_edges(sec, &e.edges) {
+                        out.push(format!(
+                            "Edge group '{}' includes edge {id}, which is not on section '{}'.",
+                            e.name, sec.name
+                        ));
+                    }
+                }
             }
         }
         for s in &self.sections {
+            self.check_section(s, out);
             match self.part(s.part) {
                 None => out.push(format!(
                     "Section '{}' uses part {}, which does not exist.",
@@ -166,13 +188,19 @@ impl Project {
                     ));
                 }
             }
-            Target::Edges { section, .. } => {
-                if self.section(*section).is_none() {
-                    out.push(format!(
-                        "{who} uses section {section}, which does not exist."
-                    ));
+            Target::Edges { section, edges } => match self.section(*section) {
+                None => out.push(format!(
+                    "{who} uses section {section}, which does not exist."
+                )),
+                Some(sec) => {
+                    for id in unknown_edges(sec, edges) {
+                        out.push(format!(
+                            "{who} uses edge {id}, which is not on section '{}'.",
+                            sec.name
+                        ));
+                    }
                 }
-            }
+            },
             Target::EdgeGroup { group } => {
                 if self.edge_group(*group).is_none() {
                     out.push(format!(
@@ -181,6 +209,81 @@ impl Project {
                 }
             }
             Target::Body => {}
+        }
+    }
+
+    /// The plane a section lies in, as (a point on it, unit normal): the cutting plane,
+    /// or the flat face's centre and normal. `None` if the normal is zero or the face is
+    /// not known.
+    pub fn section_plane(&self, s: &Section) -> Option<(Vec3, Vec3)> {
+        match &s.source {
+            SectionSource::Plane { origin, normal } => Some((*origin, normal.normalized()?)),
+            SectionSource::FlatFace { face } => {
+                let f = self.part(s.part)?.faces.iter().find(|f| f.id == *face)?;
+                Some((f.centroid, f.normal?.normalized()?))
+            }
+        }
+    }
+
+    fn check_section(&self, s: &Section, out: &mut Vec<String>) {
+        let name = &s.name;
+        if let SectionSource::Plane { normal, .. } = &s.source
+            && normal.normalized().is_none()
+        {
+            out.push(format!(
+                "Section '{name}': the cutting plane needs a direction (its normal is zero)."
+            ));
+        }
+        let (u, v) = (s.axes.u, s.axes.v);
+        let unit = |w: Vec3| (w.length() - 1.0).abs() <= DIRECTION_TOLERANCE;
+        if !unit(u) || !unit(v) {
+            out.push(format!(
+                "Section '{name}': its in-plane directions (u and v) must each be 1 long."
+            ));
+            return;
+        }
+        if u.dot(v).abs() > DIRECTION_TOLERANCE {
+            out.push(format!(
+                "Section '{name}': its in-plane directions (u and v) must be at right angles."
+            ));
+        }
+        let plane = self.section_plane(s);
+        if let Some((_, n)) = plane
+            && (u.dot(n).abs() > DIRECTION_TOLERANCE || v.dot(n).abs() > DIRECTION_TOLERANCE)
+        {
+            out.push(format!(
+                "Section '{name}': its in-plane directions (u and v) must lie in the section plane."
+            ));
+        }
+        if let Some(axis) = s.axis {
+            match axis.direction.normalized() {
+                None => out.push(format!(
+                    "Section '{name}': the symmetry axis needs a direction (it is zero)."
+                )),
+                Some(d) => {
+                    if d.cross(v).length() > DIRECTION_TOLERANCE {
+                        out.push(format!(
+                            "Section '{name}': the symmetry axis must point along the second in-plane direction (v)."
+                        ));
+                    }
+                    if let Some((p0, n)) = plane {
+                        let scale = 1f64.max(
+                            axis.origin
+                                .to_array()
+                                .into_iter()
+                                .chain(p0.to_array())
+                                .fold(0.0, |m: f64, c| m.max(c.abs())),
+                        );
+                        let off = axis.origin.minus(p0).dot(n).abs();
+                        if off > DIRECTION_TOLERANCE * scale || d.dot(n).abs() > DIRECTION_TOLERANCE
+                        {
+                            out.push(format!(
+                                "Section '{name}': the symmetry axis must lie in the section plane."
+                            ));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -279,9 +382,11 @@ impl Project {
             out.push(format!("Study '{name}' needs a thickness above zero."));
         }
         let kind = if two_d { "2D" } else { "3D" };
+        let study_section = if two_d { section } else { None };
         if let Some(c) = fixtures {
             for f in &c.fixtures {
                 self.check_dimension(&f.target, &f.name, "Fixture", name, two_d, kind, out);
+                self.check_target_section(&f.target, &f.name, "Fixture", name, study_section, out);
                 if two_d && matches!(f.kind, FixtureKind::Hinge) {
                     out.push(format!(
                         "Fixture '{}' is a hinge, which only works in 3D, but study '{name}' is 2D.",
@@ -293,6 +398,10 @@ impl Project {
         if let Some(c) = loads {
             for l in &c.loads {
                 self.check_dimension(&l.target, &l.name, "Load", name, two_d, kind, out);
+                self.check_target_section(&l.target, &l.name, "Load", name, study_section, out);
+                if let Some(sec) = study_section {
+                    check_2d_load(l, sec, name, s.dimension, out);
+                }
                 if two_d
                     && matches!(
                         l.kind,
@@ -307,6 +416,36 @@ impl Project {
                     ));
                 }
             }
+        }
+    }
+
+    /// In a 2D study, an edge target must be on the study's own section.
+    fn check_target_section(
+        &self,
+        t: &Target,
+        item: &str,
+        what: &str,
+        study: &str,
+        section: Option<&Section>,
+        out: &mut Vec<String>,
+    ) {
+        let Some(sec) = section else { return };
+        let on = match t {
+            Target::Edges { section, .. } => Some(*section),
+            Target::EdgeGroup { group } => self.edge_group(*group).map(|g| g.section),
+            _ => None,
+        };
+        if let Some(on) = on
+            && on != sec.id
+        {
+            let other = self.section(on).map_or_else(
+                || format!("section {on}"),
+                |o| format!("section '{}'", o.name),
+            );
+            out.push(format!(
+                "{what} '{item}' is on {other}, but study '{study}' uses section '{}'.",
+                sec.name
+            ));
         }
     }
 
@@ -336,6 +475,50 @@ impl Project {
                 "{what} '{item}' is set on {is}, but study '{study}' is {kind} and needs {wants}."
             ));
         }
+    }
+}
+
+/// Edge ids in `edges` that are not edges of `sec`. Empty when the section's edges are
+/// not known.
+fn unknown_edges(sec: &Section, edges: &[EdgeId]) -> Vec<u32> {
+    if sec.edges.is_empty() {
+        return Vec::new();
+    }
+    edges
+        .iter()
+        .filter(|e| sec.edge(**e).is_none())
+        .map(|e| e.0)
+        .collect()
+}
+
+/// 2D load rules: a force vector lies in the section plane; in axisymmetric studies
+/// gravity acts along the symmetry axis (`axes.v`).
+fn check_2d_load(l: &Load, sec: &Section, study: &str, dim: Dimension, out: &mut Vec<String>) {
+    let Some(n) = sec.axes.u.cross(sec.axes.v).normalized() else {
+        return;
+    };
+    match &l.kind {
+        LoadKind::Force {
+            direction: ForceDirection::Vector { force },
+            ..
+        } if force.dot(n).abs() > DIRECTION_TOLERANCE * force.length() => {
+            out.push(format!(
+                "Load '{}' points out of the section plane. In 2D study '{study}' a force must lie in the section plane.",
+                l.name
+            ));
+        }
+        LoadKind::Gravity { acceleration }
+            if matches!(dim, Dimension::Axisymmetric)
+                && sec.axes.v.normalized().is_some_and(|v| {
+                    acceleration.cross(v).length() > DIRECTION_TOLERANCE * acceleration.length()
+                }) =>
+        {
+            out.push(format!(
+                "Load '{}' is gravity, which in axisymmetric study '{study}' can only act along the symmetry axis.",
+                l.name
+            ));
+        }
+        _ => {}
     }
 }
 

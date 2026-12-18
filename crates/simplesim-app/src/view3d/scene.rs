@@ -639,6 +639,7 @@ pub(crate) mod test_data {
                 ],
             )]),
             notes: Vec::new(),
+            ..Default::default()
         }
     }
 }

@@ -132,6 +132,8 @@ pub fn run_study(
     });
     Ok(RunResults {
         study,
+        // The solver makes 3D results only; 2D elements come with issue #106.
+        dimension: simplesim_core::Dimension::Solid3d,
         inputs_hash,
         mesh: Arc::new(mesh),
         displacement,

@@ -109,8 +109,8 @@ impl ViewState {
             show_symbols: self.show_symbols,
             style: self.style,
             results_rev: self.results_revision(),
-            deformed: self.show_deformed,
-            scale_bits: self.deform_scale.to_bits(),
+            deformed: self.drawn_scale().is_some(),
+            scale_bits: self.drawn_scale().unwrap_or(0.0).to_bits(),
         };
         let cut_key: CutKey = self
             .results
@@ -123,8 +123,7 @@ impl ViewState {
             let mut tris;
             let mut lines = Vec::new();
             if let Some(res) = &self.results {
-                let surface =
-                    ResultsSurface::new(res, self.show_deformed.then_some(self.deform_scale));
+                let surface = ResultsSurface::new(res, self.drawn_scale());
                 self.gpu.bounds = surface.bounding_box();
                 tris = surface.vertices(&res.values);
                 if plan.mesh_edges {
@@ -500,6 +499,7 @@ mod tests {
             color_map: ColorMap::Viridis,
             bands: 0,
             reverse: false,
+            element_values: None,
         }));
         let mut renderer = Renderer::new(&device);
         let mut prepare = |view: &mut ViewState| {
@@ -627,6 +627,7 @@ mod tests {
             color_map: ColorMap::Viridis,
             bands: 0,
             reverse: false,
+            element_values: None,
         };
         let gpu = crate::screenshot::headless_device().ok();
         let mut renderer = gpu.as_ref().map(|(d, _)| Renderer::new(d));

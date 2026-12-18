@@ -49,14 +49,15 @@ pub fn freshness(run_hash: &str, current_hash: Option<&str>) -> Freshness {
 /// round; the arrow keys and ◀ ▶ step through the ticked plots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotCycle {
-    ticked: [bool; 3],
+    ticked: [bool; 4],
     current: Plot,
 }
 
 impl Default for PlotCycle {
     fn default() -> Self {
         Self {
-            ticked: [true; 3],
+            // Mesh quality is about the mesh, not the run: it joins the cycle when ticked.
+            ticked: [true, true, true, false],
             current: Plot::VonMises,
         }
     }
@@ -144,6 +145,8 @@ pub struct ResultsPanel {
     extremes: Option<maxmin::Extremes>,
     shown: Option<ShownKey>,
     legend_range: [f64; 2],
+    /// How many elements are worse than 10:1, counted once per run.
+    poor_elements: Option<usize>,
 }
 
 impl ResultsPanel {
@@ -170,6 +173,11 @@ impl ResultsPanel {
     /// True while plots are drawn in the 3D view.
     pub fn is_showing(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// How many elements of the latest run's mesh have an aspect ratio worse than 10:1.
+    pub fn poor_elements(&self) -> Option<usize> {
+        self.poor_elements
     }
 
     /// The plot cycle (ticks and the shown plot).
@@ -233,6 +241,9 @@ impl ResultsPanel {
     /// user can then choose the true scale).
     pub fn set_results(&mut self, results: RunResults, view: &mut ViewState) {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
+        // New results: a running animation stops.
+        view.animate = false;
+        self.poor_elements = Some(plots::poor_element_count(&results));
         self.results = Some(results);
         self.plots.reset_current();
         self.probe = None;
@@ -341,7 +352,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                 let plot = app.results.plots().current();
                 let deform = app
                     .view
-                    .show_deformed
+                    .shows_deformation()
                     .then(|| plots::deform_label(app.view.deform_scale));
                 legend::draw(
                     &painter,
@@ -513,5 +524,31 @@ mod tests {
         assert_eq!(Plot::VonMises.legend_title(), "Von Mises stress (MPa)");
         assert_eq!(Plot::Displacement.legend_title(), "Displacement (mm)");
         assert_eq!(Plot::FactorOfSafety.legend_title(), "Factor of safety");
+    }
+
+    #[test]
+    fn mesh_quality_is_in_the_list_but_not_in_the_cycle_until_ticked() {
+        let mut cycle = PlotCycle::default();
+        assert!(!cycle.is_ticked(Plot::MeshQuality));
+        let all = Plot::ALL.to_vec();
+        for _ in 0..4 {
+            cycle.step(true, &all);
+            assert_ne!(cycle.current(), Plot::MeshQuality);
+        }
+        cycle.select(Plot::MeshQuality);
+        assert_eq!(cycle.current(), Plot::MeshQuality);
+        assert!(cycle.is_ticked(Plot::MeshQuality));
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::VonMises, "wraps round");
+    }
+
+    #[test]
+    fn new_results_stop_the_animation_and_count_poor_elements() {
+        let mut panel = ResultsPanel::new();
+        let mut view = ViewState::new();
+        view.animate = true;
+        panel.set_results(dummy_results(StudyId(1), "a"), &mut view);
+        assert!(!view.animate);
+        assert_eq!(panel.poor_elements(), Some(0));
     }
 }

@@ -380,6 +380,18 @@ pub fn deformed_from_env(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
+/// The plot asked for by the screenshot hook `SIMPLESIM_PLOT`: `von-mises` (the default),
+/// `displacement`, `safety` or `mesh-quality`. `None` for any other text.
+pub fn plot_from_env(value: Option<&str>) -> Option<Plot> {
+    match value.map(str::trim) {
+        None | Some("") | Some("von-mises") => Some(Plot::VonMises),
+        Some("displacement") => Some(Plot::Displacement),
+        Some("safety") => Some(Plot::FactorOfSafety),
+        Some("mesh-quality") | Some("quality") => Some(Plot::MeshQuality),
+        Some(_) => None,
+    }
+}
+
 /// The legend of a solved picture. The colour bar is always drawn. With `deformed`, the view
 /// shows the deformed shape at the suggested scale and the
 /// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
@@ -388,12 +400,22 @@ pub fn legend_for_results(
     view: &mut ViewState,
     deformed: bool,
 ) -> Option<LegendSpec> {
+    legend_for_plot(results, view, deformed, Plot::VonMises)
+}
+
+/// Like [`legend_for_results`] for any plot.
+pub fn legend_for_plot(
+    results: &simplesim_core::run::RunResults,
+    view: &mut ViewState,
+    deformed: bool,
+    plot: Plot,
+) -> Option<LegendSpec> {
     view.show_deformed = deformed;
     if deformed {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(results));
     }
-    plots::plot_data(results, Plot::VonMises).map(|data| LegendSpec {
-        plot: Plot::VonMises,
+    plots::plot_data(results, plot).map(|data| LegendSpec {
+        plot,
         range: data.range,
         deform: deformed.then(|| plots::deform_label(view.deform_scale)),
     })
@@ -464,16 +486,26 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             &control,
         )
         .map_err(|e| e.to_string())?;
-        view.set_results(plots::build_view(
-            &results,
-            Plot::VonMises,
-            ColorMap::Viridis,
-        ));
-        legend_spec = legend_for_results(
+        let plot_text = std::env::var("SIMPLESIM_PLOT").ok();
+        let plot = plot_from_env(plot_text.as_deref()).ok_or_else(|| {
+            "SIMPLESIM_PLOT must be von-mises, displacement, safety or mesh-quality.".to_string()
+        })?;
+        // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
+        let phase = crate::view3d::animation::phase_from_env(
+            std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
+        );
+        view.set_results(plots::build_view(&results, plot, ColorMap::Viridis));
+        legend_spec = legend_for_plot(
             &results,
             &mut view,
-            deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
+            phase.is_some()
+                || deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
+            plot,
         );
+        if let Some(phase) = phase {
+            view.animate = true;
+            view.animation_phase = phase;
+        }
     }
     let (device, queue) = headless_device()?;
     let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
@@ -842,6 +874,7 @@ mod tests {
                 color_map,
                 bands: 0,
                 reverse: false,
+                element_values: None,
             }));
             let input = ViewInput {
                 part: None,
@@ -862,5 +895,16 @@ mod tests {
                 colours.len()
             );
         }
+    }
+
+    #[test]
+    fn the_plot_hook_names_the_plots() {
+        assert_eq!(plot_from_env(None), Some(Plot::VonMises));
+        assert_eq!(
+            plot_from_env(Some("displacement")),
+            Some(Plot::Displacement)
+        );
+        assert_eq!(plot_from_env(Some("mesh-quality")), Some(Plot::MeshQuality));
+        assert_eq!(plot_from_env(Some("nonsense")), None);
     }
 }

@@ -22,11 +22,30 @@ pub enum Plot {
     /// Factor of safety (no unit), yield strength over von Mises stress, clamped to
     /// [0, [`FOS_CAP`]].
     FactorOfSafety,
+    /// Aspect ratio of each element (1 = regular, larger = worse), flat per element. Not a
+    /// result of the run but of the mesh; it is not in the plot cycle until ticked.
+    MeshQuality,
 }
+
+/// Elements with an aspect ratio above this are counted as poor ("worse than 10:1").
+pub const POOR_ASPECT_RATIO: f64 = 10.0;
+
+/// Largest aspect ratio the colour bar reaches; worse elements are drawn in the top colour
+/// and the top label reads "≥ 10".
+pub const QUALITY_CAP: f64 = POOR_ASPECT_RATIO;
+
+/// Value drawn for an element whose aspect ratio is infinite or not a number (a flat or
+/// broken element), so the colour map and the numbers stay finite.
+pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 3] = [Plot::VonMises, Plot::Displacement, Plot::FactorOfSafety];
+    pub const ALL: [Plot; 4] = [
+        Plot::VonMises,
+        Plot::Displacement,
+        Plot::FactorOfSafety,
+        Plot::MeshQuality,
+    ];
 
     /// Position in [`Plot::ALL`].
     pub fn index(self) -> usize {
@@ -34,6 +53,7 @@ impl Plot {
             Plot::VonMises => 0,
             Plot::Displacement => 1,
             Plot::FactorOfSafety => 2,
+            Plot::MeshQuality => 3,
         }
     }
 
@@ -43,6 +63,7 @@ impl Plot {
             Plot::VonMises => "Von Mises stress",
             Plot::Displacement => "Displacement (total)",
             Plot::FactorOfSafety => "Factor of safety",
+            Plot::MeshQuality => "Mesh quality (aspect ratio)",
         }
     }
 
@@ -51,7 +72,7 @@ impl Plot {
         match self {
             Plot::VonMises => "MPa",
             Plot::Displacement => "mm",
-            Plot::FactorOfSafety => "",
+            Plot::FactorOfSafety | Plot::MeshQuality => "",
         }
     }
 
@@ -61,6 +82,7 @@ impl Plot {
             Plot::VonMises => "Von Mises stress (MPa)",
             Plot::Displacement => "Displacement (mm)",
             Plot::FactorOfSafety => "Factor of safety",
+            Plot::MeshQuality => "Mesh quality (aspect ratio)",
         }
     }
 }
@@ -76,6 +98,10 @@ pub struct PlotData {
     pub min: f64,
     /// Largest finite value (at most [`FOS_CAP`] for the factor of safety).
     pub max: f64,
+    /// For a plot with a value per element (mesh quality): the value of each element, in
+    /// element order. `values` then holds, for each node, the worst value of the elements
+    /// that touch it (used by the probe and the max/min pins).
+    pub element_values: Option<Vec<f64>>,
 }
 
 /// Clamps a factor of safety to [0, [`FOS_CAP`]]. Infinite values (zero stress) become
@@ -91,6 +117,9 @@ pub fn clamp_fos(value: f64) -> f64 {
 /// The values of `plot` for the results, or `None` if the plot is not available (the
 /// factor of safety without a yield strength).
 pub fn plot_data(results: &RunResults, plot: Plot) -> Option<PlotData> {
+    if plot == Plot::MeshQuality {
+        return quality_plot_data(results);
+    }
     let values: Vec<f64> = match plot {
         Plot::VonMises => results.von_mises.clone(),
         Plot::Displacement => results.displacement_magnitude(),
@@ -99,6 +128,7 @@ pub fn plot_data(results: &RunResults, plot: Plot) -> Option<PlotData> {
             .into_iter()
             .map(clamp_fos)
             .collect(),
+        Plot::MeshQuality => return None,
     };
     let finite = values.iter().copied().filter(|v| v.is_finite());
     let min = finite.clone().fold(f64::INFINITY, f64::min);
@@ -117,7 +147,71 @@ pub fn plot_data(results: &RunResults, plot: Plot) -> Option<PlotData> {
         range,
         min,
         max,
+        element_values: None,
     })
+}
+
+/// The mesh quality plot: aspect ratio per element (see [`simplesim_mesh::mesh_quality`]).
+/// Infinite or broken values are drawn as [`BROKEN_ELEMENT_VALUE`]. The colour range runs
+/// from 1 (a regular element) to the worst value, at most [`QUALITY_CAP`].
+fn quality_plot_data(results: &RunResults) -> Option<PlotData> {
+    let mesh = &results.mesh;
+    let quality = simplesim_mesh::mesh_quality(mesh);
+    let elements: Vec<f64> = quality
+        .aspect_ratio
+        .iter()
+        .map(|&v| {
+            if v.is_finite() {
+                v
+            } else {
+                BROKEN_ELEMENT_VALUE
+            }
+        })
+        .collect();
+    if elements.is_empty() {
+        return None;
+    }
+    // Per node: the worst element that touches it.
+    let mut nodes = vec![1.0_f64; mesh.nodes.len()];
+    let corners = |e: usize| -> Vec<usize> {
+        if mesh.tets.is_empty() {
+            mesh.tris.get(e).map(|t| t.to_vec()).unwrap_or_default()
+        } else {
+            mesh.tets.get(e).map(|t| t.to_vec()).unwrap_or_default()
+        }
+    };
+    for (e, &value) in elements.iter().enumerate() {
+        for n in corners(e) {
+            if let Some(slot) = nodes.get_mut(n) {
+                *slot = slot.max(value);
+            }
+        }
+    }
+    let min = elements.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = elements.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some(PlotData {
+        values: nodes,
+        range: [1.0, max.clamp(2.0, QUALITY_CAP)],
+        min,
+        max,
+        element_values: Some(elements),
+    })
+}
+
+/// How many elements have an aspect ratio worse than [`POOR_ASPECT_RATIO`] (10:1), for the
+/// line in the Results tab.
+pub fn poor_element_count(results: &RunResults) -> usize {
+    simplesim_mesh::mesh_quality(&results.mesh).count_aspect_worse_than(POOR_ASPECT_RATIO)
+}
+
+/// The Results tab line about element quality: "No elements worse than 10:1" or
+/// "3 elements worse than 10:1".
+pub fn quality_line(count: usize) -> String {
+    match count {
+        0 => "No elements worse than 10:1".to_string(),
+        1 => "1 element worse than 10:1".to_string(),
+        n => format!("{n} elements worse than 10:1"),
+    }
 }
 
 /// The 3D view's result plot for `plot`, or `None` if the plot is not available.
@@ -130,6 +224,7 @@ pub fn build_view(results: &RunResults, plot: Plot, color_map: ColorMap) -> Opti
         range: data.range,
         color_map,
         bands: 0,
+        element_values: data.element_values,
         // Low factor of safety is the bad end, so its colours run the other way.
         reverse: plot == Plot::FactorOfSafety,
     })
@@ -226,7 +321,7 @@ fn trim_zeros(text: &str) -> String {
 pub fn legend_labels(plot: Plot, range: [f64; 2]) -> [String; 9] {
     let [lo, hi] = range;
     std::array::from_fn(|i| {
-        if plot == Plot::FactorOfSafety && i == 8 {
+        if matches!(plot, Plot::FactorOfSafety | Plot::MeshQuality) && i == 8 && hi >= 10.0 {
             "≥ 10".to_string()
         } else {
             format_value(lo + (hi - lo) * i as f64 / 8.0)
@@ -239,6 +334,8 @@ pub fn value_text(plot: Plot, value: f64) -> String {
     match plot {
         Plot::FactorOfSafety if value >= FOS_CAP => "≥ 10".into(),
         Plot::FactorOfSafety => format_value(value),
+        Plot::MeshQuality if value >= BROKEN_ELEMENT_VALUE => "flat or broken".into(),
+        Plot::MeshQuality => format_value(value),
         _ => format!("{} {}", format_value(value), plot.unit()),
     }
 }
@@ -275,6 +372,84 @@ mod tests {
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
         }
+    }
+
+    /// A mesh of one regular tetrahedron and one flattened one (shared face 1-2-3).
+    fn quality_mesh() -> FeMesh {
+        FeMesh {
+            nodes: vec![
+                [1.0, 1.0, 1.0],
+                [1.0, -1.0, -1.0],
+                [-1.0, -1.0, 1.0],
+                [-1.0, 1.0, -1.0],
+                [-1.0, 1.0, 1.0],
+            ],
+            // The second element: nearly flat (node 4 almost in the plane of 1, 2, 3 is not
+            // needed; it simply is far from regular).
+            tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_mesh_quality_plot_has_one_value_per_element_and_one_per_node() {
+        let mut r = results(vec![0.0; 5], Some(250.0));
+        r.mesh = Arc::new(quality_mesh());
+        let data = plot_data(&r, Plot::MeshQuality).unwrap();
+        let elements = data.element_values.as_ref().unwrap();
+        assert_eq!(elements.len(), 2);
+        assert!((elements[0] - 1.0).abs() < 1e-12, "regular tetrahedron");
+        assert!(elements[1] > 1.0);
+        assert_eq!(data.values.len(), 5);
+        // A node takes the worst element that touches it: node 0 only the regular one.
+        assert!((data.values[0] - 1.0).abs() < 1e-12);
+        assert!((data.values[1] - elements[0].max(elements[1])).abs() < 1e-12);
+        assert!((data.min - 1.0).abs() < 1e-12);
+        assert_eq!(data.max, elements[1]);
+        assert_eq!(data.range[0], 1.0);
+        assert!(data.range[1] >= 2.0 && data.range[1] <= QUALITY_CAP);
+        // The view draws flat per element.
+        let view = build_view(&r, Plot::MeshQuality, ColorMap::Viridis).unwrap();
+        assert_eq!(view.element_values.as_ref().unwrap().len(), 2);
+        // Other plots have no element values.
+        assert!(
+            plot_data(&r, Plot::VonMises)
+                .unwrap()
+                .element_values
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_broken_element_stays_finite_and_is_counted() {
+        let mut mesh = quality_mesh();
+        mesh.nodes[4] = [1.0, -1.0, -1.0]; // the second element collapses onto node 1
+        let mut r = results(vec![0.0; 5], None);
+        r.mesh = Arc::new(mesh);
+        let data = plot_data(&r, Plot::MeshQuality).unwrap();
+        assert!(data.element_values.unwrap().iter().all(|v| v.is_finite()));
+        assert_eq!(data.max, BROKEN_ELEMENT_VALUE);
+        assert_eq!(data.range[1], QUALITY_CAP);
+        assert_eq!(poor_element_count(&r), 1);
+        assert_eq!(value_text(Plot::MeshQuality, data.max), "flat or broken");
+    }
+
+    #[test]
+    fn the_quality_line_and_labels_are_plain_english() {
+        assert_eq!(quality_line(0), "No elements worse than 10:1");
+        assert_eq!(quality_line(1), "1 element worse than 10:1");
+        assert_eq!(quality_line(12), "12 elements worse than 10:1");
+        assert_eq!(Plot::MeshQuality.label(), "Mesh quality (aspect ratio)");
+        assert_eq!(
+            Plot::MeshQuality.legend_title(),
+            "Mesh quality (aspect ratio)"
+        );
+        let labels = legend_labels(Plot::MeshQuality, [1.0, 10.0]);
+        assert_eq!(labels[0], "1");
+        assert_eq!(labels[8], "≥ 10");
+        // A good mesh (colour bar ends below 10) shows its true top value.
+        assert_eq!(legend_labels(Plot::MeshQuality, [1.0, 4.0])[8], "4");
+        assert_eq!(value_text(Plot::MeshQuality, 3.2), "3.2");
     }
 
     #[test]

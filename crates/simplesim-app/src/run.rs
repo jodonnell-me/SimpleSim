@@ -262,6 +262,7 @@ impl SimpleSimApp {
             Action::PlotVonMises => self.select_plot(Plot::VonMises),
             Action::PlotDisplacement => self.select_plot(Plot::Displacement),
             Action::PlotFactorOfSafety => self.select_plot(Plot::FactorOfSafety),
+            Action::PlotMeshQuality => self.select_plot(Plot::MeshQuality),
             _ => {}
         }
     }

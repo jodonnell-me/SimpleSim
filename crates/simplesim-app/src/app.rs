@@ -185,7 +185,8 @@ impl SimpleSimApp {
                 | Action::Stop
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
-                | Action::PlotFactorOfSafety => self.run_action(action),
+                | Action::PlotFactorOfSafety
+                | Action::PlotMeshQuality => self.run_action(action),
                 Action::ToggleSection => {
                     let on = !self.view.section_on;
                     self.view.set_section_on(on);

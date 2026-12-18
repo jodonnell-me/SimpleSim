@@ -34,6 +34,8 @@ pub enum Action {
     PlotDisplacement,
     /// Show a factor of safety plot.
     PlotFactorOfSafety,
+    /// Show the mesh quality plot (aspect ratio of each element).
+    PlotMeshQuality,
     /// Switch the section view (the cut through the part) on or off.
     ToggleSection,
 }
@@ -57,6 +59,7 @@ impl Action {
             Self::PlotVonMises => "Von Mises stress plot",
             Self::PlotDisplacement => "Displacement plot",
             Self::PlotFactorOfSafety => "Factor of safety plot",
+            Self::PlotMeshQuality => "Mesh quality plot",
             Self::ToggleSection => "Section view",
         }
     }

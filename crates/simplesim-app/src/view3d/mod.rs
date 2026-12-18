@@ -18,6 +18,7 @@
 //!   [`ViewState::deform_scale`] show the deformed shape; [`ViewState::probe`] and
 //!   [`ViewEvent::NodeProbe`] pick a node under the cursor.
 
+pub mod animation;
 pub mod camera;
 pub mod colormap;
 pub mod parts;
@@ -91,6 +92,11 @@ pub struct ViewState {
     /// The displacement scale for the deformed shape. The results view must show this to
     /// the user.
     pub deform_scale: f64,
+    /// The deformed shape is moving (Animate button). A view setting only, off by default
+    /// and never saved; a new run stops it.
+    pub animate: bool,
+    /// Where the animation is, 0 to 1 over one cycle (see [`animation`]).
+    pub animation_phase: f64,
     /// How the part is drawn (shaded, with edges, wireframe or mesh).
     pub style: DisplayStyle,
     /// A note about the style, drawn over the view when it cannot be shown as asked.
@@ -132,6 +138,8 @@ impl ViewState {
             show_symbols: true,
             show_deformed: false,
             deform_scale: 1.0,
+            animate: false,
+            animation_phase: 0.0,
             style: DisplayStyle::default(),
             style_note: None,
             section_on: false,
@@ -157,6 +165,23 @@ impl ViewState {
     pub fn set_results(&mut self, results: Option<ResultsView>) {
         self.results = results;
         self.results_rev += 1;
+    }
+
+    /// The displacement scale to draw now, or `None` for the original shape: the shown scale
+    /// when the deformed shape is on, or that scale times the animation's factor while the
+    /// animation runs (it shows the deformation even when the deformed shape is off).
+    pub fn drawn_scale(&self) -> Option<f64> {
+        if self.animate {
+            Some(self.deform_scale * animation::scale_factor(self.animation_phase))
+        } else {
+            self.show_deformed.then_some(self.deform_scale)
+        }
+    }
+
+    /// True if the deformed shape is drawn, moving or not. The scale label stays on screen
+    /// while it is.
+    pub fn shows_deformation(&self) -> bool {
+        self.animate || self.show_deformed
     }
 
     /// The result plot being shown, if any.
@@ -273,6 +298,7 @@ impl ViewState {
         self.measure = None;
         self.set_results(None);
         self.show_deformed = false;
+        self.animate = false;
         self.section_on = false;
         self.gpu.bounds = None;
         self.events.clear();
@@ -572,6 +598,7 @@ mod tests {
                 color_map: ColorMap::Viridis,
                 bands: 0,
                 reverse: false,
+                element_values: None,
             }));
             if let Some(text) = section {
                 v.set_section_from_text(text, None).unwrap();
@@ -598,5 +625,31 @@ mod tests {
             dark_pixels(&cut) < dark_pixels(&with_mesh),
             "edges are clipped too"
         );
+    }
+
+    #[test]
+    fn the_drawn_scale_follows_the_deformed_shape_and_the_animation() {
+        use super::animation::scale_factor;
+        let mut view = ViewState::new();
+        view.deform_scale = 200.0;
+        assert_eq!(view.drawn_scale(), None);
+        assert!(!view.shows_deformation());
+        view.show_deformed = true;
+        assert_eq!(view.drawn_scale(), Some(200.0));
+        // The animation scales the shown scale between rest and full, deformed shape on or off.
+        for shown in [true, false] {
+            view.show_deformed = shown;
+            view.animate = true;
+            assert!(view.shows_deformation());
+            view.animation_phase = 0.0;
+            assert_eq!(view.drawn_scale(), Some(0.0));
+            view.animation_phase = 0.5;
+            assert_eq!(view.drawn_scale(), Some(200.0));
+            view.animation_phase = 0.25;
+            assert_eq!(view.drawn_scale(), Some(200.0 * scale_factor(0.25)));
+        }
+        view.animate = false;
+        view.show_deformed = false;
+        assert_eq!(view.drawn_scale(), None);
     }
 }

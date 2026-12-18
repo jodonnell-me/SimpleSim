@@ -76,7 +76,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.label("Plots in the cycle");
     let mut on = true;
     ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
-    for plot in [Plot::Displacement, Plot::FactorOfSafety] {
+    for plot in [Plot::Displacement, Plot::FactorOfSafety, Plot::MeshQuality] {
         let mut ticked = app.results.plots().is_ticked(plot);
         let enabled = plot != Plot::FactorOfSafety || fos_available;
         let response = ui.add_enabled(enabled, Checkbox::new(&mut ticked, plot.label()));
@@ -90,6 +90,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         if response.changed() {
             app.results.plots_mut().set_ticked(plot, ticked);
         }
+    }
+    if let Some(count) = app.results.poor_elements() {
+        ui.label(plots::quality_line(count));
     }
     ui.separator();
 

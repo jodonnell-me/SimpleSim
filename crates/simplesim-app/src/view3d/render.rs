@@ -11,7 +11,12 @@ use egui_wgpu::wgpu::util::DeviceExt;
 use glam::{Mat4, Vec3};
 
 use super::colormap::{ColorMap, TABLE_SIZE};
-use super::scene::{LineVertex, Vertex};
+use super::scene::{CLIP_TOLERANCE, LineVertex, Vertex};
+use super::slice::SectionPlane;
+
+/// The neutral colour of the cut face of a part without results (a mid blue-grey, darker
+/// than the part so the cut stands out).
+pub const CAP_COLOR: [f32; 3] = [0.42, 0.50, 0.62];
 
 /// Not an sRGB format: egui shows the texture as it is, and screenshots read the bytes.
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -30,6 +35,8 @@ pub struct Uniforms {
     bg_top: [f32; 4],
     bg_bottom: [f32; 4],
     edge: [f32; 4],
+    clip: [f32; 4],
+    cap: [f32; 4],
     cmap: [[f32; 4]; TABLE_SIZE],
 }
 
@@ -59,7 +66,20 @@ pub fn background(dark: bool) -> ([f32; 3], [f32; 3]) {
 
 impl Uniforms {
     /// Builds the uniforms for one frame.
-    pub fn new(view_proj: Mat4, eye: Vec3, contour: Option<ContourParams>, dark: bool) -> Self {
+    pub fn new(
+        view_proj: Mat4,
+        eye: Vec3,
+        contour: Option<ContourParams>,
+        section: Option<SectionPlane>,
+        dark: bool,
+    ) -> Self {
+        let (clip, clip_on) = match section {
+            Some(plane) => {
+                let (n, d) = plane.normal_and_offset();
+                ([n.x, n.y, n.z, d], 1.0)
+            }
+            None => ([0.0; 4], 0.0),
+        };
         let (params, reverse, map) = match contour {
             Some(c) => (
                 [c.min, c.max, c.bands as f32, 1.0],
@@ -74,10 +94,12 @@ impl Uniforms {
             view_proj: view_proj.to_cols_array_2d(),
             eye: eye.extend(1.0).to_array(),
             params,
-            extra: [reverse, 0.0, 0.0, 0.0],
+            extra: [reverse, clip_on, CLIP_TOLERANCE, 0.0],
             bg_top: [top[0], top[1], top[2], 1.0],
             bg_bottom: [bottom[0], bottom[1], bottom[2], 1.0],
             edge: [0.08, 0.08, 0.10, 1.0],
+            clip,
+            cap: [CAP_COLOR[0], CAP_COLOR[1], CAP_COLOR[2], 1.0],
             cmap: std::array::from_fn(|i| [table[i][0], table[i][1], table[i][2], 1.0]),
         }
     }

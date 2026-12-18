@@ -24,9 +24,9 @@ pub use build::{Solid, build_step};
 pub use import::{ImportedPart, import_cad};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
-    PartFacts, Pick, Row, Section, measure, topology,
+    PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
 };
-pub use session::{is_available, library_path};
+pub use session::{is_available, library_path, wait_idle};
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
 };

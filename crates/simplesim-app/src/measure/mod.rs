@@ -630,12 +630,13 @@ mod tests {
         use simplesim_mesh::{Solid, build_step, import_cad};
         if !simplesim_mesh::is_available() {
             assert!(
-                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err_and(|_| true),
+                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
                 "Gmsh is required but could not be loaded"
             );
             eprintln!("SKIPPED: the Gmsh library is not available");
             return;
         }
+        let _idle = crate::testing::WaitForGmsh;
         let bytes = build_step(&Solid::cuboid([0.0; 3], [100.0, 20.0, 10.0])).unwrap();
         let imported = import_cad("block.step", &bytes).unwrap();
         let ends: Vec<FaceId> = imported

@@ -468,6 +468,12 @@ impl eframe::App for SimpleSimApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, STORAGE_KEY, &self.settings);
     }
+
+    fn on_exit(&mut self) {
+        // Background reads and measurements may still be inside Gmsh; let them finish
+        // before the process shuts down.
+        simplesim_mesh::wait_idle();
+    }
 }
 
 /// Asks for a project file to open.

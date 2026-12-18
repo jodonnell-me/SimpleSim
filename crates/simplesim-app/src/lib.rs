@@ -22,3 +22,6 @@ pub mod status;
 pub mod summary;
 pub mod view3d;
 pub mod view_cube;
+
+#[cfg(test)]
+mod testing;

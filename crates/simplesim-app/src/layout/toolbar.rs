@@ -317,6 +317,9 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
             {
                 app.pending_action = Some(action);
             }
+            if b.action == Some(Action::Run) {
+                crate::auto_rerun::run_menu(app, ui);
+            }
         }
         Entry::Menu { label, icon, items } => {
             let enabled = items.iter().any(|i| i.action.is_some());

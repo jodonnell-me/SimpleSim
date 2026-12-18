@@ -24,6 +24,10 @@ latest results and run time of every study in memory; the results panel follows 
 study and each study's Results cell reads the store.
 #143 done — Compare (crates/simplesim-app/src/compare/): 2–4 studies side by side with one
 shared colour scale, linked cameras and the probe read in every pane; 2D and 3D together.
+#144 done — Run ▾ menu, "Run all studies that need a re-run" and the automatic re-run
+(`crates/simplesim-app/src/auto_rerun.rs`: `AutoRerun` decision logic with a fake-clock-friendly
+`update(&Frame)`, `RunQueue`, `AutoState` on `app.auto`; switch `UiSettings::auto_rerun`,
+default on). Picture: `docs/screenshots/m5-run-menu.png`.
 
 Known follow-ups (not blocking):
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,

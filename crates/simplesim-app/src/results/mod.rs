@@ -486,6 +486,16 @@ impl ResultsPanel {
     }
 }
 
+/// The note over out-of-date results: "Out of date – re-running…" while an automatic
+/// re-run is on its way, otherwise "Out of date – Run to update".
+pub fn out_of_date_text(app: &SimpleSimApp) -> &'static str {
+    if app.auto.rerunning {
+        crate::auto_rerun::RERUNNING
+    } else {
+        OUT_OF_DATE
+    }
+}
+
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
 pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
@@ -501,7 +511,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
             painter.text(
                 area.center_bottom() - egui::vec2(0.0, 12.0),
                 egui::Align2::CENTER_BOTTOM,
-                OUT_OF_DATE,
+                out_of_date_text(app),
                 egui::FontId::proportional(15.0),
                 color,
             );

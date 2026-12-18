@@ -93,6 +93,8 @@ pub struct SimpleSimApp {
     pub store: ResultsStore,
     /// Compare: studies side by side (a view mode, not saved).
     pub compare: crate::compare::CompareState,
+    /// Automatic re-run and the queue of "Run all studies that need a re-run".
+    pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
@@ -158,6 +160,7 @@ impl SimpleSimApp {
             results: ResultsPanel::new(),
             store: ResultsStore::new(),
             compare: Default::default(),
+            auto: Default::default(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
@@ -205,6 +208,7 @@ impl SimpleSimApp {
             match action {
                 Action::Run
                 | Action::Stop
+                | Action::RunAllStale
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
                 | Action::PlotFactorOfSafety

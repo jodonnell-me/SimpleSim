@@ -256,10 +256,13 @@ impl SimpleSimApp {
         self.run.reset();
         self.results.reset();
         self.store.clear();
+        self.auto.reset();
     }
 
     /// Stop: cancels the run. The old results stay.
     pub fn stop_run(&mut self) {
+        self.auto.queue.clear();
+        self.auto.logic.cancel_wait();
         if self.run.is_running() {
             self.run.cancel();
             self.status_note = "Stopping the run".into();
@@ -296,6 +299,7 @@ impl SimpleSimApp {
         match action {
             Action::Run => self.start_run(),
             Action::Stop => self.stop_run(),
+            Action::RunAllStale => self.run_all_stale(),
             Action::PlotVonMises => self.select_plot(Plot::VonMises),
             Action::PlotDisplacement => self.select_plot(Plot::Displacement),
             Action::PlotFactorOfSafety => self.select_plot(Plot::FactorOfSafety),
@@ -344,7 +348,12 @@ impl SimpleSimApp {
     pub fn run_frame(&mut self, ctx: &Context) {
         self.run
             .note_project(self.doc.undo_description(), self.doc.is_modified());
+        let mut ended = None;
         if let Some(outcome) = self.run.poll() {
+            ended = Some(match &outcome {
+                Outcome::Finished { took, .. } => crate::auto_rerun::RunEnd::Finished(*took),
+                _ => crate::auto_rerun::RunEnd::Stopped,
+            });
             match outcome {
                 Outcome::Finished { results, took } => {
                     let study = results.study;
@@ -361,6 +370,7 @@ impl SimpleSimApp {
                 }
             }
         }
+        self.auto_frame(ctx, ended);
         if self.run.is_running() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }

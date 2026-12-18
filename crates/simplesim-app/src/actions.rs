@@ -36,6 +36,8 @@ pub enum Action {
     Run,
     /// Stop the run.
     Stop,
+    /// Run ▾: run every study that needs a re-run, one after another.
+    RunAllStale,
     /// Show a von Mises stress plot.
     PlotVonMises,
     /// Show a displacement plot.
@@ -81,6 +83,7 @@ impl Action {
             Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",
+            Self::RunAllStale => "Run all studies that need a re-run",
             Self::PlotVonMises => "Von Mises stress plot",
             Self::PlotDisplacement => "Displacement plot",
             Self::PlotFactorOfSafety => "Factor of safety plot",

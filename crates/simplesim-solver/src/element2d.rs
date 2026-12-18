@@ -401,6 +401,7 @@ pub(crate) fn strain_at_2d(
 /// axisymmetric studies the hoop strain varies across a Tri3, and the centroid value is
 /// the usual choice, Cook et al. ch. 7 — to be checked). Tri6: evaluated at the six
 /// nodes.
+#[cfg(test)]
 pub(crate) fn nodal_stress_2d(
     nn: usize,
     kind: Kind2d,

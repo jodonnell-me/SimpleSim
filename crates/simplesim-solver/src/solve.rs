@@ -609,10 +609,13 @@ pub fn solve_with_extra_constraints(
         for a in 0..nd {
             ue[a] = u[3 * nodes[a / 3] + a % 3];
         }
-        let s = element::nodal_stress(nn, &x, &d, &ue)
-            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
+        // Strain once per node, stress from it (the same σ = D B u as `nodal_stress`).
         let eps = element::nodal_strain(nn, &x, &ue)
             .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
+        let s: Vec<[f64; 6]> = eps
+            .iter()
+            .map(|ei| element::stress_from_strain(&d, ei))
+            .collect();
         for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let n = nodes[i];
             for c in 0..6 {

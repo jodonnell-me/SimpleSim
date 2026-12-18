@@ -27,7 +27,7 @@ use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
     Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
-    internal_force_2d, nodal_strain_2d, nodal_stress_2d, stiffness_2d,
+    internal_force_2d, nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
 };
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
 use crate::solve::{
@@ -413,9 +413,11 @@ pub(crate) fn solve_2d(
             ue[2 * i] = u[3 * node];
             ue[2 * i + 1] = u[3 * node + 1];
         }
-        let s = nodal_stress_2d(nn, kind, &x, &d, &ue).map_err(|err| elem_error(e, err))?;
+        // Strain once per node, stress from it (σ = D ε as `nodal_stress_2d`; the plane
+        // stress ε_nn added by `nodal_strain_2d` meets D's zero nn column).
         let eps = nodal_strain_2d(nn, kind, &x, m.poisson_ratio, &ue)
             .map_err(|err| elem_error(e, err))?;
+        let s: Vec<[f64; 4]> = eps.iter().map(|ei| stress_from_strain_2d(&d, ei)).collect();
         for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let node = nodes[i];
             for c in 0..4 {

@@ -5,6 +5,7 @@
 //! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
 
 mod cells;
+mod results;
 mod two_d;
 
 use serde::Deserialize;
@@ -31,6 +32,13 @@ Usage:
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
+  simplesim-cli results <file.ssim> [--study <study name>] [--field <name>] [--count <n>]
+      <point:X,Y,Z | path:X,Y,Z:X,Y,Z[:...] | section:X,Y,Z:X,Y,Z | hot-spots> ...
+      solves, then prints a result at points, along a path (--count points,
+      default 50), the section forces between two points (--count cuts,
+      default 11) or the hot spots (--count, default 5). Points in mm.
+      Fields: von_mises (default), displacement, ux, uy, uz, sxx, syy, szz,
+      sxy, syz, szx, p1, p2, p3, tresca, hoop, factor_of_safety
   simplesim-cli section <file.ssim> <section name or number>
       lists the edges of a 2D shape (numbers for scripts)
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
@@ -116,6 +124,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "reimport" => cmd_reimport(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
+        "results" => cmd_results(rest, out),
         "measure" => cmd_measure(rest, out),
         "section" => cmd_section(rest, out),
         "export" => cmd_export(rest, out),
@@ -380,10 +389,17 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             .first()
             .ok_or_else(|| CliError::Failed("This project has no study to solve.".into()))?,
     };
+    let results = solve_study(&project, study)?;
+    let text = results_text(&study.name, &results, criterion);
+    out.write_all(text.as_bytes()).map_err(output_error)
+}
+
+/// Meshes and solves `study` exactly as the app's Run button does.
+fn solve_study(project: &Project, study: &simplesim_core::Study) -> Result<RunResults, CliError> {
     let control = simplesim_core::run::RunControl::new();
-    let results = if study.dimension.is_2d() {
+    if study.dimension.is_2d() {
         simplesim_solver::run_study_2d(
-            &project,
+            project,
             study.id,
             |part, section, settings, ctl| {
                 simplesim_mesh::mesh_section(part, section, settings, ctl)
@@ -393,7 +409,7 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         )
     } else {
         simplesim_solver::run_study(
-            &project,
+            project,
             study.id,
             |part, settings, ctl| {
                 simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
@@ -401,8 +417,71 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             &control,
         )
     }
-    .map_err(|e| CliError::Failed(e.to_string()))?;
-    let text = results_text(&study.name, &results, criterion);
+    .map_err(|e| CliError::Failed(e.to_string()))
+}
+
+/// `results <file.ssim> [--study <name>] [--field <name>] [--count <n>] <query> ...`:
+/// meshes and solves the study (the first one without `--study`), then prints each query
+/// (see [`USAGE`]). Nothing is saved.
+fn cmd_results(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    use simplesim_core::results_sampling::ResultField;
+    let (positional, values) = split_flags(args, &["--study", "--field", "--count"])?;
+    let [study_name, field_name, count] = [&values[0], &values[1], &values[2]];
+    let field = match field_name {
+        None => ResultField::VonMises,
+        Some(key) => ResultField::from_key(key).ok_or_else(|| {
+            let keys: Vec<&str> = ResultField::ALL.iter().map(|f| f.key()).collect();
+            CliError::Usage(format!(
+                "Unknown field '{key}'. Choose one of: {}.",
+                keys.join(", ")
+            ))
+        })?,
+    };
+    let count =
+        match count {
+            None => None,
+            Some(n) => Some(n.parse::<usize>().map_err(|_| {
+                CliError::Usage(format!("--count needs a whole number, not '{n}'."))
+            })?),
+        };
+    let Some((path, words)) = positional.split_first() else {
+        return Err(CliError::Usage(
+            "results needs a project file and a query, e.g. \
+             simplesim-cli results bracket.ssim section:0,10,5:100,10,5"
+                .into(),
+        ));
+    };
+    if words.is_empty() {
+        return Err(CliError::Usage(
+            "results needs at least one query: point:X,Y,Z, path:X,Y,Z:X,Y,Z, \
+             section:X,Y,Z:X,Y,Z or hot-spots."
+                .into(),
+        ));
+    }
+    let queries = words
+        .iter()
+        .map(|w| results::Query::parse(w))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(CliError::Usage)?;
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let study = match study_name {
+        Some(name) => project
+            .studies
+            .iter()
+            .find(|s| &s.name == name)
+            .ok_or_else(|| {
+                CliError::Failed(format!("This project has no study called '{name}'."))
+            })?,
+        None => project
+            .studies
+            .first()
+            .ok_or_else(|| CliError::Failed("This project has no study to solve.".into()))?,
+    };
+    let solved = solve_study(&project, study)?;
+    let mut text = format!("Study: {}\n", study.name);
+    for q in &queries {
+        text += &results::query_text(&solved, field, count, q).map_err(CliError::Failed)?;
+    }
     out.write_all(text.as_bytes()).map_err(output_error)
 }
 

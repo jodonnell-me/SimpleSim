@@ -149,6 +149,7 @@ fn run(
             face_groups: &[],
             dimension,
             edge_groups: &[],
+            part_faces: &[],
         },
         &RunControl::new(),
     )
@@ -647,6 +648,7 @@ fn run_study_2d_pipeline() {
             face_groups: &p.face_groups,
             dimension: st.dimension,
             edge_groups: &p.edge_groups,
+            part_faces: &[],
         },
         &RunControl::new(),
     )
@@ -756,4 +758,250 @@ fn lame_closed_ends_axisymmetric() {
     let total = P * PI * a * a;
     assert!((r.applied_total[2] - total).abs() < 1e-9 * total);
     assert!(r.checks.force_balance < 1e-9);
+}
+
+/// A pulling force of `f` N along +u on edge S1.
+fn pull_u(f: f64, frame: &PlaneFrame) -> Load {
+    let w = frame.u.map(|c| c * f);
+    load(
+        "Pull",
+        edges(&[S1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(w[0], w[1], w[2]),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    )
+}
+
+/// Elastic support in plane stress and plane strain (issue #152): a bar L = 100 mm,
+/// h = 10 mm in the XY plane, held only by an elastic support k = 400 N/mm³ on its end
+/// x = 0 and a roller on y = 0, pulled by F = 1000 N on x = L.
+///
+/// Statics: the springs carry the pull F over the end's area A (plane stress A = t h
+/// with t = 2 mm; plane strain A = h per 1 mm of depth), so the end moves F / (k A); the
+/// bar stretches by F L / (E' A) with E' = E (plane stress) or E / (1 − ν²) (plane strain,
+/// ε_x = (1 − ν²) σ_x / E from Hooke's law with ε_z = 0; Gere & Goodno, *Mechanics of
+/// Materials*, ch. 7, Hooke's law in three dimensions — to be checked). The fields are
+/// linear, so Tri3 and Tri6 are exact: gated at the issue's 1 % and at 1e-6.
+#[test]
+fn elastic_support_plane_stress_and_plane_strain() {
+    let (l, h, t, f, k) = (100.0, 10.0, 2.0, 1000.0, 400.0);
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let springs = fixture(
+        "Springs",
+        &[S0],
+        FixtureKind::Elastic {
+            stiffness_per_area: k,
+        },
+    );
+    let floor = fixture("Floor", &[T0], FixtureKind::Roller);
+    for quadratic in [false, true] {
+        let mesh = mesh2d([10, 2], quadratic, frame, |s, tt| [l * s, h * tt]);
+        for (dim, area, e_eff) in [
+            (Dimension::PlaneStress { thickness: t }, t * h, E),
+            (Dimension::PlaneStrain, h, E / (1.0 - NU * NU)),
+        ] {
+            let want = f / (k * area) + f * l / (e_eff * area);
+            let r = run(
+                &mesh,
+                dim,
+                &[springs.clone(), floor.clone()],
+                &[pull_u(f, &frame)],
+            )
+            .unwrap();
+            let mut worst = 0.0_f64;
+            for i in nodes_on(&mesh, S1) {
+                worst = worst.max((r.displacement[i][0] - want).abs() / want);
+            }
+            println!(
+                "elastic 2D {dim:?} {}: tip ux expected {want} mm, worst error {:.2e} %",
+                mesh.element_name(),
+                100.0 * worst
+            );
+            // Exact up to round-off, so far inside the issue's 1 %.
+            assert!(worst < 1e-6, "{dim:?}: {worst:e}");
+            assert!((r.support_reactions[0][0] + f).abs() < 1e-6 * f);
+            assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+        }
+    }
+}
+
+/// Elastic support, axisymmetric: a solid round bar R = 5 mm, L = 100 mm along the axis,
+/// standing on an elastic support k = 400 N/mm³ over its bottom end, pulled by
+/// F = 10 000 N (total round the circle) along the axis at the top. The end area is
+/// A = π R², so (statics and Hooke's law as above) the top moves F / (k A) + F L / (E A)
+/// along the axis; the exact field (u_a linear in a, u_r = −ν σ r / E) is in the element
+/// space, so Tri3 and Tri6 are exact. The radial movement is free at the springs (they
+/// act along the normal only), so the bar narrows freely. Gated at 1 % and at 1e-6.
+#[test]
+fn elastic_support_axisymmetric() {
+    let (rad, l, f, k) = (5.0, 100.0, 10_000.0, 400.0);
+    let frame = axi_frame();
+    let area = PI * rad * rad;
+    let want = f / (k * area) + f * l / (E * area);
+    let springs = fixture(
+        "Springs",
+        &[T0],
+        FixtureKind::Elastic {
+            stiffness_per_area: k,
+        },
+    );
+    let top = load(
+        "Pull",
+        edges(&[T1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(0.0, 0.0, f),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    );
+    for quadratic in [false, true] {
+        let mesh = mesh2d([2, 10], quadratic, frame, |s, t| [rad * s, l * t]);
+        let r = run(
+            &mesh,
+            Dimension::Axisymmetric,
+            std::slice::from_ref(&springs),
+            std::slice::from_ref(&top),
+        )
+        .unwrap();
+        let mut worst = 0.0_f64;
+        for i in nodes_on(&mesh, T1) {
+            worst = worst.max((r.displacement[i][2] - want).abs() / want);
+            let rr = dot(mesh.nodes[i], frame.u);
+            let ur = dot(r.displacement[i], frame.u);
+            assert!((ur + NU * f / area * rr / E).abs() < 1e-9 * NU * f / area * rad / E);
+        }
+        println!(
+            "elastic axisymmetric {}: top ua expected {want} mm, worst error {:.2e} %",
+            mesh.element_name(),
+            100.0 * worst
+        );
+        // Exact up to round-off, so far inside the issue's 1 %.
+        assert!(worst < 1e-6, "{worst:e}");
+        assert!((r.support_reactions[0][2] + f).abs() < 1e-6 * f);
+        assert!((r.reaction_total[2] + f).abs() < 1e-6 * f);
+        assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+    }
+}
+
+/// Prescribed displacement in 2D (issue #152): the bar of
+/// `elastic_support_plane_stress_and_plane_strain` on rollers at x = 0 and y = 0, its end
+/// x = L moved by δ = 0.05 mm. Plane stress: σ_x = E δ / L = 100 MPa exactly (Hooke's
+/// law, Gere & Goodno eq. 2-3), so the moved end needs the force σ_x t h = 2000 N.
+/// Axisymmetric: a solid bar R = 5 mm, L = 100 mm on a roller at its foot, top moved
+/// by δ along the axis: σ_a = E δ / L = 100 MPa and the force is σ_a π R² = 7853.98 N.
+/// Linear fields, so exact for Tri3 and Tri6 (1e-8).
+#[test]
+fn prescribed_displacement_in_2d() {
+    let (l, h, t, delta) = (100.0, 10.0, 2.0, 0.05);
+    let sigma = E * delta / l;
+    let plane = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let moved = |x: Option<f64>, z: Option<f64>| {
+        fixture(
+            "Moved end",
+            &[S1],
+            FixtureKind::Displacement { x, y: None, z },
+        )
+    };
+    for quadratic in [false, true] {
+        let mesh = mesh2d([10, 2], quadratic, plane, |s, tt| [l * s, h * tt]);
+        let fixtures = [
+            fixture("Walls", &[S0, T0], FixtureKind::Roller),
+            moved(Some(delta), None),
+        ];
+        let r = run(
+            &mesh,
+            Dimension::PlaneStress { thickness: t },
+            &fixtures,
+            &[],
+        )
+        .unwrap();
+        for s in &r.stress {
+            assert!((s[0] - sigma).abs() < 1e-8 * sigma, "{s:?}");
+            assert!(s[1].abs() < 1e-8 * sigma && s[3].abs() < 1e-8 * sigma);
+        }
+        let force = sigma * t * h;
+        assert!((r.support_reactions[1][0] - force).abs() < 1e-8 * force);
+        assert!((r.support_reactions[0][0] + force).abs() < 1e-8 * force);
+
+        let (rad, frame) = (5.0, axi_frame());
+        let mesh = mesh2d([2, 10], quadratic, frame, |s, tt| [rad * s, l * tt]);
+        let top = fixture(
+            "Moved top",
+            &[T1],
+            FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(delta),
+            },
+        );
+        let fixtures = [fixture("Floor", &[T0], FixtureKind::Roller), top];
+        let r = run(&mesh, Dimension::Axisymmetric, &fixtures, &[]).unwrap();
+        for s in &r.stress {
+            let sec = frame.stress_to_section(s);
+            assert!((sec[1] - sigma).abs() < 1e-8 * sigma, "{sec:?}");
+            assert!(sec[0].abs() < 1e-8 * sigma && sec[2].abs() < 1e-8 * sigma);
+        }
+        let force = sigma * PI * rad * rad;
+        assert!((r.support_reactions[1][2] - force).abs() < 1e-8 * force);
+    }
+}
+
+/// 2D: a hinge is refused ("3D studies only"); an elastic support on one straight edge
+/// holds the movement across it and the spin, not the slide along it.
+#[test]
+fn hinge_refused_and_elastic_free_motion_in_2d() {
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let mesh = mesh2d([4, 2], false, frame, |s, t| [20.0 * s, 8.0 * t]);
+    let push = [pressure(&[S1], 1.0)];
+    let pin = [fixture("Pin", &[S0], FixtureKind::Hinge)];
+    let err = run(&mesh, Dimension::PlaneStrain, &pin, &push).unwrap_err();
+    assert!(err.to_string().contains("3D studies only"), "{err}");
+    let springs = [fixture(
+        "Springs",
+        &[S0],
+        FixtureKind::Elastic {
+            stiffness_per_area: 5.0,
+        },
+    )];
+    let err = run(&mesh, Dimension::PlaneStrain, &springs, &push).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "The part can slide in Y \u{2014} add a fixture or roller."
+    );
+    // Axisymmetric (axis = Y): springs on the bottom edge hold the axial slide.
+    let floor = [fixture(
+        "Springs",
+        &[T0],
+        FixtureKind::Elastic {
+            stiffness_per_area: 5.0,
+        },
+    )];
+    assert!(
+        run(
+            &mesh,
+            Dimension::Axisymmetric,
+            &floor,
+            &[pressure(&[T1], 1.0)]
+        )
+        .is_ok()
+    );
+    // Springs on the bore alone (radial only) leave the axial slide free.
+    let err = run(&mesh, Dimension::Axisymmetric, &springs, &push).unwrap_err();
+    assert!(err.to_string().contains("slide along the axis"), "{err}");
 }

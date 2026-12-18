@@ -30,6 +30,7 @@ fn bar(quadratic: bool, distort: f64, cells: [usize; 3]) -> (FeMesh, SolvedField
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let extra = bar_constraints(&mesh, 10.0);
     let r = solve_with_extra_constraints(&input, &extra, &RunControl::new()).unwrap();
@@ -96,6 +97,7 @@ fn cantilever(quadratic: bool, cells: [usize; 3]) -> (FeMesh, SolvedFields) {
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     (mesh, r)
@@ -168,6 +170,7 @@ fn free_part_and_empty_target() {
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let c = RunControl::new();
     assert_eq!(solve(&input, &c).unwrap_err(), SolveError::NoFixtures);
@@ -215,6 +218,7 @@ fn pressure_total_and_direction() {
             face_groups: &[],
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         };
         let r = solve(&input, &RunControl::new()).unwrap();
         // The face at x = L has outward normal +x, so the load is -100 N in x.
@@ -252,6 +256,7 @@ fn normal_and_per_face_forces() {
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     assert!((r.applied_total[0] + 50.0).abs() < 1e-9);
@@ -273,6 +278,7 @@ fn cancel_before_call() {
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let c = RunControl::new();
     c.cancel();
@@ -296,6 +302,7 @@ fn unsupported_kinds() {
         face_groups: &[],
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     assert!(matches!(
         solve(&input, &RunControl::new()),
@@ -422,6 +429,7 @@ fn run_study_matches_bar() {
             face_groups: &p.face_groups,
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         },
         &RunControl::new(),
     )

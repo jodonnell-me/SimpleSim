@@ -5,7 +5,9 @@
 mod bar;
 mod cantilever;
 mod cook;
+mod elastic;
 mod gravity_bar;
+mod hinge;
 mod kirsch;
 mod kirsch_2d;
 mod lame;
@@ -23,7 +25,9 @@ mod torsion;
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use cook::cook;
+pub use elastic::{elastic_bar, elastic_bar_2d, elastic_rod_axisym};
 pub use gravity_bar::gravity_bar;
+pub use hinge::{hinge_lame, hinge_torsion};
 pub use kirsch::kirsch;
 pub use kirsch_2d::kirsch_2d;
 pub use lame::lame;
@@ -76,6 +80,11 @@ pub fn all() -> Vec<Case> {
         lame_axisym(),
         lame_plane_strain(),
         kirsch_2d(),
+        elastic_bar(),
+        elastic_bar_2d(),
+        elastic_rod_axisym(),
+        hinge_torsion(),
+        hinge_lame(),
     ]
 }
 

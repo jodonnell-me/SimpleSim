@@ -353,11 +353,10 @@ mod tests {
     }
 
     #[test]
-    fn greyed_commands_are_still_searchable() {
-        // Measure is on the toolbar but not connected yet; it must still be found.
+    fn measure_is_searchable_and_runs_the_toolbar_measure_action() {
         let found = matches("measure");
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].action, None);
+        assert_eq!(found[0].action, Some(Action::Measure));
     }
 
     #[test]
@@ -385,7 +384,7 @@ mod tests {
     fn the_greyed_set_is_the_not_yet_connected_commands() {
         let mut greyed = greyed_commands();
         greyed.sort_unstable();
-        assert!(greyed.contains(&"Measure"));
+        assert!(!greyed.contains(&"Measure"));
         assert!(!greyed.contains(&"Section view"));
         let section = commands().into_iter().find(|c| c.label == "Section view");
         assert_eq!(section.and_then(|c| c.action), Some(Action::ToggleSection));

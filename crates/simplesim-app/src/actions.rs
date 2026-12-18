@@ -18,6 +18,8 @@ pub enum Action {
     AddPressure,
     /// Create the mesh.
     Mesh,
+    /// Open the Measure tool.
+    Measure,
     /// Run the study.
     Run,
     /// Stop the run.
@@ -43,6 +45,7 @@ impl Action {
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::Mesh => "Mesh",
+            Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",
             Self::PlotVonMises => "Von Mises stress plot",

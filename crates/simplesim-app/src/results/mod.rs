@@ -317,7 +317,7 @@ impl ResultsPanel {
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
 pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
-    if crate::editors::is_open(app) {
+    if crate::editors::is_open(app) || app.measure.open {
         return;
     }
     let painter = ui.painter_at(area);

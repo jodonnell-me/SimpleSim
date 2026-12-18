@@ -8,11 +8,22 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #75 solver gravity → #76 gravity editor
 - #77 built-in material library (~30) → #78 materials tab + personal user materials
 - #79 section view, #80 display styles + symbols, #81 max/min markers
-- #82 Space view cube + S-key shortcut box, #83 measure tool, #84 face groups + Ctrl/Alt-click
+- #82 Space view cube + S-key shortcut box, #83 measure tool (done), #84 face groups + Ctrl/Alt-click
 - #85 screenshots draw the legend
 
 ## Done
-- M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view is live (same action as the Section heads-up button); Measure and Probe stay greyed until connected (#82).
+- M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view is live (same action as the Section heads-up button); Measure runs the toolbar Measure action; Probe stays greyed until connected (#82).
+- M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
+  CAD edges and corners (edges and corners are picked within a few pixels, corners first). It shows
+  every value that applies: face area, perimeter, radius/diameter, centre; edge length (arc length),
+  circle radius/diameter/centre; corner position; for two picks the shortest distance with its X/Y/Z
+  parts (drawn as a line in the view), the angle (inside angle for two flat faces, sharper angle for
+  lines, axes and planes) and the distance between hole centres/axes; several faces or edges add a
+  total; nothing picked shows the whole part: volume, mass (study material), surface area, centre of
+  mass. Values are in the project's display units; click a value or use the copy buttons. Same
+  numbers from `simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N …]`. All exact from
+  OpenCASCADE (mass properties, `BRepExtrema` distance), nothing from the display mesh —
+  `simplesim_mesh::measure` / `topology`.
 - M2: section view (#79). The heads-up Section button opens a small panel: cut across X, Y or Z, a slider plus typed position (mm), Flip, Turn off; per session, not saved (display settings, no project command). The part and its edges are clipped by the shader; a part without results gets its neutral cut face by drawing the inside (back faces) of the closed display mesh in a flat colour, so no polygon is computed. With results, the finite element mesh is sliced (`view3d/slice.rs`, marching tetrahedra; Tet10 as eight linear sub-tets through the mid-edge nodes) and the cut face is filled with the same colour map and range by interpolating the node values; the probe works on it (value of the nearest node of the cut element). Tests: exact linear field and area of a sliced box (mid-plane and through a node layer), Tet10 slicing, picking through the cut. Pictures: bracket cut in X (part, von Mises) with `SIMPLESIM_SECTION=x simplesim --screenshot out.bmp [--run] file`.
 - M2: max/min markers — the heads-up "Max/min" button (after Fit) shows two labelled pins on
   the model at the highest and lowest value of the shown plot ("Max 205 MPa", "Min 0 MPa";

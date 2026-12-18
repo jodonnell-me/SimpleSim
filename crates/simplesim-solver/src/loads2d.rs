@@ -107,14 +107,18 @@ const GAUSS_3: [(f64, f64); 3] = [
 ];
 
 /// One edge quadrature point: rule weight, N_i, position, tangent dx/ds.
-struct EdgePoint {
-    w: f64,
-    n: [f64; 3],
-    x: Pt2,
-    dx: Pt2,
+pub(crate) struct EdgePoint {
+    /// Rule weight.
+    pub w: f64,
+    /// Shape functions (a, b, mid).
+    pub n: [f64; 3],
+    /// Position (section coordinates).
+    pub x: Pt2,
+    /// Tangent dx/ds.
+    pub dx: Pt2,
 }
 
-fn edge_points(nodes: &[Pt2], seg: &Seg) -> ([usize; 3], usize, [EdgePoint; 3]) {
+pub(crate) fn edge_points(nodes: &[Pt2], seg: &Seg) -> ([usize; 3], usize, [EdgePoint; 3]) {
     let (ids, nn) = seg.nodes();
     let pts = GAUSS_3.map(|(s, w)| {
         let (n, dn) = edge_shape(nn, s);

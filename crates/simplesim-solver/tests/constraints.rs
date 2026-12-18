@@ -24,6 +24,7 @@ fn run(mesh: &FeMesh, fixtures: &[Fixture], loads: &[Load]) -> Result<SolvedFiel
             face_groups: &[],
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         },
         &RunControl::new(),
     )
@@ -277,6 +278,7 @@ fn one_roller_leaves_the_part_free() {
             face_groups: &[],
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         },
         &control,
     )
@@ -334,6 +336,7 @@ fn a_bar_pinned_on_its_axis_can_spin() {
             face_groups: &[],
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         },
         &extra,
         &RunControl::new(),

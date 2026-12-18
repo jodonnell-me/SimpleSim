@@ -37,6 +37,7 @@ fn cantilever_shear_and_moment_diagrams_tet10() {
         face_groups: &[],
         dimension: Dimension::Solid3d,
         edge_groups: &[],
+        part_faces: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     // 13 stations from x = 40 to x = 160 (every 10 mm; x = 40, 50, ... lie on node layers
@@ -113,6 +114,7 @@ fn axial_bar_force_is_the_applied_force_everywhere() {
             face_groups: &[],
             dimension: Dimension::Solid3d,
             edge_groups: &[],
+            part_faces: &[],
         };
         let extra = bar_constraints(&mesh, 10.0);
         let r = solve_with_extra_constraints(&input, &extra, &RunControl::new()).unwrap();

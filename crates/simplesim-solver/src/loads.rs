@@ -48,7 +48,7 @@ pub(crate) enum FaceLoad {
 
 /// Dunavant (1985) degree-4, 6-point rule on the reference triangle (area 1/2):
 /// points in (L1, L2, L3), weights summing to 1/2.
-fn tri_rule() -> [([f64; 3], f64); 6] {
+pub(crate) fn tri_rule() -> [([f64; 3], f64); 6] {
     const A: f64 = 0.445_948_490_915_965;
     const B: f64 = 0.091_576_213_509_771;
     const WA: f64 = 0.223_381_589_678_011 / 2.0;
@@ -66,7 +66,7 @@ fn tri_rule() -> [([f64; 3], f64); 6] {
 /// Shape functions and their derivatives with respect to (s, t), where
 /// L = (1 − s − t, s, t). Tri3: N = L. Tri6: corners L(2L − 1), mid-edge 4 L_a L_b on
 /// edges (0,1), (1,2), (2,0).
-fn tri_shape(nn: usize, l: &[f64; 3]) -> ([f64; 6], [[f64; 2]; 6]) {
+pub(crate) fn tri_shape(nn: usize, l: &[f64; 3]) -> ([f64; 6], [[f64; 2]; 6]) {
     let mut n = [0.0; 6];
     let mut dl = [[0.0; 3]; 6]; // ∂N/∂L_m
     if nn == 3 {

@@ -2,6 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Export** writes the factor of safety by the criterion chosen in the Results tab (not always von Mises). The VTU field and the CSV column say which: "Factor of safety (Tresca)". A material that lacks a strength the criterion needs gets no VTU field and an empty CSV column. `simplesim-cli export` takes `--criterion` (as `solve` does).
+- The colour bar of the single view writes its two ends like Compare's bar: the smaller end uses the larger end's decimals ("28" – "298"). A value that is not zero is never written "0": it reads "< 0.1" (or "< 0.01", by the decimals). Compare's scale text follows the same rule (it used to read "0.0").
+- A run refused because a fixture, load or mesh control is on another part now says how to fix it: "… Open it and pick the faces again."
+
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".
 - **Automatic re-run**, on by default: after a change (including undo and redo) that makes the active study's results out of date, a study whose last run took 10 s or less runs again by itself 1 s after your last change. Keep editing: a new change restarts the wait, or cancels an automatic run and starts it again. The results show "Out of date – re-running…" meanwhile and the status bar says "Re-ran automatically in 3 s" afterwards. A study that never ran is never started by itself, runs over 10 s still say "Out of date – Run to update", and renaming does not trigger a run. The switch is a personal setting, not saved in the project.

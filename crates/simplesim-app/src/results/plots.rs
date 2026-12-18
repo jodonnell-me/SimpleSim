@@ -173,12 +173,7 @@ pub fn legend_title(plot: Plot, criterion: FosCriterion) -> String {
 
 /// Short criterion name for the colour bar.
 pub fn criterion_short(criterion: FosCriterion) -> &'static str {
-    match criterion {
-        FosCriterion::VonMises => "von Mises",
-        FosCriterion::Tresca => "Tresca",
-        FosCriterion::MohrCoulomb => "Mohr-Coulomb",
-        FosCriterion::MaxNormal => "max normal",
-    }
+    criterion.short_name()
 }
 
 /// A plot's values per node, with its colour range and the smallest and largest value.
@@ -443,13 +438,49 @@ fn trim_zeros(text: &str) -> String {
 /// the factor of safety reads "≥ 10".
 pub fn legend_labels(plot: Plot, range: [f64; 2]) -> [String; 9] {
     let [lo, hi] = range;
+    let [lo_text, hi_text] = range_ends(range);
     std::array::from_fn(|i| {
         if matches!(plot, Plot::FactorOfSafety | Plot::MeshQuality) && i == 8 && hi >= 10.0 {
             "≥ 10".to_string()
+        } else if i == 0 {
+            lo_text.clone()
+        } else if i == 8 {
+            hi_text.clone()
         } else {
             format_value(lo + (hi - lo) * i as f64 / 8.0)
         }
     })
+}
+
+/// The two ends of a range as text with one shared number of decimals: those of the end
+/// with the larger size. An end that is not zero but would round to zero at those decimals
+/// is never written as a zero: it reads "< 0.1" (or "> -0.1" when negative), the decimals
+/// being the shared ones. Only an end that is exactly zero reads "0". Very large or very
+/// small ranges (written in scientific notation) keep each end's own form.
+pub fn range_ends(range: [f64; 2]) -> [String; 2] {
+    let [lo, hi] = range;
+    let larger = if lo.abs() > hi.abs() { lo } else { hi };
+    let text = format_value(larger);
+    if text.contains('e') || !lo.is_finite() || !hi.is_finite() {
+        return [format_value(lo), format_value(hi)];
+    }
+    let decimals = text.split_once('.').map_or(0, |(_, d)| d.len());
+    let step = 10f64.powi(-(decimals as i32));
+    let write = |v: f64| {
+        if v == 0.0 {
+            "0".to_string()
+        } else if (v * 10f64.powi(decimals as i32)).round() == 0.0 {
+            let limit = format!("{step:.decimals$}");
+            if v > 0.0 {
+                format!("< {limit}")
+            } else {
+                format!("> -{limit}")
+            }
+        } else {
+            format!("{v:.decimals$}")
+        }
+    };
+    [write(lo), write(hi)]
 }
 
 /// A value with its unit, for the probe: "250 MPa", "2.5", "≥ 10".
@@ -724,6 +755,35 @@ mod tests {
         assert_eq!(Plot::ALL.len(), 13);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
+        }
+    }
+
+    #[test]
+    fn colour_bar_ends_share_decimals_and_never_read_zero_for_a_value() {
+        // The smaller end takes the larger end's decimals (as Compare's bar does).
+        let labels = legend_labels(Plot::VonMises, [2.08e-5, 25.9]);
+        assert_eq!(labels[0], "< 0.1");
+        assert_eq!(labels[8], "25.9");
+        assert_eq!(legend_labels(Plot::VonMises, [0.0, 25.9])[0], "0");
+        assert_eq!(legend_labels(Plot::VonMises, [28.0, 298.0])[0], "28");
+        // A tiny value beside a whole-number top end is not turned into "0".
+        assert_eq!(
+            range_ends([0.004, 120.0]),
+            ["< 1".to_string(), "120".to_string()]
+        );
+        assert_eq!(
+            range_ends([0.004, 0.12]),
+            ["< 0.01".to_string(), "0.12".to_string()]
+        );
+        assert_eq!(range_ends([-0.004, 120.0])[0], "> -1");
+        // Scientific ranges keep each end's own form, so nothing is rounded away.
+        assert_eq!(
+            range_ends([1.0e-7, 2.5e-5]),
+            ["1e-7".to_string(), "2.5e-5".to_string()]
+        );
+        // Only an exact zero reads "0"; any other end never does.
+        for (lo, hi) in [(1e-9, 50.0), (-1e-9, 50.0), (0.3, 4000.0), (0.0004, 9.0)] {
+            assert_ne!(range_ends([lo, hi])[0], "0", "{lo}");
         }
     }
 }

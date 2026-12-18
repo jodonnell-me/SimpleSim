@@ -148,7 +148,8 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
                 .part(on)
                 .map_or_else(|| on.to_string(), |x| x.name.clone());
             out.push(format!(
-                "{what} is on part '{other}', but this study analyses part '{own}'."
+                "{what} is on part '{other}', but this study analyses part '{own}'. \
+                 Open it and pick the faces again."
             ));
         }
     }

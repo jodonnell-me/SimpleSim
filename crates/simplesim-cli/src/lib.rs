@@ -34,6 +34,7 @@ Usage:
   simplesim-cli section <file.ssim> <section name or number>
       lists the edges of a 2D shape (numbers for scripts)
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
+      [--criterion <name>]  (factor of safety criterion, as for solve)
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
   simplesim-cli mcp
@@ -338,6 +339,19 @@ fn read_faces(file_name: &str, bytes: &[u8]) -> Result<Vec<simplesim_core::Face>
         .map_err(|e| e.to_string())
 }
 
+/// The factor-of-safety criterion named by `--criterion` (von Mises when none is given).
+fn parse_criterion(name: Option<&str>) -> Result<FosCriterion, CliError> {
+    match name {
+        None => Ok(FosCriterion::default()),
+        Some(name) => FosCriterion::from_cli_name(name).ok_or_else(|| {
+            CliError::Usage(format!(
+                "Unknown criterion '{name}'. Choose one of: {}.",
+                FosCriterion::ALL.map(FosCriterion::cli_name).join(", ")
+            ))
+        }),
+    }
+}
+
 /// `solve <file.ssim> [--study <name>] [--criterion <name>]`: meshes and solves a study
 /// (the first one if no name is given) exactly as the app's Run button does, and prints
 /// the main results, with the factor of safety by the chosen criterion (von Mises if none
@@ -346,15 +360,7 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let (positional, mut values) = split_flags(args, &["--study", "--criterion"])?;
     let criterion_name = values.pop().flatten();
     let study_name = values.pop().flatten();
-    let criterion = match &criterion_name {
-        None => FosCriterion::default(),
-        Some(name) => FosCriterion::from_cli_name(name).ok_or_else(|| {
-            CliError::Usage(format!(
-                "Unknown criterion '{name}'. Choose one of: {}.",
-                FosCriterion::ALL.map(FosCriterion::cli_name).join(", ")
-            ))
-        })?,
-    };
+    let criterion = parse_criterion(criterion_name.as_deref())?;
     let [path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "solve needs one project file, e.g. simplesim-cli solve bracket.ssim".into(),
@@ -482,19 +488,20 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     text
 }
 
-/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>]`: meshes and solves the
+/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>] [--criterion <name>]`: meshes and solves the
 /// study (the first one without `--study`), then writes the results to a VTU file (ParaView)
 /// and/or a CSV file (one row per node, in the project's display units). Nothing is saved
 /// in the project.
 fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let mut positional = Vec::new();
-    let (mut study_name, mut vtu, mut csv) = (None, None, None);
+    let (mut study_name, mut vtu, mut csv, mut criterion_name) = (None, None, None, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let slot = match arg.as_str() {
             "--study" => &mut study_name,
             "--vtu" => &mut vtu,
             "--csv" => &mut csv,
+            "--criterion" => &mut criterion_name,
             _ if arg.starts_with("--") => {
                 return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
             }
@@ -514,6 +521,7 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
                 .into(),
         ));
     };
+    let criterion = parse_criterion(criterion_name.as_deref())?;
     if vtu.is_none() && csv.is_none() {
         return Err(CliError::Usage(
             "export needs --vtu <file> or --csv <file> (or both).".into(),
@@ -545,12 +553,17 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     .map_err(|e| CliError::Failed(e.to_string()))?;
     let failed = |e: simplesim_core::export::ExportError| CliError::Failed(e.to_string());
     if let Some(file) = &vtu {
-        simplesim_core::export::write_vtu(&results, Path::new(file)).map_err(failed)?;
+        simplesim_core::export::write_vtu(&results, criterion, Path::new(file)).map_err(failed)?;
         writeln!(out, "Wrote {file} (VTU, for ParaView)").map_err(output_error)?;
     }
     if let Some(file) = &csv {
-        simplesim_core::export::write_csv(&results, project.display_units, Path::new(file))
-            .map_err(failed)?;
+        simplesim_core::export::write_csv(
+            &results,
+            project.display_units,
+            criterion,
+            Path::new(file),
+        )
+        .map_err(failed)?;
         writeln!(out, "Wrote {file} (CSV, one row per node)").map_err(output_error)?;
     }
     Ok(())

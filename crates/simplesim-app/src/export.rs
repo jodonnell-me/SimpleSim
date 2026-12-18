@@ -122,10 +122,11 @@ impl SimpleSimApp {
     /// Exports to a known path (no dialog).
     pub fn export_results_to(&mut self, ctx: &egui::Context, kind: ExportKind, path: &Path) {
         let units = self.doc.project().display_units;
+        let criterion = self.results.criterion();
         let outcome = match (kind, self.results.results()) {
             (_, None) => return,
-            (ExportKind::Vtu, Some(r)) => export::write_vtu(r, path),
-            (ExportKind::Csv, Some(r)) => export::write_csv(r, units, path),
+            (ExportKind::Vtu, Some(r)) => export::write_vtu(r, criterion, path),
+            (ExportKind::Csv, Some(r)) => export::write_csv(r, units, criterion, path),
             (ExportKind::Png, Some(_)) => {
                 self.request_png(ctx, path);
                 return;

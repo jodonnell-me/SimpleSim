@@ -166,6 +166,17 @@ impl FosCriterion {
         }
     }
 
+    /// Short name for column titles and the colour bar: "von Mises", "Tresca",
+    /// "Mohr-Coulomb", "max normal".
+    pub fn short_name(self) -> &'static str {
+        match self {
+            FosCriterion::VonMises => "von Mises",
+            FosCriterion::Tresca => "Tresca",
+            FosCriterion::MohrCoulomb => "Mohr-Coulomb",
+            FosCriterion::MaxNormal => "max normal",
+        }
+    }
+
     /// Short name for the command line: `von-mises`, `tresca`, `mohr-coulomb`,
     /// `max-normal`.
     pub fn cli_name(self) -> &'static str {

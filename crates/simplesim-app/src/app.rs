@@ -96,6 +96,10 @@ pub struct SimpleSimApp {
     pub setup: editors::Setup,
     /// The graphics device the 3D view draws with (none in tests).
     pub render_state: Option<egui_wgpu::RenderState>,
+    /// The view cube popup (Space, or the heads-up "View cube" button).
+    pub view_cube: crate::view_cube::ViewCubePopup,
+    /// The shortcut box (S): command search and pinned tools.
+    pub shortcut_box: crate::shortcut_box::ShortcutBox,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -138,6 +142,8 @@ impl SimpleSimApp {
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             render_state: None,
+            view_cube: Default::default(),
+            shortcut_box: Default::default(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -288,7 +294,7 @@ impl SimpleSimApp {
         }
     }
 
-    /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y.
+    /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y, and the view cube (Space) and shortcut box (S).
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // While a question or message is on screen, the shortcuts must not act behind it.
         if self.confirm.is_some() || self.error.is_some() {
@@ -312,6 +318,8 @@ impl SimpleSimApp {
         if take(Key::Y) {
             self.redo();
         }
+        crate::view_cube::handle_keys(self, ctx);
+        crate::shortcut_box::handle_keys(self, ctx);
         self.run_shortcuts(ctx);
     }
 
@@ -437,6 +445,8 @@ impl eframe::App for SimpleSimApp {
         }
 
         egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
+        crate::view_cube::show(self, &ctx);
+        crate::shortcut_box::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();
@@ -571,6 +581,58 @@ mod tests {
         app.redo();
         assert!(app.status_note.starts_with("Redid: "));
         assert_eq!(app.doc.project().name, "Changed");
+    }
+
+    /// Presses one key in a frame of the given context, as the window would.
+    fn press(ctx: &egui::Context, app: &mut SimpleSimApp, key: Key) {
+        let event = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let input = egui::RawInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            crate::view_cube::handle_keys(app, &ctx);
+            crate::shortcut_box::handle_keys(app, &ctx);
+        });
+        // Nothing draws these frames, so the texture changes are simply dropped.
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn space_opens_the_view_cube_and_s_the_shortcut_box_one_at_a_time() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let ctx = egui::Context::default();
+
+        press(&ctx, &mut app, Key::Space);
+        assert!(app.view_cube.is_open());
+        assert!(!app.shortcut_box.is_open());
+
+        press(&ctx, &mut app, Key::S);
+        assert!(app.shortcut_box.is_open());
+        assert!(!app.view_cube.is_open(), "only one popup at a time");
+
+        press(&ctx, &mut app, Key::Escape);
+        assert!(!app.shortcut_box.is_open());
+
+        press(&ctx, &mut app, Key::Space);
+        press(&ctx, &mut app, Key::Space);
+        assert!(!app.view_cube.is_open(), "Space toggles the cube");
+    }
+
+    #[test]
+    fn escape_closes_the_view_cube() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let ctx = egui::Context::default();
+        press(&ctx, &mut app, Key::Space);
+        press(&ctx, &mut app, Key::Escape);
+        assert!(!app.view_cube.is_open());
     }
 
     #[test]

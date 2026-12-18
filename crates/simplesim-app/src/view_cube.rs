@@ -1,0 +1,468 @@
+//! The view cube: a small clickable cube that turns the camera to look at one of its 26
+//! places, 6 faces, 12 edges or 8 corners (`docs/UI.md`, "Keys and mouse"). It opens with
+//! **Space** at the cursor, or from the heads-up "View cube" button, and closes with Esc,
+//! with a click outside it, or after a choice.
+//!
+//! The cube turns with the model, so it always shows which way the part is facing. The
+//! hit test and the drawing use the same projection, so what is clicked is what is drawn.
+
+use egui::{
+    Align2, Area, Color32, Context, FontId, Frame, Id, Key, Modifiers, Order, Painter, Pos2, Rect,
+    RichText, Sense, Shape, Stroke, Vec2, vec2,
+};
+use glam::{Mat3, Quat, Vec3};
+
+use crate::app::SimpleSimApp;
+
+/// Half the cube's edge on screen (points).
+const CUBE_HALF_PX: f32 = 56.0;
+/// Size of the cube's drawing area (points).
+const AREA: Vec2 = Vec2::new(150.0, 150.0);
+
+/// One of the 26 places on the cube. Each component is -1, 0 or 1: one non-zero
+/// component is a face, two an edge and three a corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CubePick {
+    sign: [i8; 3],
+}
+
+/// Whether a pick is a face, an edge or a corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKind {
+    /// One of the six flat sides.
+    Face,
+    /// One of the twelve lines where two sides meet.
+    Edge,
+    /// One of the eight points where three sides meet.
+    Corner,
+}
+
+impl CubePick {
+    /// All 26 picks: 6 faces, 12 edges and 8 corners.
+    pub fn all() -> Vec<CubePick> {
+        let mut out = Vec::with_capacity(26);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if x != 0 || y != 0 || z != 0 {
+                        out.push(CubePick { sign: [x, y, z] });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Face, edge or corner.
+    pub fn kind(self) -> PickKind {
+        match self.sign.iter().filter(|s| **s != 0).count() {
+            1 => PickKind::Face,
+            2 => PickKind::Edge,
+            _ => PickKind::Corner,
+        }
+    }
+
+    /// Unit vector from the part towards the viewer when looking at this pick.
+    pub fn direction(self) -> Vec3 {
+        self.anchor().normalize()
+    }
+
+    /// The point on the cube (half size 1) that stands for this pick: a face centre, an
+    /// edge midpoint or a corner.
+    fn anchor(self) -> Vec3 {
+        Vec3::new(
+            f32::from(self.sign[0]),
+            f32::from(self.sign[1]),
+            f32::from(self.sign[2]),
+        )
+    }
+
+    /// Plain-English name, such as "Top", "Top-Front edge" or "Top-Front-Right corner".
+    pub fn label(self) -> String {
+        // Z first (Top/Bottom), then Y (Back/Front), then X (Right/Left).
+        let mut parts = Vec::new();
+        if self.sign[2] != 0 {
+            parts.push(if self.sign[2] > 0 { "Top" } else { "Bottom" });
+        }
+        if self.sign[1] != 0 {
+            parts.push(if self.sign[1] > 0 { "Back" } else { "Front" });
+        }
+        if self.sign[0] != 0 {
+            parts.push(if self.sign[0] > 0 { "Right" } else { "Left" });
+        }
+        let name = parts.join("-");
+        match self.kind() {
+            PickKind::Face => name,
+            PickKind::Edge => format!("{name} edge"),
+            PickKind::Corner => format!("{name} corner"),
+        }
+    }
+}
+
+/// The camera rotation that looks at the part from `towards_viewer` (any non-zero
+/// vector), with Z up on screen wherever that is possible. Top and Bottom keep the
+/// standard views' up direction (Y), so they match Ctrl+5 and Ctrl+6 in the app.
+pub fn view_rotation(towards_viewer: Vec3) -> Quat {
+    let back = towards_viewer.normalize();
+    let flat = Vec3::Z - back * back.dot(Vec3::Z);
+    let up = if flat.length_squared() < 1e-6 {
+        if back.z >= 0.0 { Vec3::Y } else { -Vec3::Y }
+    } else {
+        flat.normalize()
+    };
+    let right = up.cross(back);
+    Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize()
+}
+
+/// Whether a pick faces the viewer for the camera rotation `rot`.
+fn visible(rot: Quat, pick: CubePick) -> bool {
+    (rot * Vec3::Z).dot(pick.direction()) > 0.0
+}
+
+/// Screen offset (points from the cube's centre, y down) of a point of the cube.
+fn project(rot: Quat, p: Vec3) -> Vec2 {
+    let c = rot.inverse() * p;
+    vec2(c.x, -c.y) * CUBE_HALF_PX
+}
+
+/// The pick under a pointer offset (points from the cube's centre, y down), or `None`
+/// when the pointer is well outside the cube. The nearest visible place wins.
+pub fn pick_at(rot: Quat, offset: Vec2) -> Option<CubePick> {
+    if offset.length() > CUBE_HALF_PX * 1.8 {
+        return None;
+    }
+    let mut best: Option<(f32, CubePick)> = None;
+    for pick in CubePick::all() {
+        if !visible(rot, pick) {
+            continue;
+        }
+        let distance = (project(rot, pick.anchor()) - offset).length();
+        let better = match best {
+            Some((d, _)) => distance < d,
+            None => true,
+        };
+        if better {
+            best = Some((distance, pick));
+        }
+    }
+    best.map(|(_, pick)| pick)
+}
+
+/// The four corners of a face pick, in order around the face.
+fn face_corners(pick: CubePick) -> [Vec3; 4] {
+    let s = pick.anchor();
+    let axis = (0..3).find(|&i| s[i] != 0.0).unwrap_or(0);
+    let others: Vec<usize> = (0..3).filter(|&i| i != axis).collect();
+    let (a, b) = (others[0], others[1]);
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| {
+        let mut p = Vec3::ZERO;
+        p[axis] = s[axis];
+        p[a] = u;
+        p[b] = v;
+        p
+    })
+}
+
+/// The two ends of an edge pick.
+fn edge_ends(pick: CubePick) -> (Vec3, Vec3) {
+    let s = pick.anchor();
+    let k = (0..3).find(|&i| s[i] == 0.0).unwrap_or(0);
+    let mut a = s;
+    let mut b = s;
+    a[k] = -1.0;
+    b[k] = 1.0;
+    (a, b)
+}
+
+/// Draws the cube centred on `centre`, turned by `rot`, with `hovered` highlighted.
+fn draw(painter: &Painter, centre: Pos2, rot: Quat, hovered: Option<CubePick>, dark: bool) {
+    let at = |p: Vec3| centre + project(rot, p);
+    let (face_fill, face_hot, line, text) = if dark {
+        (
+            Color32::from_rgb(70, 80, 95),
+            Color32::from_rgb(70, 130, 220),
+            Color32::from_rgb(170, 180, 195),
+            Color32::from_rgb(235, 238, 242),
+        )
+    } else {
+        (
+            Color32::from_rgb(214, 222, 234),
+            Color32::from_rgb(70, 130, 220),
+            Color32::from_rgb(90, 100, 115),
+            Color32::from_rgb(30, 35, 45),
+        )
+    };
+    let picks = CubePick::all();
+
+    // Visible faces first, then the edges and points on top.
+    for pick in picks.iter().copied().filter(|p| p.kind() == PickKind::Face) {
+        if !visible(rot, pick) {
+            continue;
+        }
+        let fill = if hovered == Some(pick) {
+            face_hot
+        } else {
+            face_fill
+        };
+        let points: Vec<Pos2> = face_corners(pick).into_iter().map(at).collect();
+        painter.add(Shape::convex_polygon(points, fill, Stroke::new(1.0, line)));
+        painter.text(
+            at(pick.anchor()),
+            Align2::CENTER_CENTER,
+            pick.label(),
+            FontId::proportional(10.5),
+            text,
+        );
+    }
+    for pick in picks.iter().copied().filter(|p| p.kind() == PickKind::Edge) {
+        if !visible(rot, pick) {
+            continue;
+        }
+        let (a, b) = edge_ends(pick);
+        painter.line_segment([at(a), at(b)], Stroke::new(1.0, line));
+    }
+    for pick in picks.iter().copied().filter(|p| p.kind() != PickKind::Face) {
+        if !visible(rot, pick) {
+            continue;
+        }
+        let hot = hovered == Some(pick);
+        let (radius, colour) = if hot { (4.5, face_hot) } else { (2.5, line) };
+        painter.circle_filled(at(pick.anchor()), radius, colour);
+    }
+}
+
+/// The state of the view cube popup.
+#[derive(Debug, Default)]
+pub struct ViewCubePopup {
+    /// Where the popup's centre is, while it is open.
+    at: Option<Pos2>,
+    /// The frame it opened in: a click in that same frame must not close it again.
+    opened_frame: u64,
+    /// Where it was drawn last frame (for clicks outside it).
+    rect: Option<Rect>,
+}
+
+impl ViewCubePopup {
+    /// Whether the popup is on screen.
+    pub fn is_open(&self) -> bool {
+        self.at.is_some()
+    }
+
+    /// Opens the popup centred on `at`, in the frame number `frame`.
+    pub fn open(&mut self, at: Pos2, frame: u64) {
+        self.at = Some(at);
+        self.opened_frame = frame;
+        self.rect = None;
+    }
+
+    /// Closes the popup.
+    pub fn close(&mut self) {
+        self.at = None;
+        self.rect = None;
+    }
+}
+
+/// Opens the view cube and closes the shortcut box, so only one popup is open.
+pub fn open_cube(app: &mut SimpleSimApp, ctx: &Context, at: Pos2) {
+    app.shortcut_box.close();
+    app.view_cube.open(at, ctx.cumulative_frame_nr());
+}
+
+/// Space toggles the view cube at the pointer. Ignored while a text field has the
+/// keyboard. Esc is handled in [`show`] only when the popup is open.
+pub fn handle_keys(app: &mut SimpleSimApp, ctx: &Context) {
+    if app.view_cube.is_open() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        app.view_cube.close();
+        return;
+    }
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+        if app.view_cube.is_open() {
+            app.view_cube.close();
+        } else {
+            let at = ctx
+                .input(|i| i.pointer.hover_pos())
+                .unwrap_or_else(|| ctx.content_rect().center());
+            open_cube(app, ctx, at);
+        }
+    }
+}
+
+/// Draws the popup while it is open, turns the camera when a place is clicked, and closes
+/// the popup on a click outside it.
+pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
+    let Some(at) = app.view_cube.at else {
+        return;
+    };
+    let rot = app.view.camera.rot;
+    let dark = app.settings.dark;
+    let top_left = at - AREA / 2.0;
+
+    let inner = Area::new(Id::unique("view cube popup"))
+        .order(Order::Foreground)
+        .fixed_pos(top_left)
+        .show(ctx, |ui| {
+            Frame::popup(ui.style())
+                .show(ui, |ui| {
+                    let (rect, response) = ui.allocate_exact_size(AREA, Sense::click());
+                    let centre = rect.center();
+                    let hovered = response.hover_pos().and_then(|p| pick_at(rot, p - centre));
+                    draw(&ui.painter_at(rect), centre, rot, hovered, dark);
+                    let hint = match hovered {
+                        Some(pick) => pick.label(),
+                        None => "Click a face, edge or corner".to_string(),
+                    };
+                    ui.label(RichText::new(hint).size(12.0));
+                    ui.label(RichText::new("Esc closes").weak().size(11.0));
+                    if response.clicked() { hovered } else { None }
+                })
+                .inner
+        });
+
+    if let Some(pick) = inner.inner {
+        app.view.camera.rot = view_rotation(pick.direction());
+        app.status_note = format!("View: {}", pick.label());
+        app.view_cube.close();
+        return;
+    }
+
+    // A click outside the popup closes it. The frame it opened in is skipped, so the
+    // click that opened it does not close it again.
+    let rect = inner.response.rect;
+    if ctx.cumulative_frame_nr() != app.view_cube.opened_frame {
+        let outside = ctx.input(|i| i.pointer.any_click())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| !rect.contains(p));
+        if outside {
+            app.view_cube.close();
+            return;
+        }
+    }
+    app.view_cube.rect = Some(rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view3d::{Camera, StandardView};
+    use egui::pos2;
+
+    #[test]
+    fn there_are_six_faces_twelve_edges_and_eight_corners() {
+        let picks = CubePick::all();
+        assert_eq!(picks.len(), 26);
+        let count = |k: PickKind| picks.iter().filter(|p| p.kind() == k).count();
+        assert_eq!(count(PickKind::Face), 6);
+        assert_eq!(count(PickKind::Edge), 12);
+        assert_eq!(count(PickKind::Corner), 8);
+    }
+
+    #[test]
+    fn every_pick_has_its_own_plain_english_name() {
+        let names: Vec<String> = CubePick::all().into_iter().map(CubePick::label).collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 26, "{names:?}");
+        assert!(names.contains(&"Top".to_string()));
+        assert!(names.contains(&"Front".to_string()));
+        assert!(names.contains(&"Top-Front edge".to_string()));
+        assert!(names.contains(&"Top-Front-Right corner".to_string()));
+    }
+
+    #[test]
+    fn every_pick_turns_the_camera_to_its_direction_with_z_up() {
+        for pick in CubePick::all() {
+            let rot = view_rotation(pick.direction());
+            let back = rot * Vec3::Z;
+            assert!(
+                (back - pick.direction()).length() < 1e-5,
+                "{}",
+                pick.label()
+            );
+            // A right-handed, orthonormal frame.
+            let (right, up) = (rot * Vec3::X, rot * Vec3::Y);
+            assert!((right.cross(up) - back).length() < 1e-5, "{}", pick.label());
+            // Z stays up on screen unless looking straight down or up, and the screen
+            // stays level (no roll about the view direction).
+            if pick.direction().z.abs() < 0.999 {
+                assert!(up.z > 0.0, "{} turns upside down", pick.label());
+                assert!(right.z.abs() < 1e-5, "{} is tilted", pick.label());
+            }
+        }
+    }
+
+    #[test]
+    fn face_views_match_the_standard_views() {
+        let cases = [
+            (CubePick { sign: [0, 0, 1] }, StandardView::Top),
+            (CubePick { sign: [0, 0, -1] }, StandardView::Bottom),
+            (CubePick { sign: [0, -1, 0] }, StandardView::Front),
+            (CubePick { sign: [0, 1, 0] }, StandardView::Back),
+            (CubePick { sign: [-1, 0, 0] }, StandardView::Left),
+            (CubePick { sign: [1, 0, 0] }, StandardView::Right),
+        ];
+        for (pick, view) in cases {
+            let mut cam = Camera::default();
+            cam.set_view(view);
+            let dot = view_rotation(pick.direction()).dot(cam.rot).abs();
+            assert!(dot > 0.9999, "{} differs from {view:?}", pick.label());
+        }
+    }
+
+    #[test]
+    fn clicking_the_middle_of_a_face_view_picks_that_face() {
+        for pick in CubePick::all()
+            .into_iter()
+            .filter(|p| p.kind() == PickKind::Face)
+        {
+            let rot = view_rotation(pick.direction());
+            assert_eq!(pick_at(rot, Vec2::ZERO), Some(pick), "{}", pick.label());
+        }
+    }
+
+    #[test]
+    fn every_visible_place_is_hit_where_it_is_drawn() {
+        for view in CubePick::all() {
+            let rot = view_rotation(view.direction());
+            for pick in CubePick::all().into_iter().filter(|p| visible(rot, *p)) {
+                let spot = project(rot, pick.anchor());
+                assert_eq!(
+                    pick_at(rot, spot),
+                    Some(pick),
+                    "looking from {}: {}",
+                    view.label(),
+                    pick.label()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_well_outside_the_cube_picks_nothing() {
+        let rot = view_rotation(Vec3::new(1.0, -1.0, 1.0));
+        assert_eq!(pick_at(rot, vec2(CUBE_HALF_PX * 3.0, 0.0)), None);
+    }
+
+    #[test]
+    fn the_popup_opens_and_closes() {
+        let mut popup = ViewCubePopup::default();
+        assert!(!popup.is_open());
+        popup.open(pos2(10.0, 20.0), 5);
+        assert!(popup.is_open());
+        popup.close();
+        assert!(!popup.is_open());
+    }
+
+    #[test]
+    fn pointer_on_a_hidden_side_is_not_picked() {
+        // Looking straight down at the top: the bottom face is hidden, so the centre is
+        // the top face and never the bottom.
+        let rot = view_rotation(Vec3::Z);
+        let pick = pick_at(rot, Vec2::ZERO);
+        assert_eq!(pick.map(CubePick::label).as_deref(), Some("Top"));
+    }
+}

@@ -12,6 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: **Space — view cube** popup at the cursor (also the heads-up "View cube" button): a cube that turns with the model; click a face, edge or corner (26 views) to look at it; Esc or a click outside closes it. **S — shortcut box** at the cursor: type to search every toolbar command (greyed ones too), Enter runs the first match, right-click a command to pin or unpin it. Pins are a personal setting, defaults Measure, Add fixture, Add load, Section view, Probe, Run. Section view and Probe are greyed until connected (#82).
 - M2: max/min markers — the heads-up "Max/min" button (after Fit) shows two labelled pins on
   the model at the highest and lowest value of the shown plot ("Max 205 MPa", "Min 0 MPa";
   for the factor of safety "Max ≥ 10", "Min 1.2"). Pins follow the deformed shape and the

@@ -11,12 +11,12 @@ use crate::status::part_info;
 use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{PartState, StandardView, shown_part, symbols_for};
 
-/// Heads-up buttons that arrive in a later version, in display order.
-const LATER: [(&str, &str); 5] = [
+/// Heads-up buttons that arrive in a later version, in display order. The View cube button
+/// sits between "Style" and "Transparency" (see [`heads_up`]).
+const LATER: [(&str, &str); 4] = [
     (icons::RULER, "Scale"),
     (icons::SQUARE_HALF, "Section"),
     (icons::PALETTE, "Style"),
-    (icons::CUBE_FOCUS, "View cube"),
     (icons::CUBE_TRANSPARENT, "Transparency"),
 ];
 
@@ -149,8 +149,21 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     {
         app.view.show_view(StandardView::Isometric);
     }
-    for (glyph, name) in LATER {
-        ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
+    let (before, after) = LATER.split_at(3);
+    for (glyph, name) in before {
+        ui.add_enabled(false, Button::new(RichText::new(*glyph).size(14.0)))
+            .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
+    }
+    let cube = ui
+        .add(Button::new(RichText::new(icons::CUBE_FOCUS).size(14.0)))
+        .on_hover_text("View cube: pick a face, edge or corner to look at (Space)");
+    if cube.clicked() {
+        let at = cube.rect.center_bottom() + vec2(0.0, 90.0);
+        let ctx = ui.ctx().clone();
+        crate::view_cube::open_cube(app, &ctx, at);
+    }
+    for (glyph, name) in after {
+        ui.add_enabled(false, Button::new(RichText::new(*glyph).size(14.0)))
             .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
     }
 }

@@ -247,7 +247,6 @@ mod tests {
             "Face group",
             "Gravity",
             "Hinge",
-            "Measure",
             "New study",
             "Remote load",
             "Torque",
@@ -288,6 +287,7 @@ mod tests {
             "Run",
             "Stop",
             "Plot",
+            "Measure",
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }

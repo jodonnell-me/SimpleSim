@@ -351,8 +351,8 @@ pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let mut raw = Vec::with_capacity(height as usize * (1 + 3 * width as usize));
     for row in rgba.chunks_exact(width as usize * 4) {
         raw.push(0);
-        for px in row.chunks_exact(4) {
-            raw.extend_from_slice(&px[..3]);
+        for x in 0..width as usize {
+            raw.extend_from_slice(&row[x * 4..x * 4 + 3]);
         }
     }
     // zlib stream made of stored (uncompressed) deflate blocks of at most 65535 bytes.

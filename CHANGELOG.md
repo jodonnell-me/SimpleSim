@@ -2,9 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
-
+## Unreleased (M5 Studies)
 - Each study keeps its latest results: click a study to see them. Running study 2 no longer throws away study 1's results; the Results cell of every study shows up to date, needs re-run or not run. The results are kept while the project is open (they are not saved in the file), and the time each run took is remembered.
+- Plans for the study manager, Compare and automatic re-run agreed (pictures in `docs/ui/m5-*-mockup.png`).
 
 ## v0.4.0 — M4 2D and axisymmetric (2026-12-18)
 Also in this release, built early from later milestones: MCP server for AI tools, autosave

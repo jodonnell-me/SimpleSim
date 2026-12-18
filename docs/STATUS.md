@@ -12,9 +12,12 @@ Built early in the same release (milestones M6, M7, M9): MCP server (#116), auto
 crash recovery (#117), export (#118), animation and mesh quality plot (#119), principal
 stresses / Tresca / brittle safety factors (#120), STEP re-import (#121).
 
-**Next: M5 — Studies** (study manager with cells, link by drag / copy by Ctrl+drag,
-compare studies side by side, automatic re-run). Before building, ask the owner multiple-choice
-questions about the study manager layout and record them in docs/OPEN_QUESTIONS.md.
+**Now: M5 — Studies** (GitHub milestone "M5 Studies", version 0.5.0): study manager with
+cells, link by drag / copy by Ctrl+drag, compare studies side by side, automatic re-run.
+Owner decisions recorded 2026-12-18 (open question 8, `docs/UI.md`, mock-ups
+`docs/ui/m5-*-mockup.png`): one manager for 2D and 3D, only Material links between them;
+Compare 2–4 side by side, shared scale, no difference plot; automatic re-run on by
+default, switch in Run ▾; no new dependency.
 
 M5 progress: #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
 latest results and run time of every study in memory; the results panel follows the active

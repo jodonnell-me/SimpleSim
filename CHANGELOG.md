@@ -8,6 +8,7 @@ All notable user-visible changes. Newest first.
 - This version cannot solve these yet and says so instead of ignoring them: "Orthotropic materials cannot be solved in this version.", soft springs or inertia relief for parts without enough fixtures, and a remote load with a flexible connection. Later M6 builds lift these.
 - If a re-imported CAD file loses the face that set a material direction, the direction is kept as it was and the project says so.
 - Command line and MCP: new commands `set_material_orientation` and `set_solver_settings`; MCP tools `set_material_orientation`, `set_solver_settings` and `update_material`; `set_material` takes orthotropic values; `add_load` takes `remote` loads (point, force, moment, mass, connection; moments in N*mm, N*m or lbf*in, masses in kg, g, t or lb).
+- Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
 
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".

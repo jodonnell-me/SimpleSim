@@ -191,7 +191,13 @@ impl Recovery {
         if !(due || self.force) {
             return Ok(false);
         }
-        self.write(doc, now).map(|()| true)
+        let result = self.write(doc, now).map(|()| true);
+        if result.is_err() {
+            // Try again at the next interval, not at every check.
+            self.timer_start = Some(now);
+            self.force = false;
+        }
+        result
     }
 
     /// Writes the recovery copy now.
@@ -572,6 +578,30 @@ mod tests {
         );
         rec.close();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_waits_for_the_next_interval() {
+        // The "folder" is under a file, so it can never be made.
+        let blocker =
+            std::env::temp_dir().join(format!("simplesim-recovery-{}-blocker", std::process::id()));
+        fs::write(&blocker, b"x").unwrap();
+        let mut rec = Recovery::new(Some(blocker.join("recovery")), Duration::from_secs(120));
+        let doc = changed_doc();
+        let t0 = Instant::now();
+        rec.request_write();
+        let message = rec.check(&doc, t0).unwrap_err();
+        assert!(message.starts_with("Could not autosave"), "{message}");
+        // Not again at the next checks, only after the interval.
+        assert!(!rec.check(&doc, t0 + Duration::from_millis(16)).unwrap());
+        assert!(!rec.check(&doc, t0 + Duration::from_secs(119)).unwrap());
+        assert!(rec.check(&doc, t0 + Duration::from_secs(121)).is_err());
+        // A failed run-finished request does not retry at every check either.
+        rec.request_write();
+        let t1 = t0 + Duration::from_secs(200);
+        assert!(rec.check(&doc, t1).is_err());
+        assert!(!rec.check(&doc, t1 + Duration::from_secs(1)).unwrap());
+        let _ = fs::remove_file(&blocker);
     }
 
     #[test]

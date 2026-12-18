@@ -247,7 +247,7 @@ pub fn draw(
             Align2::LEFT_BOTTOM
                 .anchor_size(at, galley.size())
                 .expand(2.0),
-            2.0,
+            0.0,
             if dark {
                 Color32::from_black_alpha(190)
             } else {

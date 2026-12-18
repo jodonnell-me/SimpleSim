@@ -389,3 +389,5 @@ once per measuring session; picking more things does not read it again.
 
 ## Look
 Light mode by default, dark mode switch (remembered). Functional, uncluttered.
+Square corners everywhere (buttons, menus, popups, text boxes, tabs, windows, tooltips, panels and
+the overlays drawn in the view; owner decision 2026-12-18).

@@ -69,6 +69,10 @@ pub enum Action {
     Plot2d(crate::results::Plot),
     /// Switch the section view (the cut through the part) on or off.
     ToggleSection,
+    /// Open the Diagram window: shear and moment between two points.
+    DiagramShearMoment,
+    /// Open the Diagram window: a result along a path.
+    DiagramPath,
     /// Open or leave Compare (studies side by side). A view mode, not a command.
     Compare,
 }
@@ -109,6 +113,8 @@ impl Action {
             Self::PlotTresca => "Tresca stress plot",
             Self::Plot2d(plot) => plot.label(),
             Self::ToggleSection => "Section view",
+            Self::DiagramShearMoment => "Shear and moment between two points",
+            Self::DiagramPath => "Graph along a path",
             Self::Compare => "Compare",
         }
     }

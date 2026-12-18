@@ -827,7 +827,7 @@ fn draw_local_sizes(editor: &mut MeshEditor, project: &Project, ui: &mut Ui, uni
         let size = fmt_number(units.to_display(Quantity::Length, editor.drafts[i].size));
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, MeshEditor::colour(i));
+            ui.painter().rect_filled(rect, 0.0, MeshEditor::colour(i));
             let on = editor.selected == Some(i);
             if ui
                 .selectable_label(on, format!("{label}   {size} {u}"))

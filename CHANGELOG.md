@@ -2,6 +2,10 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M2)
+- Measure tool: toolbar **Measure** opens a panel where you click faces, edges and corners in the 3D view to read areas, perimeters, radii and diameters, lengths, positions, the shortest distance between two picks (with its X, Y and Z parts, drawn in the view), angles, and the distance between two hole centres. With nothing picked it shows the part's volume and mass (from the study's material). Values follow the project's units and can be copied. Exact values from the CAD model.
+- Command line: `simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N …]` gives the same numbers without the window.
+
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".
 - The nightly scoreboard gets a "FieldCraft comparison": how long SimpleSim and FieldCraft (another open-source simulation program, used only in the nightly test run and never shipped) each take to reach 5 % and 1 % error on the same cantilever, NAFEMS LE10 and bracket models.

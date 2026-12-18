@@ -8,10 +8,21 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #75 solver gravity → #76 gravity editor
 - #77 built-in material library (~30) → #78 materials tab + personal user materials
 - #79 section view, #80 display styles + symbols, #81 max/min markers
-- #82 Space view cube + S-key shortcut box, #83 measure tool, #84 face groups + Ctrl/Alt-click
+- #82 Space view cube + S-key shortcut box, #83 measure tool (done), #84 face groups + Ctrl/Alt-click
 - #85 screenshots draw the legend
 
 ## Done
+- M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
+  CAD edges and corners (edges and corners are picked within a few pixels, corners first). It shows
+  every value that applies: face area, perimeter, radius/diameter, centre; edge length (arc length),
+  circle radius/diameter/centre; corner position; for two picks the shortest distance with its X/Y/Z
+  parts (drawn as a line in the view), the angle (inside angle for two flat faces, sharper angle for
+  lines, axes and planes) and the distance between hole centres/axes; several faces or edges add a
+  total; nothing picked shows the whole part: volume, mass (study material), surface area, centre of
+  mass. Values are in the project's display units; click a value or use the copy buttons. Same
+  numbers from `simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N …]`. All exact from
+  OpenCASCADE (mass properties, `BRepExtrema` distance), nothing from the display mesh —
+  `simplesim_mesh::measure` / `topology`.
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
   solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k

@@ -136,7 +136,11 @@ pub fn groups() -> Vec<Group> {
         },
         Group {
             rows: vec![
-                vec![Entry::Button(button("Measure", icons::RULER, None))],
+                vec![Entry::Button(button(
+                    "Measure",
+                    icons::RULER,
+                    Some(Action::Measure),
+                ))],
                 vec![Entry::Button(button("Compare", icons::SIDEBAR, None))],
             ],
         },

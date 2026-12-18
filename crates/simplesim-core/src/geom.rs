@@ -18,6 +18,41 @@ impl Vec3 {
     pub const fn new(x: f64, y: f64, z: f64) -> Self {
         Self { x, y, z }
     }
+
+    /// Dot product.
+    pub fn dot(self, o: Self) -> f64 {
+        self.x * o.x + self.y * o.y + self.z * o.z
+    }
+
+    /// Cross product `self × o`.
+    pub fn cross(self, o: Self) -> Self {
+        Self::new(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
+    }
+
+    /// Length (Euclidean norm).
+    pub fn length(self) -> f64 {
+        self.dot(self).sqrt()
+    }
+
+    /// `self − o`.
+    pub fn minus(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
+
+    /// The vector scaled to length 1, or `None` if it is zero (or not finite).
+    pub fn normalized(self) -> Option<Self> {
+        let l = self.length();
+        (l.is_finite() && l > 0.0).then(|| Self::new(self.x / l, self.y / l, self.z / l))
+    }
+
+    /// The components as an array `[x, y, z]`.
+    pub fn to_array(self) -> [f64; 3] {
+        [self.x, self.y, self.z]
+    }
 }
 
 /// The "up" direction of the world: +Z.

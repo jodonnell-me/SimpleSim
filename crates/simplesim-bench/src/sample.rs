@@ -217,6 +217,7 @@ mod tests {
             mid: vec![],
             face_tris: Default::default(),
             notes: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -321,6 +322,7 @@ mod tests {
             mid: vec![],
             face_tris: Default::default(),
             notes: Vec::new(),
+            ..Default::default()
         };
         let inside_first = locate(&m, [0.1, 0.1, 0.1], 1e-9).unwrap();
         assert_eq!(inside_first.element, 0);

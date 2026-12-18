@@ -154,6 +154,7 @@ pub fn box_mesh(size: [f64; 3], cells: [usize; 3], quadratic: bool, distort: f64
         mid,
         face_tris,
         notes: Vec::new(),
+        ..Default::default()
     };
     mesh.validate().unwrap();
     mesh

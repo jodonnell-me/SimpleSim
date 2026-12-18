@@ -19,6 +19,10 @@ Owner decisions recorded 2026-12-18 (open question 8, `docs/UI.md`, mock-ups
 Compare 2–4 side by side, shared scale, no difference plot; automatic re-run on by
 default, switch in Run ▾; no new dependency.
 
+M5 progress: #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
+latest results and run time of every study in memory; the results panel follows the active
+study and each study's Results cell reads the store.
+
 Known follow-ups (not blocking):
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,
   not gated); typed element sizes get no extra refinement near holes (#136 notes).

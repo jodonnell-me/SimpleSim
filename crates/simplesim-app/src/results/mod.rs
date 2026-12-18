@@ -11,8 +11,11 @@ pub mod plane2d;
 pub mod plots;
 pub mod probe;
 pub mod spin;
+pub mod store;
 #[cfg(test)]
 mod tests2d;
+#[cfg(test)]
+mod tests_store;
 
 use std::sync::Arc;
 
@@ -29,6 +32,7 @@ pub use plane2d::Shape;
 pub use plots::{Plot, PlotData};
 pub use probe::Probe;
 pub use spin::Spin;
+pub use store::{ResultsStore, StoredRun};
 
 /// Shown instead of the plots when the project changed since the run.
 pub const OUT_OF_DATE: &str = "Out of date – Run to update";
@@ -155,7 +159,7 @@ struct ShownKey {
 /// The latest run's results and everything shown about them.
 #[derive(Default)]
 pub struct ResultsPanel {
-    results: Option<RunResults>,
+    results: Option<Arc<RunResults>>,
     freshness: Option<Freshness>,
     plots: PlotCycle,
     /// How the factor of safety is worked out. A display choice for this session, not
@@ -191,7 +195,7 @@ impl ResultsPanel {
 
     /// The latest results, if any (they may be out of date).
     pub fn results(&self) -> Option<&RunResults> {
-        self.results.as_ref()
+        self.results.as_deref()
     }
 
     /// Whether the results match the project as of the last frame.
@@ -344,6 +348,11 @@ impl ResultsPanel {
     /// [`ResultsPanel::sync`]. The deformed shape is scaled to suit the new results (the
     /// user can then choose the true scale).
     pub fn set_results(&mut self, results: RunResults, view: &mut ViewState) {
+        self.set_shared_results(Arc::new(results), view);
+    }
+
+    /// Like [`ResultsPanel::set_results`] for results held in the [`ResultsStore`].
+    pub fn set_shared_results(&mut self, results: Arc<RunResults>, view: &mut ViewState) {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
         // New results: a running animation stops.
         view.animate = false;
@@ -354,6 +363,26 @@ impl ResultsPanel {
         self.shown = None;
         // New results: point the camera at them again (2D results only).
         self.aimed = None;
+    }
+
+    /// Makes the panel show `stored` (the active study's entry in the store, or `None`
+    /// for a study that has not run). Does nothing when it already shows those results,
+    /// so the plot, ticks and probe stay put from frame to frame.
+    pub fn show_stored(&mut self, stored: Option<&StoredRun>, view: &mut ViewState) {
+        match (stored, &self.results) {
+            (Some(run), Some(shown)) if Arc::ptr_eq(&run.results, shown) => {}
+            (Some(run), _) => self.set_shared_results(Arc::clone(&run.results), view),
+            (None, None) => {}
+            (None, Some(_)) => {
+                self.results = None;
+                self.poor_elements = None;
+                self.plots.reset_current();
+                self.probe = None;
+                self.shown = None;
+                self.aimed = None;
+                view.animate = false;
+            }
+        }
     }
 
     /// Places the probe at a node picked in the 3D view. `value` is the value at the point

@@ -40,7 +40,13 @@ pub enum RunStatus {
 #[derive(Debug)]
 pub enum Outcome {
     /// Results are ready (boxed: results are much larger than the other variants).
-    Finished(Box<RunResults>),
+    /// `took` is the wall time from Run pressed to results ready.
+    Finished {
+        /// The results.
+        results: Box<RunResults>,
+        /// Mesh and solve time.
+        took: Duration,
+    },
     /// The user pressed Stop.
     Cancelled,
     /// The run failed; the text is plain English.
@@ -156,9 +162,13 @@ impl RunWorker {
     /// Takes the finished run's outcome if it has arrived, and updates [`RunWorker::status`].
     pub fn poll(&mut self) -> Option<Outcome> {
         let study = self.job.as_ref()?.study;
+        let started = self.job.as_ref()?.started;
         let received = self.job.as_ref()?.rx.try_recv();
         let outcome = match received {
-            Ok(Ok(results)) => Outcome::Finished(Box::new(results)),
+            Ok(Ok(results)) => Outcome::Finished {
+                results: Box::new(results),
+                took: started.elapsed(),
+            },
             Ok(Err(RunError::Cancelled)) => Outcome::Cancelled,
             Ok(Err(e)) => Outcome::Failed(e.to_string()),
             Err(TryRecvError::Empty) => return None,
@@ -168,12 +178,14 @@ impl RunWorker {
         };
         self.job = None;
         self.status = match &outcome {
-            Outcome::Finished(_) => RunStatus::Done,
+            Outcome::Finished { .. } => RunStatus::Done,
             Outcome::Cancelled => RunStatus::Cancelled,
             Outcome::Failed(message) => RunStatus::Failed(message.clone()),
         };
         match &outcome {
-            Outcome::Finished(_) if self.failed_study == Some(study) => self.failed_study = None,
+            Outcome::Finished { .. } if self.failed_study == Some(study) => {
+                self.failed_study = None
+            }
             Outcome::Failed(_) => self.failed_study = Some(study),
             _ => {}
         }
@@ -243,6 +255,7 @@ impl SimpleSimApp {
     pub fn forget_run(&mut self) {
         self.run.reset();
         self.results.reset();
+        self.store.clear();
     }
 
     /// Stop: cancels the run. The old results stay.
@@ -333,8 +346,10 @@ impl SimpleSimApp {
             .note_project(self.doc.undo_description(), self.doc.is_modified());
         if let Some(outcome) = self.run.poll() {
             match outcome {
-                Outcome::Finished(results) => {
-                    self.results.set_results(*results, &mut self.view);
+                Outcome::Finished { results, took } => {
+                    let study = results.study;
+                    self.store
+                        .insert(study, std::sync::Arc::new(*results), took);
                     self.status_note = "Run finished".into();
                     self.recovery.request_write();
                 }
@@ -349,6 +364,12 @@ impl SimpleSimApp {
         if self.run.is_running() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+
+        // Each study keeps its latest results; the panel follows the active study.
+        self.store.prune(self.doc.project());
+        let active = self.doc.active_study().map(|s| s.id);
+        let stored = active.and_then(|id| self.store.get(id));
+        self.results.show_stored(stored, &mut self.view);
 
         // Probe clicks come from the 3D view; keep every other event for the editors.
         for event in self.view.take_events() {

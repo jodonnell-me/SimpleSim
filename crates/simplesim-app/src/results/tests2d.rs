@@ -457,3 +457,87 @@ fn a_tube_runs_axisymmetric_and_spins_into_3d() {
         );
     }
 }
+
+#[test]
+fn a_real_run_fills_the_store_with_its_time_and_the_next_run_replaces_it() {
+    if !gmsh_ready() {
+        return;
+    }
+    let _gmsh = crate::testing::WaitForGmsh;
+    let solid = simplesim_mesh::Solid::cuboid([0.0; 3], [100.0, 50.0, 10.0]);
+    let (mut doc, part, material) = document_with("run-store.step", &solid);
+    let top = part
+        .faces
+        .iter()
+        .find(|f| f.normal.is_some_and(|n| n.z > 0.5))
+        .unwrap()
+        .id;
+    let (study, section, edges) = new_2d_study(
+        &mut doc,
+        &part,
+        material,
+        Dimension::PlaneStress { thickness: 10.0 },
+        SectionSource::FlatFace { face: top },
+        InPlaneAxes {
+            u: v(1.0, 0.0, 0.0),
+            v: v(0.0, 1.0, 0.0),
+        },
+        None,
+    );
+    let on = |e: Vec<EdgeId>| Target::Edges { section, edges: e };
+    let left = edges_where(&edges, |m| m.x.abs() < 1e-6);
+    let right = edges_where(&edges, |m| (m.x - 100.0).abs() < 1e-6);
+    doc.apply(Command::AddFixture {
+        study,
+        name: "Left end".into(),
+        target: on(left),
+        kind: FixtureKind::Fixed,
+    })
+    .unwrap();
+    doc.apply(Command::AddLoad {
+        study,
+        name: "Pull".into(),
+        target: on(right),
+        kind: LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v(1_000.0, 0.0, 0.0),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    })
+    .unwrap();
+
+    let mut app = crate::app::SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    app.doc = doc;
+    app.doc.set_active_study(study);
+    let ctx = egui::Context::default();
+    let run_once = |app: &mut crate::app::SimpleSimApp, previous: Option<std::time::Instant>| {
+        app.start_run();
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            app.run_frame(&ctx);
+            let done = app
+                .store
+                .get(study)
+                .filter(|r| previous.is_none_or(|p| r.finished > p));
+            if done.is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the run did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.store.get(study).unwrap().finished
+    };
+    let first = run_once(&mut app, None);
+    let stored = app.store.get(study).unwrap();
+    assert_eq!(stored.results.study, study);
+    assert!(stored.took > std::time::Duration::ZERO);
+    assert_eq!(app.results.results().unwrap().study, study);
+    let second = run_once(&mut app, Some(first));
+    assert!(second > first, "the entry was replaced by the later run");
+    assert!(app.store.last_took(study).unwrap() > std::time::Duration::ZERO);
+}

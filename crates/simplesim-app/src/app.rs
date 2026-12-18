@@ -13,7 +13,7 @@ use crate::actions::Action;
 use crate::document::Document;
 use crate::editors;
 use crate::layout;
-use crate::results::ResultsPanel;
+use crate::results::{ResultsPanel, ResultsStore};
 use crate::run::RunWorker;
 use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
 use crate::view3d::{PartDisplays, ViewState};
@@ -89,6 +89,8 @@ pub struct SimpleSimApp {
     pub run: RunWorker,
     /// The latest results: plots, probe and whether they are out of date.
     pub results: ResultsPanel,
+    /// The latest results of every study (the panel shows the active study's).
+    pub store: ResultsStore,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
@@ -152,6 +154,7 @@ impl SimpleSimApp {
             view: ViewState::new(),
             run: RunWorker::new(),
             results: ResultsPanel::new(),
+            store: ResultsStore::new(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),

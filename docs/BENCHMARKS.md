@@ -79,6 +79,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | `hinge-torsion` | Ring r 10 to 20 mm, 10 mm long; hinge in the bore, outside fixed, rollers on the ends | torque 100 000 N·mm on the bore | bore turn u_θ(a) = T/(4πμh)(1/a − a/b²) = 7.7588e-4 mm |
    | `hinge-lame` | Quarter of the same ring; hinge in the bore, rollers on the cuts and ends | 100 MPa outside | u_r(b) = −3.5455e-3 mm, hoop at bore −54.545 MPa (plane strain, u_r(a) = 0) |
 
+   `hinge-torsion` runs its fine mesh (1.5 mm) in the nightly benchmarks only
+   (`Case::fine_level`), to keep the pull-request run under its 60 s budget; at the
+   pull-request level it is gated on the coarse, medium and automatic meshes, and the
+   report shows "fine mesh runs nightly only". The `elastic-*` cases are exact on any mesh,
+   so they use coarse meshes. No band or reference value changed.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

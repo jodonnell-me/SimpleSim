@@ -2,6 +2,7 @@
 //! the answer and the forces right (after solving).
 
 use crate::constraints::NodeFrame;
+use crate::hinge::HingeAxis;
 use simplesim_core::run::{PlaneFrame, Point, SolveChecks, bounds_of};
 
 /// A rigid motion counts as free when its eigenvalue of the 6 x 6 "restraint" matrix is
@@ -85,9 +86,22 @@ fn join_phrases(items: &[&str]) -> String {
 /// A, motion m is `A m`; the motions that no row sees are the null space of
 /// `G = A^T A`, found from its eigenvectors with (nearly) zero eigenvalue.
 ///
+/// Elastic supports count too: `springs` gives, per node, the directions its springs
+/// hold as a positive semi-definite 3 x 3 matrix S with trace 1 (n ⊗ n on a flat face,
+/// see `springs::restraint_blocks`); it adds Aᵀ S A to `G`, with A = [I, −[r]× / L] the
+/// map from the six motions to the node's movement. (For S = n ⊗ n this is exactly the
+/// row of a roller in direction n.)
+///
 /// Returns `None` if the part is held, otherwise a plain-English message naming the
-/// free motions.
-pub(crate) fn free_motion_message(nodes: &[Point], frames: &[Option<NodeFrame>]) -> Option<String> {
+/// free motions. When the only free motion is a turn about one of the `hinges` axes,
+/// the message says so ("The part can turn about the hinge axis \u{2014} add a fixture
+/// or load path to stop it.").
+pub(crate) fn free_motion_message(
+    nodes: &[Point],
+    frames: &[Option<NodeFrame>],
+    springs: &[(usize, [[f64; 3]; 3])],
+    hinges: &[HingeAxis],
+) -> Option<String> {
     let (lo, hi) = bounds_of(nodes)?;
     let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max);
     let size = if size > 0.0 { size } else { 1.0 };
@@ -111,6 +125,31 @@ pub(crate) fn free_motion_message(nodes: &[Point], frames: &[Option<NodeFrame>])
             }
         }
     }
+    for (node, sm) in springs {
+        let Some(p) = nodes.get(*node) else { continue };
+        let r = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        // A: 3 x 6. A spin θ moves the node by θ × r = −[r]× θ, and the motion vector
+        // holds θ · size.
+        let rx = [[0.0, -r[2], r[1]], [r[2], 0.0, -r[0]], [-r[1], r[0], 0.0]];
+        let mut a = [[0.0; 6]; 3];
+        for i in 0..3 {
+            a[i][i] = 1.0;
+            for j in 0..3 {
+                a[i][3 + j] = -rx[i][j] / size;
+            }
+        }
+        for i in 0..6 {
+            for j in 0..6 {
+                let mut v = 0.0;
+                for p in 0..3 {
+                    for q in 0..3 {
+                        v += a[p][i] * sm[p][q] * a[q][j];
+                    }
+                }
+                g[i][j] += v;
+            }
+        }
+    }
     let (values, vectors) = jacobi_eigen(g);
     let max = values.iter().copied().fold(0.0_f64, f64::max);
     let free: Vec<usize> = (0..6)
@@ -118,6 +157,27 @@ pub(crate) fn free_motion_message(nodes: &[Point], frames: &[Option<NodeFrame>])
         .collect();
     if free.is_empty() {
         return None;
+    }
+    // One free motion that is the turn about a hinge axis: u = d × (x − o), which is the
+    // motion vector (t, θ size) with t = d × (c − o) and θ = d.
+    if let [k] = free[..] {
+        for h in hinges {
+            let d = h.direction;
+            let t = cross(
+                d,
+                [c[0] - h.origin[0], c[1] - h.origin[1], c[2] - h.origin[2]],
+            );
+            let m = [t[0], t[1], t[2], d[0] * size, d[1] * size, d[2] * size];
+            let len2: f64 = m.iter().map(|v| v * v).sum();
+            let proj: f64 = (0..6).map(|i| m[i] * vectors[i][k]).sum();
+            if len2 > 0.0 && proj * proj > 0.99 * len2 {
+                return Some(
+                    "The part can turn about the hinge axis \u{2014} add a fixture or load \
+                     path to stop it."
+                        .into(),
+                );
+            }
+        }
     }
     // Projector onto the free motions; name each axis motion it contains.
     let share = |m: usize| -> f64 { free.iter().map(|&k| vectors[m][k] * vectors[m][k]).sum() };
@@ -146,15 +206,20 @@ pub(crate) fn free_motion_message(nodes: &[Point], frames: &[Option<NodeFrame>])
 /// have one: a slide along the axis (v); a radial shift or a spin would stretch the
 /// hoops, so they are not free. `frame` names the slides by world axis when they line up
 /// with one.
+///
+/// Elastic supports count too, as in [`free_motion_message`]: `springs` gives per node
+/// its restraint matrix (trace 1) in section axes (u, v, n); its (u, v) block is used.
 pub(crate) fn free_motion_message_2d(
     local: &[[f64; 2]],
     frames: &[Option<NodeFrame>],
+    springs: &[(usize, [[f64; 3]; 3])],
     axisymmetric: bool,
     frame: &PlaneFrame,
 ) -> Option<String> {
     let held_axially = |fr: &NodeFrame| fr.t[fr.n_free..3].iter().any(|n| n[1].abs() > 1e-9);
+    let spring_axially = springs.iter().any(|(_, s)| s[1][1] > 1e-9);
     if axisymmetric {
-        return if frames.iter().flatten().any(held_axially) {
+        return if spring_axially || frames.iter().flatten().any(held_axially) {
             None
         } else {
             Some("The part can slide along the axis \u{2014} add a fixture or roller.".into())
@@ -186,6 +251,23 @@ pub(crate) fn free_motion_message_2d(
                 for j in 0..3 {
                     g[i][j] += row[i] * row[j];
                 }
+            }
+        }
+    }
+    for (node, sm) in springs {
+        let Some(p) = local.get(*node) else { continue };
+        let r = [p[0] - c[0], p[1] - c[1]];
+        // A: 2 x 3, u = (a − θ r_v, b + θ r_u), θ times the size in the motion vector.
+        let a = [[1.0, 0.0, -r[1] / size], [0.0, 1.0, r[0] / size]];
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut v = 0.0;
+                for p in 0..2 {
+                    for q in 0..2 {
+                        v += a[p][i] * sm[p][q] * a[q][j];
+                    }
+                }
+                g[i][j] += v;
             }
         }
     }
@@ -315,7 +397,7 @@ mod tests {
                 fix(c, n);
             }
         });
-        assert_eq!(free_motion_message(&nodes, &frames), None);
+        assert_eq!(free_motion_message(&nodes, &frames, &[], &[]), None);
     }
 
     /// Three fixed nodes 0.1 mm apart on a 1000 mm part hold all six motions.
@@ -327,7 +409,7 @@ mod tests {
                 fix(c, n);
             }
         });
-        assert_eq!(free_motion_message(&nodes, &frames), None);
+        assert_eq!(free_motion_message(&nodes, &frames, &[], &[]), None);
     }
 
     /// Two fixed nodes on the X axis still let the bar spin about X.
@@ -338,7 +420,7 @@ mod tests {
             fix(c, 8);
             fix(c, 9);
         });
-        let text = free_motion_message(&nodes, &frames).unwrap();
+        let text = free_motion_message(&nodes, &frames, &[], &[]).unwrap();
         assert!(
             text.contains("spin about X") && !text.contains("slide"),
             "{text}"

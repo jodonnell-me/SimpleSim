@@ -9,8 +9,10 @@
 use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
+use crate::hinge::{self, HingeAxis};
 use crate::loads::{self, EdgeMap, FaceLoad};
 use crate::ordering::{self, NodeGraph};
+use crate::springs::{self, Spring};
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::llt::factor::LltError;
 use faer::sparse::linalg::LltError as SparseLltError;
@@ -19,7 +21,7 @@ use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
-    Dimension, EdgeGroup, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
+    Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
     ForceDistribution, Load, LoadKind, Material, Target,
 };
 use std::collections::BTreeSet;
@@ -32,7 +34,8 @@ pub struct SolveInput<'a> {
     pub mesh: &'a FeMesh,
     /// The material: E (MPa) and Poisson's ratio.
     pub material: &'a Material,
-    /// Supports: fixed, roller and prescribed displacement; suppressed ones are skipped.
+    /// Supports: fixed, roller, hinge (3D), prescribed displacement and elastic support;
+    /// suppressed ones are skipped.
     pub fixtures: &'a [Fixture],
     /// Loads: forces, pressure and torque; suppressed ones are skipped.
     pub loads: &'a [Load],
@@ -43,6 +46,9 @@ pub struct SolveInput<'a> {
     pub dimension: Dimension,
     /// Edge groups, to resolve `Target::EdgeGroup` (2D).
     pub edge_groups: &'a [EdgeGroup],
+    /// The part's CAD faces (3D), for facts the mesh does not carry: a hinge reads the
+    /// axis of its cylinder faces here. May be empty when no hinge is used.
+    pub part_faces: &'a [Face],
 }
 
 /// The per-node results of a solve; indexed like `mesh.nodes`.
@@ -62,7 +68,8 @@ pub struct SolvedFields {
     pub applied_total: Point,
     /// The reaction of each entry of `SolveInput::fixtures` (N, global axes), in the same
     /// order; zero for suppressed ones. Where supports share a node, each constrained
-    /// direction counts for the support that introduced it first.
+    /// direction counts for the support that introduced it first. An elastic support's
+    /// reaction is the force of its springs on the part.
     pub support_reactions: Vec<Point>,
     /// What was checked after solving: residual and force balance.
     pub checks: SolveChecks,
@@ -257,7 +264,9 @@ fn target_faces(
 /// Solves the linear static problem. See the module documentation for the method.
 ///
 /// Fixtures of kind `Fixed` hold every node of their faces (mid-edge nodes too) in all
-/// three directions. Forces and pressures become consistent nodal loads. Checks the
+/// three directions; a hinge holds the radial and axial movement of its cylinder faces
+/// (see `hinge`); an elastic support adds springs along the face normal (see `springs`).
+/// Forces and pressures become consistent nodal loads. Checks the
 /// Cancel flag between stages and while assembling.
 pub fn solve(input: &SolveInput, control: &RunControl) -> Result<SolvedFields, SolveError> {
     solve_with_extra_constraints(input, &[], control)
@@ -323,8 +332,14 @@ pub fn solve_with_extra_constraints(
         edges = Some(map);
     }
 
-    // Supports, as constraints n . u = g per node (see `constraints`).
+    // Supports, as constraints n . u = g per node (see `constraints`), springs of
+    // elastic supports (see `springs`) and hinge axes (see `hinge`).
     let mut cons = Constraints::new(n_nodes);
+    let mut springs: Vec<Spring> = Vec::new();
+    let mut hinges: Vec<HingeAxis> = Vec::new();
+    let part_size = simplesim_core::run::bounds_of(&mesh.nodes)
+        .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max))
+        .unwrap_or(1.0);
     let mut any_fixture = false;
     for (fi, fx) in input
         .fixtures
@@ -332,10 +347,16 @@ pub fn solve_with_extra_constraints(
         .enumerate()
         .filter(|(_, f)| !f.suppressed)
     {
-        let faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
+        let mut faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
+        // A face picked twice counts once (an elastic support would otherwise add its
+        // springs twice).
+        faces.sort_unstable();
+        faces.dedup();
         // (direction, value) applied to every node of the faces.
         let mut per_node: Vec<([f64; 3], f64)> = Vec::new();
         let mut roller = false;
+        let mut hinge_axis: Option<HingeAxis> = None;
+        let mut elastic: Option<f64> = None;
         match &fx.kind {
             FixtureKind::Fixed => {
                 for k in 0..3 {
@@ -354,11 +375,20 @@ pub fn solve_with_extra_constraints(
                     }
                 }
             }
-            _ => {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': this kind of support cannot be solved in this version.",
-                    fx.name
-                )));
+            FixtureKind::Hinge => {
+                let axis = hinge::hinge_axis(&fx.name, &faces, input.part_faces, part_size)?;
+                hinges.push(axis);
+                hinge_axis = Some(axis);
+            }
+            FixtureKind::Elastic { stiffness_per_area } => {
+                let k = *stiffness_per_area;
+                if !(k > 0.0 && k.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': an elastic support needs a stiffness above zero.",
+                        fx.name
+                    )));
+                }
+                elastic = Some(k);
             }
         }
         let mut touched = false;
@@ -368,13 +398,25 @@ pub fn solve_with_extra_constraints(
                 continue;
             }
             touched = true;
+            if let Some(k) = elastic {
+                springs.extend(springs::face_springs(
+                    &mesh.nodes,
+                    tris,
+                    edges.as_ref(),
+                    k,
+                    fi,
+                )?);
+                continue;
+            }
             let mut face_nodes = Vec::new();
             for tri in tris {
                 face_nodes.extend(loads::tri_nodes(tri, edges.as_ref())?);
             }
             face_nodes.sort_unstable();
             face_nodes.dedup();
-            if roller {
+            if let Some(axis) = &hinge_axis {
+                hinge::add_hinge(&mut cons, &mesh.nodes, &face_nodes, axis, fi)?;
+            } else if roller {
                 let n = constraints::flat_face_normal(mesh, fid).ok_or_else(|| {
                     SolveError::NotSupported(format!("'{}': a roller needs flat faces.", fx.name))
                 })?;
@@ -410,7 +452,10 @@ pub fn solve_with_extra_constraints(
 
     // Before any equations are built: do the supports hold the part against all six
     // rigid-body motions? (The check after solving below stays as a backstop.)
-    if let Some(message) = checks::free_motion_message(&mesh.nodes, &frames) {
+    let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
+    if let Some(message) =
+        checks::free_motion_message(&mesh.nodes, &frames, &spring_blocks, &hinges)
+    {
         return Err(SolveError::FreeMotion(message));
     }
 
@@ -530,6 +575,7 @@ pub fn solve_with_extra_constraints(
             frames: &frames,
             f: &f,
             element_count,
+            springs: &springs,
         },
         |e, nodes, ke| {
             element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
@@ -578,8 +624,14 @@ pub fn solve_with_extra_constraints(
         })
         .collect();
     let vm = stress.iter().map(von_mises).collect();
-    let (reaction_total, support_reactions, force_scale) =
-        reactions(&frames, &internal, &f, input.fixtures.len());
+    let (reaction_total, support_reactions, force_scale) = reactions_with_springs(
+        &frames,
+        &springs,
+        &u,
+        &mut internal,
+        &f,
+        input.fixtures.len(),
+    );
     let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
     Ok(SolvedFields {
         displacement,
@@ -610,6 +662,9 @@ pub(crate) struct LinearSystem<'a> {
     pub f: &'a [f64],
     /// Number of elements (for progress).
     pub element_count: usize,
+    /// Springs of elastic supports, added to K like element matrices (their nodes all
+    /// belong to one element, so they fit the matrix pattern).
+    pub springs: &'a [Spring],
 }
 
 /// Numbers the free equations, assembles K (element matrices from `element_matrix`,
@@ -667,35 +722,21 @@ pub(crate) fn solve_linear(
             );
         }
         element_matrix(e, nodes, ke)?;
-        // Transform to the nodes' local frames (identity for unconstrained nodes) and
-        // move the known constrained values to the right-hand side.
-        let kref: &[f64] = if nodes.iter().any(|&n| frames[n].is_some()) {
-            transform_element(nd, nodes, frames, &ke[..], &mut kq[..]);
-            &kq[..]
-        } else {
-            &ke[..]
-        };
-        let known = |b: usize| -> f64 {
-            match &frames[nodes[b / 3]] {
-                Some(fr) if b % 3 >= fr.n_free => fr.g[b % 3],
-                _ => 0.0,
-            }
-        };
-        for a in 0..nd {
-            let Some(r) = eq[3 * nodes[a / 3] + a % 3] else {
-                continue;
-            };
-            for b in 0..nd {
-                if let Some(c) = eq[3 * nodes[b / 3] + b % 3] {
-                    k.add(r, c, kref[a * nd + b])?;
-                } else {
-                    let g = known(b);
-                    if g != 0.0 {
-                        rhs[r] -= kref[a * nd + b] * g;
-                    }
-                }
-            }
-        }
+        scatter(
+            nd,
+            nodes,
+            &ke[..],
+            frames,
+            &eq,
+            &mut k,
+            &mut rhs,
+            &mut kq[..],
+        )?;
+    }
+    for s in sys.springs {
+        let snd = 3 * s.nodes.len();
+        let mut sq = vec![0.0; snd * snd];
+        scatter(snd, &s.nodes, &s.k, frames, &eq, &mut k, &mut rhs, &mut sq)?;
     }
 
     // Right-hand side and solve.
@@ -799,6 +840,82 @@ pub(crate) fn reactions(
         }
     }
     (reaction_total, support_reactions, force_scale)
+}
+
+/// [`reactions`] with elastic supports: adds the spring forces K_s u to `internal` (so the
+/// constrained directions see the full K u − f) and counts the force of each support's
+/// springs on the part, −K_s u, in its reaction and in the total. With K_e u summing to
+/// zero over every element, the total is then −(applied) up to round-off, the balance
+/// the check after solving tests. The force scale also gets the spring forces.
+pub(crate) fn reactions_with_springs(
+    frames: &[Option<NodeFrame>],
+    springs: &[Spring],
+    u: &[f64],
+    internal: &mut [f64],
+    f: &[f64],
+    n_fixtures: usize,
+) -> (Point, Vec<Point>, f64) {
+    let (fs, per_fixture) = springs::spring_forces(springs, u, internal.len(), n_fixtures);
+    for (i, v) in internal.iter_mut().zip(&fs) {
+        *i += v;
+    }
+    let (mut total, mut supports, mut scale) = reactions(frames, internal, f, n_fixtures);
+    for (s, p) in supports.iter_mut().zip(&per_fixture) {
+        for i in 0..3 {
+            s[i] -= p[i];
+            total[i] -= p[i];
+        }
+    }
+    scale += fs
+        .chunks(3)
+        .map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt())
+        .sum::<f64>();
+    (total, supports, scale)
+}
+
+/// Adds one element (or spring) matrix `ke` (`nd` square, 3 entries per node of
+/// `nodes`, row-major) to K: transformed to the nodes' local frames (identity for
+/// unconstrained nodes), with the known constrained values moved to the right-hand side.
+/// `kq` is scratch space of at least `nd²` entries.
+#[allow(clippy::too_many_arguments)]
+fn scatter(
+    nd: usize,
+    nodes: &[usize],
+    ke: &[f64],
+    frames: &[Option<NodeFrame>],
+    eq: &[Option<usize>],
+    k: &mut SymCsc,
+    rhs: &mut [f64],
+    kq: &mut [f64],
+) -> Result<(), SolveError> {
+    let kref: &[f64] = if nodes.iter().any(|&n| frames[n].is_some()) {
+        transform_element(nd, nodes, frames, ke, kq);
+        &kq[..nd * nd]
+    } else {
+        &ke[..nd * nd]
+    };
+    let known = |b: usize| -> f64 {
+        match &frames[nodes[b / 3]] {
+            Some(fr) if b % 3 >= fr.n_free => fr.g[b % 3],
+            _ => 0.0,
+        }
+    };
+    for a in 0..nd {
+        let Some(r) = eq[3 * nodes[a / 3] + a % 3] else {
+            continue;
+        };
+        for b in 0..nd {
+            if let Some(c) = eq[3 * nodes[b / 3] + b % 3] {
+                k.add(r, c, kref[a * nd + b])?;
+            } else {
+                let g = known(b);
+                if g != 0.0 {
+                    rhs[r] -= kref[a * nd + b] * g;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {

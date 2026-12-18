@@ -2,6 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Hinge** support now runs (3D studies): pick the round faces of a hole; they stay in place across and along their axis but can turn about it. A hinge on a face that is not round is refused ("A hinge needs round faces (cylinders)."), and so are round faces on different axes in one hinge. A part held by nothing but a hinge is stopped before solving with "The part can turn about the hinge axis — add a fixture or load path to stop it." In 2D studies a hinge is refused ("3D studies only").
+- **Elastic support** now runs, in 3D (on faces) and in 2D (on edges: plane stress, plane strain and axisymmetric): springs straight into the surface, with a stiffness per area (N/mm³). It counts as holding the part in the direction across the surface, and the force it takes is part of the reaction total and of the force balance check.
+- New benchmarks with exact answers, run on every pull request: `elastic-bar` (3D), `elastic-bar-2d` (plane stress), `elastic-rod-axisym` (axisymmetric), `hinge-torsion` (a ring turned in a hinge) and `hinge-lame` (a pipe squeezed onto a hinge). Prescribed displacement is now also checked in 2D (plane stress and axisymmetric).
+
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".
 - **Automatic re-run**, on by default: after a change (including undo and redo) that makes the active study's results out of date, a study whose last run took 10 s or less runs again by itself 1 s after your last change. Keep editing: a new change restarts the wait, or cancels an automatic run and starts it again. The results show "Out of date – re-running…" meanwhile and the status bar says "Re-ran automatically in 3 s" afterwards. A study that never ran is never started by itself, runs over 10 s still say "Out of date – Run to update", and renaming does not trigger a run. The switch is a personal setting, not saved in the project.

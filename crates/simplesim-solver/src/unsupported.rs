@@ -1,12 +1,12 @@
 //! Set-ups this version stores but cannot solve yet. Each one is refused with a plain
 //! message before any work starts, never ignored (CLAUDE.md rule 6): an orthotropic
-//! material, a "parts without enough fixtures" setting other than "stop", and a remote
-//! load with a flexible connection.
+//! material and a "parts without enough fixtures" setting other than "stop". (Flexible
+//! remote loads are solved since issue #153.)
 
-use simplesim_core::{FreeParts, Load, LoadKind, Material, Project, RemoteConnection, StudyId};
+use simplesim_core::{FreeParts, Load, Material, Project, StudyId};
 
-/// The refusal for inputs [`crate::solve`] is given directly: an orthotropic material or
-/// an (unsuppressed) flexible remote load. `None` when everything can be solved here.
+/// The refusal for inputs [`crate::solve`] is given directly: an orthotropic material.
+/// `None` when everything can be solved here. (`loads` is kept for later refusals.)
 pub(crate) fn input_refusal(material: &Material, loads: &[Load]) -> Option<String> {
     if material.orthotropic.is_some() {
         return Some(format!(
@@ -15,25 +15,8 @@ pub(crate) fn input_refusal(material: &Material, loads: &[Load]) -> Option<Strin
             material.name
         ));
     }
-    loads
-        .iter()
-        .filter(|l| !l.suppressed)
-        .find(|l| {
-            matches!(
-                l.kind,
-                LoadKind::Remote {
-                    connection: RemoteConnection::Flexible,
-                    ..
-                }
-            )
-        })
-        .map(|l| {
-            format!(
-                "'{}': a remote load with a flexible connection cannot be solved in this \
-                 version. Use a rigid connection.",
-                l.name
-            )
-        })
+    let _ = loads;
+    None
 }
 
 /// The refusal for a study's solver settings: soft springs and inertia relief for parts

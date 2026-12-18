@@ -211,8 +211,10 @@ fn soft_springs_and_inertia_relief_are_refused() {
     }
 }
 
+/// Flexible remote loads are solved since issue #153 (the refusal of #151 is lifted):
+/// the run goes through and the reactions balance the remote force.
 #[test]
-fn flexible_remote_load_is_refused() {
+fn flexible_remote_load_runs() {
     let (mut s, study, part) = bar_study();
     s.apply(Command::AddLoad {
         study,
@@ -230,9 +232,18 @@ fn flexible_remote_load_is_refused() {
         },
     })
     .unwrap();
-    assert_eq!(
-        refusal(&s, study),
-        "'Handle': a remote load with a flexible connection cannot be solved in this \
-         version. Use a rigid connection."
+    let mesh = box_mesh([100.0, 10.0, 10.0], [4, 1, 1], false, 0.0);
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert!(
+        (r.applied_total[2] + 100.0).abs() < 1e-9,
+        "{:?}",
+        r.applied_total
     );
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
 }

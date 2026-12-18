@@ -379,6 +379,8 @@ pub(crate) fn solve_2d(
             f: &f,
             element_count: mesh.tris.len(),
             springs: &springs,
+            couplings: &[],
+            slave_of: &[],
         },
         |e, nodes, ke| {
             let mut k2 = [0.0; MAX_ND2 * MAX_ND2];
@@ -478,6 +480,8 @@ pub(crate) fn solve_2d(
         von_mises: vm,
         reaction_total,
         applied_total,
+        applied_moment: [0.0; 3],
+        reaction_moment: [0.0; 3],
         support_reactions,
         checks: checks::make_checks(
             residual,

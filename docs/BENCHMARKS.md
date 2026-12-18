@@ -79,6 +79,16 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | `hinge-torsion` | Ring r 10 to 20 mm, 10 mm long; hinge in the bore, outside fixed, rollers on the ends | torque 100 000 N·mm on the bore | bore turn u_θ(a) = T/(4πμh)(1/a − a/b²) = 7.7588e-4 mm |
    | `hinge-lame` | Quarter of the same ring; hinge in the bore, rollers on the cuts and ends | 100 MPa outside | u_r(b) = −3.5455e-3 mm, hoop at bore −54.545 MPa (plane strain, u_r(a) = 0) |
 
+7. **Remote and bearing loads** (M6, issue #153; `cases/remote.rs`), nightly.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `torsion-remote` (gated) | The `torsion` shaft, fixed at z = 0 | remote moment 100 000 N·mm about Z at (0, 0, 120), rigid, on the end face | same as `torsion`: rim UY 0.08276 mm, SYZ 63.66 MPa (a circular section stays plane) |
+   | `remote-cantilever` (tracked) | The `cantilever` beam | remote 1000 N down at 50 mm beyond the end, rigid | tip F L³/3EI + F d L²/2EI + F L/κGA = 1.3827 mm; σ at L/2 = 112.5 MPa |
+   | `bearing-plate` (tracked) | Plate 200 × 40 × 5 mm, hole r 5 at (20, 20), fixed at x = 200 | bearing 10 000 N along −X on the hole | net-section σx = F/(W t) = 50 MPa at (110, 20, 2.5) |
+
+   When added (Tet10): torsion-remote UY 0.0003 %, SYZ 2.2 / 0.10 / 0.40 %; remote-cantilever tip 0.85 / 0.72 / 0.68 % (the clamped-root plateau of `cantilever`), σ 0.10 %; bearing-plate 0.002 %. Exact statics (reaction moment F (L + d), bearing resultant, remote mass) are unit and solver tests.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

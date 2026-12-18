@@ -228,7 +228,14 @@ kind = force { vector or normal, total | per face } | pressure { value }
 ```
 A remote load's `connection` (file version 4) says how the point is joined to its faces:
 `rigid` (default; the faces move as one rigid body with the point) or `flexible` (the
-faces may deform). The solver refuses flexible until issue #153. A rigid connection is
+faces may deform). Solver (issue #153, `simplesim-solver/src/coupling.rs`): rigid =
+kinematic coupling, the face nodes eliminated onto six unknowns (u, θ) at the point;
+flexible = distributing coupling, F and M shared out by nodal area so they add up to F
+and to M about the point (no stiffness added). A remote `mass` adds m·a at the point for
+each gravity load in the same load list. A rigid remote load on faces that a support
+also holds, or two rigid ones sharing faces, is refused. A **bearing** load presses the
+half of its round faces that the force pushes on with p₀ cos θ, scaled so the resultant
+is the force exactly; an axial part is refused (`bearing.rs`). A rigid connection is
 left out when saved (like `free_parts: stop`), so version 3 remote loads keep their
 inputs hash.
 Every item has a user-editable **name** and a **suppress** switch (temporarily off).

@@ -486,3 +486,62 @@ fn changing_a_load_makes_the_results_fresh_again_without_pressing_run() {
     );
     assert!(!app.auto.rerunning);
 }
+
+#[test]
+fn another_study_does_not_read_as_re_running() {
+    let mut w = World::ran(3.0);
+    w.change("v2");
+    w.at(0.1);
+    assert_eq!(w.at(1.2), Decision::Start(S));
+    let other = |active| Frame {
+        now: secs(1.3),
+        enabled: true,
+        active: Some(StudyId(active)),
+        hash: Some("b2"),
+        stored: Some(StoredInfo {
+            hash: "b1",
+            took: secs(1.0),
+        }),
+        running: Some(S),
+    };
+    assert!(
+        w.logic.is_rerunning(&other(1)),
+        "study 1 is the one re-running"
+    );
+    assert!(
+        !w.logic.is_rerunning(&other(2)),
+        "study 2 only needs a re-run"
+    );
+}
+
+#[test]
+fn stop_cancels_a_re_run_that_is_only_waiting() {
+    let mut w = World::ran(3.0);
+    w.change("v2");
+    w.at(0.1);
+    w.logic.cancel_wait();
+    assert_eq!(w.at(1.5), Decision::Nothing);
+    assert_eq!(w.at(10.0), Decision::Nothing);
+    w.change("v3");
+    w.at(11.0);
+    assert_eq!(
+        w.at(12.1),
+        Decision::Start(S),
+        "the next change works as usual"
+    );
+}
+
+#[test]
+fn the_stop_button_cancels_the_wait() {
+    let (mut app, ..) = app_with_studies();
+    app.auto.logic.cancel_wait();
+    app.stop_run();
+    assert!(!app.auto.logic.is_rerunning(&Frame {
+        now: secs(9.0),
+        enabled: true,
+        active: None,
+        hash: None,
+        stored: None,
+        running: None,
+    }));
+}

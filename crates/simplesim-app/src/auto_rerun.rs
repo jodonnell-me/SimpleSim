@@ -86,7 +86,8 @@ impl AutoRerun {
     /// True while an automatic re-run is running, or waiting for its second and going to
     /// start (the results then show "Out of date – re-running…").
     pub fn is_rerunning(&self, f: &Frame<'_>) -> bool {
-        self.auto_job.is_some() || (f.enabled && self.due.is_some() && eligible(f))
+        self.auto_job.is_some_and(|job| Some(job) == f.active)
+            || (f.enabled && self.due.is_some() && eligible(f))
     }
 
     /// The study of the automatic run that is going.
@@ -98,6 +99,12 @@ impl AutoRerun {
     /// it was an automatic run.
     pub fn run_ended(&mut self) -> bool {
         self.auto_job.take().is_some()
+    }
+
+    /// Forgets a wait that has not ended (Stop was pressed): no run starts by itself
+    /// until the next change.
+    pub fn cancel_wait(&mut self) {
+        self.due = None;
     }
 
     /// Tells the logic that a run it asked for could not start.
@@ -332,7 +339,10 @@ impl SimpleSimApp {
             Decision::Cancel => self.run.cancel(),
             Decision::Start(study) => match self.run.start(self.doc.project(), study) {
                 Ok(()) => self.status_note = "Re-running automatically".into(),
-                Err(_) => self.auto.logic.start_failed(),
+                Err(message) => {
+                    self.auto.logic.start_failed();
+                    self.error = Some(message);
+                }
             },
         }
         self.auto.rerunning = self.auto.logic.is_rerunning(&frame);

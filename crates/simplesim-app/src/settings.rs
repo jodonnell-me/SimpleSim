@@ -10,6 +10,10 @@ fn symbols_on() -> bool {
     true
 }
 
+fn auto_rerun_on() -> bool {
+    true
+}
+
 /// Storage key used by eframe.
 pub const STORAGE_KEY: &str = "simplesim_ui";
 
@@ -66,6 +70,10 @@ pub struct UiSettings {
     /// Show the fixture and load symbols (on by default), remembered between runs.
     #[serde(default = "symbols_on")]
     pub show_symbols: bool,
+    /// Re-run the active study by itself after a change when its last run took 10 s or
+    /// less (on by default). Personal, not part of the project.
+    #[serde(default = "auto_rerun_on")]
+    pub auto_rerun: bool,
 }
 
 impl Default for UiSettings {
@@ -83,6 +91,7 @@ impl Default for UiSettings {
             max_min_pins: false,
             display_style: DisplayStyle::default(),
             show_symbols: true,
+            auto_rerun: true,
         }
     }
 }
@@ -169,6 +178,32 @@ mod tests {
         assert!(s.dark);
         assert_eq!(s.display_style, DisplayStyle::ShadedWithEdges);
         assert!(s.show_symbols, "symbols stay on for old settings");
+    }
+
+    #[test]
+    fn auto_rerun_is_on_by_default_and_round_trips() {
+        assert!(UiSettings::default().auto_rerun);
+        let s = UiSettings {
+            auto_rerun: false,
+            ..UiSettings::default()
+        };
+        let mut storage = MemoryStorage::default();
+        eframe::set_value(&mut storage, STORAGE_KEY, &s);
+        let back: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(!back.auto_rerun);
+    }
+
+    #[test]
+    fn settings_saved_before_auto_rerun_existed_load_with_it_on() {
+        let mut storage = MemoryStorage::default();
+        storage.set_string(
+            STORAGE_KEY,
+            "(dark:false,mode:Simple,tree_style:Overlay,tree_open:true,tree_width:260.0,\
+             right_width:320.0,study_height:170.0)"
+                .to_string(),
+        );
+        let s: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(s.auto_rerun);
     }
 
     #[test]

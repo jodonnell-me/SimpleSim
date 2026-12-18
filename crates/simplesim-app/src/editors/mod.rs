@@ -162,6 +162,8 @@ pub struct Setup {
     pub material_filter: String,
     /// The face group being renamed from the work tree, if any.
     pub rename: Option<face_group::RenameDialog>,
+    /// The faces selected in the 3D view while no editor is open.
+    pub idle_selection: BTreeSet<FaceId>,
 }
 
 impl Setup {
@@ -171,6 +173,7 @@ impl Setup {
         self.import = None;
         self.editor = None;
         self.rename = None;
+        self.idle_selection.clear();
     }
 
     /// Discards the open editor (its picked faces are cleared on the next frame). Used
@@ -192,14 +195,22 @@ pub fn face_label(id: FaceId, kind: Option<FaceKind>) -> String {
     format!("Face {} ({word})", id.0)
 }
 
-/// The effect of a click on a face in the viewport. A plain click replaces the picks with
-/// this face; Ctrl-click adds the face, or removes it if it is already picked.
-pub fn apply_face_click(picks: &mut BTreeSet<FaceId>, face: FaceId, ctrl: bool) {
+/// A click on a face while an editor is open (SolidWorks style): the face is added to the
+/// picks, or removed if it is already picked. Ctrl-click does the same.
+pub fn toggle_pick(picks: &mut BTreeSet<FaceId>, face: FaceId) {
+    if !picks.remove(&face) {
+        picks.insert(face);
+    }
+}
+
+/// A click on a face outside any editor: a plain click selects just that face; Ctrl-click
+/// adds the face, or removes it if it is already selected.
+pub fn apply_face_click(selection: &mut BTreeSet<FaceId>, face: FaceId, ctrl: bool) {
     if !ctrl {
-        picks.clear();
-        picks.insert(face);
-    } else if !picks.remove(&face) {
-        picks.insert(face);
+        selection.clear();
+        selection.insert(face);
+    } else {
+        toggle_pick(selection, face);
     }
 }
 
@@ -308,8 +319,8 @@ pub fn face_box(
     ui.label(RichText::new(summary).weak());
     ui.label(
         RichText::new(
-            "Click a face to pick only it. Ctrl-click adds or removes a face. \
-             Alt-click hides a face so you can reach the ones behind it.",
+            "Click a face to add it; click a picked face again to remove it. \
+             Ctrl-click does the same. Alt-click hides a face so you can reach the ones behind it.",
         )
         .weak(),
     );
@@ -342,22 +353,25 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         else {
             continue;
         };
-        if Some(part) != study_part || app.setup.editor.is_none() {
+        if Some(part) != study_part {
+            continue;
+        }
+        if app.setup.editor.is_none() {
+            if !hide {
+                apply_face_click(&mut app.setup.idle_selection, face, add);
+            }
             continue;
         }
         if hide {
             app.view.hidden_faces.insert(face);
         } else if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
-            apply_face_click(picks, face, add);
+            toggle_pick(picks, face);
         }
     }
-    app.view.selected_faces = app
-        .setup
-        .editor
-        .as_ref()
-        .and_then(Editor::picks)
-        .cloned()
-        .unwrap_or_default();
+    app.view.selected_faces = match app.setup.editor.as_ref() {
+        Some(editor) => editor.picks().cloned().unwrap_or_default(),
+        None => app.setup.idle_selection.clone(),
+    };
     face_group::rename_window(app, ctx);
 }
 
@@ -394,6 +408,7 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
     };
     let editor = make(app.doc.project(), study);
     app.setup.editor = Some(editor);
+    app.setup.idle_selection.clear();
     app.settings.tree_open = true;
 }
 
@@ -651,22 +666,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plain_click_replaces_and_ctrl_click_adds_or_removes() {
+    fn a_click_in_an_editor_adds_a_face_and_a_second_click_removes_it() {
         let mut picks = BTreeSet::new();
-        apply_face_click(&mut picks, FaceId(3), false);
-        apply_face_click(&mut picks, FaceId(5), false);
-        assert_eq!(picks, BTreeSet::from([FaceId(5)]));
-        // A plain click on the only picked face keeps it picked.
-        apply_face_click(&mut picks, FaceId(5), false);
-        assert_eq!(picks, BTreeSet::from([FaceId(5)]));
-        // Ctrl-click adds a face, a second Ctrl-click on it removes it again.
-        apply_face_click(&mut picks, FaceId(3), true);
+        toggle_pick(&mut picks, FaceId(3));
+        toggle_pick(&mut picks, FaceId(5));
         assert_eq!(picks, BTreeSet::from([FaceId(3), FaceId(5)]));
-        apply_face_click(&mut picks, FaceId(3), true);
+        // Clicking a picked face again removes it, as in SolidWorks.
+        toggle_pick(&mut picks, FaceId(3));
         assert_eq!(picks, BTreeSet::from([FaceId(5)]));
-        // Ctrl-click on the last face leaves nothing picked.
-        apply_face_click(&mut picks, FaceId(5), true);
+        toggle_pick(&mut picks, FaceId(5));
         assert!(picks.is_empty());
+    }
+
+    #[test]
+    fn outside_an_editor_a_plain_click_selects_just_that_face() {
+        let mut selection = BTreeSet::from([FaceId(1), FaceId(2)]);
+        apply_face_click(&mut selection, FaceId(3), false);
+        assert_eq!(selection, BTreeSet::from([FaceId(3)]));
+        // Ctrl-click adds, and a second Ctrl-click removes.
+        apply_face_click(&mut selection, FaceId(4), true);
+        assert_eq!(selection, BTreeSet::from([FaceId(3), FaceId(4)]));
+        apply_face_click(&mut selection, FaceId(3), true);
+        assert_eq!(selection, BTreeSet::from([FaceId(4)]));
     }
 
     #[test]

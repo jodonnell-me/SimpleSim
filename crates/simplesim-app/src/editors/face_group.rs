@@ -264,6 +264,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::document::Document;
+    use crate::settings::UiSettings;
     use simplesim_core::{Face, FaceKind, FixtureKind, Vec3};
 
     fn face(id: u32) -> Face {
@@ -318,39 +319,35 @@ mod tests {
 
     #[test]
     fn editing_renames_and_changes_faces_as_one_undo_step() {
-        let mut doc = doc_with_part();
-        let study = doc.active_study().unwrap().clone();
-        let mut editor = FaceGroupEditor::new(doc.project(), &study);
-        editor.faces.insert(FaceId(1));
-        let commands = editor.commands(doc.project()).unwrap();
-        doc.apply_group("Add face group", |g| {
-            for c in commands {
-                g.apply(c)?;
-            }
-            Ok(())
-        })
-        .unwrap();
-        let before = doc.project().clone();
+        // Goes through the same code path as the OK button: `apply_commands`.
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let faces = (1..=4).map(face).collect();
+        crate::import::add_part(&mut app.doc, "bracket.step", b"x".to_vec(), faces).unwrap();
+        let study = app.doc.active_study().unwrap().clone();
 
-        let group = doc.project().face_groups[0].clone();
+        let mut editor = FaceGroupEditor::new(app.doc.project(), &study);
+        editor.faces.insert(FaceId(1));
+        let commands = editor.commands(app.doc.project()).unwrap();
+        crate::editors::apply_commands(&mut app, commands, &editor.description()).unwrap();
+        let before = app.doc.project().clone();
+
+        let group = app.doc.project().face_groups[0].clone();
         let mut edit = FaceGroupEditor::edit(&group);
         edit.name = "Base".into();
         edit.faces.insert(FaceId(3));
-        let commands = edit.commands(doc.project()).unwrap();
-        assert_eq!(commands.len(), 2);
-        doc.apply_group(edit.description(), |g| {
-            for c in commands {
-                g.apply(c)?;
-            }
-            Ok(())
-        })
-        .unwrap();
-        let after = &doc.project().face_groups[0];
+        let commands = edit.commands(app.doc.project()).unwrap();
+        assert_eq!(commands.len(), 2, "a rename and a face change");
+        let description = edit.description();
+        crate::editors::apply_commands(&mut app, commands, &description).unwrap();
+
+        let after = &app.doc.project().face_groups[0];
         assert_eq!(after.name, "Base");
         assert_eq!(after.faces, vec![FaceId(1), FaceId(3)]);
+        assert_eq!(app.doc.undo_description(), Some(description.as_str()));
 
-        doc.undo().unwrap();
-        assert_eq!(doc.project(), &before);
+        // One undo takes back both the rename and the faces.
+        app.doc.undo().unwrap();
+        assert_eq!(app.doc.project(), &before);
     }
 
     #[test]

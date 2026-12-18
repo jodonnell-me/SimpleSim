@@ -552,6 +552,8 @@ fn solve_with_extra(
             fixtures,
             loads,
             face_groups: &project.face_groups,
+            dimension: simplesim_core::Dimension::Solid3d,
+            edge_groups: &[],
         },
         &constraints,
         control,

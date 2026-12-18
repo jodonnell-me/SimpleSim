@@ -14,6 +14,7 @@ pub mod export;
 pub mod import;
 pub mod layout;
 pub mod measure;
+pub mod recovery;
 pub mod results;
 pub mod run;
 pub mod screenshot;

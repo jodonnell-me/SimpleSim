@@ -238,6 +238,9 @@ pub struct MaterialDraft {
     pub compressive_strength: String,
     /// Free-form notes.
     pub notes: String,
+    /// The orthotropic values, carried through unchanged (this editor does not show
+    /// them yet), so editing an orthotropic material keeps them.
+    pub orthotropic: Option<simplesim_core::Orthotropic>,
 }
 
 impl MaterialDraft {
@@ -255,6 +258,7 @@ impl MaterialDraft {
                 .compressive_strength
                 .map_or_else(String::new, stress),
             notes: material.notes.clone(),
+            orthotropic: material.orthotropic,
         }
     }
 
@@ -320,6 +324,7 @@ impl MaterialDraft {
             return Err(errors);
         }
         Ok(Material {
+            orthotropic: self.orthotropic,
             id,
             name: name.to_owned(),
             youngs_modulus: units.from_display(Quantity::Stress, youngs),
@@ -493,6 +498,7 @@ mod tests {
 
     fn valid_draft() -> MaterialDraft {
         MaterialDraft {
+            orthotropic: None,
             name: "Test rubber".into(),
             youngs_modulus: "5".into(),
             poisson_ratio: "0.45".into(),

@@ -543,6 +543,7 @@ mod tests {
         let material = session
             .apply(Command::AddMaterial {
                 material: Material {
+                    orthotropic: None,
                     id: MaterialId(0),
                     name: "Steel".into(),
                     youngs_modulus: 200_000.0,

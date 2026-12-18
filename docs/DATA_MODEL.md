@@ -20,8 +20,9 @@ Project { format_version, name, display_units }
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 ├─ face_groups[]     FaceGroup { id, name, part, faces[] }
-├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source }
-├─ material_cells[]  { id, name, material }          ┐  Project-level "cells".
+├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source,
+│                               orthotropic? }
+├─ material_cells[]  { id, name, material, orientation } ┐  Project-level "cells".
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
@@ -58,6 +59,9 @@ under their new ids. A face not found is dropped from the list. An item that los
 "needs faces" (never deleted, CLAUDE.md rule 6). The project stays valid so it can be
 saved; the solver refuses an empty target. A section cut on a flat face follows that
 face; if the face is gone the section becomes a cutting plane at the old face's place.
+A material direction picked on a flat face follows that face too (its vectors are worked
+out again from the new face); if the face is gone the material cell keeps its vectors,
+its source's `face` becomes `null`, the report says so and `Project::warnings()` lists it.
 `sections` carries new edges for sections of the part (`UpdateSection` rules: refused,
 naming them, when an edge in use is lost); a section not listed keeps its edges. The app
 and CLI compute them with `simplesim_mesh::reimport_sections`: the section is cut from
@@ -147,6 +151,33 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
   material's ultimate strength. A criterion whose strengths are missing says which in
   plain English. P1 ≥ P2 ≥ P3 come from the world stress tensor (Jacobi), so 3D and 2D
   results are handled alike (2D: the out-of-plane stress is one of the three).
+- `orthotropic` (optional, file version 4): a material stiffer in one direction (wood,
+  3D-printed parts) has `Orthotropic { e1, e2, e3, g12, g13, g23, nu12, nu13, nu23 }`
+  (MPa, dimensionless) in its own directions 1, 2, 3 (ν_ij: contraction in j when pulled
+  in i). Then `E` = E1 and `ν` = ν12 (`AddMaterial` / `UpdateMaterial` keep them in step,
+  `Material::keep_in_step`). `validate` refuses a modulus that is not above zero and a
+  compliance matrix that is not positive definite (Sylvester's criterion on the scaled
+  normal block; `simplesim_core::orthotropic`, sources in its documentation, to be
+  checked); the 0 ≤ ν < 0.5 rule applies to materials that are the same in every
+  direction only. The solver refuses orthotropic materials until issue #158.
+- **Material directions** live in the material cell (`MaterialCell.orientation`, file
+  version 4), so each study (or linked group of studies) sets its own:
+  `MaterialOrientation { source, direction1, direction2, direction3 }`. The three unit
+  vectors are stored resolved (at right angles, right-handed: 1 × 2 = 3), so the solver
+  needs no geometry. `source` (owner decision 2026-12-18, "both ways"):
+  - `part_axes { direction1, stacked }`: direction 1 along the part's X, Y or Z, the
+    layers stacked along another axis (direction 3). **Default: 1 along X, 3 along Z.**
+  - `edge { direction, stacked }`: direction 1 along a picked straight edge (its
+    direction is stored); direction 3 is the `stacked` axis made square to it.
+  - `face { part, face, normal_is, other }`: the normal of a picked flat face is direction
+    3 (`direction3`, layers stacked along it) or 1 (`direction1`); the `other` axis, made
+    square to the normal, gives the other of the two.
+  An axis closer than 1° to the main direction is refused
+  (`orthotropic::PARALLEL_LIMIT_DEG`). `SetMaterialOrientation { cell, orientation }`
+  works the vectors out (`orthotropic::resolve_orientation`). The directions only change
+  results (the inputs hash, "needs re-run") when the cell's material is orthotropic. `cell_summary` names the
+  direction for an orthotropic material ("Pine (orthotropic), direction 1 along X,
+  layers stacked in Z").
 - `source`: built-in or user. Built-in materials carry a source note for every value.
 - User materials live in the user's personal library (shared by all projects) and are
   **copied into** each project that uses them, so the project is self-contained.
@@ -193,8 +224,13 @@ target = faces / face group (3D) or edges / edge group (2D)
 Load { id, name, suppressed, target, kind }
 kind = force { vector or normal, total | per face } | pressure { value }
      | gravity { acceleration } | torque { value, axis } | bearing { force }
-     | remote { point, force, moment, mass? }
+     | remote { point, force, moment, mass?, connection: rigid (default) | flexible }
 ```
+A remote load's `connection` (file version 4) says how the point is joined to its faces:
+`rigid` (default; the faces move as one rigid body with the point) or `flexible` (the
+faces may deform). The solver refuses flexible until issue #153. A rigid connection is
+left out when saved (like `free_parts: stop`), so version 3 remote loads keep their
+inputs hash.
 Every item has a user-editable **name** and a **suppress** switch (temporarily off).
 
 ### Mesh settings
@@ -204,6 +240,9 @@ MeshSettings { element: tet4 (draft, default) | tet10 (high quality)
                size: auto | value, min_size, curvature (elements per circle),
                controls[]: { faces | sphere | box, size, growth } }
 ```
+A control finer than the overall size lowers the smallest allowed element size for the whole
+mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
+with a note on the mesh).
 Pressing Run with no settings meshes automatically at draft quality, as fast as possible.
 
 ### Studies
@@ -211,7 +250,13 @@ Pressing Run with no settings meshes automatically at draft quality, as fast as 
 Study { id, name, kind: static_stress, part, material_cell, mesh_cell,
         fixture_cell, load_cell, solver_settings, status }
 status = up_to_date | needs_re_run | running | failed
+solver_settings = SolverSettings { free_parts: stop (default) | soft_springs | inertia_relief }
 ```
+`free_parts` ("Parts without enough fixtures", file version 4; owner decision 2026-12-18):
+by default a run stops and says what is missing. Soft springs and inertia relief are
+opt-in, because the results then depend on an assumption, not on real supports; the solver
+refuses them until issue #157. The default settings are written as `{}`. Changed with
+`SetSolverSettings { study, settings }` (per study, not a shared cell).
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 
 ### Runs (results)
@@ -254,8 +299,8 @@ that would leave the project invalid is refused and changes nothing.
 |---|---|
 | Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
 | Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
-| Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial` |
-| Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings` |
+| Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial`, `SetMaterialOrientation` |
+| Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetSolverSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
 | Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
 
@@ -274,6 +319,10 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
 - `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
   Version 2 (M4) adds `Section.edges`; opening a version 1 file gives every section an
   empty edge list. Version 3 (M6) adds `Material.compressive_strength`; opening a version 2
-  file gives every material `null` (not known).
+  file gives every material `null` (not known). Version 4 (M6) adds
+  `Material.orthotropic`, `MaterialCell.orientation`, the remote load's `connection` and
+  `SolverSettings.free_parts`; opening a version 3 file gives `null` (same in every
+  direction), the default directions (1 along X, 3 along Z), a rigid connection and
+  "stop", so results do not change.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

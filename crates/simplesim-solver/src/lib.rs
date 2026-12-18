@@ -13,6 +13,7 @@ mod hinge;
 mod loads;
 mod loads2d;
 pub mod ordering;
+mod reactions;
 mod solve;
 mod solve2d;
 mod springs;

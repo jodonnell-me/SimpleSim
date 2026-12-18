@@ -209,6 +209,7 @@ pub fn nafems_le3() -> Case {
         // Wall 40 mm.
         sizes: [400.0, 200.0, 100.0],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: Some(pin_z),
         two_d: None,
     }

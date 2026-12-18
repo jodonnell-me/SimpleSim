@@ -201,6 +201,7 @@ fn bracket() -> Model {
         gated: false,
         sizes: [8.0, 5.0, 3.0],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     };

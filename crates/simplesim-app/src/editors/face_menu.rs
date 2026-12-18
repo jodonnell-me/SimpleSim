@@ -1,0 +1,314 @@
+//! The right-click menu on a face in the 3D view (`docs/UI.md`, "Right-click menus"). The
+//! viewport opens it as an egui context menu when `ViewState::menu_face` is set (see
+//! `layout/viewport.rs`). Its entries start an editor with the face picked, add the face to
+//! the open editor, add the face to a face group, or hide it while an editor is open.
+//!
+//! While an editor is open, the "here" entries never replace it: they add the face to the
+//! open editor's picks when that editor takes faces of that kind, and are greyed with a
+//! reason otherwise.
+
+use egui::{Button, RichText, Ui};
+use simplesim_core::{Command, FaceGroupId, FaceId, FaceKind};
+
+use super::{
+    Editor, FaceGroupEditor, FixtureEditor, LoadChoice, LoadEditor, apply_and_report, face_label,
+    open_with_face,
+};
+use crate::actions::Action;
+use crate::app::SimpleSimApp;
+
+/// The kind of "here" entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Here {
+    /// Add fixture here.
+    Fixture,
+    /// Add load here.
+    Load,
+    /// New face group with this face.
+    FaceGroup,
+}
+
+/// Whether the open editor can take the face for `want`. `Ok(())` when no editor is open or
+/// the open editor takes faces of that kind; otherwise the plain-English reason the entry
+/// is greyed.
+pub fn here_state(editor: Option<&Editor>, want: Here) -> Result<(), String> {
+    let Some(editor) = editor else {
+        return Ok(());
+    };
+    let accepts = match (editor, want) {
+        (Editor::Fixture(e), Here::Fixture) => e.group.is_none(),
+        (Editor::Load(e), Here::Load) => e.group.is_none(),
+        (Editor::FaceGroup(_), Here::FaceGroup) => true,
+        _ => false,
+    };
+    if accepts {
+        Ok(())
+    } else {
+        Err("Finish or cancel the open editor first".into())
+    }
+}
+
+/// Applies a "here" entry. `Ok(true)`: the face was added to the open editor's picks.
+/// `Ok(false)`: no editor is open, so the caller opens a new one. `Err`: nothing changed.
+pub fn add_here(editor: &mut Option<Editor>, face: FaceId, want: Here) -> Result<bool, String> {
+    here_state(editor.as_ref(), want)?;
+    let Some(open) = editor.as_mut() else {
+        return Ok(false);
+    };
+    if let Some(picks) = open.picks_mut() {
+        picks.insert(face);
+    }
+    Ok(true)
+}
+
+/// The menu's entries for the face in `ViewState::menu_face`. Called from the viewport's
+/// context menu; does nothing when no face is set.
+pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let Some(face) = app.view.menu_face else {
+        ui.close();
+        return;
+    };
+    let (kind, groups) = face_info(app, face);
+    ui.label(RichText::new(face_label(face, kind)).weak());
+    ui.separator();
+
+    let fixture = here_state(app.setup.editor.as_ref(), Here::Fixture);
+    if here_button(
+        ui,
+        "Add fixture here",
+        "Open the fixed support with this face picked",
+        &fixture,
+    ) {
+        ui.close();
+        act_here(app, face, Here::Fixture, |p, s| {
+            Editor::Fixture(FixtureEditor::new(p, s))
+        });
+    }
+    let load = here_state(app.setup.editor.as_ref(), Here::Load);
+    if here_button(
+        ui,
+        "Add load here",
+        "Open the force editor with this face picked",
+        &load,
+    ) {
+        ui.close();
+        act_here(app, face, Here::Load, |p, s| {
+            Editor::Load(LoadEditor::new(p, s, LoadChoice::Force))
+        });
+    }
+    // Measure replaces an open editor, so it is offered only when no editor is open.
+    let measure = match app.setup.editor {
+        Some(_) => Err("Finish or cancel the open editor first".to_owned()),
+        None => Ok(()),
+    };
+    if here_button(
+        ui,
+        "Measure",
+        "Open the Measure tool and click faces, edges or corners",
+        &measure,
+    ) {
+        ui.close();
+        crate::measure::handle_action(app, Action::Measure);
+    }
+
+    let editing_group = matches!(app.setup.editor, Some(Editor::FaceGroup(_)));
+    let mut chosen: Option<FaceGroupId> = None;
+    if groups.is_empty() {
+        ui.add_enabled(false, Button::new("Add to face group"))
+            .on_disabled_hover_text("No face groups on this part yet. Make one with Face group.");
+    } else if editing_group {
+        ui.add_enabled(false, Button::new("Add to face group"))
+            .on_disabled_hover_text("Finish or cancel the open face group first");
+    } else {
+        ui.menu_button("Add to face group", |ui| {
+            for (id, name) in &groups {
+                if ui.button(name.as_str()).clicked() {
+                    chosen = Some(*id);
+                    ui.close();
+                }
+            }
+        });
+    }
+    let group = here_state(app.setup.editor.as_ref(), Here::FaceGroup);
+    if here_button(
+        ui,
+        "New face group with this face",
+        "Open the face group editor with this face picked",
+        &group,
+    ) {
+        ui.close();
+        act_here(app, face, Here::FaceGroup, |p, s| {
+            Editor::FaceGroup(FaceGroupEditor::new(p, s))
+        });
+    }
+    if let Some(group) = chosen {
+        ui.close();
+        add_to_group(app, group, face);
+    }
+
+    ui.separator();
+    let editing = app.setup.editor.is_some();
+    if ui
+        .add_enabled(editing, Button::new("Hide"))
+        .on_hover_text(
+            "Hide this face while you pick. Hidden faces come back when the editor closes.",
+        )
+        .on_disabled_hover_text("Hiding works while a fixture, load or face group is being set up")
+        .clicked()
+    {
+        app.view.hidden_faces.insert(face);
+        ui.close();
+    }
+}
+
+/// One "here" button: enabled when `state` is Ok, otherwise greyed with its reason. True
+/// when clicked.
+fn here_button(ui: &mut Ui, label: &str, hint: &str, state: &Result<(), String>) -> bool {
+    match state {
+        Ok(()) => ui.button(label).on_hover_text(hint).clicked(),
+        Err(reason) => {
+            ui.add_enabled(false, Button::new(label))
+                .on_disabled_hover_text(reason.as_str());
+            false
+        }
+    }
+}
+
+/// Runs a "here" entry: adds the face to the open editor, or opens a new editor with it.
+fn act_here(
+    app: &mut SimpleSimApp,
+    face: FaceId,
+    want: Here,
+    make: impl FnOnce(&simplesim_core::Project, &simplesim_core::Study) -> Editor,
+) {
+    match add_here(&mut app.setup.editor, face, want) {
+        Ok(true) => app.status_note = "Face added to the open editor".into(),
+        Ok(false) => open_with_face(app, face, make),
+        Err(reason) => app.status_note = reason,
+    }
+}
+
+/// The face's kind, and the face groups of the study's part (id and name).
+fn face_info(app: &SimpleSimApp, face: FaceId) -> (Option<FaceKind>, Vec<(FaceGroupId, String)>) {
+    let project = app.doc.project();
+    let part = app.doc.active_study().and_then(|s| s.part);
+    let kind = part
+        .and_then(|p| project.part(p))
+        .and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));
+    let groups = part.map_or_else(Vec::new, |p| {
+        project
+            .face_groups
+            .iter()
+            .filter(|g| g.part == p)
+            .map(|g| (g.id, g.name.clone()))
+            .collect()
+    });
+    (kind, groups)
+}
+
+/// Adds the face to a face group as one undo step. A face already in the group is left as
+/// it is.
+fn add_to_group(app: &mut SimpleSimApp, group: FaceGroupId, face: FaceId) {
+    let Some(current) = app.doc.project().face_group(group).map(|g| g.faces.clone()) else {
+        return;
+    };
+    if current.contains(&face) {
+        app.status_note = "That face is already in this face group".into();
+        return;
+    }
+    let mut faces = current;
+    faces.push(face);
+    faces.sort();
+    apply_and_report(app, Command::SetFaceGroupFaces { id: group, faces });
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::document::Document;
+    use simplesim_core::{Face, FaceKind, Vec3};
+    use std::collections::BTreeSet;
+
+    fn face(id: u32) -> Face {
+        Face {
+            id: FaceId(id),
+            kind: FaceKind::Plane,
+            area: 100.0,
+            centroid: Vec3::new(0.0, 0.0, 0.0),
+            normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+            axis: None,
+            radius: None,
+            fingerprint: format!("plane {id}"),
+        }
+    }
+
+    fn doc() -> Document {
+        let mut doc = Document::new();
+        let faces = (1..=3).map(face).collect();
+        crate::import::add_part(&mut doc, "bracket.step", b"x".to_vec(), faces).unwrap();
+        doc
+    }
+
+    #[test]
+    fn with_no_editor_open_a_new_one_is_opened_and_nothing_is_added() {
+        let mut editor = None;
+        assert_eq!(add_here(&mut editor, FaceId(1), Here::Fixture), Ok(false));
+        assert!(editor.is_none());
+    }
+
+    #[test]
+    fn a_face_is_added_to_an_open_fixture_without_losing_its_picks() {
+        let doc = doc();
+        let study = doc.active_study().unwrap();
+        let mut fixture = FixtureEditor::new(doc.project(), study);
+        fixture.faces.insert(FaceId(1));
+        let mut editor = Some(Editor::Fixture(fixture));
+        assert_eq!(add_here(&mut editor, FaceId(2), Here::Fixture), Ok(true));
+        let Some(Editor::Fixture(f)) = &editor else {
+            panic!("the fixture editor must stay open");
+        };
+        assert_eq!(f.faces, BTreeSet::from([FaceId(1), FaceId(2)]));
+    }
+
+    #[test]
+    fn a_face_is_added_to_an_open_face_group_editor() {
+        let doc = doc();
+        let study = doc.active_study().unwrap();
+        let mut editor = Some(Editor::FaceGroup(FaceGroupEditor::new(
+            doc.project(),
+            study,
+        )));
+        assert_eq!(add_here(&mut editor, FaceId(3), Here::FaceGroup), Ok(true));
+        let Some(Editor::FaceGroup(g)) = &editor else {
+            panic!("the face group editor must stay open");
+        };
+        assert!(g.faces.contains(&FaceId(3)));
+    }
+
+    #[test]
+    fn an_entry_that_does_not_fit_the_open_editor_is_refused_and_changes_nothing() {
+        let doc = doc();
+        let study = doc.active_study().unwrap();
+        let mut load = LoadEditor::new(doc.project(), study, LoadChoice::Force);
+        load.faces.insert(FaceId(1));
+        let before = load.clone();
+        let mut editor = Some(Editor::Load(load));
+        assert!(add_here(&mut editor, FaceId(2), Here::Fixture).is_err());
+        assert!(add_here(&mut editor, FaceId(2), Here::FaceGroup).is_err());
+        let Some(Editor::Load(l)) = &editor else {
+            panic!("the load editor must stay open");
+        };
+        assert_eq!(l, &before);
+    }
+
+    #[test]
+    fn a_fixture_set_to_a_face_group_does_not_take_picked_faces() {
+        let doc = doc();
+        let study = doc.active_study().unwrap();
+        let mut fixture = FixtureEditor::new(doc.project(), study);
+        fixture.group = Some(FaceGroupId(999));
+        let editor = Some(Editor::Fixture(fixture));
+        assert!(here_state(editor.as_ref(), Here::Fixture).is_err());
+    }
+}

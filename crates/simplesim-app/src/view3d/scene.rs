@@ -4,6 +4,7 @@
 //! Ported from FEASolver (`fea-gui/src/scene.rs`, same owner, GPL) and adapted to
 //! SimpleSim's `DisplayMesh` and `FeMesh`. Units are mm; the world is Z up.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -181,13 +182,30 @@ impl PartDisplay {
         dir: Vec3,
         clip: Option<&SectionPlane>,
     ) -> Option<(Hit, FaceId)> {
+        self.pick_filtered(origin, dir, clip, &BTreeSet::new())
+    }
+
+    /// [`PartDisplay::pick_clipped`] that also ignores the faces in `hidden` (hidden faces
+    /// cannot be hit).
+    pub fn pick_filtered(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        clip: Option<&SectionPlane>,
+        hidden: &BTreeSet<FaceId>,
+    ) -> Option<(Hit, FaceId)> {
+        let faces = &self.mesh.triangle_faces;
         let hit = pick_triangles_where(
             origin,
             dir,
-            self.mesh
-                .triangles
-                .iter()
-                .map(|t| self.tri_corners(t).unwrap_or([Vec3::splat(f32::NAN); 3])),
+            self.mesh.triangles.iter().enumerate().map(|(i, t)| {
+                let is_hidden = faces.get(i).is_some_and(|f| hidden.contains(f));
+                match self.tri_corners(t) {
+                    // A NaN corner never hits, so a hidden triangle is skipped.
+                    Some(corners) if !is_hidden => corners,
+                    _ => [Vec3::splat(f32::NAN); 3],
+                }
+            }),
             |p| clip.is_none_or(|c| c.keeps(p, CLIP_TOLERANCE)),
         )?;
         let face = *self.mesh.triangle_faces.get(hit.tri)?;
@@ -196,13 +214,22 @@ impl PartDisplay {
 
     /// Shaded triangles. `tint` gives the overlay colour of each CAD face.
     pub fn vertices(&self, tint: impl Fn(FaceId) -> [f32; 4]) -> Vec<Vertex> {
+        self.vertices_except(tint, &BTreeSet::new())
+    }
+
+    /// [`Self::vertices`] without the triangles of the faces in `hidden`.
+    pub fn vertices_except(
+        &self,
+        tint: impl Fn(FaceId) -> [f32; 4],
+        hidden: &BTreeSet<FaceId>,
+    ) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.mesh.triangles.len() * 3);
         for (i, t) in self.mesh.triangles.iter().enumerate() {
-            let tint = self
-                .mesh
-                .triangle_faces
-                .get(i)
-                .map_or(NO_TINT, |f| tint(*f));
+            let face = self.mesh.triangle_faces.get(i).copied();
+            if face.is_some_and(|f| hidden.contains(&f)) {
+                continue;
+            }
+            let tint = face.map_or(NO_TINT, &tint);
             for &v in t {
                 let n = self.mesh.normals.get(v as usize).map_or(Vec3::Z, to_vec3);
                 out.push(Vertex {
@@ -566,6 +593,26 @@ mod tests {
         let (_, up) = part.pick(Vec3::new(5.0, 10.0, -100.0), Vec3::Z).unwrap();
         assert_eq!(down, FaceId(6));
         assert_eq!(up, FaceId(5));
+    }
+
+    #[test]
+    fn a_hidden_face_is_neither_picked_nor_drawn() {
+        let part = PartDisplay::new(Arc::new(box_display()));
+        let hidden = BTreeSet::from([FaceId(6)]);
+        // The top face is hidden, so the ray from above reaches the face behind it, the
+        // bottom (-Z, id 5), instead.
+        let (_, face) = part
+            .pick_filtered(Vec3::new(3.0, 5.0, 100.0), -Vec3::Z, None, &hidden)
+            .unwrap();
+        assert_eq!(face, FaceId(5));
+        // Showing it again brings the top back.
+        let (_, face) = part
+            .pick_filtered(Vec3::new(3.0, 5.0, 100.0), -Vec3::Z, None, &BTreeSet::new())
+            .unwrap();
+        assert_eq!(face, FaceId(6));
+        // Drawing leaves out the six triangles of the hidden face.
+        let v = part.vertices_except(|_| NO_TINT, &hidden);
+        assert_eq!(v.len(), 30);
     }
 
     #[test]

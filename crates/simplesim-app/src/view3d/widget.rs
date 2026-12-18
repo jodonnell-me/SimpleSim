@@ -36,6 +36,7 @@ struct SceneKey {
     part: Option<(PartId, usize)>,
     hover: Option<FaceId>,
     selected: BTreeSet<FaceId>,
+    hidden: BTreeSet<FaceId>,
     symbols: Vec<Symbol>,
     show_symbols: bool,
     results_rev: u64,
@@ -93,6 +94,7 @@ impl ViewState {
                 .map(|(id, p)| (id, std::sync::Arc::as_ptr(&p.mesh) as usize)),
             hover: self.hover_face,
             selected: self.selected_faces.clone(),
+            hidden: self.hidden_faces.clone(),
             symbols: input.symbols.to_vec(),
             show_symbols: self.show_symbols,
             results_rev: self.results_revision(),
@@ -123,15 +125,18 @@ impl ViewState {
                 if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
-                    tris = part.vertices(|f| {
-                        if selected.contains(&f) {
-                            SELECTED_TINT
-                        } else if hover == Some(f) {
-                            HOVER_TINT
-                        } else {
-                            NO_TINT
-                        }
-                    });
+                    tris = part.vertices_except(
+                        |f| {
+                            if selected.contains(&f) {
+                                SELECTED_TINT
+                            } else if hover == Some(f) {
+                                HOVER_TINT
+                            } else {
+                                NO_TINT
+                            }
+                        },
+                        &self.hidden_faces,
+                    );
                     if self.show_symbols {
                         tris.extend(symbol_vertices(input.symbols, part.radius));
                     }
@@ -251,7 +256,7 @@ pub fn show(
     if view.results.is_none()
         && let (Some((o, d)), Some((_, part))) = (ray, input.part)
     {
-        picked = part.pick_clipped(o, d, view.section_plane().as_ref());
+        picked = part.pick_filtered(o, d, view.section_plane().as_ref(), &view.hidden_faces);
         hover = picked.map(|(_, f)| f);
     }
     if let Some(overlay) = view.measure.as_mut() {
@@ -281,8 +286,17 @@ pub fn show(
         view.hover_face = hover;
         ui.ctx().request_repaint();
     }
+    if response.clicked_by(PointerButton::Secondary) {
+        view.menu_face = if view.results.is_none() && input.part.is_some() {
+            picked.map(|(_, f)| f)
+        } else {
+            None
+        };
+        ui.ctx().request_repaint();
+    }
     if response.clicked_by(PointerButton::Primary) {
         let add = ui.input(|i| i.modifiers.command);
+        let hide = ui.input(|i| i.modifiers.alt);
         if view.results.is_some() {
             if let Some(p) = response.interact_pointer_pos()
                 && let Some((node, point)) = view.probe(ndc(p), aspect)
@@ -304,6 +318,7 @@ pub fn show(
                 part,
                 face: picked.map(|(_, f)| f),
                 add,
+                hide,
             });
         }
         ui.ctx().request_repaint();

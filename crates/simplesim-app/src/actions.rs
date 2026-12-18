@@ -18,6 +18,8 @@ pub enum Action {
     AddPressure,
     /// Create the mesh.
     Mesh,
+    /// Make or change a face group.
+    FaceGroup,
     /// Open the Measure tool.
     Measure,
     /// Run the study.
@@ -45,6 +47,7 @@ impl Action {
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::Mesh => "Mesh",
+            Self::FaceGroup => "Face group",
             Self::Measure => "Measure",
             Self::Run => "Run",
             Self::Stop => "Stop",

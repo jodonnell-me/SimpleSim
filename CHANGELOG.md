@@ -2,6 +2,10 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M2)
+
+- `simplesim --screenshot` now draws the colour legend (bottom right) and, for a solved project, the "Shown N× larger" label on the deformed shape, so benchmark pictures explain themselves.
+
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".
 - The nightly scoreboard gets a "FieldCraft comparison": how long SimpleSim and FieldCraft (another open-source simulation program, used only in the nightly test run and never shipped) each take to reach 5 % and 1 % error on the same cantilever, NAFEMS LE10 and bracket models.

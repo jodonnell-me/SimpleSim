@@ -14,9 +14,11 @@ use simplesim_core::run::DisplayMesh;
 use simplesim_core::{Command, PartId, StepFile};
 
 use crate::document::Document;
+use crate::results::legend;
+use crate::results::plots::{self, Plot};
 use crate::view3d::render::Renderer;
 use crate::view3d::widget::ViewInput;
-use crate::view3d::{PartDisplay, ViewState, shown_part, symbols_for};
+use crate::view3d::{ColorMap, PartDisplay, ViewState, shown_part, symbols_for};
 
 /// Width of a screenshot (pixels).
 pub const WIDTH: u32 = 1280;
@@ -196,8 +198,181 @@ fn load(input: Option<&Path>) -> Result<Loaded, String> {
     })
 }
 
-/// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first
-/// and the von Mises results are drawn (the legend is drawn by the window, not here).
+/// What the colour legend of a screenshot shows: the plot, its colour range and the
+/// deformed-shape label (if the deformed shape is drawn).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegendSpec {
+    /// The plot whose colours are shown.
+    pub plot: Plot,
+    /// The colour range (low, high).
+    pub range: [f64; 2],
+    /// "Shown 250× larger" and the like, when the deformed shape is drawn.
+    pub deform: Option<String>,
+}
+
+/// Reads a texture back as tightly packed RGBA bytes (`width` x `height`). Waits for the GPU.
+fn read_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let row = (width * 4).div_ceil(align) * align;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("legend readback"),
+        size: u64::from(row) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("The graphics card did not finish: {e}"))?;
+    rx.recv()
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not read the picture back: {e}"))?;
+    let mapped = buffer
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|e| e.to_string())?;
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as usize {
+        let start = y * row as usize;
+        pixels.extend_from_slice(&mapped[start..start + (width * 4) as usize]);
+    }
+    Ok(pixels)
+}
+
+/// Draws the colour legend (and the deformed-shape label) over `image`, with the same
+/// code as the window (`results::legend`). The legend is painted with egui onto a
+/// transparent picture the same size, which is then laid over the 3D picture.
+pub fn draw_legend(
+    image: &mut Image,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    spec: &LegendSpec,
+) -> Result<(), String> {
+    let (width, height) = (image.width, image.height);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let screen =
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| {
+            let painter = ui.ctx().layer_painter(egui::LayerId::background());
+            legend::draw(
+                &painter,
+                screen,
+                spec.plot,
+                spec.range,
+                ColorMap::Viridis,
+                false,
+                spec.deform.as_deref(),
+            );
+        },
+    );
+    let mut renderer = egui_wgpu::Renderer::new(
+        device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        egui_wgpu::RendererOptions::default(),
+    );
+    for (id, deltas) in &output.textures_delta.set {
+        for delta in deltas {
+            renderer.update_texture(device, queue, *id, delta);
+        }
+    }
+    let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+    let screen_descriptor = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [width, height],
+        pixels_per_point: output.pixels_per_point,
+    };
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("legend overlay"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let extra =
+        renderer.update_buffers(device, queue, &mut encoder, &primitives, &screen_descriptor);
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("legend overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &primitives, &screen_descriptor);
+    }
+    queue.submit(extra.into_iter().chain([encoder.finish()]));
+    for id in &output.textures_delta.free {
+        renderer.free_texture(id);
+    }
+    output.textures_delta.clear();
+    // The overlay is premultiplied (egui's blending), so each channel is added over the
+    // picture, scaled by what the overlay leaves uncovered.
+    let overlay = read_texture(device, queue, &target, width, height)?;
+    for (dst, src) in image.rgba.chunks_exact_mut(4).zip(overlay.chunks_exact(4)) {
+        let keep = 255 - u32::from(src[3]);
+        for c in 0..3 {
+            let mixed = u32::from(src[c]) + (u32::from(dst[c]) * keep + 127) / 255;
+            dst[c] = mixed.min(255) as u8;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first,
+/// the von Mises results are drawn with the colour legend, and the deformed shape is shown
+/// at the suggested scale with its "Shown N× larger" label (as a new run does in the window).
 pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> {
     if solve
         && !input.is_some_and(|p| {
@@ -231,6 +406,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         message,
     };
     let mut view = ViewState::new();
+    let mut legend_spec = None;
     if solve {
         let study = loaded
             .doc
@@ -247,14 +423,25 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             &control,
         )
         .map_err(|e| e.to_string())?;
-        view.set_results(crate::results::plots::build_view(
+        view.set_results(plots::build_view(
             &results,
-            crate::results::Plot::VonMises,
-            crate::view3d::ColorMap::Viridis,
+            Plot::VonMises,
+            ColorMap::Viridis,
         ));
+        // The deformed shape at the suggested scale, as a new run shows it in the window.
+        view.show_deformed = true;
+        view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
+        legend_spec = plots::plot_data(&results, Plot::VonMises).map(|data| LegendSpec {
+            plot: Plot::VonMises,
+            range: data.range,
+            deform: Some(plots::deform_label(view.deform_scale)),
+        });
     }
     let (device, queue) = headless_device()?;
-    let image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+    let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+    if let Some(spec) = &legend_spec {
+        draw_legend(&mut image, &device, &queue, spec)?;
+    }
     std::fs::write(out, bmp_bytes(&image))
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))
 }
@@ -263,6 +450,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::results::plots;
     use crate::view3d::ResultsView;
     use crate::view3d::colormap::ColorMap;
     use crate::view3d::scene::test_data::{box_display, two_tets};
@@ -421,6 +609,92 @@ mod tests {
         assert_ne!(
             px(WIDTH as usize / 2 + 40, HEIGHT as usize / 2 + 80),
             px(2, 2)
+        );
+    }
+
+    /// Counts the neutral dark pixels (text) and the strongly coloured pixels (the colour
+    /// bar) in a rectangle of the picture.
+    fn legend_pixels(image: &Image, x0: u32, y0: u32, x1: u32, y1: u32) -> (usize, usize) {
+        let (mut text, mut coloured) = (0, 0);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let [r, g, b, _] = image.pixel(x, y);
+                let max = r.max(g).max(b);
+                let min = r.min(g).min(b);
+                if max < 150 && max - min < 30 {
+                    text += 1;
+                } else if max - min > 60 {
+                    coloured += 1;
+                }
+            }
+        }
+        (text, coloured)
+    }
+
+    #[test]
+    fn the_legend_is_drawn_bottom_right_with_its_labels() {
+        let Some((device, queue)) = device() else {
+            return;
+        };
+        let grey = [200u8, 200, 200, 255];
+        let blank = || Image {
+            width: WIDTH,
+            height: HEIGHT,
+            rgba: grey.repeat((WIDTH * HEIGHT) as usize),
+        };
+        let spec = LegendSpec {
+            plot: Plot::VonMises,
+            range: [0.0, 250.0],
+            deform: None,
+        };
+        let plain = blank();
+        let mut with = blank();
+        draw_legend(&mut with, &device, &queue, &spec).unwrap();
+        dump(&with, "legend.bmp");
+        // The legend sits in the bottom-right corner: the bar and its labels are there.
+        let (text, coloured) = legend_pixels(&with, 1070, 530, 1270, 790);
+        assert!(text > 100, "only {text} label pixels");
+        assert!(coloured > 200, "only {coloured} colour bar pixels");
+        let (plain_text, plain_coloured) = legend_pixels(&plain, 1070, 530, 1270, 790);
+        assert_eq!((plain_text, plain_coloured), (0, 0));
+        // Nothing far from the corner changes.
+        assert_eq!(with.pixel(2, 2), plain.pixel(2, 2));
+        assert_eq!(
+            with.pixel(WIDTH / 2, HEIGHT / 2),
+            plain.pixel(WIDTH / 2, HEIGHT / 2)
+        );
+    }
+
+    #[test]
+    fn the_deformed_shape_label_is_drawn_with_the_legend() {
+        let Some((device, queue)) = device() else {
+            return;
+        };
+        let blank = || Image {
+            width: WIDTH,
+            height: HEIGHT,
+            rgba: [200u8, 200, 200, 255].repeat((WIDTH * HEIGHT) as usize),
+        };
+        let mut without = blank();
+        let plain_spec = LegendSpec {
+            plot: Plot::VonMises,
+            range: [0.0, 250.0],
+            deform: None,
+        };
+        draw_legend(&mut without, &device, &queue, &plain_spec).unwrap();
+        let mut with = blank();
+        let labelled = LegendSpec {
+            deform: Some(plots::deform_label(250.0)),
+            ..plain_spec
+        };
+        draw_legend(&mut with, &device, &queue, &labelled).unwrap();
+        dump(&with, "legend-deformed.bmp");
+        // The label adds text under the colour bar.
+        let (text_without, _) = legend_pixels(&without, 1070, 530, 1270, 790);
+        let (text_with, _) = legend_pixels(&with, 1070, 530, 1270, 790);
+        assert!(
+            text_with > text_without + 100,
+            "{text_with} text pixels with the label, {text_without} without"
         );
     }
 

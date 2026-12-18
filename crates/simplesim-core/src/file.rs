@@ -32,6 +32,8 @@
 //! Version history:
 //! - 1: first version.
 //! - 2: sections store their edges (`Section::edges`); v1 sections get an empty list.
+//! - 3: materials store a compressive strength (`Material::compressive_strength`); v2
+//!   materials get `null` (not known).
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -265,6 +267,7 @@ fn migrate(mut value: Value, from: u32) -> Result<Value, FileError> {
 fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
     match version {
         1 => migrate_v1_to_v2(value),
+        2 => migrate_v2_to_v3(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -287,5 +290,24 @@ fn migrate_v1_to_v2(mut value: Value) -> Result<Value, FileError> {
         }
     }
     obj.insert("format_version".into(), Value::from(2u32));
+    Ok(value)
+}
+
+/// Version 3 stores a compressive strength for each material (for the brittle
+/// factor-of-safety criteria). Version 2 files had none, so every material gets `null`
+/// ("not known"); nothing is guessed.
+fn migrate_v2_to_v3(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    if let Some(materials) = obj.get_mut("materials").and_then(Value::as_array_mut) {
+        for material in materials {
+            let m = material.as_object_mut().ok_or_else(|| {
+                FileError::Damaged("A material in the project file could not be read.".into())
+            })?;
+            m.entry("compressive_strength").or_insert(Value::Null);
+        }
+    }
+    obj.insert("format_version".into(), Value::from(3u32));
     Ok(value)
 }

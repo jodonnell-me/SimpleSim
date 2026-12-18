@@ -11,6 +11,7 @@ pub mod model;
 pub mod reimport;
 pub mod run;
 pub mod session;
+pub mod stress;
 pub mod units;
 pub mod validate;
 

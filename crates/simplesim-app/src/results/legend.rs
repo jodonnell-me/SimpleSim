@@ -17,12 +17,15 @@ const BAR_WIDTH: f32 = 18.0;
 const SLICES: usize = 64;
 
 /// Draws the legend in the bottom-right corner of `area` (the work tree overlay sits on
-/// the left). `range` is the colour range of the shown plot; `deform` is the
-/// deformed-shape label, if that shape is shown.
+/// the left). `title` is the colour bar's title (see `plots::legend_title`); `range` is
+/// the colour range of the shown plot; `deform` is the deformed-shape label, if that
+/// shape is shown. The panel widens to fit a long title.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     painter: &Painter,
     area: Rect,
     plot: Plot,
+    title: &str,
     range: [f64; 2],
     color_map: ColorMap,
     dark: bool,
@@ -38,7 +41,15 @@ pub fn draw(
 
     let title_height = 22.0;
     let deform_height = if deform.is_some() { 22.0 } else { 0.0 };
-    let panel_size = vec2(190.0, BAR_HEIGHT + title_height + deform_height + 24.0);
+    let title_font = FontId::proportional(13.0);
+    let title_width = painter
+        .layout_no_wrap(title.to_owned(), title_font.clone(), foreground)
+        .size()
+        .x;
+    let panel_size = vec2(
+        190.0_f32.max(title_width + 20.0),
+        BAR_HEIGHT + title_height + deform_height + 24.0,
+    );
     let panel = Rect::from_min_size(
         pos2(
             area.right() - 12.0 - panel_size.x,
@@ -49,13 +60,7 @@ pub fn draw(
     painter.rect_filled(panel, 6.0, background);
 
     let top_left = panel.left_top() + vec2(10.0, 10.0);
-    painter.text(
-        top_left,
-        Align2::LEFT_TOP,
-        plot.legend_title(),
-        FontId::proportional(13.0),
-        foreground,
-    );
+    painter.text(top_left, Align2::LEFT_TOP, title, title_font, foreground);
 
     let bar = Rect::from_min_size(
         top_left + vec2(0.0, title_height),

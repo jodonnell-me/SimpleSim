@@ -25,6 +25,7 @@ fn steel() -> Material {
         density: 7.85e-9,
         yield_strength: Some(250.0),
         ultimate_strength: None,
+        compressive_strength: None,
         notes: String::new(),
         source: MaterialSource::User,
     }

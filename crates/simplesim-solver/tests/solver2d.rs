@@ -668,3 +668,40 @@ fn run_study_2d_pipeline() {
         );
     }
 }
+
+/// Rollers on two edges that meet at a corner hold that corner along both normals:
+/// a block on rollers (left and bottom) pushed by a pressure p on its right edge is in
+/// uniaxial stress σxx = −p (plane strain adds σzz = −ν p), reproduced to 1e-10. In the
+/// axisymmetric case the left edge is the axis and the block a solid cylinder, where a
+/// uniform σ_rr is not in equilibrium, so it is pushed on the top edge: σ_aa = −p (world
+/// stress order xx, yy, zz = rr, aa, θθ here).
+#[test]
+fn rollers_meeting_at_a_corner() {
+    let frame = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let p = 7.0;
+    for quadratic in [false, true] {
+        let mesh = mesh2d([3, 2], quadratic, frame, |s, t| [6.0 * s, 4.0 * t]);
+        let rollers = [fixture("Rollers", &[S0, T0], FixtureKind::Roller)];
+        for (dim, edge, want) in [
+            (
+                Dimension::PlaneStress { thickness: 2.0 },
+                S1,
+                [-p, 0.0, 0.0],
+            ),
+            (Dimension::PlaneStrain, S1, [-p, 0.0, -NU * p]),
+            (Dimension::Axisymmetric, T1, [0.0, -p, 0.0]),
+        ] {
+            let r = run(&mesh, dim, &rollers, &[pressure(&[edge], p)]).unwrap();
+            for s in &r.stress {
+                for (k, w) in [(0, want[0]), (1, want[1]), (2, want[2]), (3, 0.0)] {
+                    assert!((s[k] - w).abs() < 1e-10 * p, "{dim:?} q{quadratic}: {s:?}");
+                }
+            }
+            assert!(r.checks.force_balance < 1e-9);
+        }
+    }
+}

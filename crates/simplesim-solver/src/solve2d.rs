@@ -191,7 +191,8 @@ pub(crate) fn solve_2d(
         .filter(|(_, f)| !f.suppressed)
     {
         let edges = target_edges(&fx.target, input.edge_groups, &fx.name)?;
-        let segs: Vec<Seg> = edge_segments(mesh, &edges)?.concat();
+        let per_edge: Vec<Vec<Seg>> = edge_segments(mesh, &edges)?;
+        let segs: Vec<Seg> = per_edge.concat();
         if segs.is_empty() {
             return Err(SolveError::EmptyTarget(fx.name.clone()));
         }
@@ -211,9 +212,12 @@ pub(crate) fn solve_2d(
             }
             FixtureKind::Roller => {
                 // No movement along the edge normal; on a curved edge, the normal at
-                // each node.
-                for (node, n) in node_normals(&local, &segs) {
-                    cons.add(node, [n[0], n[1], 0.0], 0.0, Some(fi))?;
+                // each node. Edge by edge, so a corner between two picked edges is held
+                // along both normals (as faces are in 3D).
+                for edge_segs in &per_edge {
+                    for (node, n) in node_normals(&local, edge_segs) {
+                        cons.add(node, [n[0], n[1], 0.0], 0.0, Some(fi))?;
+                    }
                 }
             }
             FixtureKind::Displacement { x, y, z } => {

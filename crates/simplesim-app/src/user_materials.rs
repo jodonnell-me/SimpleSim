@@ -238,9 +238,10 @@ pub struct MaterialDraft {
     pub compressive_strength: String,
     /// Free-form notes.
     pub notes: String,
-    /// The orthotropic values, carried through unchanged (this editor does not show
-    /// them yet), so editing an orthotropic material keeps them.
-    pub orthotropic: Option<simplesim_core::Orthotropic>,
+    /// The nine orthotropic values as typed, when the material is different in each
+    /// direction. Then E1 and ν12 are the material's Young's modulus and Poisson's ratio,
+    /// and the two plain fields are not used.
+    pub orthotropic: Option<crate::editors::orthotropic::OrthoDraft>,
 }
 
 impl MaterialDraft {
@@ -258,7 +259,10 @@ impl MaterialDraft {
                 .compressive_strength
                 .map_or_else(String::new, stress),
             notes: material.notes.clone(),
-            orthotropic: material.orthotropic,
+            orthotropic: material
+                .orthotropic
+                .as_ref()
+                .map(|o| crate::editors::orthotropic::OrthoDraft::from_orthotropic(o, units)),
         }
     }
 
@@ -278,8 +282,28 @@ impl MaterialDraft {
 
         let stress_unit = units.unit_label(Quantity::Stress);
         let density_unit = units.unit_label(Quantity::Density);
-        let youngs = number(&self.youngs_modulus, "Young's modulus", &mut errors);
-        let poisson = number(&self.poisson_ratio, "Poisson's ratio", &mut errors);
+        let ortho = self
+            .orthotropic
+            .as_ref()
+            .and_then(|d| match d.to_orthotropic(units, name) {
+                Ok(o) => Some(o),
+                Err(problems) => {
+                    errors.extend(problems);
+                    None
+                }
+            });
+        // An orthotropic material takes E1 and ν12 as its Young's modulus and Poisson's
+        // ratio (shown values, so the checks below do not run on them again).
+        let youngs = match &ortho {
+            Some(o) => Some(units.to_display(Quantity::Stress, o.e1)),
+            None if self.orthotropic.is_some() => None,
+            None => number(&self.youngs_modulus, "Young's modulus", &mut errors),
+        };
+        let poisson = match &ortho {
+            Some(o) => Some(o.nu12),
+            None if self.orthotropic.is_some() => None,
+            None => number(&self.poisson_ratio, "Poisson's ratio", &mut errors),
+        };
         let density = number(&self.density, "Density", &mut errors);
         let yield_shown = optional(
             &self.yield_strength,
@@ -305,7 +329,7 @@ impl MaterialDraft {
                 "Young's modulus must be more than 0 {stress_unit}."
             ));
         }
-        if poisson.is_some_and(|v| !(v > 0.0 && v < 0.5)) {
+        if ortho.is_none() && poisson.is_some_and(|v| !(v > 0.0 && v < 0.5)) {
             errors.push("Poisson's ratio must be between 0 and 0.5.".to_owned());
         }
         if density.is_some_and(|v| v <= 0.0) {
@@ -323,8 +347,8 @@ impl MaterialDraft {
         if !errors.is_empty() {
             return Err(errors);
         }
-        Ok(Material {
-            orthotropic: self.orthotropic,
+        let mut material = Material {
+            orthotropic: ortho,
             id,
             name: name.to_owned(),
             youngs_modulus: units.from_display(Quantity::Stress, youngs),
@@ -336,7 +360,10 @@ impl MaterialDraft {
                 .map(|v| units.from_display(Quantity::Stress, v)),
             notes: self.notes.trim().to_owned(),
             source,
-        })
+        };
+        // E1 and ν12 are copied exactly (no unit round trip).
+        material.keep_in_step();
+        Ok(material)
     }
 }
 
@@ -424,6 +451,14 @@ impl MaterialEditor {
         }
     }
 
+    /// An editor for a blank new orthotropic material (a different stiffness in each of
+    /// three directions). All nine boxes start empty; the user types every value.
+    pub fn new_orthotropic(units: DisplayUnits) -> Self {
+        let mut editor = Self::new_material(units);
+        editor.draft.orthotropic = Some(crate::editors::orthotropic::OrthoDraft::default());
+        editor
+    }
+
     /// An editor for a copy of `material`. The copy gets a new name and is saved as the
     /// user's own material.
     pub fn copy_of(material: &Material, units: DisplayUnits) -> Self {
@@ -452,6 +487,7 @@ impl MaterialEditor {
     /// The heading of the editor.
     pub fn title(&self) -> &'static str {
         match self.kind {
+            EditorKind::New if self.draft.orthotropic.is_some() => "New orthotropic material",
             EditorKind::New => "New material",
             EditorKind::CopyOf(_) => "Copy and edit",
             EditorKind::Edit(_) => "Edit material",
@@ -515,6 +551,65 @@ mod tests {
             draft,
             ..MaterialEditor::new_material(DisplayUnits::MmNMpa)
         }
+    }
+
+    fn ortho_draft() -> MaterialDraft {
+        use crate::editors::orthotropic::OrthoDraft;
+        let mut draft = valid_draft();
+        draft.name = "Test pine".into();
+        draft.youngs_modulus = String::new();
+        draft.poisson_ratio = String::new();
+        draft.density = "500".into();
+        draft.orthotropic = Some(OrthoDraft {
+            values: [
+                "12000", "800", "600", "700", "650", "80", "0.37", "0.4", "0.45",
+            ]
+            .map(String::from),
+        });
+        draft
+    }
+
+    #[test]
+    fn an_orthotropic_material_takes_e1_and_nu12_as_its_plain_values() {
+        let m = ortho_draft()
+            .to_material(DisplayUnits::MmNMpa, MaterialId(1), MaterialSource::User)
+            .unwrap();
+        let o = m.orthotropic.unwrap();
+        assert_eq!((o.e1, o.e2, o.e3), (12000.0, 800.0, 600.0));
+        assert_eq!((o.g12, o.g13, o.g23), (700.0, 650.0, 80.0));
+        assert_eq!(m.youngs_modulus, 12000.0);
+        assert_eq!(m.poisson_ratio, 0.37);
+        assert!(simplesim_core::orthotropic::material_problems(&m).is_empty());
+        // Opening it again shows the same nine values.
+        let again = MaterialDraft::from_material(&m, DisplayUnits::MmNMpa);
+        assert_eq!(again.orthotropic, ortho_draft().orthotropic);
+    }
+
+    #[test]
+    fn an_orthotropic_material_in_inch_units_keeps_e1_exactly_in_step() {
+        let units = DisplayUnits::Ips;
+        let mut draft = ortho_draft();
+        draft.density = "0.02".into();
+        if let Some(o) = draft.orthotropic.as_mut() {
+            o.values[0] = "1740000".into(); // psi
+        }
+        let m = draft
+            .to_material(units, MaterialId(1), MaterialSource::User)
+            .unwrap();
+        assert_eq!(m.youngs_modulus, m.orthotropic.unwrap().e1);
+        assert!(simplesim_core::orthotropic::material_problems(&m).is_empty());
+    }
+
+    #[test]
+    fn impossible_orthotropic_values_are_refused_in_plain_english() {
+        let mut draft = ortho_draft();
+        if let Some(o) = draft.orthotropic.as_mut() {
+            o.values[2] = "0".into();
+        }
+        let errors = draft
+            .to_material(DisplayUnits::MmNMpa, MaterialId(1), MaterialSource::User)
+            .unwrap_err();
+        assert!(errors[0].contains("E3"), "{errors:?}");
     }
 
     #[test]

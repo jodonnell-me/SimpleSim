@@ -13,6 +13,13 @@ use simplesim_core::{
     FaceId, FixtureKind, ForceDirection, LoadKind, PartId, Project, Study, Target,
 };
 
+/// A material direction arrow stands clear of the part so its whole shaft shows: it starts
+/// this many symbol lengths from the middle of the part (just outside the bounding sphere)
+/// and is `DIRECTION_LENGTH` long.
+const DIRECTION_START: f32 = 2.0;
+/// Length of a material direction arrow, in symbol lengths.
+const DIRECTION_LENGTH: f32 = 1.0;
+
 /// Number of arrows across the hole in a bearing load symbol.
 const BEARING_ARROWS: i32 = 5;
 
@@ -50,6 +57,10 @@ pub enum SymbolKind {
     Torque,
     /// A bearing load: red arrows over the half of the hole facing the force.
     Bearing,
+    /// A remote load / mass: a purple point with a line to a picked face.
+    Remote,
+    /// One of the material directions 1, 2, 3 (an arrow from the part's centre).
+    MaterialDirection,
 }
 
 /// One symbol to draw.
@@ -75,6 +86,10 @@ pub struct Symbol {
     pub slot: f32,
     /// Plain text drawn next to the symbol, for example "0.5 mm".
     pub label: Option<String>,
+    /// The far end of a line: the remote point of a remote load (mm).
+    pub to: Option<Vec3>,
+    /// A colour to use instead of the kind's usual one.
+    pub color: Option<[f32; 3]>,
 }
 
 impl Symbol {
@@ -90,6 +105,8 @@ impl Symbol {
             extent: 0.0,
             slot: 0.0,
             label: None,
+            to: None,
+            color: None,
         }
     }
 }
@@ -278,6 +295,15 @@ pub fn symbols_for(
                     continue;
                 };
                 match &load.kind {
+                    LoadKind::Remote { point, .. } => {
+                        let to = to_vec3(*point);
+                        let direction = (to - anchor).normalize_or_zero();
+                        out.push(Symbol {
+                            to: Some(to),
+                            ..Symbol::new(SymbolKind::Remote, anchor, direction, normal)
+                        });
+                        continue;
+                    }
                     LoadKind::Torque { axis, .. } => {
                         let dir = to_vec3(axis.direction).normalize_or_zero();
                         if dir != Vec3::ZERO {
@@ -543,6 +569,33 @@ fn bearing(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
     }
 }
 
+/// A remote load: a thin purple line from the face to the point, and a small purple
+/// diamond (two cones) at the point.
+fn remote(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let Some(to) = s.to else { return };
+    let line = (to - s.anchor).length();
+    if line > 1e-6 {
+        shaft(out, s.anchor, to, (length * 0.012).max(1e-4), GRAVITY_COLOR);
+    }
+    let r = length * 0.1;
+    cone(
+        out,
+        to + Vec3::Z * r * 1.6,
+        -Vec3::Z,
+        r * 1.6,
+        r,
+        GRAVITY_COLOR,
+    );
+    cone(
+        out,
+        to - Vec3::Z * r * 1.6,
+        Vec3::Z,
+        r * 1.6,
+        r,
+        GRAVITY_COLOR,
+    );
+}
+
 /// The symbol moved sideways by its slot.
 fn placed_symbol(s: &Symbol, length: f32) -> Symbol {
     let mut moved = s.clone();
@@ -563,6 +616,9 @@ fn label_position(s: &Symbol, length: f32) -> Vec3 {
             } else {
                 s.anchor + s.direction * length * 1.05
             }
+        }
+        SymbolKind::MaterialDirection => {
+            s.anchor + s.direction * length * (DIRECTION_START + DIRECTION_LENGTH + 0.3)
         }
         _ => s.anchor + s.normal * length * 0.55,
     }
@@ -666,6 +722,18 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
                 arc_arrow(&mut out, s.anchor, s.direction, r, tube, true, LOAD_COLOR);
             }
             SymbolKind::Bearing => bearing(&mut out, s, length),
+            SymbolKind::Remote => remote(&mut out, s, length),
+            SymbolKind::MaterialDirection => {
+                // Floating just outside the part, pointing away from its middle.
+                let tip = s.anchor + s.direction * (length * (DIRECTION_START + DIRECTION_LENGTH));
+                arrow(
+                    &mut out,
+                    tip,
+                    s.direction,
+                    length * DIRECTION_LENGTH,
+                    s.color.unwrap_or(LOAD_COLOR),
+                );
+            }
         }
     }
     out
@@ -974,5 +1042,22 @@ mod tests {
         .unwrap();
         let project = s.project();
         assert!(symbols_for(project, &project.studies[0], part, &display).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+
+    #[test]
+    fn a_material_direction_arrow_has_triangles_and_reaches_out_of_the_part() {
+        let mut s = Symbol::new(SymbolKind::MaterialDirection, Vec3::ZERO, Vec3::X, Vec3::X);
+        s.color = Some([1.0, 0.0, 0.0]);
+        let size = 10.0;
+        let verts = symbol_vertices(&[s], size);
+        assert!(!verts.is_empty());
+        let far = verts.iter().map(|v| v.pos[0]).fold(f32::MIN, f32::max);
+        // The head tip stands beyond the part's bounding sphere.
+        assert!(far > size, "{far}");
     }
 }

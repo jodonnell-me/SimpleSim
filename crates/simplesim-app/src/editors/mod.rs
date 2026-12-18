@@ -9,6 +9,7 @@
 //! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod direction;
 pub mod edges;
 pub mod face_group;
 pub mod face_menu;
@@ -18,6 +19,8 @@ pub mod gravity;
 pub mod load;
 pub mod load_kinds;
 pub mod mesh;
+pub mod orthotropic;
+pub mod remote;
 pub mod section;
 
 use std::collections::BTreeSet;
@@ -36,6 +39,7 @@ use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
+pub use direction::DirectionEditor;
 pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
 pub use fixture_kinds::{FixtureChoice, FixtureKindEditor};
@@ -43,6 +47,7 @@ pub use gravity::GravityEditor;
 pub use load::{LoadChoice, LoadEditor};
 pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
+pub use remote::RemoteEditor;
 
 /// What an editor says about its current entries: the command OK would apply, `Ok(None)`
 /// when nothing changed, or the plain-English reason OK is off.
@@ -69,6 +74,10 @@ pub enum Editor {
     FixtureKind(FixtureKindEditor),
     /// Torque or bearing load on faces.
     LoadKind(LoadKindEditor),
+    /// A remote load / mass joined to faces.
+    Remote(RemoteEditor),
+    /// The directions of an orthotropic material.
+    Direction(Box<DirectionEditor>),
     /// Gravity on the whole part.
     Gravity(GravityEditor),
     /// Draft or high-quality mesh.
@@ -90,6 +99,8 @@ impl Editor {
             },
             Self::FixtureKind(e) => e.choice.title(),
             Self::LoadKind(e) => e.choice.title(),
+            Self::Remote(_) => "Remote load / mass",
+            Self::Direction(_) => "Material direction",
             Self::Gravity(_) => "Gravity",
             Self::Mesh(_) => "Mesh",
             Self::FaceGroup(_) => "Face group",
@@ -105,6 +116,8 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&e.faces),
             Self::FixtureKind(e) => e.group.is_none().then_some(&e.faces),
             Self::LoadKind(e) => e.group.is_none().then_some(&e.faces),
+            Self::Remote(e) => e.group.is_none().then_some(&e.faces),
+            Self::Direction(_) => None,
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
@@ -118,6 +131,8 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FixtureKind(e) => e.group.is_none().then_some(&mut e.faces),
             Self::LoadKind(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::Remote(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::Direction(_) => None,
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
@@ -132,6 +147,8 @@ impl Editor {
             Self::Load(e) => e.part,
             Self::FixtureKind(e) => e.part,
             Self::LoadKind(e) => e.part,
+            Self::Remote(e) => e.part,
+            Self::Direction(e) => e.part,
             Self::Gravity(e) => e.part,
             Self::Mesh(e) => e.part,
             Self::Edge(_) => None,
@@ -146,6 +163,8 @@ impl Editor {
             Self::Load(e) => e.command(project, study),
             Self::FixtureKind(e) => e.command(project, study),
             Self::LoadKind(e) => e.command(project, study),
+            Self::Remote(e) => e.command(project, study),
+            Self::Direction(e) => e.command(project, study),
             Self::Gravity(e) => e.command(project, study),
             Self::Mesh(e) => e.command(project, study),
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
@@ -196,6 +215,8 @@ impl Editor {
             Self::Load(e) => load::draw(e, project, ui, verdict),
             Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, verdict),
             Self::LoadKind(e) => load_kinds::draw(e, project, ui, verdict),
+            Self::Remote(e) => remote::draw(e, project, ui, verdict),
+            Self::Direction(e) => direction::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
             Self::Mesh(e) => mesh::draw(e, project, study, ui, mode, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
@@ -404,6 +425,16 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
 
     let study_part = app.doc.active_study().and_then(|s| s.part);
     for event in app.view.take_events() {
+        if let ViewEvent::MeasureClick { part, pick } = &event {
+            // The material direction editor picks edges and faces through the same overlay.
+            if let Some(Editor::Direction(d)) = app.setup.editor.as_mut()
+                && d.part == Some(*part)
+                && let Some(pick) = pick
+            {
+                d.picked(*pick);
+            }
+            continue;
+        }
         let ViewEvent::FaceClick {
             part,
             face: Some(face),
@@ -438,6 +469,28 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         None => app.setup.idle_selection.clone(),
     };
     face_group::rename_window(app, ctx);
+    direction_frame(app, ctx);
+}
+
+/// The material direction editor reads the part's edges and shows them for picking.
+fn direction_frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
+    let radius = app
+        .setup
+        .editor
+        .as_ref()
+        .and_then(Editor::part)
+        .and_then(|id| match app.parts.get(id) {
+            Some(crate::view3d::PartState::Ready(p)) => Some(p.radius),
+            _ => None,
+        })
+        .unwrap_or(1.0);
+    let Some(Editor::Direction(d)) = app.setup.editor.as_mut() else {
+        return;
+    };
+    app.view.measure = d.frame(app.doc.project(), radius);
+    if d.is_loading() {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
 }
 
 /// Starts the toolbar action if it belongs to this module. Returns false otherwise.
@@ -471,12 +524,20 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         Action::AddBearing => open(app, |p, s| {
             Editor::LoadKind(LoadKindEditor::new(p, s, LoadKindChoice::Bearing))
         }),
+        Action::AddRemote => open(app, |p, s| Editor::Remote(RemoteEditor::new(p, s))),
         Action::AddGravity => open(app, |p, s| Editor::Gravity(GravityEditor::new(p, s))),
         Action::Mesh => open_mesh(app),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         _ => return false,
     }
     true
+}
+
+/// Opens the material direction editor for the active study's Material cell.
+pub fn open_direction(app: &mut SimpleSimApp) {
+    open(app, |p, s| {
+        Editor::Direction(Box::new(DirectionEditor::new(p, s)))
+    });
 }
 
 /// Opens the Hinge, Prescribed displacement or Elastic support editor on faces.
@@ -758,6 +819,7 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
             LoadKind::Torque { .. } | LoadKind::Bearing { .. } => {
                 LoadKindEditor::edit(project, l).map(Editor::LoadKind)
             }
+            LoadKind::Remote { .. } => RemoteEditor::edit(project, l).map(Editor::Remote),
             _ => LoadEditor::edit(project, study, l).map(Editor::Load),
         }
     } else {

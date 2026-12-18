@@ -129,7 +129,7 @@ pub fn groups() -> Vec<Group> {
                             ),
                             button("Torque", icons::ARROW_CLOCKWISE, Some(Action::AddTorque)),
                             button("Bearing", icons::CIRCLE, Some(Action::AddBearing)),
-                            button("Remote load", icons::CROSSHAIR, None),
+                            button("Remote load", icons::CROSSHAIR, Some(Action::AddRemote)),
                         ],
                     },
                 ],
@@ -467,8 +467,8 @@ mod tests {
     fn greyed_toolbar_buttons_are_exactly_the_coming_later_set() {
         let mut labels = greyed_labels();
         labels.sort_unstable();
-        let mut expected = vec!["Remote load"];
-        expected.sort_unstable();
+        // Every button works now (Diagram and Remote load came last).
+        let expected: Vec<&str> = Vec::new();
         assert_eq!(labels, expected);
     }
 
@@ -507,7 +507,7 @@ mod tests {
             })
             .flatten()
             .collect();
-        for label in ["Hinge", "Torque", "Bearing"] {
+        for label in ["Hinge", "Torque", "Bearing", "Remote load"] {
             let item = items.iter().find(|i| i.label == label).unwrap();
             assert!(item_usable(item, false), "{label} works in 3D");
             assert!(!item_usable(item, true), "{label} is greyed in 2D");
@@ -518,9 +518,9 @@ mod tests {
             let item = items.iter().find(|i| i.label == label).unwrap();
             assert!(item_usable(item, false) && item_usable(item, true));
         }
-        // Remote load stays greyed in 3D too (it comes with #163).
+        // Remote load works in 3D and is greyed in 2D like the others.
         let remote = items.iter().find(|i| i.label == "Remote load").unwrap();
-        assert!(!item_usable(remote, false));
+        assert!(item_usable(remote, false) && !item_usable(remote, true));
     }
 
     #[test]
@@ -572,6 +572,7 @@ mod tests {
             "Elastic support",
             "Torque",
             "Bearing",
+            "Remote load",
             "Mesh",
             "Face group",
             "New study",

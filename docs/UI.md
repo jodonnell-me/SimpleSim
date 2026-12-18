@@ -97,6 +97,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 SolidWorks defaults, all rebindable in Settings:
 - Middle-drag rotate, Ctrl+middle-drag pan, wheel zoom, F zoom to fit.
 - **Animate** (heads-up, next to Deformed shape): moves the part between rest and the shown deformed size, 1 s per cycle; click to stop. **Mesh quality** (Plot ▾): aspect ratio per element, flat colours; the Results tab says "N elements worse than 10:1".
+- **Autosave:** a recovery copy is written every 2 minutes while there are unsaved changes (status bar "Autosaved … ago"); after a crash the next start offers Restore / Discard / Later for each copy.
 - Ctrl+1…7 standard views. Ctrl+N/O/S new/open/save. Ctrl+Z/Y undo/redo.
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.

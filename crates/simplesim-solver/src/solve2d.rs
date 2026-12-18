@@ -1,0 +1,459 @@
+//! The 2D solve: plane stress, plane strain and axisymmetric studies on a Tri3 / Tri6
+//! mesh of a section (`FeMesh::plane` is set).
+//!
+//! The mesh nodes are in world coordinates on the section plane; the solve works in the
+//! section's own axes (u, v) from [`PlaneFrame::to_local`] (axisymmetric: u = r, v = a).
+//! To share the equation numbering, assembly, Cholesky solve and reactions with 3D, every
+//! node keeps three unknowns (u, v, n) and the out-of-plane one is fixed at every node,
+//! so it never becomes an equation: two equations per free node, as the element maths
+//! in `element2d` has. Results are turned back into world axes at the end: displacement
+//! u·U + v·V, stress through [`PlaneFrame::stress_to_world`] (the out-of-plane component
+//! is σzz in plane strain, the hoop stress σθθ in axisymmetric, 0 in plane stress).
+//!
+//! Axisymmetric notes:
+//! - Nodes on the axis (r = 0) get u_r = 0 automatically. The exact stiffness of a
+//!   radial movement there is infinite (the hoop strain u_r / r), so the exact solution
+//!   has u_r = 0; the quadrature (no point on r = 0) would leave a small spurious value.
+//!   This support belongs to no fixture, so it adds to no fixture's reaction.
+//! - Forces are totals round the full circle. A radial force component (from a force
+//!   vector with a radial part, a normal force or a pressure on a sloping or vertical
+//!   edge) is a self-balancing ring load: it pushes outwards (or inwards) all round, so
+//!   its total round the circle is zero and the hoops carry it. It is applied in full,
+//!   but it is not counted in the totals: applied and reaction totals, and each
+//!   fixture's reaction, are the axial part only, and the force balance check is axial.
+//! - Gravity acts along the axis only (validation refuses any other direction).
+
+use crate::checks;
+use crate::constraints::{Constraints, NodeFrame};
+use crate::element2d::{
+    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
+    internal_force_2d, nodal_stress_2d, stiffness_2d,
+};
+use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
+use crate::solve::{
+    CANCEL_STRIDE, LinearSystem, SolveError, SolveInput, SolvedFields, check_cancel, reactions,
+    set_stage, solve_linear,
+};
+use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, von_mises};
+use simplesim_core::validate::DIRECTION_TOLERANCE;
+use simplesim_core::{
+    EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Target,
+};
+use std::collections::BTreeSet;
+
+/// A node closer to the axis than this fraction of the section size counts as on it.
+const ON_AXIS: f64 = 1e-9;
+
+/// The section edges a 2D target stands for.
+fn target_edges(
+    target: &Target,
+    groups: &[EdgeGroup],
+    what: &str,
+) -> Result<Vec<EdgeId>, SolveError> {
+    match target {
+        Target::Edges { edges, .. } => Ok(edges.clone()),
+        Target::EdgeGroup { group } => groups
+            .iter()
+            .find(|g| g.id == *group)
+            .map(|g| g.edges.clone())
+            .ok_or_else(|| SolveError::EmptyTarget(what.to_string())),
+        _ => Err(SolveError::NotSupported(format!(
+            "'{what}' is set on faces of the 3D part. In a 2D study, pick edges of the 2D shape."
+        ))),
+    }
+}
+
+/// The oriented boundary segments of `edges` (each edge's list, in order).
+fn edge_segments(mesh: &FeMesh, edges: &[EdgeId]) -> Result<Vec<Vec<Seg>>, SolveError> {
+    let unique: BTreeSet<EdgeId> = edges.iter().copied().collect();
+    unique
+        .into_iter()
+        .map(|id| {
+            let segs = mesh.edge_segs.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            orient_segments(&mesh.tris, &mesh.tri_mid, segs).map_err(|e| {
+                SolveError::Numerical(format!(
+                    "an edge of the 2D mesh (nodes {} and {}) is not a side of any triangle.",
+                    e.corners[0], e.corners[1]
+                ))
+            })
+        })
+        .collect()
+}
+
+/// A world vector in section axes (u, v), refusing a part off the plane (or, for
+/// axisymmetric `axial_only`, off the axis) larger than [`DIRECTION_TOLERANCE`] of its
+/// length; `message` gives the plain-English refusal.
+fn in_plane(
+    w: [f64; 3],
+    frame: &PlaneFrame,
+    axial_only: bool,
+    message: impl FnOnce() -> String,
+) -> Result<Pt2, SolveError> {
+    if !w.iter().all(|x| x.is_finite()) {
+        return Err(SolveError::NotSupported(message()));
+    }
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (a, b) = (dot(w, frame.u), dot(w, frame.v));
+    let len = dot(w, w).sqrt();
+    let kept = if axial_only { b.abs() } else { a.hypot(b) };
+    if len - kept > DIRECTION_TOLERANCE * len {
+        return Err(SolveError::NotSupported(message()));
+    }
+    Ok(if axial_only { [0.0, b] } else { [a, b] })
+}
+
+fn elem_error(e: usize, err: Elem2dError) -> SolveError {
+    match err {
+        Elem2dError::Inverted => {
+            SolveError::Numerical(format!("Element {e} is inverted or has no area."))
+        }
+        Elem2dError::CrossesAxis => SolveError::NotSupported(
+            "The 2D shape reaches across the axis of symmetry. Pick another axis or shape.".into(),
+        ),
+    }
+}
+
+/// Solves a 2D study. Called by [`crate::solve`] when the mesh has a section plane.
+pub(crate) fn solve_2d(
+    input: &SolveInput,
+    frame: &PlaneFrame,
+    extra: &[(usize, usize)],
+    control: &RunControl,
+) -> Result<SolvedFields, SolveError> {
+    let mesh = input.mesh;
+    let kind = Kind2d::from_dimension(input.dimension).ok_or_else(|| {
+        SolveError::NotSupported(
+            "This 3D study was given a 2D mesh. Run it again to make a 3D mesh.".into(),
+        )
+    })?;
+    if let Kind2d::PlaneStress(t) = kind
+        && !(t > 0.0 && t.is_finite())
+    {
+        return Err(SolveError::NotSupported(
+            "The plate needs a thickness above zero.".into(),
+        ));
+    }
+    let axi = kind.is_axisymmetric();
+    let quadratic = mesh.is_quadratic();
+    let nn = if quadratic { 6 } else { 3 };
+    let n_nodes = mesh.nodes.len();
+    let n_dof = 3 * n_nodes;
+    control.update(|p| {
+        p.nodes = Some(n_nodes);
+        p.elements = Some(mesh.element_count());
+        p.equations = Some(mesh.equation_count());
+    });
+    set_stage(control, Stage::Assembling, 0.30);
+
+    let m = input.material;
+    if !(m.youngs_modulus > 0.0 && m.poisson_ratio > -1.0 && m.poisson_ratio < 0.5) {
+        return Err(SolveError::Numerical(
+            "The material needs a positive Young's modulus and a Poisson's ratio below 0.5.".into(),
+        ));
+    }
+    let d: Mat4 = elasticity_2d(kind, m.youngs_modulus, m.poisson_ratio);
+    let local: Vec<Pt2> = mesh.nodes.iter().map(|p| frame.to_local(*p)).collect();
+
+    let mut conn = Vec::with_capacity(mesh.tris.len() * nn);
+    for (e, t) in mesh.tris.iter().enumerate() {
+        conn.extend_from_slice(t);
+        if quadratic {
+            conn.extend_from_slice(&mesh.tri_mid[e]);
+        }
+    }
+    let coords = |nodes: &[usize]| -> [Pt2; MAX_NN2] {
+        let mut x = [[0.0; 2]; MAX_NN2];
+        for (i, &n) in nodes.iter().enumerate() {
+            x[i] = local[n];
+        }
+        x
+    };
+
+    // Supports, in section axes (u, v, n). The out-of-plane direction first, at every
+    // node, so the later directions stay in the plane (Gram-Schmidt in `Constraints`).
+    let mut cons = Constraints::new(n_nodes);
+    for node in 0..n_nodes {
+        cons.add(node, [0.0, 0.0, 1.0], 0.0, None)?;
+    }
+    if axi {
+        let size = local
+            .iter()
+            .flat_map(|p| [p[0].abs(), p[1].abs()])
+            .fold(0.0, f64::max);
+        for (node, p) in local.iter().enumerate() {
+            if p[0].abs() <= ON_AXIS * size {
+                cons.add(node, [1.0, 0.0, 0.0], 0.0, None)?;
+            }
+        }
+    }
+    let mut any_fixture = false;
+    for (fi, fx) in input
+        .fixtures
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.suppressed)
+    {
+        let edges = target_edges(&fx.target, input.edge_groups, &fx.name)?;
+        let per_edge: Vec<Vec<Seg>> = edge_segments(mesh, &edges)?;
+        let segs: Vec<Seg> = per_edge.concat();
+        if segs.is_empty() {
+            return Err(SolveError::EmptyTarget(fx.name.clone()));
+        }
+        let mut nodes: Vec<usize> = segs
+            .iter()
+            .flat_map(|s| [Some(s.a), Some(s.b), s.mid])
+            .flatten()
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        match &fx.kind {
+            FixtureKind::Fixed => {
+                for &node in &nodes {
+                    cons.add(node, [1.0, 0.0, 0.0], 0.0, Some(fi))?;
+                    cons.add(node, [0.0, 1.0, 0.0], 0.0, Some(fi))?;
+                }
+            }
+            FixtureKind::Roller => {
+                // No movement along the edge normal; on a curved edge, the normal at
+                // each node. Edge by edge, so a corner between two picked edges is held
+                // along both normals (as faces are in 3D).
+                for edge_segs in &per_edge {
+                    for (node, n) in node_normals(&local, edge_segs) {
+                        cons.add(node, [n[0], n[1], 0.0], 0.0, Some(fi))?;
+                    }
+                }
+            }
+            FixtureKind::Displacement { x, y, z } => {
+                // A world component prescribed: e_k · (u U + v V) = g.
+                for (k, v) in [x, y, z].into_iter().enumerate() {
+                    let Some(g) = v else { continue };
+                    let dir = [frame.u[k], frame.v[k]];
+                    let len = dir[0].hypot(dir[1]);
+                    if len < DIRECTION_TOLERANCE {
+                        if g.abs() > 0.0 {
+                            return Err(SolveError::NotSupported(format!(
+                                "'{}' moves the shape out of its plane, which a 2D study \
+                                 cannot do. Set that direction to free or zero.",
+                                fx.name
+                            )));
+                        }
+                        continue;
+                    }
+                    for &node in &nodes {
+                        cons.add(node, [dir[0] / len, dir[1] / len, 0.0], g / len, Some(fi))?;
+                    }
+                }
+            }
+            _ => {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': this kind of support cannot be used in a 2D study.",
+                    fx.name
+                )));
+            }
+        }
+        any_fixture = true;
+    }
+    for &(node, dir) in extra {
+        if node >= n_nodes || dir > 1 {
+            return Err(SolveError::Numerical("bad extra constraint".into()));
+        }
+        let mut e = [0.0; 3];
+        e[dir] = 1.0;
+        cons.add(node, e, 0.0, None)?;
+        any_fixture = true;
+    }
+    if !any_fixture {
+        return Err(SolveError::NoFixtures);
+    }
+    let frames: Vec<Option<NodeFrame>> = cons.into_frames();
+    if let Some(message) = checks::free_motion_message_2d(&local, &frames, axi, frame) {
+        return Err(SolveError::FreeMotion(message));
+    }
+
+    // Loads, 3 entries per node in section axes (the third stays zero).
+    let mut f2 = vec![0.0; 2 * n_nodes];
+    for load in input.loads.iter().filter(|l| !l.suppressed) {
+        if let LoadKind::Gravity { acceleration } = &load.kind {
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': gravity acts on the whole 2D shape, not on edges.",
+                    load.name
+                )));
+            }
+            if !(m.density > 0.0 && m.density.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the material has no density, so gravity has no weight to apply. \
+                     Enter a density for the material.",
+                    load.name
+                )));
+            }
+            let a = in_plane(acceleration.to_array(), frame, axi, || {
+                if axi {
+                    format!(
+                        "'{}': in an axisymmetric study gravity must act along the axis.",
+                        load.name
+                    )
+                } else {
+                    format!(
+                        "'{}': gravity must lie in the plane of the 2D shape.",
+                        load.name
+                    )
+                }
+            })?;
+            for (e, nodes) in conn.chunks(nn).enumerate() {
+                let mut fe = [0.0; MAX_ND2];
+                body_load_2d(nn, kind, &coords(nodes), m.density, a, &mut fe)
+                    .map_err(|err| elem_error(e, err))?;
+                for (i, &node) in nodes.iter().enumerate() {
+                    f2[2 * node] += fe[2 * i];
+                    f2[2 * node + 1] += fe[2 * i + 1];
+                }
+            }
+            continue;
+        }
+        let (edge_load, per_edge) = match &load.kind {
+            LoadKind::Force {
+                direction,
+                distribution,
+            } => {
+                let l = match direction {
+                    ForceDirection::Vector { force } => {
+                        EdgeLoad::Vector(in_plane(force.to_array(), frame, false, || {
+                            format!(
+                                "'{}': the force must lie in the plane of the 2D shape.",
+                                load.name
+                            )
+                        })?)
+                    }
+                    ForceDirection::Normal { magnitude } => EdgeLoad::Normal(*magnitude),
+                };
+                (l, *distribution == ForceDistribution::PerFace)
+            }
+            LoadKind::Pressure { value } => (EdgeLoad::Pressure(*value), false),
+            _ => {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': this kind of load cannot be used in a 2D study.",
+                    load.name
+                )));
+            }
+        };
+        let edges = target_edges(&load.target, input.edge_groups, &load.name)?;
+        let per: Vec<Vec<Seg>> = edge_segments(mesh, &edges)?;
+        let groups: Vec<Vec<Seg>> = if per_edge { per } else { vec![per.concat()] };
+        if groups.iter().all(Vec::is_empty) {
+            return Err(SolveError::EmptyTarget(load.name.clone()));
+        }
+        for segs in groups.iter().filter(|g| !g.is_empty()) {
+            add_edge_load(&local, segs, kind, edge_load, &mut f2);
+        }
+    }
+    let mut f = vec![0.0; n_dof];
+    for node in 0..n_nodes {
+        f[3 * node] = f2[2 * node];
+        f[3 * node + 1] = f2[2 * node + 1];
+    }
+
+    // Element matrices: the 2D (u, v) matrix spread into the (u, v, n) layout.
+    let (u, residual) = solve_linear(
+        &LinearSystem {
+            conn: &conn,
+            nn,
+            positions: &mesh.nodes,
+            frames: &frames,
+            f: &f,
+            element_count: mesh.tris.len(),
+        },
+        |e, nodes, ke| {
+            let mut k2 = [0.0; MAX_ND2 * MAX_ND2];
+            stiffness_2d(nn, kind, &coords(nodes), &d, &mut k2)
+                .map_err(|err| elem_error(e, err))?;
+            let (n2, n3) = (2 * nn, 3 * nn);
+            ke[..n3 * n3].fill(0.0);
+            for a in 0..n2 {
+                for b in 0..n2 {
+                    ke[(3 * (a / 2) + a % 2) * n3 + 3 * (b / 2) + b % 2] = k2[a * n2 + b];
+                }
+            }
+            Ok(())
+        },
+        control,
+    )?;
+    check_cancel(control)?;
+    set_stage(control, Stage::Stresses, 0.85);
+
+    // Stresses at nodes (averaged over the elements around each node) and K u.
+    let mut sum = vec![[0.0; 4]; n_nodes];
+    let mut count = vec![0u32; n_nodes];
+    let mut internal = vec![0.0; n_dof];
+    for (e, nodes) in conn.chunks(nn).enumerate() {
+        if e % CANCEL_STRIDE == 0 {
+            check_cancel(control)?;
+        }
+        let x = coords(nodes);
+        let mut ue = [0.0; MAX_ND2];
+        for (i, &node) in nodes.iter().enumerate() {
+            ue[2 * i] = u[3 * node];
+            ue[2 * i + 1] = u[3 * node + 1];
+        }
+        let s = nodal_stress_2d(nn, kind, &x, &d, &ue).map_err(|err| elem_error(e, err))?;
+        for (i, si) in s.iter().enumerate() {
+            let node = nodes[i];
+            for c in 0..4 {
+                sum[node][c] += si[c];
+            }
+            count[node] += 1;
+        }
+        let fe = internal_force_2d(nn, kind, &x, &d, &ue).map_err(|err| elem_error(e, err))?;
+        for (i, &node) in nodes.iter().enumerate() {
+            internal[3 * node] += fe[2 * i];
+            internal[3 * node + 1] += fe[2 * i + 1];
+        }
+    }
+    let stress: Vec<[f64; 6]> = sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| {
+            let c = f64::from(c.max(1));
+            frame.stress_to_world(s.map(|v| v / c))
+        })
+        .collect();
+    let vm = stress.iter().map(von_mises).collect();
+
+    // Reactions and totals in section axes, then in world axes. Axisymmetric: axial part
+    // only (see the module notes).
+    let (r_local, supports_local, mut force_scale) =
+        reactions(&frames, &internal, &f, input.fixtures.len());
+    if axi {
+        // Judge the axial balance against axial forces only.
+        force_scale = (0..n_nodes)
+            .map(|n| f[3 * n + 1].abs() + (internal[3 * n + 1] - f[3 * n + 1]).abs())
+            .sum();
+    }
+    let mut applied_local = [0.0; 3];
+    for node in 0..n_nodes {
+        applied_local[0] += f[3 * node];
+        applied_local[1] += f[3 * node + 1];
+    }
+    let to_world = |v: Point| -> Point {
+        let a = if axi { 0.0 } else { v[0] };
+        std::array::from_fn(|i| a * frame.u[i] + v[1] * frame.v[i])
+    };
+    let reaction_total = to_world(r_local);
+    let applied_total = to_world(applied_local);
+    let support_reactions = supports_local.into_iter().map(to_world).collect();
+    let displacement = (0..n_nodes)
+        .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
+        .collect();
+    Ok(SolvedFields {
+        displacement,
+        stress,
+        von_mises: vm,
+        reaction_total,
+        applied_total,
+        support_reactions,
+        checks: checks::make_checks(
+            residual,
+            checks::force_balance(applied_total, reaction_total, force_scale),
+        ),
+    })
+}

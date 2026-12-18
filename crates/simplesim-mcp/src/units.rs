@@ -29,6 +29,9 @@ fn factor(q: Quantity, unit: &str) -> Option<f64> {
         (Quantity::Acceleration, "mm/s2" | "mm/s\u{b2}") => 1.0,
         (Quantity::Acceleration, "m/s2" | "m/s\u{b2}") => si.from_display(q, 1.0),
         (Quantity::Acceleration, "in/s2" | "in/s\u{b2}") => ips.from_display(q, 1.0),
+        (Quantity::Moment, "N*mm" | "N\u{b7}mm" | "Nmm") => 1.0,
+        (Quantity::Moment, "N*m" | "N\u{b7}m" | "Nm") => si.from_display(q, 1.0),
+        (Quantity::Moment, "lbf*in" | "lbf\u{b7}in") => ips.from_display(q, 1.0),
         (Quantity::Acceleration, "g") => simplesim_core::STANDARD_GRAVITY.z.abs(),
         _ => return None,
     })
@@ -42,6 +45,7 @@ fn accepted(q: Quantity) -> &'static str {
         Quantity::Stress => "Pa, kPa, MPa, GPa, psi, ksi",
         Quantity::Density => "t/mm3, kg/m3, lb/in3",
         Quantity::Acceleration => "mm/s2, m/s2, in/s2, g",
+        Quantity::Moment => "N*mm, N*m, lbf*in",
         _ => "no unit is accepted",
     }
 }

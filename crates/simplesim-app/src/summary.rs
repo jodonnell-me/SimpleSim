@@ -2,9 +2,11 @@
 //! in the work tree (for example "Pressure 1 MPa on 2 faces").
 
 use simplesim_core::{
-    Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind, Project, Target,
+    Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind, Project, Quantity,
+    Target,
 };
 
+use crate::editors::fixture_kinds::{per_area_factor, per_area_label};
 use crate::editors::gravity::gravity_text;
 
 /// A number without needless decimals: `1` for 1.0, `2.5` for 2.5, `0.001` for 0.001.
@@ -63,12 +65,30 @@ pub fn target_text(project: &Project, target: &Target) -> String {
 
 /// Summary of a fixture, for example "Fixed on 1 face".
 pub fn fixture_summary(project: &Project, fixture: &Fixture) -> String {
+    let units = project.display_units;
     let what = match &fixture.kind {
-        FixtureKind::Fixed => "Fixed",
-        FixtureKind::Roller => "Roller",
-        FixtureKind::Hinge => "Hinge",
-        FixtureKind::Displacement { .. } => "Prescribed movement",
-        FixtureKind::Elastic { .. } => "Elastic support",
+        FixtureKind::Fixed => "Fixed".to_owned(),
+        FixtureKind::Roller => "Roller".to_owned(),
+        FixtureKind::Hinge => "Hinge".to_owned(),
+        FixtureKind::Displacement { x, y, z } => {
+            let length = |v: f64| {
+                format!(
+                    "{} {}",
+                    fmt_number(units.to_display(Quantity::Length, v)),
+                    units.unit_label(Quantity::Length)
+                )
+            };
+            let parts: Vec<String> = [("X", x), ("Y", y), ("Z", z)]
+                .into_iter()
+                .filter_map(|(axis, v)| v.map(|v| format!("{axis} {}", length(v))))
+                .collect();
+            format!("Prescribed displacement ({})", parts.join(", "))
+        }
+        FixtureKind::Elastic { stiffness_per_area } => format!(
+            "Elastic support {} {}",
+            fmt_number(stiffness_per_area / per_area_factor(units)),
+            per_area_label(units)
+        ),
     };
     format!("{what} {}", target_text(project, &fixture.target))
 }
@@ -97,11 +117,21 @@ pub fn load_summary(project: &Project, load: &Load) -> String {
         LoadKind::Pressure { value } => format!("Pressure {} MPa {target}", fmt_number(*value)),
         LoadKind::Gravity { acceleration } => gravity_text(*acceleration),
         LoadKind::Torque { value, .. } => {
-            format!("Torque {} N·mm {target}", fmt_number(*value))
+            let units = project.display_units;
+            format!(
+                "Torque {} {} {target}",
+                fmt_number(units.to_display(Quantity::Moment, value.abs())),
+                units.unit_label(Quantity::Moment)
+            )
         }
         LoadKind::Bearing { force } => {
+            let units = project.display_units;
             let newton = (force.x * force.x + force.y * force.y + force.z * force.z).sqrt();
-            format!("Bearing load {} N {target}", fmt_number(newton))
+            format!(
+                "Bearing load {} {} {target}",
+                fmt_number(units.to_display(Quantity::Force, newton)),
+                units.unit_label(Quantity::Force)
+            )
         }
         LoadKind::Remote { .. } => format!("Remote load {target}"),
     }

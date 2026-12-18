@@ -13,8 +13,10 @@ pub mod edges;
 pub mod face_group;
 pub mod face_menu;
 pub mod fixture;
+pub mod fixture_kinds;
 pub mod gravity;
 pub mod load;
+pub mod load_kinds;
 pub mod mesh;
 pub mod section;
 
@@ -25,7 +27,8 @@ use std::time::Duration;
 use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, FaceKind, Fixture, Load, LoadKind, PartId, Project, Study,
+    Command, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, Load, LoadKind, PartId, Project,
+    Study,
 };
 
 use crate::actions::Action;
@@ -35,8 +38,10 @@ use crate::view3d::ViewEvent;
 
 pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
+pub use fixture_kinds::{FixtureChoice, FixtureKindEditor};
 pub use gravity::GravityEditor;
 pub use load::{LoadChoice, LoadEditor};
+pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
 
 /// What an editor says about its current entries: the command OK would apply, `Ok(None)`
@@ -60,6 +65,10 @@ pub enum Editor {
     Fixture(FixtureEditor),
     /// Force or pressure on faces.
     Load(LoadEditor),
+    /// Hinge, prescribed displacement or elastic support on faces.
+    FixtureKind(FixtureKindEditor),
+    /// Torque or bearing load on faces.
+    LoadKind(LoadKindEditor),
     /// Gravity on the whole part.
     Gravity(GravityEditor),
     /// Draft or high-quality mesh.
@@ -79,6 +88,8 @@ impl Editor {
                 LoadChoice::Force => "Force",
                 LoadChoice::Pressure => "Pressure",
             },
+            Self::FixtureKind(e) => e.choice.title(),
+            Self::LoadKind(e) => e.choice.title(),
             Self::Gravity(_) => "Gravity",
             Self::Mesh(_) => "Mesh",
             Self::FaceGroup(_) => "Face group",
@@ -92,6 +103,8 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.group.is_none().then_some(&e.faces),
             Self::Load(e) => e.group.is_none().then_some(&e.faces),
+            Self::FixtureKind(e) => e.group.is_none().then_some(&e.faces),
+            Self::LoadKind(e) => e.group.is_none().then_some(&e.faces),
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
             Self::Mesh(_) | Self::Edge(_) => None,
@@ -102,6 +115,8 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.group.is_none().then_some(&mut e.faces),
             Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::FixtureKind(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::LoadKind(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(_) | Self::Edge(_) => None,
@@ -113,6 +128,8 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.part,
             Self::Load(e) => e.part,
+            Self::FixtureKind(e) => e.part,
+            Self::LoadKind(e) => e.part,
             Self::Gravity(e) => e.part,
             Self::Mesh(_) | Self::Edge(_) => None,
             Self::FaceGroup(e) => e.part,
@@ -124,6 +141,8 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.command(project, study),
             Self::Load(e) => e.command(project, study),
+            Self::FixtureKind(e) => e.command(project, study),
+            Self::LoadKind(e) => e.command(project, study),
             Self::Gravity(e) => e.command(project, study),
             Self::Mesh(e) => e.command(project, study),
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
@@ -160,7 +179,7 @@ impl Editor {
         }
     }
 
-    fn draw(
+    pub(crate) fn draw(
         &mut self,
         project: &Project,
         study: Option<&Study>,
@@ -171,6 +190,8 @@ impl Editor {
             Self::Edge(e) => e.draw(project, study, ui, verdict),
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
             Self::Load(e) => load::draw(e, project, ui, verdict),
+            Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, verdict),
+            Self::LoadKind(e) => load_kinds::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
             Self::Mesh(e) => mesh::draw(e, ui, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
@@ -432,12 +453,28 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         Action::AddPressure => open(app, |p, s| {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Pressure))
         }),
+        Action::AddHinge => open_kind(app, FixtureChoice::Hinge),
+        Action::AddDisplacement => open_kind(app, FixtureChoice::Displacement),
+        Action::AddElastic => open_kind(app, FixtureChoice::Elastic),
+        Action::AddTorque => open(app, |p, s| {
+            Editor::LoadKind(LoadKindEditor::new(p, s, LoadKindChoice::Torque))
+        }),
+        Action::AddBearing => open(app, |p, s| {
+            Editor::LoadKind(LoadKindEditor::new(p, s, LoadKindChoice::Bearing))
+        }),
         Action::AddGravity => open(app, |p, s| Editor::Gravity(GravityEditor::new(p, s))),
         Action::Mesh => open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s))),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         _ => return false,
     }
     true
+}
+
+/// Opens the Hinge, Prescribed displacement or Elastic support editor on faces.
+fn open_kind(app: &mut SimpleSimApp, choice: FixtureChoice) {
+    open(app, |p, s| {
+        Editor::FixtureKind(FixtureKindEditor::new(p, s, choice))
+    });
 }
 
 /// Closes the set-up editor and the Measure tool before the 2D shape panel opens.
@@ -641,10 +678,18 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
     };
     let project = app.doc.project();
     let editor = if let Some(f) = find_fixture(project, id) {
-        FixtureEditor::edit(project, study, f).map(Editor::Fixture)
+        match f.kind {
+            FixtureKind::Hinge | FixtureKind::Displacement { .. } | FixtureKind::Elastic { .. } => {
+                FixtureKindEditor::edit(project, f).map(Editor::FixtureKind)
+            }
+            _ => FixtureEditor::edit(project, study, f).map(Editor::Fixture),
+        }
     } else if let Some(l) = find_load(project, id) {
         match l.kind {
             LoadKind::Gravity { .. } => GravityEditor::edit(project, study, l).map(Editor::Gravity),
+            LoadKind::Torque { .. } | LoadKind::Bearing { .. } => {
+                LoadKindEditor::edit(project, l).map(Editor::LoadKind)
+            }
             _ => LoadEditor::edit(project, study, l).map(Editor::Load),
         }
     } else {

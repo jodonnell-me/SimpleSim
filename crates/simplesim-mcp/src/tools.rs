@@ -12,8 +12,8 @@ use simplesim_core::model::{
 };
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{
-    CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity, Session,
-    StudyId,
+    Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity,
+    Session, StudyId, Vec3,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -131,8 +131,16 @@ pub(crate) fn definitions() -> Vec<Value> {
     merge(
         &mut fixture,
         json!({
-            "kind": {"type": "string", "enum": ["fixed", "roller", "hinge", "displacement"],
-                "description": "Fixed holds the faces still; roller lets them slide in their plane; hinge lets a cylinder turn; displacement moves them by a set amount."},
+            "kind": {"type": "string", "enum": ["fixed", "roller", "hinge", "displacement", "elastic"],
+                "description": "Fixed holds the faces still; roller lets them slide in their plane; hinge lets a round face turn about its axis (3D, round faces only); displacement moves them by a set amount; elastic is a spring support."},
+            "stiffness_per_area": {"type": "object",
+                "description": "Spring stiffness per area (kind elastic), with a unit: {\"value\": 2, \"unit\": \"N/mm3\"}. Units: N/mm3, lbf/in3, N/m3.",
+                "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
+                "required": ["value", "unit"]},
+            "stiffness_total": {"type": "object",
+                "description": "Total spring stiffness for all the faces (kind elastic, instead of stiffness_per_area), with a unit: {\"value\": 800, \"unit\": \"N/mm\"}. It is stored per area, divided by the total face area. Units: N/mm, N/m, lbf/in.",
+                "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
+                "required": ["value", "unit"]},
             "x": quantity_schema("Displacement in X (kind displacement only)"),
             "y": quantity_schema("Displacement in Y (kind displacement only)"),
             "z": quantity_schema("Displacement in Z (kind displacement only)"),
@@ -142,7 +150,12 @@ pub(crate) fn definitions() -> Vec<Value> {
     merge(
         &mut load,
         json!({
-            "kind": {"type": "string", "enum": ["force", "pressure", "gravity"]},
+            "kind": {"type": "string", "enum": ["force", "pressure", "gravity", "torque", "bearing"]},
+            "torque": quantity_schema("The torque value (kind torque), positive; use reverse to turn it the other way. Units: N*mm, N*m, lbf*in"),
+            "axis": json!({"type": "object",
+                "description": "The torque axis (kind torque): {\"from_face\": true} takes the axis of the picked round face; or {\"direction\": \"x\"|\"y\"|\"z\", \"point\": {\"x\": 0, \"y\": 0, \"z\": 0, \"unit\": \"mm\"}} for a line along X, Y or Z through the point."}),
+            "reverse": {"type": "boolean", "description": "Kind torque: turn the other way."},
+            "bearing": vector_schema("The bearing force (kind bearing), pushed as a cosine shape over the half of the hole facing it"),
             "force": vector_schema("The force (kind force)"),
             "normal": quantity_schema("A force along the face normal, positive pushes into the face (kind force, instead of force)"),
             "distribution": {"type": "string", "enum": ["total", "per_face"],
@@ -763,9 +776,42 @@ fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
             }
             FixtureKind::Displacement { x, y, z }
         }
+        "elastic" => {
+            match (
+                present(args, "stiffness_per_area"),
+                present(args, "stiffness_total"),
+            ) {
+                (Some(_), Some(_)) => {
+                    return Err(
+                        "Give either \"stiffness_per_area\" or \"stiffness_total\", not both."
+                            .into(),
+                    );
+                }
+                (Some(v), None) => {
+                    let k = stiffness(v, StiffnessKind::PerArea, "the stiffness per area")?;
+                    positive(k, "stiffness per area")?;
+                    FixtureKind::Elastic {
+                        stiffness_per_area: k,
+                    }
+                }
+                (None, Some(v)) => {
+                    let k = stiffness(v, StiffnessKind::Total, "the total stiffness")?;
+                    positive(k, "total stiffness")?;
+                    let area = target_area(state.project(), &target)?;
+                    FixtureKind::Elastic {
+                        stiffness_per_area: k / area,
+                    }
+                }
+                (None, None) => {
+                    return Err("An elastic support needs \"stiffness_per_area\" or \
+                         \"stiffness_total\" (value and unit)."
+                        .into());
+                }
+            }
+        }
         other => {
             return Err(format!(
-                "Unknown fixture kind '{other}'. Use fixed, roller, hinge or displacement."
+                "Unknown fixture kind '{other}'. Use fixed, roller, hinge, displacement or elastic."
             ));
         }
     };
@@ -789,6 +835,7 @@ fn default_fixture_name(kind: &str) -> &'static str {
         "roller" => "Roller support",
         "hinge" => "Hinge",
         "displacement" => "Set movement",
+        "elastic" => "Spring",
         _ => "Fixed support",
     }
 }
@@ -850,9 +897,41 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
             };
             (Target::Body, kind, "Gravity")
         }
+        "torque" => {
+            let v = present(args, "torque")
+                .ok_or_else(|| "A torque load needs \"torque\" (value, unit).".to_string())?;
+            let value = quantity(v, Quantity::Moment, "the torque")?;
+            if value <= 0.0 {
+                return Err("The torque must be above zero. Use \"reverse\": true to turn it the other way.".into());
+            }
+            let target = face_target(state.project(), study, args)?;
+            let mut axis = torque_axis(state.project(), &target, args)?;
+            if args
+                .get("reverse")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                let d = axis.direction;
+                axis.direction = Vec3::new(-d.x, -d.y, -d.z);
+            }
+            (target, LoadKind::Torque { value, axis }, "Torque")
+        }
+        "bearing" => {
+            let v = present(args, "bearing")
+                .ok_or_else(|| "A bearing load needs \"bearing\" (x, y, z, unit).".to_string())?;
+            let force = vector(v, Quantity::Force, "the bearing force")?;
+            if force.length() == 0.0 {
+                return Err("The bearing force must not be zero.".into());
+            }
+            (
+                face_target(state.project(), study, args)?,
+                LoadKind::Bearing { force },
+                "Bearing",
+            )
+        }
         other => {
             return Err(format!(
-                "Unknown load kind '{other}'. Use force, pressure or gravity \
+                "Unknown load kind '{other}'. Use force, pressure, gravity, torque or bearing \
                  (other loads: use apply_command)."
             ));
         }
@@ -869,6 +948,174 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
             kind,
         },
     )
+}
+
+/// Which stiffness a value is.
+enum StiffnessKind {
+    /// Force per length, per area.
+    PerArea,
+    /// Force per length.
+    Total,
+}
+
+/// Reads a stiffness with its unit and returns it in N/mm³ or N/mm.
+fn stiffness(v: &Value, kind: StiffnessKind, what: &str) -> Result<f64, String> {
+    let (units, example): (&[(&str, f64)], &str) = match kind {
+        StiffnessKind::PerArea => (
+            &[
+                ("N/mm3", 1.0),
+                ("N/mm^3", 1.0),
+                ("N/mm³", 1.0),
+                ("lbf/in3", 4.4482216152605 / 25.4_f64.powi(3)),
+                ("lbf/in^3", 4.4482216152605 / 25.4_f64.powi(3)),
+                ("lbf/in³", 4.4482216152605 / 25.4_f64.powi(3)),
+                ("N/m3", 1e-9),
+                ("N/m^3", 1e-9),
+                ("N/m³", 1e-9),
+            ],
+            "N/mm3, lbf/in3, N/m3",
+        ),
+        StiffnessKind::Total => (
+            &[
+                ("N/mm", 1.0),
+                ("lbf/in", 4.4482216152605 / 25.4),
+                ("N/m", 1e-3),
+            ],
+            "N/mm, lbf/in, N/m",
+        ),
+    };
+    let obj = v.as_object().ok_or_else(|| {
+        format!(
+            "Give {what} like {{\"value\": 1, \"unit\": \"{}\"}}.",
+            example.split(',').next().unwrap_or("")
+        )
+    })?;
+    let value = obj
+        .get("value")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("The \"value\" of {what} is missing or is not a number."))?;
+    let unit = obj
+        .get("unit")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("The \"unit\" of {what} is missing. Use one of: {example}."))?;
+    let factor = units
+        .iter()
+        .find(|(u, _)| *u == unit)
+        .map(|(_, f)| *f)
+        .ok_or_else(|| format!("The unit '{unit}' does not fit {what}. Use one of: {example}."))?;
+    Ok(value * factor)
+}
+
+fn positive(value: f64, what: &str) -> Result<(), String> {
+    if value > 0.0 {
+        Ok(())
+    } else {
+        Err(format!("The {what} must be above zero."))
+    }
+}
+
+/// The total area (mm²) of the faces a target covers.
+fn target_area(project: &Project, target: &Target) -> Result<f64, String> {
+    let (part, ids): (PartId, Vec<FaceId>) = match target {
+        Target::Faces { part, faces } => (*part, faces.clone()),
+        Target::FaceGroup { group } => {
+            let g = project
+                .face_group(*group)
+                .ok_or_else(|| "That face group does not exist.".to_string())?;
+            (g.part, g.faces.clone())
+        }
+        _ => return Err("A total stiffness needs faces.".into()),
+    };
+    let area: f64 = project
+        .part(part)
+        .map(|p| {
+            p.faces
+                .iter()
+                .filter(|f| ids.contains(&f.id))
+                .map(|f| f.area)
+                .sum()
+        })
+        .unwrap_or(0.0);
+    if area > 0.0 {
+        Ok(area)
+    } else {
+        Err("The faces have no area to share the stiffness over.".into())
+    }
+}
+
+/// The axis of a torque from the `axis` argument.
+fn torque_axis(project: &Project, target: &Target, args: &Value) -> Result<Axis, String> {
+    let spec = present(args, "axis").ok_or_else(|| {
+        "A torque needs \"axis\": {\"from_face\": true} or {\"direction\": \"z\", \"point\": {...}}."
+            .to_string()
+    })?;
+    if spec.get("from_face").and_then(Value::as_bool) == Some(true) {
+        let (part, ids): (PartId, Vec<FaceId>) = match target {
+            Target::Faces { part, faces } => (*part, faces.clone()),
+            Target::FaceGroup { group } => {
+                let g = project
+                    .face_group(*group)
+                    .ok_or_else(|| "That face group does not exist.".to_string())?;
+                (g.part, g.faces.clone())
+            }
+            _ => return Err("The axis from a face needs faces.".into()),
+        };
+        let faces: Vec<&simplesim_core::Face> = project
+            .part(part)
+            .map(|p| p.faces.iter().filter(|f| ids.contains(&f.id)).collect())
+            .unwrap_or_default();
+        if let Some(flat) = faces
+            .iter()
+            .find(|f| f.kind != simplesim_core::FaceKind::Cylinder || f.axis.is_none())
+        {
+            return Err(format!(
+                "Face {} is not round, so it has no axis. Pick round faces only, or give \
+                 \"direction\" and \"point\" instead.",
+                flat.id.0
+            ));
+        }
+        let axes: Vec<Axis> = faces.iter().filter_map(|f| f.axis).collect();
+        let axis = axes
+            .first()
+            .copied()
+            .ok_or_else(|| "Pick a round face for the axis.".to_string())?;
+        let direction = axis
+            .direction
+            .normalized()
+            .ok_or_else(|| "The round face has no usable axis.".to_string())?;
+        for other in &axes[1..] {
+            let same_way = other
+                .direction
+                .normalized()
+                .is_some_and(|d| d.cross(direction).length() < 1e-6);
+            let offset = other.origin.minus(axis.origin);
+            if !same_way || offset.cross(direction).length() > 1e-3 {
+                return Err(
+                    "The round faces do not share one axis. Pick faces of one hole \
+                     or give \"direction\" and \"point\" instead."
+                        .into(),
+                );
+            }
+        }
+        return Ok(Axis {
+            origin: axis.origin,
+            direction,
+        });
+    }
+    let direction = match spec.get("direction").and_then(Value::as_str) {
+        Some("x" | "X") => Vec3::new(1.0, 0.0, 0.0),
+        Some("y" | "Y") => Vec3::new(0.0, 1.0, 0.0),
+        Some("z" | "Z") => Vec3::new(0.0, 0.0, 1.0),
+        _ => {
+            return Err("The axis \"direction\" must be \"x\", \"y\" or \"z\".".into());
+        }
+    };
+    let origin = match spec.get("point").filter(|v| !v.is_null()) {
+        Some(p) => vector(p, Quantity::Length, "the axis point")?,
+        None => Vec3::new(0.0, 0.0, 0.0),
+    };
+    Ok(Axis { origin, direction })
 }
 
 fn set_material(state: &mut State, args: &Value) -> ToolResult {

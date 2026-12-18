@@ -37,6 +37,17 @@ no new dependency.
 - UI: #159 fixture and load editors, #163 remote load, free-part setting, orthotropic.
 - Follow-ups: #164 (export criterion, colour-bar low end, wrong-part message).
 
+M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
+`EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
+(`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,
+`AddDisplacement`, `AddElastic`, `AddTorque`, `AddBearing`, new symbols in
+`view3d/symbols.rs` (`SymbolKind::{Hinge, Displacement, Spring, Torque, Bearing}`,
+`Symbol::new`). Screenshot hook: `SIMPLESIM_EDITOR=hinge|displacement|elastic|torque|bearing
+simplesim --screenshot out.bmp file.ssim` (first round face for hinge/torque/bearing, first
+flat face otherwise; example values filled in). Pictures: `docs/screenshots/m6-editor-*.png`.
+Symbols with text (`Symbol::label`, drawn by `view3d::symbols::draw_labels`). Open points: a 2D elastic support is per area only; the solver refuses these kinds until
+#152 / #153.
+
 Known follow-ups (not blocking):
 - M5: the single view's colour bar writes a tiny lowest value as "2.08e-5" (Compare's bar
   rounds it to the top value's decimals); use the same wording in the single view.

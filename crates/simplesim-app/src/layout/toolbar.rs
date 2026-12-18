@@ -103,7 +103,17 @@ pub fn groups() -> Vec<Group> {
                         items: vec![
                             button("Fixed", icons::ANCHOR, Some(Action::AddFixed)),
                             button("Roller", icons::ARROWS_HORIZONTAL, Some(Action::AddRoller)),
-                            button("Hinge", icons::CIRCLE_HALF, None),
+                            button("Hinge", icons::CIRCLE_HALF, Some(Action::AddHinge)),
+                            button(
+                                "Prescribed displacement",
+                                icons::ARROWS_OUT_CARDINAL,
+                                Some(Action::AddDisplacement),
+                            ),
+                            button(
+                                "Elastic support",
+                                icons::WAVE_SINE,
+                                Some(Action::AddElastic),
+                            ),
                         ],
                     },
                     Entry::Menu {
@@ -117,8 +127,8 @@ pub fn groups() -> Vec<Group> {
                                 icons::ARROW_FAT_LINE_DOWN,
                                 Some(Action::AddGravity),
                             ),
-                            button("Torque", icons::ARROW_CLOCKWISE, None),
-                            button("Bearing", icons::CIRCLE, None),
+                            button("Torque", icons::ARROW_CLOCKWISE, Some(Action::AddTorque)),
+                            button("Bearing", icons::CIRCLE, Some(Action::AddBearing)),
                             button("Remote load", icons::CROSSHAIR, None),
                         ],
                     },
@@ -254,6 +264,12 @@ pub fn greyed_labels() -> Vec<&'static str> {
 /// [`THREE_D_ONLY`](crate::editors::edges::THREE_D_ONLY) as their hover text.
 pub const THREE_D_ITEMS: [&str; 4] = ["Hinge", "Torque", "Bearing", "Remote load"];
 
+/// Whether a menu item can be used: it has an action, and it is not a 3D-only item in a
+/// 2D study.
+pub fn item_usable(item: &ToolButton, two_d: bool) -> bool {
+    item.action.is_some() && !(two_d && THREE_D_ITEMS.contains(&item.label))
+}
+
 /// The label a button shows: "Face group" becomes "Edge group" in a 2D study.
 pub fn shown_label(button: &ToolButton, two_d: bool) -> &'static str {
     if two_d && button.action == Some(Action::FaceGroup) {
@@ -329,8 +345,10 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
                 ui.menu_button(text, |ui| {
                     for item in items {
                         let text = RichText::new(format!("{} {}", item.icon, item.label));
+                        // 3D-only items are greyed in a 2D study.
+                        let usable = item_usable(item, two_d);
                         let clicked = ui
-                            .add_enabled(item.action.is_some(), Button::new(text))
+                            .add_enabled(usable, Button::new(text))
                             .on_disabled_hover_text(disabled_hint(item.label, two_d))
                             .clicked();
                         if clicked && let Some(action) = item.action {
@@ -359,7 +377,7 @@ mod tests {
     fn greyed_toolbar_buttons_are_exactly_the_coming_later_set() {
         let mut labels = greyed_labels();
         labels.sort_unstable();
-        let mut expected = vec!["Bearing", "Diagram", "Hinge", "Remote load", "Torque"];
+        let mut expected = vec!["Diagram", "Remote load"];
         expected.sort_unstable();
         assert_eq!(labels, expected);
     }
@@ -372,11 +390,47 @@ mod tests {
         }
         // Items that are only late, not 3D-only, keep the usual text.
         assert_eq!(disabled_hint("Diagram", true), COMING_LATER);
-        // Every 3D-only item is a greyed item of the toolbar.
-        let greyed = greyed_labels();
+        // Every 3D-only item is a toolbar item (active in 3D, greyed in 2D).
+        let all: Vec<&str> = groups()
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .flatten()
+            .flat_map(|e| match e {
+                Entry::Menu { items, .. } => items.iter().map(|i| i.label).collect::<Vec<_>>(),
+                Entry::Button(b) => vec![b.label],
+            })
+            .collect();
         for label in THREE_D_ITEMS {
-            assert!(greyed.contains(&label), "{label} should be greyed");
+            assert!(all.contains(&label), "{label} should be in the toolbar");
         }
+    }
+
+    #[test]
+    fn hinge_torque_bearing_are_greyed_in_2d_with_the_3d_only_hover() {
+        let items: Vec<ToolButton> = groups()
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .flatten()
+            .filter_map(|e| match e {
+                Entry::Menu { items, .. } => Some(items),
+                Entry::Button(_) => None,
+            })
+            .flatten()
+            .collect();
+        for label in ["Hinge", "Torque", "Bearing"] {
+            let item = items.iter().find(|i| i.label == label).unwrap();
+            assert!(item_usable(item, false), "{label} works in 3D");
+            assert!(!item_usable(item, true), "{label} is greyed in 2D");
+            assert_eq!(disabled_hint(label, true), "3D studies only");
+        }
+        // Displacement and elastic support work in both.
+        for label in ["Prescribed displacement", "Elastic support"] {
+            let item = items.iter().find(|i| i.label == label).unwrap();
+            assert!(item_usable(item, false) && item_usable(item, true));
+        }
+        // Remote load stays greyed in 3D too (it comes with #163).
+        let remote = items.iter().find(|i| i.label == "Remote load").unwrap();
+        assert!(!item_usable(remote, false));
     }
 
     #[test]
@@ -423,6 +477,11 @@ mod tests {
             "Force",
             "Pressure",
             "Gravity",
+            "Hinge",
+            "Prescribed displacement",
+            "Elastic support",
+            "Torque",
+            "Bearing",
             "Mesh",
             "Face group",
             "New study",

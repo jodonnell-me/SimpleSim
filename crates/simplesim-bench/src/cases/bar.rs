@@ -74,6 +74,7 @@ pub fn bar() -> Case {
         gated: true,
         sizes: [10.0, 5.0, 2.5],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

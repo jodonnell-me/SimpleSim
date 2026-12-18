@@ -6,7 +6,7 @@
 use egui::{Pos2, Rect, vec2};
 
 #[cfg(test)]
-use super::top_right::{CUBE_MARGIN, ISO_CONTENT, reserved_width};
+use super::top_right::{CUBE_RESERVE, ISO_CONTENT, reserved_width};
 
 /// Free space between the part information and the row.
 pub const GAP: f32 = 12.0;
@@ -98,7 +98,7 @@ mod tests {
         let a = area(1500.0);
         for buttons in [6.0_f32, 11.0, 14.0] {
             let row = vec2(buttons * 34.0, 22.0);
-            let p = place(a, info(a), row, CUBE_MARGIN);
+            let p = place(a, info(a), row, CUBE_RESERVE);
             assert!(!p.wrapped);
             let centre = rect(p, row).center().x;
             assert!((centre - a.center().x).abs() <= 1.0, "{buttons}: {centre}");
@@ -112,7 +112,7 @@ mod tests {
             let a = area(w);
             let i = info(a);
             let row = vec2(11.0 * 34.0, 22.0);
-            let p = place(a, i, row, CUBE_MARGIN);
+            let p = place(a, i, row, CUBE_RESERVE);
             assert!(!rect(p, row).intersects(i), "width {w}");
             assert!(rect(p, row).right() <= a.right() || p.wrapped);
             // Moved right of the information with its gap, or on its own line.
@@ -124,9 +124,27 @@ mod tests {
     fn the_section_panel_at_the_top_right_is_not_covered() {
         let a = area(1000.0);
         let row = vec2(11.0 * 34.0, 22.0);
-        let reserve = reserved_width(true, false);
+        let reserve = reserved_width(true, false, false);
         let p = place(a, info(a), row, reserve);
         assert!(p.wrapped || rect(p, row).right() <= a.right() - reserve);
+    }
+
+    #[test]
+    fn the_row_never_overlaps_the_corner_cube_when_no_panel_is_open() {
+        for w in [500.0_f32, 700.0, 900.0, 1100.0, 1500.0] {
+            let a = area(w);
+            let row = vec2(12.0 * 34.0, 22.0);
+            let reserve = reserved_width(false, false, true);
+            let p = place(a, info(a), row, reserve);
+            let cube = super::super::corner_cube::rect(a);
+            let r = rect(p, row);
+            // Wider than the space left of the cube (left edge wins): then it is the
+            // only case allowed to touch.
+            assert!(
+                !r.intersects(cube) || p.at.x <= a.left() + 6.01,
+                "width {w}: {r:?}"
+            );
+        }
     }
 
     #[test]
@@ -134,7 +152,7 @@ mod tests {
         for w in [900.0_f32, 1000.0, 1200.0, 1500.0] {
             let a = area(w);
             let row = vec2(12.0 * 34.0, 22.0);
-            let reserve = reserved_width(false, true);
+            let reserve = reserved_width(false, true, false);
             assert!(reserve > ISO_CONTENT);
             let p = place(a, info(a), row, reserve);
             assert!(
@@ -152,9 +170,9 @@ mod tests {
         let a = area(560.0);
         let row = vec2(380.0, 22.0);
         for reserve in [
-            CUBE_MARGIN,
-            reserved_width(true, false),
-            reserved_width(false, true),
+            CUBE_RESERVE,
+            reserved_width(true, false, false),
+            reserved_width(false, true, false),
         ] {
             let p = place(a, info(a), row, reserve);
             assert!(p.wrapped, "reserve {reserve}");
@@ -175,7 +193,7 @@ mod tests {
             .iter()
             .map(|w| {
                 let row = vec2(*w, 22.0);
-                overlay_anchor(a, i, place(a, i, row, CUBE_MARGIN), 22.0)
+                overlay_anchor(a, i, place(a, i, row, CUBE_RESERVE), 22.0)
             })
             .collect();
         assert!(anchors.windows(2).all(|p| p[0] == p[1]));

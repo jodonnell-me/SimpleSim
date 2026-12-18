@@ -110,6 +110,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     crate::results::draw_overlays(app, ui, area);
     crate::layout::section_panel::show(app, &ctx, area);
     crate::layout::iso_panel::show(app, &ctx, area);
+    crate::layout::corner_cube::show(app, &ctx, area);
     crate::diagram::show(app, &ctx);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -138,7 +139,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     // The row's size is measured while it is drawn and used for the next frame.
     let size_id = heads_up_row::size_id();
     let measured: Option<egui::Vec2> = ctx.data(|d| d.get_temp(size_id));
-    let reserved = top_right::reserved_width(app.view.section_on, app.view.iso_open);
+    let reserved = top_right::reserved_width(
+        app.view.section_on,
+        app.view.iso_open,
+        !crate::layout::corner_cube::hidden(app),
+    );
     let guess = measured.unwrap_or(vec2(0.0, 24.0));
     let placed = heads_up_row::place(area, info, guess, reserved);
     let row_rect = ui

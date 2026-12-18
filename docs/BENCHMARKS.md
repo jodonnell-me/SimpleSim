@@ -79,6 +79,25 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | `hinge-torsion` | Ring r 10 to 20 mm, 10 mm long; hinge in the bore, outside fixed, rollers on the ends | torque 100 000 N·mm on the bore | bore turn u_θ(a) = T/(4πμh)(1/a − a/b²) = 7.7588e-4 mm |
    | `hinge-lame` | Quarter of the same ring; hinge in the bore, rollers on the cuts and ends | 100 MPa outside | u_r(b) = −3.5455e-3 mm, hoop at bore −54.545 MPa (plane strain, u_r(a) = 0) |
 
+   `hinge-torsion` runs its fine mesh (1.5 mm) in the nightly benchmarks only
+   (`Case::fine_level`), to keep the pull-request run under its 60 s budget; at the
+   pull-request level it is gated on the coarse, medium and automatic meshes, and the
+   report shows "fine mesh runs nightly only". The `elastic-*` cases are exact on any mesh,
+   so they use coarse meshes. No band or reference value changed.
+
+7. **Parts without enough fixtures** (M6, issue #157; `crates/simplesim-solver/tests/free_parts.rs`),
+   every pull request, gated (Tet10 / Tri6; Tet4 / Tri3 printed). Answers from statics and
+   d'Alembert's principle (the part accelerates as a rigid body, −ρa acts as a load); the
+   rigid-body mass properties of a uniform bar (m, J_c = m (L² + h²)/12) are textbook
+   dynamics (Meriam & Kraige, *Engineering Mechanics: Dynamics* — table to be checked).
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | Free bar, inertia relief | Bar 100 × 10 × 10 mm, no supports, steel ρ = 7.85e-9 t/mm³ | 10 000 N pull on x = 0 (−X) | σxx(x) = (F/A)(1 − x/L) at every node, within 0.5 % of F/A (exact field: measured 3e-13); a = F/(ρV); hold points ≤ 1e-6 of the load |
+   | Free bar, both methods | Same bar | 10 000 N at each end, opposite | σxx = F/A = 100 MPa within 0.5 % of the fixed model; soft-spring share < 0.1 % |
+   | Off-centre load, inertia relief | Same bar (Tet10 40 × 8 × 8); 2D strip 100 × 10 × 2 mm (Tri6 80 × 16) | 500 N (3D) / 200 N (2D) across the bar at its end | α = M_c / J_c to 1e-9; bending moment within 3 % and shear within 2 % of their largest values (beam statics with the inertia loads); mid-span top fibre within 5 % of M c / I |
+   | 2D and axisymmetric free strip / tube | Plane stress strip 100 × 10 × 2 mm; tube r 50–60 mm, 100 mm long | pull at one end (inertia relief) or both ends (soft springs) | σ = (F/A)(1 − x/L) or F/A within 0.5 % |
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

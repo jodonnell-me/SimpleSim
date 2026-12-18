@@ -89,6 +89,7 @@ pub fn cook() -> Case {
         gated: true,
         sizes: [8.0, 4.0, 2.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

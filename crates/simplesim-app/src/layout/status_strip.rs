@@ -145,6 +145,7 @@ mod tests {
         let checks = SolveChecks {
             residual: 0.0,
             force_balance: 0.0,
+            ..Default::default()
         };
         assert_eq!(checks_text(&checks), "Checks: all OK");
     }
@@ -154,11 +155,13 @@ mod tests {
         let one = SolveChecks {
             residual: 0.0,
             force_balance: 0.5,
+            ..Default::default()
         };
         assert_eq!(checks_text(&one), "Checks: \u{26a0} 1 warning");
         let two = SolveChecks {
             residual: 1.0,
             force_balance: 0.5,
+            ..Default::default()
         };
         assert_eq!(checks_text(&two), "Checks: \u{26a0} 2 warnings");
     }
@@ -168,6 +171,7 @@ mod tests {
         let checks = SolveChecks {
             residual: 0.0,
             force_balance: 0.0,
+            ..Default::default()
         };
         let hover = checks_hover(&checks);
         let lines: Vec<&str> = hover.lines().collect();

@@ -186,6 +186,10 @@ impl SimpleSimApp {
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
                 | Action::PlotFactorOfSafety
+                | Action::PlotPrincipalP1
+                | Action::PlotPrincipalP2
+                | Action::PlotPrincipalP3
+                | Action::PlotTresca
                 | Action::PlotMeshQuality => self.run_action(action),
                 Action::ToggleSection => {
                     let on = !self.view.section_on;

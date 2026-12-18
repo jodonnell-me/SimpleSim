@@ -11,6 +11,7 @@ use std::task::{Context, Poll, Waker};
 
 use egui_wgpu::wgpu;
 use simplesim_core::run::DisplayMesh;
+use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Command, PartId, StepFile};
 
 use crate::document::Document;
@@ -204,6 +205,8 @@ fn load(input: Option<&Path>) -> Result<Loaded, String> {
 pub struct LegendSpec {
     /// The plot whose colours are shown.
     pub plot: Plot,
+    /// The colour bar's title (`plots::legend_title`).
+    pub title: String,
     /// The colour range (low, high).
     pub range: [f64; 2],
     /// "Shown 250× larger" and the like, when the deformed shape is drawn.
@@ -291,6 +294,7 @@ pub fn draw_legend(
                 &painter,
                 screen,
                 spec.plot,
+                &spec.title,
                 spec.range,
                 ColorMap::Viridis,
                 false,
@@ -380,18 +384,6 @@ pub fn deformed_from_env(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
-/// The plot asked for by the screenshot hook `SIMPLESIM_PLOT`: `von-mises` (the default),
-/// `displacement`, `safety` or `mesh-quality`. `None` for any other text.
-pub fn plot_from_env(value: Option<&str>) -> Option<Plot> {
-    match value.map(str::trim) {
-        None | Some("") | Some("von-mises") => Some(Plot::VonMises),
-        Some("displacement") => Some(Plot::Displacement),
-        Some("safety") => Some(Plot::FactorOfSafety),
-        Some("mesh-quality") | Some("quality") => Some(Plot::MeshQuality),
-        Some(_) => None,
-    }
-}
-
 /// The legend of a solved picture. The colour bar is always drawn. With `deformed`, the view
 /// shows the deformed shape at the suggested scale and the
 /// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
@@ -399,30 +391,60 @@ pub fn legend_for_results(
     results: &simplesim_core::run::RunResults,
     view: &mut ViewState,
     deformed: bool,
-) -> Option<LegendSpec> {
-    legend_for_plot(results, view, deformed, Plot::VonMises)
-}
-
-/// Like [`legend_for_results`] for any plot.
-pub fn legend_for_plot(
-    results: &simplesim_core::run::RunResults,
-    view: &mut ViewState,
-    deformed: bool,
     plot: Plot,
+    criterion: FosCriterion,
 ) -> Option<LegendSpec> {
     view.show_deformed = deformed;
     if deformed {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(results));
     }
-    plots::plot_data(results, plot).map(|data| LegendSpec {
+    plots::plot_data(results, plot, criterion).map(|data| LegendSpec {
         plot,
+        title: plots::legend_title(plot, criterion),
         range: data.range,
         deform: deformed.then(|| plots::deform_label(view.deform_scale)),
     })
 }
 
+/// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
+/// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos` or `mesh-quality`, ignoring case.
+pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
+    let Some(text) = text else {
+        return Ok(Plot::VonMises);
+    };
+    match text.trim().to_ascii_lowercase().as_str() {
+        "" | "von-mises" | "vm" => Ok(Plot::VonMises),
+        "displacement" => Ok(Plot::Displacement),
+        "p1" => Ok(Plot::PrincipalP1),
+        "p2" => Ok(Plot::PrincipalP2),
+        "p3" => Ok(Plot::PrincipalP3),
+        "tresca" => Ok(Plot::Tresca),
+        "fos" => Ok(Plot::FactorOfSafety),
+        "mesh-quality" | "quality" => Ok(Plot::MeshQuality),
+        _ => Err(format!(
+            "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos or mesh-quality."
+        )),
+    }
+}
+
+/// The criterion named by the `SIMPLESIM_FOS` hook (the command-line names, see
+/// `FosCriterion::cli_name`); von Mises when unset.
+pub fn criterion_from_text(text: Option<&str>) -> Result<FosCriterion, String> {
+    match text {
+        None => Ok(FosCriterion::default()),
+        Some(t) => FosCriterion::from_cli_name(t).ok_or_else(|| {
+            format!(
+                "'{t}' is not a criterion. Use {}.",
+                FosCriterion::ALL.map(FosCriterion::cli_name).join(", ")
+            )
+        }),
+    }
+}
+
 /// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first,
-/// the von Mises results are drawn with the colour legend at true size. With the environment
+/// the von Mises results are drawn with the colour legend at true size
+/// (`SIMPLESIM_PLOT` picks another plot and `SIMPLESIM_FOS` the factor-of-safety
+/// criterion). With the environment
 /// hook `SIMPLESIM_DEFORMED=1` the deformed shape is shown at the suggested scale with its
 /// "Shown N× larger" label.
 pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> {
@@ -486,21 +508,30 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             &control,
         )
         .map_err(|e| e.to_string())?;
-        let plot_text = std::env::var("SIMPLESIM_PLOT").ok();
-        let plot = plot_from_env(plot_text.as_deref()).ok_or_else(|| {
-            "SIMPLESIM_PLOT must be von-mises, displacement, safety or mesh-quality.".to_string()
-        })?;
+        let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
+        let criterion = criterion_from_text(std::env::var("SIMPLESIM_FOS").ok().as_deref())?;
+        if plot == Plot::FactorOfSafety {
+            criterion
+                .check(&results.strengths())
+                .map_err(|e| e.to_string())?;
+        }
+        view.set_results(plots::build_view(
+            &results,
+            plot,
+            criterion,
+            ColorMap::Viridis,
+        ));
         // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
         let phase = crate::view3d::animation::phase_from_env(
             std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
         );
-        view.set_results(plots::build_view(&results, plot, ColorMap::Viridis));
-        legend_spec = legend_for_plot(
+        legend_spec = legend_for_results(
             &results,
             &mut view,
             phase.is_some()
                 || deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
             plot,
+            criterion,
         );
         if let Some(phase) = phase {
             view.animate = true;
@@ -714,6 +745,7 @@ mod tests {
         };
         let spec = LegendSpec {
             plot: Plot::VonMises,
+            title: Plot::VonMises.legend_title().into(),
             range: [0.0, 250.0],
             deform: None,
         };
@@ -749,6 +781,8 @@ mod tests {
             stress: vec![],
             von_mises: vec![1.0, 2.0],
             yield_strength: None,
+            ultimate_strength: None,
+            compressive_strength: None,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
             checks: Default::default(),
@@ -761,12 +795,26 @@ mod tests {
         assert!(!deformed_from_env(None));
         // Default: true size, colour bar only, no label.
         let mut view = ViewState::new();
-        let plain = legend_for_results(&results, &mut view, deformed_from_env(None)).unwrap();
+        let plain = legend_for_results(
+            &results,
+            &mut view,
+            deformed_from_env(None),
+            Plot::VonMises,
+            FosCriterion::VonMises,
+        )
+        .unwrap();
         assert_eq!(plain.deform, None);
         assert!(!view.show_deformed);
         // With SIMPLESIM_DEFORMED=1: the deformed shape and its label.
         let mut view = ViewState::new();
-        let shown = legend_for_results(&results, &mut view, deformed_from_env(Some("1"))).unwrap();
+        let shown = legend_for_results(
+            &results,
+            &mut view,
+            deformed_from_env(Some("1")),
+            Plot::VonMises,
+            FosCriterion::VonMises,
+        )
+        .unwrap();
         assert!(view.show_deformed);
         assert!(
             shown
@@ -774,6 +822,26 @@ mod tests {
                 .as_deref()
                 .is_some_and(|t| t.starts_with("Shown"))
         );
+    }
+
+    #[test]
+    fn plot_and_criterion_hooks() {
+        assert_eq!(plot_from_text(None), Ok(Plot::VonMises));
+        assert_eq!(plot_from_text(Some("P1")), Ok(Plot::PrincipalP1));
+        assert_eq!(plot_from_text(Some("p3")), Ok(Plot::PrincipalP3));
+        assert_eq!(plot_from_text(Some("tresca")), Ok(Plot::Tresca));
+        assert_eq!(plot_from_text(Some("fos")), Ok(Plot::FactorOfSafety));
+        assert!(
+            plot_from_text(Some("hoop"))
+                .unwrap_err()
+                .contains("not a plot")
+        );
+        assert_eq!(criterion_from_text(None), Ok(FosCriterion::VonMises));
+        assert_eq!(
+            criterion_from_text(Some("mohr-coulomb")),
+            Ok(FosCriterion::MohrCoulomb)
+        );
+        assert!(criterion_from_text(Some("x")).is_err());
     }
 
     #[test]
@@ -789,6 +857,7 @@ mod tests {
         let mut without = blank();
         let plain_spec = LegendSpec {
             plot: Plot::VonMises,
+            title: Plot::VonMises.legend_title().into(),
             range: [0.0, 250.0],
             deform: None,
         };
@@ -898,13 +967,8 @@ mod tests {
     }
 
     #[test]
-    fn the_plot_hook_names_the_plots() {
-        assert_eq!(plot_from_env(None), Some(Plot::VonMises));
-        assert_eq!(
-            plot_from_env(Some("displacement")),
-            Some(Plot::Displacement)
-        );
-        assert_eq!(plot_from_env(Some("mesh-quality")), Some(Plot::MeshQuality));
-        assert_eq!(plot_from_env(Some("nonsense")), None);
+    fn the_plot_hook_knows_mesh_quality() {
+        assert_eq!(plot_from_text(Some("mesh-quality")), Ok(Plot::MeshQuality));
+        assert_eq!(plot_from_text(Some("Quality")), Ok(Plot::MeshQuality));
     }
 }

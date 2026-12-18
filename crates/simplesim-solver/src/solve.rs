@@ -9,6 +9,7 @@
 use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
+use crate::free_parts::{self, FreePartsUsed};
 use crate::hinge::{self, HingeAxis};
 use crate::loads::{self, EdgeMap, FaceLoad};
 use crate::ordering::{self, NodeGraph};
@@ -22,7 +23,7 @@ use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
     Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
-    ForceDistribution, Load, LoadKind, Material, Target,
+    ForceDistribution, FreeParts, Load, LoadKind, Material, Target,
 };
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -289,6 +290,17 @@ pub fn solve_with_extra_constraints(
     extra: &[(usize, usize)],
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
+    solve_inner(input, extra, FreeParts::Stop, control)
+}
+
+/// The body of every solve: [`solve_with_extra_constraints`] with the study's "Parts
+/// without enough fixtures" setting `free` (see `free_parts`).
+pub(crate) fn solve_inner(
+    input: &SolveInput,
+    extra: &[(usize, usize)],
+    free: FreeParts,
+    control: &RunControl,
+) -> Result<SolvedFields, SolveError> {
     check_cancel(control)?;
     if let Some(message) = crate::unsupported::input_refusal(input.material, input.loads) {
         return Err(SolveError::NotSupported(message));
@@ -296,7 +308,7 @@ pub fn solve_with_extra_constraints(
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
     if let Some(frame) = &mesh.plane {
-        return crate::solve2d::solve_2d(input, frame, extra, control);
+        return crate::solve2d::solve_2d(input, frame, extra, free, control);
     }
     if input.dimension.is_2d() {
         return Err(SolveError::NotSupported(
@@ -456,18 +468,13 @@ pub fn solve_with_extra_constraints(
         cons.add(node, e, 0.0, None)?;
         any_fixture = true;
     }
-    if !any_fixture {
+    if !any_fixture && free.is_stop() {
         return Err(SolveError::NoFixtures);
     }
-    let frames = cons.into_frames();
-
-    // Before any equations are built: do the supports hold the part against all six
-    // rigid-body motions? (The check after solving below stays as a backstop.)
-    let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
-    if let Some(message) =
-        checks::free_motion_message(&mesh.nodes, &frames, &spring_blocks, &hinges)
+    if free == FreeParts::InertiaRelief
+        && let Some(refusal) = free_parts::inertia_relief_refusal(input, any_fixture)
     {
-        return Err(SolveError::FreeMotion(message));
+        return Err(refusal);
     }
 
     // Loads.
@@ -570,6 +577,47 @@ pub fn solve_with_extra_constraints(
         }
     }
 
+    // Parts without enough fixtures (see `free_parts`): inertia loads and a 3-2-1 hold,
+    // or soft springs in their own support slot after the fixtures'.
+    let applied = f.clone();
+    let mut relief = None;
+    let soft_slot = input.fixtures.len();
+    match free {
+        FreeParts::Stop => {}
+        FreeParts::InertiaRelief => {
+            let r = free_parts::inertia_relief_3d(&mesh.nodes, &conn, nn, m.density, &f)?;
+            for (v, add) in f.iter_mut().zip(&r.loads) {
+                *v += add;
+            }
+            for &(node, dir) in &r.holds {
+                cons.add(node, dir, 0.0, None)?;
+            }
+            relief = Some(r);
+        }
+        FreeParts::SoftSprings => {
+            let k = free_parts::soft_spring_stiffness(m.youngs_modulus * part_size, n_nodes);
+            springs.extend(free_parts::soft_springs(
+                n_nodes,
+                &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                k,
+                soft_slot,
+            ));
+        }
+    }
+    let frames = cons.into_frames();
+
+    // Before any equations are built: do the supports hold the part against all six
+    // rigid-body motions? (The check after solving below stays as a backstop.) Skipped
+    // when soft springs or inertia relief hold the part.
+    if free.is_stop() {
+        let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
+        if let Some(message) =
+            checks::free_motion_message(&mesh.nodes, &frames, &spring_blocks, &hinges)
+        {
+            return Err(SolveError::FreeMotion(message));
+        }
+    }
+
     let element_count = mesh.tets.len();
     let coords = |nodes: &[usize]| -> [Point; MAX_NN] {
         let mut x = [[0.0; 3]; MAX_NN];
@@ -594,7 +642,11 @@ pub fn solve_with_extra_constraints(
             })
         },
         control,
-    )?;
+    )
+    .map_err(|e| match (e, free) {
+        (SolveError::FreeToMove, FreeParts::SoftSprings) => free_parts::soft_springs_cannot_hold(),
+        (e, _) => e,
+    })?;
     check_cancel(control)?;
     set_stage(control, Stage::Stresses, 0.85);
 
@@ -650,14 +702,41 @@ pub fn solve_with_extra_constraints(
         })
         .collect();
     let vm = stress.iter().map(von_mises).collect();
-    let (reaction_total, support_reactions, force_scale) = reactions_with_springs(
-        &frames,
-        &springs,
-        &u,
-        &mut internal,
-        &f,
-        input.fixtures.len(),
-    );
+    let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings);
+    let (mut reaction_total, mut support_reactions, force_scale) =
+        reactions_with_springs(&frames, &springs, &u, &mut internal, &f, slots);
+    let mut free_used = None;
+    match (&relief, free) {
+        (Some(r), _) => {
+            // The inertia loads count with the reactions: applied + reactions + inertia = 0.
+            for n in 0..n_nodes {
+                for k in 0..3 {
+                    reaction_total[k] += r.loads[3 * n + k];
+                }
+            }
+            free_used = Some(FreePartsUsed::InertiaRelief {
+                support_share: free_parts::hold_share(&r.holds, &internal, &f, &applied),
+                acceleration: r.acceleration,
+                angular_acceleration: r.angular,
+            });
+        }
+        (None, FreeParts::SoftSprings) => {
+            support_reactions.truncate(input.fixtures.len());
+            let soft: Vec<Spring> = springs
+                .iter()
+                .filter(|s| s.owner == soft_slot)
+                .cloned()
+                .collect();
+            let (fs, _) = springs::spring_forces(&soft, &u, n_dof, 0);
+            let (rigid_motion, elastic_motion) = free_parts::rigid_split_3d(&mesh.nodes, &u);
+            free_used = Some(FreePartsUsed::SoftSprings {
+                spring_share: free_parts::spring_share(&fs, &applied),
+                rigid_motion,
+                elastic_motion,
+            });
+        }
+        _ => {}
+    }
     let support_moments = crate::reactions::fixture_moments(
         &frames,
         &springs,
@@ -668,6 +747,11 @@ pub fn solve_with_extra_constraints(
         input.fixtures.len(),
     );
     let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let mut checks = checks::make_checks(
+        residual,
+        checks::force_balance(applied_total, reaction_total, force_scale),
+    );
+    checks.free_parts = free_used;
     Ok(SolvedFields {
         displacement,
         stress,
@@ -677,10 +761,7 @@ pub fn solve_with_extra_constraints(
         reaction_total,
         applied_total,
         support_reactions,
-        checks: checks::make_checks(
-            residual,
-            checks::force_balance(applied_total, reaction_total, force_scale),
-        ),
+        checks,
     })
 }
 

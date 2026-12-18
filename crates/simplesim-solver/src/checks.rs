@@ -344,6 +344,7 @@ pub(crate) fn make_checks(residual: f64, force_balance: f64) -> SolveChecks {
     SolveChecks {
         residual,
         force_balance,
+        free_parts: None,
     }
 }
 

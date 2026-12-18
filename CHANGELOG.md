@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- The buttons along the top of the 3D view are now **centred** on the view; on a narrow window they move right (or onto their own line) instead of covering the part information. The top right stays free.
 - **Remote load / mass** in the Load ▾ menu (3D studies; greyed in 2D with "3D studies only"): pick faces, type the point, a force, a moment and an optional mass (kg, or lb in inch units), and choose the connection, **Rigid** (default) or **Flexible**. OK is one undo step; double-click the load in the work tree to change it. The 3D view draws a purple point with a line to each picked face. A run is refused with a plain message until the solver handles it.
 - **Parts without enough fixtures** (Run ▾ menu, for the active study): Stop and say what is missing (default), Add soft springs, or Balance with inertia (inertia relief). Each change is one undo step. When a run used soft springs or inertia relief, the status strip says so while the results are current.
 - **Materials tab → New material → Orthotropic**: E1, E2, E3, G12, G13, G23, ν12, ν13, ν23 with a short plain hint under each value, plus density and strengths. Impossible values are refused with a plain message. An orthotropic material shows its E1, E2 and E3 in the list, and is no longer mistaken for an ordinary material that has the same E1.

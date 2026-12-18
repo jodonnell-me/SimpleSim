@@ -46,6 +46,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     let draft = app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
+    let dimension = results.dimension;
     let current = app.results.plots().current();
     let criterion = app.results.criterion();
     let data = plots::plot_data(results, current, criterion);
@@ -73,6 +74,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if let Some(data) = &data {
         ui.label(plots::summary(current, data));
     }
+    if let Some(note) = crate::results::plane2d::results_note(dimension) {
+        ui.label(RichText::new(note).weak());
+    }
     if current == Plot::FactorOfSafety {
         ui.label(RichText::new(format!("Criterion: {}", criterion.label())).weak());
     }
@@ -81,7 +85,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.label("Plots in the cycle");
     let mut on = true;
     ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
-    for plot in Plot::ALL.into_iter().filter(|p| *p != Plot::VonMises) {
+    // Only the plots of this kind of study (the 2D stress plots only for 2D results).
+    let applies = |p: &Plot| *p != Plot::VonMises && p.applies_to(dimension);
+    let is_2d = dimension.is_2d();
+    for plot in Plot::ALL.into_iter().filter(applies) {
         let mut ticked = app.results.plots().is_ticked(plot);
         let problem = app.results.unavailable_reason(plot);
         let enabled = problem.is_none();
@@ -126,7 +133,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         );
         if ui
             .button("Re-run at high quality")
-            .on_hover_text("Switch the mesh to Tet10 (high quality) and run again")
+            .on_hover_text(if is_2d {
+                "Switch the mesh to Tri6 (high quality) and run again"
+            } else {
+                "Switch the mesh to Tet10 (high quality) and run again"
+            })
             .clicked()
         {
             app.rerun_high_quality();

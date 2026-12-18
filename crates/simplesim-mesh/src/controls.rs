@@ -1,0 +1,254 @@
+//! Local mesh controls (`MeshSettings::controls`) as Gmsh size fields.
+//!
+//! Each control becomes one size field and the smallest of all of them (and of the 2D
+//! automatic spots) is the background size:
+//!
+//! * **Faces (3D) or edges (2D):** a `Distance` field from the picked entities and a
+//!   `Threshold` field on it: the control's size at the entity, growing linearly with the
+//!   distance to the overall size.
+//! * **Sphere (a circle on a 2D section) and box (a rectangle):** a `Ball` or `Box`
+//!   field: the control's size inside, growing linearly outside. Coordinates are world
+//!   coordinates in mm; on a 2D section the plane cuts the ball or box, so a ball is a
+//!   circle and a box a rectangle there.
+//!
+//! Growth: the control's `growth` is the ratio of neighbouring element sizes. An element
+//! of size `h` at distance `d` has a neighbour about `h` further out, so the size follows
+//! `h(d) = size + (growth - 1) d` and reaches the overall size `G` at the distance
+//! `(G - size) / (growth - 1)` (the Threshold's `DistMax`, the Ball and Box `Thickness`).
+//! The size is linear in the distance, a first-order model of the growth rate, not an
+//! exact guarantee on every element.
+//!
+//! Sizes are never silently changed: a control finer than the smallest allowed element
+//! size is made as fine as that allows and a note says so; a control that is not finer
+//! than the overall size has no effect and a note says so.
+
+use simplesim_core::{EdgeId, FaceId, MeshControl, MeshRegion, MeshSettings, PartId, Target};
+
+use crate::MeshError;
+use crate::session::Session;
+
+/// What the controls may refer to.
+pub(crate) enum Scope {
+    /// A 3D part: its id and the Gmsh surface tags (a face's id is its tag).
+    Volume { part: PartId, surfaces: Vec<i32> },
+    /// A 2D section: its id and its edges' ids with their Gmsh curve tags.
+    Section {
+        section: simplesim_core::SectionId,
+        edges: Vec<(EdgeId, i32)>,
+    },
+}
+
+/// The smallest element size (mm) to give Gmsh: the user's `min_size`, or by default a
+/// tenth of the overall `size`, lowered to the finest control so that a control is never
+/// silently held back by the default. With an explicit `min_size`, a finer control is
+/// kept to it and a note says so ([`add_fields`]).
+pub(crate) fn effective_min_size(settings: &MeshSettings, size: f64) -> f64 {
+    let base = settings.min_size.unwrap_or(size / 10.0).min(size);
+    if settings.min_size.is_some() {
+        return base;
+    }
+    settings
+        .controls
+        .iter()
+        .map(|c| c.size)
+        .filter(|s| *s > 0.0 && s.is_finite())
+        .fold(base, f64::min)
+}
+
+/// Add one size field per control and return their tags (for [`set_background`]).
+/// `size` is the overall element size and `min_size` the smallest allowed (see
+/// [`effective_min_size`]); notes about controls that had to be adjusted or have no
+/// effect go to `notes`.
+pub(crate) fn add_fields(
+    s: &mut Session,
+    scope: &Scope,
+    controls: &[MeshControl],
+    size: f64,
+    min_size: f64,
+    notes: &mut Vec<String>,
+) -> Result<Vec<f64>, MeshError> {
+    let mut fields = Vec::new();
+    for (i, c) in controls.iter().enumerate() {
+        let label = format!("Mesh control {}", i + 1);
+        if !(c.size > 0.0 && c.size.is_finite() && c.growth > 1.0 && c.growth.is_finite()) {
+            return Err(MeshError::Input(format!(
+                "{label} needs an element size above zero and a growth rate above 1."
+            )));
+        }
+        let mut inner = c.size;
+        if inner < min_size {
+            notes.push(format!(
+                "{label} asks for {} mm elements, but the smallest allowed element size is {} mm, so it uses that.",
+                c.size, min_size
+            ));
+            inner = min_size;
+        }
+        if inner >= size {
+            notes.push(format!(
+                "{label} asks for {} mm elements, which is not finer than the overall size of {} mm, so it has no effect.",
+                c.size, size
+            ));
+            continue;
+        }
+        let reach = (size - inner) / (c.growth - 1.0);
+        let field = match &c.region {
+            MeshRegion::Target { target } => {
+                let (dim, tags) = entity_tags(scope, target, &label)?;
+                distance_threshold(s, dim, &tags, inner, size, reach)?
+            }
+            MeshRegion::Sphere { centre, radius } => {
+                let f = s.field_add("Ball")?;
+                s.field_set_number(f, "Radius", *radius)?;
+                s.field_set_number(f, "Thickness", reach)?;
+                s.field_set_number(f, "VIn", inner)?;
+                s.field_set_number(f, "VOut", size)?;
+                s.field_set_number(f, "XCenter", centre.x)?;
+                s.field_set_number(f, "YCenter", centre.y)?;
+                s.field_set_number(f, "ZCenter", centre.z)?;
+                f
+            }
+            MeshRegion::Box { min, max } => {
+                let f = s.field_add("Box")?;
+                s.field_set_number(f, "Thickness", reach)?;
+                s.field_set_number(f, "VIn", inner)?;
+                s.field_set_number(f, "VOut", size)?;
+                s.field_set_number(f, "XMin", min.x)?;
+                s.field_set_number(f, "XMax", max.x)?;
+                s.field_set_number(f, "YMin", min.y)?;
+                s.field_set_number(f, "YMax", max.y)?;
+                s.field_set_number(f, "ZMin", min.z)?;
+                s.field_set_number(f, "ZMax", max.z)?;
+                f
+            }
+        };
+        fields.push(f64::from(field));
+    }
+    Ok(fields)
+}
+
+/// Make the smallest of `fields` Gmsh's background size. Nothing is set without fields.
+pub(crate) fn set_background(s: &mut Session, fields: &[f64]) -> Result<(), MeshError> {
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let min = s.field_add("Min")?;
+    s.field_set_numbers(min, "FieldsList", fields)?;
+    s.field_set_as_background(min)
+}
+
+/// The entity dimension and Gmsh tags a target stands for, checked against the scope.
+fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<i32>), MeshError> {
+    match (scope, target) {
+        (Scope::Volume { part, surfaces }, Target::Faces { part: p, faces }) => {
+            if p != part {
+                return Err(MeshError::Input(format!(
+                    "{label} is on faces of another part."
+                )));
+            }
+            if faces.is_empty() {
+                return Err(MeshError::Input(format!(
+                    "{label} has no faces. Pick the faces to refine."
+                )));
+            }
+            let mut tags = Vec::with_capacity(faces.len());
+            for FaceId(f) in faces {
+                let tag = i32::try_from(*f).unwrap_or(-1);
+                if !surfaces.contains(&tag) {
+                    return Err(MeshError::Input(format!(
+                        "{label} uses face {f}, which is not on this part."
+                    )));
+                }
+                tags.push(tag);
+            }
+            Ok((2, tags))
+        }
+        (
+            Scope::Section { section, edges },
+            Target::Edges {
+                section: sec,
+                edges: ids,
+            },
+        ) => {
+            if sec != section {
+                return Err(MeshError::Input(format!(
+                    "{label} is on edges of another 2D shape."
+                )));
+            }
+            if ids.is_empty() {
+                return Err(MeshError::Input(format!(
+                    "{label} has no edges. Pick the edges to refine."
+                )));
+            }
+            let mut tags = Vec::with_capacity(ids.len());
+            for id in ids {
+                match edges.iter().find(|(e, _)| e == id) {
+                    Some((_, tag)) => tags.push(*tag),
+                    None => {
+                        return Err(MeshError::Input(format!(
+                            "{label} uses edge {}, which is not on this 2D shape.",
+                            id.0,
+                        )));
+                    }
+                }
+            }
+            Ok((1, tags))
+        }
+        (Scope::Volume { .. }, Target::Edges { .. } | Target::EdgeGroup { .. }) => {
+            Err(MeshError::Input(format!(
+                "{label} is on edges, but a 3D study refines faces."
+            )))
+        }
+        (Scope::Section { .. }, Target::Faces { .. } | Target::FaceGroup { .. }) => {
+            Err(MeshError::Input(format!(
+                "{label} is on faces, but a 2D study refines edges."
+            )))
+        }
+        (_, Target::FaceGroup { .. } | Target::EdgeGroup { .. }) => Err(MeshError::Input(format!(
+            "{label} is on a group; look the group up first (Project::resolve_mesh_settings)."
+        ))),
+        (_, Target::Body) => Err(MeshError::Input(format!(
+            "{label} needs faces or edges, a sphere or a box."
+        ))),
+    }
+}
+
+/// A Distance field from the entities and a Threshold on it: `inner` at the entity,
+/// `outer` from `reach` mm away.
+fn distance_threshold(
+    s: &mut Session,
+    dim: i32,
+    tags: &[i32],
+    inner: f64,
+    outer: f64,
+    reach: f64,
+) -> Result<i32, MeshError> {
+    // Enough sample points that the distance to the nearest one is a small fraction of
+    // the element size.
+    let mut longest: f64 = 0.0;
+    for &t in tags {
+        let (lo, hi) = s.bounding_box(dim, t)?;
+        let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        longest = longest.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+    }
+    let cap = if dim == 2 { 400.0 } else { 4000.0 };
+    let sampling = (2.0 * longest * 1.6 / inner).ceil().clamp(20.0, cap);
+    let dist = s.field_add("Distance")?;
+    let list = tags.iter().map(|t| f64::from(*t)).collect::<Vec<_>>();
+    s.field_set_numbers(
+        dist,
+        if dim == 2 {
+            "SurfacesList"
+        } else {
+            "CurvesList"
+        },
+        &list,
+    )?;
+    s.field_set_number(dist, "Sampling", sampling)?;
+    let th = s.field_add("Threshold")?;
+    s.field_set_number(th, "InField", f64::from(dist))?;
+    s.field_set_number(th, "SizeMin", inner)?;
+    s.field_set_number(th, "SizeMax", outer)?;
+    s.field_set_number(th, "DistMin", 0.0)?;
+    s.field_set_number(th, "DistMax", reach)?;
+    Ok(th)
+}

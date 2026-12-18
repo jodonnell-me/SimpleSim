@@ -7,6 +7,9 @@ All notable user-visible changes. Newest first.
 - Fixed, Roller, Force and Pressure can apply to a face group instead of picked faces ("Apply to").
 - Selecting faces: a plain click picks only that face; Ctrl-click adds or removes a face; Alt-click hides a face so you can reach the faces behind it (hidden faces come back when the editor closes).
 - Right-click a face in the 3D view for: add fixture here, add load here, add to face group, new face group with this face, hide. Measure is greyed until the measure tool arrives.
+- Max/min markers: the Max/min button over the 3D view shows two labels on the model, at the highest and the lowest value of the plot on screen (for example "Max 205 MPa" and "Min 0 MPa"). They follow the deformed shape and change with the plot. The setting is remembered.
+- Built-in material library of 32 materials in three groups (metals, plastics, 3D printing). Each one names its public source; hover the values to read it. Values marked "typical value, to be checked" have not yet been compared with the named source.
+- The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app follows in a later step. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
 
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".

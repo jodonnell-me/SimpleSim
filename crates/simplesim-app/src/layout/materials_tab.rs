@@ -25,16 +25,26 @@ enum Pick {
 
 /// Draws the search box and the lists, or the material editor while it is open.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    // The editor's values are in the units it was opened with; close it if they changed.
+    let units = app.doc.project().display_units;
+    if app
+        .setup
+        .material_editor
+        .as_ref()
+        .is_some_and(|editor| editor.units != units)
+    {
+        app.setup.material_editor = None;
+        app.status_note = "The units changed, so the material editor was closed".into();
+    }
     if app.setup.material_editor.is_some() {
         draw_editor(app, ui);
         return;
     }
     if let Some(error) = app.setup.user_library.load_error() {
+        ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
         ui.label(
-            RichText::new(format!(
-                "My materials could not be read: {error}. New and changed materials are not saved."
-            ))
-            .color(ui.visuals().error_fg_color),
+            RichText::new("New and changed materials are not saved until the file is moved away.")
+                .weak(),
         );
     }
     ui.horizontal(|ui| {
@@ -45,7 +55,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 .desired_width(200.0),
         );
         if ui.button("New material").clicked() {
-            app.setup.material_editor = Some(MaterialEditor::new_material());
+            let units = app.doc.project().display_units;
+            app.setup.material_editor = Some(MaterialEditor::new_material(units));
         }
     });
     ui.add_space(4.0);
@@ -158,6 +169,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         Some(Pick::Assign(material)) => {
             if let Some(study) = study {
                 match assign_material(&mut app.doc, study, &material) {
+                    Ok(assigned) if assigned.renamed => {
+                        app.status_note = format!(
+                            "Assigned {} as '{}', because the project already has a different material with that name",
+                            material.name, assigned.name
+                        );
+                    }
                     Ok(_) => app.status_note = format!("Assigned {}", material.name),
                     Err(e) => app.error = Some(e.to_string()),
                 }
@@ -252,10 +269,16 @@ fn draw_editor(app: &mut SimpleSimApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.label(RichText::new(editor.title()).strong());
             ui.horizontal(|ui| {
-                if ui.button("✓ OK").clicked() {
+                if ui
+                    .button(format!("{} OK", egui_phosphor::regular::CHECK))
+                    .clicked()
+                {
                     ok = true;
                 }
-                if ui.button("✗ Cancel").clicked() {
+                if ui
+                    .button(format!("{} Cancel", egui_phosphor::regular::X))
+                    .clicked()
+                {
                     cancel = true;
                 }
             });
@@ -404,39 +427,83 @@ fn current_material_name(project: &Project, study: StudyId) -> Option<String> {
         .map(|m| m.name.clone())
 }
 
-/// Assigns a material to a study, as one undo step ("Assign material 'x'"). The material is
-/// added to the project first, unless a material of the same name is already there (then
-/// that one is used). The commands are `AddMaterial` (only when needed) and
-/// `SetStudyMaterial` (only when the study uses another material).
+/// The result of [`assign_material`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assigned {
+    /// The project material the study now uses.
+    pub id: MaterialId,
+    /// Its name in the project.
+    pub name: String,
+    /// True when the project already had a different material with the same name, so the
+    /// new copy was added under another name ("My alloy (2)").
+    pub renamed: bool,
+}
+
+/// Assigns a material to a study, as one undo step ("Assign material 'x'"). A project copy
+/// is reused only when it has the same name and the same values. Otherwise a new copy is
+/// added: under its own name, or under a free name such as "My alloy (2)" when an older,
+/// different copy already has that name. The older copy is never changed.
+/// The commands are `AddMaterial` (only when needed) and `SetStudyMaterial` (only when the
+/// study uses another material).
 pub fn assign_material(
     doc: &mut Document,
     study: StudyId,
     material: &Material,
-) -> Result<MaterialId, CommandError> {
+) -> Result<Assigned, CommandError> {
     doc.apply_group(format!("Assign material '{}'", material.name), |g| {
-        let existing = g
+        let same = g
             .project()
             .materials
             .iter()
-            .find(|m| m.name == material.name)
+            .find(|m| m.name == material.name && same_values(m, material))
             .map(|m| m.id);
-        let id = match existing {
-            Some(id) => id,
+        let (id, name) = match same {
+            Some(id) => (id, material.name.clone()),
             None => {
-                let outcome = g.apply(Command::AddMaterial {
-                    material: material.clone(),
-                })?;
-                MaterialId(outcome.created[0])
+                let name = free_name(g.project(), &material.name);
+                let mut copy = material.clone();
+                copy.name = name.clone();
+                let outcome = g.apply(Command::AddMaterial { material: copy })?;
+                (MaterialId(outcome.created[0]), name)
             }
         };
-        if current_material_name(g.project(), study).as_deref() != Some(material.name.as_str()) {
+        if current_material_id(g.project(), study) != Some(id) {
             g.apply(Command::SetStudyMaterial {
                 study,
                 material: Some(id),
             })?;
         }
-        Ok(id)
+        let renamed = name != material.name;
+        Ok(Assigned { id, name, renamed })
     })
+}
+
+/// True when two materials have the same values (names and ids are not compared).
+fn same_values(a: &Material, b: &Material) -> bool {
+    a.youngs_modulus == b.youngs_modulus
+        && a.poisson_ratio == b.poisson_ratio
+        && a.density == b.density
+        && a.yield_strength == b.yield_strength
+        && a.ultimate_strength == b.ultimate_strength
+        && a.notes == b.notes
+}
+
+/// `name` if the project has no material with it, else "name (2)", "name (3)" and so on.
+fn free_name(project: &Project, name: &str) -> String {
+    let taken = |candidate: &str| project.materials.iter().any(|m| m.name == candidate);
+    if !taken(name) {
+        return name.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{name} ({n})"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+/// The id of the material the study uses, if any.
+fn current_material_id(project: &Project, study: StudyId) -> Option<MaterialId> {
+    let study = project.study(study)?;
+    project.material_cell(study.material_cell)?.material
 }
 
 #[cfg(test)]
@@ -451,7 +518,7 @@ mod tests {
         let study = doc.active_study().unwrap().id;
         let steel = starter_materials().remove(0);
 
-        let id = assign_material(&mut doc, study, &steel).unwrap();
+        let id = assign_material(&mut doc, study, &steel).unwrap().id;
         assert_eq!(doc.project().materials.len(), 1);
         assert_eq!(doc.project().materials[0].id, id);
         let cell = doc.active_study().unwrap().material_cell;
@@ -461,7 +528,7 @@ mod tests {
         );
 
         // Assigning the same material again adds nothing new.
-        let again = assign_material(&mut doc, study, &steel).unwrap();
+        let again = assign_material(&mut doc, study, &steel).unwrap().id;
         assert_eq!(again, id);
         assert_eq!(doc.project().materials.len(), 1);
         assert!(doc.project().validate().is_empty());
@@ -472,7 +539,7 @@ mod tests {
         let mut doc = Document::new();
         let first = doc.active_study().unwrap().id;
         let steel = starter_materials().remove(0);
-        let id = assign_material(&mut doc, first, &steel).unwrap();
+        let id = assign_material(&mut doc, first, &steel).unwrap().id;
 
         let created = doc
             .apply(Command::NewStudy {
@@ -484,7 +551,7 @@ mod tests {
             .unwrap();
         let second = StudyId(created.created[0]);
         assert_ne!(first, second);
-        assert_eq!(assign_material(&mut doc, second, &steel).unwrap(), id);
+        assert_eq!(assign_material(&mut doc, second, &steel).unwrap().id, id);
         assert_eq!(doc.project().materials.len(), 1);
     }
 
@@ -556,6 +623,87 @@ mod tests {
         assert_eq!(editor.draft.youngs_modulus, "200000");
         assert_eq!(editor.draft.poisson_ratio, "0.29");
         assert_eq!(editor.draft.density, "7.87e-9");
+    }
+
+    #[test]
+    fn a_changed_personal_copy_is_added_as_a_second_project_material() {
+        let mut library = crate::user_materials::temp_library_for_tests("reassign");
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let draft = crate::user_materials::MaterialDraft {
+            name: "My alloy".into(),
+            youngs_modulus: "70000".into(),
+            poisson_ratio: "0.33".into(),
+            density: "2.7e-9".into(),
+            ..Default::default()
+        };
+        let editor = MaterialEditor {
+            draft,
+            ..MaterialEditor::new_material(DisplayUnits::MmNMpa)
+        };
+        let lib_id = library
+            .save_material(&editor, DisplayUnits::MmNMpa)
+            .unwrap();
+        let first = library.get(lib_id).unwrap().clone();
+        let first_assigned = assign_material(&mut doc, study, &first).unwrap();
+        assert!(!first_assigned.renamed);
+
+        // Assigning the same values again reuses the project copy.
+        let again = assign_material(&mut doc, study, &first).unwrap();
+        assert_eq!(again.id, first_assigned.id);
+        assert_eq!(doc.project().materials.len(), 1);
+
+        // Edit the personal material, then assign it again: the old copy is kept as it is.
+        let mut edit = MaterialEditor::edit(library.get(lib_id).unwrap(), DisplayUnits::MmNMpa);
+        edit.draft.youngs_modulus = "71000".into();
+        library.save_material(&edit, DisplayUnits::MmNMpa).unwrap();
+        let changed = library.get(lib_id).unwrap().clone();
+        let second = assign_material(&mut doc, study, &changed).unwrap();
+        assert!(second.renamed);
+        assert_eq!(second.name, "My alloy (2)");
+        let project = doc.project();
+        assert_eq!(project.materials.len(), 2);
+        assert_eq!(
+            project.material(first_assigned.id).unwrap().youngs_modulus,
+            70_000.0
+        );
+        assert_eq!(
+            project.material(second.id).unwrap().youngs_modulus,
+            71_000.0
+        );
+        assert_eq!(current_material_id(project, study), Some(second.id));
+    }
+
+    #[test]
+    fn editing_or_deleting_a_personal_material_leaves_the_project_copy_alone() {
+        let mut library = crate::user_materials::temp_library_for_tests("project-copy");
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let steel = starter_materials().remove(0);
+        let editor = MaterialEditor::copy_of(&steel, DisplayUnits::MmNMpa);
+        let lib_id = library
+            .save_material(&editor, DisplayUnits::MmNMpa)
+            .unwrap();
+        let copy = library.get(lib_id).unwrap().clone();
+        let assigned = assign_material(&mut doc, study, &copy).unwrap();
+        let before = doc.project().material(assigned.id).unwrap().clone();
+
+        let mut edit = MaterialEditor::edit(&copy, DisplayUnits::MmNMpa);
+        edit.draft.youngs_modulus = "1000".into();
+        library.save_material(&edit, DisplayUnits::MmNMpa).unwrap();
+        assert_eq!(doc.project().material(assigned.id), Some(&before));
+
+        library.delete(lib_id).unwrap();
+        assert!(library.materials().is_empty());
+        assert_eq!(doc.project().material(assigned.id), Some(&before));
+        assert!(doc.project().validate().is_empty());
+    }
+
+    #[test]
+    fn the_app_starts_without_reading_the_real_library_file() {
+        let app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        assert!(app.setup.user_library.path().is_none());
+        assert!(app.setup.user_library.materials().is_empty());
     }
 
     #[test]

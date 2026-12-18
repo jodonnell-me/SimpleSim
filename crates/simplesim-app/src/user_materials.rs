@@ -7,7 +7,7 @@
 //! saved or validated.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,8 +26,8 @@ pub struct UserLibrary {
     materials: Vec<Material>,
     /// Where the file lives. `None` when the computer has no settings folder.
     path: Option<PathBuf>,
-    /// Why the file could not be read. While set, nothing is saved, so the file is never
-    /// overwritten by accident.
+    /// The plain-English message, with the file's path, when the file could not be loaded.
+    /// While set, nothing is saved, so the file is never overwritten by accident.
     load_error: Option<String>,
 }
 
@@ -67,26 +67,34 @@ impl UserLibrary {
             path: Some(path.clone()),
             ..Self::default()
         };
+        let shown = path.display();
         match fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<LibraryFile>(&text) {
                 Ok(file) if file.format_version == FORMAT_VERSION => {
                     library.materials = file.materials;
                 }
-                Ok(file) => {
+                Ok(_) => {
                     library.load_error = Some(format!(
-                        "it is version {}, and this SimpleSim reads version {FORMAT_VERSION}",
-                        file.format_version
+                        "Your material library file is from another version of SimpleSim, so it was not loaded: {shown}"
                     ));
                 }
-                Err(e) => library.load_error = Some(format!("it is not valid: {e}")),
+                Err(_) => {
+                    library.load_error = Some(format!(
+                        "Your material library file is damaged, so it was not loaded: {shown}"
+                    ));
+                }
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => library.load_error = Some(e.to_string()),
+            Err(_) => {
+                library.load_error = Some(format!(
+                    "Your material library file could not be read, so it was not loaded: {shown}"
+                ));
+            }
         }
         library
     }
 
-    /// Why the file could not be read, in plain English, if it could not.
+    /// The plain-English reason the file was not loaded, with its path, if it was not.
     pub fn load_error(&self) -> Option<&str> {
         self.load_error.as_deref()
     }
@@ -162,10 +170,11 @@ impl UserLibrary {
     /// Writes the library file. Refused while the file could not be read, and when the
     /// computer has no settings folder.
     pub fn save(&self) -> Result<(), String> {
-        if let Some(reason) = &self.load_error {
-            return Err(format!(
-                "My materials could not be saved, because its file could not be read ({reason}). Move the file away and try again."
-            ));
+        if self.load_error.is_some() {
+            return Err(
+                "Nothing was saved: your material library file is damaged or from another version, so it is left untouched. Move it away and restart SimpleSim to start a new one."
+                    .into(),
+            );
         }
         let Some(path) = &self.path else {
             return Err(
@@ -185,8 +194,15 @@ impl UserLibrary {
         }
         // Write a new file first, then swap it in, so a crash never leaves half a file.
         let temp = path.with_extension("json.tmp");
-        fs::write(&temp, text).map_err(|e| format!("My materials could not be saved ({e})."))?;
-        fs::rename(&temp, path).map_err(|e| format!("My materials could not be saved ({e})."))
+        if let Err(e) = write_synced(&temp, &text) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("My materials could not be saved ({e})."));
+        }
+        if let Err(e) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("My materials could not be saved ({e})."));
+        }
+        Ok(())
     }
 
     /// A new id, one more than the largest in the library.
@@ -194,6 +210,13 @@ impl UserLibrary {
         let next = self.materials.iter().map(|m| m.id.0).max().unwrap_or(0) + 1;
         MaterialId(next)
     }
+}
+
+/// Writes `text` to `path` and flushes it to disk before returning.
+fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 /// The values of a material as typed in the editor: text in display units.
@@ -267,7 +290,7 @@ impl MaterialDraft {
                 "Young's modulus must be more than 0 {stress_unit}."
             ));
         }
-        if poisson.is_some_and(|v| !(0.0..0.5).contains(&v)) {
+        if poisson.is_some_and(|v| !(v > 0.0 && v < 0.5)) {
             errors.push("Poisson's ratio must be between 0 and 0.5.".to_owned());
         }
         if density.is_some_and(|v| v <= 0.0) {
@@ -367,16 +390,19 @@ pub struct MaterialEditor {
     pub errors: Vec<String>,
     /// True after "Delete material" is pressed, until the user confirms or keeps it.
     pub confirm_delete: bool,
+    /// The display units the values are typed in. The editor closes if they change.
+    pub units: DisplayUnits,
 }
 
 impl MaterialEditor {
     /// An editor for a blank new material.
-    pub fn new_material() -> Self {
+    pub fn new_material(units: DisplayUnits) -> Self {
         Self {
             kind: EditorKind::New,
             draft: MaterialDraft::default(),
             errors: Vec::new(),
             confirm_delete: false,
+            units,
         }
     }
 
@@ -390,6 +416,7 @@ impl MaterialEditor {
             draft,
             errors: Vec::new(),
             confirm_delete: false,
+            units,
         }
     }
 
@@ -400,6 +427,7 @@ impl MaterialEditor {
             draft: MaterialDraft::from_material(material, units),
             errors: Vec::new(),
             confirm_delete: false,
+            units,
         }
     }
 
@@ -411,6 +439,20 @@ impl MaterialEditor {
             EditorKind::Edit(_) => "Edit material",
         }
     }
+}
+
+/// An empty library saved in a unique folder under the system temp folder. For tests in
+/// other modules, so they never touch the real library file.
+#[cfg(test)]
+pub(crate) fn temp_library_for_tests(tag: &str) -> UserLibrary {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "simplesim-tests-{tag}-{}-{nanos}",
+        std::process::id()
+    ));
+    UserLibrary::load(dir.join(FILE_NAME))
 }
 
 #[cfg(test)]
@@ -451,7 +493,7 @@ mod tests {
     fn new_editor(draft: MaterialDraft) -> MaterialEditor {
         MaterialEditor {
             draft,
-            ..MaterialEditor::new_material()
+            ..MaterialEditor::new_material(DisplayUnits::MmNMpa)
         }
     }
 
@@ -590,11 +632,11 @@ mod tests {
         let path = dir.join(FILE_NAME);
         std::fs::write(&path, "{ not json").unwrap();
         let mut library = UserLibrary::load(path.clone());
-        assert!(library.load_error().unwrap().contains("not valid"));
+        assert!(library.load_error().unwrap().contains("damaged"));
         let errors = library
             .save_material(&new_editor(valid_draft()), DisplayUnits::MmNMpa)
             .unwrap_err();
-        assert!(errors[0].contains("could not be saved"), "{errors:?}");
+        assert!(errors[0].contains("Nothing was saved"), "{errors:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
         std::fs::remove_dir_all(dir).ok();
     }
@@ -610,6 +652,86 @@ mod tests {
         library.delete(id).unwrap();
         assert!(library.materials().is_empty());
         assert!(UserLibrary::load(path).materials().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn poisson_ratio_must_be_above_zero_and_below_half() {
+        let units = DisplayUnits::MmNMpa;
+        for bad in ["0", "-0.1", "0.5", "0.6"] {
+            let mut draft = valid_draft();
+            draft.poisson_ratio = bad.into();
+            assert_eq!(
+                draft
+                    .to_material(units, MaterialId(1), MaterialSource::User)
+                    .unwrap_err(),
+                vec!["Poisson's ratio must be between 0 and 0.5."],
+                "ν = {bad}"
+            );
+        }
+        let mut draft = valid_draft();
+        draft.poisson_ratio = "0.0001".into();
+        assert!(
+            draft
+                .to_material(units, MaterialId(1), MaterialSource::User)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn every_problem_is_reported_together() {
+        let draft = MaterialDraft {
+            name: "".into(),
+            youngs_modulus: "x".into(),
+            poisson_ratio: "0.7".into(),
+            density: "0".into(),
+            ..Default::default()
+        };
+        let errors = draft
+            .to_material(DisplayUnits::MmNMpa, MaterialId(1), MaterialSource::User)
+            .unwrap_err();
+        assert_eq!(
+            errors,
+            vec![
+                "Give the material a name.",
+                "Young's modulus must be a number.",
+                "Poisson's ratio must be between 0 and 0.5.",
+                "Density must be more than 0 t/mm³.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_library_file_from_another_version_gives_a_plain_message() {
+        let dir = temp_dir("version");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, r#"{"format_version": 99, "materials": []}"#).unwrap();
+        let library = UserLibrary::load(path.clone());
+        let message = library.load_error().unwrap();
+        assert_eq!(
+            message,
+            format!(
+                "Your material library file is from another version of SimpleSim, so it was not loaded: {}",
+                path.display()
+            )
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_damaged_library_file_gives_a_plain_message_with_its_path() {
+        let dir = temp_dir("damaged");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "{ not json").unwrap();
+        let library = UserLibrary::load(path.clone());
+        let message = library.load_error().unwrap();
+        assert!(
+            message.starts_with("Your material library file is damaged, so it was not loaded:")
+        );
+        assert!(message.ends_with(&path.display().to_string()));
+        assert!(!message.contains("expected"), "{message}");
         std::fs::remove_dir_all(dir).ok();
     }
 

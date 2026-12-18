@@ -29,6 +29,7 @@ Usage:
       mohr-coulomb or max-normal
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
+  simplesim-cli mcp
   simplesim-cli --version | help";
 
 /// Why the command line stopped early.
@@ -98,6 +99,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "measure" => cmd_measure(rest, out),
+        "mcp" => cmd_mcp(rest),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
 }
@@ -482,6 +484,23 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         }
     }
     out.write_all(text.as_bytes()).map_err(output_error)
+}
+
+/// `mcp`: runs the headless MCP server. Reads one JSON-RPC message per line from standard
+/// input and writes one reply per line to standard output until the input ends. Only
+/// replies go to standard output (the CAD kernel's own messages are moved to standard
+/// error), and nothing listens on the network.
+fn cmd_mcp(args: &[String]) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    if !positional.is_empty() {
+        return Err(CliError::Usage(
+            "mcp takes no arguments: simplesim-cli mcp".into(),
+        ));
+    }
+    let replies = simplesim_mesh::reserve_stdout().map_err(CliError::Failed)?;
+    let stdin = std::io::stdin();
+    simplesim_mcp::serve(stdin.lock(), std::io::BufWriter::new(replies))
+        .map_err(|e| CliError::Failed(format!("The MCP session stopped: {e}")))
 }
 
 /// `gmsh`: says whether the Gmsh library was found, where, and its version.

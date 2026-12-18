@@ -38,6 +38,8 @@ fn axisymmetric_results(doc: &Document) -> RunResults {
         })
         .collect();
     RunResults {
+        strain: Vec::new(),
+        reactions: Vec::new(),
         dimension: Dimension::Axisymmetric,
         study,
         inputs_hash: study_inputs_hash(doc.project(), study).unwrap(),

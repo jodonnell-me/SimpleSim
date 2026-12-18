@@ -483,3 +483,66 @@ fn bearing_load_on_a_bore() {
         "{err:?}"
     );
 }
+
+/// Parts without enough fixtures (#157) with remote loads: soft springs carry a free bar
+/// pulled by self-balancing rigid and flexible remote loads; inertia relief with a rigid
+/// remote load is refused in plain English (its load acts on the point, not on nodes, so
+/// the relief would leave it out).
+#[test]
+fn remote_loads_with_parts_without_enough_fixtures() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [10, 2, 2], true, 0.0);
+    let loads = [
+        remote(
+            "Left",
+            &[X0],
+            [-20.0, 5.0, 5.0],
+            [-1000.0, 0.0, 0.0],
+            [0.0; 3],
+            None,
+            RemoteConnection::Rigid,
+        ),
+        remote(
+            "Right",
+            &[X1],
+            [120.0, 5.0, 5.0],
+            [1000.0, 0.0, 0.0],
+            [0.0; 3],
+            None,
+            RemoteConnection::Flexible,
+        ),
+    ];
+    let input = SolveInput {
+        mesh: &mesh,
+        material: &steel(),
+        fixtures: &[],
+        loads: &loads,
+        face_groups: &[],
+        dimension: Dimension::Solid3d,
+        edge_groups: &[],
+        part_faces: &[],
+    };
+    let soft = SolverSettings {
+        free_parts: FreeParts::SoftSprings,
+    };
+    let r = simplesim_solver::solve_with_settings(&input, &soft, &RunControl::new()).unwrap();
+    // A bar in tension: the stress in the middle is F / A = 10 MPa.
+    let mid = nearest(&mesh, [50.0, 5.0, 5.0]);
+    println!(
+        "soft springs, remote pull: sigma_xx(mid) = {}",
+        r.stress[mid][0]
+    );
+    assert!(rel(r.stress[mid][0], 10.0) < 1e-3, "{:?}", r.stress[mid]);
+    let relief = SolverSettings {
+        free_parts: FreeParts::InertiaRelief,
+    };
+    let err =
+        simplesim_solver::solve_with_settings(&input, &relief, &RunControl::new()).unwrap_err();
+    assert_eq!(
+        err,
+        SolveError::NotSupported(
+            "'Left': inertia relief cannot be used with a rigid remote load yet. Make the \
+             remote load flexible, or add fixtures."
+                .into()
+        )
+    );
+}

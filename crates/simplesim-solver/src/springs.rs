@@ -259,6 +259,47 @@ mod tests {
         }
     }
 
+    /// A movement that varies over the face, u_z = x on the triangle (0,0), (2,0),
+    /// (0,2) (area A = 2), k = 3: the consistent matrix gives f_i = k ∫ N_i u dA. For
+    /// Tri3 that is k A/12 [2 1 1; 1 2 1; 1 1 2] u = (1, 2, 1) for nodal u = (0, 2, 0)
+    /// (∫ L_i L_j dA = A/12 (1 + δ_ij), the standard area-coordinate integral), where
+    /// lumping (k A / 3 per node) would give (0, 4, 0). For Tri3 and Tri6 alike the
+    /// total is k ∫ x dA = k A x̄ = 4 and the first moment Σ f_i x_i = k ∫ x² dA =
+    /// k (A/6)(x₁² + x₂² + x₃² + x₁x₂ + x₂x₃ + x₃x₁) = 4 (lumping: 8).
+    #[test]
+    fn a_varying_push_uses_the_consistent_matrix() {
+        let mut nodes = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+        let k = 3.0;
+        for quadratic in [false, true] {
+            let mut map = EdgeMap::new();
+            nodes.truncate(3);
+            if quadratic {
+                for (a, b) in [(0usize, 1usize), (1, 2), (0, 2)] {
+                    let p = std::array::from_fn(|c| 0.5 * (nodes[a][c] + nodes[b][c]));
+                    nodes.push(p);
+                    map.insert((a, b), nodes.len() - 1);
+                }
+            }
+            let s = face_springs(&nodes, &[[0, 1, 2]], quadratic.then_some(&map), k, 0).unwrap();
+            let n_dof = 3 * nodes.len();
+            let mut u = vec![0.0; n_dof];
+            for (i, p) in nodes.iter().enumerate() {
+                u[3 * i + 2] = p[0];
+            }
+            let (fs, _) = spring_forces(&s, &u, n_dof, 1);
+            let fz: Vec<f64> = (0..nodes.len()).map(|i| fs[3 * i + 2]).collect();
+            if !quadratic {
+                for (got, want) in fz.iter().zip([1.0, 2.0, 1.0]) {
+                    assert!((got - want).abs() < 1e-12, "{fz:?}");
+                }
+            }
+            let total: f64 = fz.iter().sum();
+            let first: f64 = fz.iter().zip(&nodes).map(|(f, p)| f * p[0]).sum();
+            assert!((total - 4.0).abs() < 1e-12, "{total}");
+            assert!((first - 4.0).abs() < 1e-12, "{first}");
+        }
+    }
+
     /// A straight 2D edge from (3, 0) to (3, 4) (normal along u): a uniform movement d
     /// along u gives k · d · ∫ weight ds: plane stress t · 4, plane strain 4,
     /// axisymmetric 2π · 3 · 4 (all points at r = 3).

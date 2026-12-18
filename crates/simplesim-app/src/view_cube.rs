@@ -5,6 +5,12 @@
 //!
 //! The cube turns with the model, so it always shows which way the part is facing. The
 //! hit test and the drawing use the same projection, so what is clicked is what is drawn.
+//!
+//! **Dragging the cube** (left button, both the popup and the corner cube of
+//! [`crate::layout::corner_cube`]) turns the model live with [`Camera::orbit`], the same
+//! turntable as a middle-drag in the main view: left and right turn about Z, up and down
+//! tilt, and Z stays up. A click without movement (under egui's drag threshold) picks the
+//! place under the pointer instead. All of it is in [`interact`].
 
 use egui::{
     Align2, Area, Color32, Context, FontId, Frame, Id, Key, Modifiers, Order, Painter, Pos2,
@@ -12,12 +18,14 @@ use egui::{
 };
 use glam::{Mat3, Quat, Vec3};
 
+use crate::view3d::Camera;
+
 use crate::app::SimpleSimApp;
 
 /// Half the cube's edge on screen (points).
-const CUBE_HALF_PX: f32 = 56.0;
+pub const CUBE_HALF_PX: f32 = 56.0;
 /// Size of the cube's drawing area (points).
-const AREA: Vec2 = Vec2::new(150.0, 150.0);
+const AREA: Vec2 = Vec2::new(200.0, 200.0);
 
 /// One of the 26 places on the cube. Each component is -1, 0 or 1: one non-zero
 /// component is a face, two an edge and three a corner.
@@ -120,15 +128,15 @@ fn visible(rot: Quat, pick: CubePick) -> bool {
 }
 
 /// Screen offset (points from the cube's centre, y down) of a point of the cube.
-fn project(rot: Quat, p: Vec3) -> Vec2 {
+fn project(rot: Quat, p: Vec3, half: f32) -> Vec2 {
     let c = rot.inverse() * p;
-    vec2(c.x, -c.y) * CUBE_HALF_PX
+    vec2(c.x, -c.y) * half
 }
 
 /// The pick under a pointer offset (points from the cube's centre, y down), or `None`
 /// when the pointer is well outside the cube. The nearest visible place wins.
-pub fn pick_at(rot: Quat, offset: Vec2) -> Option<CubePick> {
-    if offset.length() > CUBE_HALF_PX * 1.8 {
+pub fn pick_at(rot: Quat, offset: Vec2, half: f32) -> Option<CubePick> {
+    if offset.length() > half * 1.8 {
         return None;
     }
     let mut best: Option<(f32, CubePick)> = None;
@@ -136,7 +144,7 @@ pub fn pick_at(rot: Quat, offset: Vec2) -> Option<CubePick> {
         if !visible(rot, pick) {
             continue;
         }
-        let distance = (project(rot, pick.anchor()) - offset).length();
+        let distance = (project(rot, pick.anchor(), half) - offset).length();
         let better = match best {
             Some((d, _)) => distance < d,
             None => true,
@@ -175,8 +183,15 @@ fn edge_ends(pick: CubePick) -> (Vec3, Vec3) {
 }
 
 /// Draws the cube centred on `centre`, turned by `rot`, with `hovered` highlighted.
-fn draw(painter: &Painter, centre: Pos2, rot: Quat, hovered: Option<CubePick>, dark: bool) {
-    let at = |p: Vec3| centre + project(rot, p);
+fn draw(
+    painter: &Painter,
+    centre: Pos2,
+    rot: Quat,
+    half: f32,
+    hovered: Option<CubePick>,
+    dark: bool,
+) {
+    let at = |p: Vec3| centre + project(rot, p, half);
     let (face_fill, face_hot, line, text) = if dark {
         (
             Color32::from_rgb(70, 80, 95),
@@ -210,7 +225,7 @@ fn draw(painter: &Painter, centre: Pos2, rot: Quat, hovered: Option<CubePick>, d
             at(pick.anchor()),
             Align2::CENTER_CENTER,
             pick.label(),
-            FontId::proportional(10.5),
+            FontId::proportional((half * 0.19).clamp(7.0, 10.5)),
             text,
         );
     }
@@ -231,6 +246,57 @@ fn draw(painter: &Painter, centre: Pos2, rot: Quat, hovered: Option<CubePick>, d
     }
 }
 
+/// What happened on a cube this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CubeEvent {
+    /// The place under the pointer.
+    pub hovered: Option<CubePick>,
+    /// A click without movement picked this place.
+    pub clicked: Option<CubePick>,
+    /// The cube is being dragged (or was dragged this frame).
+    pub dragging: bool,
+}
+
+/// Turns the camera for a drag of `delta` pixels on the cube: the same turntable as a
+/// middle-drag in the main view ([`Camera::orbit`]), so Z stays up. Does nothing in a flat
+/// (2D) view, which does not turn.
+pub fn drag_camera(camera: &mut Camera, delta: Vec2, flat: bool) {
+    if !flat && delta != Vec2::ZERO {
+        camera.orbit(glam::Vec2::new(delta.x, delta.y));
+    }
+}
+
+/// Lays out a cube of drawing `size` in `ui`, turns the camera while it is dragged with the
+/// left button, draws it (turned by the camera, so the drag shows live) and says what was
+/// hovered or clicked. A click that is not a drag picks; a drag never picks.
+pub fn interact(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    half: f32,
+    camera: &mut Camera,
+    flat: bool,
+    dark: bool,
+) -> (egui::Rect, egui::Response, CubeEvent) {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let dragging = response.dragged_by(egui::PointerButton::Primary);
+    if dragging {
+        drag_camera(camera, response.drag_delta(), flat);
+    }
+    let rot = camera.rot;
+    let centre = rect.center();
+    let hovered = response
+        .hover_pos()
+        .or_else(|| dragging.then(|| response.interact_pointer_pos()).flatten())
+        .and_then(|p| pick_at(rot, p - centre, half));
+    draw(&ui.painter_at(rect), centre, rot, half, hovered, dark);
+    let event = CubeEvent {
+        hovered,
+        clicked: if response.clicked() { hovered } else { None },
+        dragging: dragging || response.drag_stopped(),
+    };
+    (rect, response, event)
+}
+
 /// The state of the view cube popup.
 #[derive(Debug, Default)]
 pub struct ViewCubePopup {
@@ -238,6 +304,9 @@ pub struct ViewCubePopup {
     at: Option<Pos2>,
     /// The frame it opened in: a click in that same frame must not close it again.
     opened_frame: u64,
+    /// The last frame a drag on the cube was seen in: a release outside the popup right
+    /// after a drag must not close it.
+    last_drag_frame: u64,
 }
 
 impl ViewCubePopup {
@@ -250,6 +319,7 @@ impl ViewCubePopup {
     pub fn open(&mut self, at: Pos2, frame: u64) {
         self.at = Some(at);
         self.opened_frame = frame;
+        self.last_drag_frame = 0;
     }
 
     /// Closes the popup.
@@ -298,32 +368,37 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
         app.view_cube.close();
         return;
     }
-    let rot = app.view.camera.rot;
     let dark = app.settings.dark;
+    let flat = app.view.flat;
     let top_left = at - AREA / 2.0;
+    let camera = &mut app.view.camera;
 
-    let inner = Area::new(Id::unique("view cube popup"))
+    // A stable id: a drag needs the same widget from one frame to the next.
+    let inner = Area::new(Id::NULL.with("view cube popup"))
         .order(Order::Foreground)
         .fixed_pos(top_left)
         .show(ctx, |ui| {
             Frame::popup(ui.style())
                 .show(ui, |ui| {
-                    let (rect, response) = ui.allocate_exact_size(AREA, Sense::click());
-                    let centre = rect.center();
-                    let hovered = response.hover_pos().and_then(|p| pick_at(rot, p - centre));
-                    draw(&ui.painter_at(rect), centre, rot, hovered, dark);
-                    let hint = match hovered {
+                    let (_, _, event) = interact(ui, AREA, CUBE_HALF_PX, camera, flat, dark);
+                    let hint = match event.hovered {
                         Some(pick) => pick.label(),
-                        None => "Click a face, edge or corner".to_string(),
+                        None => "Click a face, edge or corner, or drag to turn".to_string(),
                     };
                     ui.label(RichText::new(hint).size(12.0));
                     ui.label(RichText::new("Esc closes").weak().size(11.0));
-                    if response.clicked() { hovered } else { None }
+                    event
                 })
                 .inner
         });
 
-    if let Some(pick) = inner.inner {
+    let event = inner.inner;
+    let frame = ctx.cumulative_frame_nr();
+    if event.dragging {
+        // A drag turns the model and keeps the popup open.
+        app.view_cube.last_drag_frame = frame;
+    }
+    if let Some(pick) = event.clicked {
         app.view.camera.rot = view_rotation(pick.direction());
         app.status_note = format!("View: {}", pick.label());
         app.view_cube.close();
@@ -331,9 +406,10 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     }
 
     // A click outside the popup closes it. The frame it opened in is skipped, so the
-    // click that opened it does not close it again.
+    // click that opened it does not close it again; so is a release that ends a drag.
     let rect = inner.response.rect;
-    if ctx.cumulative_frame_nr() != app.view_cube.opened_frame {
+    let after_drag = frame <= app.view_cube.last_drag_frame + 1;
+    if frame != app.view_cube.opened_frame && !after_drag {
         let outside = ctx.input(|i| i.pointer.any_click())
             && ctx
                 .input(|i| i.pointer.interact_pos())
@@ -420,7 +496,12 @@ mod tests {
             .filter(|p| p.kind() == PickKind::Face)
         {
             let rot = view_rotation(pick.direction());
-            assert_eq!(pick_at(rot, Vec2::ZERO), Some(pick), "{}", pick.label());
+            assert_eq!(
+                pick_at(rot, Vec2::ZERO, CUBE_HALF_PX),
+                Some(pick),
+                "{}",
+                pick.label()
+            );
         }
     }
 
@@ -429,9 +510,9 @@ mod tests {
         for view in CubePick::all() {
             let rot = view_rotation(view.direction());
             for pick in CubePick::all().into_iter().filter(|p| visible(rot, *p)) {
-                let spot = project(rot, pick.anchor());
+                let spot = project(rot, pick.anchor(), CUBE_HALF_PX);
                 assert_eq!(
-                    pick_at(rot, spot),
+                    pick_at(rot, spot, CUBE_HALF_PX),
                     Some(pick),
                     "looking from {}: {}",
                     view.label(),
@@ -444,7 +525,10 @@ mod tests {
     #[test]
     fn a_click_well_outside_the_cube_picks_nothing() {
         let rot = view_rotation(Vec3::new(1.0, -1.0, 1.0));
-        assert_eq!(pick_at(rot, vec2(CUBE_HALF_PX * 3.0, 0.0)), None);
+        assert_eq!(
+            pick_at(rot, vec2(CUBE_HALF_PX * 3.0, 0.0), CUBE_HALF_PX),
+            None
+        );
     }
 
     #[test]
@@ -462,7 +546,138 @@ mod tests {
         // Looking straight down at the top: the bottom face is hidden, so the centre is
         // the top face and never the bottom.
         let rot = view_rotation(Vec3::Z);
-        let pick = pick_at(rot, Vec2::ZERO);
+        let pick = pick_at(rot, Vec2::ZERO, CUBE_HALF_PX);
         assert_eq!(pick.map(CubePick::label).as_deref(), Some("Top"));
+    }
+
+    // ---- Dragging the cube ----
+
+    use crate::settings::UiSettings;
+    use egui::{Context, Event, PointerButton, RawInput, Rect};
+
+    /// Runs one egui frame with `events`, drawing the popup.
+    fn frame(ctx: &Context, app: &mut SimpleSimApp, time: &mut f64, events: Vec<Event>) {
+        *time += 0.05;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            show(app, &ctx);
+        });
+        out.textures_delta.clear();
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// An app with the popup open at (400, 300), three frames in so it is drawn.
+    fn open_popup() -> (Context, SimpleSimApp, f64) {
+        let ctx = Context::default();
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let mut time = 0.0;
+        app.view_cube.open(pos2(400.0, 300.0), 0);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, &mut time, vec![]);
+        }
+        (ctx, app, time)
+    }
+
+    #[test]
+    fn a_drag_turns_the_camera_keeps_z_up_and_picks_nothing() {
+        let mut cam = Camera::default();
+        cam.set_view(StandardView::Isometric);
+        let before = cam.rot;
+        for delta in [
+            vec2(40.0, 0.0),
+            vec2(0.0, -25.0),
+            vec2(-90.0, 60.0),
+            vec2(500.0, 700.0),
+        ] {
+            drag_camera(&mut cam, delta, false);
+            let (right, up) = (cam.rot * Vec3::X, cam.rot * Vec3::Y);
+            assert!(right.z.abs() < 1e-5, "rolled after {delta:?}: {right:?}");
+            assert!(up.z >= -1e-6, "upside down after {delta:?}: {up:?}");
+        }
+        assert!(
+            cam.rot.dot(before).abs() < 0.9999,
+            "the drag turned nothing"
+        );
+        // Same turntable as a middle-drag in the main view.
+        let mut main = Camera::default();
+        main.set_view(StandardView::Isometric);
+        let mut cube = main;
+        main.orbit(glam::Vec2::new(30.0, 12.0));
+        drag_camera(&mut cube, vec2(30.0, 12.0), false);
+        assert!(main.rot.dot(cube.rot).abs() > 0.99999);
+        // A flat (2D) view does not turn.
+        let mut flat = Camera::default();
+        let rot = flat.rot;
+        drag_camera(&mut flat, vec2(30.0, 12.0), true);
+        assert_eq!(flat.rot, rot);
+    }
+
+    #[test]
+    fn dragging_the_popup_cube_turns_the_model_live_and_the_popup_stays_open() {
+        let (ctx, mut app, mut time) = open_popup();
+        let rot0 = app.view.camera.rot;
+        let start = pos2(408.0, 308.0);
+        frame(&ctx, &mut app, &mut time, vec![Event::PointerMoved(start)]);
+        frame(&ctx, &mut app, &mut time, vec![button(start, true)]);
+        // Move in steps: the model turns while the button is still down.
+        let mut at = start;
+        for _ in 0..4 {
+            at += vec2(12.0, 5.0);
+            frame(&ctx, &mut app, &mut time, vec![Event::PointerMoved(at)]);
+        }
+        assert!(app.view_cube.is_open(), "open during the drag");
+        let live = app.view.camera.rot;
+        assert!(live.dot(rot0).abs() < 0.9999, "the model did not turn live");
+        // Release well outside the popup: still open, nothing picked.
+        let outside = pos2(700.0, 600.0);
+        frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![Event::PointerMoved(outside)],
+        );
+        frame(&ctx, &mut app, &mut time, vec![button(outside, false)]);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, &mut time, vec![]);
+        }
+        assert!(app.view_cube.is_open(), "open after a release outside");
+        assert!(
+            !app.status_note.starts_with("View:"),
+            "a drag picked a place"
+        );
+        // Z is still up.
+        let right = app.view.camera.rot * Vec3::X;
+        assert!(right.z.abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_click_without_movement_still_picks_the_place_and_closes_the_popup() {
+        let (ctx, mut app, mut time) = open_popup();
+        let at = pos2(408.0, 308.0);
+        frame(&ctx, &mut app, &mut time, vec![Event::PointerMoved(at)]);
+        frame(&ctx, &mut app, &mut time, vec![button(at, true)]);
+        frame(&ctx, &mut app, &mut time, vec![button(at, false)]);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, &mut time, vec![]);
+        }
+        assert!(app.status_note.starts_with("View: "), "{}", app.status_note);
+        assert!(!app.view_cube.is_open());
+        // The camera looks at the place that was under the pointer.
+        let rot = app.view.camera.rot;
+        assert!((rot * Vec3::Z).length() > 0.99);
     }
 }

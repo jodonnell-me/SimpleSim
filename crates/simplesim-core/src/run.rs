@@ -3,7 +3,7 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{EdgeId, FaceId, StudyId};
+use crate::ids::{EdgeId, FaceId, FixtureId, StudyId};
 use crate::model::{Dimension, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -140,6 +140,14 @@ impl PlaneFrame {
                 + tuv * (u[i] * v[j] + v[i] * u[j])
         };
         [c(0, 0), c(1, 1), c(2, 2), c(0, 1), c(1, 2), c(2, 0)]
+    }
+
+    /// A 2D strain (εuu, εvv, εnn, γuv) in world components (εxx, εyy, εzz, γxy, γyz,
+    /// γzx), engineering shears. Same tensor rule as [`PlaneFrame::stress_to_world`] on
+    /// the tensor strain (shear γ / 2), with the world shears doubled back.
+    pub fn strain_to_world(&self, e: [f64; 4]) -> [f64; 6] {
+        let t = self.stress_to_world([e[0], e[1], e[2], 0.5 * e[3]]);
+        [t[0], t[1], t[2], 2.0 * t[3], 2.0 * t[4], 2.0 * t[5]]
     }
 
     /// World stress components (xx, yy, zz, xy, yz, zx) in MPa resolved in the section
@@ -360,6 +368,141 @@ pub const RESIDUAL_LIMIT: f64 = 1e-6;
 /// Largest force imbalance (fraction of the load) that counts as balanced.
 pub const FORCE_BALANCE_LIMIT: f64 = 1e-3;
 
+/// Largest share of the load the soft springs may carry before the checks warn: 1e-3
+/// (0.1 %), the same as [`FORCE_BALANCE_LIMIT`]. The spring forces are an extra load on
+/// the part that the user did not apply; when they are at most 0.1 % of the applied load
+/// they change the stresses by about that much or less, the same accuracy the force
+/// balance check accepts.
+pub const SOFT_SPRING_SHARE_LIMIT: f64 = 1e-3;
+
+/// Largest share of the load the three hold points of inertia relief may take before the
+/// checks warn: 1e-6, the same as [`RESIDUAL_LIMIT`]. With the loads balanced by the
+/// part's inertia their reactions are zero up to round-off.
+pub const INERTIA_SUPPORT_LIMIT: f64 = 1e-6;
+
+/// How a part without enough fixtures was held in a run (see
+/// [`crate::FreeParts`]). Not saved with the project.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FreePartsUsed {
+    /// Weak springs to the ground at every node.
+    SoftSprings {
+        /// The force the springs take, as a share of the applied load (sum of the spring
+        /// force magnitudes at the nodes / sum of the applied nodal force magnitudes); a
+        /// fraction, OK up to [`SOFT_SPRING_SHARE_LIMIT`].
+        spring_share: f64,
+        /// How far the part moved as a whole on the springs (mm): the largest movement
+        /// of a node in the best-fit rigid-body motion of the displacements (least
+        /// squares). It stays in the results (never removed silently); the check warns
+        /// when it is larger than `elastic_motion`.
+        rigid_motion: f64,
+        /// The largest movement of a node once that rigid-body motion is taken away (mm):
+        /// the part's own bending and stretching.
+        elastic_motion: f64,
+    },
+    /// The loads balanced by the part's own inertia, held at three points (3-2-1).
+    InertiaRelief {
+        /// The force the three hold points take, as a share of the applied load (a
+        /// fraction, OK up to [`INERTIA_SUPPORT_LIMIT`]).
+        support_share: f64,
+        /// The part's acceleration at its centre of mass (mm/s², world axes).
+        acceleration: Point,
+        /// The part's angular acceleration (rad/s², world axes).
+        angular_acceleration: Point,
+    },
+}
+
+impl FreePartsUsed {
+    /// True when the springs or hold points take no more than their limit.
+    pub fn ok(&self) -> bool {
+        match *self {
+            Self::SoftSprings {
+                spring_share,
+                rigid_motion,
+                elastic_motion,
+            } => spring_share <= SOFT_SPRING_SHARE_LIMIT && rigid_motion <= elastic_motion,
+            Self::InertiaRelief { support_share, .. } => support_share <= INERTIA_SUPPORT_LIMIT,
+        }
+    }
+
+    /// The check line for this run (always shown: the owner asked that every run with
+    /// soft springs or inertia relief says so).
+    pub fn line(&self) -> CheckLine {
+        match *self {
+            Self::SoftSprings {
+                spring_share,
+                rigid_motion,
+                elastic_motion,
+            } => {
+                let moved = format!(
+                    "The part moved about {} mm as a whole on the soft springs (its own bending \
+                     and stretching: {} mm).",
+                    length_text(rigid_motion),
+                    length_text(elastic_motion)
+                );
+                if self.ok() {
+                    CheckLine {
+                        ok: true,
+                        text: format!(
+                            "\u{2713} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs. They take {:.4} % of the load. {moved}",
+                            spring_share * 100.0
+                        ),
+                    }
+                } else if spring_share > SOFT_SPRING_SHARE_LIMIT {
+                    CheckLine {
+                        ok: false,
+                        text: format!(
+                            "\u{26a0} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs, but they take {:.3} % of the load, so the loads do \
+                             not balance. {moved} Add fixtures that hold the part, or use inertia \
+                             relief.",
+                            spring_share * 100.0
+                        ),
+                    }
+                } else {
+                    CheckLine {
+                        ok: false,
+                        text: format!(
+                            "\u{26a0} Soft springs on \u{2014} results assume the part is held only \
+                             by weak springs. {moved} That is more than the part's own movement, \
+                             so the displacement plot shows mostly that drift (the stresses do \
+                             not change with it). The loads do not quite balance: check them, \
+                             add fixtures, or use inertia relief."
+                        ),
+                    }
+                }
+            }
+            Self::InertiaRelief { support_share, .. } if self.ok() => CheckLine {
+                ok: true,
+                text: format!(
+                    "\u{2713} Inertia relief on \u{2014} the loads are balanced by the part's own \
+                     inertia (it accelerates as a rigid body). The three hold points take \
+                     {:.4} % of the load.",
+                    support_share * 100.0
+                ),
+            },
+            Self::InertiaRelief { support_share, .. } => CheckLine {
+                ok: false,
+                text: format!(
+                    "\u{26a0} Inertia relief on \u{2014} but the three hold points take {:.4} % of \
+                     the load, so the inertia does not balance the loads. Check the loads.",
+                    support_share * 100.0
+                ),
+            },
+        }
+    }
+}
+
+/// A length (mm) in a check line: 3 decimals from 0.001 mm up, else 3 significant figures
+/// in powers of ten (so a small value is never written as 0).
+fn length_text(v: f64) -> String {
+    if v == 0.0 || v.abs() >= 1e-3 {
+        format!("{v:.3}")
+    } else {
+        format!("{v:.2e}")
+    }
+}
+
 /// One line of the solve checks, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckLine {
@@ -380,6 +523,9 @@ pub struct SolveChecks {
     /// cancel, is judged against the forces it really applies), as a fraction (not a
     /// percentage); OK up to [`FORCE_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %).
     pub force_balance: f64,
+    /// Soft springs or inertia relief, when the study used one ("Parts without enough
+    /// fixtures"); `None` for a part held by its fixtures only.
+    pub free_parts: Option<FreePartsUsed>,
 }
 
 impl SolveChecks {
@@ -395,7 +541,7 @@ impl SolveChecks {
 
     /// True if every check passed.
     pub fn all_ok(&self) -> bool {
-        self.balance_ok() && self.residual_ok()
+        self.balance_ok() && self.residual_ok() && self.free_parts.is_none_or(|f| f.ok())
     }
 
     /// One plain-English line per check: force balance first, then solver accuracy.
@@ -434,8 +580,31 @@ impl SolveChecks {
                 ),
             }
         };
-        vec![balance, accuracy]
+        let mut lines = vec![balance, accuracy];
+        lines.extend(self.free_parts.map(|f| f.line()));
+        lines
     }
+}
+
+/// The force and moment one fixture puts on the part (its reaction).
+///
+/// Force in N, world axes; moment in N·mm about the world origin (Σ x × f over the
+/// fixture's nodes). An elastic support's reaction is the force of its springs. 2D
+/// studies follow the rules of [`RunResults::reaction_total`]: plane stress forces are
+/// totals over the thickness, plane strain forces are per 1 mm of depth (and so are
+/// their moments), axisymmetric forces are totals round the circle and only the axial
+/// part is kept (the radial ring forces cancel), with the moment of that axial force
+/// acting along the axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FixtureReaction {
+    /// The fixture.
+    pub fixture: FixtureId,
+    /// Its name.
+    pub name: String,
+    /// Reaction force (N, world axes).
+    pub force: Point,
+    /// Reaction moment about the origin (N·mm, world axes).
+    pub moment: Point,
 }
 
 /// Results of one run of a study. Per-node values are indexed like `mesh.nodes`.
@@ -461,6 +630,16 @@ pub struct RunResults {
     pub stress: Vec<[f64; 6]>,
     /// Von Mises stress at each node (MPa), from `stress`.
     pub von_mises: Vec<f64>,
+    /// Strain at each node (dimensionless), averaged from the element strains B·u around
+    /// it like `stress` (computed from the displacements, not from the stress), in world
+    /// components xx, yy, zz, xy, yz, zx. The shears are **engineering** shear strains
+    /// γ = 2 ε (γxy = ∂ux/∂y + ∂uy/∂x). 2D studies: the in-plane strain rotated into world
+    /// axes, with the out-of-plane strain along the section normal: −ν/(1−ν)(εuu + εvv) in
+    /// plane stress, 0 in plane strain, the hoop strain u_r / r in axisymmetric studies.
+    /// See [`crate::strain`] for principal and equivalent strain.
+    pub strain: Vec<[f64; 6]>,
+    /// The reaction of each (not suppressed) fixture, in fixture-list order.
+    pub reactions: Vec<FixtureReaction>,
     /// Yield strength of the material (MPa), if known; used for the factor of safety.
     pub yield_strength: Option<f64>,
     /// Ultimate (tensile) strength of the material (MPa), if known; used by the
@@ -504,6 +683,24 @@ impl RunResults {
                 .map(|s| frame.stress_to_section(s))
                 .collect(),
         )
+    }
+
+    /// Equivalent (von Mises) strain at each node, from `strain`
+    /// ([`crate::strain::equivalent_strain`]).
+    pub fn equivalent_strain(&self) -> Vec<f64> {
+        self.strain
+            .iter()
+            .map(crate::strain::equivalent_strain)
+            .collect()
+    }
+
+    /// Principal strains at each node, E1 ≥ E2 ≥ E3, from `strain`
+    /// ([`crate::strain::principal_strains`]).
+    pub fn principal_strains(&self) -> Vec<[f64; 3]> {
+        self.strain
+            .iter()
+            .map(crate::strain::principal_strains)
+            .collect()
     }
 
     /// The hoop (circumferential) stress σθθ at each node, MPa. Axisymmetric results
@@ -861,6 +1058,8 @@ mod tests {
     #[test]
     fn factor_of_safety() {
         let mut r = RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             dimension: Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
@@ -887,6 +1086,8 @@ mod tests {
     #[allow(clippy::unwrap_used)]
     fn principal_tresca_and_fos_per_node() {
         let mut r = RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             dimension: Dimension::Solid3d,
             study: StudyId(1),
             inputs_hash: String::new(),
@@ -928,10 +1129,85 @@ mod tests {
     }
 
     #[test]
+    fn free_parts_lines_always_say_which_method_was_used() {
+        let soft = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 2e-5,
+                rigid_motion: 1e-6,
+                elastic_motion: 0.05,
+            }),
+            ..Default::default()
+        };
+        assert!(soft.all_ok());
+        let lines = soft.lines();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].ok);
+        assert!(lines[2].text.starts_with(
+            "\u{2713} Soft springs on \u{2014} results assume the part is held only by weak springs."
+        ));
+        assert!(
+            lines[2].text.contains("0.0020 % of the load"),
+            "{}",
+            lines[2].text
+        );
+        let heavy = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 0.02,
+                rigid_motion: 1e-6,
+                elastic_motion: 0.05,
+            }),
+            ..Default::default()
+        };
+        assert!(!heavy.all_ok());
+        assert!(heavy.lines()[2].text.contains("2.000 % of the load"));
+        // A drift larger than the part's own movement is a warning, with the number.
+        let drift = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings {
+                spring_share: 1e-6,
+                rigid_motion: 12.0,
+                elastic_motion: 0.05,
+            }),
+            ..Default::default()
+        };
+        assert!(!drift.all_ok());
+        let text = &drift.lines()[2].text;
+        assert!(
+            text.contains("The part moved about 12.000 mm as a whole on the soft springs"),
+            "{text}"
+        );
+        assert!(text.contains("0.050 mm"));
+        assert!(
+            soft.lines()[2].text.contains("about 1.00e-6 mm"),
+            "{}",
+            soft.lines()[2].text
+        );
+        let relief = SolveChecks {
+            free_parts: Some(FreePartsUsed::InertiaRelief {
+                support_share: 1e-14,
+                acceleration: [0.0; 3],
+                angular_acceleration: [0.0; 3],
+            }),
+            ..Default::default()
+        };
+        assert!(relief.all_ok());
+        assert!(relief.lines()[2].text.contains("Inertia relief on"));
+        let bad = SolveChecks {
+            free_parts: Some(FreePartsUsed::InertiaRelief {
+                support_share: 1e-3,
+                acceleration: [0.0; 3],
+                angular_acceleration: [0.0; 3],
+            }),
+            ..Default::default()
+        };
+        assert!(!bad.all_ok() && !bad.lines()[2].ok);
+    }
+
+    #[test]
     fn solve_check_wording() {
         let ok = SolveChecks {
             residual: 3e-12,
             force_balance: 0.0,
+            ..Default::default()
         };
         assert!(ok.all_ok());
         let lines = ok.lines();
@@ -945,6 +1221,7 @@ mod tests {
         let bad = SolveChecks {
             residual: 3e-4,
             force_balance: 0.01,
+            ..Default::default()
         };
         assert!(!bad.all_ok());
         let lines = bad.lines();
@@ -961,6 +1238,7 @@ mod tests {
         let nan = SolveChecks {
             residual: f64::NAN,
             force_balance: f64::NAN,
+            ..Default::default()
         };
         assert!(!nan.all_ok());
     }
@@ -970,5 +1248,31 @@ mod tests {
         assert_eq!(bounds_of(&[]), None);
         let b = bounds_of(&[[1.0, -2.0, 3.0], [-1.0, 4.0, 0.0]]);
         assert_eq!(b, Some(([-1.0, -2.0, 0.0], [1.0, 4.0, 3.0])));
+    }
+
+    /// A 2D strain in a tilted plane: back in section axes (tensor rule, tensor shears
+    /// γ / 2) it is what went in, and a pure in-plane shear γuv in the frame u = (1, 1,
+    /// 0)/√2, v = Z gives the world engineering shears γxz = γyz = γuv / √2.
+    #[test]
+    fn strain_to_world_keeps_engineering_shears() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let frame = PlaneFrame {
+            origin: [0.0; 3],
+            u: [s, s, 0.0],
+            v: [0.0, 0.0, 1.0],
+        };
+        let e = [1e-3, -2e-4, 3e-5, 4e-4];
+        let w = frame.strain_to_world(e);
+        let back = frame.stress_to_section(&[w[0], w[1], w[2], w[3] / 2.0, w[4] / 2.0, w[5] / 2.0]);
+        for k in 0..3 {
+            assert!((back[k] - e[k]).abs() < 1e-18);
+        }
+        assert!((2.0 * back[3] - e[3]).abs() < 1e-18);
+        let g = frame.strain_to_world([0.0, 0.0, 0.0, 1e-3]);
+        assert!(
+            (g[4] - 1e-3 * s).abs() < 1e-18 && (g[5] - 1e-3 * s).abs() < 1e-18,
+            "{g:?}"
+        );
+        assert!(g[3].abs() < 1e-18);
     }
 }

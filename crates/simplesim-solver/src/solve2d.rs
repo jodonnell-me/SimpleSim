@@ -27,8 +27,9 @@ use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
     Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
-    internal_force_2d, nodal_stress_2d, stiffness_2d,
+    internal_force_2d, nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
 };
+use crate::free_parts::{self, FreePartsUsed};
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
 use crate::solve::{
     CANCEL_STRIDE, LinearSystem, SolveError, SolveInput, SolvedFields, check_cancel,
@@ -38,7 +39,7 @@ use crate::springs::{self, Spring};
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, von_mises};
 use simplesim_core::validate::DIRECTION_TOLERANCE;
 use simplesim_core::{
-    EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Target,
+    EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind, Target,
 };
 use std::collections::BTreeSet;
 
@@ -119,6 +120,7 @@ pub(crate) fn solve_2d(
     input: &SolveInput,
     frame: &PlaneFrame,
     extra: &[(usize, usize)],
+    free: FreeParts,
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
     let mesh = input.mesh;
@@ -275,15 +277,13 @@ pub(crate) fn solve_2d(
         cons.add(node, e, 0.0, None)?;
         any_fixture = true;
     }
-    if !any_fixture {
+    if !any_fixture && free.is_stop() {
         return Err(SolveError::NoFixtures);
     }
-    let frames: Vec<Option<NodeFrame>> = cons.into_frames();
-    let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
-    if let Some(message) =
-        checks::free_motion_message_2d(&local, &frames, &spring_blocks, axi, frame)
+    if free == FreeParts::InertiaRelief
+        && let Some(refusal) = free_parts::inertia_relief_refusal(input, any_fixture)
     {
-        return Err(SolveError::FreeMotion(message));
+        return Err(refusal);
     }
 
     // Loads, 3 entries per node in section axes (the third stays zero).
@@ -369,6 +369,55 @@ pub(crate) fn solve_2d(
         f[3 * node + 1] = f2[2 * node + 1];
     }
 
+    // Parts without enough fixtures (see `free_parts`), in section axes.
+    let applied = f.clone();
+    let mut relief = None;
+    let soft_slot = input.fixtures.len();
+    match free {
+        FreeParts::Stop => {}
+        FreeParts::InertiaRelief => {
+            let r = free_parts::inertia_relief_2d(&local, &conn, nn, kind, m.density, &f2)?;
+            for node in 0..n_nodes {
+                f[3 * node] += r.loads[2 * node];
+                f[3 * node + 1] += r.loads[2 * node + 1];
+            }
+            for &(node, dir) in &r.holds {
+                cons.add(node, dir, 0.0, None)?;
+            }
+            relief = Some(r);
+        }
+        FreeParts::SoftSprings => {
+            // Axisymmetric: E × the axial extent (the springs act along the axis).
+            let (lo, hi) = local
+                .iter()
+                .map(|p| p[1])
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                });
+            let scale = match kind {
+                Kind2d::PlaneStress(t) => m.youngs_modulus * t,
+                Kind2d::PlaneStrain => m.youngs_modulus,
+                Kind2d::Axisymmetric => m.youngs_modulus * (hi - lo),
+            };
+            let dirs: &[[f64; 3]] = if axi {
+                &[[0.0, 1.0, 0.0]]
+            } else {
+                &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            };
+            let k = free_parts::soft_spring_stiffness(scale, n_nodes);
+            springs.extend(free_parts::soft_springs(n_nodes, dirs, k, soft_slot));
+        }
+    }
+    let frames: Vec<Option<NodeFrame>> = cons.into_frames();
+    if free.is_stop() {
+        let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
+        if let Some(message) =
+            checks::free_motion_message_2d(&local, &frames, &spring_blocks, axi, frame)
+        {
+            return Err(SolveError::FreeMotion(message));
+        }
+    }
+
     // Element matrices: the 2D (u, v) matrix spread into the (u, v, n) layout.
     let (u, residual) = solve_linear(
         &LinearSystem {
@@ -396,12 +445,17 @@ pub(crate) fn solve_2d(
             Ok(())
         },
         control,
-    )?;
+    )
+    .map_err(|e| match (e, free) {
+        (SolveError::FreeToMove, FreeParts::SoftSprings) => free_parts::soft_springs_cannot_hold(),
+        (e, _) => e,
+    })?;
     check_cancel(control)?;
     set_stage(control, Stage::Stresses, 0.85);
 
     // Stresses at nodes (averaged over the elements around each node) and K u.
     let mut sum = vec![[0.0; 4]; n_nodes];
+    let mut strain_sum = vec![[0.0; 4]; n_nodes];
     let mut count = vec![0u32; n_nodes];
     let mut internal = vec![0.0; n_dof];
     for (e, nodes) in conn.chunks(nn).enumerate() {
@@ -414,11 +468,16 @@ pub(crate) fn solve_2d(
             ue[2 * i] = u[3 * node];
             ue[2 * i + 1] = u[3 * node + 1];
         }
-        let s = nodal_stress_2d(nn, kind, &x, &d, &ue).map_err(|err| elem_error(e, err))?;
-        for (i, si) in s.iter().enumerate() {
+        // Strain once per node, stress from it (σ = D ε as `nodal_stress_2d`; the plane
+        // stress ε_nn added by `nodal_strain_2d` meets D's zero nn column).
+        let eps = nodal_strain_2d(nn, kind, &x, m.poisson_ratio, &ue)
+            .map_err(|err| elem_error(e, err))?;
+        let s: Vec<[f64; 4]> = eps.iter().map(|ei| stress_from_strain_2d(&d, ei)).collect();
+        for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let node = nodes[i];
             for c in 0..4 {
                 sum[node][c] += si[c];
+                strain_sum[node][c] += ei[c];
             }
             count[node] += 1;
         }
@@ -436,18 +495,55 @@ pub(crate) fn solve_2d(
             frame.stress_to_world(s.map(|v| v / c))
         })
         .collect();
+    let strain: Vec<[f64; 6]> = strain_sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| {
+            let c = f64::from(c.max(1));
+            frame.strain_to_world(s.map(|v| v / c))
+        })
+        .collect();
     let vm = stress.iter().map(von_mises).collect();
 
     // Reactions and totals in section axes, then in world axes. Axisymmetric: axial part
     // only (see the module notes).
-    let (r_local, supports_local, mut force_scale) = reactions_with_springs(
-        &frames,
-        &springs,
-        &u,
-        &mut internal,
-        &f,
-        input.fixtures.len(),
-    );
+    let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings);
+    let (mut r_local, mut supports_local, mut force_scale) =
+        reactions_with_springs(&frames, &springs, &u, &mut internal, &f, slots);
+    let mut free_used = None;
+    let to_world_vec =
+        |v: [f64; 2]| -> Point { std::array::from_fn(|i| v[0] * frame.u[i] + v[1] * frame.v[i]) };
+    match (&relief, free) {
+        (Some(r), _) => {
+            // The inertia loads count with the reactions: applied + reactions + inertia = 0.
+            for node in 0..n_nodes {
+                r_local[0] += r.loads[2 * node];
+                r_local[1] += r.loads[2 * node + 1];
+            }
+            let normal = frame.normal();
+            free_used = Some(FreePartsUsed::InertiaRelief {
+                support_share: free_parts::hold_share(&r.holds, &internal, &f, &applied),
+                acceleration: to_world_vec(r.acceleration),
+                angular_acceleration: normal.map(|c| c * r.angular),
+            });
+        }
+        (None, FreeParts::SoftSprings) => {
+            supports_local.truncate(input.fixtures.len());
+            let soft: Vec<Spring> = springs
+                .iter()
+                .filter(|s| s.owner == soft_slot)
+                .cloned()
+                .collect();
+            let (fs, _) = springs::spring_forces(&soft, &u, n_dof, 0);
+            let (rigid_motion, elastic_motion) = free_parts::rigid_split_2d(&local, &u, axi);
+            free_used = Some(FreePartsUsed::SoftSprings {
+                spring_share: free_parts::spring_share(&fs, &applied),
+                rigid_motion,
+                elastic_motion,
+            });
+        }
+        _ => {}
+    }
     if axi {
         // Judge the axial balance against axial forces only (springs included).
         let (fs, _) = springs::spring_forces(&springs, &u, n_dof, 0);
@@ -461,8 +557,8 @@ pub(crate) fn solve_2d(
     }
     let mut applied_local = [0.0; 3];
     for node in 0..n_nodes {
-        applied_local[0] += f[3 * node];
-        applied_local[1] += f[3 * node + 1];
+        applied_local[0] += applied[3 * node];
+        applied_local[1] += applied[3 * node + 1];
     }
     let to_world = |v: Point| -> Point {
         let a = if axi { 0.0 } else { v[0] };
@@ -470,6 +566,36 @@ pub(crate) fn solve_2d(
     };
     let reaction_total = to_world(r_local);
     let applied_total = to_world(applied_local);
+    // Moments: about the section origin in section axes (positions (u, v, 0)), then
+    // about the world origin: M = R m + o × F (R = [u v n]). Axisymmetric: the axial
+    // resultant acts on the axis (the radial ring forces have no resultant and no
+    // moment), so M = o × F with o on the axis.
+    let local3: Vec<Point> = local.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let moments_local = crate::reactions::fixture_moments(
+        &frames,
+        &springs,
+        &u,
+        &internal,
+        &f,
+        &local3,
+        input.fixtures.len(),
+    );
+    let normal = frame.normal();
+    let support_moments: Vec<Point> = supports_local
+        .iter()
+        .zip(&moments_local)
+        .map(|(force, m)| {
+            let fw = to_world(*force);
+            let about_origin = crate::reactions::cross(frame.origin, fw);
+            if axi {
+                about_origin
+            } else {
+                std::array::from_fn(|i| {
+                    m[0] * frame.u[i] + m[1] * frame.v[i] + m[2] * normal[i] + about_origin[i]
+                })
+            }
+        })
+        .collect();
     let support_reactions = supports_local.into_iter().map(to_world).collect();
     let displacement = (0..n_nodes)
         .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
@@ -478,14 +604,20 @@ pub(crate) fn solve_2d(
         displacement,
         stress,
         von_mises: vm,
+        strain,
+        support_moments,
         reaction_total,
         applied_total,
         applied_moment: [0.0; 3],
         reaction_moment: [0.0; 3],
         support_reactions,
-        checks: checks::make_checks(
-            residual,
-            checks::force_balance(applied_total, reaction_total, force_scale),
-        ),
+        checks: {
+            let mut c = checks::make_checks(
+                residual,
+                checks::force_balance(applied_total, reaction_total, force_scale),
+            );
+            c.free_parts = free_used;
+            c
+        },
     })
 }

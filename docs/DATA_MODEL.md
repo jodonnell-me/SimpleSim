@@ -261,8 +261,9 @@ solver_settings = SolverSettings { free_parts: stop (default) | soft_springs | i
 ```
 `free_parts` ("Parts without enough fixtures", file version 4; owner decision 2026-12-18):
 by default a run stops and says what is missing. Soft springs and inertia relief are
-opt-in, because the results then depend on an assumption, not on real supports; the solver
-refuses them until issue #157. The default settings are written as `{}`. Changed with
+opt-in, because the results then depend on an assumption, not on real supports. Solved
+since #157 (`simplesim_solver::free_parts`); a run with either says so in its checks
+(`SolveChecks::free_parts`, `FreePartsUsed`; not saved). The default settings are written as `{}`. Changed with
 `SetSolverSettings { study, settings }` (per study, not a shared cell).
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 

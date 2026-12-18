@@ -32,6 +32,7 @@ pub fn torsion_remote() -> Case {
     let j = PI * r.powi(4) / 2.0;
     let g = e / (2.0 * (1.0 + nu));
     Case {
+        fine_level: Level::Nightly,
         name: "torsion-remote".into(),
         description: "The round shaft of 'torsion' twisted by a remote moment on its end \
                       (rigid connection): the same twist and shear stress."
@@ -106,6 +107,7 @@ pub fn remote_cantilever() -> Case {
     let tip =
         f * l.powi(3) / (3.0 * e * i) + f * d * l * l / (2.0 * e * i) + f * l / (kappa * g * w * w);
     Case {
+        fine_level: Level::Nightly,
         name: "remote-cantilever".into(),
         description: "A square beam fixed at one end, pulled down by a force 50 mm beyond its \
                       free end through a rigid remote load: tip deflection and bending stress."
@@ -172,6 +174,7 @@ pub fn bearing_plate() -> Case {
         r,
     ));
     Case {
+        fine_level: Level::Nightly,
         name: "bearing-plate".into(),
         description: "A plate pulled by a pin in a hole near one end (bearing load) and held at \
                       the other: the stress across the plate is the pull over the section."

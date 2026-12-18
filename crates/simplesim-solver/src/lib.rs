@@ -11,10 +11,12 @@ mod constraints;
 mod coupling;
 mod element;
 mod element2d;
+pub mod free_parts;
 mod hinge;
 mod loads;
 mod loads2d;
 pub mod ordering;
+mod reactions;
 mod solve;
 mod solve2d;
 mod springs;
@@ -23,6 +25,7 @@ mod study;
 mod tests2d;
 mod unsupported;
 
+pub use free_parts::solve_with_settings;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study, run_study_2d};
 

@@ -1,9 +1,9 @@
 //! Set-ups this version stores but cannot solve yet. Each one is refused with a plain
 //! message before any work starts, never ignored (CLAUDE.md rule 6): an orthotropic
-//! material and a "parts without enough fixtures" setting other than "stop". (Flexible
-//! remote loads are solved since issue #153.)
+//! material. (Flexible remote loads are solved since #153; soft springs and inertia
+//! relief for parts without enough fixtures since #157: see `free_parts`.)
 
-use simplesim_core::{FreeParts, Load, Material, Project, StudyId};
+use simplesim_core::{Load, Material};
 
 /// The refusal for inputs [`crate::solve`] is given directly: an orthotropic material.
 /// `None` when everything can be solved here. (`loads` is kept for later refusals.)
@@ -17,20 +17,4 @@ pub(crate) fn input_refusal(material: &Material, loads: &[Load]) -> Option<Strin
     }
     let _ = loads;
     None
-}
-
-/// The refusal for a study's solver settings: soft springs and inertia relief for parts
-/// without enough fixtures cannot be solved yet. `None` when the study does not exist or
-/// its settings can be solved.
-pub(crate) fn settings_refusal(project: &Project, study: StudyId) -> Option<String> {
-    let s = project.study(study)?;
-    let what = match s.solver_settings.free_parts {
-        FreeParts::Stop => return None,
-        FreeParts::SoftSprings => "Soft springs",
-        FreeParts::InertiaRelief => "Inertia relief",
-    };
-    Some(format!(
-        "\"Parts without enough fixtures: {what}\" cannot be solved in this version. Set it \
-         back to \"Stop\" and add fixtures that hold the part."
-    ))
 }

@@ -407,5 +407,6 @@ fn build_mesh(
         mid,
         face_tris,
         notes: Vec::new(),
+        ..Default::default()
     })
 }

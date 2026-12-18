@@ -10,6 +10,7 @@ pub mod materials;
 pub mod model;
 pub mod run;
 pub mod session;
+pub mod stress;
 pub mod units;
 pub mod validate;
 

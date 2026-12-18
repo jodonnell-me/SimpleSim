@@ -13,6 +13,7 @@ pub mod probe;
 use egui::{Rect, Ui};
 use simplesim_core::Project;
 use simplesim_core::run::{RunResults, study_inputs_hash};
+use simplesim_core::stress::FosCriterion;
 
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
@@ -45,18 +46,25 @@ pub fn freshness(run_hash: &str, current_hash: Option<&str>) -> Freshness {
 
 /// The plots in the cycle, which of them are ticked and which one is shown.
 ///
-/// Von Mises is always ticked. The cycle runs in the order of [`Plot::ALL`], wrapping
+/// Von Mises is always ticked. Displacement and the factor of safety are ticked at
+/// first; the principal stress and Tresca plots are not, so the cycle stays short until
+/// the user adds them. The cycle runs in the order of [`Plot::ALL`], wrapping
 /// round; the arrow keys and ◀ ▶ step through the ticked plots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotCycle {
-    ticked: [bool; 3],
+    ticked: [bool; Plot::ALL.len()],
     current: Plot,
 }
 
 impl Default for PlotCycle {
     fn default() -> Self {
         Self {
-            ticked: [true; 3],
+            ticked: Plot::ALL.map(|p| {
+                matches!(
+                    p,
+                    Plot::VonMises | Plot::Displacement | Plot::FactorOfSafety
+                )
+            }),
             current: Plot::VonMises,
         }
     }
@@ -131,6 +139,7 @@ impl PlotCycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ShownKey {
     plot: Plot,
+    criterion: FosCriterion,
     color_map: ColorMap,
 }
 
@@ -140,6 +149,9 @@ pub struct ResultsPanel {
     results: Option<RunResults>,
     freshness: Option<Freshness>,
     plots: PlotCycle,
+    /// How the factor of safety is worked out. A display choice for this session, not
+    /// saved in the project (so no command).
+    criterion: FosCriterion,
     probe: Option<Probe>,
     extremes: Option<maxmin::Extremes>,
     shown: Option<ShownKey>,
@@ -197,14 +209,47 @@ impl ResultsPanel {
         self.legend_range
     }
 
-    /// True if `plot` can be shown: the factor of safety needs a yield strength.
+    /// True if `plot` can be shown: the factor of safety needs the strengths its
+    /// criterion uses.
     pub fn is_available(&self, plot: Plot) -> bool {
         match plot {
-            Plot::FactorOfSafety => self
-                .results
-                .as_ref()
-                .is_some_and(|r| r.yield_strength.is_some()),
+            Plot::FactorOfSafety => self.unavailable_reason(plot).is_none(),
             _ => true,
+        }
+    }
+
+    /// Why `plot` cannot be shown, in plain English, or `None` when it can. Only the
+    /// factor of safety can be missing (the material lacks a strength the criterion
+    /// needs).
+    pub fn unavailable_reason(&self, plot: Plot) -> Option<String> {
+        match (plot, &self.results) {
+            (Plot::FactorOfSafety, Some(r)) => self
+                .criterion
+                .check(&r.strengths())
+                .err()
+                .map(|e| e.to_string()),
+            (Plot::FactorOfSafety, None) => Some("Run the study first.".into()),
+            _ => None,
+        }
+    }
+
+    /// The factor-of-safety criterion in use.
+    pub fn criterion(&self) -> FosCriterion {
+        self.criterion
+    }
+
+    /// Chooses the factor-of-safety criterion. When the factor of safety is shown and
+    /// the new criterion cannot be used with this material, von Mises stress is shown
+    /// instead (the Results tab says why).
+    pub fn set_criterion(&mut self, criterion: FosCriterion) {
+        if criterion == self.criterion {
+            return;
+        }
+        self.criterion = criterion;
+        self.probe = None;
+        if self.plots.current() == Plot::FactorOfSafety && !self.is_available(Plot::FactorOfSafety)
+        {
+            self.plots.reset_current();
         }
     }
 
@@ -249,7 +294,7 @@ impl ResultsPanel {
         if !self.is_showing() {
             return;
         }
-        let Some(data) = plots::plot_data(results, self.plots.current()) else {
+        let Some(data) = plots::plot_data(results, self.plots.current(), self.criterion) else {
             return;
         };
         let Some(value) = value.or_else(|| data.values.get(node).copied()) else {
@@ -291,6 +336,7 @@ impl ResultsPanel {
 
         let key = (state == Freshness::Current && !hidden).then(|| ShownKey {
             plot: self.plots.current(),
+            criterion: self.criterion,
             color_map,
         });
         if key == self.shown {
@@ -300,14 +346,14 @@ impl ResultsPanel {
         self.probe = None;
         self.extremes = None;
         let built = match (key, &self.results) {
-            (Some(k), Some(r)) => plots::build_view(r, k.plot, k.color_map),
+            (Some(k), Some(r)) => plots::build_view(r, k.plot, k.criterion, k.color_map),
             _ => None,
         };
         if let Some(k) = key
             && let Some(data) = self
                 .results
                 .as_ref()
-                .and_then(|r| plots::plot_data(r, k.plot))
+                .and_then(|r| plots::plot_data(r, k.plot, k.criterion))
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
@@ -347,6 +393,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                     &painter,
                     area,
                     plot,
+                    &plots::legend_title(plot, app.results.criterion()),
                     app.results.legend_range(),
                     app.settings.color_map,
                     dark,
@@ -384,6 +431,8 @@ mod tests {
             stress: vec![],
             von_mises: vec![1.0, 2.0],
             yield_strength: Some(250.0),
+            ultimate_strength: None,
+            compressive_strength: None,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
             checks: Default::default(),

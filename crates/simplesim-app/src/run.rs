@@ -39,8 +39,8 @@ pub enum RunStatus {
 /// How a run ended, in plain terms for the window.
 #[derive(Debug)]
 pub enum Outcome {
-    /// Results are ready.
-    Finished(RunResults),
+    /// Results are ready (boxed: results are much larger than the other variants).
+    Finished(Box<RunResults>),
     /// The user pressed Stop.
     Cancelled,
     /// The run failed; the text is plain English.
@@ -165,7 +165,7 @@ impl RunWorker {
         let study = self.job.as_ref()?.study;
         let received = self.job.as_ref()?.rx.try_recv();
         let outcome = match received {
-            Ok(Ok(results)) => Outcome::Finished(results),
+            Ok(Ok(results)) => Outcome::Finished(Box::new(results)),
             Ok(Err(RunError::Cancelled)) => Outcome::Cancelled,
             Ok(Err(e)) => Outcome::Failed(e.to_string()),
             Err(TryRecvError::Empty) => return None,
@@ -262,14 +262,18 @@ impl SimpleSimApp {
             Action::PlotVonMises => self.select_plot(Plot::VonMises),
             Action::PlotDisplacement => self.select_plot(Plot::Displacement),
             Action::PlotFactorOfSafety => self.select_plot(Plot::FactorOfSafety),
+            Action::PlotPrincipalP1 => self.select_plot(Plot::PrincipalP1),
+            Action::PlotPrincipalP2 => self.select_plot(Plot::PrincipalP2),
+            Action::PlotPrincipalP3 => self.select_plot(Plot::PrincipalP3),
+            Action::PlotTresca => self.select_plot(Plot::Tresca),
             _ => {}
         }
     }
 
     /// Plot ▾ menu: show `plot` (and tick it in the cycle).
     fn select_plot(&mut self, plot: Plot) {
-        if !self.results.is_available(plot) {
-            self.status_note = format!("{} needs a yield strength for the material", plot.label());
+        if let Some(reason) = self.results.unavailable_reason(plot) {
+            self.status_note = reason;
             return;
         }
         self.results.select(plot);
@@ -304,7 +308,7 @@ impl SimpleSimApp {
         if let Some(outcome) = self.run.poll() {
             match outcome {
                 Outcome::Finished(results) => {
-                    self.results.set_results(results, &mut self.view);
+                    self.results.set_results(*results, &mut self.view);
                     self.status_note = "Run finished".into();
                 }
                 // The old results stay on screen.

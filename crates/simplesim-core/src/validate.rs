@@ -304,6 +304,12 @@ impl Project {
             if !positive(m.density) {
                 out.push(format!("Material '{}' needs a density above zero.", m.name));
             }
+            if m.compressive_strength.is_some_and(|v| !positive(v)) {
+                out.push(format!(
+                    "Material '{}': the compressive strength must be above zero (enter it as a positive number).",
+                    m.name
+                ));
+            }
         }
     }
 

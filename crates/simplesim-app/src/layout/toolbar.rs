@@ -221,7 +221,11 @@ pub fn groups() -> Vec<Group> {
                     icons::RULER,
                     Some(Action::Measure),
                 ))],
-                vec![Entry::Button(button("Compare", icons::SIDEBAR, None))],
+                vec![Entry::Button(button(
+                    "Compare",
+                    icons::SIDEBAR,
+                    Some(Action::Compare),
+                ))],
             ],
         },
     ]
@@ -296,9 +300,15 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
     match entry {
         Entry::Button(b) => {
             let label = shown_label(b, two_d);
-            let response = small_button(ui, b.icon, label, b.action.is_some());
-            let response = if b.action.is_some() {
+            // Compare needs two studies.
+            let compare = b.action == Some(Action::Compare);
+            let enabled =
+                b.action.is_some() && (!compare || crate::compare::can_compare(app.doc.project()));
+            let response = small_button(ui, b.icon, label, enabled);
+            let response = if enabled {
                 response.on_hover_text(label)
+            } else if compare {
+                response.on_disabled_hover_text(crate::compare::NEEDS_TWO)
             } else {
                 response.on_disabled_hover_text(disabled_hint(b.label, two_d))
             };
@@ -349,14 +359,7 @@ mod tests {
     fn greyed_toolbar_buttons_are_exactly_the_coming_later_set() {
         let mut labels = greyed_labels();
         labels.sort_unstable();
-        let mut expected = vec![
-            "Bearing",
-            "Compare",
-            "Diagram",
-            "Hinge",
-            "Remote load",
-            "Torque",
-        ];
+        let mut expected = vec!["Bearing", "Diagram", "Hinge", "Remote load", "Torque"];
         expected.sort_unstable();
         assert_eq!(labels, expected);
     }
@@ -368,7 +371,7 @@ mod tests {
             assert_eq!(disabled_hint(label, false), COMING_LATER);
         }
         // Items that are only late, not 3D-only, keep the usual text.
-        assert_eq!(disabled_hint("Compare", true), COMING_LATER);
+        assert_eq!(disabled_hint("Diagram", true), COMING_LATER);
         // Every 3D-only item is a greyed item of the toolbar.
         let greyed = greyed_labels();
         for label in THREE_D_ITEMS {
@@ -428,6 +431,7 @@ mod tests {
             "Stop",
             "Plot",
             "Measure",
+            "Compare",
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }

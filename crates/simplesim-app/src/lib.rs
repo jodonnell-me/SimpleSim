@@ -9,6 +9,7 @@ pub mod actions;
 pub mod app;
 pub mod args;
 pub mod auto_rerun;
+pub mod compare;
 pub mod document;
 pub mod editors;
 pub mod export;

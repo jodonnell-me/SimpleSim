@@ -91,6 +91,8 @@ pub struct SimpleSimApp {
     pub results: ResultsPanel,
     /// The latest results of every study (the panel shows the active study's).
     pub store: ResultsStore,
+    /// Compare: studies side by side (a view mode, not saved).
+    pub compare: crate::compare::CompareState,
     /// Automatic re-run and the queue of "Run all studies that need a re-run".
     pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
@@ -157,6 +159,7 @@ impl SimpleSimApp {
             run: RunWorker::new(),
             results: ResultsPanel::new(),
             store: ResultsStore::new(),
+            compare: Default::default(),
             auto: Default::default(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
@@ -181,6 +184,7 @@ impl SimpleSimApp {
                 self.doc = doc;
                 self.view.reset();
                 self.forget_run();
+                self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
                 self.section.reset();
@@ -218,6 +222,7 @@ impl SimpleSimApp {
                     let on = !self.view.section_on;
                     self.view.set_section_on(on);
                 }
+                Action::Compare => crate::compare::view::toggle(self),
                 _ => {
                     if !crate::measure::handle_action(self, action)
                         && !editors::handle_action(self, action)
@@ -256,6 +261,7 @@ impl SimpleSimApp {
                 self.doc = Document::new();
                 self.view.reset();
                 self.forget_run();
+                self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
                 self.section.reset();
@@ -363,6 +369,7 @@ impl SimpleSimApp {
         }
         crate::view_cube::handle_keys(self, ctx);
         crate::shortcut_box::handle_keys(self, ctx);
+        crate::compare::view::handle_keys(self, ctx);
         self.run_shortcuts(ctx);
     }
 
@@ -397,6 +404,7 @@ impl SimpleSimApp {
                 self.doc = Document::from_recovered(*project);
                 self.view.reset();
                 self.forget_run();
+                self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
                 self.recovery.adopt(found.path);

@@ -17,8 +17,11 @@ pub const CLEARANCE: f32 = 8.0;
 /// Height of the Section panel plus a gap: the Iso / clip panel starts this far lower
 /// while the Section panel is open.
 pub const SECTION_HEIGHT: f32 = 190.0;
-/// Free space kept at the right edge for the corner view cube when no panel is open.
-pub const CUBE_MARGIN: f32 = 8.0;
+/// Width the corner view cube takes at the top right (its drawing area, its distance from
+/// the corner and a little clearance), kept free while no panel is open. It is
+/// `corner_cube::SIZE + corner_cube::MARGIN + CLEARANCE` of PR #183 (92 + 10 + 8); once
+/// that is on main, replace this one number with those constants.
+pub const CUBE_MARGIN: f32 = 110.0;
 
 /// Top-right anchor (the panel's right-top corner) of the Section panel.
 pub fn section_anchor(area: Rect) -> Pos2 {

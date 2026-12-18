@@ -5,7 +5,7 @@
 //!
 //! Section rules (see `docs/DATA_MODEL.md`, "2D and axisymmetric"): `axes.u` and
 //! `axes.v` are unit vectors at right angles in the section plane; a symmetry axis
-//! points along `axes.v` and lies in the section plane. Directions are compared to
+//! is parallel to `axes.v` (either sign) and lies in the section plane. Directions are compared to
 //! [`DIRECTION_TOLERANCE`]. Edges named by targets and edge groups must be edges of the
 //! section, when the section's edges are known (a section from a version 1 file has
 //! none until it is updated).

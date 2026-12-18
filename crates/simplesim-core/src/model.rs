@@ -539,8 +539,8 @@ pub struct Section {
     pub source: SectionSource,
     /// In-plane axes.
     pub axes: InPlaneAxes,
-    /// Symmetry axis (axisymmetric studies only). Lies in the section plane, along
-    /// `axes.v`.
+    /// Symmetry axis (axisymmetric studies only). Lies in the section plane, parallel
+    /// to `axes.v` (either sign).
     pub axis: Option<Axis>,
     /// Edges of the 2D shape (shared cheaply between undo states). Empty when not
     /// known (for example in a file from before format version 2).

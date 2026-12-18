@@ -278,8 +278,9 @@ pub enum Command {
     /// carried over to the new edges by fingerprint (an edge keeps its place in a target
     /// when the new shape has an edge with the same fingerprint, under its new id). If any
     /// of them uses an edge the new shape does not have, the command is refused and names
-    /// them. An empty `edges` list means "not known": the section's edges are cleared
-    /// and targets are left as they are (they are checked again once edges are known).
+    /// them. Always send the full edge list of the new shape: an empty `edges` list
+    /// means "not known", clears the section's edges and leaves targets as they are
+    /// (they are checked again once edges are known).
     UpdateSection {
         /// The section.
         id: SectionId,

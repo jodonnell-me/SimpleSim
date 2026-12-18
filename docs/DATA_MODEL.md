@@ -62,13 +62,14 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
   in fixtures, loads, mesh controls and edge groups under their new ids; if any of those
   uses an edge the new shape does not have, the change is refused and names them
   ("Fixture 'Fixed 1' uses edges that the new 2D shape does not have. Change or delete it
-  first."). An empty edge list means "not known" (sections from file version 1): the edge
-  checks are skipped until the edges are known.
+  first."). The app must always send the **full** edge list of the new shape: an empty
+  list clears the section's edges and means "not known" (as for sections from file
+  version 1), and the edge checks are skipped until the edges are known.
 - **Axes.** `axes.u` and `axes.v` are unit vectors at right angles that lie in the section
   plane; the section normal is n = u × v. `validate` checks this (to 1e-6).
 - **Axisymmetric convention** (checked by `validate`): `axes.v` is the axis direction,
   `axes.u` the radial direction, and the axis line (`axis`) lies in the section plane,
-  pointing along `axes.v`. With o = `axis.origin`, a point p has
+  parallel to `axes.v` (either sign; `axes.v` sets which way a is positive). With o = `axis.origin`, a point p has
   r = (p − o)·u and a = (p − o)·v, and the kept half of the shape is where r ≥ 0. The half
   on the far side of the axis is dropped automatically when the shape is made; a shape
   that still crosses the axis is refused with a plain-English message.

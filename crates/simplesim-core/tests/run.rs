@@ -473,3 +473,34 @@ fn plane_frame_for_section_uses_axis_origin() {
     // r = 3, a = 4 for the point (5, 0, 4).
     assert_eq!(f.to_local([5.0, 0.0, 4.0]), [3.0, 4.0]);
 }
+
+#[test]
+fn stress_to_world_known_answers() {
+    let (a, b, c, d) = (100.0, -20.0, 7.0, 15.0);
+    let close = |got: [f64; 6], want: [f64; 6]| {
+        for k in 0..6 {
+            assert!((got[k] - want[k]).abs() < 1e-12, "{got:?} vs {want:?}");
+        }
+    };
+    // u = X, v = Z, n = u × v = −Y: xx = σuu, zz = σvv, yy = σnn, zx = τuv.
+    let f = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 0.0, 1.0],
+    };
+    assert_eq!(f.normal(), [0.0, -1.0, 0.0]);
+    close(f.stress_to_world([a, b, c, d]), [a, c, b, 0.0, 0.0, d]);
+
+    // u = (s, s, 0) with s = 1/√2, v = Z, n = (s, −s, 0). By hand (σ = Σ σ_ab a ⊗ b):
+    // xx = yy = (a + c)/2, zz = b, xy = (a − c)/2, yz = zx = d s.
+    let s = 0.5f64.sqrt();
+    let g = PlaneFrame {
+        origin: [1.0, 2.0, 3.0],
+        u: [s, s, 0.0],
+        v: [0.0, 0.0, 1.0],
+    };
+    close(
+        g.stress_to_world([a, b, c, d]),
+        [(a + c) / 2.0, (a + c) / 2.0, b, (a - c) / 2.0, d * s, d * s],
+    );
+}

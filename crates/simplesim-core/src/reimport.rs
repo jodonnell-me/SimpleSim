@@ -255,6 +255,11 @@ pub struct ReimportReport {
     pub sections_to_plane: Vec<String>,
     /// Sections of the part whose 2D shape (edges) is not updated by this re-import.
     pub sections_kept: Vec<String>,
+    /// Plain-English reasons why sections keep their old 2D shape, one line each (set
+    /// by a caller that tried to compute new edges, for example with
+    /// `simplesim_mesh::reimport_sections`). When not empty, these lines replace the
+    /// generic "keeps the 2D shape" lines.
+    pub kept_reasons: Vec<String>,
 }
 
 impl ReimportReport {
@@ -307,7 +312,12 @@ impl ReimportReport {
                  plane at the same place."
             ));
         }
-        for s in &self.sections_kept {
+        out.extend(self.kept_reasons.iter().cloned());
+        for s in self
+            .sections_kept
+            .iter()
+            .filter(|_| self.kept_reasons.is_empty())
+        {
             out.push(format!(
                 "Section '{s}' keeps the 2D shape of the old file. Change the section to \
                  update it."
@@ -442,7 +452,96 @@ pub fn plan(
         changed,
         sections_to_plane,
         sections_kept,
+        kept_reasons: Vec::new(),
     })
+}
+
+/// Where section `s` (of `old`) is cut after the part's faces become `new_faces`, given
+/// the face match `m`: a cutting plane stays as it is; a flat face follows that face; a
+/// flat face that is gone becomes a cutting plane at the old face's centre and normal.
+/// `Err` (plain English) when the face turned slightly (the section's in-plane axes no
+/// longer lie in its plane) or was not a known flat face.
+fn source_after(
+    old: &Part,
+    new_faces: &[Face],
+    m: &FaceMatch,
+    s: &Section,
+) -> Result<SectionSource, String> {
+    let SectionSource::FlatFace { face } = s.source else {
+        return Ok(s.source.clone());
+    };
+    match m.new_id(face) {
+        Some(n) => {
+            // The section's in-plane axes were set for the old face; a face that turned
+            // (found by position within 1°) would leave them out of plane.
+            let normal_of = |list: &[Face], id: FaceId| {
+                list.iter()
+                    .find(|f| f.id == id)
+                    .and_then(|f| f.normal?.normalized())
+            };
+            if let (Some(a), Some(b)) = (normal_of(&old.faces, face), normal_of(new_faces, n))
+                && a.minus(b).length() > crate::validate::DIRECTION_TOLERANCE
+            {
+                return Err(format!(
+                    "Section '{}' is cut on a face that is turned slightly in the new \
+                     file. Change the section to a cutting plane first, then replace \
+                     the part.",
+                    s.name
+                ));
+            }
+            Ok(SectionSource::FlatFace { face: n })
+        }
+        None => old
+            .faces
+            .iter()
+            .find(|f| f.id == face)
+            .and_then(|f| Some((f.centroid, f.normal?)))
+            .map(|(origin, normal)| SectionSource::Plane { origin, normal })
+            .ok_or_else(|| {
+                format!(
+                    "Section '{}' is cut on face {}, which is not a known flat face of \
+                     part '{}'. Change the section first.",
+                    s.name, face.0, old.name
+                )
+            }),
+    }
+}
+
+/// Where `section` will be cut once `ReplacePartGeometry` gives its part `new_faces`
+/// (see the command). The caller uses it to compute the section's new edges
+/// (`simplesim_mesh::section_shape`) before applying the command. `Err` in plain
+/// English when the section or its part does not exist, or the command would refuse
+/// the section.
+pub fn section_source_after(
+    project: &Project,
+    section: SectionId,
+    new_faces: &[Face],
+) -> Result<SectionSource, String> {
+    let s = project
+        .section(section)
+        .ok_or_else(|| format!("There is no section with id {section}."))?;
+    let old = project
+        .part(s.part)
+        .ok_or_else(|| format!("Section '{}' uses a part that does not exist.", s.name))?;
+    let m = match_faces(&old.faces, new_faces);
+    source_after(old, new_faces, &m, s)
+}
+
+/// Checks new edges for a section with the `UpdateSection` rules, without changing
+/// anything: `Err` names every fixture, load, mesh control and edge group that uses an
+/// edge the new shape does not have. A caller can then leave that section out of
+/// `ReplacePartGeometry` (it keeps its old edges) instead of the whole command being
+/// refused.
+pub fn check_section_edges(project: &Project, new: &SectionEdges) -> Result<(), String> {
+    let old = project
+        .section(new.section)
+        .ok_or_else(|| format!("There is no section with id {}.", new.section))?
+        .clone();
+    if new.edges.is_empty() {
+        return Ok(());
+    }
+    let mut trial = project.clone();
+    crate::command::remap_section_edges(&mut trial, &old, &new.edges).map_err(|e| e.to_string())
 }
 
 /// Applies `Command::ReplacePartGeometry` (see its documentation). Returns the studies
@@ -506,49 +605,9 @@ pub(crate) fn replace_part_geometry(
     }
 
     // Sections on a flat face follow it, or keep its plane when it is gone.
-    for s in p.sections.iter_mut().filter(|s| s.part == part) {
-        let SectionSource::FlatFace { face } = s.source else {
-            continue;
-        };
-        s.source = match m.new_id(face) {
-            Some(n) => {
-                // The section's in-plane axes were set for the old face; a face that
-                // turned (found by position within 1°) would leave them out of plane.
-                let normal_of = |list: &[Face], id: FaceId| {
-                    list.iter()
-                        .find(|f| f.id == id)
-                        .and_then(|f| f.normal?.normalized())
-                };
-                if let (Some(a), Some(b)) = (normal_of(&old.faces, face), normal_of(faces, n))
-                    && a.minus(b).length() > crate::validate::DIRECTION_TOLERANCE
-                {
-                    return Err(CommandError::Rejected(format!(
-                        "Section '{}' is cut on a face that is turned slightly in the new \
-                         file. Change the section to a cutting plane first, then replace \
-                         the part.",
-                        s.name
-                    )));
-                }
-                SectionSource::FlatFace { face: n }
-            }
-            None => {
-                let plane = old
-                    .faces
-                    .iter()
-                    .find(|f| f.id == face)
-                    .and_then(|f| Some((f.centroid, f.normal?)));
-                match plane {
-                    Some((origin, normal)) => SectionSource::Plane { origin, normal },
-                    None => {
-                        return Err(CommandError::Rejected(format!(
-                            "Section '{}' is cut on face {}, which is not a known flat face \
-                             of part '{}'. Change the section first.",
-                            s.name, face.0, old.name
-                        )));
-                    }
-                }
-            }
-        };
+    let old_part = old.clone();
+    for sec in p.sections.iter_mut().filter(|s| s.part == part) {
+        sec.source = source_after(&old_part, faces, &m, sec).map_err(CommandError::Rejected)?;
     }
 
     // New section edges, with the UpdateSection rules.

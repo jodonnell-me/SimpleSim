@@ -21,9 +21,9 @@ use crate::tet10_mids_from_gmsh;
 use crate::thickness;
 
 /// Share of the whole run that meshing accounts for (progress fraction 0 to this).
-const MESHING_SHARE: f64 = 0.3;
+pub(crate) const MESHING_SHARE: f64 = 0.3;
 /// Elements per full circle on curved edges when the settings give no value.
-const DEFAULT_CURVATURE: u32 = 12;
+pub(crate) const DEFAULT_CURVATURE: u32 = 12;
 /// Gmsh element type numbers (gmsh.model.mesh.getElementsByType).
 const GMSH_TRI3: i32 = 2;
 const GMSH_TET4: i32 = 4;
@@ -112,7 +112,7 @@ pub fn thinnest_wall(file_name: &str, bytes: &[u8]) -> Result<Option<f64>, MeshE
     result
 }
 
-fn check_cancel(control: &RunControl) -> Result<(), MeshError> {
+pub(crate) fn check_cancel(control: &RunControl) -> Result<(), MeshError> {
     if control.is_cancelled() {
         Err(MeshError::Cancelled)
     } else {
@@ -120,11 +120,30 @@ fn check_cancel(control: &RunControl) -> Result<(), MeshError> {
     }
 }
 
-fn set_progress(control: &RunControl, fraction: f64) {
+pub(crate) fn set_progress(control: &RunControl, fraction: f64) {
     control.update(|p| {
         p.stage = Stage::Meshing;
         p.fraction = fraction * MESHING_SHARE;
     });
+}
+
+/// Refuse element sizes that are not positive numbers, in plain English.
+pub(crate) fn check_settings(settings: &MeshSettings) -> Result<(), MeshError> {
+    if let MeshSize::Value { size } = settings.size
+        && !(size > 0.0 && size.is_finite())
+    {
+        return Err(MeshError::Input(format!(
+            "The element size must be more than zero, not {size} mm."
+        )));
+    }
+    if let Some(m) = settings.min_size
+        && !(m > 0.0 && m.is_finite())
+    {
+        return Err(MeshError::Input(format!(
+            "The smallest element size must be more than zero, not {m} mm."
+        )));
+    }
+    Ok(())
 }
 
 /// Make the volume mesh of `part` with `settings`.
@@ -153,20 +172,7 @@ pub fn mesh_part(
     check_cancel(control)?;
     set_progress(control, 0.0);
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
-    if let MeshSize::Value { size } = settings.size
-        && !(size > 0.0 && size.is_finite())
-    {
-        return Err(MeshError::Input(format!(
-            "The element size must be more than zero, not {size} mm."
-        )));
-    }
-    if let Some(m) = settings.min_size
-        && !(m > 0.0 && m.is_finite())
-    {
-        return Err(MeshError::Input(format!(
-            "The smallest element size must be more than zero, not {m} mm."
-        )));
-    }
+    check_settings(settings)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;

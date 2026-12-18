@@ -275,3 +275,149 @@ fn undo_restores_the_old_geometry_and_targets() {
     s.undo();
     assert_eq!(s.project(), &before);
 }
+
+/// A plane-strain study on a section through the hole centre (plane y = 25; u = X,
+/// v = Z), with a fixture on the section edge at the −X end. Returns the session, the
+/// part, the section and the fixture.
+fn section_setup() -> (Session, PartId, SectionId, FixtureId, Vec<SectionEdge>) {
+    let Setup { mut s, part, .. } = setup();
+    let source = SectionSource::Plane {
+        origin: Vec3::new(0.0, 25.0, 0.0),
+        normal: Vec3::new(0.0, -1.0, 0.0),
+    };
+    let axes = InPlaneAxes {
+        u: Vec3::new(1.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 1.0),
+    };
+    let shape =
+        simplesim_mesh::section_shape(s.project().part(part).unwrap(), &source, &axes, None)
+            .unwrap();
+    let o = s
+        .apply(Command::NewStudy2d {
+            name: "Slice".into(),
+            dimension: Dimension::PlaneStrain,
+            part,
+            section_name: "Mid".into(),
+            source,
+            axes,
+            axis: None,
+            edges: shape.edges.clone(),
+        })
+        .unwrap();
+    let sec = SectionId(o.created[0]);
+    let study = StudyId(o.created[1]);
+    let end = edge_at_x(&shape.edges, 0.0);
+    let fix = FixtureId(
+        s.apply(Command::AddFixture {
+            study,
+            name: "Edge end".into(),
+            target: Target::Edges {
+                section: sec,
+                edges: vec![end],
+            },
+            kind: FixtureKind::Fixed,
+        })
+        .unwrap()
+        .created[0],
+    );
+    (s, part, sec, fix, shape.edges)
+}
+
+/// The straight section edge with both ends at x.
+fn edge_at_x(edges: &[SectionEdge], x: f64) -> EdgeId {
+    edges
+        .iter()
+        .find(|e| (e.start.x - x).abs() < 1e-6 && (e.end.x - x).abs() < 1e-6)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn sections_get_their_new_edges_and_edge_targets_follow() {
+    if !gmsh_ready() {
+        return;
+    }
+    let (mut s, part, sec, fix, old_edges) = section_setup();
+    let bytes = plate_step(Some(55.0));
+    let new = faces_of(&bytes);
+    let step = StepFile::new("plate.step", bytes);
+    let updates = simplesim_mesh::reimport_sections(s.project(), part, &step, &new);
+    assert!(updates.kept.is_empty(), "{:?}", updates.kept);
+    assert_eq!(updates.updated(), vec![sec]);
+    let new_edges = updates.edges[0].edges.clone();
+    assert_ne!(
+        new_edges, old_edges,
+        "the hole moved, so the 2D shape changed"
+    );
+    let report = plan(s.project(), part, &new, &updates.updated()).unwrap();
+    assert!(report.sections_kept.is_empty());
+    s.apply(Command::ReplacePartGeometry {
+        part,
+        step,
+        faces: new,
+        sections: updates.edges,
+    })
+    .unwrap();
+    let p = s.project();
+    assert_eq!(*p.section(sec).unwrap().edges, new_edges);
+    let target = &p
+        .fixture_cells
+        .iter()
+        .flat_map(|c| &c.fixtures)
+        .find(|f| f.id == fix)
+        .unwrap()
+        .target;
+    assert_eq!(
+        *target,
+        Target::Edges {
+            section: sec,
+            edges: vec![edge_at_x(&new_edges, 0.0)]
+        }
+    );
+    assert!(p.validate().is_empty(), "{:?}", p.validate());
+}
+
+#[test]
+fn a_section_whose_used_edge_is_lost_keeps_its_old_shape_with_a_reason() {
+    if !gmsh_ready() {
+        return;
+    }
+    let (mut s, part, sec, _, old_edges) = section_setup();
+    // A pressure on the hole wall edge at x = 42 (hole radius 8 around x = 50).
+    let study = s.project().studies.last().unwrap().id;
+    s.apply(Command::AddLoad {
+        study,
+        name: "Bore push".into(),
+        target: Target::Edges {
+            section: sec,
+            edges: vec![edge_at_x(&old_edges, 42.0)],
+        },
+        kind: LoadKind::Pressure { value: 1.0 },
+    })
+    .unwrap();
+    let bytes = plate_step(Some(55.0));
+    let new = faces_of(&bytes);
+    let step = StepFile::new("plate.step", bytes);
+    let updates = simplesim_mesh::reimport_sections(s.project(), part, &step, &new);
+    assert!(updates.edges.is_empty());
+    assert_eq!(
+        updates.kept,
+        vec![
+            "Section 'Mid' keeps its old 2D shape: Load 'Bore push' uses edges that the new 2D \
+             shape does not have. Change or delete it first."
+                .to_string()
+        ]
+    );
+    let mut report = plan(s.project(), part, &new, &updates.updated()).unwrap();
+    report.kept_reasons = updates.kept.clone();
+    assert!(report.lines().contains(&updates.kept[0]));
+    // The replacement still goes ahead; the section keeps its old edges.
+    s.apply(Command::ReplacePartGeometry {
+        part,
+        step,
+        faces: new,
+        sections: updates.edges,
+    })
+    .unwrap();
+    assert_eq!(*s.project().section(sec).unwrap().edges, old_edges);
+}

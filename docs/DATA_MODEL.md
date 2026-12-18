@@ -60,7 +60,12 @@ saved; the solver refuses an empty target. A section cut on a flat face follows 
 face; if the face is gone the section becomes a cutting plane at the old face's place.
 `sections` carries new edges for sections of the part (`UpdateSection` rules: refused,
 naming them, when an edge in use is lost); a section not listed keeps its edges. The app
-and CLI send none yet (the section cut is issue #105) and the report says so.
+and CLI compute them with `simplesim_mesh::reimport_sections`: the section is cut from
+the new part where it will be (`reimport::section_source_after`) with `section_shape`,
+and the edges are checked first (`reimport::check_section_edges`). A section whose cut
+fails, or whose new shape lacks an edge that a fixture, load, mesh control or edge group
+uses, is left out (it keeps its old 2D shape) and the report gives the reason, so one
+section does not block the whole re-import.
 `reimport::plan` gives the report shown before applying ("6 of 7 faces found … Load
 'Pressure 1' lost all its faces (was a round hole or pin, 16 mm across)"). Re-importing
 the identical file changes nothing. No file-format change (commands are not saved).

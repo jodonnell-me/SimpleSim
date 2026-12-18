@@ -243,8 +243,9 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
 /// `reimport <file.ssim> [--part <name or id>] <new.step>`: replaces a part's CAD file
 /// with a newer version (`ReplacePartGeometry`), prints the re-import report (which
 /// faces were found, what lost faces) and saves the project. `--part` may be left out
-/// when the project has one part. Sections keep their 2D shape (their edges are not
-/// recomputed here); the report says so.
+/// when the project has one part. Sections of the part get their new 2D shape
+/// (`simplesim_mesh::reimport_sections`); one that cannot be updated keeps its old shape
+/// and the report says why.
 fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let (positional, part_arg) = split_args(args, Some("--part"))?;
     let [project_path, part_path] = positional.as_slice() else {
@@ -282,8 +283,11 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .unwrap_or("part.step")
         .to_string();
     let faces = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
-    let report = simplesim_core::reimport::plan(&project, part_id, &faces, &[])
+    let step = StepFile::new(file_name, bytes);
+    let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
+    let mut report = simplesim_core::reimport::plan(&project, part_id, &faces, &sections.updated())
         .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
+    report.kept_reasons = sections.kept;
     writeln!(
         out,
         "Re-importing part '{}' from {}:",
@@ -298,9 +302,9 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     session
         .apply(Command::ReplacePartGeometry {
             part: part_id,
-            step: StepFile::new(file_name, bytes),
+            step,
             faces,
-            sections: Vec::new(),
+            sections: sections.edges,
         })
         .map_err(|e| CliError::Failed(e.to_string()))?;
     file::save(session.project(), project_path).map_err(file_error)?;

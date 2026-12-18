@@ -3,29 +3,31 @@
 //! re-import report ("6 of 7 faces found …", what lost faces) with Replace and Cancel.
 //! Replace applies `Command::ReplacePartGeometry` through the document: one undo step.
 //!
-//! Sections keep their 2D shape: the app cannot recompute section edges yet (that
-//! needs the section cut from issue #105), so no section edges are sent and the report
-//! says so for each section of the part.
+//! Reading the file and cutting the part's 2D sections from it (for their new edges,
+//! `simplesim_mesh::reimport_sections`) both use Gmsh, so both run on a background
+//! thread, on a copy of the project. A section that cannot be updated keeps its old 2D
+//! shape and the report says why.
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use egui::{Align2, RichText, Ui, vec2};
 use egui_phosphor::regular as icons;
 use simplesim_core::reimport::{ReimportReport, plan};
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Command, CommandError, Face, PartId, StepFile};
+use simplesim_core::{Command, CommandError, Face, PartId, Project, StepFile};
+use simplesim_mesh::{SectionUpdates, reimport_sections};
 
 use crate::app::SimpleSimApp;
-use crate::import::{self, ImportDone, ImportJob};
+use crate::import;
 
 /// The words of the menu entry on the Part row.
 pub const MENU_TEXT: &str = "Replace with a newer STEP file…";
 
-/// A newer CAD file that has been read and waits for the user's Replace or Cancel.
-pub struct Pending {
-    /// The part to replace.
-    pub part: PartId,
+/// What the background thread sends back: the new file read with Gmsh.
+pub struct Read {
     /// Original file name of the new file.
     pub file_name: String,
     /// The new file's contents.
@@ -33,16 +35,91 @@ pub struct Pending {
     /// The new file's faces.
     pub faces: Vec<Face>,
     /// The new display mesh.
-    pub display: Arc<DisplayMesh>,
+    pub display: DisplayMesh,
+    /// New edges of the part's sections, and the sections that keep their old shape.
+    pub sections: SectionUpdates,
+}
+
+/// A newer CAD file that has been read and waits for the user's Replace or Cancel.
+pub struct Pending {
+    /// The part to replace.
+    pub part: PartId,
+    /// The new file read with Gmsh.
+    pub read: Read,
     /// What replacing would do.
     pub report: ReimportReport,
+}
+
+/// A read in progress.
+pub struct Job {
+    part: PartId,
+    file_name: String,
+    rx: Receiver<Result<Read, String>>,
+}
+
+impl Job {
+    /// Reads the file at `path` and starts reading it as CAD, and cutting the sections
+    /// of `part` in `project` from it, on a background thread.
+    pub fn start(path: &Path, project: Project, part: PartId) -> Result<Self, String> {
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("Could not read '{file_name}'. {e}"))?;
+        let (tx, rx) = channel();
+        let name = file_name.clone();
+        std::thread::Builder::new()
+            .name("cad-reimport".into())
+            .spawn(move || {
+                let _ = tx.send(read_new_file(&project, part, name, bytes));
+            })
+            .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
+        Ok(Self {
+            part,
+            file_name,
+            rx,
+        })
+    }
+
+    /// Takes the result if the read has finished. `None` while it is still running.
+    pub fn poll(&mut self) -> Option<Result<Read, String>> {
+        match self.rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(format!(
+                "Could not read '{}'. The reading stopped unexpectedly.",
+                self.file_name
+            ))),
+        }
+    }
+}
+
+/// The body of the background thread.
+fn read_new_file(
+    project: &Project,
+    part: PartId,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<Read, String> {
+    let imported = simplesim_mesh::import_cad(&file_name, &bytes)
+        .map_err(|e| import::import_message(&file_name, &e))?;
+    let step = StepFile::new(file_name.clone(), bytes.clone());
+    let sections = reimport_sections(project, part, &step, &imported.faces);
+    Ok(Read {
+        file_name,
+        bytes,
+        faces: imported.faces,
+        display: imported.display,
+        sections,
+    })
 }
 
 /// Re-import state kept between frames (in `Setup`).
 #[derive(Default)]
 pub struct ReimportState {
-    /// The new file being read, and the part it will replace.
-    pub job: Option<(PartId, ImportJob)>,
+    /// The new file being read.
+    pub job: Option<Job>,
     /// A read file waiting for Replace or Cancel.
     pub pending: Option<Pending>,
 }
@@ -71,47 +148,39 @@ fn start(app: &mut SimpleSimApp, part: PartId) {
     let Some(path) = import::pick_cad_path() else {
         return;
     };
-    match ImportJob::start(&path) {
+    match Job::start(&path, app.doc.project().clone(), part) {
         Ok(job) => {
-            app.status_note = format!("Reading {}…", job.file_name());
-            app.setup.reimport.job = Some((part, job));
+            app.status_note = format!("Reading {}…", job.file_name);
+            app.setup.reimport.job = Some(job);
         }
         Err(message) => app.error = Some(message),
     }
 }
 
 /// Builds the pending replacement from a finished read, or a plain-English message.
-pub fn pending_from(app: &SimpleSimApp, part: PartId, done: ImportDone) -> Result<Pending, String> {
-    let imported = done.result?;
-    let report = plan(app.doc.project(), part, &imported.faces, &[])
-        .ok_or_else(|| "The part to replace is no longer in the project.".to_owned())?;
-    Ok(Pending {
+pub fn pending_from(app: &SimpleSimApp, part: PartId, read: Read) -> Result<Pending, String> {
+    let mut report = plan(
+        app.doc.project(),
         part,
-        file_name: done.file_name,
-        bytes: done.bytes,
-        faces: imported.faces,
-        display: Arc::new(imported.display),
-        report,
-    })
+        &read.faces,
+        &read.sections.updated(),
+    )
+    .ok_or_else(|| "The part to replace is no longer in the project.".to_owned())?;
+    report.kept_reasons = read.sections.kept.clone();
+    Ok(Pending { part, read, report })
 }
 
 /// Applies a pending replacement as one undo step and shows the new part.
 pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandError> {
-    let Pending {
-        part,
-        file_name,
-        bytes,
-        faces,
-        display,
-        ..
-    } = pending;
+    let Pending { part, read, .. } = pending;
     let outcome = app.doc.apply(Command::ReplacePartGeometry {
         part,
-        step: StepFile::new(file_name, bytes),
-        faces,
-        sections: Vec::new(),
+        step: StepFile::new(read.file_name, read.bytes),
+        faces: read.faces,
+        sections: read.sections.edges,
     })?;
-    app.parts.insert_ready(app.doc.project(), part, display);
+    app.parts
+        .insert_ready(app.doc.project(), part, Arc::new(read.display));
     app.setup.idle_selection.clear();
     app.status_note = outcome.description;
     Ok(())
@@ -119,12 +188,12 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
 
 /// Each frame: picks up a finished read and draws the report dialog.
 pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
-    if let Some((part, job)) = app.setup.reimport.job.as_mut() {
-        let part = *part;
+    if let Some(job) = app.setup.reimport.job.as_mut() {
+        let part = job.part;
         match job.poll() {
-            Some(done) => {
+            Some(result) => {
                 app.setup.reimport.job = None;
-                match pending_from(app, part, done) {
+                match result.and_then(|read| pending_from(app, part, read)) {
                     Ok(p) => app.setup.reimport.pending = Some(p),
                     Err(message) => {
                         app.status_note = "Re-import failed".into();
@@ -154,7 +223,7 @@ fn dialog(app: &mut SimpleSimApp, ctx: &egui::Context) {
             ui.label(
                 RichText::new(format!(
                     "Part '{}' from {}",
-                    pending.report.part_name, pending.file_name
+                    pending.report.part_name, pending.read.file_name
                 ))
                 .strong(),
             );
@@ -182,7 +251,7 @@ fn dialog(app: &mut SimpleSimApp, ctx: &egui::Context) {
             });
         });
     if replace_clicked {
-        let name = pending.file_name.clone();
+        let name = pending.read.file_name.clone();
         if let Err(e) = replace(app, pending) {
             app.error = Some(format!("Could not replace the part with '{name}'. {e}"));
         }
@@ -197,7 +266,6 @@ mod tests {
     use super::*;
     use crate::settings::UiSettings;
     use simplesim_core::{FaceId, FaceKind, FixtureKind, Target, Vec3};
-    use simplesim_mesh::ImportedPart;
 
     fn face(id: u32, x: f64) -> Face {
         Face {
@@ -212,14 +280,13 @@ mod tests {
         }
     }
 
-    fn done(faces: Vec<Face>) -> ImportDone {
-        ImportDone {
+    fn done(faces: Vec<Face>) -> Read {
+        Read {
             file_name: "bracket-v2.step".into(),
             bytes: b"V2".to_vec(),
-            result: Ok(ImportedPart {
-                faces,
-                display: DisplayMesh::default(),
-            }),
+            faces,
+            display: DisplayMesh::default(),
+            sections: SectionUpdates::default(),
         }
     }
 
@@ -269,14 +336,31 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_read_is_a_plain_message() {
-        let app = SimpleSimApp::with_settings(UiSettings::default());
-        let failed = ImportDone {
-            file_name: "x.step".into(),
-            bytes: Vec::new(),
-            result: Err("Could not import 'x.step'. Bad file.".into()),
-        };
-        let err = pending_from(&app, PartId(1), failed).err().unwrap();
-        assert_eq!(err, "Could not import 'x.step'. Bad file.");
+    fn sections_left_out_are_reported_with_their_reason() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let faces = vec![face(1, 0.0)];
+        let part = import::add_part(&mut app.doc, "bracket.step", b"V1".to_vec(), faces).unwrap();
+        let mut read = done(vec![face(1, 0.0)]);
+        read.sections.kept =
+            vec!["Section 'Mid' keeps its old 2D shape: it misses the part.".into()];
+        let pending = pending_from(&app, part, read).unwrap();
+        assert!(
+            pending
+                .report
+                .lines()
+                .contains(&"Section 'Mid' keeps its old 2D shape: it misses the part.".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_a_plain_message() {
+        let err = Job::start(
+            Path::new("/no/such/file.step"),
+            Project::new("t"),
+            PartId(1),
+        )
+        .err()
+        .unwrap();
+        assert!(err.starts_with("Could not read 'file.step'."), "{err}");
     }
 }

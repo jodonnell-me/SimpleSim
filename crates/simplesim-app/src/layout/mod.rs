@@ -12,6 +12,7 @@ pub mod right_panel;
 pub mod section_panel;
 pub mod spin_button;
 pub mod status_strip;
+pub mod study_drag;
 pub mod study_manager;
 pub mod toolbar;
 pub mod viewport;

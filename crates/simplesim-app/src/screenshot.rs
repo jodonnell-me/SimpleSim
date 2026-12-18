@@ -519,6 +519,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_STUDIES") {
+        // For checks: the study manager under the 3D view (see `screenshot_studies`).
+        return crate::screenshot_studies::run(out, loaded, &text, solve);
+    }
     let display = loaded
         .part
         .as_ref()

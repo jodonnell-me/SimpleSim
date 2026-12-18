@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Autosave and crash recovery: while a project has unsaved changes, SimpleSim keeps a recovery copy on this computer every 2 minutes and after each run (never over your own file). The status bar shows "Autosaved … ago". Closing normally (saved or "Don't save") removes the copy. After a crash, the next start asks "SimpleSim closed unexpectedly. Restore your work …?" with Restore, Discard or Later. A restored project is shown as changed and has no file name, so your original file stays untouched until you save.
 - Plan for 2D studies agreed: pick the 2D shape with a plane through the part or a flat face; for round parts you pick the axis yourself; results can be spun into 3D. Mock-up in `docs/ui/m4-2d-section-mockup.png`.
 
 ## v0.3.1 — M2 Everyday tools (2026-12-18)

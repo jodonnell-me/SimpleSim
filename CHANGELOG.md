@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Headless MCP server: `simplesim-cli mcp` lets scripts and AI assistants (Claude Desktop, Claude Code) set up and run studies without a window: new, open and save projects, import a STEP part, add fixtures, loads, material and mesh settings (with units such as kN, in, psi), run a study and read the main results. Every call is one undo step. Nothing listens on the network. Tools and set-up steps are in `docs/MCP.md`.
 - Plan for 2D studies agreed: pick the 2D shape with a plane through the part or a flat face; for round parts you pick the axis yourself; results can be spun into 3D. Mock-up in `docs/ui/m4-2d-section-mockup.png`.
 
 ## v0.3.1 — M2 Everyday tools (2026-12-18)

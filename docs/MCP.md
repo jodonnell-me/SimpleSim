@@ -1,18 +1,129 @@
 # MCP: tools for AI assistants
 
-> **Stub.** Tools arrive in M7. This page will list every tool, its arguments and replies.
+SimpleSim has an MCP server so scripts and AI assistants (Claude Desktop, Claude Code, …)
+can set up and run studies. MCP is a standard way for an assistant to call tools.
 
-## How it will work
-- **In the app:** an AI assistant (Claude Desktop, Claude Code, …) connects to the running
-  SimpleSim through a local connection (nothing listens on the network). It can **read**
-  everything (project, faces, studies, results, screenshots) and **suggest** changes.
-  Suggestions appear as pending changes in the Agent tab with a ghost preview; the user
-  clicks Apply or Reject. Applied changes are normal undoable commands.
-- **Headless** (`simplesim-cli mcp`): full access, so scripts and agents can set up and run
-  studies without a window. Used for automated testing and benchmarks.
+- **Headless** (`simplesim-cli mcp`, built in M7, described below): full access, no window.
+  Used for scripts, automated testing and benchmarks.
+- **In the app** (not built yet): an assistant connects to the running SimpleSim, can
+  **read** everything and **suggest** changes. Suggestions appear as pending changes in the
+  Agent tab with a ghost preview; the user clicks Apply or Reject.
+
+Nothing listens on the network. The headless server talks over the program's standard input
+and output only (CLAUDE.md rule 7).
+
+## Protocol
+- JSON-RPC 2.0, one JSON message per line, on standard input (requests) and standard output
+  (replies). Messages and replies never contain a line break.
+- Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+- Protocol version offered first: `2025-06-18`. The server also accepts `2025-03-26` and
+  `2024-11-05` when the client asks for them. **To be checked** against the MCP
+  specification (it could not be read when this was written).
+- Errors in the message itself are JSON-RPC errors: `-32700` not JSON, `-32600` not a
+  request (batches are not supported), `-32601` unknown method, `-32602` unknown tool or
+  missing tool name.
+- A tool that cannot do its job (bad arguments, a refused command, a failed run) returns a
+  normal result with `"isError": true` and a plain-English message. The session goes on.
+- Anything the CAD kernel prints is sent to standard error, so standard output carries
+  replies only.
 
 ## Conventions
-- Every tool maps to a command in `simplesim-core`.
-- Every number carries its unit: `{"value": 50, "unit": "mm"}`,
-  `{"x": 0, "y": 0, "z": -500, "unit": "N"}`.
-- Replies: `{ ok, message, data }`, with plain-English messages.
+- Every tool maps to commands in `simplesim-core`. One tool call is one undo step.
+- Every number carries its unit: `{"value": 50, "unit": "mm"}`, and vectors
+  `{"x": 0, "y": 0, "z": -500, "unit": "N"}` (a missing component is 0). Units are converted
+  to mm, N, MPa at the edge; numbers in replies use the project's display units.
+  Accepted units: length `mm cm m in`; force `N kN lbf`; stress and pressure
+  `Pa kPa MPa GPa psi ksi`; density `t/mm3 kg/m3 lb/in3`; acceleration `mm/s2 m/s2 in/s2 g`.
+- A tool result is a single text item holding the reply `{ "ok", "message", "data" }`. `ok`
+  is `false` exactly when `isError` is `true`; `data` is `null` then.
+- `study` is a study id (number) or its name. It can be left out when the project has one
+  study.
+- Results are kept in memory by `run_study` and are not saved in the project. After the
+  study changes, `results_summary` says the results are out of date.
+
+## Tools
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `project_new` | `name?` | Starts a new empty project (replaces the one in memory). |
+| `project_open` | `path` | Opens a `.ssim` file. |
+| `project_save` | `path?` | Saves; without a path, to the file opened or saved last. |
+| `project_info` | – | Parts with faces (kind, area, centre, normal, radius), studies (material, mesh, fixtures, loads, status), materials, face groups, cells, sections, edge groups, problems. |
+| `import_part` | `path`, `name?` | Reads a STEP/IGES file as a part. If the project has no study, also makes "Study 1" (one undo step). |
+| `apply_command` | `command` | Any `simplesim_core::Command` as JSON, the same JSON as in `simplesim-cli run` scripts. New commands (for example the 2D studies of M4) work with no new tool. `add_part` is refused: use `import_part`. |
+| `undo`, `redo` | – | One step back or forward. |
+| `add_fixture` | `kind` (`fixed`, `roller`, `hinge`, `displacement`), `faces` or `face_group`, `study?`, `name?`, `x?`/`y?`/`z?` (lengths, for `displacement`) | Adds a support. |
+| `add_load` | `kind` (`force`, `pressure`, `gravity`), `faces` or `face_group`, `study?`, `name?`; force: `force` (vector, N) or `normal` (force) and `distribution?` (`total` or `per_face`); pressure: `pressure`; gravity: `acceleration?` (vector; default 1 g down) | Adds a load. Gravity acts on the whole part. Other loads: `apply_command`. |
+| `set_material` | `study?` and one of `library` (name), `material_id`, `custom` (`name`, `youngs_modulus`, `poisson_ratio`, `density`, `yield_strength?`, `ultimate_strength?`) | Chooses the study's material. A library name is an exact name or a text that fits only one built-in material. One undo step. |
+| `set_mesh` | `study?`, `quality?` (`draft` or `high`), `size?` (`"auto"` or a length) | Changes the study's mesh settings; what you leave out stays. |
+| `run_study` | `study?` | Meshes and solves (waits until done) and returns the summary. Errors are the same plain-English ones as the app's Run button. |
+| `results_summary` | `study?` | Results of the last run: maximum von Mises stress, maximum displacement, minimum factor of safety, applied and reaction totals, the solve checks. The numbers match `simplesim-cli solve`. |
+
+2D studies and results (maximum hoop stress) are reached through `apply_command` once M4
+lands; `results_summary` will report them then.
+
+### Example
+Request (one line in practice):
+
+```json
+{"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+ "params": {"name": "add_load", "arguments": {"kind": "force", "faces": [4],
+   "force": {"x": 0, "y": 0, "z": -1, "unit": "kN"}}}}
+```
+
+Reply:
+
+```json
+{"jsonrpc": "2.0", "id": 5, "result": {"isError": false, "content": [{"type": "text",
+ "text": "{\"ok\":true,\"message\":\"Done: Add load 'Force'.\",\"data\":{\"created\":[31],\"description\":\"Add load 'Force'\"}}"}]}}
+```
+
+A tool that fails:
+
+```json
+{"ok": false, "message": "This project has no study yet. Import a part first.", "data": null}
+```
+
+`results_summary` data (values in the project's display units):
+
+```json
+{"study": {"id": 2, "name": "Study 1"},
+ "mesh": {"element": "Tet10", "elements": 1960, "nodes": 3523, "notes": []},
+ "max_von_mises": {"value": 29.9, "unit": "MPa"},
+ "max_displacement": {"value": 1.02, "unit": "mm"},
+ "min_factor_of_safety": {"value": 8.3, "note": "Minimum factor of safety (yield strength / von Mises)."},
+ "applied_total": {"x": 0, "y": 0, "z": -1000, "unit": "N"},
+ "reaction_total": {"x": 0, "y": 0, "z": 1000, "unit": "N"},
+ "checks": [{"ok": true, "text": "✓ Forces balance (0.000 %)"}],
+ "all_checks_ok": true, "mesh_seconds": 0.4, "solve_seconds": 0.1}
+```
+
+(The numbers above only show the shape of the reply; they are not a benchmark.)
+
+## Use it from Claude Desktop or Claude Code
+SimpleSim needs Gmsh to read CAD files (see the install notes). Use the full path of
+`simplesim-cli`.
+
+**Claude Code** (local server, command and arguments):
+
+```
+claude mcp add simplesim -- C:\dev\SimpleSim\simplesim-cli.exe mcp
+```
+
+**Claude Desktop**: open Settings → Developer → Edit Config and add the server to
+`claude_desktop_config.json`, then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "simplesim": {
+      "command": "C:\\dev\\SimpleSim\\simplesim-cli.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The menu names and the config file location above are **to be checked** against the current
+Claude documentation. To try the server by hand, run `simplesim-cli mcp` and type
+`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` followed by Enter.

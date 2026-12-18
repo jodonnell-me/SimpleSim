@@ -14,6 +14,7 @@ mod fit;
 mod import;
 mod measure;
 mod session;
+mod stdio;
 mod thickness;
 mod volume;
 
@@ -27,6 +28,7 @@ pub use measure::{
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
 };
 pub use session::{is_available, library_path, wait_idle};
+pub use stdio::reserve_stdout;
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,
 };

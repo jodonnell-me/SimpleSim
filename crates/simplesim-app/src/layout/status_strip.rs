@@ -34,6 +34,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         if let Some(text) = app.recovery.status_text(std::time::Instant::now()) {
             ui.weak(text);
         }
+        if let Some(text) = used_setting_text(app) {
+            ui.label(RichText::new(text).color(attention_color(dark)).strong());
+        }
         if let Some((checks, notes)) = current_checks(app) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 show_checks(&checks, &notes, ui, dark);
@@ -51,6 +54,16 @@ fn current_checks(app: &SimpleSimApp) -> Option<(SolveChecks, Vec<String>)> {
     app.results
         .results()
         .map(|r| (r.checks, r.mesh.notes.clone()))
+}
+
+/// "Soft springs were used…" after a run of the active study that used one of the opt-in
+/// choices for parts without enough fixtures (only while the results match the project).
+fn used_setting_text(app: &SimpleSimApp) -> Option<&'static str> {
+    if app.results.freshness() != Freshness::Current || app.results.results().is_none() {
+        return None;
+    }
+    let study = app.doc.active_study()?;
+    super::free_parts::strip_text(study.solver_settings.free_parts)
 }
 
 /// The solve-checks line: one short line, with every check on hover.

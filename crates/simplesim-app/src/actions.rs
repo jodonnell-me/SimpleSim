@@ -28,6 +28,8 @@ pub enum Action {
     AddTorque,
     /// Add a bearing load (3D).
     AddBearing,
+    /// Add a remote load / mass (3D).
+    AddRemote,
     /// Create the mesh.
     Mesh,
     /// Make or change a face group.
@@ -86,6 +88,7 @@ impl Action {
             Self::AddElastic => "Elastic support",
             Self::AddTorque => "Torque",
             Self::AddBearing => "Bearing load",
+            Self::AddRemote => "Remote load / mass",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::AddGravity => "Gravity",

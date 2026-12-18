@@ -54,12 +54,30 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 .hint_text("Type part of a name")
                 .desired_width(200.0),
         );
-        if ui.button("New material").clicked() {
+        ui.menu_button("New material", |ui| {
             let units = app.doc.project().display_units;
-            app.setup.material_editor = Some(MaterialEditor::new_material(units));
-        }
+            if ui
+                .button("Isotropic")
+                .on_hover_text("The same stiffness in every direction (steel, aluminium)")
+                .clicked()
+            {
+                app.setup.material_editor = Some(MaterialEditor::new_material(units));
+                ui.close();
+            }
+            if ui
+                .button("Orthotropic")
+                .on_hover_text(
+                    "A different stiffness in each of three directions (wood, 3D-printed parts)",
+                )
+                .clicked()
+            {
+                app.setup.material_editor = Some(MaterialEditor::new_orthotropic(units));
+                ui.close();
+            }
+        });
     });
     ui.add_space(4.0);
+    direction_row(app, ui);
 
     let study = app.doc.active_study().map(|s| s.id);
     let units = app.doc.project().display_units;
@@ -199,6 +217,40 @@ enum Extra {
     Edit,
 }
 
+/// For a study whose material is orthotropic: how its directions are set now, and the
+/// button that opens the material direction editor.
+fn direction_row(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let project = app.doc.project();
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    let Some(cell) = project.material_cell(study.material_cell) else {
+        return;
+    };
+    let is_ortho = cell
+        .material
+        .and_then(|id| project.materials.iter().find(|m| m.id == id))
+        .is_some_and(|m| m.orthotropic.is_some());
+    if !is_ortho {
+        return;
+    }
+    let text = format!(
+        "Material direction: {}",
+        simplesim_core::orthotropic::describe_orientation(&cell.orientation)
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text);
+        if ui
+            .button("Set direction…")
+            .on_hover_text("Choose which way directions 1, 2 and 3 point on the part")
+            .clicked()
+        {
+            crate::editors::open_direction(app);
+        }
+    });
+    ui.add_space(4.0);
+}
+
 /// One material: name, main values, and the buttons. Returns what was clicked.
 fn material_row(
     ui: &mut Ui,
@@ -288,19 +340,32 @@ fn draw_editor(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui.add_space(4.0);
 
             let draft = &mut editor.draft;
-            egui::Grid::new("material_fields")
+            let is_ortho = draft.orthotropic.is_some();
+            egui::Grid::new("material_name")
                 .num_columns(2)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     ui.label("Name");
                     ui.add(TextEdit::singleline(&mut draft.name).desired_width(200.0));
                     ui.end_row();
-                    ui.label(format!("Young's modulus E ({stress})"));
-                    ui.add(TextEdit::singleline(&mut draft.youngs_modulus).desired_width(200.0));
-                    ui.end_row();
-                    ui.label("Poisson's ratio ν");
-                    ui.add(TextEdit::singleline(&mut draft.poisson_ratio).desired_width(200.0));
-                    ui.end_row();
+                    if !is_ortho {
+                        ui.label(format!("Young's modulus E ({stress})"));
+                        ui.add(
+                            TextEdit::singleline(&mut draft.youngs_modulus).desired_width(200.0),
+                        );
+                        ui.end_row();
+                        ui.label("Poisson's ratio ν");
+                        ui.add(TextEdit::singleline(&mut draft.poisson_ratio).desired_width(200.0));
+                        ui.end_row();
+                    }
+                });
+            if let Some(ortho) = draft.orthotropic.as_mut() {
+                crate::editors::orthotropic::draw(ui, ortho, units);
+            }
+            egui::Grid::new("material_fields")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
                     ui.label(format!("Density ρ ({density})"));
                     ui.add(TextEdit::singleline(&mut draft.density).desired_width(200.0));
                     ui.end_row();
@@ -399,11 +464,23 @@ pub fn property_line(units: DisplayUnits, material: &Material) -> String {
         ),
         None => "yield not set".to_owned(),
     };
+    let stiffness = match &material.orthotropic {
+        Some(o) => format!(
+            "orthotropic · E1 {} · E2 {} · E3 {} {}",
+            fmt_value(units.to_display(Quantity::Stress, o.e1)),
+            fmt_value(units.to_display(Quantity::Stress, o.e2)),
+            fmt_value(units.to_display(Quantity::Stress, o.e3)),
+            units.unit_label(Quantity::Stress)
+        ),
+        None => format!(
+            "E {} {} · ν {}",
+            fmt_value(e),
+            units.unit_label(Quantity::Stress),
+            fmt_number(material.poisson_ratio)
+        ),
+    };
     format!(
-        "E {} {} · ν {} · density {} {} · {}",
-        fmt_value(e),
-        units.unit_label(Quantity::Stress),
-        fmt_number(material.poisson_ratio),
+        "{stiffness} · density {} {} · {}",
         fmt_value(density),
         units.unit_label(Quantity::Density),
         yield_text
@@ -496,6 +573,7 @@ fn same_values(a: &Material, b: &Material) -> bool {
         && a.ultimate_strength == b.ultimate_strength
         && a.compressive_strength == b.compressive_strength
         && a.notes == b.notes
+        && a.orthotropic == b.orthotropic
 }
 
 /// `name` if the project has no material with it, else "name (2)", "name (3)" and so on.
@@ -542,6 +620,31 @@ mod tests {
         assert_eq!(again, id);
         assert_eq!(doc.project().materials.len(), 1);
         assert!(doc.project().validate().is_empty());
+    }
+
+    #[test]
+    fn an_orthotropic_material_is_not_mistaken_for_an_isotropic_one_with_the_same_e1() {
+        let mut doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let steel = starter_materials().remove(0);
+        let first = assign_material(&mut doc, study, &steel).unwrap().id;
+        let mut wood = steel.clone();
+        wood.orthotropic = Some(simplesim_core::Orthotropic {
+            e1: steel.youngs_modulus,
+            e2: steel.youngs_modulus / 10.0,
+            e3: steel.youngs_modulus / 10.0,
+            g12: 1000.0,
+            g13: 1000.0,
+            g23: 500.0,
+            nu12: steel.poisson_ratio,
+            nu13: 0.3,
+            nu23: 0.3,
+        });
+        let second = assign_material(&mut doc, study, &wood).unwrap().id;
+        assert_ne!(first, second);
+        assert_eq!(doc.project().materials.len(), 2);
+        assert!(doc.project().materials[1].orthotropic.is_some());
+        assert!(property_line(DisplayUnits::MmNMpa, &doc.project().materials[1]).contains("E2"));
     }
 
     #[test]

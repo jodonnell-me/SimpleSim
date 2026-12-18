@@ -282,6 +282,12 @@ default; the orthotropic direction can also come from a picked edge or face).
 - **Study settings → Parts without enough fixtures:** Stop and say what is missing
   (default) · Soft springs · Inertia relief. When on, the status strip says so after
   every run.
+- **Where the choices live (built in #163):** *Parts without enough fixtures* is in the
+  **Run ▾** menu and applies to the active study (one undo step per change; the status strip
+  adds "Soft springs were used…" or "Inertia relief was used…" while the results are
+  current). The orthotropic direction opens from the Materials tab: when the study's material
+  is orthotropic the tab shows "Material direction: …" and **Set direction…**. In the editor
+  click an edge or a face in the 3D view; arrows 1, 2 and 3 are drawn on the part.
 - **Materials tab → New → Orthotropic:** E1, E2, E3, G12, G13, G23, ν12, ν13, ν23 (plus
   density and strengths). The direction is set per study in its Material cell: along part
   X, Y or Z (with "layers stacked in Z" for 3D printing), or from a picked straight edge

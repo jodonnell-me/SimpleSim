@@ -685,6 +685,7 @@ mod tests {
             (Action::AddElastic, "Elastic support"),
             (Action::AddTorque, "Torque"),
             (Action::AddBearing, "Bearing load"),
+            (Action::AddRemote, "Remote load / mass"),
         ] {
             let mut app = SimpleSimApp::with_settings(UiSettings::default());
             app.pending_action = Some(action);

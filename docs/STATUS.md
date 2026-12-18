@@ -48,6 +48,20 @@ flat face otherwise; example values filled in). Pictures: `docs/screenshots/m6-e
 Symbols with text (`Symbol::label`, drawn by `view3d::symbols::draw_labels`). Open points: a 2D elastic support is per area only; the solver refuses these kinds until
 #152 / #153.
 
+M6 #163 (remote load, free-part setting, orthotropic UI): `editors/remote.rs`
+(`RemoteEditor`, `CONNECTION_NOTE`), `editors/orthotropic.rs` (`OrthoDraft`, `FIELDS`),
+`editors/direction.rs` (`DirectionEditor`, `Way`, `StraightEdge`, `arrows`),
+`layout/free_parts.rs` (`menu`, `command`, `strip_text`, `CHOICES`), new `Action::AddRemote`,
+`SymbolKind::{Remote, MaterialDirection}` (+ `Symbol::to`, `Symbol::color`),
+`MaterialDraft.orthotropic: Option<OrthoDraft>`, `MaterialEditor::new_orthotropic`.
+The free-part setting lives in **Run ▾** (active study; documented in docs/UI.md). The direction
+editor opens from the Materials tab ("Set direction…"); it reads the part's edges on a thread
+(like Measure) and picks edges and faces through the Measure overlay (`ViewState::measure`,
+`ViewEvent::MeasureClick`). Screenshot hook: `SIMPLESIM_EDITOR=remote|direction|orthotropic|freeparts
+simplesim --screenshot out.bmp file.ssim`. Pictures: `docs/screenshots/m6-remote-*.png`,
+`m6-direction.png`, `m6-orthotropic.png`, `m6-free-parts.png`. Open points: edge picking needs Gmsh to
+read the edges (faces and axes work without); a run is refused until #153 / #157 / #158 land.
+
 Known follow-ups (not blocking):
 - M5: the single view's colour bar writes a tiny lowest value as "2.08e-5" (Compare's bar
   rounds it to the top value's decimals); use the same wording in the single view.

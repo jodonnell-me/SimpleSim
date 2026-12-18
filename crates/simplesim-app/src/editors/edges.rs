@@ -1148,7 +1148,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
             )))
         },
         // Greyed in the toolbar; this only guards against a stray action.
-        Action::AddHinge | Action::AddTorque | Action::AddBearing => {
+        Action::AddHinge | Action::AddTorque | Action::AddBearing | Action::AddRemote => {
             app.status_note = format!("{}: {}", action.label(), THREE_D_ONLY);
             return true;
         }

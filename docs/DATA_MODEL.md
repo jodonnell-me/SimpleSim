@@ -240,6 +240,9 @@ MeshSettings { element: tet4 (draft, default) | tet10 (high quality)
                size: auto | value, min_size, curvature (elements per circle),
                controls[]: { faces | sphere | box, size, growth } }
 ```
+A control finer than the overall size lowers the smallest allowed element size for the whole
+mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
+with a note on the mesh).
 Pressing Run with no settings meshes automatically at draft quality, as fast as possible.
 
 ### Studies

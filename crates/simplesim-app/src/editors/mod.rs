@@ -107,7 +107,8 @@ impl Editor {
             Self::LoadKind(e) => e.group.is_none().then_some(&e.faces),
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
-            Self::Mesh(_) | Self::Edge(_) => None,
+            Self::Mesh(e) => e.faces(),
+            Self::Edge(_) => None,
         }
     }
 
@@ -119,7 +120,8 @@ impl Editor {
             Self::LoadKind(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
-            Self::Mesh(_) | Self::Edge(_) => None,
+            Self::Mesh(e) => e.faces_mut(),
+            Self::Edge(_) => None,
         }
     }
 
@@ -131,7 +133,8 @@ impl Editor {
             Self::FixtureKind(e) => e.part,
             Self::LoadKind(e) => e.part,
             Self::Gravity(e) => e.part,
-            Self::Mesh(_) | Self::Edge(_) => None,
+            Self::Mesh(e) => e.part,
+            Self::Edge(_) => None,
             Self::FaceGroup(e) => e.part,
         }
     }
@@ -184,6 +187,7 @@ impl Editor {
         project: &Project,
         study: Option<&Study>,
         ui: &mut Ui,
+        mode: crate::settings::UiMode,
         verdict: &Verdict,
     ) -> Click {
         match self {
@@ -193,7 +197,7 @@ impl Editor {
             Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, verdict),
             Self::LoadKind(e) => load_kinds::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
-            Self::Mesh(e) => mesh::draw(e, ui, verdict),
+            Self::Mesh(e) => mesh::draw(e, project, study, ui, mode, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
         }
     }
@@ -425,6 +429,11 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         }
     }
     app.view.selected_faces = match app.setup.editor.as_ref() {
+        // The mesh editor tints the faces of all its local sizes.
+        Some(Editor::Mesh(m)) if app.settings.mode == crate::settings::UiMode::Advanced => {
+            m.all_faces()
+        }
+        Some(Editor::Mesh(_)) => BTreeSet::new(),
         Some(editor) => editor.picks().cloned().unwrap_or_default(),
         None => app.setup.idle_selection.clone(),
     };
@@ -463,7 +472,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
             Editor::LoadKind(LoadKindEditor::new(p, s, LoadKindChoice::Bearing))
         }),
         Action::AddGravity => open(app, |p, s| Editor::Gravity(GravityEditor::new(p, s))),
-        Action::Mesh => open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s))),
+        Action::Mesh => open_mesh(app),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         _ => return false,
     }
@@ -482,6 +491,59 @@ pub fn close_for_panel(app: &mut SimpleSimApp) {
     app.setup.editor = None;
     app.setup.idle_selection.clear();
     crate::measure::close(app);
+}
+
+/// Opens the Mesh editor with the automatic size (3D: as the mesher works it out, which
+/// opens the part in Gmsh; 2D: the plain rule from the outline) and where a new ball or
+/// box starts (the middle of the part).
+fn open_mesh(app: &mut SimpleSimApp) {
+    open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s)));
+    let bounds = app.view.gpu.bounds;
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    let project = app.doc.project();
+    let two_d = study.dimension.is_2d();
+    // 2D: the plain rule from the outline (no Gmsh). 3D: the mesher's own size, read on
+    // another thread (Gmsh may be busy with a run), so the editor opens at once.
+    let auto_2d = two_d.then(|| {
+        study
+            .section
+            .and_then(|s| project.section(s))
+            .and_then(|s| outline_diagonal(&s.edges))
+            .map(simplesim_mesh::auto_size)
+    });
+    let part = (!two_d)
+        .then(|| study.part.and_then(|p| project.part(p)).cloned())
+        .flatten();
+    if let Some(Editor::Mesh(m)) = app.setup.editor.as_mut() {
+        if let Some(auto) = auto_2d {
+            m.set_auto_size(auto, true);
+        }
+        if let Some(part) = &part {
+            m.start_auto(part);
+        }
+        if !two_d && let Some((lo, hi)) = bounds {
+            let c = (lo + hi) * 0.5;
+            m.set_anchor([f64::from(c.x), f64::from(c.y), f64::from(c.z)]);
+        }
+    }
+}
+
+/// The diagonal (mm) of the box round the end and middle points of the edges.
+fn outline_diagonal(edges: &[simplesim_core::SectionEdge]) -> Option<f64> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for e in edges {
+        for p in [e.start, e.end, e.midpoint] {
+            for (k, v) in p.to_array().into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
+        }
+    }
+    let d: f64 = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+    (d.is_finite() && d > 0.0).then_some(d)
 }
 
 /// Opens a new editor for the active study, showing the work tree where it appears.
@@ -567,7 +629,13 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         Some(study) => editor.verdict(app.doc.project(), study),
         None => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
-    let click = editor.draw(app.doc.project(), app.doc.active_study(), ui, &verdict);
+    let click = editor.draw(
+        app.doc.project(),
+        app.doc.active_study(),
+        ui,
+        app.settings.mode,
+        &verdict,
+    );
     match click {
         Click::None => app.setup.editor = Some(editor),
         Click::Cancel => {}

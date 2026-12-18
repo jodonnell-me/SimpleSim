@@ -916,3 +916,51 @@ fn export_explains_what_is_missing() {
     assert_eq!(code(&o), 1);
     assert!(stderr(&o).contains("no study"), "{}", stderr(&o));
 }
+
+/// `results` (#156): the box in tension carries the applied 1000 N at every cut (statics,
+/// within 1 %); a point outside the part has no value; usage errors exit with code 2.
+#[test]
+fn results_prints_section_forces_points_and_hot_spots() {
+    let dir = TempDir::new().unwrap();
+    let o = cli(&["results", "x.ssim", "cut:1,2,3"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("Unknown query"), "{}", stderr(&o));
+    let o = cli(&["results", "x.ssim", "hot-spots", "--field", "nope"]);
+    assert_eq!(code(&o), 2);
+    if !gmsh_ready() {
+        return;
+    }
+    let path = box_project(dir.path(), true);
+    let o = cli(&[
+        "results",
+        s(&path),
+        "--count",
+        "5",
+        "section:10,10,5:90,10,5",
+        "point:50,10,5",
+        "point:200,0,0",
+        "hot-spots",
+    ]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    println!("{text}");
+    let rows: Vec<Vec<f64>> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("distance (mm)\taxial"))
+        .skip(1)
+        .take(5)
+        .map(|l| l.split('\t').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 5);
+    for r in &rows {
+        assert!((r[1] - 1000.0).abs() < 10.0, "axial {} at {}", r[1], r[0]);
+    }
+    assert!(text.contains("at (200.0000, 0.0000, 0.0000) mm: outside the part"));
+    assert!(text.contains("Hot spots of Von Mises stress"));
+    assert!(text.lines().any(|l| l.starts_with("5. ")));
+    // The project file is not changed.
+    assert_eq!(
+        simplesim_core::file::open(&path).unwrap().studies[0].name,
+        "Study 1"
+    );
+}

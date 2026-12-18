@@ -5,6 +5,7 @@ use egui::{Button, Pos2, RichText, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icons;
 
 use crate::app::SimpleSimApp;
+use crate::editors;
 use crate::layout::{COMING_LATER, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
@@ -52,7 +53,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         dark: app.settings.dark,
         message,
     };
-    let _ = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    let response = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
+    if app.view.menu_face.is_some() {
+        response.context_menu(|ui| editors::face_menu::contents(app, ui));
+    }
     crate::results::draw_overlays(app, ui, area);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));

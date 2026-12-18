@@ -18,6 +18,8 @@ pub enum Action {
     AddPressure,
     /// Create the mesh.
     Mesh,
+    /// Make or change a face group.
+    FaceGroup,
     /// Run the study.
     Run,
     /// Stop the run.
@@ -41,6 +43,7 @@ impl Action {
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
             Self::Mesh => "Mesh",
+            Self::FaceGroup => "Face group",
             Self::Run => "Run",
             Self::Stop => "Stop",
             Self::PlotVonMises => "Von Mises stress plot",

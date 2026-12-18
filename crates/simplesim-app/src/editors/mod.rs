@@ -1,13 +1,16 @@
 //! The set-up editors (`docs/UI.md`, "Left: work tree"). Opening one swaps the work tree
 //! for an editor with ✓ OK and ✗ Cancel at the top, like the SolidWorks PropertyManager.
 //!
-//! The editors are Fixed support ([`fixture`]), Force and Pressure loads ([`load`]) and
-//! Mesh ([`mesh`]). Each builds one core command when OK is clicked, and the command goes
-//! through `Document::apply`, so it can be undone. The window hooks are [`frame`] (each
-//! frame: CAD reads, face clicks), [`handle_action`] (toolbar buttons), [`show`] (the
-//! editor drawing, called from the work tree) and [`tree_menu`] / [`edit_item`] (the
-//! right-click menu and double-click on a tree item).
+//! The editors are Fixed support ([`fixture`]), Force and Pressure loads ([`load`]), Mesh
+//! ([`mesh`]) and face groups ([`face_group`]). Each builds core commands when OK is clicked,
+//! and they go through `Document::apply` (or `apply_group` for several), so they can be
+//! undone. The window hooks are [`frame`] (each frame: CAD reads, face clicks, the rename
+//! dialog), [`handle_action`] (toolbar buttons), [`show`] (the editor drawing, called from
+//! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
+//! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod face_group;
+pub mod face_menu;
 pub mod fixture;
 pub mod load;
 pub mod mesh;
@@ -18,13 +21,16 @@ use std::time::Duration;
 
 use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
-use simplesim_core::{Command, FaceId, FaceKind, Fixture, Load, PartId, Project, Study};
+use simplesim_core::{
+    Command, FaceGroupId, FaceId, FaceKind, Fixture, Load, PartId, Project, Study,
+};
 
 use crate::actions::Action;
 use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
+pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
 pub use load::{LoadChoice, LoadEditor};
 pub use mesh::MeshEditor;
@@ -52,6 +58,8 @@ pub enum Editor {
     Load(LoadEditor),
     /// Draft or high-quality mesh.
     Mesh(MeshEditor),
+    /// A face group: a named set of faces.
+    FaceGroup(FaceGroupEditor),
 }
 
 impl Editor {
@@ -64,22 +72,26 @@ impl Editor {
                 LoadChoice::Pressure => "Pressure",
             },
             Self::Mesh(_) => "Mesh",
+            Self::FaceGroup(_) => "Face group",
         }
     }
 
-    /// The faces picked in the viewport, for the editors that pick faces.
+    /// The faces picked in the viewport, for the editors that pick faces. `None` while
+    /// the editor uses a face group instead (clicks then do nothing).
     pub fn picks(&self) -> Option<&BTreeSet<FaceId>> {
         match self {
-            Self::Fixture(e) => Some(&e.faces),
-            Self::Load(e) => Some(&e.faces),
+            Self::Fixture(e) => e.group.is_none().then_some(&e.faces),
+            Self::Load(e) => e.group.is_none().then_some(&e.faces),
+            Self::FaceGroup(e) => Some(&e.faces),
             Self::Mesh(_) => None,
         }
     }
 
     fn picks_mut(&mut self) -> Option<&mut BTreeSet<FaceId>> {
         match self {
-            Self::Fixture(e) => Some(&mut e.faces),
-            Self::Load(e) => Some(&mut e.faces),
+            Self::Fixture(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Mesh(_) => None,
         }
     }
@@ -90,15 +102,42 @@ impl Editor {
             Self::Fixture(e) => e.part,
             Self::Load(e) => e.part,
             Self::Mesh(_) => None,
+            Self::FaceGroup(e) => e.part,
         }
     }
 
-    /// What OK would do with the current entries.
+    /// What OK would do with the current entries, as far as the header needs to know.
     pub fn verdict(&self, project: &Project, study: &Study) -> Verdict {
         match self {
-            Self::Fixture(e) => e.command(study),
+            Self::Fixture(e) => e.command(project, study),
             Self::Load(e) => e.command(project, study),
             Self::Mesh(e) => e.command(project, study),
+            Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
+        }
+    }
+
+    /// Every command OK applies, in order (none when nothing changed). A face group that
+    /// is renamed and changed gives two; they become one undo step.
+    pub fn commands(
+        &self,
+        project: &Project,
+        study: Option<&Study>,
+    ) -> Result<Vec<Command>, String> {
+        if let Self::FaceGroup(e) = self {
+            return e.commands(project);
+        }
+        let study = study.ok_or_else(|| {
+            "Add a study before setting up loads, supports or the mesh.".to_owned()
+        })?;
+        self.verdict(project, study)
+            .map(|c| c.into_iter().collect())
+    }
+
+    /// The name of the undo step when OK makes more than one command.
+    fn description(&self) -> String {
+        match self {
+            Self::FaceGroup(e) => e.description(),
+            _ => self.title().to_owned(),
         }
     }
 
@@ -107,6 +146,7 @@ impl Editor {
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
             Self::Load(e) => load::draw(e, project, ui, verdict),
             Self::Mesh(e) => mesh::draw(e, ui, verdict),
+            Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
         }
     }
 }
@@ -120,6 +160,8 @@ pub struct Setup {
     pub editor: Option<Editor>,
     /// The search text of the Materials tab.
     pub material_filter: String,
+    /// The face group being renamed from the work tree, if any.
+    pub rename: Option<face_group::RenameDialog>,
 }
 
 impl Setup {
@@ -128,6 +170,7 @@ impl Setup {
     pub fn reset(&mut self) {
         self.import = None;
         self.editor = None;
+        self.rename = None;
     }
 
     /// Discards the open editor (its picked faces are cleared on the next frame). Used
@@ -149,12 +192,13 @@ pub fn face_label(id: FaceId, kind: Option<FaceKind>) -> String {
     format!("Face {} ({word})", id.0)
 }
 
-/// The effect of a click on a face in the viewport. A plain click adds the face to the
-/// picks; Ctrl-click toggles it (removes it if it is already picked, adds it otherwise).
+/// The effect of a click on a face in the viewport. A plain click replaces the picks with
+/// this face; Ctrl-click adds the face, or removes it if it is already picked.
 pub fn apply_face_click(picks: &mut BTreeSet<FaceId>, face: FaceId, ctrl: bool) {
-    if ctrl && picks.contains(&face) {
-        picks.remove(&face);
-    } else {
+    if !ctrl {
+        picks.clear();
+        picks.insert(face);
+    } else if !picks.remove(&face) {
         picks.insert(face);
     }
 }
@@ -263,7 +307,11 @@ pub fn face_box(
     };
     ui.label(RichText::new(summary).weak());
     ui.label(
-        RichText::new("Click faces in the 3D view to pick them. Ctrl-click removes one.").weak(),
+        RichText::new(
+            "Click a face to pick only it. Ctrl-click adds or removes a face. \
+             Alt-click hides a face so you can reach the ones behind it.",
+        )
+        .weak(),
     );
 }
 
@@ -278,17 +326,28 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     if app.setup.import.is_some() {
         ctx.request_repaint_after(Duration::from_millis(200));
     }
+    // Hidden faces come back when the editor closes.
+    if app.setup.editor.is_none() {
+        app.view.hidden_faces.clear();
+    }
 
     let study_part = app.doc.active_study().and_then(|s| s.part);
     for event in app.view.take_events() {
-        if let ViewEvent::FaceClick {
+        let ViewEvent::FaceClick {
             part,
             face: Some(face),
             add,
+            hide,
         } = event
-            && Some(part) == study_part
-            && let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut)
-        {
+        else {
+            continue;
+        };
+        if Some(part) != study_part || app.setup.editor.is_none() {
+            continue;
+        }
+        if hide {
+            app.view.hidden_faces.insert(face);
+        } else if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
             apply_face_click(picks, face, add);
         }
     }
@@ -299,6 +358,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         .and_then(Editor::picks)
         .cloned()
         .unwrap_or_default();
+    face_group::rename_window(app, ctx);
 }
 
 /// Starts the toolbar action if it belongs to this module. Returns false otherwise.
@@ -320,6 +380,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Pressure))
         }),
         Action::Mesh => open(app, |p, s| Editor::Mesh(MeshEditor::new(p, s))),
+        Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         _ => return false,
     }
     true
@@ -334,6 +395,19 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
     let editor = make(app.doc.project(), study);
     app.setup.editor = Some(editor);
     app.settings.tree_open = true;
+}
+
+/// Opens a new editor with one face already picked (the face menu's "here" entries).
+pub fn open_with_face(
+    app: &mut SimpleSimApp,
+    face: FaceId,
+    make: impl FnOnce(&Project, &Study) -> Editor,
+) {
+    open(app, make);
+    if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
+        picks.clear();
+        picks.insert(face);
+    }
 }
 
 /// Opens the file dialog and starts reading the chosen CAD file.
@@ -382,8 +456,8 @@ pub fn is_open(app: &SimpleSimApp) -> bool {
     app.setup.editor.is_some()
 }
 
-/// Draws the open editor in place of the work tree. OK applies its command through the
-/// document; Cancel closes it without changes.
+/// Draws the open editor in place of the work tree. OK applies its commands through the
+/// document (one undo step); Cancel closes it without changes.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let Some(mut editor) = app.setup.editor.take() else {
         return;
@@ -396,17 +470,49 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     match click {
         Click::None => app.setup.editor = Some(editor),
         Click::Cancel => {}
-        Click::Ok => match verdict {
-            Ok(Some(command)) => match app.doc.apply(command) {
-                Ok(outcome) => app.status_note = outcome.description,
-                Err(e) => {
-                    app.error = Some(e.to_string());
-                    app.setup.editor = Some(editor);
+        Click::Ok => {
+            let commands = editor.commands(app.doc.project(), app.doc.active_study());
+            match commands {
+                Ok(commands) => {
+                    let description = editor.description();
+                    if let Err(message) = apply_commands(app, commands, &description) {
+                        app.error = Some(message);
+                        app.setup.editor = Some(editor);
+                    }
                 }
-            },
-            Ok(None) => {}
-            Err(_) => app.setup.editor = Some(editor),
-        },
+                Err(_) => app.setup.editor = Some(editor),
+            }
+        }
+    }
+}
+
+/// Applies the commands of one OK: nothing, one command, or several as one undo step
+/// named `description`.
+fn apply_commands(
+    app: &mut SimpleSimApp,
+    mut commands: Vec<Command>,
+    description: &str,
+) -> Result<(), String> {
+    match commands.len() {
+        0 => Ok(()),
+        1 => {
+            let command = commands.remove(0);
+            let outcome = app.doc.apply(command).map_err(|e| e.to_string())?;
+            app.status_note = outcome.description;
+            Ok(())
+        }
+        _ => {
+            app.doc
+                .apply_group(description, |group| {
+                    for command in commands {
+                        group.apply(command)?;
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())?;
+            app.status_note = description.to_owned();
+            Ok(())
+        }
     }
 }
 
@@ -449,6 +555,11 @@ fn item_state(project: &Project, id: u64) -> Option<(ItemKind, bool)> {
 /// Opens the editor for an existing fixture or load (double-click, or Edit in the menu).
 /// Items this milestone cannot edit get a plain message instead.
 pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
+    if let Some(group) = app.doc.project().face_group(FaceGroupId(id)) {
+        app.setup.editor = Some(Editor::FaceGroup(FaceGroupEditor::edit(group)));
+        app.settings.tree_open = true;
+        return;
+    }
     let Some(study) = app.doc.active_study() else {
         return;
     };
@@ -472,6 +583,24 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
 /// The right-click menu of a fixture or load in the work tree: Edit, Suppress or
 /// Restore, Delete.
 pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
+    if let Some(name) = app
+        .doc
+        .project()
+        .face_group(FaceGroupId(id))
+        .map(|g| g.name.clone())
+    {
+        if ui.button("Edit").clicked() {
+            ui.close();
+            edit_item(app, id);
+        } else if ui.button("Rename").clicked() {
+            ui.close();
+            app.setup.rename = Some(face_group::RenameDialog { id, name });
+        } else if ui.button("Delete").clicked() {
+            ui.close();
+            apply_and_report(app, Command::Delete { id });
+        }
+        return;
+    }
     let Some((_, suppressed)) = item_state(app.doc.project(), id) else {
         ui.close();
         return;
@@ -509,7 +638,7 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
 }
 
 /// Applies a command from a menu, reporting the result in the status line or as a message.
-fn apply_and_report(app: &mut SimpleSimApp, command: Command) {
+pub(crate) fn apply_and_report(app: &mut SimpleSimApp, command: Command) {
     match app.doc.apply(command) {
         Ok(outcome) => app.status_note = outcome.description,
         Err(e) => app.error = Some(e.to_string()),
@@ -522,19 +651,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plain_click_adds_and_ctrl_click_toggles() {
+    fn a_plain_click_replaces_and_ctrl_click_adds_or_removes() {
         let mut picks = BTreeSet::new();
         apply_face_click(&mut picks, FaceId(3), false);
         apply_face_click(&mut picks, FaceId(5), false);
-        assert_eq!(picks.len(), 2);
-        // A plain click on a picked face keeps it picked.
-        apply_face_click(&mut picks, FaceId(3), false);
-        assert!(picks.contains(&FaceId(3)));
-        // Ctrl-click removes it, and a second Ctrl-click adds it back.
+        assert_eq!(picks, BTreeSet::from([FaceId(5)]));
+        // A plain click on the only picked face keeps it picked.
+        apply_face_click(&mut picks, FaceId(5), false);
+        assert_eq!(picks, BTreeSet::from([FaceId(5)]));
+        // Ctrl-click adds a face, a second Ctrl-click on it removes it again.
         apply_face_click(&mut picks, FaceId(3), true);
-        assert!(!picks.contains(&FaceId(3)));
+        assert_eq!(picks, BTreeSet::from([FaceId(3), FaceId(5)]));
         apply_face_click(&mut picks, FaceId(3), true);
-        assert!(picks.contains(&FaceId(3)));
+        assert_eq!(picks, BTreeSet::from([FaceId(5)]));
+        // Ctrl-click on the last face leaves nothing picked.
+        apply_face_click(&mut picks, FaceId(5), true);
+        assert!(picks.is_empty());
     }
 
     #[test]

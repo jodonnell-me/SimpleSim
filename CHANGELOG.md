@@ -2,6 +2,12 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased (M2)
+- Face groups: Face group in the toolbar names a set of faces on the part. Edit, rename or delete them from the work tree's Face groups folder. Deleting a group that a fixture or load uses is refused, with the name of that fixture or load.
+- Fixed, Roller, Force and Pressure can apply to a face group instead of picked faces ("Apply to").
+- Selecting faces: a plain click picks only that face; Ctrl-click adds or removes a face; Alt-click hides a face so you can reach the faces behind it (hidden faces come back when the editor closes).
+- Right-click a face in the 3D view for: add fixture here, add load here, add to face group, new face group with this face, hide. Measure is greyed until the measure tool arrives.
+
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".
 - The nightly scoreboard gets a "FieldCraft comparison": how long SimpleSim and FieldCraft (another open-source simulation program, used only in the nightly test run and never shipped) each take to reach 5 % and 1 % error on the same cantilever, NAFEMS LE10 and bracket models.

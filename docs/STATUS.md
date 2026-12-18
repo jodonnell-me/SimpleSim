@@ -12,6 +12,7 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: face groups (#84): Face group in the toolbar makes and changes a named set of faces (one undo step for rename + faces); Face groups folder in the work tree edits, renames and deletes them (a group a fixture or load uses is refused with its name); Fixed, Roller, Force and Pressure can apply to a face group. Selection: plain click picks only that face, Ctrl-click adds or removes, Alt-click hides a face while picking (hidden faces return when the editor closes); right-click a face for add fixture / add load / add to face group / new face group / hide. Measure in that menu is greyed until the measure tool lands.
 - M3: solver uses its own nested-dissection ordering (vertex-cover separators, AMD on small
   pieces; as good as METIS within ±2 %) and holds K once: peak memory about halved and big
   solves 2–6× faster, same answers to 1e-12 (bracket 475 k unknowns 6.5 → 3.9 GB; LE10 480 k

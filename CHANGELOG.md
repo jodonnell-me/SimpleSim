@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Autosave and crash recovery: while a project has unsaved changes, SimpleSim keeps a recovery copy on this computer every 2 minutes and after each run (never over your own file). The status bar shows "Autosaved … ago". Closing normally (saved or "Don't save") removes the copy. After a crash, the next start asks "SimpleSim closed unexpectedly. Restore your work …?" with Restore, Discard or Later. A restored project is shown as changed and has no file name, so your original file stays untouched until you save.
 - New result plots: principal stress P1, P2 and P3, and Tresca stress (max shear). Find them in Plot ▾ or tick them in the Results tab. They work for 3D and 2D results.
 - Factor of safety by four criteria: choose Max von Mises (default), Max shear (Tresca), Mohr-Coulomb or Max normal stress in the Results tab. The last two are for brittle materials such as cast iron and use the compressive strength. If the material lacks a strength the criterion needs, SimpleSim says which one. The colour bar names the criterion.
 - Materials have a new optional **compressive strength** (editor field). Grey cast iron in the built-in library has one (752 MPa, typical value, to be checked); other built-in materials leave it empty.

@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
+
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".
 - **Automatic re-run**, on by default: after a change (including undo and redo) that makes the active study's results out of date, a study whose last run took 10 s or less runs again by itself 1 s after your last change. Keep editing: a new change restarts the wait, or cancels an automatic run and starts it again. The results show "Out of date – re-running…" meanwhile and the status bar says "Re-ran automatically in 3 s" afterwards. A study that never ran is never started by itself, runs over 10 s still say "Out of date – Run to update", and renaming does not trigger a run. The switch is a personal setting, not saved in the project.

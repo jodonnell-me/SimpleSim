@@ -29,3 +29,29 @@ Decisions still to make. Claude adds to this list; the owner answers.
    one shared colour scale, linked cameras and the probe read at the same point in every
    pane, 2D and 3D together, **no difference plot**; automatic re-run is **on by default**,
    switched in the Run ▾ menu (personal setting); M5 ships as 0.5.0; no new dependency.
+9. ~~**Full static feature set (M6).**~~ Answered 2026-12-18 (mock-ups
+   `docs/ui/m6-fixtures-loads-mockup.png`, `m6-mesh-controls-mockup.png`,
+   `m6-results-mockup.png`):
+   - **Parts without enough fixtures:** Run still stops by default and says what is missing.
+     A study setting "Parts without enough fixtures" offers **Soft springs** or **Inertia
+     relief**, **off by default**. When one is on, every run says so in the status strip
+     and the Results tab (accuracy trade-off: the result depends on an assumption, not on
+     real supports).
+   - **Orthotropic materials:** the direction is set per study in its Material cell, **both
+     ways**: along the part's X, Y or Z (direction 1 = grain or print path, plus "layers
+     stacked in Z" for 3D printing) by default, or from a picked straight edge or flat face.
+   - **Bearing load:** the classic cosine shape over the half of the hole facing the force.
+     **Remote load:** rigid connection by default, flexible as an option.
+   - **Release:** all of M6 ships as **0.6.0**.
+   Decided by Claude (recorded here; the owner may change them):
+   - Mesh controls live in the **Mesh editor** (not the work tree). Simple mode shows the
+     element choice and the overall size slider; local sizes (faces or edges, ball, box) show
+     in Advanced mode only. Mesh controls are listed under the Mesh row of the work tree.
+   - **Hinge** holds a round face so it can only turn about its own axis (no slide along the
+     axis; the mock-up's "free to slide" tick box is not built). **Elastic support** acts
+     straight into the face (normal stiffness), typed per area or as a total for the faces.
+   - Shear/moment diagrams, path graphs, picked points, iso/clip and the hot-spot list are
+     **views of the results**: not saved in the project and not undo steps (like the
+     section view). The CLI and MCP server can ask for the same numbers.
+   - Hot-spot list: 5 places by default (up to 20), at least 5 % of the part size apart.
+   - No new dependency.

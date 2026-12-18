@@ -1,20 +1,13 @@
 //! Set-ups this version stores but cannot solve yet. Each one is refused with a plain
-//! message before any work starts, never ignored (CLAUDE.md rule 6): an orthotropic
-//! material, a "parts without enough fixtures" setting other than "stop", and a remote
-//! load with a flexible connection.
+//! message before any work starts, never ignored (CLAUDE.md rule 6): a "parts without
+//! enough fixtures" setting other than "stop", and a remote load with a flexible
+//! connection. (Orthotropic materials are solved since issue #158.)
 
-use simplesim_core::{FreeParts, Load, LoadKind, Material, Project, RemoteConnection, StudyId};
+use simplesim_core::{FreeParts, Load, LoadKind, Project, RemoteConnection, StudyId};
 
-/// The refusal for inputs [`crate::solve`] is given directly: an orthotropic material or
-/// an (unsuppressed) flexible remote load. `None` when everything can be solved here.
-pub(crate) fn input_refusal(material: &Material, loads: &[Load]) -> Option<String> {
-    if material.orthotropic.is_some() {
-        return Some(format!(
-            "Material '{}' is orthotropic. Orthotropic materials cannot be solved in this \
-             version.",
-            material.name
-        ));
-    }
+/// The refusal for inputs [`crate::solve`] is given directly: an (unsuppressed) flexible
+/// remote load. `None` when everything can be solved here.
+pub(crate) fn input_refusal(loads: &[Load]) -> Option<String> {
     loads
         .iter()
         .filter(|l| !l.suppressed)

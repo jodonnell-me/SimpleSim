@@ -30,6 +30,7 @@ fn cantilever_shear_and_moment_diagrams_tet10() {
     let fixtures = [fixture("Wall", PART, &[X0])];
     let loads = [force("Tip", PART, &[X1], [0.0, 0.0, p])];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -107,6 +108,7 @@ fn axial_bar_force_is_the_applied_force_everywhere() {
         let mat = steel();
         let loads = [force("Pull", PART, &[X1], [10_000.0, 0.0, 0.0])];
         let input = SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material: &mat,
             fixtures: &[],

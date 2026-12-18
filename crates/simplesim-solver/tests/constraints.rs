@@ -17,6 +17,7 @@ fn run(mesh: &FeMesh, fixtures: &[Fixture], loads: &[Load]) -> Result<SolvedFiel
     let mat = steel();
     solve(
         &SolveInput {
+            material_orientation: None,
             mesh,
             material: &mat,
             fixtures,
@@ -271,6 +272,7 @@ fn one_roller_leaves_the_part_free() {
     let control = RunControl::new();
     let err = solve(
         &SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material: &mat,
             fixtures: &fixtures,
@@ -329,6 +331,7 @@ fn a_bar_pinned_on_its_axis_can_spin() {
     let loads = [force("Pull", PART, &[X1], [1.0, 0.0, 0.0])];
     let err = simplesim_solver::solve_with_extra_constraints(
         &SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material: &mat,
             fixtures: &[],

@@ -45,6 +45,7 @@ pub fn cook() -> Case {
             1.0,
         )),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: 1.0,
             poisson_ratio: 1.0 / 3.0,
             density: 7.85e-9,

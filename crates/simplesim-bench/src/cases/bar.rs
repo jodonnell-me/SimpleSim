@@ -24,6 +24,7 @@ pub fn bar() -> Case {
             .into(),
         geometry: Geometry::Built(Solid::cuboid([0.0; 3], [100.0, 10.0, 10.0])),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: 200_000.0,
             poisson_ratio: 0.3,
             density: 7.85e-9,

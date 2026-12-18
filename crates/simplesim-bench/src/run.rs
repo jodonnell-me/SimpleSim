@@ -397,7 +397,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         &mut s,
         Command::AddMaterial {
             material: Material {
-                orthotropic: None,
+                orthotropic: case.material.orthotropic,
                 id: MaterialId(0),
                 name: format!("{} material", case.name),
                 youngs_modulus: case.material.youngs_modulus,
@@ -514,7 +514,7 @@ fn prepare_2d(
         &mut s,
         Command::AddMaterial {
             material: Material {
-                orthotropic: None,
+                orthotropic: case.material.orthotropic,
                 id: MaterialId(0),
                 name: format!("{} material", case.name),
                 youngs_modulus: case.material.youngs_modulus,
@@ -742,6 +742,7 @@ fn solve_with_extra(
         ..
     } = simplesim_solver::solve_with_extra_constraints(
         &SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material,
             fixtures,

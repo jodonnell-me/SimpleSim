@@ -24,6 +24,7 @@ fn run(
 ) -> Result<SolvedFields, SolveError> {
     solve(
         &SolveInput {
+            material_orientation: None,
             mesh,
             material: &steel(),
             fixtures,

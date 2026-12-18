@@ -26,8 +26,8 @@
 use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
-    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
-    internal_force_2d, nodal_stress_2d, stiffness_2d,
+    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, internal_force_2d,
+    nodal_stress_2d, stiffness_2d,
 };
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
 use crate::solve::{
@@ -147,12 +147,8 @@ pub(crate) fn solve_2d(
     set_stage(control, Stage::Assembling, 0.30);
 
     let m = input.material;
-    if !(m.youngs_modulus > 0.0 && m.poisson_ratio > -1.0 && m.poisson_ratio < 0.5) {
-        return Err(SolveError::Numerical(
-            "The material needs a positive Young's modulus and a Poisson's ratio below 0.5.".into(),
-        ));
-    }
-    let d: Mat4 = elasticity_2d(kind, m.youngs_modulus, m.poisson_ratio);
+    let d: Mat4 =
+        crate::orthotropic::elasticity_for_2d(m, input.material_orientation, kind, frame)?;
     let local: Vec<Pt2> = mesh.nodes.iter().map(|p| frame.to_local(*p)).collect();
 
     let mut conn = Vec::with_capacity(mesh.tris.len() * nn);

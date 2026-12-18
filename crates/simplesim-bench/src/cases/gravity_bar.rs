@@ -40,6 +40,7 @@ pub fn gravity_bar() -> Case {
             .into(),
         geometry: Geometry::Built(Solid::cuboid([0.0; 3], [10.0, 10.0, L])),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: E,
             poisson_ratio: 0.3,
             density: RHO,

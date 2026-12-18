@@ -48,6 +48,7 @@ pub fn torsion() -> Case {
             .into(),
         geometry: Geometry::Built(Solid::cylinder([0.0; 3], [0.0, 0.0, len], r)),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: e,
             poisson_ratio: nu,
             density: 7.85e-9,

@@ -106,6 +106,7 @@ pub fn nafems_le5() -> Case {
             .into(),
         geometry: Geometry::Built(section()),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: 210_000.0,
             poisson_ratio: 0.3,
             density: 7.85e-9,

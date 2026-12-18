@@ -64,6 +64,7 @@ fn base() -> Case {
             .into(),
         geometry: Geometry::Built(Solid::cuboid([0.0; 3], [l, w, w])),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: e,
             poisson_ratio: nu,
             density: 7.85e-9,

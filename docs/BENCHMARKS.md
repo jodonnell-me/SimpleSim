@@ -79,6 +79,19 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | `hinge-torsion` | Ring r 10 to 20 mm, 10 mm long; hinge in the bore, outside fixed, rollers on the ends | torque 100 000 N·mm on the bore | bore turn u_θ(a) = T/(4πμh)(1/a − a/b²) = 7.7588e-4 mm |
    | `hinge-lame` | Quarter of the same ring; hinge in the bore, rollers on the cuts and ends | 100 MPa outside | u_r(b) = −3.5455e-3 mm, hoop at bore −54.545 MPa (plane strain, u_r(a) = 0) |
 
+7. **Orthotropic materials** (M6, issue #158; `cases/orthotropic_hole.rs`), nightly,
+   **tracked, not gated** (the reference formula is from memory, to be checked). Exact
+   answers (uniaxial bars along each material direction, a turned problem equal to the
+   aligned one, isotropic values entered as orthotropic) are round-off tests in
+   `crates/simplesim-solver/tests/orthotropic.rs`.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `orthotropic-hole-2d` | The `kirsch-2d` plate (plane stress) with E1 = 40 000, E2 = 10 000, G12 = 5000 MPa, ν12 = 0.25, direction 1 along the pull | 100 MPa pull | σx at the hole edge = K σ, K = 1 + √(2(√(E1/E2) − ν12) + E1/G12) = 4.391 (Lekhnitskii, *Anisotropic Plates*, 1968 — to be checked); 3 for an isotropic plate |
+
+   When added: Tri6 at uniform sizes 0.4 / 0.2 / 0.1 mm read 6.9 / 3.6 / 0.6 % low, so
+   the solver converges to the formula; the automatic mesh is 9 % low.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

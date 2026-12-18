@@ -122,9 +122,10 @@ fn run_with(
         .part
         .and_then(|p| project.part(p))
         .ok_or(RunError::NoPart)?;
-    let material = project
+    let material_cell = project
         .material_cell(s.material_cell)
-        .ok_or(RunError::NoStudy)?
+        .ok_or(RunError::NoStudy)?;
+    let material = material_cell
         .material
         .and_then(|m| project.material(m))
         .ok_or(RunError::NoMaterial)?;
@@ -150,7 +151,7 @@ fn run_with(
         return Err(RunError::WrongPart(problem));
     }
     if let Some(message) = crate::unsupported::settings_refusal(project, study)
-        .or_else(|| crate::unsupported::input_refusal(material, loads))
+        .or_else(|| crate::unsupported::input_refusal(loads))
     {
         return Err(RunError::Solve(SolveError::NotSupported(message)));
     }
@@ -170,7 +171,7 @@ fn run_with(
     // The mesher gets plain face and edge lists, not groups.
     let mesh_settings = project.resolve_mesh_settings(&mesh_cell.settings);
     let t0 = Instant::now();
-    let mesh = mesher(part, &mesh_settings).map_err(|e| {
+    let mut mesh = mesher(part, &mesh_settings).map_err(|e| {
         if control.is_cancelled() {
             RunError::Cancelled
         } else {
@@ -201,6 +202,7 @@ fn run_with(
         &SolveInput {
             mesh: &mesh,
             material,
+            material_orientation: Some(&material_cell.orientation),
             fixtures,
             loads,
             face_groups: &project.face_groups,
@@ -211,6 +213,11 @@ fn run_with(
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();
+    if material.orthotropic.is_some() {
+        // Shown with the solve checks (and their hover) next to the mesh notes.
+        mesh.notes
+            .push(crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE.to_string());
+    }
     control.update(|p| {
         p.stage = Stage::Done;
         p.fraction = 1.0;

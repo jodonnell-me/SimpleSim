@@ -46,6 +46,7 @@ pub fn nafems_le1() -> Case {
             .into(),
         geometry: Geometry::StepFile("nafems_le1.step".into()),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: 210_000.0,
             poisson_ratio: 0.3,
             density: 7.85e-9,

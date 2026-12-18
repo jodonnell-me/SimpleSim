@@ -19,6 +19,7 @@ const E: f64 = 200_000.0;
 
 fn steel() -> MaterialSpec {
     MaterialSpec {
+        orthotropic: None,
         youngs_modulus: E,
         poisson_ratio: 0.3,
         density: 7.85e-9,

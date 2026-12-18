@@ -3,6 +3,8 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Deformation animation: a new Animate button (next to Deformed shape, once there are results) moves the part smoothly from rest to the shown deformed size and back, about once a second; the colours stay with the material. Click it again to stop; a new run also stops it. It is a view setting only: nothing is saved in the project.
+- Mesh quality plot: Plot ▾ → Mesh quality (and a tick in the Results tab's plot list) colours every element by its aspect ratio (1 = a perfect element, bigger = more squashed), one flat colour per element, not smoothed. The Results tab says how many elements are worse than 10:1. Also measured for quadratic elements: how much the curved edges bend (scaled Jacobian), ready for 2D triangles.
 - Plan for 2D studies agreed: pick the 2D shape with a plane through the part or a flat face; for round parts you pick the axis yourself; results can be spun into 3D. Mock-up in `docs/ui/m4-2d-section-mockup.png`.
 - Project files are now file version 2: 2D sections remember the edges of their shape, so fixtures and loads stay on the same edges when the section changes. Older files open as before and are upgraded when saved; a file saved by this version needs this version or newer to open.
 - Groundwork for 2D studies (plane stress, plane strain, axisymmetric): a 2D study and its section can be made in one step (one undo), and the project checks give plain messages for forces that point out of the section plane, gravity that is not along the symmetry axis of an axisymmetric study, edges that are not on the section, and section directions that are not set up correctly. Nothing in the app uses this yet.

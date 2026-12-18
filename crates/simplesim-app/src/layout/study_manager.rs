@@ -210,7 +210,7 @@ fn draw_column(
         (Color32::TRANSPARENT, Stroke::new(1.0, Color32::GRAY))
     };
     let painter = ui.painter_at(rect);
-    painter.rect(rect, 4.0, fill, border, egui::StrokeKind::Inside);
+    painter.rect(rect, 0.0, fill, border, egui::StrokeKind::Inside);
     let text = ui.visuals().text_color();
     let weak = ui.visuals().weak_text_color();
     let pad = sizes.pad();
@@ -383,12 +383,12 @@ fn draw_cell(
 
     let painter = ui.painter_at(rect);
     if let Some(t) = tint {
-        painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 3.0, t);
+        painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 0.0, t);
     }
     if let Some(c) = outline {
         painter.rect_stroke(
             rect.shrink2(Vec2::new(0.0, 1.0)),
-            3.0,
+            0.0,
             Stroke::new(1.5, c),
             egui::StrokeKind::Inside,
         );

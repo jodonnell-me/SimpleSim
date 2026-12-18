@@ -97,6 +97,7 @@ pub fn orthotropic_hole_2d() -> Case {
         gated: false,
         sizes: [1.0, 0.4, 0.2],
         level: Level::Nightly,
+        fine_level: Level::Nightly,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: t },

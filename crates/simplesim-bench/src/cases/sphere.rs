@@ -96,6 +96,7 @@ pub fn sphere() -> Case {
         gated: true,
         sizes: [6.0, 2.2, 1.4],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

@@ -313,6 +313,41 @@ pub(crate) fn elasticity_for_2d(
     Ok(d)
 }
 
+/// For an orthotropic material in plane stress: the coefficients c with
+/// ε_nn = c₀ ε_uu + c₁ ε_vv + c₂ γ_uv, the out-of-plane strain of the section (from the
+/// section compliance S: ε_nn = S_n,in σ_in and σ_in = Q ε_in, so c = S_n,in Q; Jones,
+/// ch. 2 — to be checked). `None` for an isotropic material or another 2D kind (the
+/// isotropic plane stress value −ν/(1−ν) (ε_uu + ε_vv) is used then).
+pub(crate) fn plane_stress_nn_strain(
+    m: &Material,
+    orientation: Option<&MaterialOrientation>,
+    kind: Kind2d,
+    frame: &PlaneFrame,
+) -> Result<Option<[f64; 3]>, SolveError> {
+    let (Some(o), Kind2d::PlaneStress(_)) = (&m.orthotropic, kind) else {
+        return Ok(None);
+    };
+    let q = elasticity_for_2d(m, orientation, kind, frame)?;
+    let world = world_stiffness(m, o, orientation)?;
+    let n = cross(frame.u, frame.v);
+    let len = dot(n, n).sqrt();
+    let n = n.map(|c| c / len);
+    let rows = [frame.u, frame.v, n];
+    let to_section: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|a| rows[a][i]));
+    let s = invert(&rotate(&world, &to_section)).ok_or_else(|| {
+        SolveError::NotSupported(format!(
+            "Material '{}': its orthotropic values cannot be used (the stiffness cannot be \
+             worked out). Check the values.",
+            m.name
+        ))
+    })?;
+    // In-plane indices: 0 uu, 1 vv, 3 uv (both in the section order and in the 2D order).
+    let plane = [0, 1, 3];
+    Ok(Some(std::array::from_fn(|j| {
+        plane.iter().map(|&k| s[2][k] * q[k][plane[j]]).sum()
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::needless_range_loop)]

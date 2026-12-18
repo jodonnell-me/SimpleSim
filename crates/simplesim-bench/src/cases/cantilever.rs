@@ -110,6 +110,7 @@ fn base() -> Case {
         gated: true,
         sizes: [10.0, 6.0, 4.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

@@ -475,6 +475,19 @@ fn plane_stress_uniform_pull_with_in_plane_material_axes() {
                 "{sec:?}"
             );
         }
+        // Thickness strain (σ33 = 0): ε33 = −ν13 σ11 / E1 − ν23 σ22 / E2, along n = d3.
+        let e33 = -o.nu13 * s11 / o.e1 - o.nu23 * s22 / o.e2;
+        for e in &r.strain {
+            let t = [
+                [e[0], 0.5 * e[3], 0.5 * e[5]],
+                [0.5 * e[3], e[1], 0.5 * e[4]],
+                [0.5 * e[5], 0.5 * e[4], e[2]],
+            ];
+            let got: f64 = (0..3)
+                .map(|p| (0..3).map(|q| n[p] * t[p][q] * n[q]).sum::<f64>())
+                .sum();
+            assert!((got - e33).abs() < 1e-9 * e33.abs(), "{got} vs {e33}");
+        }
     }
 }
 

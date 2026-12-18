@@ -199,27 +199,56 @@ fn orthotropic_material_runs_with_the_criteria_note() {
     assert!(r.mesh.notes.is_empty());
 }
 
+/// Since #157 soft springs and inertia relief are solved (tests in `free_parts.rs`), so
+/// they are no longer refused here: the bar (fixed at x = 0) runs with soft springs and
+/// says so in its checks; inertia relief is refused in plain English because the bar has
+/// a fixture.
 #[test]
-fn soft_springs_and_inertia_relief_are_refused() {
-    for (setting, name) in [
-        (FreeParts::SoftSprings, "Soft springs"),
-        (FreeParts::InertiaRelief, "Inertia relief"),
-    ] {
-        let (mut s, study, _) = bar_study();
-        s.apply(Command::SetSolverSettings {
-            study,
-            settings: SolverSettings {
-                free_parts: setting,
-            },
-        })
-        .unwrap();
-        let m = refusal(&s, study);
-        assert!(
-            m.starts_with(&format!(
-                "\"Parts without enough fixtures: {name}\" cannot be solved in this version."
-            )),
-            "{m}"
-        );
+fn soft_springs_run_and_inertia_relief_needs_a_part_without_fixtures() {
+    let mesh = box_mesh([100.0, 10.0, 10.0], [4, 1, 1], false, 0.0);
+    let (mut s, study, _) = bar_study();
+    s.apply(Command::SetSolverSettings {
+        study,
+        settings: SolverSettings {
+            free_parts: FreeParts::SoftSprings,
+        },
+    })
+    .unwrap();
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert!(
+        r.checks
+            .lines()
+            .iter()
+            .any(|l| l.text.contains("Soft springs on")),
+        "{:?}",
+        r.checks.lines()
+    );
+    let (mut s, study, _) = bar_study();
+    s.apply(Command::SetSolverSettings {
+        study,
+        settings: SolverSettings {
+            free_parts: FreeParts::InertiaRelief,
+        },
+    })
+    .unwrap();
+    let err = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap_err();
+    match err {
+        RunError::Solve(SolveError::NotSupported(m)) => {
+            assert!(m.contains("for a part with no fixtures"), "{m}")
+        }
+        other => panic!("expected a plain refusal, got {other:?}"),
     }
 }
 

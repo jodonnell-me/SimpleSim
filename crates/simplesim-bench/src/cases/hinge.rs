@@ -102,6 +102,10 @@ fn pin() -> FixtureSpec {
 /// Tube r = 10..20 mm, 10 mm long along Z, steel; hinge on the bore, outside fixed,
 /// rollers on both ends; torque 100 000 N·mm about +Z on the bore. Reads the bore's turn
 /// UY at (10, 0, 5): 7.7588e-4 mm.
+///
+/// The fine mesh (1.5 mm, about 67 000 equations) runs nightly only, to keep the
+/// pull-request run within its time budget; the pull-request run gates the coarse,
+/// medium and automatic meshes (`Case::fine_level`). Pass bands unchanged.
 pub fn hinge_torsion() -> Case {
     let t = 100_000.0;
     Case {
@@ -145,6 +149,7 @@ pub fn hinge_torsion() -> Case {
         gated: true,
         sizes: [6.0, 3.0, 1.5],
         level: Level::Pr,
+        fine_level: Level::Nightly,
         extra_constraints: None,
         two_d: None,
     }
@@ -210,6 +215,7 @@ pub fn hinge_lame() -> Case {
         gated: true,
         sizes: [4.0, 2.0, 1.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

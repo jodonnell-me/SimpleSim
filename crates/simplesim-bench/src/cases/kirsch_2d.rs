@@ -82,6 +82,7 @@ pub fn kirsch_2d() -> Case {
         gated: true,
         sizes: [8.0, 2.0, 0.5],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: t },

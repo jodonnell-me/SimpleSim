@@ -106,6 +106,7 @@ pub fn lame() -> Case {
         gated: true,
         sizes: [6.0, 3.0, 1.5],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

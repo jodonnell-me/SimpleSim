@@ -886,6 +886,21 @@ pub fn run_once(
 /// Runs one case at every element type and mesh size and returns the records. A case
 /// that cannot be set up gives a failure record for each run instead of stopping.
 pub fn run_case(case: &Case, progress: &mut dyn FnMut(&str)) -> Vec<RunRecord> {
+    run_case_at(case, Level::Nightly, progress)
+}
+
+/// The mesh sizes `case` runs at `level`: all of them, except the fine mesh when the
+/// case's `fine_level` is above `level`.
+pub fn sizes_at(case: &Case, level: Level) -> Vec<SizeLabel> {
+    SizeLabel::ALL
+        .into_iter()
+        .filter(|s| *s != SizeLabel::Fine || case.fine_level <= level)
+        .collect()
+}
+
+/// [`run_case`] at `level`: the sizes of [`sizes_at`].
+pub fn run_case_at(case: &Case, level: Level, progress: &mut dyn FnMut(&str)) -> Vec<RunRecord> {
+    let sizes = sizes_at(case, level);
     let mut records = Vec::new();
     let failed = |why: String| -> Vec<RunRecord> {
         let mut out = Vec::new();
@@ -914,7 +929,7 @@ pub fn run_case(case: &Case, progress: &mut dyn FnMut(&str)) -> Vec<RunRecord> {
         Err(e) => return failed(e.to_string()),
     };
     for order in [ElementOrder::Quadratic, ElementOrder::Linear] {
-        for size in SizeLabel::ALL {
+        for &size in &sizes {
             progress(&format!(
                 "{} {} {}",
                 case.name,
@@ -944,8 +959,8 @@ pub fn run_cases(cases: &[Case], level: Level, progress: &mut dyn FnMut(&str)) -
     let mut records = Vec::new();
     let mut gates = Vec::new();
     for case in cases {
-        let r = run_case(case, progress);
-        gates.extend(gate::evaluate(case, &r));
+        let r = run_case_at(case, level, progress);
+        gates.extend(gate::evaluate_at(case, &r, level));
         records.extend(r);
     }
     Report {
@@ -963,6 +978,16 @@ pub fn run_cases(cases: &[Case], level: Level, progress: &mut dyn FnMut(&str)) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nightly_fine_mesh_is_left_out_of_the_pull_request_run() {
+        let mut case = crate::cases::bar();
+        assert_eq!(sizes_at(&case, Level::Pr), SizeLabel::ALL.to_vec());
+        case.fine_level = Level::Nightly;
+        let pr = sizes_at(&case, Level::Pr);
+        assert!(!pr.contains(&SizeLabel::Fine) && pr.len() == 3);
+        assert_eq!(sizes_at(&case, Level::Nightly), SizeLabel::ALL.to_vec());
+    }
 
     #[test]
     fn relative_error_handles_zero_reference() {

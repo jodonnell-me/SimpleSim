@@ -101,6 +101,8 @@ impl ResultsStore {
 #[cfg(test)]
 pub(crate) fn test_results(study: StudyId, hash: &str) -> Arc<RunResults> {
     Arc::new(RunResults {
+        strain: Vec::new(),
+        reactions: Vec::new(),
         dimension: simplesim_core::Dimension::Solid3d,
         study,
         inputs_hash: hash.to_string(),

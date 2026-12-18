@@ -86,6 +86,7 @@ pub fn lame_plane_strain() -> Case {
         gated: true,
         sizes: [4.0, 2.0, 1.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStrain,

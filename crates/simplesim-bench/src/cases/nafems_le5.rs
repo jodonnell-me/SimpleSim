@@ -136,6 +136,7 @@ pub fn nafems_le5() -> Case {
         // Wall 100 mm.
         sizes: [200.0, 120.0, 70.0],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

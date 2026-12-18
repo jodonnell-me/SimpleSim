@@ -240,6 +240,7 @@ pub(crate) fn stress_from_strain(d: &Mat6, eps: &[f64; 6]) -> [f64; 6] {
 
 /// Stress at each of the element's nodes (Tet4: the constant element value at all four
 /// corners; Tet10: evaluated at the ten nodes, where it varies linearly).
+#[cfg(test)]
 pub(crate) fn nodal_stress(
     nn: usize,
     x: &[Point; MAX_NN],
@@ -249,6 +250,20 @@ pub(crate) fn nodal_stress(
     node_coords(nn)
         .iter()
         .map(|l| strain_at(nn, x, l, u).map(|e| stress_from_strain(d, &e)))
+        .collect()
+}
+
+/// Strain ε = B u (xx, yy, zz and engineering shears γxy, γyz, γzx; Zienkiewicz &
+/// Taylor eq. 6.18 for B) at each of the element's nodes, evaluated at the node itself
+/// like [`nodal_stress`] (Tet4: constant). Independent of the material.
+pub(crate) fn nodal_strain(
+    nn: usize,
+    x: &[Point; MAX_NN],
+    u: &[f64; MAX_ND],
+) -> Option<Vec<[f64; 6]>> {
+    node_coords(nn)
+        .iter()
+        .map(|l| strain_at(nn, x, l, u))
         .collect()
 }
 

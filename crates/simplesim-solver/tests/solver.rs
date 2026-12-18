@@ -421,6 +421,19 @@ fn run_study_matches_bar() {
     println!("run_study bar: tip ux = {ux}, sigma(mid) error {err_s:e}");
     assert!(err_s < 1e-3, "stress error {err_s}");
     assert!((r.reaction_total[0] + 10_000.0).abs() < 1e-6 * 10_000.0);
+    // Per-fixture reactions (issue #155): one fixture, named, carrying the whole total;
+    // its moment balances the pull's (100, 5, 5) × (10 000, 0, 0) = (0, 50 000, −50 000).
+    assert_eq!(r.reactions.len(), 1);
+    assert_eq!(r.reactions[0].name, "Wall");
+    for k in 0..3 {
+        assert!((r.reactions[0].force[k] - r.reaction_total[k]).abs() < 1e-9 * 10_000.0);
+    }
+    let m = r.reactions[0].moment;
+    assert!(
+        m[0].abs() < 1e-6 && (m[1] + 50_000.0).abs() < 1e-6 && (m[2] - 50_000.0).abs() < 1e-6,
+        "{m:?}"
+    );
+    assert_eq!(r.strain.len(), r.mesh.nodes.len());
 
     let p = s.project();
     let st = p.study(study).unwrap();

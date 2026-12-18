@@ -51,6 +51,29 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
         assert!(fb < 1e-6, "{} force balance {fb}", r.case);
     }
     assert!(report.records.iter().any(|r| r.element == "Tet4"));
+    // hinge-torsion's fine mesh runs nightly only (time budget): no fine record here,
+    // and its gate says so instead of passing a check it did not make.
+    assert!(
+        !report
+            .records
+            .iter()
+            .any(|r| r.case == "hinge-torsion" && r.size == simplesim_bench::run::SizeLabel::Fine)
+    );
+    let g = report
+        .gates
+        .iter()
+        .find(|g| g.case == "hinge-torsion")
+        .expect("hinge-torsion is gated");
+    assert!(
+        g.checks
+            .iter()
+            .any(|c| c.name == simplesim_bench::gate::FINE_NIGHTLY_ONLY)
+    );
+    assert!(
+        g.checks
+            .iter()
+            .any(|c| c.name.starts_with("default mesh within"))
+    );
     // The 2D cases run at the pull-request level too: Tri6 gated, Tri3 recorded.
     for name in [
         "nafems-le1-2d",

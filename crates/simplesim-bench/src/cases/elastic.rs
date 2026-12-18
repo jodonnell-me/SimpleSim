@@ -6,6 +6,11 @@
 //! *Mechanics of Materials*, 8th ed., section 2.2). The two are springs in series, so
 //! the far end moves F / (k A) + F L / (E A). The exact fields are linear, which the
 //! elements reproduce, so the errors are round-off (the bench counts them as exact).
+//!
+//! Because the answer is exact on any mesh, the mesh sizes are coarse (the fine size is
+//! half the bar's thickness or less): finer meshes would only spend the pull-request
+//! time budget without testing anything more. The sizes were coarsened in #155 for that
+//! budget; no reference value or tolerance changed.
 
 use crate::case::{
     Case, Component, EdgeFixtureSpec, EdgeLoadSpec, EdgePick, FacePick, FixtureSpec, Geometry,
@@ -90,8 +95,9 @@ pub fn elastic_bar() -> Case {
             source: format!("{SOURCE} = 0.1 mm"),
         }],
         gated: true,
-        sizes: [10.0, 5.0, 2.5],
+        sizes: [20.0, 10.0, 5.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }
@@ -124,8 +130,9 @@ pub fn elastic_bar_2d() -> Case {
             source: format!("{SOURCE}, A = thickness x height = 20 mm^2: 0.15 mm"),
         }],
         gated: true,
-        sizes: [5.0, 2.5, 1.25],
+        sizes: [10.0, 5.0, 2.5],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: t },
@@ -178,8 +185,9 @@ pub fn elastic_rod_axisym() -> Case {
             source: format!("{SOURCE}, A = pi R^2 = 78.54 mm^2: 0.38197 mm"),
         }],
         gated: true,
-        sizes: [2.5, 1.25, 0.625],
+        sizes: [5.0, 2.5, 1.25],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::Axisymmetric,

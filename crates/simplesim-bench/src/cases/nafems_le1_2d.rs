@@ -60,6 +60,7 @@ pub fn nafems_le1_2d() -> Case {
         // Sizes in mm.
         sizes: [400.0, 200.0, 60.0],
         level: Level::Pr,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: 100.0 },

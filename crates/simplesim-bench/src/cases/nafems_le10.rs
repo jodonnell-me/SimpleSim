@@ -122,6 +122,7 @@ pub fn nafems_le10() -> Case {
         // Sizes in mm; the plate is 600 mm thick.
         sizes: [450.0, 130.0, 75.0],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: Some(line_support),
         two_d: None,
     }

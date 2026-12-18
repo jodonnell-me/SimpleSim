@@ -109,6 +109,7 @@ pub fn kirsch() -> Case {
         gated: true,
         sizes: [8.0, 1.5, 0.9],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

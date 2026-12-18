@@ -1007,3 +1007,162 @@ fn hinge_refused_and_elastic_free_motion_in_2d() {
     let err = run(&mesh, Dimension::Axisymmetric, &springs, &push).unwrap_err();
     assert!(err.to_string().contains("slide along the axis"), "{err}");
 }
+
+fn cross3(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Strain in 2D (issue #155): a bar on rollers at u = 0 and v = 0 pulled along u
+/// (σ = 100 MPa), Tri3 and Tri6. Hooke's law (Gere & Goodno, *Mechanics of Materials*,
+/// ch. 7, Hooke's law in three dimensions — to be checked):
+/// - plane stress: εxx = σ/E, εyy = εzz = −ν σ/E (εzz from σzz = 0);
+/// - plane strain (εzz = 0, σzz = ν σ): εxx = (1 − ν²) σ/E, εyy = −ν (1 + ν) σ/E;
+/// - axisymmetric rod pulled along its axis: ε_axial = σ/E, ε_r = ε_θ = −ν σ/E (the hoop
+///   strain u_r / r lands on the world Y axis, the section normal).
+///
+/// No shear. Linear fields: exact to round-off (1e-9 of σ/E).
+#[test]
+fn uniaxial_strain_in_2d() {
+    let (l, h, t, sigma) = (100.0, 10.0, 2.0, 100.0);
+    let e = sigma / E;
+    let plane = PlaneFrame {
+        origin: [0.0; 3],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let walls = [fixture("Walls", &[S0, T0], FixtureKind::Roller)];
+    let check = |r: &SolvedFields, want: [f64; 6], what: &str| {
+        let mut worst = 0.0_f64;
+        for s in &r.strain {
+            for k in 0..6 {
+                worst = worst.max((s[k] - want[k]).abs() / e);
+            }
+        }
+        println!("{what}: worst strain error {worst:e}");
+        assert!(worst < 1e-9, "{what}: {worst:e}");
+    };
+    for quadratic in [false, true] {
+        let mesh = mesh2d([10, 2], quadratic, plane, |s, tt| [l * s, h * tt]);
+        let r = run(
+            &mesh,
+            Dimension::PlaneStress { thickness: t },
+            &walls,
+            &[pull_u(sigma * t * h, &plane)],
+        )
+        .unwrap();
+        check(&r, [e, -NU * e, -NU * e, 0.0, 0.0, 0.0], "plane stress");
+        let r = run(
+            &mesh,
+            Dimension::PlaneStrain,
+            &walls,
+            &[pull_u(sigma * h, &plane)],
+        )
+        .unwrap();
+        check(
+            &r,
+            [
+                (1.0 - NU * NU) * e,
+                -NU * (1.0 + NU) * e,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            "plane strain",
+        );
+        let (rad, frame) = (5.0, axi_frame());
+        let mesh = mesh2d([2, 10], quadratic, frame, |s, tt| [rad * s, l * tt]);
+        let top = load(
+            "Pull",
+            edges(&[T1]),
+            LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: v3(0.0, 0.0, sigma * PI * rad * rad),
+                },
+                distribution: ForceDistribution::Total,
+            },
+        );
+        let floor = [fixture("Floor", &[T0], FixtureKind::Roller)];
+        let r = run(&mesh, Dimension::Axisymmetric, &floor, &[top]).unwrap();
+        check(&r, [-NU * e, -NU * e, e, 0.0, 0.0, 0.0], "axisymmetric");
+    }
+}
+
+/// Reaction moments in 2D, about the world origin (issue #155). Plane stress strip
+/// L = 100, h = 10, t = 2 in a frame at o = (1, 2, 3) (u = X, v = Y), fixed at its end
+/// s = 0, pulled down by P = 100 N (total) on s = 1: the fixture's force is +P along Y
+/// and, by statics, its moment cancels the load's, −x_c × F with x_c = o + L u + h/2 v
+/// the centre of the loaded edge. Axisymmetric rod (frame origin (1, 2, 3), axis along
+/// Z) on a roller at its foot, pulled by F along the axis: the reaction −F Z acts on
+/// the axis, so its moment is o × (−F Z). Both to 1e-9 (moment balance is exact).
+#[test]
+fn reaction_moments_in_2d() {
+    let (l, h, t, p) = (100.0, 10.0, 2.0, 100.0);
+    let o = [1.0, 2.0, 3.0];
+    let plane = PlaneFrame {
+        origin: o,
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+    };
+    let mesh = mesh2d([20, 2], true, plane, |s, tt| [l * s, h * tt]);
+    let wall = [fixture("Wall", &[S0], FixtureKind::Fixed)];
+    let down = load(
+        "Down",
+        edges(&[S1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(0.0, -p, 0.0),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    );
+    let r = run(
+        &mesh,
+        Dimension::PlaneStress { thickness: t },
+        &wall,
+        &[down],
+    )
+    .unwrap();
+    let xc = [o[0] + l, o[1] + h / 2.0, o[2]];
+    let want = cross3(xc, [0.0, p, 0.0]);
+    println!(
+        "2D wall moment {:?} (expected {want:?})",
+        r.support_moments[0]
+    );
+    for k in 0..3 {
+        assert!((r.support_reactions[0][k] - [0.0, p, 0.0][k]).abs() < 1e-9 * p);
+        assert!((r.support_moments[0][k] - want[k]).abs() < 1e-9 * p * l);
+    }
+
+    let frame = PlaneFrame {
+        origin: o,
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 0.0, 1.0],
+    };
+    let (rad, f) = (5.0, 1000.0);
+    let mesh = mesh2d([2, 10], true, frame, |s, tt| [rad * s, l * tt]);
+    let top = load(
+        "Pull",
+        edges(&[T1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(0.0, 0.0, f),
+            },
+            distribution: ForceDistribution::Total,
+        },
+    );
+    let floor = [fixture("Floor", &[T0], FixtureKind::Roller)];
+    let r = run(&mesh, Dimension::Axisymmetric, &floor, &[top]).unwrap();
+    let want = cross3(o, [0.0, 0.0, -f]);
+    for k in 0..3 {
+        assert!(
+            (r.support_moments[0][k] - want[k]).abs() < 1e-9 * f * 4.0,
+            "{:?}",
+            r.support_moments
+        );
+    }
+}

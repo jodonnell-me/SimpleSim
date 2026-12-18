@@ -48,6 +48,17 @@ flat face otherwise; example values filled in). Pictures: `docs/screenshots/m6-e
 Symbols with text (`Symbol::label`, drawn by `view3d::symbols::draw_labels`). Open points: a 2D elastic support is per area only; the solver refuses these kinds until
 #152 / #153.
 
+M6 #162 (diagram, iso / clip): `diagram/` (`data.rs`: numbers, series and CSV from
+`simplesim_core::section_forces` and `results_sampling`; `graph.rs`: painter graphs; `mod.rs`:
+`DiagramState`, window, `handle_action`, `take_pick`), toolbar Diagram ▾ with actions
+`DiagramShearMoment` and `DiagramPath`; `view3d/iso.rs` (`IsoMode`, `IsoState`, `IsoOverlay`,
+`apply`, `FaceIndex`), `ViewState::{set_iso, iso, iso_open, iso_overlay}` and
+`layout/iso_panel.rs`. Hooks: `SIMPLESIM_ISO=ge:120|le:120|surface:120` and
+`SIMPLESIM_DIAGRAM=ax,ay,az,bx,by,bz` (`screenshot_diagram.rs`). Pictures:
+`docs/screenshots/m6-diagram-*.png`, `m6-iso-*.png`. Open points: the iso surface is 3D only
+(2D has ≥ and ≤); a 2D edge chain is typed as edge numbers; the diagram computes on the UI
+thread (50 stations); no 2D iso-lines yet (`iso_lines` exists in core).
+
 Known follow-ups (not blocking):
 - M5: the drag picture does not show the reason label by the pointer; Compare has no
   max/min pins and no section slider of its own.

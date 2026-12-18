@@ -73,6 +73,14 @@ fn fs_surface(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (!front && u.extra.y > 0.5 && i.tint.a >= 0.0) {
         return vec4<f32>(u.cap.rgb, 1.0);
     }
+    // The ghost (tint alpha above 1) is see-through: every second pixel is left out
+    // (screen-door), so what lies behind it shows through.
+    if (i.tint.a > 1.5) {
+        let px = vec2<u32>(u32(i.clip.x), u32(i.clip.y));
+        if ((px.x + px.y) % 2u == 0u) {
+            discard;
+        }
+    }
     var base = vec3<f32>(0.72, 0.74, 0.78);
     if (u.params.w > 0.5) {
         let span = max(u.params.y - u.params.x, 1e-30);
@@ -86,7 +94,7 @@ fn fs_surface(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         }
         base = colormap(t);
     }
-    base = mix(base, i.tint.rgb, max(i.tint.a, 0.0));
+    base = mix(base, i.tint.rgb, clamp(i.tint.a, 0.0, 1.0));
     // Two-sided headlight (a light at the eye) plus ambient.
     let n = normalize(i.normal);
     let to_eye = normalize(u.eye.xyz - i.world);

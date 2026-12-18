@@ -109,6 +109,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     crate::results::draw_overlays(app, ui, area);
     crate::layout::section_panel::show(app, &ctx, area);
+    crate::layout::iso_panel::show(app, &ctx, area);
+    crate::diagram::show(app, &ctx);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -299,6 +301,16 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         .on_disabled_hover_text("Max/min: available once there are results");
     if pins.clicked() {
         app.settings.max_min_pins = !app.settings.max_min_pins;
+    }
+    let iso = ui
+        .add_enabled(
+            has_results,
+            Button::new(RichText::new(icons::FUNNEL).size(14.0)).selected(app.view.iso_open),
+        )
+        .on_hover_text("Iso / clip: show only where the value is above or below a level")
+        .on_disabled_hover_text("Iso / clip: available once there are results");
+    if iso.clicked() {
+        crate::layout::iso_panel::toggle(app);
     }
     if ui
         .add(Button::new(RichText::new(icons::CUBE).size(14.0)))

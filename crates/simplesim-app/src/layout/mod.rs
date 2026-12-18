@@ -6,6 +6,7 @@ use egui::Color32;
 use crate::status::Health;
 
 pub mod heads_up_row;
+pub mod iso_panel;
 pub mod materials_tab;
 pub mod quick_access;
 pub mod results_tab;

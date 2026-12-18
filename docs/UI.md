@@ -12,8 +12,8 @@
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
-│ Work tree    │ Part info   [sym][deformed][fit][section][style]  [cube] │ [Results][Agent]… │
-│ ▸ Part       │ (top left)  (buttons centred on the view width)  (top right) │               │
+│ Work tree    │ Part info  [sym][deformed][fit][iso] [cube]│ [Results][Agent][Props][Mat] │
+│ ▸ Part       │ (left)   (buttons centred)    (top right)  │                              │
 │ ▸ Material   │                                            │  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
 │ ▸ Loads      │                                            │                              │

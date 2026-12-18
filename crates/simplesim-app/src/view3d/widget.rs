@@ -130,6 +130,11 @@ impl ViewState {
                 if plan.mesh_edges {
                     lines = surface.mesh_edge_vertices();
                 }
+                if let Some(iso) = &self.iso_overlay {
+                    tris.extend(iso.ghost_vertices(&surface.pos));
+                    tris.extend(iso.surface_vertices());
+                    lines.extend(iso.line_vertices(&surface.pos));
+                }
                 self.gpu.results_surface = Some(surface);
                 self.gpu.surface_builds += 1;
                 // The cut face is made (again) just below.

@@ -287,3 +287,89 @@ pub fn support(name: &str, part: PartId, faces: &[FaceId], kind: FixtureKind) ->
     f.kind = kind;
     f
 }
+
+/// A tube (or a sector of one) round the Z axis: inner radius `a`, outer radius `b`,
+/// length `h` along Z, from angle 0 to `sweep_deg` degrees (360 for a full tube).
+/// Built from [`box_mesh`] in (r − a, θ, z) and mapped to (r cos θ, r sin θ, z); mid-edge
+/// nodes are mapped too, so Tet10 faces follow the circles. The map keeps orientation
+/// (its Jacobian is r > 0), so outward normals stay outward. Face ids: 1 bore (r = a),
+/// 2 outside (r = b), 3 θ = 0, 4 θ = sweep, 5 z = 0, 6 z = h; a full tube is closed up
+/// (coincident nodes merged) and has no faces 3 and 4.
+pub fn tube_mesh(
+    a: f64,
+    b: f64,
+    h: f64,
+    sweep_deg: f64,
+    cells: [usize; 3],
+    quadratic: bool,
+) -> FeMesh {
+    let sweep = sweep_deg.to_radians();
+    let mut mesh = box_mesh([b - a, sweep, h], cells, quadratic, 0.0);
+    for p in mesh.nodes.iter_mut() {
+        let (r, t) = (a + p[0], p[1]);
+        *p = [r * t.cos(), r * t.sin(), p[2]];
+    }
+    if (sweep_deg - 360.0).abs() < 1e-9 {
+        // Merge the nodes of θ = 0 and θ = 2π, then drop the unused ones.
+        let key = |p: [f64; 3]| {
+            let q = |v: f64| (v * 1e7).round() as i64;
+            (q(p[0]), q(p[1]), q(p[2]))
+        };
+        let mut first: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        let merged: Vec<usize> = (0..mesh.nodes.len())
+            .map(|i| *first.entry(key(mesh.nodes[i])).or_insert(i))
+            .collect();
+        let mut new_index = vec![usize::MAX; mesh.nodes.len()];
+        let mut nodes = Vec::new();
+        for i in 0..mesh.nodes.len() {
+            if merged[i] == i {
+                new_index[i] = nodes.len();
+                nodes.push(mesh.nodes[i]);
+            }
+        }
+        let remap = |i: usize| new_index[merged[i]];
+        for t in mesh.tets.iter_mut() {
+            *t = t.map(remap);
+        }
+        for m in mesh.mid.iter_mut() {
+            *m = m.map(remap);
+        }
+        mesh.face_tris.remove(&FaceId(3));
+        mesh.face_tris.remove(&FaceId(4));
+        for tris in mesh.face_tris.values_mut() {
+            for t in tris.iter_mut() {
+                *t = t.map(remap);
+            }
+        }
+        mesh.nodes = nodes;
+    }
+    mesh.validate().unwrap();
+    mesh
+}
+
+/// CAD face facts for [`tube_mesh`]: faces 1 and 2 are cylinders on the Z axis, the
+/// rest planes.
+pub fn tube_faces(a: f64, b: f64) -> Vec<Face> {
+    (1..=6)
+        .map(|i| {
+            let round = i <= 2;
+            Face {
+                id: FaceId(i),
+                kind: if round {
+                    FaceKind::Cylinder
+                } else {
+                    FaceKind::Plane
+                },
+                area: 1.0,
+                centroid: Vec3::default(),
+                normal: None,
+                axis: round.then(|| Axis {
+                    origin: Vec3::new(0.0, 0.0, 0.0),
+                    direction: Vec3::new(0.0, 0.0, 1.0),
+                }),
+                radius: round.then_some(if i == 1 { a } else { b }),
+                fingerprint: format!("f{i}"),
+            }
+        })
+        .collect()
+}

@@ -65,6 +65,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 5. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
    membrane**.
 
+6. **Hinge and elastic supports** (M6, issue #152; `cases/hinge.rs`, `cases/elastic.rs`), every
+   pull request, gated (Tet10 / Tri6). The answers are worked out from statics or from the
+   closed-form solutions named; the general elasticity solutions are those of Timoshenko &
+   Goodier, *Theory of Elasticity*, 3rd ed. (sections to be checked), the constants are
+   derived for each case and checked by substitution in the unit tests.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `elastic-bar` | Bar 100 × 10 × 10 mm on springs k = 2000 N/mm³ over x = 0, rollers on y = 0 and z = 0 | 10 000 N pull on x = 100 | end UX = F/(kA) + FL/(EA) = 0.1 mm (exact: linear field) |
+   | `elastic-bar-2d` | Plane stress strip 100 × 10 mm, 2 mm thick, springs 400 N/mm³ on x = 0, roller on y = 0 | 1000 N pull | end UX = 0.15 mm (A = t h) |
+   | `elastic-rod-axisym` | Round rod R 5 mm, L 100 mm, axisymmetric, springs 400 N/mm³ on its foot | 10 000 N along the axis | top UZ = 0.38197 mm (A = π R²) |
+   | `hinge-torsion` | Ring r 10 to 20 mm, 10 mm long; hinge in the bore, outside fixed, rollers on the ends | torque 100 000 N·mm on the bore | bore turn u_θ(a) = T/(4πμh)(1/a − a/b²) = 7.7588e-4 mm |
+   | `hinge-lame` | Quarter of the same ring; hinge in the bore, rollers on the cuts and ends | 100 MPa outside | u_r(b) = −3.5455e-3 mm, hoop at bore −54.545 MPa (plane strain, u_r(a) = 0) |
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

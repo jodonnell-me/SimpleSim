@@ -197,6 +197,7 @@ pub(crate) fn definitions() -> Vec<Value> {
                         "density": quantity_schema("Density"),
                         "yield_strength": quantity_schema("Yield strength (optional)"),
                         "ultimate_strength": quantity_schema("Ultimate strength (optional)"),
+                        "compressive_strength": quantity_schema("Compressive strength (optional)"),
                     },
                     "required": ["name", "youngs_modulus", "poisson_ratio", "density"]},
             }),
@@ -904,6 +905,7 @@ fn custom_material(v: &Value) -> Result<Material, String> {
         density,
         yield_strength: strength("yield_strength", "the yield strength")?,
         ultimate_strength: strength("ultimate_strength", "the ultimate strength")?,
+        compressive_strength: strength("compressive_strength", "the compressive strength")?,
         notes: String::new(),
         source: MaterialSource::User,
     })

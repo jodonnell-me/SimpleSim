@@ -647,7 +647,7 @@ fn measure_two_faces_gives_distance_and_angle() {
     let list = stdout(&cli(&["measure", s(&project), "list"]));
     let ends: Vec<&str> = list
         .lines()
-        .filter(|l| l.contains("area 200.0000"))
+        .filter(|l| l.contains("area 200 mm²"))
         .filter_map(|l| l.trim().split(' ').next())
         .collect();
     assert_eq!(ends.len(), 2, "{list}");
@@ -655,6 +655,10 @@ fn measure_two_faces_gives_distance_and_angle() {
         list.contains("Edges:") && list.contains("Corners:"),
         "{list}"
     );
+    // Plain words and display units, not Rust debug names.
+    assert!(list.contains("(flat), area"), "{list}");
+    assert!(list.contains("(straight), length 100 mm"), "{list}");
+    assert!(!list.contains("Plane") && !list.contains("Line"), "{list}");
     let o = cli(&["measure", s(&project), ends[0], ends[1]]);
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     let text = stdout(&o);

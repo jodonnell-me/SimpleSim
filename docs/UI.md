@@ -131,6 +131,18 @@ that applies to the picks, in the display units; click a value or a copy button 
 Nothing picked: the whole part (volume, mass from the study's material, surface area, centre of
 mass). Same numbers from `simplesim-cli measure`.
 
+Angle conventions (same as SolidWorks, and the same in the app and the command line):
+- **Two flat faces:** the angle inside the material, 0 to 180 degrees (a box's neighbouring
+  faces: 90). Parallel faces are 0 whichever way they face (opposite faces of a block, or
+  the two same-facing faces of a step).
+- **Two straight edges or cylinder axes:** the sharper angle, 0 to 90.
+- **Flat face and a straight edge or axis:** the angle between the line and the plane,
+  0 to 90 (a line along the face is 0, one square to it is 90).
+- **Flat face and a circle:** the sharper angle between the face and the circle's plane,
+  0 to 90. Two circles: the same, between their planes.
+Corner positions are the corners' exact coordinates. The part is read from the CAD file
+once per measuring session; picking more things does not read it again.
+
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.

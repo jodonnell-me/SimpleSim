@@ -20,3 +20,6 @@ pub mod settings;
 pub mod status;
 pub mod summary;
 pub mod view3d;
+
+#[cfg(test)]
+mod testing;

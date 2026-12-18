@@ -12,6 +12,12 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
 - #85 screenshots draw the legend
 
 ## Done
+- M2: Measure follow-ups (#99): parallel faces give 0 degrees whichever way they face and the angle
+  conventions are written down in docs/UI.md; corner positions come from the corner itself; the part's
+  CAD file stays open in Gmsh between measurements (cache cleared by anything else that uses Gmsh;
+  `cad_reads` counter tests it); CLI `measure ... list` uses display units and plain words;
+  `simplesim_mesh::wait_idle()` is called from `App::on_exit` and by app tests that start Gmsh jobs
+  (`testing::WaitForGmsh`), the suspected cause of the intermittent Windows access violation.
 - M2: Measure tool (#83): toolbar **Measure** opens a panel in place of the work tree; click faces,
   CAD edges and corners (edges and corners are picked within a few pixels, corners first). It shows
   every value that applies: face area, perimeter, radius/diameter, centre; edge length (arc length),

@@ -393,19 +393,16 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         use std::fmt::Write as _;
         let _ = writeln!(text, "Part: {}", part.name);
         if list {
-            let len = |v: f64| {
-                format!(
-                    "{:.4} {}",
-                    units.to_display(simplesim_core::Quantity::Length, v),
-                    units.unit_label(simplesim_core::Quantity::Length)
-                )
-            };
+            let len =
+                |v: f64| simplesim_mesh::with_unit(units, simplesim_core::Quantity::Length, v);
             let _ = writeln!(text, "Faces:");
             for f in part.faces.iter() {
                 let _ = writeln!(
                     text,
-                    "  face:{} ({:?}), area {:.4} mm²",
-                    f.id.0, f.kind, f.area
+                    "  face:{} ({}), area {}",
+                    f.id.0,
+                    simplesim_mesh::face_kind_words(f.kind),
+                    simplesim_mesh::with_unit(units, simplesim_core::Quantity::Area, f.area)
                 );
             }
             let topology = simplesim_mesh::topology(part).map_err(failed)?;
@@ -413,9 +410,9 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             for e in &topology.edges {
                 let _ = writeln!(
                     text,
-                    "  edge:{} ({:?}), length {}",
+                    "  edge:{} ({}), length {}",
                     e.id,
-                    e.kind,
+                    e.kind.words(),
                     len(e.length)
                 );
             }

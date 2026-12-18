@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,8 +163,12 @@ pub struct Material {
     pub density: f64,
     /// Yield strength (MPa).
     pub yield_strength: Option<f64>,
-    /// Ultimate strength (MPa).
+    /// Ultimate (tensile) strength (MPa).
     pub ultimate_strength: Option<f64>,
+    /// Ultimate compressive strength (MPa), as a positive number. Used by the
+    /// factor-of-safety criteria for brittle materials. `None` when not known.
+    /// Added in file format version 3.
+    pub compressive_strength: Option<f64>,
     /// Free-form notes.
     pub notes: String,
     /// Origin of the material.

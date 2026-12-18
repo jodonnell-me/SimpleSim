@@ -20,7 +20,7 @@ Project { format_version, name, display_units }
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 ├─ face_groups[]     FaceGroup { id, name, part, faces[] }
-├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, notes, source }
+├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source }
 ├─ material_cells[]  { id, name, material }          ┐  Project-level "cells".
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
@@ -88,6 +88,12 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
 - **Loads in 2D:**
   - Axisymmetric forces are entered as the **total around the full circle** (not per
     radian or per unit length).
+  - In axisymmetric studies a **radial** force component (a force vector with a radial
+    part, a normal force, or a pressure on a sloping or vertical edge) is a
+    self-balancing ring load: it acts outwards (or inwards) all round, so its total
+    around the circle is zero. The solver applies it in full but leaves it out of the
+    totals: applied and reaction totals, each fixture's reaction and the force balance
+    check are the axial part only.
   - A force given as a vector must lie in the section plane (checked by `validate`).
   - Plane stress uses the study's thickness; plane strain is per unit thickness (1 mm).
   - Pressures and stresses stay per unit area (MPa) and are never rescaled.
@@ -100,6 +106,17 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
 
 ### Materials
 - `E` Young's modulus, `ν` Poisson's ratio, `ρ` density, yield and ultimate strength.
+- `compressive_strength` (MPa, optional, a **positive** number; file version 3): the
+  ultimate compressive strength S_uc, used by the brittle factor-of-safety criteria.
+  `validate` refuses zero or negative values. Built-in materials have it only where a
+  source names one (grey cast iron, Shigley's Table A-24, to be checked).
+- Factor of safety (results, not saved; `simplesim_core::stress`): the criterion is a
+  display choice. Max von Mises (default) n = S_y / σ_vm; Max shear (Tresca)
+  n = S_y / (P1 − P3); Mohr-Coulomb (brittle) 1/n = max(P1, 0)/S_ut − min(P3, 0)/S_uc;
+  Max normal (brittle) 1/n = max(max(P1, 0)/S_ut, −min(P3, 0)/S_uc). S_ut is the
+  material's ultimate strength. A criterion whose strengths are missing says which in
+  plain English. P1 ≥ P2 ≥ P3 come from the world stress tensor (Jacobi), so 3D and 2D
+  results are handled alike (2D: the out-of-plane stress is one of the three).
 - `source`: built-in or user. Built-in materials carry a source note for every value.
 - User materials live in the user's personal library (shared by all projects) and are
   **copied into** each project that uses them, so the project is self-contained.
@@ -209,6 +226,7 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
 - Camera and panel layout are not saved; projects open to an isometric, fit view.
 - `format_version` starts at 1. Each change: bump, migration, test with an old sample file.
   Version 2 (M4) adds `Section.edges`; opening a version 1 file gives every section an
-  empty edge list.
+  empty edge list. Version 3 (M6) adds `Material.compressive_strength`; opening a version 2
+  file gives every material `null` (not known).
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

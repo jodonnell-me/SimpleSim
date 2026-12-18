@@ -34,6 +34,14 @@ pub enum Action {
     PlotDisplacement,
     /// Show a factor of safety plot.
     PlotFactorOfSafety,
+    /// Show the largest principal stress P1.
+    PlotPrincipalP1,
+    /// Show the middle principal stress P2.
+    PlotPrincipalP2,
+    /// Show the smallest principal stress P3.
+    PlotPrincipalP3,
+    /// Show the Tresca stress (max shear).
+    PlotTresca,
     /// Switch the section view (the cut through the part) on or off.
     ToggleSection,
 }
@@ -57,6 +65,10 @@ impl Action {
             Self::PlotVonMises => "Von Mises stress plot",
             Self::PlotDisplacement => "Displacement plot",
             Self::PlotFactorOfSafety => "Factor of safety plot",
+            Self::PlotPrincipalP1 => "Principal stress P1 plot",
+            Self::PlotPrincipalP2 => "Principal stress P2 plot",
+            Self::PlotPrincipalP3 => "Principal stress P3 plot",
+            Self::PlotTresca => "Tresca stress plot",
             Self::ToggleSection => "Section view",
         }
     }

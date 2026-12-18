@@ -8,6 +8,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use simplesim_core::file::{self, FileError};
 use simplesim_core::model::{Dimension, Project, StepFile, StudyStatus};
+use simplesim_core::run::RunResults;
+use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Command, DisplayUnits, Session};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,7 +24,9 @@ Usage:
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
   simplesim-cli import <part.step|part.iges> <file.ssim>
-  simplesim-cli solve <file.ssim> [--study <study name>]
+  simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
+      criterion for the factor of safety: von-mises (default), tresca,
+      mohr-coulomb or max-normal
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
   simplesim-cli --version | help";
@@ -116,24 +120,33 @@ fn split_args(
     args: &[String],
     flag: Option<&str>,
 ) -> Result<(Vec<String>, Option<String>), CliError> {
+    let flags: Vec<&str> = flag.into_iter().collect();
+    let (positional, mut values) = split_flags(args, &flags)?;
+    Ok((positional, values.pop().flatten()))
+}
+
+/// Splits `args` into positional arguments and the value of each of `flags` (in the
+/// same order, `None` when not given). Any other `--` option is a usage error.
+fn split_flags(
+    args: &[String],
+    flags: &[&str],
+) -> Result<(Vec<String>, Vec<Option<String>>), CliError> {
     let mut positional = Vec::new();
-    let mut value = None;
+    let mut values = vec![None; flags.len()];
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        match flag {
-            Some(name) if arg.as_str() == name => {
-                let Some(next) = rest.next() else {
-                    return Err(CliError::Usage(format!("{name} needs a value.")));
-                };
-                value = Some(next.clone());
-            }
-            _ if arg.starts_with("--") => {
-                return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
-            }
-            _ => positional.push(arg.clone()),
+        if let Some(i) = flags.iter().position(|f| *f == arg.as_str()) {
+            let Some(next) = rest.next() else {
+                return Err(CliError::Usage(format!("{arg} needs a value.")));
+            };
+            values[i] = Some(next.clone());
+        } else if arg.starts_with("--") {
+            return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
+        } else {
+            positional.push(arg.clone());
         }
     }
-    Ok((positional, value))
+    Ok((positional, values))
 }
 
 fn cmd_new(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
@@ -233,11 +246,23 @@ fn read_faces(file_name: &str, bytes: &[u8]) -> Result<Vec<simplesim_core::Face>
         .map_err(|e| e.to_string())
 }
 
-/// `solve <file.ssim> [--study <name>]`: meshes and solves a study (the first one if no
-/// name is given) exactly as the app's Run button does, and prints the main results.
-/// Results are not saved in the file.
+/// `solve <file.ssim> [--study <name>] [--criterion <name>]`: meshes and solves a study
+/// (the first one if no name is given) exactly as the app's Run button does, and prints
+/// the main results, with the factor of safety by the chosen criterion (von Mises if none
+/// is given). Results are not saved in the file.
 fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
-    let (positional, study_name) = split_args(args, Some("--study"))?;
+    let (positional, mut values) = split_flags(args, &["--study", "--criterion"])?;
+    let criterion_name = values.pop().flatten();
+    let study_name = values.pop().flatten();
+    let criterion = match &criterion_name {
+        None => FosCriterion::default(),
+        Some(name) => FosCriterion::from_cli_name(name).ok_or_else(|| {
+            CliError::Usage(format!(
+                "Unknown criterion '{name}'. Choose one of: {}.",
+                FosCriterion::ALL.map(FosCriterion::cli_name).join(", ")
+            ))
+        })?,
+    };
     let [path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "solve needs one project file, e.g. simplesim-cli solve bracket.ssim".into(),
@@ -267,62 +292,86 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         &control,
     )
     .map_err(|e| CliError::Failed(e.to_string()))?;
+    let text = results_text(&study.name, &results, criterion);
+    out.write_all(text.as_bytes()).map_err(output_error)
+}
+
+/// The text `solve` prints for a finished run: mesh, times, peak stresses (von Mises,
+/// principal P1 and P3, Tresca), the largest displacement, the smallest factor of safety
+/// by `criterion` (or why it is not available), the load totals and the solve checks.
+fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion) -> String {
+    use std::fmt::Write as _;
     let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
     let mesh = &results.mesh;
+    let principal = results.principal_stresses();
+    let p1 = principal
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let p3 = principal.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
     let mut text = String::new();
-    {
-        use std::fmt::Write as _;
-        let _ = writeln!(text, "Study: {}", study.name);
-        let _ = writeln!(
-            text,
-            "Mesh: {} {} elements, {} nodes ({:.2} s)",
-            mesh.element_count(),
-            mesh.element_name(),
-            mesh.nodes.len(),
-            results.mesh_seconds
-        );
-        for note in &mesh.notes {
-            let _ = writeln!(text, "Note: {note}");
-        }
-        let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
-        let _ = writeln!(
-            text,
-            "Maximum von Mises stress: {:.6} MPa",
-            max(&results.von_mises)
-        );
-        let _ = writeln!(
-            text,
-            "Maximum displacement: {:.6e} mm",
-            max(&results.displacement_magnitude())
-        );
-        match results.factor_of_safety() {
-            Some(fos) => {
-                let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
-                if min.is_finite() {
-                    let _ = writeln!(text, "Minimum factor of safety: {min:.3}");
-                } else {
-                    let _ = writeln!(
-                        text,
-                        "Minimum factor of safety: no limit (there is no stress anywhere)"
-                    );
-                }
-            }
-            None => {
+    let _ = writeln!(text, "Study: {study_name}");
+    let _ = writeln!(
+        text,
+        "Mesh: {} {} elements, {} nodes ({:.2} s)",
+        mesh.element_count(),
+        mesh.element_name(),
+        mesh.nodes.len(),
+        results.mesh_seconds
+    );
+    for note in &mesh.notes {
+        let _ = writeln!(text, "Note: {note}");
+    }
+    let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
+    let _ = writeln!(
+        text,
+        "Maximum von Mises stress: {:.6} MPa",
+        max(&results.von_mises)
+    );
+    if p1.is_finite() && p3.is_finite() {
+        let _ = writeln!(text, "Largest principal stress P1: {p1:.6} MPa");
+        let _ = writeln!(text, "Smallest principal stress P3: {p3:.6} MPa");
+    }
+    let _ = writeln!(
+        text,
+        "Maximum Tresca stress (P1 \u{2212} P3): {:.6} MPa",
+        max(&results.tresca())
+    );
+    let _ = writeln!(
+        text,
+        "Maximum displacement: {:.6e} mm",
+        max(&results.displacement_magnitude())
+    );
+    match results.factor_of_safety_by(criterion) {
+        Ok(fos) => {
+            let label = criterion.label();
+            let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            if fos.iter().any(|v| v.is_nan()) {
                 let _ = writeln!(
                     text,
-                    "Factor of safety: not available (the material has no yield strength)"
+                    "Minimum factor of safety ({label}): not available (some stresses are not numbers)"
+                );
+            } else if min.is_finite() {
+                let _ = writeln!(text, "Minimum factor of safety ({label}): {min:.3}");
+            } else {
+                let _ = writeln!(
+                    text,
+                    "Minimum factor of safety ({label}): no limit (there is no stress anywhere that counts)"
                 );
             }
         }
-        let [ax, ay, az] = results.applied_total;
-        let [rx, ry, rz] = results.reaction_total;
-        let _ = writeln!(text, "Applied load total: ({ax:.6}, {ay:.6}, {az:.6}) N");
-        let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
-        for line in results.checks.lines() {
-            let _ = writeln!(text, "{}", line.text);
+        Err(missing) => {
+            let _ = writeln!(text, "Factor of safety: not available. {missing}");
         }
     }
-    out.write_all(text.as_bytes()).map_err(output_error)
+    let [ax, ay, az] = results.applied_total;
+    let [rx, ry, rz] = results.reaction_total;
+    let _ = writeln!(text, "Applied load total: ({ax:.6}, {ay:.6}, {az:.6}) N");
+    let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
+    for line in results.checks.lines() {
+        let _ = writeln!(text, "{}", line.text);
+    }
+    text
 }
 
 /// `measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <name>]`: the Measure
@@ -674,5 +723,101 @@ fn apply_step(
             .redo()
             .map(|description| (format!("Redo: {description}"), Vec::new()))
             .ok_or_else(|| "There is nothing to redo.".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use simplesim_core::StudyId;
+    use simplesim_core::run::{FeMesh, SolveChecks};
+    use std::sync::Arc;
+
+    /// One Tet4 with two loaded nodes: node 0 has σx = 80, σy = −40, τxy = 25
+    /// (P1 = 85, P3 = −45, Tresca 130), the rest are unstressed.
+    fn results(yield_strength: Option<f64>, compressive: Option<f64>) -> RunResults {
+        let s = [80.0, -40.0, 0.0, 25.0, 0.0, 0.0];
+        RunResults {
+            study: StudyId(1),
+            dimension: Dimension::Solid3d,
+            inputs_hash: String::new(),
+            mesh: Arc::new(FeMesh {
+                nodes: vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                ],
+                tets: vec![[0, 1, 2, 3]],
+                ..Default::default()
+            }),
+            displacement: vec![[0.0; 3]; 4],
+            stress: vec![s, [0.0; 6], [0.0; 6], [0.0; 6]],
+            von_mises: vec![simplesim_core::run::von_mises(&s), 0.0, 0.0, 0.0],
+            yield_strength,
+            ultimate_strength: Some(200.0),
+            compressive_strength: compressive,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            checks: SolveChecks::default(),
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        }
+    }
+
+    #[test]
+    fn results_text_prints_principal_tresca_and_the_chosen_criterion() {
+        let r = results(Some(260.0), Some(800.0));
+        let text = results_text("S", &r, FosCriterion::Tresca);
+        assert!(
+            text.contains("Largest principal stress P1: 85.000000 MPa"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Smallest principal stress P3: -45.000000 MPa"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Maximum Tresca stress (P1 \u{2212} P3): 130.000000 MPa"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Minimum factor of safety (Max shear stress (Tresca)): 2.000"),
+            "{text}"
+        );
+        // 1/n = 85/200 + 45/800 = 0.48125 → 2.078.
+        let text = results_text("S", &r, FosCriterion::MohrCoulomb);
+        assert!(
+            text.contains("Minimum factor of safety (Mohr-Coulomb (brittle)): 2.078"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn results_text_says_which_strength_is_missing() {
+        let r = results(None, None);
+        let text = results_text("S", &r, FosCriterion::VonMises);
+        assert!(
+            text.contains("Factor of safety: not available. The factor of safety by \"Max von Mises stress\" needs a yield strength"),
+            "{text}"
+        );
+        let text = results_text("S", &r, FosCriterion::MaxNormal);
+        assert!(text.contains("needs a compressive strength"), "{text}");
+    }
+
+    #[test]
+    fn unknown_criterion_is_a_usage_error() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let args: Vec<String> = ["solve", "x.ssim", "--criterion", "rankine"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(run(&args, &mut out, &mut err), 2);
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains("Unknown criterion 'rankine'. Choose one of: von-mises, tresca, mohr-coulomb, max-normal."),
+            "{err}"
+        );
     }
 }

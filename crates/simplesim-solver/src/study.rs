@@ -200,6 +200,8 @@ fn run_with(
         stress,
         von_mises,
         yield_strength: material.yield_strength,
+        ultimate_strength: material.ultimate_strength,
+        compressive_strength: material.compressive_strength,
         reaction_total,
         applied_total,
         checks,

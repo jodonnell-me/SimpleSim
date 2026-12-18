@@ -397,6 +397,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
                 density: case.material.density,
                 yield_strength: case.material.yield_strength,
                 ultimate_strength: None,
+                compressive_strength: None,
                 notes: "Benchmark material".into(),
                 source: MaterialSource::User,
             },

@@ -15,9 +15,12 @@
 //!   radial movement there is infinite (the hoop strain u_r / r), so the exact solution
 //!   has u_r = 0; the quadrature (no point on r = 0) would leave a small spurious value.
 //!   This support belongs to no fixture, so it adds to no fixture's reaction.
-//! - Forces are totals round the full circle. Radial nodal forces cancel round the
-//!   circle (the hoops carry them), so applied and reaction totals, and each fixture's
-//!   reaction, are the axial part only; the force balance check is axial.
+//! - Forces are totals round the full circle. A radial force component (from a force
+//!   vector with a radial part, a normal force or a pressure on a sloping or vertical
+//!   edge) is a self-balancing ring load: it pushes outwards (or inwards) all round, so
+//!   its total round the circle is zero and the hoops carry it. It is applied in full,
+//!   but it is not counted in the totals: applied and reaction totals, and each
+//!   fixture's reaction, are the axial part only, and the force balance check is axial.
 //! - Gravity acts along the axis only (validation refuses any other direction).
 
 use crate::checks;

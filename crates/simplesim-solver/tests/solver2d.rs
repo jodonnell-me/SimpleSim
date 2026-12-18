@@ -705,3 +705,55 @@ fn rollers_meeting_at_a_corner() {
         }
     }
 }
+
+/// Closed-end thick cylinder, axisymmetric: wall strip r ∈ [a, b] = [50, 100],
+/// z ∈ [0, 6], Tri6 16 × 2, bore pressure p = 10 MPa, roller on the bottom edge, and on
+/// the top edge the pull of the end cap spread over the wall (a pressure of −A, i.e.
+/// tension A).
+///
+/// Reference, derived here: the end cap carries p π a², spread over the wall area
+/// π (b² − a²), so σ_zz = A = p a²/(b² − a²), uniform. The radial and hoop stresses are
+/// Lamé's, σ_rr = A − B/r², σ_θθ = A + B/r² with B = p a² b²/(b² − a²) (they satisfy
+/// dσ_rr/dr + (σ_rr − σ_θθ)/r = 0, σ_rr(a) = −p, σ_rr(b) = 0). Hooke's law then gives a
+/// uniform ε_zz = (σ_zz − ν(σ_rr + σ_θθ))/E = (1 − 2ν) A / E (compatible with plane
+/// sections), and u_r = r ε_θθ = (r/E)(σ_θθ − ν(σ_rr + σ_zz)) = ((1 − 2ν) A r + (1 + ν) B/r)/E.
+/// Checks: σ_zz = A at every node within 1 %, bore u_r within 0.1 %, bore hoop within 1 %,
+/// top-edge axial movement ε_zz h within 0.1 %.
+#[test]
+fn lame_closed_ends_axisymmetric() {
+    let (a, b, h) = (RI, RO, 6.0);
+    let aa = P * a * a / (b * b - a * a);
+    let bb = P * a * a * b * b / (b * b - a * a);
+    let frame = axi_frame();
+    let mesh = mesh2d([16, 2], true, frame, |s, t| [a + s * (b - a), h * t]);
+    let fixtures = [fixture("Floor", &[T0], FixtureKind::Roller)];
+    let loads = [pressure(&[S0], P), pressure(&[T1], -aa)];
+    let r = run(&mesh, Dimension::Axisymmetric, &fixtures, &loads).unwrap();
+    for s in &r.stress {
+        let szz = frame.stress_to_section(s)[1];
+        assert!((szz - aa).abs() / aa < 1e-2, "σ_zz {szz} vs {aa}");
+    }
+    let u_want = ((1.0 - 2.0 * NU) * aa * a + (1.0 + NU) * bb / a) / E;
+    let hoop_want = aa + bb / (a * a);
+    for i in nodes_on(&mesh, S0) {
+        let ur = dot(r.displacement[i], frame.u);
+        let hoop = frame.stress_to_section(&r.stress[i])[2];
+        assert!(
+            (ur - u_want).abs() / u_want < 1e-3,
+            "bore u_r {ur} vs {u_want}"
+        );
+        assert!(
+            (hoop - hoop_want).abs() / hoop_want < 1e-2,
+            "hoop {hoop} vs {hoop_want}"
+        );
+    }
+    let w_want = (1.0 - 2.0 * NU) * aa / E * h;
+    for i in nodes_on(&mesh, T1) {
+        let w = dot(r.displacement[i], frame.v);
+        assert!((w - w_want).abs() / w_want < 1e-3, "top w {w} vs {w_want}");
+    }
+    // The end-cap pull p π a² is the axial total, carried by the floor.
+    let total = P * PI * a * a;
+    assert!((r.applied_total[2] - total).abs() < 1e-9 * total);
+    assert!(r.checks.force_balance < 1e-9);
+}

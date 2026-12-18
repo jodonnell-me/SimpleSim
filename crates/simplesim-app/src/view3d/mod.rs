@@ -61,6 +61,17 @@ pub enum ViewEvent {
         /// be reached. The editor decides what to do with it.
         hide: bool,
     },
+    /// A left click in the face-on view of a 2D study: the edges under the cursor, nearest
+    /// first (none for empty space).
+    EdgeClick {
+        /// The edges within a few pixels of the cursor, nearest first.
+        edges: Vec<simplesim_core::EdgeId>,
+        /// True when Ctrl was held: add or remove the edge instead of replacing the
+        /// selection. The editor decides what to do with it.
+        add: bool,
+        /// True when Alt was held: pick the edge behind when two lie on top of each other.
+        behind: bool,
+    },
     /// A left click while the Measure tool is open: the face, edge or corner under the
     /// cursor, or `None` for empty space.
     MeasureClick {

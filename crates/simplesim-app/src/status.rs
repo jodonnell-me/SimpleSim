@@ -275,6 +275,18 @@ pub fn tree_rows(
             },
         })
         .collect();
+    // A 2D study has edge groups (of its own section) instead of face groups.
+    let two_d_section = study.filter(|s| s.dimension.is_2d()).map(|s| s.section);
+    let edge_groups: Vec<TreeChild> = project
+        .edge_groups
+        .iter()
+        .filter(|g| two_d_section.is_some_and(|s| s == Some(g.section)))
+        .map(|g| TreeChild {
+            id: Some(g.id.0),
+            name: g.name.clone(),
+            summary: format!("{} edges", g.edges.len()),
+        })
+        .collect();
 
     let mut rows = vec![
         TreeRow {
@@ -323,15 +335,28 @@ pub fn tree_rows(
                 .unwrap_or_else(|| "No study yet".into()),
             children: Vec::new(),
         },
-        TreeRow {
-            title: "Face groups",
-            health: Health::Ready,
-            summary: if face_groups.is_empty() {
-                "No face groups yet".into()
-            } else {
-                format!("{} face groups", face_groups.len())
-            },
-            children: face_groups,
+        if two_d_section.is_some() {
+            TreeRow {
+                title: "Edge groups",
+                health: Health::Ready,
+                summary: if edge_groups.is_empty() {
+                    "No edge groups yet".into()
+                } else {
+                    format!("{} edge groups", edge_groups.len())
+                },
+                children: edge_groups,
+            }
+        } else {
+            TreeRow {
+                title: "Face groups",
+                health: Health::Ready,
+                summary: if face_groups.is_empty() {
+                    "No face groups yet".into()
+                } else {
+                    format!("{} face groups", face_groups.len())
+                },
+                children: face_groups,
+            }
         },
         TreeRow {
             title: "Diagrams and probes",

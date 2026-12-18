@@ -81,18 +81,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     let response = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
     if let Some(shape) = &shape {
-        let painter = ui.painter_at(area);
-        crate::view3d::section2d::draw_flat(
-            &painter,
-            &app.view.camera,
-            area,
-            shape,
-            crate::view3d::section2d::Marks {
-                clear: app.view.showing_results(),
-                ..Default::default()
-            },
-            app.settings.dark,
-        );
+        flat_view(app, ui, &response, area, shape);
     } else if let Some(preview) = editors::section::preview(app) {
         let painter = ui.painter_at(area);
         crate::view3d::section2d::draw_preview(&painter, &app.view.camera, area, &preview);
@@ -132,6 +121,69 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if app.settings.tree_style == TreeStyle::Overlay {
         let anchor: Pos2 = area.left_top() + vec2(8.0, header.height() + 8.0);
         work_tree::overlay(app, &ctx, anchor);
+    }
+}
+
+/// The face-on view of a 2D study: edge hover and clicks, then the shape, its marked
+/// edges and the symbols of the fixtures and loads.
+fn flat_view(
+    app: &mut SimpleSimApp,
+    ui: &mut Ui,
+    response: &egui::Response,
+    area: egui::Rect,
+    shape: &editors::section::Computed,
+) {
+    use crate::view3d::section2d;
+    // With results on screen a click reads the value there (the probe), not an edge.
+    let picking = !app.view.showing_results();
+    let pointer = response
+        .hover_pos()
+        .filter(|_| !response.dragged() && picking);
+    let candidates = pointer
+        .map(|p| section2d::pick_edge_candidates(&app.view.camera, area, shape, p))
+        .unwrap_or_default();
+    let hover = candidates.first().copied();
+    if hover != app.section.hover_edge {
+        app.section.hover_edge = hover;
+        ui.ctx().request_repaint();
+    }
+    if hover.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if picking && response.clicked_by(egui::PointerButton::Primary) {
+        let (add, behind) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+        app.view.push_event(crate::view3d::ViewEvent::EdgeClick {
+            edges: candidates,
+            add,
+            behind,
+        });
+        ui.ctx().request_repaint();
+    }
+    let painter = ui.painter_at(area);
+    let marks = section2d::Marks {
+        hover: app.section.hover_edge,
+        selected: Some(&app.section.edge_selection),
+        clear: !picking,
+    };
+    section2d::draw_flat(
+        &painter,
+        &app.view.camera,
+        area,
+        shape,
+        marks,
+        app.settings.dark,
+    );
+    if app.settings.show_symbols
+        && let Some(study) = app.doc.active_study()
+    {
+        section2d::draw_symbols(
+            &painter,
+            &app.view.camera,
+            area,
+            shape,
+            app.doc.project(),
+            study,
+        );
     }
 }
 

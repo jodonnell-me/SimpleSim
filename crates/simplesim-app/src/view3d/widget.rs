@@ -97,6 +97,7 @@ impl ViewState {
         if shown.is_some() || input.part.is_none() {
             self.gpu.shown_part = shown;
         }
+        self.apply_view_request();
 
         let key = SceneKey {
             part: input

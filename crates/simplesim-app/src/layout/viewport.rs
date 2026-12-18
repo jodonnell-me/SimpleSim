@@ -147,6 +147,7 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
     if animate.clicked() {
         app.view.animate = !app.view.animate;
     }
+    crate::layout::spin_button::show(app, ui);
     if ui
         .add(Button::new(
             RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),

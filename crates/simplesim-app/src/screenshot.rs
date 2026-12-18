@@ -407,7 +407,8 @@ pub fn legend_for_results(
 }
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
-/// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos` or `mesh-quality`, ignoring case.
+/// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos`, `mesh-quality`, and for 2D results
+/// `hoop`, `radial`, `axial` (axisymmetric), `stress-u`, `stress-v` (plane), ignoring case.
 pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
     let Some(text) = text else {
         return Ok(Plot::VonMises);
@@ -421,10 +422,36 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "tresca" => Ok(Plot::Tresca),
         "fos" => Ok(Plot::FactorOfSafety),
         "mesh-quality" | "quality" => Ok(Plot::MeshQuality),
+        "hoop" => Ok(Plot::HoopStress),
+        "radial" => Ok(Plot::RadialStress),
+        "axial" => Ok(Plot::AxialStress),
+        "stress-u" | "u" => Ok(Plot::StressU),
+        "stress-v" | "v" => Ok(Plot::StressV),
         _ => Err(format!(
-            "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos or mesh-quality."
+            "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos, \
+             mesh-quality, hoop, radial, axial, stress-u or stress-v."
         )),
     }
+}
+
+/// How a screenshot draws results of `dimension`: the `SIMPLESIM_SPIN` hook (`full`,
+/// `wedge`, `off`; axisymmetric results only) and the `SIMPLESIM_THICKNESS` hook (`1`:
+/// plane-stress results as a slab).
+pub fn shape_from_env(
+    dimension: simplesim_core::Dimension,
+    spin: Option<&str>,
+    thickness: Option<&str>,
+) -> Result<crate::results::Shape, String> {
+    let spin = match spin {
+        None => crate::results::Spin::Off,
+        Some(text) => crate::results::Spin::from_text(text)
+            .ok_or_else(|| format!("'{text}' is not a spin. Use full, wedge or off."))?,
+    };
+    Ok(crate::results::Shape::choose(
+        dimension,
+        spin,
+        deformed_from_env(thickness),
+    ))
 }
 
 /// The criterion named by the `SIMPLESIM_FOS` hook (the command-line names, see
@@ -499,15 +526,8 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             .ok_or("The project has no study.")?
             .id;
         let control = simplesim_core::run::RunControl::new();
-        let results = simplesim_solver::run_study(
-            loaded.doc.project(),
-            study,
-            |part, settings, ctl| {
-                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-            },
-            &control,
-        )
-        .map_err(|e| e.to_string())?;
+        let results = crate::run::solve_study(loaded.doc.project(), study, &control)
+            .map_err(|e| e.to_string())?;
         let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
         let criterion = criterion_from_text(std::env::var("SIMPLESIM_FOS").ok().as_deref())?;
         if plot == Plot::FactorOfSafety {
@@ -515,12 +535,18 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
                 .check(&results.strengths())
                 .map_err(|e| e.to_string())?;
         }
-        view.set_results(plots::build_view(
-            &results,
-            plot,
-            criterion,
-            ColorMap::Viridis,
-        ));
+        // 2D results: flat and face-on, or spun / as a slab (`SIMPLESIM_SPIN=full|wedge`,
+        // `SIMPLESIM_THICKNESS=1`).
+        let shape = shape_from_env(
+            results.dimension,
+            std::env::var("SIMPLESIM_SPIN").ok().as_deref(),
+            std::env::var("SIMPLESIM_THICKNESS").ok().as_deref(),
+        )?;
+        crate::results::plane2d::aim_camera(&results, shape, &mut view);
+        view.set_results(
+            plots::build_view(&results, plot, criterion, ColorMap::Viridis)
+                .map(|flat| crate::results::plane2d::shaped_view(flat, shape).view),
+        );
         // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
         let phase = crate::view3d::animation::phase_from_env(
             std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
@@ -832,7 +858,7 @@ mod tests {
         assert_eq!(plot_from_text(Some("tresca")), Ok(Plot::Tresca));
         assert_eq!(plot_from_text(Some("fos")), Ok(Plot::FactorOfSafety));
         assert!(
-            plot_from_text(Some("hoop"))
+            plot_from_text(Some("sideways"))
                 .unwrap_err()
                 .contains("not a plot")
         );
@@ -964,6 +990,38 @@ mod tests {
                 colours.len()
             );
         }
+    }
+
+    #[test]
+    fn the_2d_hooks_name_the_2d_plots_and_the_spin() {
+        use crate::results::{Shape, Spin};
+        use simplesim_core::Dimension;
+        assert_eq!(plot_from_text(Some("hoop")).unwrap(), Plot::HoopStress);
+        assert_eq!(plot_from_text(Some("Radial")).unwrap(), Plot::RadialStress);
+        assert_eq!(plot_from_text(Some("axial")).unwrap(), Plot::AxialStress);
+        assert_eq!(plot_from_text(Some("stress-u")).unwrap(), Plot::StressU);
+        assert_eq!(plot_from_text(Some("stress-v")).unwrap(), Plot::StressV);
+        let axi = Dimension::Axisymmetric;
+        assert_eq!(shape_from_env(axi, None, None).unwrap(), Shape::Flat);
+        assert_eq!(
+            shape_from_env(axi, Some("full"), None).unwrap(),
+            Shape::Spun(Spin::Full)
+        );
+        assert_eq!(
+            shape_from_env(axi, Some("wedge"), None).unwrap(),
+            Shape::Spun(Spin::Wedge)
+        );
+        assert!(shape_from_env(axi, Some("sideways"), None).is_err());
+        let plate = Dimension::PlaneStress { thickness: 3.0 };
+        assert_eq!(
+            shape_from_env(plate, None, Some("1")).unwrap(),
+            Shape::Slab(3.0)
+        );
+        // A 3D result ignores both hooks.
+        assert_eq!(
+            shape_from_env(Dimension::Solid3d, Some("full"), Some("1")).unwrap(),
+            Shape::Solid
+        );
     }
 
     #[test]

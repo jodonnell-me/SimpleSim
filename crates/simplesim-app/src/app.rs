@@ -198,6 +198,7 @@ impl SimpleSimApp {
                 | Action::PlotPrincipalP2
                 | Action::PlotPrincipalP3
                 | Action::PlotTresca
+                | Action::Plot2d(_)
                 | Action::PlotMeshQuality => self.run_action(action),
                 Action::ToggleSection => {
                     let on = !self.view.section_on;

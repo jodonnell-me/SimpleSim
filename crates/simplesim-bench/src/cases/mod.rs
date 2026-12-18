@@ -7,10 +7,14 @@ mod cantilever;
 mod cook;
 mod gravity_bar;
 mod kirsch;
+mod kirsch_2d;
 mod lame;
+mod lame_axisym;
+mod lame_plane_strain;
 mod macneal_harder;
 mod nafems_le1;
 mod nafems_le10;
+mod nafems_le1_2d;
 mod nafems_le3;
 mod nafems_le5;
 mod sphere;
@@ -21,7 +25,10 @@ pub use cantilever::{cantilever, cantilever_stress};
 pub use cook::cook;
 pub use gravity_bar::gravity_bar;
 pub use kirsch::kirsch;
+pub use kirsch_2d::kirsch_2d;
 pub use lame::lame;
+pub use lame_axisym::lame_axisym;
+pub use lame_plane_strain::lame_plane_strain;
 pub use macneal_harder::{
     macneal_harder_curved_in_plane, macneal_harder_curved_out_of_plane,
     macneal_harder_cylinder_049, macneal_harder_cylinder_0499, macneal_harder_cylinder_04999,
@@ -29,6 +36,7 @@ pub use macneal_harder::{
     macneal_harder_twist, macneal_harder_twisted_in_plane, macneal_harder_twisted_out_of_plane,
 };
 pub use nafems_le1::nafems_le1;
+pub use nafems_le1_2d::nafems_le1_2d;
 pub use nafems_le3::nafems_le3;
 pub use nafems_le5::nafems_le5;
 pub use nafems_le10::nafems_le10;
@@ -64,6 +72,10 @@ pub fn all() -> Vec<Case> {
         torsion(),
         nafems_le5(),
         nafems_le3(),
+        nafems_le1_2d(),
+        lame_axisym(),
+        lame_plane_strain(),
+        kirsch_2d(),
     ]
 }
 

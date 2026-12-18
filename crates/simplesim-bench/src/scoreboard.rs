@@ -55,10 +55,12 @@ fn cell(text: &str) -> String {
 struct Row {
     /// Component, reference and source, from the first record that has them.
     meta: Option<(Component, f64, String)>,
-    /// Tet10 error at coarse, medium, fine and automatic size.
+    /// Tet10 (2D: Tri6) error at coarse, medium, fine and automatic size.
     tet10: [Option<f64>; 4],
-    /// Tet4 error at the same four sizes (recorded, not gated).
+    /// Tet4 (2D: Tri3) error at the same four sizes (recorded, not gated).
     tet4: [Option<f64>; 4],
+    /// True for a 2D case (its records are Tri6 / Tri3): shown in the "2D" sections.
+    two_d: bool,
 }
 
 /// Renders the scoreboard for `reports` as Markdown, with no previous nightly run to compare
@@ -111,6 +113,14 @@ pub fn render_full(
                 match r.element.as_str() {
                     "Tet10" => row.tet10[slot] = m.error,
                     "Tet4" => row.tet4[slot] = m.error,
+                    "Tri6" => {
+                        row.two_d = true;
+                        row.tet10[slot] = m.error;
+                    }
+                    "Tri3" => {
+                        row.two_d = true;
+                        row.tet4[slot] = m.error;
+                    }
                     _ => {}
                 }
             }
@@ -136,8 +146,10 @@ pub fn render_full(
     );
     write_run_information(&mut out, reports);
     write_summary(&mut out, &gates, failures.len());
-    write_accuracy(&mut out, &rows, &gates);
-    write_draft_mesh(&mut out, &rows);
+    write_accuracy(&mut out, &rows, &gates, false);
+    write_accuracy(&mut out, &rows, &gates, true);
+    write_draft_mesh(&mut out, &rows, false);
+    write_draft_mesh(&mut out, &rows, true);
     write_speed(&mut out, &mut speed, previous);
     write_draft_vs_high(&mut out, &mut draft);
     if let Some(c) = comparison {
@@ -233,18 +245,30 @@ fn write_accuracy(
     out: &mut String,
     rows: &BTreeMap<(String, String), Row>,
     gates: &BTreeMap<(String, String), MeasureGate>,
+    two_d: bool,
 ) {
-    let _ = writeln!(out, "## Accuracy\n");
-    let _ = writeln!(
-        out,
-        "Errors are against the reference value, on the high quality (Tet10) mesh. \"Default\" is the automatic mesh size the app uses.\n"
-    );
+    if two_d && !rows.values().any(|r| r.two_d && r.meta.is_some()) {
+        return;
+    }
+    if two_d {
+        let _ = writeln!(out, "## 2D accuracy\n");
+        let _ = writeln!(
+            out,
+            "Flat models: plane stress, plane strain and axisymmetric. Errors are against the reference value, on the high quality (Tri6) mesh. \"Default\" is the automatic mesh size the app uses.\n"
+        );
+    } else {
+        let _ = writeln!(out, "## Accuracy\n");
+        let _ = writeln!(
+            out,
+            "Errors are against the reference value, on the high quality (Tet10) mesh. \"Default\" is the automatic mesh size the app uses.\n"
+        );
+    }
     let _ = writeln!(
         out,
         "| Case | Quantity | Reference | Source | Coarse | Medium | Fine | Default | Result |"
     );
     let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|");
-    for ((case, measure), row) in rows {
+    for ((case, measure), row) in rows.iter().filter(|(_, r)| r.two_d == two_d) {
         let Some((component, reference, source)) = &row.meta else {
             continue;
         };
@@ -273,15 +297,22 @@ fn write_accuracy(
     out.push('\n');
 }
 
-fn write_draft_mesh(out: &mut String, rows: &BTreeMap<(String, String), Row>) {
+fn write_draft_mesh(out: &mut String, rows: &BTreeMap<(String, String), Row>, two_d: bool) {
     let with_draft: Vec<_> = rows
         .iter()
-        .filter(|(_, row)| row.meta.is_some() && row.tet4.iter().any(Option::is_some))
+        .filter(|(_, row)| {
+            row.two_d == two_d && row.meta.is_some() && row.tet4.iter().any(Option::is_some)
+        })
         .collect();
     if with_draft.is_empty() {
         return;
     }
-    let _ = writeln!(out, "## Draft mesh (Tet4): recorded, not gated\n");
+    let title = if two_d {
+        "## 2D draft mesh (Tri3): recorded, not gated"
+    } else {
+        "## Draft mesh (Tet4): recorded, not gated"
+    };
+    let _ = writeln!(out, "{title}\n");
     let _ = writeln!(
         out,
         "The draft mesh is faster and less accurate. Its errors are shown for information only.\n"
@@ -716,5 +747,67 @@ mod tests {
         let text = render(&[report_with(vec![speed(12.0)])]);
         assert!(text.contains("| 3.00 | 12.00 | n/a | - |"), "{text}");
         assert!(!text.contains("slower than last night"), "{text}");
+    }
+
+    fn two_d_record(element: &str, size: SizeLabel, error: f64) -> crate::run::RunRecord {
+        crate::run::RunRecord {
+            case: "lame-axisym".into(),
+            element: element.into(),
+            size,
+            size_mm: None,
+            nodes: 10,
+            elements: 5,
+            equations: 20,
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+            force_balance_error: None,
+            measures: vec![crate::run::MeasureResult {
+                name: "bore growth (UX)".into(),
+                component: Component::Ux,
+                value: Some(1.0),
+                reference: 1.0,
+                source: "Lame".into(),
+                error: Some(error),
+            }],
+            failure: None,
+        }
+    }
+
+    #[test]
+    fn two_d_cases_get_their_own_sections() {
+        let mut report = report_with(Vec::new());
+        for (size, e) in [
+            (SizeLabel::Coarse, 0.02),
+            (SizeLabel::Medium, 0.01),
+            (SizeLabel::Fine, 0.004),
+            (SizeLabel::Auto, 0.003),
+        ] {
+            report.records.push(two_d_record("Tri6", size, e));
+            report.records.push(two_d_record("Tri3", size, 4.0 * e));
+        }
+        let text = render(&[report]);
+        assert!(text.contains("## 2D accuracy"), "{text}");
+        assert!(
+            text.contains("## 2D draft mesh (Tri3): recorded, not gated"),
+            "{text}"
+        );
+        // The 2D row is in the 2D table only, not repeated in a 3D table.
+        assert_eq!(
+            text.matches("| lame-axisym | bore growth (UX) |").count(),
+            2,
+            "{text}"
+        );
+        assert!(
+            text.find("## Accuracy") < text.find("## 2D accuracy"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| lame-axisym | bore growth (UX) | 1.000000 mm | Lame | 2.00 % | 1.00 % | 0.40 % | 0.30 % | - |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| lame-axisym | bore growth (UX) | 8.00 % | 4.00 % | 1.60 % | 1.20 % |"),
+            "{text}"
+        );
     }
 }

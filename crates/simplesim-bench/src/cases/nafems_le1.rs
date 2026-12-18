@@ -6,6 +6,12 @@ use crate::case::{
 };
 use simplesim_core::{FaceKind, FixtureKind, LoadKind};
 
+/// Where the 92.7 MPa reference comes from (shared with the 2D case).
+pub(super) const SOURCE: &str = "NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target \
+     92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the \
+     COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct \
+     verification OS-V 0010 (section numbers from secondary listings)";
+
 /// NAFEMS LE1: a quarter of an elliptic ring (inner ellipse 2000 x 1000 mm, outer ellipse
 /// 3250 x 2750 mm), 100 mm thick, steel (E = 210 000 MPa, nu = 0.3), pulled outward by
 /// 10 MPa on the outer curved face. Target: sigma_yy at D = (2000, 0) = 92.7 MPa.
@@ -72,17 +78,14 @@ pub fn nafems_le1() -> Case {
             component: Component::Syy,
             location: Location::Point([2000.0, 0.0, 50.0]),
             reference: 92.7,
-            source: "NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target \
-                     92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the \
-                     COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct \
-                     verification OS-V 0010 (section numbers from secondary listings)"
-                .into(),
+            source: SOURCE.into(),
         }],
         gated: true,
         // Sizes in mm; the part is 100 mm thick.
         sizes: [300.0, 180.0, 50.0],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

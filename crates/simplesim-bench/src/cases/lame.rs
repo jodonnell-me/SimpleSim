@@ -15,7 +15,7 @@ use simplesim_mesh::Solid;
 /// at `r = a`, i.e. `p (b^2 + a^2) / (b^2 - a^2)` (Timoshenko & Goodier, *Theory of
 /// Elasticity*, 3rd ed., section 28, "Thick-walled cylinder", eq. 3.9 form; same in
 /// Roark, 8th ed., Table 13.5). Independent of the end condition. Units: MPa.
-fn hoop_at_bore(p: f64, a: f64, b: f64) -> f64 {
+pub(super) fn hoop_at_bore(p: f64, a: f64, b: f64) -> f64 {
     p * (b * b + a * a) / (b * b - a * a)
 }
 
@@ -24,7 +24,7 @@ fn hoop_at_bore(p: f64, a: f64, b: f64) -> f64 {
 /// `B = p a^2 b^2 / (b^2 - a^2)` at `r = a`. This is the plane-stress result of
 /// Timoshenko & Goodier section 28 with `E -> E / (1 - nu^2)`, `nu -> nu / (1 - nu)`
 /// (plane-strain substitution, chapter 2; section to be checked). Units: mm.
-fn radial_at_bore(p: f64, a: f64, b: f64, e: f64, nu: f64) -> f64 {
+pub(super) fn radial_at_bore(p: f64, a: f64, b: f64, e: f64, nu: f64) -> f64 {
     let k = b * b - a * a;
     let aa = p * a * a / k;
     let bb = p * a * a * b * b / k;
@@ -106,6 +106,7 @@ pub fn lame() -> Case {
         sizes: [6.0, 3.0, 1.5],
         level: Level::Nightly,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

@@ -92,5 +92,6 @@ pub fn gravity_bar() -> Case {
         sizes: [10.0, 5.0, 2.5],
         level: Level::Pr,
         extra_constraints: None,
+        two_d: None,
     }
 }

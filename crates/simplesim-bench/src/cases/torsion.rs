@@ -97,6 +97,7 @@ pub fn torsion() -> Case {
         sizes: [9.0, 4.5, 2.5],
         level: Level::Pr,
         extra_constraints: None,
+        two_d: None,
     }
 }
 

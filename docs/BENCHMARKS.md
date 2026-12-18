@@ -37,14 +37,31 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    geometry is built from published dimensions (in SolidCraft, exported to STEP in
    `verification/models/`) and targets are taken from public verification manuals
    (e.g. Code_Aster, CalculiX, Ansys verification manual).
-4. **2D cases** (M4), same pass bands (Tri6 gated, Tri3 tracked):
-   - NAFEMS LE1 as a true plane-stress model: same 100 mm thickness and same 92.7 MPa
-     target as the 3D case.
-   - Lamé thick cylinder as axisymmetric and as plane strain.
-   - Kirsch plate with a hole as plane stress. The textbook factor of 3 is for an infinite
-     plate, so the target uses the published finite-width correction (Peterson's *Stress
-     Concentration Factors*), or a plate wide enough (≥ 20 hole diameters) that the
-     correction is below 0.5 %. The case sheet states which.
+4. **2D cases** (M4, `crates/simplesim-bench/src/cases/`), same pass bands (Tri6 gated, Tri3
+   tracked). They run on every pull request and nightly (small meshes), and show in their own
+   "2D" sections of the scoreboard. Each is cut from a part (a flat face, or the plane through
+   an axis) and uses the same code path as the app: `section_shape`, `NewStudy2d`, fixtures and
+   loads on edges found by their geometry, `mesh_section`, `run_study_2d`. Values are read
+   at points from the world stress and displacement.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `nafems-le1-2d` | LE1 as plane stress, thickness 100 mm, flat face of the 3D case's STEP file; rollers on the two straight edges | 10 MPa outward on the outer elliptic edge | σyy at D (2000, 0) = 92.7 MPa (same NAFEMS value and citation as the 3D case) |
+   | `lame-axisym` | Wall section of a ring, r 10 to 20 mm, length 10 mm; rollers on both ends (ε_z = 0) | 100 MPa on the bore | hoop stress at the bore p(b²+a²)/(b²−a²) = 166.67 MPa; bore u_r = 0.009533 mm (ε_z = 0) |
+   | `lame-plane-strain` | Quarter ring (same radii) as plane strain; rollers on the two straight edges | 100 MPa on the inner arc | same two values |
+   | `kirsch-2d` | Quarter of an 80 × 80 mm plate with a 4 mm hole, plane stress; rollers on the cut lines | 100 MPa pull on the end edge | σx at the hole edge across the load = 3σ = 300 MPa |
+
+   - Lamé with ε_z = 0 (axisymmetric with both ends held, and plane strain):
+     σ_θ(a) = p(b²+a²)/(b²−a²) (independent of the end condition) and
+     u_r(a) = (1+ν)/E · [(1−2ν)·A·a + B/a], A = p a²/(b²−a²), B = A b². This is the
+     plane stress formula with E → E/(1−ν²), ν → ν/(1−ν). Source: Timoshenko & Goodier,
+     *Theory of Elasticity*, 3rd ed., section 28 (section numbers from memory, to be checked).
+   - Kirsch: the plate is 80 mm wide with a 4 mm hole, that is 20 hole diameters (d/W = 0.05),
+     so Peterson's finite-width factor is 3.003, 0.1 % from 3 (below the 0.5 % limit); the
+     infinite-plate value 3 is the reference. Peterson's polynomial and chart number are from
+     memory, to be checked.
+   - Plane stress is the exact assumption of Kirsch's problem and of NAFEMS LE1, so the 2D
+     models have no through-thickness argument to make (the 3D versions do).
 5. **MacNeal–Harder** solid variants (beams, twisted beam, thick cylinder) and **Cook's
    membrane**.
 

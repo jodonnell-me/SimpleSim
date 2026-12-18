@@ -210,6 +210,7 @@ pub fn nafems_le3() -> Case {
         sizes: [400.0, 200.0, 100.0],
         level: Level::Nightly,
         extra_constraints: Some(pin_z),
+        two_d: None,
     }
 }
 

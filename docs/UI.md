@@ -187,6 +187,11 @@ once per measuring session; picking more things does not read it again.
 ## Results display
 - Von Mises stress is shown when results open. Displacement and factor of safety (max von
   Mises criterion) are ticked in the plot cycle by default; the user ticks more as needed.
+- **Export results:** the Export button in the quick-access row (after Save; greyed until
+  there are results) offers VTU (ParaView), CSV (one row per node, in the project's
+  display units) and PNG (the 3D view as it is on screen, with its legend). Exports do
+  not change the project, so they are not undoable commands. A File menu does not exist
+  yet; the button moves into it when the menu is added.
 - **Colour-blind-safe** colour map by default (Viridis); a toggle switches to rainbow. Legend with units, at the bottom right of the 3D view.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.
 - Max/min pins: two labelled pins, on/off (M2); hot-spot list, click to fly there (M6).

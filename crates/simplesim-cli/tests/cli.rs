@@ -718,3 +718,45 @@ fn measure_rejects_a_bad_pick_and_a_missing_number() {
     assert_eq!(code(&o), 1);
     assert!(stderr(&o).contains("no face number 999"), "{}", stderr(&o));
 }
+
+#[test]
+fn export_writes_vtu_and_csv() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let path = box_project(dir.path(), true);
+    let vtu = dir.path().join("out.vtu");
+    let csv = dir.path().join("out.csv");
+    let o = cli(&["export", s(&path), "--vtu", s(&vtu), "--csv", s(&csv)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let vtu_text = std::fs::read_to_string(&vtu).unwrap();
+    assert!(vtu_text.contains("<VTKFile type=\"UnstructuredGrid\""));
+    assert!(vtu_text.contains("Name=\"Displacement (mm)\""));
+    // Tet10 cells.
+    assert!(vtu_text.contains("Name=\"types\""));
+    let csv_text = std::fs::read_to_string(&csv).unwrap();
+    let header = csv_text.lines().next().unwrap();
+    assert!(header.starts_with("Node,X (mm)"), "{header}");
+    let points: usize = vtu_text
+        .split("NumberOfPoints=\"")
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert_eq!(csv_text.lines().count(), points + 1);
+}
+
+#[test]
+fn export_explains_what_is_missing() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("empty.ssim");
+    assert_eq!(code(&cli(&["new", s(&path)])), 0);
+    let o = cli(&["export", s(&path)]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("--vtu"), "{}", stderr(&o));
+    let out = dir.path().join("o.vtu");
+    let o = cli(&["export", s(&path), "--vtu", s(&out)]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("no study"), "{}", stderr(&o));
+}

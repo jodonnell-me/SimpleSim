@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased — M4 2D and axisymmetric (will be 0.4.0)
+- Export results: the new Export button (top row, next to Save; greyed until you have results) saves the results as a **VTU** file for ParaView, a **CSV** file with one row per node (in your project's units, the unit in each column title), or a **PNG** picture of the 3D view. Numbers are saved in full, so the files hold exactly the values in the results. The command line does the same: `simplesim-cli export <file.ssim> [--study NAME] [--vtu out.vtu] [--csv out.csv]`.
 - Plan for 2D studies agreed: pick the 2D shape with a plane through the part or a flat face; for round parts you pick the axis yourself; results can be spun into 3D. Mock-up in `docs/ui/m4-2d-section-mockup.png`.
 
 ## v0.3.1 — M2 Everyday tools (2026-12-18)

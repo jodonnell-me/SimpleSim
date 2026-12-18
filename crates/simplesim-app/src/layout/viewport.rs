@@ -26,6 +26,7 @@ const LATER: [(&str, &str); 4] = [
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let area = ui.max_rect();
+    app.export.view_rect = Some(area);
 
     // What to draw: the study's part (or the first part) once its drawing is ready.
     let project = app.doc.project();

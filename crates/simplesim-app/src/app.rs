@@ -102,6 +102,8 @@ pub struct SimpleSimApp {
     pub view_cube: crate::view_cube::ViewCubePopup,
     /// The shortcut box (S): command search and pinned tools.
     pub shortcut_box: crate::shortcut_box::ShortcutBox,
+    /// Export of results: where the 3D view is, and a picture on its way.
+    pub export: crate::export::ExportState,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -148,6 +150,7 @@ impl SimpleSimApp {
             render_state: None,
             view_cube: Default::default(),
             shortcut_box: Default::default(),
+            export: Default::default(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -428,6 +431,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        self.poll_export();
         crate::measure::frame(self, &ctx);
         editors::frame(self, &ctx);
         crate::measure::after_editors(self);

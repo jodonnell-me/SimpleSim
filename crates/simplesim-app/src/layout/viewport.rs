@@ -106,7 +106,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         app.doc.project(),
                         app.doc.active_study(),
                         &app.run,
-                        &app.results,
+                        &app.store,
                     ) {
                         ui.label(line);
                     }

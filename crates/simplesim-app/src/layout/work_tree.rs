@@ -65,7 +65,7 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.doc.project(),
         app.doc.active_study(),
         &app.run,
-        &app.results,
+        &app.store,
     );
     ScrollArea::vertical()
         .id_salt("work_tree_rows")

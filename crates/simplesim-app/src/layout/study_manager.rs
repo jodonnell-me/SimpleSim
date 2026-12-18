@@ -20,8 +20,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             (
                 s.id,
                 s.name.clone(),
-                ui_status_text(derived_status(app.doc.project(), s, &app.run, &app.results)),
-                study_cells(app.doc.project(), s, &app.run, &app.results),
+                ui_status_text(derived_status(app.doc.project(), s, &app.run, &app.store)),
+                study_cells(app.doc.project(), s, &app.run, &app.store),
             )
         })
         .collect();

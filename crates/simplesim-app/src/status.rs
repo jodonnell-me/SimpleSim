@@ -4,7 +4,7 @@
 use simplesim_core::run::{RunResults, study_inputs_hash};
 use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyId};
 
-use crate::results::ResultsPanel;
+use crate::results::ResultsStore;
 use crate::run::RunWorker;
 use crate::summary::{fixture_summary, fmt_number, load_summary, needs_faces};
 
@@ -108,14 +108,14 @@ pub fn derived_status(
     project: &Project,
     study: &Study,
     run: &RunWorker,
-    results: &ResultsPanel,
+    results: &ResultsStore,
 ) -> UiStudyStatus {
     ui_status(
         project,
         study,
         run.running_study(),
         run.failed_study(),
-        results.results(),
+        results.get(study.id).map(|r| &*r.results),
     )
 }
 
@@ -124,7 +124,7 @@ pub fn part_info(
     project: &Project,
     study: Option<&Study>,
     run: &RunWorker,
-    results: &ResultsPanel,
+    results: &ResultsStore,
 ) -> [String; 3] {
     let part = study
         .and_then(|s| s.part)
@@ -198,7 +198,7 @@ pub fn results_health(
     project: &Project,
     study: Option<&Study>,
     run: &RunWorker,
-    results: &ResultsPanel,
+    results: &ResultsStore,
 ) -> Health {
     Health::from_bool(
         study.is_some_and(|s| derived_status(project, s, run, results) == UiStudyStatus::UpToDate),
@@ -210,7 +210,7 @@ pub fn tree_rows(
     project: &Project,
     study: Option<&Study>,
     run: &RunWorker,
-    results: &ResultsPanel,
+    results: &ResultsStore,
 ) -> Vec<TreeRow> {
     let part_name = study
         .and_then(|s| s.part)
@@ -414,7 +414,7 @@ pub fn study_cells(
     project: &Project,
     study: &Study,
     run: &RunWorker,
-    results: &ResultsPanel,
+    results: &ResultsStore,
 ) -> Vec<(&'static str, Health)> {
     vec![
         ("Geometry", part_health(project, Some(study))),
@@ -453,7 +453,7 @@ mod tests {
 
     fn statuses(project: &Project) -> Vec<(&'static str, Health)> {
         let study = project.studies.first();
-        tree_rows(project, study, &RunWorker::new(), &ResultsPanel::new())
+        tree_rows(project, study, &RunWorker::new(), &ResultsStore::new())
             .into_iter()
             .map(|r| (r.title, r.health))
             .collect()
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn tree_has_the_eight_rows_in_order() {
         let project = Project::new("p");
-        let titles: Vec<&str> = tree_rows(&project, None, &RunWorker::new(), &ResultsPanel::new())
+        let titles: Vec<&str> = tree_rows(&project, None, &RunWorker::new(), &ResultsStore::new())
             .iter()
             .map(|r| r.title)
             .collect();
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn part_info_says_none_yet_for_an_empty_study() {
         let project = Project::new("p");
-        let lines = part_info(&project, None, &RunWorker::new(), &ResultsPanel::new());
+        let lines = part_info(&project, None, &RunWorker::new(), &ResultsStore::new());
         assert_eq!(lines[0], "Part: none yet");
         assert_eq!(lines[1], "Material: none chosen");
         assert_eq!(lines[2], "Study: no study");
@@ -598,7 +598,7 @@ mod tests {
             session.project(),
             session.project().studies.first(),
             &RunWorker::new(),
-            &ResultsPanel::new(),
+            &ResultsStore::new(),
         );
         let fixtures = rows.iter().find(|r| r.title == "Fixtures").unwrap();
         assert_eq!(fixtures.children[0].summary, "Fixed on 1 face");

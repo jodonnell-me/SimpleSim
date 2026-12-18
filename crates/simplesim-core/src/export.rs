@@ -28,6 +28,10 @@ pub const VTK_TRIANGLE: u8 = 5;
 /// VTK cell type of a 6-node triangle (`VTK_QUADRATIC_TRIANGLE`).
 pub const VTK_QUADRATIC_TRIANGLE: u8 = 22;
 
+/// What a VTU file holds for a factor of safety with no limit (zero stress). `inf` is not
+/// written because the VTK ASCII reader may not parse it.
+pub const VTU_NO_LIMIT: f64 = 1e300;
+
 /// Why an export failed. The text is plain English.
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -151,8 +155,9 @@ fn data_array(
 ///
 /// Point data: "Displacement (mm)" (vector), "Displacement magnitude (mm)",
 /// "Stress (MPa)" (6 components: xx, yy, zz, xy, yz, xz), "Von Mises stress (MPa)" and,
-/// when the material has a yield strength, "Factor of safety" (`inf` where there is no
-/// stress).
+/// when the material has a yield strength, "Factor of safety". Where the stress is zero
+/// the factor of safety has no limit; the VTU shows it as [`VTU_NO_LIMIT`] (`1e300`),
+/// because some readers cannot parse `inf`.
 ///
 /// # Errors
 /// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
@@ -203,7 +208,8 @@ pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
             &mut t,
             "Factor of safety",
             1,
-            fos.into_iter().map(|v| vec![v]),
+            fos.into_iter()
+                .map(|v| vec![if v.is_finite() { v } else { VTU_NO_LIMIT }]),
         );
     }
     t.push_str("</PointData>\n");
@@ -251,7 +257,8 @@ pub fn write_vtu(results: &RunResults, path: &Path) -> Result<(), ExportError> {
 
 /// The text of a CSV file: one row per node, in the project's display units. Columns:
 /// node (from 1), x, y, z, ux, uy, uz, |u|, σxx, σyy, σzz, τxy, τyz, τzx, von Mises and
-/// factor of safety (empty when the material has no yield strength). The first row holds
+/// factor of safety (empty when the material has no yield strength; the words "no limit"
+/// where the stress is zero, as the column title says). The first row holds
 /// the column titles with their units.
 ///
 /// # Errors
@@ -267,7 +274,7 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
         t,
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
          Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
-         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety"
+         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety (no limit where the stress is zero)"
     );
     let magnitude = results.displacement_magnitude();
     let fos = results.factor_of_safety();
@@ -290,7 +297,11 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
         put(to_stress(results.von_mises[i]));
         t.push(',');
         if let Some(fos) = &fos {
-            num(&mut t, fos[i]);
+            if fos[i].is_finite() {
+                num(&mut t, fos[i]);
+            } else {
+                t.push_str("no limit");
+            }
         }
         t.push('\n');
     }
@@ -597,7 +608,7 @@ mod tests {
             lines[0],
             "Node,X (mm),Y (mm),Z (mm),UX (mm),UY (mm),UZ (mm),Displacement magnitude (mm),\
              SXX (MPa),SYY (MPa),SZZ (MPa),TXY (MPa),TYZ (MPa),TZX (MPa),Von Mises (MPa),\
-             Factor of safety"
+             Factor of safety (no limit where the stress is zero)"
         );
         assert_eq!(
             lines[2],
@@ -652,12 +663,23 @@ mod tests {
     }
 
     #[test]
-    fn infinite_factor_of_safety_is_written_as_inf() {
+    fn zero_stress_means_no_limit_never_inf() {
         let mut r = results(tet4_mesh());
         r.von_mises[0] = 0.0;
         let text = vtu_string(&r).unwrap();
         assert!(text.contains("Name=\"Factor of safety\""));
-        assert_eq!(vtu_numbers(&text, "Factor of safety")[0], f64::INFINITY);
+        assert!(!text.contains("inf") && !text.contains("NaN"));
+        assert_eq!(vtu_numbers(&text, "Factor of safety")[0], VTU_NO_LIMIT);
+        assert!(text.contains("\n1e300\n"));
+        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        assert!(csv.lines().nth(1).unwrap().ends_with(",no limit"));
+        assert!(
+            csv.lines()
+                .next()
+                .unwrap()
+                .ends_with("(no limit where the stress is zero)")
+        );
+        assert!(!csv.contains("inf"));
     }
 
     #[test]

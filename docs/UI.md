@@ -190,7 +190,8 @@ once per measuring session; picking more things does not read it again.
 - **Export results:** the Export button in the quick-access row (after Save; greyed until
   there are results) offers VTU (ParaView), CSV (one row per node, in the project's
   display units) and PNG (the 3D view as it is on screen, with its legend). Exports do
-  not change the project, so they are not undoable commands. A File menu does not exist
+  not change the project, so they are not undoable commands. Where the stress is zero the
+  factor of safety has no limit: VTU files show it as 1e300, CSV files say "no limit". A File menu does not exist
   yet; the button moves into it when the menu is added.
 - **Colour-blind-safe** colour map by default (Viridis); a toggle switches to rainbow. Legend with units, at the bottom right of the 3D view.
 - Deformed shape auto-scaled and labelled ("shown 250× larger"), one click for true scale.

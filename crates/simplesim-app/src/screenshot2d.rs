@@ -143,7 +143,7 @@ fn extreme_edge(computed: &Computed, along: [f64; 3], sign: f64) -> Option<simpl
         .map(|e| e.id)
 }
 
-/// Adds a fixed left edge, a roller bottom edge and a pressure on the right edge to the
+/// Adds a fixed left edge, a roller on the hole (else the bottom edge) and a pressure on the right edge to the
 /// active 2D study. Returns the top edge, to be drawn as selected.
 fn set_up_edges(
     doc: &mut crate::document::Document,

@@ -192,7 +192,7 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
     purple "g" arrow for gravity.
   - Each editor's OK is one undo step. Double-click an item in the work tree to change it.
   - Checking it without a window: add `,setup` to `SIMPLESIM_SECTION2D` (for example
-    `stress,setup`) to draw a fixed left edge, a roller bottom edge, a pressure on the right
+    `stress,setup`) to draw a fixed left edge, a roller on the hole (or the bottom edge when there is no hole), a pressure on the right
     edge and the top edge selected.
 - Results: shown flat with the same plots, plus hoop, radial and axial stress for
   axisymmetric. A heads-up **Spin into 3D** button (Off / Full 360° / ¾ cut-away) spins an

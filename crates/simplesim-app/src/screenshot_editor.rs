@@ -2,7 +2,9 @@
 //! out.bmp file.ssim` draws the 3D view with the symbols of the item the editor makes and
 //! the editor panel at the left, drawn by the same code as the window.
 //!
-//! The value is one of `hinge`, `displacement`, `elastic`, `torque` or `bearing`. The hook
+//! The value is one of `hinge`, `displacement`, `elastic`, `torque`, `bearing`, `remote`,
+//! `direction` (the material direction editor, with its arrows), `orthotropic` (the
+//! orthotropic material editor) or `freeparts` (the Run ▾ choices). The hook
 //! picks a face for you (the first round face for hinge, torque and bearing; the top
 //! flat face for the others), fills in example values, adds the item to the study so that
 //! its symbol is drawn, and shows the editor open on that item. It needs a project with a
@@ -16,7 +18,8 @@ use simplesim_core::{Face, FaceId, FaceKind, Project};
 
 use crate::editors::fixture_kinds::SpringBasis;
 use crate::editors::{
-    Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice, LoadKindEditor, fixture_kinds,
+    DirectionEditor, Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice, LoadKindEditor,
+    RemoteEditor, fixture_kinds,
 };
 use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
 use crate::view3d::widget::ViewInput;
@@ -95,14 +98,123 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
             e.force = ["100".into(), String::new(), String::new()];
             Ok(Editor::LoadKind(e))
         }
+        "remote" => {
+            let mut e = RemoteEditor::new(project, study);
+            e.faces.insert(round()?);
+            // A point just above the middle of the top face, so the line to the round face
+            // is seen next to the part.
+            let top = flat()?;
+            let c = project
+                .part(part)
+                .and_then(|p| p.faces.iter().find(|f| f.id == top))
+                .map_or([0.0; 3], |f| [f.centroid.x, f.centroid.y, f.centroid.z]);
+            e.point = [
+                format!("{:.1}", c[0]),
+                format!("{:.1}", c[1]),
+                format!("{}", c[2] + 12.0),
+            ];
+            e.force = ["0".into(), "0".into(), "-500".into()];
+            e.moment = ["0".into(), "20000".into(), "0".into()];
+            Ok(Editor::Remote(e))
+        }
+        "direction" => {
+            // Direction 1 along Y (layers stacked in Z), so the arrows differ from the default.
+            let mut e = DirectionEditor::new(project, study);
+            e.direction1 = simplesim_core::PartAxis::Y;
+            Ok(Editor::Direction(Box::new(e)))
+        }
         other => Err(format!(
-            "'{other}' is not understood. Use hinge, displacement, elastic, torque or bearing."
+            "'{other}' is not understood. Use hinge, displacement, elastic, torque, bearing, \
+             remote, direction, orthotropic or freeparts."
         )),
     }
 }
 
+fn study_of(project: &Project) -> Option<&simplesim_core::Study> {
+    project.studies.first()
+}
+
+/// `SIMPLESIM_EDITOR=orthotropic` (the orthotropic material editor) or `freeparts` (the
+/// "Parts without enough fixtures" choices of the Run ▾ menu) beside the plain 3D view.
+fn run_panel(out: &Path, loaded: Loaded, which: &str) -> Result<(), String> {
+    let display = loaded
+        .part
+        .as_ref()
+        .map(|(_, m)| PartDisplay::new(Arc::clone(m)));
+    let part = loaded
+        .part
+        .as_ref()
+        .zip(display.as_ref())
+        .map(|((id, _), d)| (*id, d));
+    let symbols = Vec::new();
+    let input = ViewInput {
+        part,
+        symbols: &symbols,
+        dark: false,
+        message: part.is_none().then(|| ("No part yet.".to_string(), false)),
+    };
+    let (device, queue) = screenshot::headless_device()?;
+    let mut view = ViewState::new();
+    let mut image = screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+    let units = loaded.doc.project().display_units;
+    let setting = loaded
+        .doc
+        .active_study()
+        .map(|s| s.solver_settings.free_parts)
+        .unwrap_or_default();
+    let mut draft = crate::editors::orthotropic::OrthoDraft::from_orthotropic(
+        &simplesim_core::Orthotropic {
+            e1: 12000.0,
+            e2: 800.0,
+            e3: 600.0,
+            g12: 700.0,
+            g13: 650.0,
+            g23: 80.0,
+            nu12: 0.37,
+            nu13: 0.4,
+            nu23: 0.45,
+        },
+        units,
+    );
+    screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
+        let rect = egui::Rect::from_min_max(
+            screen.min,
+            egui::pos2(screen.min.x + PANEL_WIDTH + 40.0, screen.max.y),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            Frame::NONE
+                .fill(Color32::from_gray(245))
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_min_size(rect.size() - egui::vec2(16.0, 16.0));
+                    if which == "orthotropic" {
+                        ui.label(egui::RichText::new("New orthotropic material").strong());
+                        crate::editors::orthotropic::draw(ui, &mut draft, units);
+                    } else {
+                        ui.label(egui::RichText::new(crate::layout::free_parts::HEADING).strong());
+                        for choice in crate::layout::free_parts::CHOICES {
+                            let _ = ui.radio(
+                                setting == choice,
+                                crate::layout::free_parts::choice_label(choice),
+                            );
+                            ui.label(
+                                egui::RichText::new(crate::layout::free_parts::choice_hint(choice))
+                                    .weak(),
+                            );
+                        }
+                    }
+                });
+        });
+    })?;
+    std::fs::write(out, screenshot::bmp_bytes(&image))
+        .map_err(|e| format!("Could not write '{}': {e}", out.display()))
+}
+
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), String> {
+    if matches!(text.trim(), "orthotropic" | "freeparts") {
+        return run_panel(out, loaded, text.trim());
+    }
     let mut editor = build_editor(loaded.doc.project(), text)?;
     let study = loaded
         .doc
@@ -123,13 +235,19 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
             .last()
             .and_then(|f| FixtureKindEditor::edit(project, f))
             .map(Editor::FixtureKind),
+        Editor::Direction(_) => {
+            study_of(project).map(|s| Editor::Direction(Box::new(DirectionEditor::new(project, s))))
+        }
         _ => project
             .load_cells
             .iter()
             .flat_map(|c| c.loads.iter())
             .last()
-            .and_then(|l| LoadKindEditor::edit(project, l))
-            .map(Editor::LoadKind),
+            .and_then(|l| {
+                LoadKindEditor::edit(project, l)
+                    .map(Editor::LoadKind)
+                    .or_else(|| RemoteEditor::edit(project, l).map(Editor::Remote))
+            }),
     };
     if let Some(added) = added {
         editor = added;
@@ -144,10 +262,20 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
         .as_ref()
         .zip(display.as_ref())
         .map(|((id, _), d)| (*id, d));
-    let symbols = match (&part, loaded.doc.active_study()) {
-        (Some((id, d)), Some(study)) => symbols_for(loaded.doc.project(), study, *id, d),
+    // The direction picture shows only its own arrows, not the fixtures and loads.
+    let mut symbols = match (&part, loaded.doc.active_study()) {
+        (Some((id, d)), Some(study)) if !matches!(editor, Editor::Direction(_)) => {
+            symbols_for(loaded.doc.project(), study, *id, d)
+        }
         _ => Vec::new(),
     };
+    if let (Editor::Direction(d), Some((_, display))) = (&editor, &part) {
+        symbols.extend(crate::editors::direction::arrows(
+            d,
+            loaded.doc.project(),
+            display.center,
+        ));
+    }
     let input = ViewInput {
         part,
         symbols: &symbols,
@@ -237,7 +365,14 @@ mod tests {
 
     #[test]
     fn every_hook_value_builds_an_editor_that_can_be_applied() {
-        for name in ["hinge", "displacement", "elastic", "torque", "bearing"] {
+        for name in [
+            "hinge",
+            "displacement",
+            "elastic",
+            "torque",
+            "bearing",
+            "remote",
+        ] {
             let doc = doc();
             let editor = build_editor(doc.project(), name).unwrap();
             let study = doc.active_study().unwrap();

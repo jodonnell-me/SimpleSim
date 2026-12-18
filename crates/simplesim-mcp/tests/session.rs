@@ -111,6 +111,10 @@ fn initialize_ping_and_tool_list() {
         "set_mesh",
         "run_study",
         "results_summary",
+        "sample_points",
+        "sample_path",
+        "section_forces",
+        "hot_spots",
     ] {
         assert!(names.contains(&wanted), "missing tool {wanted}");
     }
@@ -425,6 +429,86 @@ fn a_cantilever_from_import_to_results() {
     let fos = summary["min_factor_of_safety"]["value"].as_f64().unwrap();
     assert!(fos > 0.0);
 
+    // Results queries (#156): views of the run, no undo step.
+    let pts = c.ok(
+        "sample_points",
+        json!({"field": "uz", "points": [
+            {"x": 200, "y": 10, "z": 10, "unit": "mm"},
+            {"x": 30, "y": 1, "z": 1, "unit": "cm"},
+        ]}),
+    );
+    let tip_uz = pts["samples"][0]["value"]["value"].as_f64().unwrap();
+    assert!((-1.15..-0.9).contains(&tip_uz), "tip uz {tip_uz}");
+    assert_eq!(pts["samples"][0]["value"]["unit"], "mm");
+    assert!(
+        pts["samples"][1]["value"].is_null(),
+        "outside point has no value"
+    );
+    assert_eq!(pts["samples"][0]["near_boundary"], false);
+    assert_eq!(pts["samples"][1]["near_boundary"], false);
+    // 0.05 mm past the tip face (well under 5 % of a 5 mm element): flagged, not hidden.
+    let near = c.ok(
+        "sample_points",
+        json!({"field": "uz", "points": [{"x": 200.05, "y": 10, "z": 10, "unit": "mm"}]}),
+    );
+    assert_eq!(near["samples"][0]["near_boundary"], true);
+    assert!(
+        near["samples"][0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("nearest element")
+    );
+    let path = c.ok(
+        "sample_path",
+        json!({"start": {"x": -10, "y": 10, "z": 10, "unit": "mm"},
+               "end": {"x": 210, "y": 10, "z": 10, "unit": "mm"}, "count": 23}),
+    );
+    let rows = path["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 23);
+    assert!(rows[0]["value"].is_null() && rows[22]["value"].is_null());
+    assert!(rows[1..22].iter().all(|r| r["value"]["value"].is_number()));
+    assert!((rows[22]["distance"]["value"].as_f64().unwrap() - 220.0).abs() < 1e-9);
+    // Statics of the cantilever: V = -1000 N along Z (2 %), M = 1000 (200 - x) N mm about
+    // Y (3 %), away from the ends (issue #156 tolerances).
+    let cuts = c.ok(
+        "section_forces",
+        json!({"start": {"x": 40, "y": 10, "z": 10, "unit": "mm"},
+               "end": {"x": 160, "y": 10, "z": 10, "unit": "mm"}, "stations": 5}),
+    );
+    for row in cuts["stations"].as_array().unwrap() {
+        assert_eq!(row["cut"], true);
+        let x = row["point"]["x"].as_f64().unwrap();
+        let v = row["shear_2"]["value"].as_f64().unwrap();
+        let m = row["bending_1"]["value"].as_f64().unwrap();
+        assert_eq!(row["bending_1"]["unit"], "N·mm");
+        let want_m = 1000.0 * (200.0 - x);
+        println!("MCP section x = {x}: V = {v}, M = {m} (want {want_m})");
+        assert!((v + 1000.0).abs() < 0.02 * 1000.0, "shear {v} at x = {x}");
+        assert!((m - want_m).abs() < 0.03 * want_m, "moment {m} at x = {x}");
+    }
+    let spots = c.ok("hot_spots", json!({"count": 3}));
+    let spots = spots["hot_spots"].as_array().unwrap();
+    assert!(!spots.is_empty() && spots.len() <= 3);
+    assert_eq!(spots[0]["value"], summary["max_von_mises"]);
+    assert!(spots[0]["face"].as_u64().is_some());
+    let low = c.ok(
+        "hot_spots",
+        json!({"field": "factor_of_safety", "count": 1}),
+    );
+    let low_fos = low["hot_spots"][0]["value"]["value"].as_f64().unwrap();
+    assert!((low_fos - fos).abs() <= 1e-9 * fos);
+    assert!(
+        c.fails(
+            "sample_points",
+            json!({"field": "hoop", "points": [{"x": 1, "unit": "mm"}]})
+        )
+        .contains("axisymmetric")
+    );
+    assert!(
+        c.fails("hot_spots", json!({"field": "nonsense"}))
+            .contains("Unknown result")
+    );
+
     // The same numbers as the solver gives for the saved project (what `simplesim-cli
     // solve` prints).
     let file = dir.path().join("saved.ssim");
@@ -652,4 +736,167 @@ fn cell_tools_link_copy_unlink_duplicate_and_refuse_in_plain_english() {
     let info = c.ok("project_info", json!({}));
     assert_eq!(info["studies"].as_array().unwrap().len(), 3);
     assert!(info["problems"].as_array().unwrap().is_empty());
+}
+
+/// A saved project with a part (faces 1 and 2 flat, 100 and 300 mm²; face 3 round, axis
+/// along Y through (10, 20, 0)) and one 3D study.
+fn round_part_project(dir: &std::path::Path) -> String {
+    use simplesim_core::*;
+    let flat = |id: u32, area: f64| Face {
+        id: FaceId(id),
+        kind: FaceKind::Plane,
+        area,
+        centroid: Vec3::new(0.0, 0.0, 0.0),
+        normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+        axis: None,
+        radius: None,
+        fingerprint: format!("plane {id}"),
+    };
+    let round = Face {
+        id: FaceId(3),
+        kind: FaceKind::Cylinder,
+        area: 50.0,
+        centroid: Vec3::new(10.0, 20.0, 0.0),
+        normal: None,
+        axis: Some(Axis {
+            origin: Vec3::new(10.0, 20.0, 0.0),
+            direction: Vec3::new(0.0, 1.0, 0.0),
+        }),
+        radius: Some(5.0),
+        fingerprint: "cylinder 3".into(),
+    };
+    let mut s = Session::new(Project::new("Round"));
+    s.apply(Command::AddPart {
+        name: "Block".into(),
+        step: StepFile::new("block.step", b"x".to_vec()),
+        faces: vec![flat(1, 100.0), flat(2, 300.0), round],
+    })
+    .unwrap();
+    s.apply(Command::NewStudy {
+        name: "S".into(),
+        dimension: Dimension::Solid3d,
+        part: Some(PartId(1)),
+        section: None,
+    })
+    .unwrap();
+    let path = dir.join("round.ssim");
+    file::save(s.project(), &path).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn m6_fixture_and_load_kinds_take_explicit_units() {
+    use simplesim_core::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = initialized();
+    c.ok(
+        "project_open",
+        json!({"path": round_part_project(dir.path())}),
+    );
+
+    // Elastic: per area in lbf/in3, and a total that is shared over the face area.
+    c.ok(
+        "add_fixture",
+        json!({"kind": "elastic", "faces": [1],
+            "stiffness_per_area": {"value": 1000, "unit": "lbf/in3"}}),
+    );
+    c.ok(
+        "add_fixture",
+        json!({"kind": "elastic", "faces": [1, 2],
+            "stiffness_total": {"value": 800, "unit": "N/mm"}}),
+    );
+    assert!(
+        c.fails(
+            "add_fixture",
+            json!({"kind": "elastic", "faces": [1],
+                "stiffness_per_area": {"value": 1, "unit": "MPa"}})
+        )
+        .contains("does not fit")
+    );
+    assert!(
+        c.fails("add_fixture", json!({"kind": "elastic", "faces": [1]}))
+            .contains("stiffness")
+    );
+    c.ok("add_fixture", json!({"kind": "hinge", "faces": [3]}));
+
+    // Torque from the round face (reversed), and about Z through a point in metres.
+    c.ok(
+        "add_load",
+        json!({"kind": "torque", "faces": [3], "reverse": true,
+            "torque": {"value": 50, "unit": "N*m"}, "axis": {"from_face": true}}),
+    );
+    c.ok(
+        "add_load",
+        json!({"kind": "torque", "faces": [1],
+            "torque": {"value": 10, "unit": "N*m"},
+            "axis": {"direction": "z", "point": {"x": 0.01, "y": 0.02, "z": 0, "unit": "m"}}}),
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "torque", "faces": [1], "torque": {"value": 1, "unit": "N*m"},
+                "axis": {"from_face": true}})
+        )
+        .contains("not round")
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "torque", "faces": [1, 3], "torque": {"value": 1, "unit": "N*m"},
+                "axis": {"from_face": true}})
+        )
+        .contains("not round")
+    );
+    c.ok(
+        "add_load",
+        json!({"kind": "bearing", "faces": [3],
+            "bearing": {"x": 0, "y": 0, "z": -100, "unit": "lbf"}}),
+    );
+    assert!(
+        c.fails(
+            "add_load",
+            json!({"kind": "bearing", "faces": [3], "bearing": {"x": 0, "unit": "N"}})
+        )
+        .contains("zero")
+    );
+
+    let saved = dir.path().join("out.ssim");
+    c.ok("project_save", json!({"path": saved.to_str().unwrap()}));
+    let project = file::open(&saved).unwrap();
+    let fixtures = &project.fixture_cells[0].fixtures;
+    let FixtureKind::Elastic {
+        stiffness_per_area: a,
+    } = fixtures[0].kind
+    else {
+        panic!("not elastic");
+    };
+    // 1000 lbf/in3 = 1000 * 4.4482216152605 / 25.4^3 N/mm3.
+    assert!(
+        (a - 1000.0 * 4.4482216152605 / 25.4_f64.powi(3)).abs() < 1e-12,
+        "{a}"
+    );
+    let FixtureKind::Elastic {
+        stiffness_per_area: b,
+    } = fixtures[1].kind
+    else {
+        panic!("not elastic");
+    };
+    assert!((b - 2.0).abs() < 1e-12, "{b}"); // 800 N/mm over 400 mm2
+    assert_eq!(fixtures[2].kind, FixtureKind::Hinge);
+    let loads = &project.load_cells[0].loads;
+    let LoadKind::Torque { value, axis } = &loads[0].kind else {
+        panic!("not a torque");
+    };
+    assert!((value - 50_000.0).abs() < 1e-9);
+    assert_eq!(axis.direction, Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(axis.origin, Vec3::new(10.0, 20.0, 0.0));
+    let LoadKind::Torque { value, axis } = &loads[1].kind else {
+        panic!("not a torque");
+    };
+    assert!((value - 10_000.0).abs() < 1e-9);
+    assert!((axis.origin.x - 10.0).abs() < 1e-9 && (axis.origin.y - 20.0).abs() < 1e-9);
+    let LoadKind::Bearing { force } = loads[2].kind else {
+        panic!("not a bearing load");
+    };
+    assert!((force.z + 444.82216152605).abs() < 1e-9);
 }

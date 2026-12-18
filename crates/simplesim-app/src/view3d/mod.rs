@@ -21,6 +21,7 @@
 pub mod animation;
 pub mod camera;
 pub mod colormap;
+pub mod iso;
 pub mod parts;
 pub mod render;
 pub mod scene;
@@ -134,6 +135,17 @@ pub struct ViewState {
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
+    /// The Iso / clip panel is open.
+    pub iso_open: bool,
+    /// While iso / clip is on: the whole result that `results` was cut from.
+    iso_source: Option<ResultsView>,
+    /// The iso / clip settings (a view setting, never saved).
+    iso: iso::IsoState,
+    /// What the clip or iso-surface draws besides the results.
+    pub(crate) iso_overlay: Option<iso::IsoOverlay>,
+    /// Why the iso / clip could not be made (plain English), if it could not.
+    pub iso_problem: Option<String>,
+    iso_faces: Option<(usize, iso::FaceIndex)>,
     /// A camera direction asked for by the results (a 2D result face-on, a spun one from
     /// an angle): (towards the viewer, screen up). Applied and fitted on the next frame.
     view_request: Option<(Vec3, Vec3)>,
@@ -174,6 +186,12 @@ impl ViewState {
             measure: None,
             results: None,
             results_rev: 0,
+            iso_open: false,
+            iso_source: None,
+            iso: iso::IsoState::default(),
+            iso_overlay: None,
+            iso_problem: None,
+            iso_faces: None,
             view_request: None,
             events: Vec::new(),
             fit_pending: true,
@@ -183,7 +201,66 @@ impl ViewState {
 
     /// Shows a result plot instead of the plain part, or the plain part again with `None`.
     pub fn set_results(&mut self, results: Option<ResultsView>) {
-        self.results = results;
+        if self.iso.mode != iso::IsoMode::Off && results.is_some() {
+            self.iso_source = results;
+            self.apply_iso();
+        } else {
+            self.iso_source = None;
+            self.iso_overlay = None;
+            self.iso_problem = None;
+            self.results = results;
+            self.results_rev += 1;
+        }
+    }
+
+    /// The iso / clip settings.
+    pub fn iso(&self) -> iso::IsoState {
+        self.iso
+    }
+
+    /// Changes the iso / clip settings and redraws the results with them. With no results
+    /// shown the settings wait for the next ones.
+    pub fn set_iso(&mut self, state: iso::IsoState) {
+        let was_off = self.iso.mode == iso::IsoMode::Off;
+        self.iso = state;
+        if state.mode == iso::IsoMode::Off {
+            if let Some(whole) = self.iso_source.take() {
+                self.results = Some(whole);
+                self.results_rev += 1;
+            }
+            self.iso_overlay = None;
+            self.iso_problem = None;
+            return;
+        }
+        if was_off || self.iso_source.is_none() {
+            self.iso_source = self.results.take();
+        }
+        self.apply_iso();
+    }
+
+    /// Cuts `iso_source` with the current settings into `results`.
+    fn apply_iso(&mut self) {
+        let Some(base) = self.iso_source.as_ref() else {
+            return;
+        };
+        let key = std::sync::Arc::as_ptr(&base.mesh) as usize;
+        if self.iso_faces.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.iso_faces = None;
+        }
+        let mut index = self.iso_faces.take().map(|(_, i)| i);
+        match iso::apply(base, self.iso, &mut index) {
+            Ok((view, overlay)) => {
+                self.results = Some(view);
+                self.iso_overlay = overlay;
+                self.iso_problem = None;
+            }
+            Err(message) => {
+                self.results = Some(base.clone());
+                self.iso_overlay = None;
+                self.iso_problem = Some(message);
+            }
+        }
+        self.iso_faces = index.map(|i| (key, i));
         self.results_rev += 1;
     }
 
@@ -191,6 +268,10 @@ impl ViewState {
     /// when the deformed shape is on, or that scale times the animation's factor while the
     /// animation runs (it shows the deformation even when the deformed shape is off).
     pub fn drawn_scale(&self) -> Option<f64> {
+        // The iso-surface is drawn on the original shape.
+        if self.iso.mode == iso::IsoMode::Surface && self.iso_overlay.is_some() {
+            return None;
+        }
         if self.animate {
             Some(self.deform_scale * animation::scale_factor(self.animation_phase))
         } else {
@@ -331,6 +412,8 @@ impl ViewState {
         self.hidden_faces.clear();
         self.menu_face = None;
         self.measure = None;
+        self.iso = iso::IsoState::default();
+        self.iso_open = false;
         self.set_results(None);
         self.show_deformed = false;
         self.animate = false;

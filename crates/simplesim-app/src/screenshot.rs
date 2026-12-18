@@ -519,6 +519,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_DIAGRAM") {
+        // For checks: the Diagram window next to the 3D view (see `screenshot_diagram`).
+        return crate::screenshot_diagram::run(out, loaded, &text, solve);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_EDITOR") {
         // For checks: an editor next to the 3D view with its symbols (see
         // `screenshot_editor`).
@@ -601,6 +605,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             plot,
             criterion,
         );
+        // For checks: iso / clip, for example `ge:120`, `le:120` or `surface:120`.
+        if let Ok(text) = std::env::var("SIMPLESIM_ISO") {
+            view.set_iso(crate::view3d::iso::IsoState::from_text(&text)?);
+        }
         if let Some(phase) = phase {
             view.animate = true;
             view.animation_phase = phase;

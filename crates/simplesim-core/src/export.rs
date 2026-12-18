@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::run::{FeMesh, RunResults};
+use crate::stress::FosCriterion;
 use crate::units::{DisplayUnits, Quantity};
 
 /// VTK cell type of a 4-node tetrahedron (`VTK_TETRA`).
@@ -159,14 +160,16 @@ fn data_array(
 /// Point data: "Displacement (mm)" (vector), "Displacement magnitude (mm)",
 /// "Stress (MPa)" (6 components: xx, yy, zz, xy, yz, xz), "Von Mises stress (MPa)",
 /// "Strain" (6 components: xx, yy, zz and the engineering shear strains xy, yz, xz),
-/// "Equivalent strain" ([`crate::strain::equivalent_strain`]) and, when the material
-/// has a yield strength, "Factor of safety". Where the stress is zero
-/// the factor of safety has no limit; the VTU shows it as [`VTU_NO_LIMIT`] (`1e300`),
-/// because some readers cannot parse `inf`.
+/// "Equivalent strain" ([`crate::strain::equivalent_strain`]) and,
+/// when the material has the strengths `criterion` needs, "Factor of safety (<criterion>)",
+/// for example "Factor of safety (Tresca)" (see [`fos_title`]). A material that lacks a
+/// strength the criterion needs gets no factor-of-safety array. Where the stress does not
+/// count towards failure the factor of safety has no limit; the VTU shows it as
+/// [`VTU_NO_LIMIT`] (`1e300`), because some readers cannot parse `inf`.
 ///
 /// # Errors
 /// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
-pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
+pub fn vtu_string(results: &RunResults, criterion: FosCriterion) -> Result<String, ExportError> {
     check(results)?;
     let mesh = &results.mesh;
     let cells = vtk_cells(mesh);
@@ -220,10 +223,11 @@ pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
         1,
         results.equivalent_strain().into_iter().map(|v| vec![v]),
     );
-    if let Some(fos) = results.factor_of_safety() {
+    // A missing strength leaves the field out; `fos_left_out_note` tells the user.
+    if let Ok(fos) = results.factor_of_safety_by(criterion) {
         data_array(
             &mut t,
-            "Factor of safety",
+            &fos_title(criterion),
             1,
             fos.into_iter()
                 .map(|v| vec![if v.is_finite() { v } else { VTU_NO_LIMIT }]),
@@ -263,26 +267,55 @@ pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
     Ok(t)
 }
 
+/// The name of the factor-of-safety field or column: "Factor of safety (von Mises)",
+/// "Factor of safety (Tresca)", and so on, so a file says which criterion made it.
+pub fn fos_title(criterion: FosCriterion) -> String {
+    format!("Factor of safety ({})", criterion.short_name())
+}
+
+/// A plain-English note when the factor of safety by `criterion` cannot go into an export
+/// because the material lacks a strength the criterion needs, otherwise `None`. The VTU
+/// file then has no factor-of-safety field and the CSV column is empty; callers show the
+/// note next to "Saved" so the omission is never silent.
+pub fn fos_left_out_note(results: &RunResults, criterion: FosCriterion) -> Option<String> {
+    match results.factor_of_safety_by(criterion) {
+        Ok(_) => None,
+        Err(missing) => Some(format!(
+            "The factor of safety by {} was left out: the material has no {}.",
+            criterion.short_name(),
+            missing.missing.join(" and no ")
+        )),
+    }
+}
+
 /// Writes the results to a VTU file (see [`vtu_string`]).
 ///
 /// # Errors
 /// [`ExportError`] when the results do not fit together or the file cannot be written.
-pub fn write_vtu(results: &RunResults, path: &Path) -> Result<(), ExportError> {
-    let text = vtu_string(results)?;
+pub fn write_vtu(
+    results: &RunResults,
+    criterion: FosCriterion,
+    path: &Path,
+) -> Result<(), ExportError> {
+    let text = vtu_string(results, criterion)?;
     write_file(path, text.as_bytes())
 }
 
 /// The text of a CSV file: one row per node, in the project's display units. Columns:
 /// node (from 1), x, y, z, ux, uy, uz, |u|, σxx, σyy, σzz, τxy, τyz, τzx, von Mises and
-/// factor of safety (empty when the material has no yield strength; the words "no limit"
-/// where the stress is zero, as the column title says), then the strain εxx, εyy, εzz,
-/// γxy, γyz, γzx (engineering shears, no unit) and the equivalent strain. The first row
-/// holds
-/// the column titles with their units.
+/// factor of safety by `criterion` (the column title names it, see [`fos_title`]; empty
+/// when the material lacks a strength the criterion needs; the words "no limit" where the
+/// stress does not count towards failure, as the column title says), then the strain
+/// εxx, εyy, εzz, γxy, γyz, γzx (engineering shears, no unit) and the equivalent strain.
+/// The first row holds the column titles with their units.
 ///
 /// # Errors
 /// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
-pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, ExportError> {
+pub fn csv_string(
+    results: &RunResults,
+    units: DisplayUnits,
+    criterion: FosCriterion,
+) -> Result<String, ExportError> {
     check(results)?;
     let len = units.unit_label(Quantity::Length);
     let stress = units.unit_label(Quantity::Stress);
@@ -293,12 +326,13 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
         t,
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
          Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
-         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety (no limit where the stress is zero),\
+         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),{} (no limit where the stress is zero),\
          Strain XX,Strain YY,Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,\
-         Equivalent strain"
+         Equivalent strain",
+        fos_title(criterion)
     );
     let magnitude = results.displacement_magnitude();
-    let fos = results.factor_of_safety();
+    let fos = results.factor_of_safety_by(criterion).ok();
     let equivalent = results.equivalent_strain();
     for (i, p) in results.mesh.nodes.iter().enumerate() {
         let _ = write!(t, "{}", i + 1);
@@ -343,9 +377,10 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
 pub fn write_csv(
     results: &RunResults,
     units: DisplayUnits,
+    criterion: FosCriterion,
     path: &Path,
 ) -> Result<(), ExportError> {
-    let text = csv_string(results, units)?;
+    let text = csv_string(results, units, criterion)?;
     write_file(path, text.as_bytes())
 }
 
@@ -531,7 +566,7 @@ mod tests {
 0e0
 0e0
 </DataArray>
-<DataArray type=\"Float64\" Name=\"Factor of safety\" NumberOfComponents=\"1\" format=\"ascii\">
+<DataArray type=\"Float64\" Name=\"Factor of safety (von Mises)\" NumberOfComponents=\"1\" format=\"ascii\">
 2e0
 1e0
 4e0
@@ -569,13 +604,13 @@ mod tests {
 
     #[test]
     fn tet4_file_matches_the_hand_written_one() {
-        let text = vtu_string(&results(tet4_mesh())).unwrap();
+        let text = vtu_string(&results(tet4_mesh()), FosCriterion::VonMises).unwrap();
         assert_eq!(text, TET4_EXPECTED);
     }
 
     #[test]
     fn tet10_cells_use_the_vtk_order() {
-        let text = vtu_string(&results(tet10_mesh())).unwrap();
+        let text = vtu_string(&results(tet10_mesh()), FosCriterion::VonMises).unwrap();
         let cells = "\
 <Cells>
 <DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">
@@ -622,7 +657,7 @@ mod tests {
         let cells = vtk_cells(&tri6);
         assert_eq!(cells[0].kind, VTK_QUADRATIC_TRIANGLE);
         assert_eq!(cells[0].nodes, vec![0, 1, 2, 3, 4, 5]);
-        let text = vtu_string(&results(tri6)).unwrap();
+        let text = vtu_string(&results(tri6), FosCriterion::VonMises).unwrap();
         assert!(text.contains("0 1 2 3 4 5\n"));
         assert!(text.contains("<DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\">\n22\n"));
     }
@@ -631,8 +666,12 @@ mod tests {
     fn no_yield_strength_means_no_factor_of_safety() {
         let mut r = results(tet4_mesh());
         r.yield_strength = None;
-        assert!(!vtu_string(&r).unwrap().contains("Factor of safety"));
-        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        assert!(
+            !vtu_string(&r, FosCriterion::VonMises)
+                .unwrap()
+                .contains("Factor of safety")
+        );
+        let csv = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises).unwrap();
         // The factor-of-safety column (the 16th) is empty.
         assert_eq!(csv.lines().nth(1).unwrap().split(',').nth(15), Some(""));
     }
@@ -641,11 +680,14 @@ mod tests {
     fn mismatched_results_are_refused() {
         let mut r = results(tet4_mesh());
         r.stress.pop();
-        assert!(matches!(vtu_string(&r), Err(ExportError::Inconsistent(_))));
+        assert!(matches!(
+            vtu_string(&r, FosCriterion::VonMises),
+            Err(ExportError::Inconsistent(_))
+        ));
         let mut r = results(tet4_mesh());
         r.strain.pop();
         assert!(matches!(
-            csv_string(&r, DisplayUnits::MmNMpa),
+            csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises),
             Err(ExportError::Inconsistent(_))
         ));
     }
@@ -653,22 +695,23 @@ mod tests {
     #[test]
     fn csv_in_mm_and_in_metres() {
         let r = results(tet4_mesh());
-        let mm = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        let mm = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises).unwrap();
         let lines: Vec<&str> = mm.lines().collect();
         assert_eq!(lines.len(), 6);
         assert_eq!(
             lines[0],
             "Node,X (mm),Y (mm),Z (mm),UX (mm),UY (mm),UZ (mm),Displacement magnitude (mm),\
              SXX (MPa),SYY (MPa),SZZ (MPa),TXY (MPa),TYZ (MPa),TZX (MPa),Von Mises (MPa),\
-             Factor of safety (no limit where the stress is zero),Strain XX,Strain YY,\
-             Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,Equivalent strain"
+             Factor of safety (von Mises) (no limit where the stress is zero),Strain XX,\
+             Strain YY,Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,\
+             Equivalent strain"
         );
         assert_eq!(
             lines[2],
             "2,1e0,0e0,0e0,3e0,0e0,4e0,5e0,1e0,2e0,0e0,5e-1,0e0,1.25e-1,2e2,1e0,\
              0e0,0e0,0e0,0e0,0e0,0e0,0e0"
         );
-        let si = csv_string(&r, DisplayUnits::Si).unwrap();
+        let si = csv_string(&r, DisplayUnits::Si, FosCriterion::VonMises).unwrap();
         let lines: Vec<&str> = si.lines().collect();
         assert!(lines[0].starts_with("Node,X (m),Y (m),Z (m),UX (m)"));
         assert!(lines[0].contains("SXX (Pa)"));
@@ -698,7 +741,7 @@ mod tests {
         r.stress[2] = [1.0e-300, 123_456_789.987_654_33, -0.1, 0.2, 0.3, 1e300];
         r.von_mises[3] = 0.1 + 0.2;
         r.strain[4] = [1e-4, -3e-5, 2.5e-7, 1.0 / 7.0 * 1e-3, -1e-9, 0.0];
-        let text = vtu_string(&r).unwrap();
+        let text = vtu_string(&r, FosCriterion::VonMises).unwrap();
         let e: Vec<f64> = r.strain.iter().flatten().copied().collect();
         assert_eq!(vtu_numbers(&text, "Strain"), e);
         assert_eq!(
@@ -713,7 +756,7 @@ mod tests {
         let p: Vec<f64> = r.mesh.nodes.iter().flatten().copied().collect();
         assert_eq!(vtu_numbers(&text, "Points (mm)"), p);
         // CSV in mm: same values (factor 1, so exact).
-        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        let csv = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises).unwrap();
         let row: Vec<f64> = csv
             .lines()
             .nth(2)
@@ -728,12 +771,15 @@ mod tests {
     fn zero_stress_means_no_limit_never_inf() {
         let mut r = results(tet4_mesh());
         r.von_mises[0] = 0.0;
-        let text = vtu_string(&r).unwrap();
-        assert!(text.contains("Name=\"Factor of safety\""));
+        let text = vtu_string(&r, FosCriterion::VonMises).unwrap();
+        assert!(text.contains("Name=\"Factor of safety (von Mises)\""));
         assert!(!text.contains("inf") && !text.contains("NaN"));
-        assert_eq!(vtu_numbers(&text, "Factor of safety")[0], VTU_NO_LIMIT);
+        assert_eq!(
+            vtu_numbers(&text, "Factor of safety (von Mises)")[0],
+            VTU_NO_LIMIT
+        );
         assert!(text.contains("\n1e300\n"));
-        let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
+        let csv = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises).unwrap();
         assert_eq!(
             csv.lines().nth(1).unwrap().split(',').nth(15),
             Some("no limit")
@@ -742,7 +788,7 @@ mod tests {
             csv.lines()
                 .next()
                 .unwrap()
-                .contains("Factor of safety (no limit where the stress is zero),")
+                .contains("(no limit where the stress is zero),")
         );
         assert!(!csv.contains("inf"));
     }
@@ -753,12 +799,15 @@ mod tests {
         let r = results(tet4_mesh());
         let vtu = dir.path().join("a.vtu");
         let csv = dir.path().join("a.csv");
-        write_vtu(&r, &vtu).unwrap();
-        write_csv(&r, DisplayUnits::MmNMpa, &csv).unwrap();
+        write_vtu(&r, FosCriterion::VonMises, &vtu).unwrap();
+        write_csv(&r, DisplayUnits::MmNMpa, FosCriterion::VonMises, &csv).unwrap();
         assert_eq!(std::fs::read_to_string(&vtu).unwrap(), TET4_EXPECTED);
         assert_eq!(std::fs::read_to_string(&csv).unwrap().lines().count(), 6);
         let bad = dir.path().join("no_such_folder").join("a.vtu");
-        assert!(matches!(write_vtu(&r, &bad), Err(ExportError::Io(_))));
+        assert!(matches!(
+            write_vtu(&r, FosCriterion::VonMises, &bad),
+            Err(ExportError::Io(_))
+        ));
     }
 
     /// A tiny PNG reader for the test: size, and the RGB bytes of the stored data.
@@ -843,5 +892,84 @@ mod tests {
     fn png_refuses_wrong_sizes() {
         assert!(png_bytes(2, 2, &[0; 15]).is_none());
         assert!(png_bytes(0, 2, &[]).is_none());
+    }
+
+    #[test]
+    fn the_chosen_criterion_makes_the_factor_of_safety_and_names_it() {
+        // Node values: von Mises 200 MPa and, in `results`, a stress with P1 - P3 larger
+        // than von Mises for a pure shear state; the numbers are checked by hand below.
+        let mut r = results(tet4_mesh());
+        r.stress[1] = [0.0, 0.0, 0.0, 100.0, 0.0, 0.0]; // pure shear 100 MPa
+        r.von_mises[1] = 100.0 * 3f64.sqrt(); // sqrt(3) * tau
+        r.yield_strength = Some(250.0);
+        // Tresca: P1 - P3 = 2 tau = 200, so n = 250 / 200 = 1.25.
+        // von Mises: 250 / (100 sqrt 3) = 1.443...
+        let tresca = vtu_string(&r, FosCriterion::Tresca).unwrap();
+        assert!(tresca.contains("Name=\"Factor of safety (Tresca)\""));
+        assert!(!tresca.contains("Name=\"Factor of safety (von Mises)\""));
+        let n = vtu_numbers(&tresca, "Factor of safety (Tresca)");
+        assert!((n[1] - 1.25).abs() < 1e-12, "{}", n[1]);
+        let vm = vtu_numbers(
+            &vtu_string(&r, FosCriterion::VonMises).unwrap(),
+            "Factor of safety (von Mises)",
+        );
+        assert!(
+            (vm[1] - 250.0 / (100.0 * 3f64.sqrt())).abs() < 1e-12,
+            "{}",
+            vm[1]
+        );
+        let csv = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::Tresca).unwrap();
+        let header = csv.lines().next().unwrap();
+        assert!(
+            header.contains("Factor of safety (Tresca) (no limit"),
+            "{header}"
+        );
+        let cell: Vec<&str> = csv.lines().nth(2).unwrap().split(',').collect();
+        assert!((cell[15].parse::<f64>().unwrap() - 1.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_criterion_the_material_cannot_use_leaves_the_column_empty() {
+        // Brittle criteria need an ultimate strength; the test material has none.
+        let r = results(tet4_mesh());
+        assert!(
+            !vtu_string(&r, FosCriterion::MaxNormal)
+                .unwrap()
+                .contains("Factor of safety")
+        );
+        let csv = csv_string(&r, DisplayUnits::MmNMpa, FosCriterion::MaxNormal).unwrap();
+        assert!(
+            csv.lines()
+                .next()
+                .unwrap()
+                .contains("Factor of safety (max normal)")
+        );
+        assert_eq!(csv.lines().nth(1).unwrap().split(',').nth(15), Some(""));
+    }
+
+    #[test]
+    fn a_left_out_factor_of_safety_is_explained() {
+        let r = results(tet4_mesh());
+        assert_eq!(fos_left_out_note(&r, FosCriterion::VonMises), None);
+        assert_eq!(fos_left_out_note(&r, FosCriterion::Tresca), None);
+        assert_eq!(
+            fos_left_out_note(&r, FosCriterion::MohrCoulomb).unwrap(),
+            "The factor of safety by Mohr-Coulomb was left out: the material has no \
+             ultimate (tensile) strength and no compressive strength."
+        );
+        let mut one = results(tet4_mesh());
+        one.ultimate_strength = Some(400.0);
+        assert_eq!(
+            fos_left_out_note(&one, FosCriterion::MaxNormal).unwrap(),
+            "The factor of safety by max normal was left out: the material has no \
+             compressive strength."
+        );
+        let mut none = results(tet4_mesh());
+        none.yield_strength = None;
+        assert!(
+            fos_left_out_note(&none, FosCriterion::VonMises)
+                .unwrap()
+                .contains("no yield strength")
+        );
     }
 }

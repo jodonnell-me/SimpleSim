@@ -7,8 +7,9 @@ use simplesim_core::cells::{cell_summary, shared_with};
 use simplesim_core::file;
 use simplesim_core::materials::builtin_materials;
 use simplesim_core::model::{
-    Dimension, ElementOrder, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Material,
-    MaterialSource, MeshSettings, MeshSize, Project, StepFile, StudyStatus, Target,
+    Dimension, ElementOrder, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind,
+    Material, MaterialSource, MeshSettings, MeshSize, NormalIs, OrientationSource, Orthotropic,
+    PartAxis, Project, RemoteConnection, StepFile, StudyStatus, Target,
 };
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{
@@ -167,20 +168,47 @@ pub(crate) fn definitions() -> Vec<Value> {
     merge(
         &mut load,
         json!({
-            "kind": {"type": "string", "enum": ["force", "pressure", "gravity", "torque", "bearing"]},
+            "kind": {"type": "string", "enum": ["force", "pressure", "gravity", "torque", "bearing", "remote"]},
             "torque": quantity_schema("The torque value (kind torque), positive; use reverse to turn it the other way. Units: N*mm, N*m, lbf*in"),
             "axis": json!({"type": "object",
                 "description": "The torque axis (kind torque): {\"from_face\": true} takes the axis of the picked round face; or {\"direction\": \"x\"|\"y\"|\"z\", \"point\": {\"x\": 0, \"y\": 0, \"z\": 0, \"unit\": \"mm\"}} for a line along X, Y or Z through the point."}),
             "reverse": {"type": "boolean", "description": "Kind torque: turn the other way."},
             "bearing": vector_schema("The bearing force (kind bearing), pushed as a cosine shape over the half of the hole facing it"),
-            "force": vector_schema("The force (kind force)"),
+            "force": vector_schema("The force (kind force or remote)"),
             "normal": quantity_schema("A force along the face normal, positive pushes into the face (kind force, instead of force)"),
             "distribution": {"type": "string", "enum": ["total", "per_face"],
                 "description": "Kind force: share the value between the faces (total, default) or apply it to each face."},
             "pressure": quantity_schema("The pressure, positive pushes into the face (kind pressure)"),
             "acceleration": vector_schema("The acceleration (kind gravity; default 1 g down, -Z)"),
+            "point": vector_schema("Kind remote: the point the force, moment and mass act at"),
+            "moment": vector_schema("Kind remote: the moment about the point (optional), e.g. unit \"N*mm\""),
+            "mass": quantity_schema("Kind remote: a mass at the point (optional)"),
+            "connection": {"type": "string", "enum": ["rigid", "flexible"],
+                "description": "Kind remote: how the point is joined to the faces. Rigid (default) keeps the faces from deforming; flexible lets them deform."},
         }),
     );
+    let material_properties = json!({
+        "name": {"type": "string"},
+        "youngs_modulus": quantity_schema("Young's modulus (not needed with orthotropic: E1 is used)"),
+        "poisson_ratio": {"type": "number", "description": "Poisson's ratio (not needed with orthotropic: nu12 is used)."},
+        "density": quantity_schema("Density"),
+        "yield_strength": quantity_schema("Yield strength (optional)"),
+        "ultimate_strength": quantity_schema("Ultimate strength (optional)"),
+        "compressive_strength": quantity_schema("Compressive strength (optional)"),
+        "orthotropic": {"type": "object",
+            "description": "Optional: a material that is stiffer in one direction (wood, 3D-printed parts). Directions 1, 2, 3 are set per study with set_material_orientation.",
+            "properties": {
+                "e1": quantity_schema("Stiffness in direction 1 (E1)"),
+                "e2": quantity_schema("Stiffness in direction 2 (E2)"),
+                "e3": quantity_schema("Stiffness in direction 3 (E3)"),
+                "g12": quantity_schema("Shear modulus in the 1-2 plane (G12)"),
+                "g13": quantity_schema("Shear modulus in the 1-3 plane (G13)"),
+                "g23": quantity_schema("Shear modulus in the 2-3 plane (G23)"),
+                "nu12": {"type": "number"}, "nu13": {"type": "number"}, "nu23": {"type": "number"},
+            },
+            "required": ["e1", "e2", "e3", "g12", "g13", "g23", "nu12", "nu13", "nu23"]},
+    });
+    let axis = json!({"type": "string", "enum": ["x", "y", "z"]});
     let mut defs = vec![
         tool(
             "project_new",
@@ -240,18 +268,47 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "library": {"type": "string", "description": "Name of a built-in material, e.g. \"Steel\"."},
                 "material_id": {"type": "integer"},
                 "custom": {"type": "object", "description": "A new material.",
-                    "properties": {
-                        "name": {"type": "string"},
-                        "youngs_modulus": quantity_schema("Young's modulus"),
-                        "poisson_ratio": {"type": "number"},
-                        "density": quantity_schema("Density"),
-                        "yield_strength": quantity_schema("Yield strength (optional)"),
-                        "ultimate_strength": quantity_schema("Ultimate strength (optional)"),
-                        "compressive_strength": quantity_schema("Compressive strength (optional)"),
-                    },
-                    "required": ["name", "youngs_modulus", "poisson_ratio", "density"]},
+                    "properties": material_properties.clone(),
+                    "required": ["name", "density"]},
             }),
             &[],
+        ),
+        tool(
+            "update_material",
+            "Replaces the values of a material already in the project (every study using it needs a re-run). Give all its values, as for set_material's custom. One undo step.",
+            json!({
+                "material_id": {"type": "integer"},
+                "material": {"type": "object", "description": "The new values.",
+                    "properties": material_properties,
+                    "required": ["name", "density"]},
+            }),
+            &["material_id", "material"],
+        ),
+        tool(
+            "set_material_orientation",
+            "Sets which way the material directions 1, 2, 3 point in a study's material cell (shared by the studies linked to it). Only matters for an orthotropic material. Source part_axes: direction 1 along an axis and the layers stacked along another (default: 1 along X, layers in Z). Source edge: direction 1 along a straight edge direction, layers along an axis. Source face: the normal of a flat face of the study's part is direction 1 or 3, and an axis gives the other. One undo step.",
+            json!({
+                "study": study_schema(),
+                "source": {"type": "string", "enum": ["part_axes", "edge", "face"]},
+                "direction1": axis.clone(),
+                "stacked": axis.clone(),
+                "edge_direction": {"type": "object", "description": "Source edge: the edge direction, x, y, z (no unit).",
+                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}},
+                "face": {"type": "integer", "description": "Source face: a flat face number of the study's part."},
+                "normal_is": {"type": "string", "enum": ["direction1", "direction3"],
+                    "description": "Source face: which direction the face normal gives (default direction3, layers stacked along the normal)."},
+                "other": axis,
+            }),
+            &["source"],
+        ),
+        tool(
+            "set_solver_settings",
+            "Sets what a run of a study does when its fixtures do not stop the part from moving freely: stop and say what is missing (default), soft springs or inertia relief. The last two let the run finish, but the results then depend on an assumption, not on real supports. One undo step.",
+            json!({
+                "study": study_schema(),
+                "free_parts": {"type": "string", "enum": ["stop", "soft_springs", "inertia_relief"]},
+            }),
+            &["free_parts"],
         ),
         tool(
             "set_mesh",
@@ -331,6 +388,9 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "add_fixture" => add_fixture(state, args),
         "add_load" => add_load(state, args),
         "set_material" => set_material(state, args),
+        "update_material" => update_material(state, args),
+        "set_material_orientation" => set_material_orientation(state, args),
+        "set_solver_settings" => set_solver_settings(state, args),
         "set_mesh" => set_mesh(state, args),
         "link_cell" => cell_pair(state, args, true),
         "copy_cell" => cell_pair(state, args, false),
@@ -508,7 +568,11 @@ fn project_info(state: &State) -> (String, Value) {
                 .material_cell(s.material_cell)
                 .and_then(|c| c.material)
                 .and_then(|id| p.material(id))
-                .map(|m| json!({"id": m.id.0, "name": m.name}));
+                .map(|m| json!({"id": m.id.0, "name": m.name, "orthotropic": m.orthotropic.is_some()}));
+            let orientation = p
+                .material_cell(s.material_cell)
+                .and_then(|c| serde_json::to_value(&c.orientation).ok())
+                .unwrap_or(Value::Null);
             let fixtures: Vec<Value> = p
                 .fixture_cell(s.fixture_cell)
                 .map(|c| {
@@ -570,7 +634,8 @@ fn project_info(state: &State) -> (String, Value) {
                 "part": s.part.map(|id| id.0),
                 "section": s.section.map(|id| id.0),
                 "status": status_name(s.status),
-                "material": material, "mesh": mesh,
+                "material": material, "material_orientation": orientation, "mesh": mesh,
+                "free_parts": serde_json::to_value(s.solver_settings.free_parts).unwrap_or(Value::Null),
                 "fixtures": fixtures, "loads": loads,
                 "has_results": state.results.contains_key(&s.id.0),
                 "cells": {
@@ -949,9 +1014,45 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
                 "Bearing",
             )
         }
+        "remote" => {
+            let point = present(args, "point")
+                .ok_or_else(|| "A remote load needs \"point\" (x, y, z, unit).".to_string())?;
+            let point = vector(point, Quantity::Length, "the point")?;
+            let force = present(args, "force")
+                .map(|v| vector(v, Quantity::Force, "the force"))
+                .transpose()?
+                .unwrap_or_default();
+            let moment = present(args, "moment")
+                .map(|v| vector(v, Quantity::Moment, "the moment"))
+                .transpose()?
+                .unwrap_or_default();
+            let mass = present(args, "mass")
+                .map(|v| quantity(v, Quantity::Mass, "the mass"))
+                .transpose()?;
+            let connection = match optional_str(args, "connection")? {
+                None | Some("rigid") => RemoteConnection::Rigid,
+                Some("flexible") => RemoteConnection::Flexible,
+                Some(other) => {
+                    return Err(format!(
+                        "Unknown connection '{other}'. Use rigid or flexible."
+                    ));
+                }
+            };
+            (
+                face_target(state.project(), study, args)?,
+                LoadKind::Remote {
+                    point,
+                    force,
+                    moment,
+                    mass,
+                    connection,
+                },
+                "Remote load",
+            )
+        }
         other => {
             return Err(format!(
-                "Unknown load kind '{other}'. Use force, pressure, gravity, torque or bearing \
+                "Unknown load kind '{other}'. Use force, pressure, gravity, torque, bearing or remote \
                  (other loads: use apply_command)."
             ));
         }
@@ -1232,10 +1333,16 @@ fn custom_material(v: &Value) -> Result<Material, String> {
         .ok_or_else(|| "The material needs a \"name\".".to_string())?
         .to_string();
     let need = |key: &str| get(key).ok_or_else(|| format!("The material needs \"{key}\"."));
-    let youngs_modulus = quantity(need("youngs_modulus")?, Quantity::Stress, "Young's modulus")?;
-    let poisson_ratio = need("poisson_ratio")?
-        .as_f64()
-        .ok_or_else(|| "\"poisson_ratio\" must be a number.".to_string())?;
+    let orthotropic = get("orthotropic").map(orthotropic_values).transpose()?;
+    let (youngs_modulus, poisson_ratio) = match &orthotropic {
+        Some(o) => (o.e1, o.nu12),
+        None => (
+            quantity(need("youngs_modulus")?, Quantity::Stress, "Young's modulus")?,
+            need("poisson_ratio")?
+                .as_f64()
+                .ok_or_else(|| "\"poisson_ratio\" must be a number.".to_string())?,
+        ),
+    };
     let density = quantity(need("density")?, Quantity::Density, "the density")?;
     let strength = |key: &str, what: &str| {
         get(key)
@@ -1243,6 +1350,7 @@ fn custom_material(v: &Value) -> Result<Material, String> {
             .transpose()
     };
     Ok(Material {
+        orthotropic,
         id: MaterialId(0),
         name,
         youngs_modulus,
@@ -1254,6 +1362,163 @@ fn custom_material(v: &Value) -> Result<Material, String> {
         notes: String::new(),
         source: MaterialSource::User,
     })
+}
+
+/// Reads the nine orthotropic values: E1..E3 and G12..G23 with units, ν12..ν23 numbers.
+fn orthotropic_values(v: &Value) -> Result<Orthotropic, String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "\"orthotropic\" must be an object.".to_string())?;
+    let modulus = |key: &str| -> Result<f64, String> {
+        let v = obj
+            .get(key)
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| format!("The orthotropic values need \"{key}\"."))?;
+        quantity(v, Quantity::Stress, key)
+    };
+    let ratio = |key: &str| -> Result<f64, String> {
+        obj.get(key)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("The orthotropic values need \"{key}\" (a number)."))
+    };
+    Ok(Orthotropic {
+        e1: modulus("e1")?,
+        e2: modulus("e2")?,
+        e3: modulus("e3")?,
+        g12: modulus("g12")?,
+        g13: modulus("g13")?,
+        g23: modulus("g23")?,
+        nu12: ratio("nu12")?,
+        nu13: ratio("nu13")?,
+        nu23: ratio("nu23")?,
+    })
+}
+
+fn update_material(state: &mut State, args: &Value) -> ToolResult {
+    let id = present(args, "material_id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "\"material_id\" must be a whole number.".to_string())?;
+    let id = MaterialId(id);
+    let old = state
+        .project()
+        .material(id)
+        .ok_or_else(|| format!("There is no material with id {}.", id.0))?;
+    let source = old.source.clone();
+    let notes = old.notes.clone();
+    let mut material = custom_material(present(args, "material").unwrap_or(&Value::Null))?;
+    material.source = source;
+    material.notes = notes;
+    applied(state, Command::UpdateMaterial { id, material })
+}
+
+fn part_axis(args: &Value, key: &str, default: PartAxis) -> Result<PartAxis, String> {
+    match optional_str(args, key)? {
+        None => Ok(default),
+        Some("x" | "X") => Ok(PartAxis::X),
+        Some("y" | "Y") => Ok(PartAxis::Y),
+        Some("z" | "Z") => Ok(PartAxis::Z),
+        Some(other) => Err(format!(
+            "Unknown axis '{other}' for \"{key}\". Use x, y or z."
+        )),
+    }
+}
+
+fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let s = state
+        .project()
+        .study(study)
+        .ok_or_else(|| format!("There is no study with id {}.", study.0))?;
+    let cell = s.material_cell;
+    let part = s.part;
+    let orientation = match required_str(args, "source")? {
+        "part_axes" => OrientationSource::PartAxes {
+            direction1: part_axis(args, "direction1", PartAxis::X)?,
+            stacked: part_axis(args, "stacked", PartAxis::Z)?,
+        },
+        "edge" => {
+            let d = present(args, "edge_direction")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "Source edge needs \"edge_direction\" (x, y, z).".to_string())?;
+            let c = |k: &str| -> Result<f64, String> {
+                d.get(k)
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        format!("\"edge_direction\" needs \"{k}\" as a number (give x, y and z).")
+                    })
+            };
+            OrientationSource::Edge {
+                direction: simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?),
+                stacked: part_axis(args, "stacked", PartAxis::Z)?,
+            }
+        }
+        "face" => {
+            let part =
+                part.ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+            let face = present(args, "face")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| "Source face needs \"face\" (a face number).".to_string())?;
+            let normal_is = match optional_str(args, "normal_is")? {
+                None | Some("direction3") => NormalIs::Direction3,
+                Some("direction1") => NormalIs::Direction1,
+                Some(other) => {
+                    return Err(format!(
+                        "Unknown \"normal_is\" '{other}'. Use direction1 or direction3."
+                    ));
+                }
+            };
+            let default_other = match normal_is {
+                NormalIs::Direction3 => PartAxis::X,
+                NormalIs::Direction1 => PartAxis::Z,
+            };
+            OrientationSource::Face {
+                part,
+                face: Some(FaceId(face)),
+                normal_is,
+                other: part_axis(args, "other", default_other)?,
+            }
+        }
+        other => {
+            return Err(format!(
+                "Unknown source '{other}'. Use part_axes, edge or face."
+            ));
+        }
+    };
+    let (message, mut data) =
+        applied(state, Command::SetMaterialOrientation { cell, orientation })?;
+    if let Some(c) = state.project().material_cell(cell)
+        && let Some(obj) = data.as_object_mut()
+    {
+        let o = &c.orientation;
+        let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
+        obj.insert(
+            "directions".into(),
+            json!({"direction1": v(o.direction1), "direction2": v(o.direction2), "direction3": v(o.direction3)}),
+        );
+    }
+    Ok((message, data))
+}
+
+fn set_solver_settings(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let mut settings = state
+        .project()
+        .study(study)
+        .map(|s| s.solver_settings.clone())
+        .unwrap_or_default();
+    settings.free_parts = match required_str(args, "free_parts")? {
+        "stop" => FreeParts::Stop,
+        "soft_springs" => FreeParts::SoftSprings,
+        "inertia_relief" => FreeParts::InertiaRelief,
+        other => {
+            return Err(format!(
+                "Unknown setting '{other}'. Use stop, soft_springs or inertia_relief."
+            ));
+        }
+    };
+    applied(state, Command::SetSolverSettings { study, settings })
 }
 
 fn set_mesh(state: &mut State, args: &Value) -> ToolResult {

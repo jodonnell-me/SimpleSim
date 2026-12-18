@@ -290,6 +290,9 @@ pub fn solve_with_extra_constraints(
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
     check_cancel(control)?;
+    if let Some(message) = crate::unsupported::input_refusal(input.material, input.loads) {
+        return Err(SolveError::NotSupported(message));
+    }
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
     if let Some(frame) = &mesh.plane {

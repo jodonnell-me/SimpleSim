@@ -534,9 +534,9 @@ fn run_refuses_targets_on_another_part() {
     assert!(matches!(err, RunError::WrongPart(_)), "{err}");
     assert!(
         err.to_string().contains("is on part '")
-            && err
-                .to_string()
-                .contains("but this study analyses part 'Other'."),
+            && err.to_string().contains(
+                "but this study analyses part 'Other'. Open the fixture and pick the faces on part 'Other' again."
+            ),
         "{err}"
     );
 }

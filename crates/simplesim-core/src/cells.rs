@@ -143,12 +143,18 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
     let own = p.part(part).map_or_else(String::new, |x| x.name.clone());
     let mut out = Vec::new();
     for kind in [CellKind::Fixtures, CellKind::Loads, CellKind::Mesh] {
+        let item = match kind {
+            CellKind::Fixtures => "fixture",
+            CellKind::Loads => "load",
+            _ => "mesh control",
+        };
         for (what, on) in on_other_part(p, s, kind, part) {
             let other = p
                 .part(on)
                 .map_or_else(|| on.to_string(), |x| x.name.clone());
             out.push(format!(
-                "{what} is on part '{other}', but this study analyses part '{own}'."
+                "{what} is on part '{other}', but this study analyses part '{own}'. \
+                 Open the {item} and pick the faces on part '{own}' again."
             ));
         }
     }
@@ -345,7 +351,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 /// One line describing a cell of a study, for the study manager: "Steel AISI 1020",
-/// "No material", "Draft (Tet4)", "High (Tri6), 0.2 in", "2 fixtures", "1 load",
+/// "Pine (orthotropic), direction 1 along X, layers stacked in Z", "No material", "Draft (Tet4)", "High (Tri6), 0.2 in", "2 fixtures", "1 load",
 /// "bracket.step", "tube.step + 2D shape". Numbers use the project's display units.
 pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
     let Some(s) = p.study(study) else {
@@ -357,11 +363,20 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
             Some(part) if s.dimension.is_2d() => format!("{} + 2D shape", part.step.file_name),
             Some(part) => part.step.file_name.clone(),
         },
-        CellKind::Material => p
-            .material_cell(s.material_cell)
-            .and_then(|c| c.material)
-            .and_then(|id| p.material(id))
-            .map_or_else(|| "No material".into(), |m| m.name.clone()),
+        CellKind::Material => {
+            let cell = p.material_cell(s.material_cell);
+            match cell.and_then(|c| c.material).and_then(|id| p.material(id)) {
+                None => "No material".into(),
+                Some(m) => match (m.orthotropic.is_some(), cell) {
+                    (true, Some(c)) => format!(
+                        "{} (orthotropic), {}",
+                        m.name,
+                        crate::orthotropic::describe_orientation(&c.orientation)
+                    ),
+                    _ => m.name.clone(),
+                },
+            }
+        }
         CellKind::Mesh => {
             let Some(c) = p.mesh_cell(s.mesh_cell) else {
                 return "No mesh settings".into();

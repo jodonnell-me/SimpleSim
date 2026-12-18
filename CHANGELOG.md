@@ -5,6 +5,8 @@ All notable user-visible changes. Newest first.
 ## Unreleased (M2)
 - Gravity: Load ▾ → Gravity opens an editor. It pulls straight down (−Z) at 1 g by default; choose up, ±X or ±Y, or "opposite to a picked face's normal" (click one flat face). The size is a multiple of g (1 g = 9.80665 m/s², the standard value). The work tree shows it as "Gravity 1 g, down"; a purple arrow marks it at the centre of the part. Double-click it to edit. Results with gravity use the new gravity solver.
 - The solver can now apply gravity to the whole part (weight from the material's density, straight down by default). A material without a density gets a plain message. The Gravity button in the app is in the same release. A new benchmark, a steel bar hanging under its own weight, checks it against the textbook formulas.
+- Max/min markers: the Max/min button over the 3D view shows two labels on the model, at the highest and the lowest value of the plot on screen (for example "Max 205 MPa" and "Min 0 MPa"). They follow the deformed shape and change with the plot. The setting is remembered.
+- Built-in material library of 32 materials in three groups (metals, plastics, 3D printing). Each one names its public source; hover the values to read it. Values marked "typical value, to be checked" have not yet been compared with the named source.
 
 ## v0.3.0 — M3 Trust: accuracy and speed proof (2026-12-17)
 - Faster solver that needs about half the memory on big models (same answers). Very big models now get a plain message — "too big for the memory on this computer — use a larger element size" — instead of a wrong "can move freely".

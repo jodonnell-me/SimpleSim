@@ -101,6 +101,7 @@ impl UiSettings {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use eframe::Storage;
 
     #[test]
     fn defaults_are_light_simple_overlay() {
@@ -123,6 +124,43 @@ mod tests {
         assert!(!s.toggle_pin("Run"));
         assert!(s.toggle_pin("Run"));
         assert_eq!(s.pinned_commands.iter().filter(|p| *p == "Run").count(), 1);
+    }
+
+    /// An in-memory stand-in for the window's storage, as eframe provides it.
+    #[derive(Default)]
+    struct MemoryStorage(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for MemoryStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_string(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn settings_saved_before_pins_existed_load_with_the_six_default_pins() {
+        // Save current settings with a non-default pin, then cut the pins field out of
+        // the saved text: that is what a file from before this feature looks like.
+        let mut storage = MemoryStorage::default();
+        let mut current = UiSettings::default();
+        current.toggle_pin("Mesh");
+        eframe::set_value(&mut storage, STORAGE_KEY, &current);
+        let saved = storage.get_string(STORAGE_KEY).unwrap();
+        let start = saved.find(",pinned_commands:").unwrap();
+        let end = start + saved[start..].find(']').unwrap() + 1;
+        let old_format = format!("{}{}", &saved[..start], &saved[end..]);
+        assert!(!old_format.contains("pinned_commands"));
+        storage.set_string(STORAGE_KEY, old_format);
+
+        let loaded: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(loaded.pinned_commands, default_pins());
+        assert_eq!(loaded.pinned_commands.len(), 6);
     }
 
     #[test]

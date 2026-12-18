@@ -7,7 +7,7 @@
 //! hit test and the drawing use the same projection, so what is clicked is what is drawn.
 
 use egui::{
-    Align2, Area, Color32, Context, FontId, Frame, Id, Key, Modifiers, Order, Painter, Pos2, Rect,
+    Align2, Area, Color32, Context, FontId, Frame, Id, Key, Modifiers, Order, Painter, Pos2,
     RichText, Sense, Shape, Stroke, Vec2, vec2,
 };
 use glam::{Mat3, Quat, Vec3};
@@ -238,8 +238,6 @@ pub struct ViewCubePopup {
     at: Option<Pos2>,
     /// The frame it opened in: a click in that same frame must not close it again.
     opened_frame: u64,
-    /// Where it was drawn last frame (for clicks outside it).
-    rect: Option<Rect>,
 }
 
 impl ViewCubePopup {
@@ -252,13 +250,11 @@ impl ViewCubePopup {
     pub fn open(&mut self, at: Pos2, frame: u64) {
         self.at = Some(at);
         self.opened_frame = frame;
-        self.rect = None;
     }
 
     /// Closes the popup.
     pub fn close(&mut self) {
         self.at = None;
-        self.rect = None;
     }
 }
 
@@ -268,14 +264,15 @@ pub fn open_cube(app: &mut SimpleSimApp, ctx: &Context, at: Pos2) {
     app.view_cube.open(at, ctx.cumulative_frame_nr());
 }
 
-/// Space toggles the view cube at the pointer. Ignored while a text field has the
-/// keyboard. Esc is handled in [`show`] only when the popup is open.
+/// Space toggles the view cube at the pointer, unless any widget has the keyboard focus
+/// (a text field, or a focused button that Space would press). Esc closes the popup when
+/// it is open.
 pub fn handle_keys(app: &mut SimpleSimApp, ctx: &Context) {
     if app.view_cube.is_open() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         app.view_cube.close();
         return;
     }
-    if ctx.egui_wants_keyboard_input() {
+    if ctx.memory(|m| m.focused().is_some()) {
         return;
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
@@ -296,6 +293,11 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     let Some(at) = app.view_cube.at else {
         return;
     };
+    // A question or message on screen closes the popup rather than leaving it behind it.
+    if app.confirm.is_some() || app.error.is_some() {
+        app.view_cube.close();
+        return;
+    }
     let rot = app.view.camera.rot;
     let dark = app.settings.dark;
     let top_left = at - AREA / 2.0;
@@ -338,10 +340,8 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
                 .is_some_and(|p| !rect.contains(p));
         if outside {
             app.view_cube.close();
-            return;
         }
     }
-    app.view_cube.rect = Some(rect);
 }
 
 #[cfg(test)]

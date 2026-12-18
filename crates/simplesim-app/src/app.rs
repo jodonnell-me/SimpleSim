@@ -181,6 +181,10 @@ impl SimpleSimApp {
                 | Action::PlotVonMises
                 | Action::PlotDisplacement
                 | Action::PlotFactorOfSafety => self.run_action(action),
+                Action::ToggleSection => {
+                    let on = !self.view.section_on;
+                    self.view.set_section_on(on);
+                }
                 _ => {
                     if !editors::handle_action(self, action) {
                         self.status_note = action.not_connected_note();

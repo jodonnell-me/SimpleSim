@@ -6,8 +6,7 @@
 //! the project. Commands that are not connected yet are shown greyed, as on the toolbar.
 
 use egui::{
-    Area, Button, Context, Frame, Id, Key, Modifiers, Order, Pos2, Rect, RichText, TextEdit, Ui,
-    vec2,
+    Area, Button, Context, Frame, Id, Key, Modifiers, Order, Pos2, RichText, TextEdit, Ui, vec2,
 };
 use egui_phosphor::regular as icons;
 
@@ -67,7 +66,7 @@ pub fn commands() -> Vec<Command> {
     out.push(Command {
         label: "Section view",
         icon: icons::SQUARE_HALF,
-        action: None,
+        action: Some(Action::ToggleSection),
     });
     out.push(Command {
         label: "Probe",
@@ -121,8 +120,6 @@ pub struct ShortcutBox {
     at: Option<Pos2>,
     /// The frame it opened in: a click in that same frame must not close it again.
     opened_frame: u64,
-    /// Where it was drawn last frame (for clicks outside it).
-    rect: Option<Rect>,
     /// What is typed in the search box.
     search: String,
     /// Put the keyboard focus in the search box on the next frame.
@@ -139,7 +136,6 @@ impl ShortcutBox {
     pub fn open(&mut self, at: Pos2, frame: u64) {
         self.at = Some(at);
         self.opened_frame = frame;
-        self.rect = None;
         self.search.clear();
         self.focus_next = true;
     }
@@ -147,7 +143,6 @@ impl ShortcutBox {
     /// Closes the box.
     pub fn close(&mut self) {
         self.at = None;
-        self.rect = None;
     }
 }
 
@@ -191,6 +186,11 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     let Some(at) = app.shortcut_box.at else {
         return;
     };
+    // A question or message on screen closes the box rather than leaving it behind it.
+    if app.confirm.is_some() || app.error.is_some() {
+        app.shortcut_box.close();
+        return;
+    }
     let frame_nr = ctx.cumulative_frame_nr();
     let pins = app.settings.pinned_commands.clone();
     let focus = app.shortcut_box.focus_next;
@@ -277,10 +277,8 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
                 .is_some_and(|p| !rect.contains(p));
         if outside {
             app.shortcut_box.close();
-            return;
         }
     }
-    app.shortcut_box.rect = Some(rect);
 }
 
 /// One command row. Returns (clicked with the left button, right-clicked). Commands that
@@ -388,7 +386,9 @@ mod tests {
         let mut greyed = greyed_commands();
         greyed.sort_unstable();
         assert!(greyed.contains(&"Measure"));
-        assert!(greyed.contains(&"Section view"));
+        assert!(!greyed.contains(&"Section view"));
+        let section = commands().into_iter().find(|c| c.label == "Section view");
+        assert_eq!(section.and_then(|c| c.action), Some(Action::ToggleSection));
         assert!(greyed.contains(&"Probe"));
         assert!(!greyed.contains(&"Run"));
     }

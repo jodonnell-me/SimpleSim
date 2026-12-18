@@ -44,7 +44,7 @@ pub fn common_plots(dimensions: &[Dimension], fos_ok: bool) -> Vec<Plot> {
 
 /// "Shared scale: 0.0 – 25.9 MPa" for the bar above the panes. Both ends are written with
 /// the decimals of the larger end (as [`plots::format_value`] writes it), so a tiny low end
-/// reads "0.0", a visible rounding, never a bare "0" and never "2.08e-5" next to "25.9".
+/// reads "< 0.1" (see [`plots::range_ends`]), never "0" and never "2.08e-5" next to "25.9".
 /// Only an end that is exactly zero is written "0".
 pub fn scale_text(plot: Plot, range: [f64; 2]) -> String {
     let unit = match plot.unit() {
@@ -52,36 +52,9 @@ pub fn scale_text(plot: Plot, range: [f64; 2]) -> String {
         u => format!(" {u}"),
     };
     let capped = matches!(plot, Plot::FactorOfSafety | Plot::MeshQuality) && range[1] >= 10.0;
-    let [lo, hi] = range_ends(range);
+    let [lo, hi] = plots::range_ends(range);
     let hi = if capped { "≥ 10".to_string() } else { hi };
     format!("Shared scale: {lo} \u{2013} {hi}{unit}")
-}
-
-/// The two ends of a range as text with one shared number of decimals: those of the end
-/// with the larger size, at least one when an end that is not zero would round to zero.
-/// Very large or very small ranges (written in scientific notation) keep each end's own
-/// form.
-pub fn range_ends(range: [f64; 2]) -> [String; 2] {
-    let [lo, hi] = range;
-    let larger = if lo.abs() > hi.abs() { lo } else { hi };
-    let text = plots::format_value(larger);
-    if text.contains('e') || !lo.is_finite() || !hi.is_finite() {
-        return [plots::format_value(lo), plots::format_value(hi)];
-    }
-    let mut decimals = text.split_once('.').map_or(0, |(_, d)| d.len());
-    let rounds_to_zero = |v: f64| v != 0.0 && (v * 10f64.powi(decimals as i32)).round() == 0.0;
-    if decimals == 0 && (rounds_to_zero(lo) || rounds_to_zero(hi)) {
-        // "0.0" shows that a small value was rounded; "0" would read as exactly zero.
-        decimals = 1;
-    }
-    let write = |v: f64| {
-        if v == 0.0 {
-            "0".to_string()
-        } else {
-            format!("{v:.decimals$}")
-        }
-    };
-    [write(lo), write(hi)]
 }
 
 /// A pane's line under its study name: "Max 205 MPa · Max displacement 0.12 mm" (the
@@ -209,27 +182,27 @@ mod tests {
         // A tiny low end takes the larger end's decimals: rounded, never a bare "0".
         assert_eq!(
             scale_text(Plot::VonMises, [2.08e-5, 25.9]),
-            "Shared scale: 0.0 \u{2013} 25.9 MPa"
+            "Shared scale: < 0.1 \u{2013} 25.9 MPa"
         );
         assert_eq!(
             scale_text(Plot::VonMises, [2.08e-5, 210.0]),
-            "Shared scale: 0.0 \u{2013} 210.0 MPa"
+            "Shared scale: < 1 \u{2013} 210 MPa"
         );
         assert_eq!(
             scale_text(Plot::Displacement, [1.0e-6, 0.12]),
-            "Shared scale: 0.00 \u{2013} 0.12 mm"
+            "Shared scale: < 0.01 \u{2013} 0.12 mm"
         );
         assert_eq!(
-            range_ends([-50.3, 120.4]),
+            plots::range_ends([-50.3, 120.4]),
             ["-50".to_string(), "120".to_string()]
         );
         assert_eq!(
-            range_ends([28.0, 298.0]),
+            plots::range_ends([28.0, 298.0]),
             ["28".to_string(), "298".to_string()]
         );
         // Scientific ranges keep each end's own form.
         assert_eq!(
-            range_ends([1.0e-7, 2.5e-5]),
+            plots::range_ends([1.0e-7, 2.5e-5]),
             ["1e-7".to_string(), "2.5e-5".to_string()]
         );
         assert_eq!(

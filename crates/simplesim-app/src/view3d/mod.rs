@@ -73,6 +73,10 @@ pub enum ViewEvent {
         /// Where the ray hit the drawn surface (mm; deformed if the deformed shape is
         /// shown).
         point: [f64; 3],
+        /// The plotted value at the point when it is on a section view's cut face
+        /// (interpolated, so it matches the colour under the cursor); `None` on the
+        /// outer surface, where the value of `node` is used.
+        value: Option<f64>,
     },
 }
 
@@ -253,10 +257,10 @@ impl ViewState {
     /// The node under a screen position given in normalised device coordinates (x right,
     /// y up, both -1 to 1) for a view with the given width / height. Only while results
     /// are shown.
-    pub fn probe(&self, ndc: glam::Vec2, aspect: f32) -> Option<(usize, Vec3)> {
+    pub fn probe(&self, ndc: glam::Vec2, aspect: f32) -> Option<scene::ProbeHit> {
         let surface = self.gpu.results_surface.as_ref()?;
         let (origin, dir) = self.camera.ray(ndc, aspect);
-        surface.pick_node(origin, dir)
+        surface.pick_probe(origin, dir)
     }
 
     /// Forgets everything tied to the previous project (selection, results, clicks) and
@@ -475,6 +479,67 @@ mod tests {
                 "{style:?}: the cut changes the picture"
             );
         }
+    }
+
+    #[test]
+    fn edges_on_the_far_wall_are_hidden_behind_the_cut_face() {
+        use crate::screenshot::headless_device;
+        use crate::view3d::scene::test_data::box_display;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        // An edge across the bottom of the box (z = 0): with the cut at z = 15 the bottom is
+        // the far wall, seen from inside through the cut. Another on the outside of the
+        // +X wall below the cut, which stays visible.
+        let far = vec![[2.0, 2.0, 0.0], [8.0, 18.0, 0.0], [2.0, 18.0, 0.0]];
+        let near = vec![[10.0, 2.0, 3.0], [10.0, 18.0, 12.0]];
+        let with = |edge: &Vec<[f64; 3]>| {
+            let mut display = box_display();
+            display.edges.push(edge.clone());
+            PartDisplay::new(std::sync::Arc::new(display))
+        };
+        let draw = |part: &PartDisplay, from_above: bool| {
+            let input = ViewInput {
+                part: Some((PartId(1), part)),
+                symbols: &[],
+                dark: false,
+                message: None,
+            };
+            // Looking straight down: the first frame shows the part from the isometric
+            // corner, so turn the camera after it.
+            let mut v = ViewState::new();
+            v.set_section_from_text("z", part.bounding_box()).unwrap();
+            let mut renderer = render::Renderer::new(&device);
+            v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+            if from_above {
+                v.show_view(StandardView::Top);
+            }
+            let uniforms = v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+            renderer.draw(&device, &queue, [320, 240], &uniforms);
+            let (rgba, width, height) = renderer.read_pixels(&device, &queue).unwrap();
+            let image = crate::screenshot::Image {
+                width,
+                height,
+                rgba,
+            };
+            dark_pixels(&image)
+        };
+        let plain_part = PartDisplay::new(std::sync::Arc::new(box_display()));
+        let plain = draw(&plain_part, true);
+        assert_eq!(
+            draw(&with(&far), true),
+            plain,
+            "the far wall's edge shows through the cut face"
+        );
+        // The edge on the outside of the kept wall is still drawn (seen from the corner).
+        let corner_plain = draw(&plain_part, false);
+        let corner = draw(&with(&near), false);
+        assert!(corner > corner_plain + 10, "{corner} {corner_plain}");
     }
 
     #[test]

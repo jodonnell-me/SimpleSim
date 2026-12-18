@@ -193,9 +193,53 @@ pub fn slice_tet(
     }
 }
 
+/// Cuts element `e` and appends its cut face to `out`. The quick reject looks at all the
+/// element's nodes (for Tet10 the mid-edge nodes too).
+fn slice_element(
+    e: usize,
+    tets: &[[usize; 4]],
+    mid: &[[usize; 6]],
+    pos: &[Vec3],
+    values: &[f64],
+    plane: &SectionPlane,
+    out: &mut Vec<CapTri>,
+) {
+    let Some(&tet) = tets.get(e) else {
+        return;
+    };
+    let (n, d) = plane.normal_and_offset();
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    let mut see = |node: usize| {
+        if let Some(p) = pos.get(node) {
+            let v = n.dot(*p) - d;
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    };
+    tet.iter().for_each(|&node| see(node));
+    if let Some(m) = mid.get(e) {
+        m.iter().for_each(|&node| see(node));
+    }
+    // All on one side (a corner exactly on the plane counts as cut away, as in `slice_tet`).
+    if lo >= 0.0 || hi < 0.0 {
+        return;
+    }
+    match mid.get(e) {
+        Some(m) => {
+            for sub in tet10_sub_tets(tet, *m) {
+                slice_tet(sub, pos, values, plane, out);
+            }
+        }
+        None => slice_tet(tet, pos, values, plane, out),
+    }
+}
+
 /// Cuts a whole mesh: `tets` are the corner nodes of each element and `mid` the mid-edge
 /// nodes (empty for linear elements). `pos` are the node positions as drawn and `values`
-/// the plotted value at each node. Returns the cut face as triangles.
+/// the plotted value at each node. Returns the cut face as triangles. Looks at every
+/// element; for a plane that moves, [`slice_mesh_indexed`] looks only at the elements near
+/// the plane.
 pub fn slice_mesh(
     tets: &[[usize; 4]],
     mid: &[[usize; 6]],
@@ -203,40 +247,131 @@ pub fn slice_mesh(
     values: &[f64],
     plane: &SectionPlane,
 ) -> Vec<CapTri> {
-    let (n, d) = plane.normal_and_offset();
     let mut out = Vec::new();
-    for (e, &tet) in tets.iter().enumerate() {
-        // Quick reject: all four corners (and, for Tet10, mid-edge nodes lie between them
-        // for straight edges) on one side.
-        let mut lo = f32::INFINITY;
-        let mut hi = f32::NEG_INFINITY;
-        for &node in &tet {
-            if let Some(p) = pos.get(node) {
-                let v = n.dot(*p) - d;
-                lo = lo.min(v);
-                hi = hi.max(v);
+    for e in 0..tets.len() {
+        slice_element(e, tets, mid, pos, values, plane, &mut out);
+    }
+    out
+}
+
+/// For one axis, which elements lie across each slab of the model, so that a plane
+/// normal to the axis only has to look at the elements in its own slab. Built once per
+/// drawn shape (O(elements)); a query costs about the number of elements the plane
+/// really crosses instead of all of them.
+#[derive(Debug, Clone)]
+pub struct SliceIndex {
+    axis: Axis,
+    lo: f32,
+    inv_width: f32,
+    /// `start[b]..start[b + 1]` is the slice of `items` for slab `b`.
+    start: Vec<u32>,
+    /// Element numbers, ascending within a slab.
+    items: Vec<u32>,
+}
+
+impl SliceIndex {
+    /// Indexes the elements along `axis`. An element is listed in every slab its nodes
+    /// (mid-edge nodes included) reach into.
+    pub fn build(tets: &[[usize; 4]], mid: &[[usize; 6]], pos: &[Vec3], axis: Axis) -> Self {
+        let k = axis.index();
+        let coord = |n: usize| pos.get(n).map(|p| p[k]);
+        let extent = |e: usize| -> Option<(f32, f32)> {
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for &n in tets.get(e)?.iter().chain(mid.get(e).into_iter().flatten()) {
+                let c = coord(n)?;
+                lo = lo.min(c);
+                hi = hi.max(c);
             }
+            Some((lo, hi))
+        };
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for p in pos {
+            lo = lo.min(p[k]);
+            hi = hi.max(p[k]);
         }
-        if let Some(m) = mid.get(e) {
-            for &node in m {
-                if let Some(p) = pos.get(node) {
-                    let v = n.dot(*p) - d;
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+        if !(lo.is_finite() && hi.is_finite()) || tets.is_empty() {
+            return Self {
+                axis,
+                lo: 0.0,
+                inv_width: 0.0,
+                start: vec![0, 0],
+                items: Vec::new(),
+            };
+        }
+        // About four slabs per element across the model, so an element spans one or two.
+        let slabs = ((tets.len() as f32).cbrt() * 4.0).clamp(1.0, 4096.0) as usize;
+        let width = ((hi - lo) / slabs as f32).max(f32::MIN_POSITIVE);
+        let inv_width = 1.0 / width;
+        let slab = |c: f32| (((c - lo) * inv_width).max(0.0) as usize).min(slabs - 1);
+        // Count, then fill (two passes, so no per-slab vectors).
+        let mut start = vec![0u32; slabs + 1];
+        for e in 0..tets.len() {
+            if let Some((a, b)) = extent(e) {
+                for s in slab(a)..=slab(b) {
+                    start[s + 1] += 1;
                 }
             }
         }
-        if lo >= 0.0 || hi < 0.0 {
-            continue;
+        for s in 0..slabs {
+            start[s + 1] += start[s];
         }
-        match mid.get(e) {
-            Some(m) => {
-                for sub in tet10_sub_tets(tet, *m) {
-                    slice_tet(sub, pos, values, plane, &mut out);
+        let mut next = start.clone();
+        let mut items = vec![0u32; start[slabs] as usize];
+        for e in 0..tets.len() {
+            if let Some((a, b)) = extent(e) {
+                for s in slab(a)..=slab(b) {
+                    items[next[s] as usize] = e as u32;
+                    next[s] += 1;
                 }
             }
-            None => slice_tet(tet, pos, values, plane, &mut out),
         }
+        Self {
+            axis,
+            lo,
+            inv_width,
+            start,
+            items,
+        }
+    }
+
+    /// The axis this index is for.
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    /// The elements that may be cut by the plane at `coord` along the axis (a few more
+    /// than are really cut; the exact test is made on each), in ascending order.
+    fn candidates(&self, coord: f32) -> &[u32] {
+        let slabs = self.start.len().saturating_sub(1);
+        if slabs == 0 {
+            return &[];
+        }
+        let s = (((coord - self.lo) * self.inv_width).max(0.0) as usize).min(slabs - 1);
+        &self.items[self.start[s] as usize..self.start[s + 1] as usize]
+    }
+}
+
+/// Like [`slice_mesh`], but only looks at the elements `index` lists near the plane. The
+/// index must be built for the plane's axis and the same `pos`; the cut face is the same
+/// triangles, in the same order, as [`slice_mesh`] gives.
+pub fn slice_mesh_indexed(
+    tets: &[[usize; 4]],
+    mid: &[[usize; 6]],
+    pos: &[Vec3],
+    values: &[f64],
+    plane: &SectionPlane,
+    index: &SliceIndex,
+) -> Vec<CapTri> {
+    if index.axis() != plane.axis {
+        return slice_mesh(tets, mid, pos, values, plane);
+    }
+    let mut out = Vec::new();
+    // An element reaches every slab between its lowest and highest node, so the plane's
+    // own slab lists every element it can cut (an element that only touches the plane
+    // within rounding would give no area anyway).
+    for &e in index.candidates(plane.offset) {
+        slice_element(e as usize, tets, mid, pos, values, plane, &mut out);
     }
     out
 }
@@ -433,6 +568,61 @@ mod tests {
         let cap = slice_mesh(&[[0, 1, 2, 3]], &[mid], &pos, &values, &plane(Axis::Z, 6.0));
         let total: f32 = cap.iter().map(tri_area).sum();
         assert!((total - 0.5 * 4.0 * 4.0).abs() < 1e-3, "{total}");
+    }
+
+    #[test]
+    fn the_indexed_slice_gives_the_same_cut_face_as_the_full_slice() {
+        let (tets, pos) = box_mesh(5, 6, 7, 5.0);
+        let values: Vec<f64> = pos.iter().map(|p| field(*p)).collect();
+        for axis in Axis::ALL {
+            let index = SliceIndex::build(&tets, &[], &pos, axis);
+            for offset in [-3.0, 0.0, 2.5, 5.0, 7.7, 12.5, 17.0, 29.9, 35.0, 99.0] {
+                for flip in [false, true] {
+                    let p = SectionPlane { axis, offset, flip };
+                    let full = slice_mesh(&tets, &[], &pos, &values, &p);
+                    let fast = slice_mesh_indexed(&tets, &[], &pos, &values, &p, &index);
+                    assert_eq!(full, fast, "{axis:?} {offset} flip={flip}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_index_lists_far_fewer_elements_than_the_mesh_has() {
+        let (tets, pos) = box_mesh(20, 20, 20, 1.0);
+        let index = SliceIndex::build(&tets, &[], &pos, Axis::X);
+        let near = index.candidates(10.5).len();
+        assert!(near * 5 < tets.len(), "{near} of {}", tets.len());
+    }
+
+    #[test]
+    fn a_quadratic_mesh_is_indexed_with_its_mid_edge_nodes() {
+        let c = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(0.0, 10.0, 0.0),
+            Vec3::new(0.0, 0.0, 10.0),
+        ];
+        let mut pos = c.to_vec();
+        let mut mid = [0usize; 6];
+        for (i, e) in TET_EDGES.iter().enumerate() {
+            mid[i] = pos.len();
+            pos.push((c[e[0]] + c[e[1]]) * 0.5);
+        }
+        let values: Vec<f64> = pos.iter().map(|p| field(*p)).collect();
+        let tets = [[0, 1, 2, 3]];
+        for axis in Axis::ALL {
+            let index = SliceIndex::build(&tets, &[mid], &pos, axis);
+            let p = SectionPlane {
+                axis,
+                offset: 3.0,
+                flip: false,
+            };
+            assert_eq!(
+                slice_mesh(&tets, &[mid], &pos, &values, &p),
+                slice_mesh_indexed(&tets, &[mid], &pos, &values, &p, &index)
+            );
+        }
     }
 
     #[test]

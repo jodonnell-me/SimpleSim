@@ -322,8 +322,8 @@ impl SimpleSimApp {
         // Probe clicks come from the 3D view; keep every other event for the editors.
         for event in self.view.take_events() {
             match event {
-                crate::view3d::ViewEvent::NodeProbe { node, point } => {
-                    self.results.set_probe(node, point);
+                crate::view3d::ViewEvent::NodeProbe { node, point, value } => {
+                    self.results.set_probe(node, point, value);
                 }
                 other => self.view.push_event(other),
             }

@@ -136,6 +136,8 @@ Section settings are per session (display settings, not saved with the project).
 - While the section is on, hovering or clicking the cut face of a part does not pick the
   far wall behind it; faces seen from behind cannot be picked.
 - Checking it without a window: `SIMPLESIM_SECTION=z simplesim --screenshot out.bmp file`
+  (screenshots draw the legend; add `SIMPLESIM_DEFORMED=1` to show the deformed shape and
+  its "Shown N× larger" label, otherwise true size)
   (also `x=12.5`, `-y`; add `--run` to cut the results). The `--screenshot` option itself is
   described in docs/STATUS.md (PR #29); `SIMPLESIM_STYLE=wireframe|mesh|shaded|edges` sets
   the display style the same way.

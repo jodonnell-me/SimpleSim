@@ -360,6 +360,92 @@ pub const RESIDUAL_LIMIT: f64 = 1e-6;
 /// Largest force imbalance (fraction of the load) that counts as balanced.
 pub const FORCE_BALANCE_LIMIT: f64 = 1e-3;
 
+/// Largest share of the load the soft springs may carry before the checks warn: 1e-3
+/// (0.1 %), the same as [`FORCE_BALANCE_LIMIT`]. The spring forces are an extra load on
+/// the part that the user did not apply; when they are at most 0.1 % of the applied load
+/// they change the stresses by about that much or less, the same accuracy the force
+/// balance check accepts.
+pub const SOFT_SPRING_SHARE_LIMIT: f64 = 1e-3;
+
+/// Largest share of the load the three hold points of inertia relief may take before the
+/// checks warn: 1e-6, the same as [`RESIDUAL_LIMIT`]. With the loads balanced by the
+/// part's inertia their reactions are zero up to round-off.
+pub const INERTIA_SUPPORT_LIMIT: f64 = 1e-6;
+
+/// How a part without enough fixtures was held in a run (see
+/// [`crate::FreeParts`]). Not saved with the project.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FreePartsUsed {
+    /// Weak springs to the ground at every node.
+    SoftSprings {
+        /// The force the springs take, as a share of the applied load (sum of the spring
+        /// force magnitudes at the nodes / sum of the applied nodal force magnitudes); a
+        /// fraction, OK up to [`SOFT_SPRING_SHARE_LIMIT`].
+        spring_share: f64,
+    },
+    /// The loads balanced by the part's own inertia, held at three points (3-2-1).
+    InertiaRelief {
+        /// The force the three hold points take, as a share of the applied load (a
+        /// fraction, OK up to [`INERTIA_SUPPORT_LIMIT`]).
+        support_share: f64,
+        /// The part's acceleration at its centre of mass (mm/s², world axes).
+        acceleration: Point,
+        /// The part's angular acceleration (rad/s², world axes).
+        angular_acceleration: Point,
+    },
+}
+
+impl FreePartsUsed {
+    /// True when the springs or hold points take no more than their limit.
+    pub fn ok(&self) -> bool {
+        match *self {
+            Self::SoftSprings { spring_share } => spring_share <= SOFT_SPRING_SHARE_LIMIT,
+            Self::InertiaRelief { support_share, .. } => support_share <= INERTIA_SUPPORT_LIMIT,
+        }
+    }
+
+    /// The check line for this run (always shown: the owner asked that every run with
+    /// soft springs or inertia relief says so).
+    pub fn line(&self) -> CheckLine {
+        match *self {
+            Self::SoftSprings { spring_share } if self.ok() => CheckLine {
+                ok: true,
+                text: format!(
+                    "\u{2713} Soft springs on \u{2014} results assume the part is held only by weak \
+                     springs. They take {:.4} % of the load.",
+                    spring_share * 100.0
+                ),
+            },
+            Self::SoftSprings { spring_share } => CheckLine {
+                ok: false,
+                text: format!(
+                    "\u{26a0} Soft springs on \u{2014} results assume the part is held only by weak \
+                     springs, but they take {:.3} % of the load, so the loads do not balance. \
+                     Add fixtures that hold the part, or use inertia relief.",
+                    spring_share * 100.0
+                ),
+            },
+            Self::InertiaRelief { support_share, .. } if self.ok() => CheckLine {
+                ok: true,
+                text: format!(
+                    "\u{2713} Inertia relief on \u{2014} the loads are balanced by the part's own \
+                     inertia (it accelerates as a rigid body). The three hold points take \
+                     {:.4} % of the load.",
+                    support_share * 100.0
+                ),
+            },
+            Self::InertiaRelief { support_share, .. } => CheckLine {
+                ok: false,
+                text: format!(
+                    "\u{26a0} Inertia relief on \u{2014} but the three hold points take {:.4} % of \
+                     the load, so the inertia does not balance the loads. Check the loads.",
+                    support_share * 100.0
+                ),
+            },
+        }
+    }
+}
+
 /// One line of the solve checks, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckLine {
@@ -380,6 +466,9 @@ pub struct SolveChecks {
     /// cancel, is judged against the forces it really applies), as a fraction (not a
     /// percentage); OK up to [`FORCE_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %).
     pub force_balance: f64,
+    /// Soft springs or inertia relief, when the study used one ("Parts without enough
+    /// fixtures"); `None` for a part held by its fixtures only.
+    pub free_parts: Option<FreePartsUsed>,
 }
 
 impl SolveChecks {
@@ -395,7 +484,7 @@ impl SolveChecks {
 
     /// True if every check passed.
     pub fn all_ok(&self) -> bool {
-        self.balance_ok() && self.residual_ok()
+        self.balance_ok() && self.residual_ok() && self.free_parts.is_none_or(|f| f.ok())
     }
 
     /// One plain-English line per check: force balance first, then solver accuracy.
@@ -434,7 +523,9 @@ impl SolveChecks {
                 ),
             }
         };
-        vec![balance, accuracy]
+        let mut lines = vec![balance, accuracy];
+        lines.extend(self.free_parts.map(|f| f.line()));
+        lines
     }
 }
 
@@ -928,10 +1019,56 @@ mod tests {
     }
 
     #[test]
+    fn free_parts_lines_always_say_which_method_was_used() {
+        let soft = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings { spring_share: 2e-5 }),
+            ..Default::default()
+        };
+        assert!(soft.all_ok());
+        let lines = soft.lines();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].ok);
+        assert!(lines[2].text.starts_with(
+            "\u{2713} Soft springs on \u{2014} results assume the part is held only by weak springs."
+        ));
+        assert!(
+            lines[2].text.contains("0.0020 % of the load"),
+            "{}",
+            lines[2].text
+        );
+        let heavy = SolveChecks {
+            free_parts: Some(FreePartsUsed::SoftSprings { spring_share: 0.02 }),
+            ..Default::default()
+        };
+        assert!(!heavy.all_ok());
+        assert!(heavy.lines()[2].text.contains("2.000 % of the load"));
+        let relief = SolveChecks {
+            free_parts: Some(FreePartsUsed::InertiaRelief {
+                support_share: 1e-14,
+                acceleration: [0.0; 3],
+                angular_acceleration: [0.0; 3],
+            }),
+            ..Default::default()
+        };
+        assert!(relief.all_ok());
+        assert!(relief.lines()[2].text.contains("Inertia relief on"));
+        let bad = SolveChecks {
+            free_parts: Some(FreePartsUsed::InertiaRelief {
+                support_share: 1e-3,
+                acceleration: [0.0; 3],
+                angular_acceleration: [0.0; 3],
+            }),
+            ..Default::default()
+        };
+        assert!(!bad.all_ok() && !bad.lines()[2].ok);
+    }
+
+    #[test]
     fn solve_check_wording() {
         let ok = SolveChecks {
             residual: 3e-12,
             force_balance: 0.0,
+            ..Default::default()
         };
         assert!(ok.all_ok());
         let lines = ok.lines();
@@ -945,6 +1082,7 @@ mod tests {
         let bad = SolveChecks {
             residual: 3e-4,
             force_balance: 0.01,
+            ..Default::default()
         };
         assert!(!bad.all_ok());
         let lines = bad.lines();
@@ -961,6 +1099,7 @@ mod tests {
         let nan = SolveChecks {
             residual: f64::NAN,
             force_balance: f64::NAN,
+            ..Default::default()
         };
         assert!(!nan.all_ok());
     }

@@ -659,7 +659,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 7);
+        assert_eq!(Plot::ALL.len(), 8);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }

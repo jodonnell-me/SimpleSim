@@ -60,9 +60,11 @@ Final window layout (adjustable later), only the M1 buttons active.
       from M4; 0.4.0 already applies it to the stress checks, export and mesh quality
 
 ## M5 — Studies
-- [ ] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag
-- [ ] Compare studies side by side
-- [ ] Automatic re-run after changes (when the last run took ≤10 s)
+Done in 0.5.0 (owner decisions 2026-12-18: one manager for 2D and 3D, only Material links
+between them; Compare without a difference plot; automatic re-run on by default).
+- [x] Study manager (Ansys-style cells), link by drag, copy by Ctrl+drag
+- [x] Compare studies side by side
+- [x] Automatic re-run after changes (when the last run took ≤10 s)
 
 ## M6 — Full static feature set
 - [ ] Fixtures: hinge, prescribed displacement, elastic support

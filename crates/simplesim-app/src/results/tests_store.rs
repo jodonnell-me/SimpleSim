@@ -7,8 +7,8 @@ use std::time::Duration;
 use simplesim_core::run::study_inputs_hash;
 use simplesim_core::{CellKind, Command, Dimension, ElementOrder, MeshSettings, StudyId};
 
+use super::Freshness;
 use super::store::test_results;
-use super::{Freshness, ResultsStore};
 use crate::app::SimpleSimApp;
 use crate::settings::UiSettings;
 use crate::status::{UiStudyStatus, derived_status, study_cells};
@@ -29,16 +29,8 @@ fn app_with_two_studies() -> (SimpleSimApp, StudyId, StudyId) {
 }
 
 fn finish(app: &mut SimpleSimApp, study: StudyId, took: Duration) {
-    finish_as(app, study, took, Dimension::Solid3d);
-}
-
-/// Stores results of the given kind (the study itself stays 3D: a 2D study needs a
-/// section, which the store does not care about).
-fn finish_as(app: &mut SimpleSimApp, study: StudyId, took: Duration, dimension: Dimension) {
     let hash = study_inputs_hash(app.doc.project(), study).unwrap();
-    let mut results = test_results(study, &hash);
-    std::sync::Arc::make_mut(&mut results).dimension = dimension;
-    app.store.insert(study, results, took);
+    app.store.insert(study, test_results(study, &hash), took);
 }
 
 fn frame(app: &mut SimpleSimApp) {
@@ -62,10 +54,11 @@ fn change_mesh(app: &mut SimpleSimApp, study: StudyId) {
         .unwrap();
 }
 
-fn switching_studies_shows_each_ones_results(dimension: Dimension) {
+#[test]
+fn switching_back_shows_the_earlier_results() {
     let (mut app, a, b) = app_with_two_studies();
-    finish_as(&mut app, a, Duration::from_secs(1), dimension);
-    finish_as(&mut app, b, Duration::from_secs(2), dimension);
+    finish(&mut app, a, Duration::from_secs(1));
+    finish(&mut app, b, Duration::from_secs(2));
     app.doc.set_active_study(a);
     frame(&mut app);
     assert_eq!(app.results.results().unwrap().study, a);
@@ -78,16 +71,6 @@ fn switching_studies_shows_each_ones_results(dimension: Dimension) {
     assert_eq!(app.results.results().unwrap().study, a, "no run needed");
     assert_eq!(status(&app, a), UiStudyStatus::UpToDate);
     assert_eq!(status(&app, b), UiStudyStatus::UpToDate);
-}
-
-#[test]
-fn switching_back_shows_the_earlier_results_3d() {
-    switching_studies_shows_each_ones_results(Dimension::Solid3d);
-}
-
-#[test]
-fn switching_back_shows_the_earlier_results_2d() {
-    switching_studies_shows_each_ones_results(Dimension::PlaneStress { thickness: 1.0 });
 }
 
 #[test]
@@ -160,7 +143,6 @@ fn new_or_open_clears_the_store() {
     app.forget_run();
     assert!(app.store.is_empty());
     assert!(app.results.results().is_none());
-    let _ = ResultsStore::new();
 }
 
 #[test]

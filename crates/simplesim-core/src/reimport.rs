@@ -255,6 +255,9 @@ pub struct ReimportReport {
     pub sections_to_plane: Vec<String>,
     /// Sections of the part whose 2D shape (edges) is not updated by this re-import.
     pub sections_kept: Vec<String>,
+    /// Material cells whose material direction came from a face that is gone: they keep
+    /// their directions as they were.
+    pub orientations_kept: Vec<String>,
     /// Plain-English reasons why sections keep their old 2D shape, one line each (set
     /// by a caller that tried to compute new edges, for example with
     /// `simplesim_mesh::reimport_sections`). When not empty, these lines replace the
@@ -265,7 +268,9 @@ pub struct ReimportReport {
 impl ReimportReport {
     /// True when re-importing changes nothing that uses the faces.
     pub fn nothing_lost(&self) -> bool {
-        self.changed.is_empty() && self.sections_to_plane.is_empty()
+        self.changed.is_empty()
+            && self.sections_to_plane.is_empty()
+            && self.orientations_kept.is_empty()
     }
 
     /// The report as plain-English lines, for the app dialog and the command line.
@@ -310,6 +315,12 @@ impl ReimportReport {
             out.push(format!(
                 "Section '{s}' was cut on a flat face that is gone. It now uses a cutting \
                  plane at the same place."
+            ));
+        }
+        for c in &self.orientations_kept {
+            out.push(format!(
+                "Material cell '{c}' took its material direction from a face that is gone. \
+                 It keeps the same direction; pick a face again to change it."
             ));
         }
         out.extend(self.kept_reasons.iter().cloned());
@@ -444,7 +455,21 @@ pub fn plan(
             sections_kept.push(s.name.clone());
         }
     }
+    let orientations_kept = project
+        .material_cells
+        .iter()
+        .filter(|c| match c.orientation.source {
+            OrientationSource::Face {
+                part: p,
+                face: Some(f),
+                ..
+            } => p == part && matching.new_id(f).is_none(),
+            _ => false,
+        })
+        .map(|c| c.name.clone())
+        .collect();
     Some(ReimportReport {
+        orientations_kept,
         part_name: old.name.clone(),
         faces_before: old.faces.len(),
         faces_after: new_faces.len(),
@@ -631,6 +656,49 @@ pub(crate) fn replace_part_geometry(
         target.step = step.clone();
         target.faces = Arc::new(faces.to_vec());
     }
+
+    // Material directions picked on a face follow the face; if it is gone they keep
+    // their vectors (Project::warnings says so).
+    let mut direction_cells = Vec::new();
+    for i in 0..p.material_cells.len() {
+        let OrientationSource::Face {
+            part: on,
+            face: Some(f),
+            normal_is,
+            other,
+        } = p.material_cells[i].orientation.source
+        else {
+            continue;
+        };
+        if on != part {
+            continue;
+        }
+        let before = p.material_cells[i].orientation.clone();
+        let source = OrientationSource::Face {
+            part,
+            face: m.new_id(f),
+            normal_is,
+            other,
+        };
+        let after = match m.new_id(f) {
+            Some(_) => crate::orthotropic::resolve_orientation(p, &source).map_err(|e| {
+                CommandError::Rejected(format!(
+                    "Material cell '{}': {e} Set its material direction again first, then \
+                     replace the part.",
+                    p.material_cells[i].name
+                ))
+            })?,
+            None => MaterialOrientation {
+                source,
+                ..before.clone()
+            },
+        };
+        if after != before && crate::command::cell_is_orthotropic(p, p.material_cells[i].id) {
+            direction_cells.push(p.material_cells[i].id);
+        }
+        p.material_cells[i].orientation = after;
+    }
+
     if !changed && sections.is_empty() {
         return Ok(Vec::new());
     }
@@ -642,7 +710,11 @@ pub(crate) fn replace_part_geometry(
         .collect();
     Ok(p.studies
         .iter()
-        .filter(|s| s.part == Some(part) || s.section.is_some_and(|x| part_sections.contains(&x)))
+        .filter(|s| {
+            s.part == Some(part)
+                || s.section.is_some_and(|x| part_sections.contains(&x))
+                || direction_cells.contains(&s.material_cell)
+        })
         .map(|s| s.id)
         .collect())
 }

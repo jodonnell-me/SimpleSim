@@ -209,6 +209,7 @@ fn build(model: &Model) -> Result<Built, String> {
         &mut s,
         Command::AddMaterial {
             material: Material {
+                orthotropic: None,
                 id: MaterialId(0),
                 name: format!("{} material", model.name),
                 youngs_modulus: model.youngs_modulus,

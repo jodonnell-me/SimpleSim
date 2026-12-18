@@ -31,6 +31,7 @@ fn edge(id: u32) -> SectionEdge {
 
 fn steel() -> Material {
     Material {
+        orthotropic: None,
         id: MaterialId(0),
         name: "Steel AISI 1020".into(),
         youngs_modulus: 200_000.0,

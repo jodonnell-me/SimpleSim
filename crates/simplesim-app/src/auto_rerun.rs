@@ -371,6 +371,8 @@ pub fn run_menu(app: &mut SimpleSimApp, ui: &mut egui::Ui) {
             }
             ui.separator();
             ui.checkbox(&mut app.settings.auto_rerun, SWITCH_LABEL);
+            ui.separator();
+            crate::layout::free_parts::menu(app, ui);
         },
     );
 }

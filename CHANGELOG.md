@@ -3,6 +3,8 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- Results can be read at points, along a line or a chain of points, as **section forces** (axial force, two shear forces, torque and two bending moments at evenly spaced cuts between two points: the numbers behind the shear and moment diagrams) and as **hot spots** (the 5 highest values, at least 5 % of the part size apart, with the nearest face or edge). Points outside the part give no value, never 0. 2D studies give the axial force, in-plane shear and in-plane bending (plane strain per 1 mm of thickness); axisymmetric studies do not have section forces yet and say so. Iso-surfaces, iso-lines and clip masks are ready for the Iso / clip view. The window parts come later.
+- Command line: `simplesim-cli results <file.ssim> point:X,Y,Z | path:X,Y,Z:X,Y,Z | section:X,Y,Z:X,Y,Z | hot-spots` with `--field`, `--count` and `--study`. MCP server: tools `sample_points`, `sample_path`, `section_forces` and `hot_spots` (every number with its unit). These are views: the project does not change.
 - Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
 
 ## v0.5.0 — M5 Studies (2026-12-18)

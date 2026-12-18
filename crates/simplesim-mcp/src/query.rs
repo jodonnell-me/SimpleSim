@@ -1,0 +1,317 @@
+//! Results query tools (issue #156): read a result at points, along a path, the section
+//! forces between two points and the hot spots. These are views of the last run: they
+//! change nothing in the project (no command, no undo step). Every number carries its
+//! unit; inside SimpleSim everything is mm, N, MPa.
+
+use crate::tools::{
+    State, ToolResult, present, quantity_schema, study_id, study_schema, tool, vector_schema,
+};
+use crate::units::{quantity, shown, shown_vec, vector};
+use serde_json::{Value, json};
+use simplesim_core::hot_spots::{Extreme, hot_spots};
+use simplesim_core::model::Dimension;
+use simplesim_core::results_sampling::{PathSpec, ResultField, sample_path, sample_points};
+use simplesim_core::section_forces::section_forces;
+use simplesim_core::{DisplayUnits, Quantity};
+
+fn field_schema() -> Value {
+    let keys: Vec<&str> = ResultField::ALL.iter().map(|f| f.key()).collect();
+    json!({
+        "type": "string",
+        "enum": keys,
+        "description": "The result: von_mises (default), displacement, ux, uy, uz, sxx, syy, szz, sxy, syz, szx, p1, p2, p3, tresca, hoop (axisymmetric only) or factor_of_safety.",
+    })
+}
+
+fn points_schema(what: &str) -> Value {
+    json!({"type": "array", "items": vector_schema(what)})
+}
+
+/// The tools of this module, for `tools/list`.
+pub(crate) fn definitions() -> Vec<Value> {
+    vec![
+        tool(
+            "sample_points",
+            "Reads a result of the last run at points. A point outside the part has no value (null), never 0. 2D studies: the point is taken into the 2D plane (axisymmetric: its distance from the axis). Changes nothing.",
+            json!({
+                "study": study_schema(),
+                "field": field_schema(),
+                "points": points_schema("A point"),
+            }),
+            &["points"],
+        ),
+        tool(
+            "sample_path",
+            "Reads a result of the last run along a straight line from start to end (or along a chain of points), with evenly spaced points; gives the distance along the path and the value. Points outside the part have no value (gaps), never 0. Changes nothing.",
+            json!({
+                "study": study_schema(),
+                "field": field_schema(),
+                "start": vector_schema("Start of the line"),
+                "end": vector_schema("End of the line"),
+                "points": points_schema("A corner of the path (instead of start and end)"),
+                "count": {"type": "integer", "description": "Number of points, at least 2 (default 50)."},
+            }),
+            &[],
+        ),
+        tool(
+            "section_forces",
+            "Cuts the part at evenly spaced stations from start to end, each cut square to the line, and gives the force and moment carried across each cut: axial force (positive = tension), two shear forces, torque and two bending moments about the cut's centre, in the cut's axes (axis_2 is world Z made square to the line, or world X for a vertical line; axis_1 = axis_2 x line). These are what the part beyond the cut puts on the part before it. 2D: only axial force, in-plane shear (shear_1) and in-plane bending (bending_2); plane strain gives values per 1 mm of thickness; axisymmetric studies are refused. Changes nothing.",
+            json!({
+                "study": study_schema(),
+                "start": vector_schema("Start point"),
+                "end": vector_schema("End point"),
+                "stations": {"type": "integer", "description": "Number of cuts, both ends included (default 11)."},
+            }),
+            &["start", "end"],
+        ),
+        tool(
+            "hot_spots",
+            "Finds the highest values of a result (lowest for the factor of safety), at least a distance apart (default 5 % of the part size), with their position and the nearest face (3D) or edge (2D). Sorted hottest first. Changes nothing.",
+            json!({
+                "study": study_schema(),
+                "field": field_schema(),
+                "count": {"type": "integer", "description": "How many hot spots (default 5)."},
+                "separation": quantity_schema("The smallest distance between hot spots"),
+                "smallest": {"type": "boolean", "description": "Look for the lowest values instead of the highest (default: true for factor_of_safety, false otherwise)."},
+            }),
+            &[],
+        ),
+    ]
+}
+
+/// Runs one tool of this module; `None` if `name` is not one of them.
+pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> Option<ToolResult> {
+    Some(match name {
+        "sample_points" => tool_sample_points(state, args),
+        "sample_path" => tool_sample_path(state, args),
+        "section_forces" => tool_section_forces(state, args),
+        "hot_spots" => tool_hot_spots(state, args),
+        _ => return None,
+    })
+}
+
+fn field_arg(args: &Value) -> Result<ResultField, String> {
+    match present(args, "field") {
+        None => Ok(ResultField::VonMises),
+        Some(Value::String(key)) => ResultField::from_key(key).ok_or_else(|| {
+            let keys: Vec<&str> = ResultField::ALL.iter().map(|f| f.key()).collect();
+            format!("Unknown result '{key}'. Use one of: {}.", keys.join(", "))
+        }),
+        Some(_) => Err("\"field\" must be text, e.g. \"von_mises\".".into()),
+    }
+}
+
+fn count_arg(args: &Value, key: &str, default: usize) -> Result<usize, String> {
+    match present(args, key) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("\"{key}\" must be a whole number.")),
+    }
+}
+
+fn point_list(args: &Value, key: &str) -> Result<Option<Vec<[f64; 3]>>, String> {
+    let Some(list) = present(args, key) else {
+        return Ok(None);
+    };
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("\"{key}\" must be a list of points."))?;
+    list.iter()
+        .map(|p| vector(p, Quantity::Length, "a point").map(|v| v.to_array()))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn point_arg(args: &Value, key: &str, what: &str) -> Result<[f64; 3], String> {
+    let v = present(args, key).ok_or_else(|| format!("\"{key}\" is missing."))?;
+    Ok(vector(v, Quantity::Length, what)?.to_array())
+}
+
+/// A field value in display units; a value that is not finite is `null` with a note.
+fn field_value(units: DisplayUnits, field: ResultField, v: f64) -> Value {
+    let unit = field.quantity().map_or("", |q| units.unit_label(q));
+    if v.is_infinite() {
+        return json!({"value": null, "unit": unit, "note": "No limit: there is no stress here."});
+    }
+    if v.is_nan() {
+        return json!({"value": null, "unit": unit, "note": "Not a number."});
+    }
+    match field.quantity() {
+        Some(q) => shown(units, q, v),
+        None => json!({"value": v, "unit": ""}),
+    }
+}
+
+fn tool_sample_points(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let field = field_arg(args)?;
+    let points = point_list(args, "points")?
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "Give the points with \"points\".".to_string())?;
+    let results = state.fresh_results(study)?;
+    let units = state.units();
+    let values = sample_points(results, field, &points)?;
+    let outside = values.iter().filter(|v| v.is_none()).count();
+    let samples: Vec<Value> = points
+        .iter()
+        .zip(&values)
+        .map(|(p, v)| {
+            json!({
+                "point": shown_vec(units, Quantity::Length, *p),
+                "value": v.map(|v| field_value(units, field, v)),
+            })
+        })
+        .collect();
+    let message = format!(
+        "{} at {} point(s); {} outside the part.",
+        field.label(),
+        points.len(),
+        outside
+    );
+    Ok((
+        message,
+        json!({"field": field.key(), "label": field.label(), "samples": samples}),
+    ))
+}
+
+fn tool_sample_path(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let field = field_arg(args)?;
+    let count = count_arg(args, "count", 50)?;
+    let path = match point_list(args, "points")? {
+        Some(points) => PathSpec::Polyline { points, count },
+        None => PathSpec::Line {
+            a: point_arg(args, "start", "the start")?,
+            b: point_arg(args, "end", "the end")?,
+            count,
+        },
+    };
+    let results = state.fresh_results(study)?;
+    let units = state.units();
+    let samples = sample_path(results, field, &path)?;
+    let gaps = samples.iter().filter(|s| s.value.is_none()).count();
+    let rows: Vec<Value> = samples
+        .iter()
+        .map(|s| {
+            json!({
+                "distance": shown(units, Quantity::Length, s.distance),
+                "point": shown_vec(units, Quantity::Length, s.point),
+                "value": s.value.map(|v| field_value(units, field, v)),
+            })
+        })
+        .collect();
+    let message = format!(
+        "{} along the path at {} points; {} outside the part (gaps).",
+        field.label(),
+        samples.len(),
+        gaps
+    );
+    Ok((
+        message,
+        json!({"field": field.key(), "label": field.label(), "samples": rows}),
+    ))
+}
+
+fn tool_section_forces(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let a = point_arg(args, "start", "the start")?;
+    let b = point_arg(args, "end", "the end")?;
+    let stations = count_arg(args, "stations", 11)?;
+    let results = state.fresh_results(study)?;
+    let units = state.units();
+    let note = match results.dimension {
+        Dimension::PlaneStrain => Some("Plane strain: forces and moments per 1 mm of thickness."),
+        Dimension::PlaneStress { .. } => {
+            Some("Plane stress: forces and moments of the whole plate thickness.")
+        }
+        _ => None,
+    };
+    let cuts = section_forces(results, a, b, stations)?;
+    let force = |v: f64| shown(units, Quantity::Force, v);
+    let moment = |v: f64| shown(units, Quantity::Moment, v);
+    let rows: Vec<Value> = cuts
+        .iter()
+        .map(|st| {
+            let base = json!({
+                "distance": shown(units, Quantity::Length, st.distance),
+                "point": shown_vec(units, Quantity::Length, st.point),
+            });
+            let Some(f) = st.forces else {
+                let mut row = base;
+                row["cut"] = json!(false);
+                row["note"] = json!("The cut does not cross the part here.");
+                return row;
+            };
+            let mut row = base;
+            row["cut"] = json!(true);
+            row["area"] = shown(units, Quantity::Area, f.area);
+            row["centroid"] = shown_vec(units, Quantity::Length, f.centroid);
+            row["normal"] = json!(f.normal);
+            row["axis_1"] = json!(f.axis_1);
+            row["axis_2"] = json!(f.axis_2);
+            row["axial"] = force(f.axial);
+            row["shear_1"] = force(f.shear_1);
+            row["shear_2"] = f.shear_2.map_or(Value::Null, force);
+            row["torque"] = f.torque.map_or(Value::Null, moment);
+            row["bending_1"] = f.bending_1.map_or(Value::Null, moment);
+            row["bending_2"] = moment(f.bending_2);
+            row
+        })
+        .collect();
+    let missing = cuts.iter().filter(|s| s.forces.is_none()).count();
+    let message = format!(
+        "Section forces at {} station(s); {} do not cross the part.",
+        cuts.len(),
+        missing
+    );
+    Ok((message, json!({"stations": rows, "note": note})))
+}
+
+fn tool_hot_spots(state: &mut State, args: &Value) -> ToolResult {
+    let study = study_id(state.project(), args)?;
+    let field = field_arg(args)?;
+    let count = count_arg(args, "count", 5)?;
+    let separation = match present(args, "separation") {
+        Some(v) => Some(quantity(v, Quantity::Length, "the separation")?),
+        None => None,
+    };
+    let smallest = match present(args, "smallest") {
+        None => field == ResultField::FactorOfSafety,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("\"smallest\" must be true or false.".into()),
+    };
+    let results = state.fresh_results(study)?;
+    let units = state.units();
+    let values = field.values(results)?;
+    let extreme = if smallest {
+        Extreme::Smallest
+    } else {
+        Extreme::Largest
+    };
+    let spots = hot_spots(&results.mesh, &values, count, separation, extreme)?;
+    let rows: Vec<Value> = spots
+        .iter()
+        .map(|h| {
+            json!({
+                "value": field_value(units, field, h.value),
+                "point": shown_vec(units, Quantity::Length, h.point),
+                "node": h.node,
+                "face": h.face.map(|f| f.0),
+                "edge": h.edge.map(|e| e.0),
+                "distance_to_boundary": shown(units, Quantity::Length, h.distance_to_boundary),
+            })
+        })
+        .collect();
+    let message = format!(
+        "{} {} hot spot(s) of {}.",
+        spots.len(),
+        if smallest { "lowest" } else { "highest" },
+        field.label()
+    );
+    Ok((
+        message,
+        json!({"field": field.key(), "label": field.label(), "hot_spots": rows}),
+    ))
+}

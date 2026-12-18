@@ -111,6 +111,10 @@ fn initialize_ping_and_tool_list() {
         "set_mesh",
         "run_study",
         "results_summary",
+        "sample_points",
+        "sample_path",
+        "section_forces",
+        "hot_spots",
     ] {
         assert!(names.contains(&wanted), "missing tool {wanted}");
     }
@@ -424,6 +428,72 @@ fn a_cantilever_from_import_to_results() {
     );
     let fos = summary["min_factor_of_safety"]["value"].as_f64().unwrap();
     assert!(fos > 0.0);
+
+    // Results queries (#156): views of the run, no undo step.
+    let pts = c.ok(
+        "sample_points",
+        json!({"field": "uz", "points": [
+            {"x": 200, "y": 10, "z": 10, "unit": "mm"},
+            {"x": 30, "y": 1, "z": 1, "unit": "cm"},
+        ]}),
+    );
+    let tip_uz = pts["samples"][0]["value"]["value"].as_f64().unwrap();
+    assert!((-1.15..-0.9).contains(&tip_uz), "tip uz {tip_uz}");
+    assert_eq!(pts["samples"][0]["value"]["unit"], "mm");
+    assert!(
+        pts["samples"][1]["value"].is_null(),
+        "outside point has no value"
+    );
+    let path = c.ok(
+        "sample_path",
+        json!({"start": {"x": -10, "y": 10, "z": 10, "unit": "mm"},
+               "end": {"x": 210, "y": 10, "z": 10, "unit": "mm"}, "count": 23}),
+    );
+    let rows = path["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 23);
+    assert!(rows[0]["value"].is_null() && rows[22]["value"].is_null());
+    assert!(rows[1..22].iter().all(|r| r["value"]["value"].is_number()));
+    assert!((rows[22]["distance"]["value"].as_f64().unwrap() - 220.0).abs() < 1e-9);
+    // Statics of the cantilever: V = -1000 N along Z (2 %), M = 1000 (200 - x) N mm about
+    // Y (3 %), away from the ends (issue #156 tolerances).
+    let cuts = c.ok(
+        "section_forces",
+        json!({"start": {"x": 40, "y": 10, "z": 10, "unit": "mm"},
+               "end": {"x": 160, "y": 10, "z": 10, "unit": "mm"}, "stations": 5}),
+    );
+    for row in cuts["stations"].as_array().unwrap() {
+        assert_eq!(row["cut"], true);
+        let x = row["point"]["x"].as_f64().unwrap();
+        let v = row["shear_2"]["value"].as_f64().unwrap();
+        let m = row["bending_1"]["value"].as_f64().unwrap();
+        assert_eq!(row["bending_1"]["unit"], "N·mm");
+        let want_m = 1000.0 * (200.0 - x);
+        println!("MCP section x = {x}: V = {v}, M = {m} (want {want_m})");
+        assert!((v + 1000.0).abs() < 0.02 * 1000.0, "shear {v} at x = {x}");
+        assert!((m - want_m).abs() < 0.03 * want_m, "moment {m} at x = {x}");
+    }
+    let spots = c.ok("hot_spots", json!({"count": 3}));
+    let spots = spots["hot_spots"].as_array().unwrap();
+    assert!(!spots.is_empty() && spots.len() <= 3);
+    assert_eq!(spots[0]["value"], summary["max_von_mises"]);
+    assert!(spots[0]["face"].as_u64().is_some());
+    let low = c.ok(
+        "hot_spots",
+        json!({"field": "factor_of_safety", "count": 1}),
+    );
+    let low_fos = low["hot_spots"][0]["value"]["value"].as_f64().unwrap();
+    assert!((low_fos - fos).abs() <= 1e-9 * fos);
+    assert!(
+        c.fails(
+            "sample_points",
+            json!({"field": "hoop", "points": [{"x": 1, "unit": "mm"}]})
+        )
+        .contains("axisymmetric")
+    );
+    assert!(
+        c.fails("hot_spots", json!({"field": "nonsense"}))
+            .contains("Unknown result")
+    );
 
     // The same numbers as the solver gives for the saved project (what `simplesim-cli
     // solve` prints).

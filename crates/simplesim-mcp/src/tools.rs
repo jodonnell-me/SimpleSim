@@ -45,19 +45,36 @@ impl State {
         self.results.clear();
     }
 
-    fn project(&self) -> &Project {
+    pub(crate) fn project(&self) -> &Project {
         self.session.project()
     }
 
-    fn units(&self) -> DisplayUnits {
+    pub(crate) fn units(&self) -> DisplayUnits {
         self.project().display_units
+    }
+
+    /// The last results of `study`, or the plain-English reason there are none that
+    /// match the study as it is now.
+    pub(crate) fn fresh_results(&self, study: StudyId) -> Result<&RunResults, String> {
+        let (hash, results) = self.results.get(&study.0).ok_or_else(|| {
+            "This study has no results yet. Run it first with run_study.".to_string()
+        })?;
+        let now = study_inputs_hash(self.project(), study).unwrap_or_default();
+        if *hash != now {
+            return Err(
+                "The study changed after its last run, so those results are out of date. \
+                 Run it again with run_study."
+                    .into(),
+            );
+        }
+        Ok(results)
     }
 }
 
 // ---------------------------------------------------------------------------------------
 // Definitions
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+pub(crate) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({
         "name": name,
         "description": description,
@@ -69,7 +86,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
-fn quantity_schema(what: &str) -> Value {
+pub(crate) fn quantity_schema(what: &str) -> Value {
     json!({
         "type": "object",
         "description": format!("{what}, with its unit, e.g. {{\"value\": 50, \"unit\": \"mm\"}}."),
@@ -78,7 +95,7 @@ fn quantity_schema(what: &str) -> Value {
     })
 }
 
-fn vector_schema(what: &str) -> Value {
+pub(crate) fn vector_schema(what: &str) -> Value {
     json!({
         "type": "object",
         "description": format!("{what}: x, y, z (missing ones are 0) and one unit, e.g. {{\"x\": 0, \"y\": 0, \"z\": -500, \"unit\": \"N\"}}."),
@@ -90,7 +107,7 @@ fn vector_schema(what: &str) -> Value {
     })
 }
 
-fn study_schema() -> Value {
+pub(crate) fn study_schema() -> Value {
     json!({
         "description": "The study: its id (a number) or its name. May be left out when the project has one study.",
         "oneOf": [{"type": "integer"}, {"type": "string"}],
@@ -151,7 +168,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "acceleration": vector_schema("The acceleration (kind gravity; default 1 g down, -Z)"),
         }),
     );
-    vec![
+    let mut defs = vec![
         tool(
             "project_new",
             "Starts a new empty project. The project in memory is replaced.",
@@ -269,7 +286,9 @@ pub(crate) fn definitions() -> Vec<Value> {
             json!({"study": study_schema()}),
             &[],
         ),
-    ]
+    ];
+    defs.extend(crate::query::definitions());
+    defs
 }
 
 fn merge(into: &mut Value, more: Value) {
@@ -306,7 +325,8 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "duplicate_study" => duplicate_study(state, args),
         "run_study" => run_study(state, args),
         "results_summary" => results_summary(state, args),
-        other => Err(format!("Unknown tool '{other}'.")),
+        other => crate::query::call(state, other, args)
+            .unwrap_or_else(|| Err(format!("Unknown tool '{other}'."))),
     }
 }
 
@@ -325,7 +345,7 @@ fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     optional_str(args, key)?.ok_or_else(|| format!("\"{key}\" is missing."))
 }
 
-fn present<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn present<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
     args.get(key).filter(|v| !v.is_null())
 }
 
@@ -335,7 +355,7 @@ fn command_error(e: simplesim_core::CommandError) -> String {
 
 /// Finds the study named by `args["study"]` (an id or a name); with no `study` given,
 /// the project's only study.
-fn study_id(project: &Project, args: &Value) -> Result<StudyId, String> {
+pub(crate) fn study_id(project: &Project, args: &Value) -> Result<StudyId, String> {
     study_id_at(project, args, "study")
 }
 
@@ -1091,18 +1111,7 @@ fn run_study(state: &mut State, args: &Value) -> ToolResult {
 
 fn results_summary(state: &mut State, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
-    let (hash, results) = state
-        .results
-        .get(&study.0)
-        .ok_or_else(|| "This study has no results yet. Run it first with run_study.".to_string())?;
-    let now = study_inputs_hash(state.project(), study).unwrap_or_default();
-    if *hash != now {
-        return Err(
-            "The study changed after its last run, so those results are out of date. \
-                    Run it again with run_study."
-                .into(),
-        );
-    }
+    let results = state.fresh_results(study)?;
     let summary = summarize(state.units(), state.project(), study, results);
     Ok((headline(&summary), summary))
 }

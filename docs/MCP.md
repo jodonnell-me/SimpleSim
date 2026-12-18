@@ -63,6 +63,19 @@ and output only (CLAUDE.md rule 7).
 | `duplicate_study` | `study?`, `name` | A new study like `study` with copies of its material, mesh, fixtures and loads. The new study's id is first in `created`. |
 | `run_study` | `study?` | Meshes and solves and returns the summary. It blocks until the run ends and cannot be cancelled yet (while it runs, the server answers nothing else). Errors are the same plain-English ones as the app's Run button. |
 | `results_summary` | `study?` | Results of the last run: maximum von Mises stress, maximum displacement, minimum factor of safety, applied and reaction totals, the solve checks. The numbers match `simplesim-cli solve`. |
+| `sample_points` | `points` (list of vectors, lengths), `field?`, `study?` | A result of the last run at each point. A point outside the part has `value: null`, never 0. 2D: the point is taken into the 2D plane (axisymmetric: its distance from the axis). A view: no undo step. |
+| `sample_path` | `start` and `end` (vectors), or `points` (list of corners of a chain), `count?` (default 50), `field?`, `study?` | The result at `count` evenly spaced points along the line or chain: `distance`, `point`, `value` (null outside the part: a gap). A view. |
+| `section_forces` | `start`, `end` (vectors), `stations?` (default 11, both ends included), `study?` | Cuts square to start→end at each station: `area`, `centroid`, the axes (`normal` along the line; `axis_2` = world Z made square to it, world X for a vertical line; `axis_1` = `axis_2` × `normal`), `axial` (N, + = tension), `shear_1`, `shear_2` (N), `torque`, `bending_1`, `bending_2` (moments about the cut's centroid). They are what the part beyond the cut puts on the part before it. A station whose cut misses the part has `cut: false`. 2D: only `axial`, `shear_1` (in-plane) and `bending_2` (in-plane); the others are null; plane strain is per 1 mm of thickness (`note` says so). Axisymmetric studies are refused. A view. |
+| `hot_spots` | `field?`, `count?` (default 5), `separation?` (length; default 5 % of the part size), `smallest?` (default true for `factor_of_safety`), `study?` | The highest (or lowest) nodal values, at least `separation` apart, hottest first: `value`, `point`, `node`, nearest `face` (3D) or `edge` (2D) and `distance_to_boundary`. A view. |
+
+`field` is one of `von_mises` (default), `displacement`, `ux`, `uy`, `uz`, `sxx`, `syy`,
+`szz`, `sxy`, `syz`, `szx`, `p1`, `p2`, `p3`, `tresca`, `hoop` (axisymmetric only) and
+`factor_of_safety` (no unit; a point between nodes gets yield strength / the von Mises
+stress read there; "no limit" is `value: null` with a note). The query tools need fresh
+results (like `results_summary`) and change nothing. Methods and limits (corner-shape
+search of curved elements, the 5 % boundary allowance, how section forces are integrated)
+are in the module notes of `simplesim_core::results_sampling` and
+`simplesim_core::section_forces`.
 
 2D studies and results (maximum hoop stress) are reached through `apply_command` once M4
 lands; `results_summary` will report them then.

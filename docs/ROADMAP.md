@@ -32,12 +32,12 @@ Final window layout (adjustable later), only the M1 buttons active.
 - [x] Resizable right and bottom panels; light/dark
 
 ## M2 — Everyday tools
-- [ ] Section view, max/min markers, display styles, symbols on/off
-- [ ] Space-bar view cube; S-key shortcut box with pinned tools
-- [ ] Measure tool
-- [ ] Face groups; Ctrl-click and Alt-click selection
-- [ ] Roller fixture (done in M3), gravity load
-- [ ] Full material library (metals, plastics, 3D printing) and user materials
+- [x] Section view, max/min markers, display styles, symbols on/off
+- [x] Space-bar view cube; S-key shortcut box with pinned tools
+- [x] Measure tool
+- [x] Face groups; Ctrl-click and Alt-click selection
+- [x] Roller fixture (built in M3), gravity load
+- [x] Full material library (metals, plastics, 3D printing) and user materials
 
 ## M3 — Trust (accuracy and speed proof)
 - [x] Benchmark suite: analytical, NAFEMS LE1/LE10/LE5/LE3, MacNeal–Harder, Cook's membrane

@@ -2,7 +2,7 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased (M2)
+## v0.3.1 — M2 Everyday tools (2026-12-18)
 - `simplesim --screenshot` now draws the colour legend (bottom right) for a solved project, at true size by default. Set `SIMPLESIM_DEFORMED=1` to show the deformed shape with its "Shown N× larger" label, so benchmark pictures explain themselves.
 - Materials tab: the list is grouped (metals, plastics, 3D printing, My materials) and search covers them all. New material, or Copy and edit on any built-in material, makes your own material with checked values (for example "Poisson's ratio must be between 0 and 0.5"). My materials is kept on this computer and shared by all projects; Edit and Delete work on your own materials. A project keeps the values it copied when you assign a material.
 - Gravity: Load ▾ → Gravity opens an editor. It pulls straight down (−Z) at 1 g by default; choose up, ±X or ±Y, or "opposite to a picked face's normal" (click one flat face). The size is a multiple of g (1 g = 9.80665 m/s², the standard value). The work tree shows it as "Gravity 1 g, down"; a purple arrow marks it at the centre of the part. Double-click it to edit. Results with gravity use the new gravity solver.

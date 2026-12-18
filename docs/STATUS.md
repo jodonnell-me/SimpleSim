@@ -59,6 +59,21 @@ M6 #162 (diagram, iso / clip): `diagram/` (`data.rs`: numbers, series and CSV fr
 (2D has ≥ and ≤); a 2D edge chain is typed as edge numbers; the diagram computes on the UI
 thread (50 stations); no 2D iso-lines yet (`iso_lines` exists in core).
 
+M6 #163 (remote load, free-part setting, orthotropic UI): `editors/remote.rs`
+(`RemoteEditor`, `CONNECTION_NOTE`), `editors/orthotropic.rs` (`OrthoDraft`, `FIELDS`),
+`editors/direction.rs` (`DirectionEditor`, `Way`, `StraightEdge`, `arrows`),
+`layout/free_parts.rs` (`menu`, `command`, `strip_text`, `CHOICES`), new `Action::AddRemote`,
+`SymbolKind::{Remote, MaterialDirection}` (+ `Symbol::to`, `Symbol::color`),
+`MaterialDraft.orthotropic: Option<OrthoDraft>`, `MaterialEditor::new_orthotropic`.
+The free-part setting lives in **Run ▾** (active study; documented in docs/UI.md). The direction
+editor opens from the Materials tab ("Set direction…"); it reads the part's edges on a thread
+(like Measure) and picks edges and faces through the Measure overlay (`ViewState::measure`,
+`ViewEvent::MeasureClick`). Screenshot hook: `SIMPLESIM_EDITOR=remote|direction|orthotropic|freeparts
+simplesim --screenshot out.bmp file.ssim`. Pictures: `docs/screenshots/m6-remote-load.png`,
+`m6-direction.png`, `m6-orthotropic.png`, `m6-free-parts.png` (the last two show the panel only, beside
+the plain part, not the whole window; the orthotropic one shows typed example values, the real editor
+starts with empty boxes). Open points: edge picking needs Gmsh to
+read the edges (faces and axes work without); a run is refused until #153 / #157 / #158 land.
 M6 #176 (rotatable view cube): `view_cube::{interact, drag_camera, CubeEvent}` (the cubes take a `half`
 size; drag = `Camera::orbit`), the corner cube in `layout/corner_cube.rs` (`show`, `rect`, `hidden`,
 called from one line in `viewport.rs`), `section_panel::contents` split out for the screenshot hook

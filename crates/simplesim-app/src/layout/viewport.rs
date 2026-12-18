@@ -63,10 +63,16 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     } else {
         (part, message)
     };
-    let symbols = match (part, app.doc.active_study()) {
+    let mut symbols = match (part, app.doc.active_study()) {
         (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
         _ => Vec::new(),
     };
+    // The material direction editor shows the arrows 1, 2 and 3 on the part.
+    if let (Some((_, display)), Some(editors::Editor::Direction(d))) =
+        (part, app.setup.editor.as_ref())
+    {
+        symbols.extend(editors::direction::arrows(d, project, display.center));
+    }
     // Style and symbols are personal settings; the view draws what they say.
     app.view.style = app.settings.display_style;
     app.view.show_symbols = app.settings.show_symbols;

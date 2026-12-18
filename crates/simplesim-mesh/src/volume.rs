@@ -6,7 +6,8 @@
 //! meshing and collecting the elements); a very large mesh therefore finishes its
 //! current step before the run stops.
 //!
-//! Mesh controls (`MeshSettings::controls`) are milestone M6 and are ignored here.
+//! Mesh controls (`MeshSettings::controls`) become Gmsh size fields (see the controls
+//! module).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -14,6 +15,7 @@ use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
 use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part};
 
 use crate::MeshError;
+use crate::controls;
 use crate::fit::{norm, sub};
 use crate::import::{TempFile, cad_extension, open_solid};
 use crate::session::Session;
@@ -176,7 +178,7 @@ pub fn mesh_part(
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;
-    let result = mesh_in_session(&mut s, file.path(), settings, control);
+    let result = mesh_in_session(&mut s, file.path(), part.id, settings, control);
     let log = s.logger_take();
     let _ = s.clear();
     if matches!(result, Err(MeshError::Gmsh(_))) {
@@ -212,6 +214,7 @@ pub fn mesh_part(
 fn mesh_in_session(
     s: &mut Session,
     path: &std::path::Path,
+    part_id: simplesim_core::PartId,
     settings: &MeshSettings,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
@@ -270,9 +273,15 @@ fn mesh_in_session(
         }
         MeshSize::Value { size } => size,
     };
-    let min_size = settings.min_size.unwrap_or(size / 10.0).min(size);
+    let min_size = controls::effective_min_size(settings, size);
     let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
     let surfaces: Vec<i32> = s.entities(2)?.into_iter().map(|(_, t)| t).collect();
+    let scope = controls::Scope::Volume {
+        part: part_id,
+        surfaces: surfaces.clone(),
+    };
+    let fields = controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
+    controls::set_background(s, &fields)?;
 
     // Gmsh options persist between runs, so set every one we rely on.
     s.set_number("Mesh.MeshSizeMax", size)?;

@@ -1,7 +1,11 @@
 //! Project checks. Messages are plain English for the user.
 //!
 //! Material rules: E > 0, 0 <= nu < 0.5 (strictly incompressible 0.5 is rejected
-//! because the solver would divide by zero), density > 0.
+//! because the solver would divide by zero), density > 0. An orthotropic material
+//! instead needs E1..E3 and G12..G23 above zero, a positive definite compliance, and
+//! `youngs_modulus` / `poisson_ratio` equal to E1 / ν12 (see `crate::orthotropic`).
+//! Material directions of a material cell must be unit, at right angles and
+//! right-handed.
 //!
 //! Section rules (see `docs/DATA_MODEL.md`, "2D and axisymmetric"): `axes.u` and
 //! `axes.v` are unit vectors at right angles in the section plane; a symmetry axis
@@ -13,7 +17,8 @@
 //! [`Project::warnings`] lists things that leave the project valid (it can still be
 //! saved and changed) but must be fixed before a study runs: a face group or a face
 //! target with no faces "needs faces" (a re-imported CAD file can leave one like that;
-//! it is kept, never deleted).
+//! it is kept, never deleted). A material cell whose material direction came from a
+//! face that a re-import lost keeps its direction, and is listed too.
 
 use crate::geom::Vec3;
 use crate::ids::EdgeId;
@@ -54,7 +59,9 @@ impl Project {
     /// study that uses them can run (empty = none). Today: every face group, fixture,
     /// load and mesh control whose face list is empty "needs faces" (for example after a
     /// re-imported CAD file lost all its faces; see `crate::reimport`). Suppressed
-    /// fixtures and loads are skipped, as in the app's checks before a run.
+    /// fixtures and loads are skipped, as in the app's checks before a run. Also every
+    /// material cell whose material direction came from a face that is gone (its
+    /// direction is kept as it was).
     pub fn warnings(&self) -> Vec<Problem> {
         let mut out: Vec<String> = Vec::new();
         for g in &self.face_groups {
@@ -84,6 +91,16 @@ impl Project {
                 {
                     out.push(needs_faces(&format!("A mesh control in '{}'", c.name)));
                 }
+            }
+        }
+        for c in &self.material_cells {
+            if let OrientationSource::Face { face: None, .. } = c.orientation.source {
+                out.push(format!(
+                    "Material cell '{}': the face that set the material direction is gone \
+                     (the CAD file was replaced). The direction is kept as it was; pick a \
+                     face again to change it.",
+                    c.name
+                ));
             }
         }
         out.into_iter().map(|message| Problem { message }).collect()
@@ -345,7 +362,7 @@ impl Project {
                     m.name
                 ));
             }
-            if !(0.0..0.5).contains(&m.poisson_ratio) {
+            if m.orthotropic.is_none() && !(0.0..0.5).contains(&m.poisson_ratio) {
                 out.push(format!(
                     "Material '{}' needs a Poisson's ratio from 0 up to (but not including) 0.5.",
                     m.name
@@ -360,6 +377,14 @@ impl Project {
                     m.name
                 ));
             }
+            out.extend(crate::orthotropic::material_problems(m));
+        }
+        for c in &self.material_cells {
+            out.extend(crate::orthotropic::orientation_problems(
+                self,
+                &c.name,
+                &c.orientation,
+            ));
         }
     }
 

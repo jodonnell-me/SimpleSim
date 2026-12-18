@@ -448,6 +448,7 @@ fn rows() -> Vec<Row> {
 /// replaces it when the material is added to a project.
 fn build(r: &Row) -> Material {
     Material {
+        orthotropic: None,
         id: MaterialId(0),
         name: r.name.to_owned(),
         youngs_modulus: r.e,

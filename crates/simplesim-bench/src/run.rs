@@ -397,6 +397,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         &mut s,
         Command::AddMaterial {
             material: Material {
+                orthotropic: None,
                 id: MaterialId(0),
                 name: format!("{} material", case.name),
                 youngs_modulus: case.material.youngs_modulus,
@@ -513,6 +514,7 @@ fn prepare_2d(
         &mut s,
         Command::AddMaterial {
             material: Material {
+                orthotropic: None,
                 id: MaterialId(0),
                 name: format!("{} material", case.name),
                 youngs_modulus: case.material.youngs_modulus,

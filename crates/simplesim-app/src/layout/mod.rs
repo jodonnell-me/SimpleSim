@@ -87,6 +87,7 @@ pub fn health_mark(health: Health, dark: bool) -> (&'static str, Color32) {
 
 #[cfg(test)]
 mod square_tests {
+    #![allow(clippy::unwrap_used)]
     use egui::{CornerRadius, Theme};
 
     #[test]

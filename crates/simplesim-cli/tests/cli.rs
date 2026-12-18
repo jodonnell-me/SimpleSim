@@ -904,6 +904,102 @@ fn export_writes_vtu_and_csv() {
 }
 
 #[test]
+fn export_names_the_criterion_in_the_header() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let path = box_project(dir.path(), true);
+    let csv = dir.path().join("t.csv");
+    let vtu = dir.path().join("t.vtu");
+    let o = cli(&[
+        "export",
+        s(&path),
+        "--criterion",
+        "tresca",
+        "--csv",
+        s(&csv),
+        "--vtu",
+        s(&vtu),
+    ]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(!stdout(&o).contains("Note:"), "{}", stdout(&o));
+    let header = fs::read_to_string(&csv).unwrap();
+    assert!(
+        header
+            .lines()
+            .next()
+            .unwrap()
+            .contains("Factor of safety (Tresca)"),
+        "{header}"
+    );
+    assert!(
+        fs::read_to_string(&vtu)
+            .unwrap()
+            .contains("Name=\"Factor of safety (Tresca)\"")
+    );
+}
+
+#[test]
+fn export_with_an_unknown_criterion_is_a_usage_error() {
+    let dir = TempDir::new().unwrap();
+    let out = dir.path().join("o.vtu");
+    let o = cli(&[
+        "export",
+        "x.ssim",
+        "--criterion",
+        "rankine",
+        "--vtu",
+        s(&out),
+    ]);
+    assert_eq!(code(&o), 2);
+    assert!(
+        stderr(&o).contains(
+            "Unknown criterion 'rankine'. Choose one of: von-mises, tresca, mohr-coulomb, max-normal."
+        ),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn export_says_when_the_factor_of_safety_is_left_out() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let path = box_project(dir.path(), true);
+    let csv = dir.path().join("m.csv");
+    // The starter steel has no compressive strength, so Mohr-Coulomb cannot be worked out.
+    let o = cli(&[
+        "export",
+        s(&path),
+        "--criterion",
+        "mohr-coulomb",
+        "--csv",
+        s(&csv),
+    ]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains(
+            "Note: The factor of safety by Mohr-Coulomb was left out: the material has no"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("compressive strength"), "{text}");
+    let csv_text = fs::read_to_string(&csv).unwrap();
+    assert!(
+        csv_text
+            .lines()
+            .next()
+            .unwrap()
+            .contains("Factor of safety (Mohr-Coulomb)")
+    );
+    assert!(csv_text.lines().nth(1).unwrap().ends_with(','));
+}
+
+#[test]
 fn export_explains_what_is_missing() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("empty.ssim");

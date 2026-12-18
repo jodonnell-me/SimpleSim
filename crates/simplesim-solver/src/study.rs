@@ -1,6 +1,6 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
-use crate::solve::{SolveError, SolveInput, SolvedFields, solve};
+use crate::solve::{SolveError, SolveInput, SolvedFields};
 use simplesim_core::run::{
     FeMesh, FixtureReaction, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash,
 };
@@ -139,7 +139,8 @@ fn run_with(
         .load_cell(s.load_cell)
         .ok_or(RunError::NoStudy)?
         .loads;
-    if fixtures.iter().all(|f| f.suppressed) {
+    // With soft springs or inertia relief a part may have no fixture at all.
+    if fixtures.iter().all(|f| f.suppressed) && s.solver_settings.free_parts.is_stop() {
         return Err(RunError::NoFixtures);
     }
     if loads.iter().all(|l| l.suppressed) {
@@ -151,9 +152,7 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
-    if let Some(message) = crate::unsupported::settings_refusal(project, study)
-        .or_else(|| crate::unsupported::input_refusal(material, loads))
-    {
+    if let Some(message) = crate::unsupported::input_refusal(material, loads) {
         return Err(RunError::Solve(SolveError::NotSupported(message)));
     }
     let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
@@ -201,7 +200,7 @@ fn run_with(
         support_reactions,
         support_moments,
         checks,
-    } = solve(
+    } = crate::free_parts::solve_with_settings(
         &SolveInput {
             mesh: &mesh,
             material,
@@ -212,6 +211,7 @@ fn run_with(
             edge_groups: &project.edge_groups,
             part_faces: &part.faces,
         },
+        &s.solver_settings,
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();

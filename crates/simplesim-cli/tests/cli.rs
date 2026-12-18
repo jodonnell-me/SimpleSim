@@ -996,7 +996,11 @@ fn export_says_when_the_factor_of_safety_is_left_out() {
             .unwrap()
             .contains("Factor of safety (Mohr-Coulomb)")
     );
-    assert!(csv_text.lines().nth(1).unwrap().ends_with(','));
+    // The factor-of-safety column (the 16th; strain columns follow it) is empty.
+    assert_eq!(
+        csv_text.lines().nth(1).unwrap().split(',').nth(15),
+        Some("")
+    );
 }
 
 #[test]

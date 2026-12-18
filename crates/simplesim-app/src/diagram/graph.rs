@@ -128,7 +128,7 @@ pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
     let painter = ui.painter_at(rect);
     let text = ui.visuals().text_color();
     let faint = ui.visuals().weak_text_color();
-    painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+    painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     let plot = Rect::from_min_max(
         pos2(rect.left() + LEFT, rect.top() + 18.0),
         pos2(rect.right() - 10.0, rect.bottom() - BOTTOM),

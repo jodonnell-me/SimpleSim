@@ -84,6 +84,7 @@ pub fn nafems_le1() -> Case {
         // Sizes in mm; the part is 100 mm thick.
         sizes: [300.0, 180.0, 50.0],
         level: Level::Nightly,
+        fine_level: Level::Pr,
         extra_constraints: None,
         two_d: None,
     }

@@ -1210,6 +1210,8 @@ pub(crate) mod test_meshes {
         use crate::run::{SolveChecks, von_mises};
         let n = mesh.nodes.len();
         RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             study: crate::ids::StudyId(1),
             dimension,
             inputs_hash: String::new(),

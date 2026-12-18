@@ -567,6 +567,8 @@ mod tests {
 
     fn dummy_results(study: StudyId, hash: &str) -> RunResults {
         RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             dimension: simplesim_core::Dimension::Solid3d,
             study,
             inputs_hash: hash.to_string(),

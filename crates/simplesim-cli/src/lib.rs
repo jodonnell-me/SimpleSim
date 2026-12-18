@@ -27,6 +27,7 @@ Usage:
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
+  simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
   simplesim-cli mcp
@@ -99,6 +100,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "measure" => cmd_measure(rest, out),
+        "export" => cmd_export(rest, out),
         "mcp" => cmd_mcp(rest),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
@@ -374,6 +376,80 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
         let _ = writeln!(text, "{}", line.text);
     }
     text
+}
+
+/// `export <file.ssim> [--study <name>] [--vtu <file>] [--csv <file>]`: meshes and solves the
+/// study (the first one without `--study`), then writes the results to a VTU file (ParaView)
+/// and/or a CSV file (one row per node, in the project's display units). Nothing is saved
+/// in the project.
+fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let mut positional = Vec::new();
+    let (mut study_name, mut vtu, mut csv) = (None, None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let slot = match arg.as_str() {
+            "--study" => &mut study_name,
+            "--vtu" => &mut vtu,
+            "--csv" => &mut csv,
+            _ if arg.starts_with("--") => {
+                return Err(CliError::Usage(format!("Unknown option '{arg}'.")));
+            }
+            _ => {
+                positional.push(arg.clone());
+                continue;
+            }
+        };
+        let Some(value) = rest.next() else {
+            return Err(CliError::Usage(format!("{arg} needs a value.")));
+        };
+        *slot = Some(value.clone());
+    }
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "export needs one project file, e.g. simplesim-cli export bracket.ssim --vtu out.vtu"
+                .into(),
+        ));
+    };
+    if vtu.is_none() && csv.is_none() {
+        return Err(CliError::Usage(
+            "export needs --vtu <file> or --csv <file> (or both).".into(),
+        ));
+    }
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let study = match &study_name {
+        Some(name) => project
+            .studies
+            .iter()
+            .find(|s| &s.name == name)
+            .ok_or_else(|| {
+                CliError::Failed(format!("This project has no study called '{name}'."))
+            })?,
+        None => project
+            .studies
+            .first()
+            .ok_or_else(|| CliError::Failed("This project has no study to export.".into()))?,
+    };
+    let control = simplesim_core::run::RunControl::new();
+    let results = simplesim_solver::run_study(
+        &project,
+        study.id,
+        |part, settings, ctl| {
+            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
+        },
+        &control,
+    )
+    .map_err(|e| CliError::Failed(e.to_string()))?;
+    let failed = |e: simplesim_core::export::ExportError| CliError::Failed(e.to_string());
+    if let Some(file) = &vtu {
+        simplesim_core::export::write_vtu(&results, Path::new(file)).map_err(failed)?;
+        writeln!(out, "Wrote {file} (VTU, for ParaView)").map_err(output_error)?;
+    }
+    if let Some(file) = &csv {
+        simplesim_core::export::write_csv(&results, project.display_units, Path::new(file))
+            .map_err(failed)?;
+        writeln!(out, "Wrote {file} (CSV, one row per node)").map_err(output_error)?;
+    }
+    Ok(())
 }
 
 /// `measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <name>]`: the Measure

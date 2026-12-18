@@ -11,7 +11,7 @@ release (#112).
 
 Owner decisions for M4 (2026-12-18): plane through the part or flat face; axis always
 picked by the user; far half dropped automatically, crossing shapes refused; results flat
-plus "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality; no new
+plus "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality (draft and high-quality triangles); no new
 dependency. New agent team: see `docs/WORKFLOW.md`.
 
 The owner still makes the git tag `v0.3.1` on the GitHub Releases page if missing.

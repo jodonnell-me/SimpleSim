@@ -108,7 +108,9 @@ SolidWorks defaults, all rebindable in Settings:
 - Anywhere: **Ask AI about this** (sends the item to the Agent tab).
 
 ## 2D studies
-Owner decisions 2026-12-18 (open question 7); mock-up: [m4-2d-section-mockup.png](ui/m4-2d-section-mockup.png).
+Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
+[m4-2d-section-mockup.png](ui/m4-2d-section-mockup.png). Details not drawn in the mock-up
+(edge groups, gravity along the axis, 3D-only items greyed) follow `docs/DATA_MODEL.md`.
 
 - **New study ▾**: Static (3D), Static 2D — plane stress (thin plate), plane strain (long
   body), axisymmetric (round body). Then the **2D shape** panel opens (OK / Cancel):
@@ -127,8 +129,8 @@ Owner decisions 2026-12-18 (open question 7); mock-up: [m4-2d-section-mockup.png
   section (axisymmetric: along the axis only). 3D-only items are greyed.
 - Results: shown flat with the same plots, plus hoop, radial and axial stress for
   axisymmetric. A heads-up **Spin into 3D** button (Off / Full 360° / ¾ cut-away) spins an
-  axisymmetric result into 3D for viewing only. Plane stress and plane strain have an
-  optional "Show thickness" slab (view only).
+  axisymmetric result into 3D for viewing only. Plane stress has an optional "Show
+  thickness" slab (view only).
 - Elements: Tri3 draft (default), Tri6 high quality — as Tet4/Tet10 in 3D.
 
 ## Section view

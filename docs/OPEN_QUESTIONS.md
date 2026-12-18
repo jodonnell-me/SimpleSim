@@ -19,5 +19,5 @@ Decisions still to make. Claude adds to this list; the owner answers.
    a plane through the part or a flat face; the user always picks the axis for
    axisymmetric (X/Y/Z through the origin, round face or straight edge); the far half is
    dropped automatically and a shape that crosses the axis is refused; results flat plus
-   "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality; M4 ships
+   "Spin into 3D" (Off / Full 360° / ¾ cut-away); Tri3 draft / Tri6 high quality (draft and high-quality triangles); M4 ships
    as 0.4.0; no new dependency.

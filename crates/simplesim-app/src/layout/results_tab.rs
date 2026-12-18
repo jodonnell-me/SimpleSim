@@ -9,8 +9,8 @@ use simplesim_core::stress::FosCriterion;
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
+use crate::results::Freshness;
 use crate::results::plots::{self, Plot};
-use crate::results::{Freshness, OUT_OF_DATE};
 use crate::settings::UiMode;
 use crate::view3d::ColorMap;
 
@@ -26,7 +26,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         }
         Freshness::OutOfDate => {
             ui.label(
-                RichText::new(OUT_OF_DATE)
+                RichText::new(crate::results::out_of_date_text(app))
                     .color(attention_color(dark))
                     .strong(),
             );

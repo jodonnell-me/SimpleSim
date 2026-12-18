@@ -22,6 +22,10 @@ default, switch in Run ▾; no new dependency.
 M5 progress: #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
 latest results and run time of every study in memory; the results panel follows the active
 study and each study's Results cell reads the store.
+#144 done — Run ▾ menu, "Run all studies that need a re-run" and the automatic re-run
+(`crates/simplesim-app/src/auto_rerun.rs`: `AutoRerun` decision logic with a fake-clock-friendly
+`update(&Frame)`, `RunQueue`, `AutoState` on `app.auto`; switch `UiSettings::auto_rerun`,
+default on). Picture: `docs/screenshots/m5-run-menu.png`.
 
 Known follow-ups (not blocking):
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,

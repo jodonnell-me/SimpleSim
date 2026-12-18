@@ -3,13 +3,12 @@
 _Last updated: 2026-12-18_
 
 ## Now
-**M2 — Everyday tools has started** (M3 = 0.3.0 is done; the owner tags `v0.3.0` on the
-Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0. Plan: GitHub milestone "M2 Everyday tools", issues #75–#85:
-- #75 solver gravity → #76 gravity editor
-- #77 built-in material library (~30) → #78 materials tab + personal user materials
-- #79 section view, #80 display styles + symbols, #81 max/min markers
-- #82 Space view cube + S-key shortcut box, #83 measure tool (done), #84 face groups + Ctrl/Alt-click
-- #85 screenshots draw the legend
+**M2 — Everyday tools is done** (version 0.3.1; the owner decided 2026-12-18 that M2 ships as
+0.3.1 because it comes after 0.3.0). The owner makes the git tag `v0.3.1` on the GitHub
+Releases page (and `v0.3.0` / `v0.1.0` / `v0.0.2` if still missing); the Release workflow then
+builds the Windows download.
+
+M2 was GitHub milestone "M2 Everyday tools": issues #75–#85, #96, #99 (PRs #86–#101).
 
 ## Done
 - M2: `simplesim --screenshot --run` draws the colour legend (same code as the window, painted by egui and composited) at true size; `SIMPLESIM_DEFORMED=1` shows the deformed shape with its "Shown N× larger" label. The drawing tests skip without a GPU, the hook parsing is unit-tested — #85 / PR #91.
@@ -167,21 +166,24 @@ Releases page, plus `v0.1.0` / `v0.0.2` if still missing). M2 releases as 0.2.0.
   Linux, "latest build" workflow, `Update SimpleSim.cmd`, agent definitions.
 
 ## Next
-M2 — Everyday tools (see [ROADMAP](ROADMAP.md)): section view, max/min markers, display
-styles; view cube and S-key shortcut box; measure tool; face groups with Ctrl/Alt-click;
-gravity is done (solver #75, editor #76; the roller fixture was built in M3); full material library (open question 3).
+M4 — 2D and axisymmetric (see [ROADMAP](ROADMAP.md)): plane stress, plane strain and
+axisymmetric studies; 2D shape from the part (cut with a plane or a flat face); Tri3/Tri6 mesh;
+edge picking and edge groups; 2D results; 2D benchmarks. Open question 7 (2D section
+workflow) needs a mock-up and owner answers first.
 
-Follow-ups from M3:
-- Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked" against the
-  books and manuals (the manual sites are blocked in cloud sessions).
-- FieldCraft comparison runs nightly on all three models. FieldCraft's mesher ignores
-  coarse element sizes on the bracket (~38 k unknowns at every size), so most rows read
-  "at most"; consider finer FieldCraft sizes so the time-to-accuracy curve is resolved.
-- Gmsh meshing is now the memory peak on ~1 M-unknown models (6.5–7.7 GB): look at it with
-  the M9 performance pass, together with lower-precision or iterative solving for 1 M thick
-  plates.
+Follow-ups:
+- Material values (32 built-ins) are typical values written from memory, marked "typical
+  value, to be checked" in each source note; check them against the named handbooks and
+  datasheets when those sites can be read.
+- Check the textbook / MacNeal–Harder / NAFEMS citations marked "to be checked".
+- FieldCraft comparison: FieldCraft's mesher ignores coarse sizes on the bracket, so most rows
+  read "at most"; consider finer FieldCraft sizes.
+- Gmsh meshing is the memory peak on ~1 M-unknown models; lower-precision or iterative
+  solving for 1 M thick plates — M9 performance pass.
 - `crates/simplesim-cli/examples/bracket_setup.json` loads the whole body (#68, M8).
-- `simplesim --screenshot` does not draw the legend.
+- Small view follow-ups: max/min pins are not hidden when their node is cut away by the
+  section; Mesh style draws no mesh lines on the section cut face; with Wireframe + section the
+  neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Blockers
 None.
@@ -189,6 +191,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-18 | Owner (M2): M2 releases as 0.3.1 (after 0.3.0; version numbers only go up). Face picking in editors works like SolidWorks: a click adds a face, clicking a picked face removes it (Ctrl-click the same); outside editors a click selects one face. |
 | 2026-12-18 | Owner (M2): ~30 built-in materials (metals, plastics, 3D printing) with a public source per material, not MatWeb; section view = one plane normal to X/Y/Z with slider and flip; max/min = two labelled pins (hot-spot list stays M6); measure tool = everything in docs/UI.md; gravity = −Z 1 g default, ±X/±Y/±Z or opposite a picked face normal, multiple of g; display style, symbols on/off and max/min pins on/off are personal app settings; S-key pins are a personal setting; citations marked "to be checked" stay as they are. |
 | 2026-12-17 | Owner (M3): the ~1 M speed row is the bracket at 0.88 M unknowns (9.1 GB, fits 16 GB); the LE10 medium goes back to 480 k; the scoreboard notes that a 1 M thick plate does not fit 16 GB yet. Lower-precision or iterative solving goes to the M9 performance pass. |
 | 2026-12-17 | Owner: a task that fails review twice moves to an Opus agent (docs/WORKFLOW.md). The solver memory fix #64 goes to Opus directly. Owner (M3): fix solver memory in M3 so the ~1 M-unknown speed model fits (#64); the automatic-mesh guard stays at ~36 k nodes with a plain-English note when it keeps the mesh coarser than thin walls need (#59). |

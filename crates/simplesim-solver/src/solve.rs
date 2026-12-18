@@ -62,6 +62,11 @@ pub struct SolvedFields {
     pub stress: Vec<[f64; 6]>,
     /// Von Mises stress at each node (MPa), from `stress`.
     pub von_mises: Vec<f64>,
+    /// Strain at each node (xx, yy, zz, then engineering shears γxy, γyz, γzx): the
+    /// average of the element strains B·u at the node, like `stress` (from the
+    /// displacements, not from the stress). 2D: in world axes, see
+    /// `simplesim_core::run::RunResults::strain` for the out-of-plane strain.
+    pub strain: Vec<[f64; 6]>,
     /// Sum of the reaction forces at the supports (N).
     pub reaction_total: Point,
     /// Sum of the applied loads (N).
@@ -71,6 +76,9 @@ pub struct SolvedFields {
     /// direction counts for the support that introduced it first. An elastic support's
     /// reaction is the force of its springs on the part.
     pub support_reactions: Vec<Point>,
+    /// The moment of each entry of `support_reactions` about the world origin (N·mm),
+    /// same order and rules. 2D: see `simplesim_core::run::FixtureReaction`.
+    pub support_moments: Vec<Point>,
     /// What was checked after solving: residual and force balance.
     pub checks: SolveChecks,
 }
@@ -589,6 +597,7 @@ pub fn solve_with_extra_constraints(
 
     // Stresses at nodes (averaged over the elements around each node) and reactions.
     let mut sum = vec![[0.0; 6]; n_nodes];
+    let mut strain_sum = vec![[0.0; 6]; n_nodes];
     let mut count = vec![0u32; n_nodes];
     let mut internal = vec![0.0; n_dof];
     for (e, nodes) in conn.chunks(nn).enumerate() {
@@ -602,10 +611,13 @@ pub fn solve_with_extra_constraints(
         }
         let s = element::nodal_stress(nn, &x, &d, &ue)
             .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
-        for (i, si) in s.iter().enumerate() {
+        let eps = element::nodal_strain(nn, &x, &ue)
+            .ok_or_else(|| SolveError::Numerical(format!("Element {e} is inverted.")))?;
+        for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let n = nodes[i];
             for c in 0..6 {
                 sum[n][c] += si[c];
+                strain_sum[n][c] += ei[c];
             }
             count[n] += 1;
         }
@@ -623,6 +635,14 @@ pub fn solve_with_extra_constraints(
             std::array::from_fn(|i| s[i] / c)
         })
         .collect();
+    let strain: Vec<[f64; 6]> = strain_sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| {
+            let c = f64::from(c.max(1));
+            std::array::from_fn(|i| s[i] / c)
+        })
+        .collect();
     let vm = stress.iter().map(von_mises).collect();
     let (reaction_total, support_reactions, force_scale) = reactions_with_springs(
         &frames,
@@ -632,11 +652,22 @@ pub fn solve_with_extra_constraints(
         &f,
         input.fixtures.len(),
     );
+    let support_moments = crate::reactions::fixture_moments(
+        &frames,
+        &springs,
+        &u,
+        &internal,
+        &f,
+        &mesh.nodes,
+        input.fixtures.len(),
+    );
     let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
     Ok(SolvedFields {
         displacement,
         stress,
         von_mises: vm,
+        strain,
+        support_moments,
         reaction_total,
         applied_total,
         support_reactions,

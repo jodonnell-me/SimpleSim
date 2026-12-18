@@ -419,6 +419,37 @@ pub(crate) fn nodal_stress_2d(
         .collect()
 }
 
+/// Strain [ε_uu, ε_vv, ε_nn, γ_uv] (engineering shear) at each of the element's nodes,
+/// at the same points as [`nodal_stress_2d`] (Tri3: the centroid; Tri6: the nodes).
+/// ε_nn is the hoop strain u_r / r for axisymmetric studies, 0 for plane strain, and for
+/// plane stress the value that makes σ_nn = 0 in an isotropic material,
+/// ε_nn = −ν/(1−ν)(ε_uu + ε_vv) (from σ_nn = λ(ε_uu + ε_vv + ε_nn) + 2μ ε_nn = 0 with
+/// λ/(λ+2μ) = ν/(1−ν); Hooke's law in Lamé form, e.g. Timoshenko & Goodier, *Theory of
+/// Elasticity*, 3rd ed., ch. 1 — section to be checked).
+pub(crate) fn nodal_strain_2d(
+    nn: usize,
+    kind: Kind2d,
+    x: &[Pt2; MAX_NN2],
+    nu: f64,
+    u: &[f64; MAX_ND2],
+) -> Result<Vec<[f64; 4]>, Elem2dError> {
+    check_side(nn, kind, x)?;
+    let out_of_plane = |mut e: [f64; 4]| {
+        if let Kind2d::PlaneStress(_) = kind {
+            e[2] = -nu / (1.0 - nu) * (e[0] + e[1]);
+        }
+        e
+    };
+    if nn == 3 {
+        let eps = strain_at_2d(nn, kind, x, &[1.0 / 3.0; 3], u)?;
+        return Ok(vec![out_of_plane(eps); 3]);
+    }
+    node_coords_2d(nn)
+        .iter()
+        .map(|l| strain_at_2d(nn, kind, x, l, u).map(out_of_plane))
+        .collect()
+}
+
 /// Internal nodal forces Σ_q w det J weight(r) Bᵀ D B u (= K u), first `2·nn` entries.
 pub(crate) fn internal_force_2d(
     nn: usize,

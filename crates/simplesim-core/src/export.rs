@@ -122,6 +122,9 @@ fn check(results: &RunResults) -> Result<(), ExportError> {
     if results.von_mises.len() != n {
         return bad("von Mises", results.von_mises.len());
     }
+    if results.strain.len() != n {
+        return bad("strain", results.strain.len());
+    }
     Ok(())
 }
 
@@ -154,8 +157,10 @@ fn data_array(
 /// The text of a VTU file (VTK XML UnstructuredGrid, ASCII) for the results.
 ///
 /// Point data: "Displacement (mm)" (vector), "Displacement magnitude (mm)",
-/// "Stress (MPa)" (6 components: xx, yy, zz, xy, yz, xz), "Von Mises stress (MPa)" and,
-/// when the material has a yield strength, "Factor of safety". Where the stress is zero
+/// "Stress (MPa)" (6 components: xx, yy, zz, xy, yz, xz), "Von Mises stress (MPa)",
+/// "Strain" (6 components: xx, yy, zz and the engineering shear strains xy, yz, xz),
+/// "Equivalent strain" ([`crate::strain::equivalent_strain`]) and, when the material
+/// has a yield strength, "Factor of safety". Where the stress is zero
 /// the factor of safety has no limit; the VTU shows it as [`VTU_NO_LIMIT`] (`1e300`),
 /// because some readers cannot parse `inf`.
 ///
@@ -202,6 +207,18 @@ pub fn vtu_string(results: &RunResults) -> Result<String, ExportError> {
         "Von Mises stress (MPa)",
         1,
         results.von_mises.iter().map(|&v| vec![v]),
+    );
+    data_array(
+        &mut t,
+        "Strain",
+        6,
+        results.strain.iter().map(|e| e.to_vec()),
+    );
+    data_array(
+        &mut t,
+        "Equivalent strain",
+        1,
+        results.equivalent_strain().into_iter().map(|v| vec![v]),
     );
     if let Some(fos) = results.factor_of_safety() {
         data_array(
@@ -258,7 +275,9 @@ pub fn write_vtu(results: &RunResults, path: &Path) -> Result<(), ExportError> {
 /// The text of a CSV file: one row per node, in the project's display units. Columns:
 /// node (from 1), x, y, z, ux, uy, uz, |u|, σxx, σyy, σzz, τxy, τyz, τzx, von Mises and
 /// factor of safety (empty when the material has no yield strength; the words "no limit"
-/// where the stress is zero, as the column title says). The first row holds
+/// where the stress is zero, as the column title says), then the strain εxx, εyy, εzz,
+/// γxy, γyz, γzx (engineering shears, no unit) and the equivalent strain. The first row
+/// holds
 /// the column titles with their units.
 ///
 /// # Errors
@@ -274,10 +293,13 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
         t,
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
          Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
-         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety (no limit where the stress is zero)"
+         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),Factor of safety (no limit where the stress is zero),\
+         Strain XX,Strain YY,Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,\
+         Equivalent strain"
     );
     let magnitude = results.displacement_magnitude();
     let fos = results.factor_of_safety();
+    let equivalent = results.equivalent_strain();
     for (i, p) in results.mesh.nodes.iter().enumerate() {
         let _ = write!(t, "{}", i + 1);
         let mut put = |v: f64| {
@@ -303,6 +325,12 @@ pub fn csv_string(results: &RunResults, units: DisplayUnits) -> Result<String, E
                 t.push_str("no limit");
             }
         }
+        for c in &results.strain[i] {
+            t.push(',');
+            num(&mut t, *c);
+        }
+        t.push(',');
+        num(&mut t, equivalent[i]);
         t.push('\n');
     }
     Ok(t)
@@ -406,6 +434,8 @@ mod tests {
         let n = mesh.nodes.len();
         let von_mises = [100.0, 200.0, 50.0, 25.0, 40.0];
         RunResults {
+            strain: vec![[0.0; 6]; n],
+            reactions: Vec::new(),
             study: StudyId(1),
             dimension: crate::model::Dimension::Solid3d,
             inputs_hash: String::new(),
@@ -486,6 +516,20 @@ mod tests {
 5e1
 2.5e1
 4e1
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Strain\" NumberOfComponents=\"6\" format=\"ascii\">
+0e0 0e0 0e0 0e0 0e0 0e0
+0e0 0e0 0e0 0e0 0e0 0e0
+0e0 0e0 0e0 0e0 0e0 0e0
+0e0 0e0 0e0 0e0 0e0 0e0
+0e0 0e0 0e0 0e0 0e0 0e0
+</DataArray>
+<DataArray type=\"Float64\" Name=\"Equivalent strain\" NumberOfComponents=\"1\" format=\"ascii\">
+0e0
+0e0
+0e0
+0e0
+0e0
 </DataArray>
 <DataArray type=\"Float64\" Name=\"Factor of safety\" NumberOfComponents=\"1\" format=\"ascii\">
 2e0
@@ -589,8 +633,8 @@ mod tests {
         r.yield_strength = None;
         assert!(!vtu_string(&r).unwrap().contains("Factor of safety"));
         let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
-        // The last column is empty.
-        assert!(csv.lines().nth(1).unwrap().ends_with(','));
+        // The factor-of-safety column (the 16th) is empty.
+        assert_eq!(csv.lines().nth(1).unwrap().split(',').nth(15), Some(""));
     }
 
     #[test]
@@ -598,6 +642,12 @@ mod tests {
         let mut r = results(tet4_mesh());
         r.stress.pop();
         assert!(matches!(vtu_string(&r), Err(ExportError::Inconsistent(_))));
+        let mut r = results(tet4_mesh());
+        r.strain.pop();
+        assert!(matches!(
+            csv_string(&r, DisplayUnits::MmNMpa),
+            Err(ExportError::Inconsistent(_))
+        ));
     }
 
     #[test]
@@ -610,11 +660,13 @@ mod tests {
             lines[0],
             "Node,X (mm),Y (mm),Z (mm),UX (mm),UY (mm),UZ (mm),Displacement magnitude (mm),\
              SXX (MPa),SYY (MPa),SZZ (MPa),TXY (MPa),TYZ (MPa),TZX (MPa),Von Mises (MPa),\
-             Factor of safety (no limit where the stress is zero)"
+             Factor of safety (no limit where the stress is zero),Strain XX,Strain YY,\
+             Strain ZZ,Shear strain XY,Shear strain YZ,Shear strain ZX,Equivalent strain"
         );
         assert_eq!(
             lines[2],
-            "2,1e0,0e0,0e0,3e0,0e0,4e0,5e0,1e0,2e0,0e0,5e-1,0e0,1.25e-1,2e2,1e0"
+            "2,1e0,0e0,0e0,3e0,0e0,4e0,5e0,1e0,2e0,0e0,5e-1,0e0,1.25e-1,2e2,1e0,\
+             0e0,0e0,0e0,0e0,0e0,0e0,0e0"
         );
         let si = csv_string(&r, DisplayUnits::Si).unwrap();
         let lines: Vec<&str> = si.lines().collect();
@@ -623,7 +675,8 @@ mod tests {
         // Node 2: x = 1 mm = 1e-3 m; 1 MPa = 1e6 Pa; the factor of safety has no unit.
         assert_eq!(
             lines[2],
-            "2,1e-3,0e0,0e0,3e-3,0e0,4e-3,5e-3,1e6,2e6,0e0,5e5,0e0,1.25e5,2e8,1e0"
+            "2,1e-3,0e0,0e0,3e-3,0e0,4e-3,5e-3,1e6,2e6,0e0,5e5,0e0,1.25e5,2e8,1e0,\
+             0e0,0e0,0e0,0e0,0e0,0e0,0e0"
         );
     }
 
@@ -644,7 +697,14 @@ mod tests {
         r.displacement[1] = [std::f64::consts::PI, 1.0 / 3.0, -2.0e-17];
         r.stress[2] = [1.0e-300, 123_456_789.987_654_33, -0.1, 0.2, 0.3, 1e300];
         r.von_mises[3] = 0.1 + 0.2;
+        r.strain[4] = [1e-4, -3e-5, 2.5e-7, 1.0 / 7.0 * 1e-3, -1e-9, 0.0];
         let text = vtu_string(&r).unwrap();
+        let e: Vec<f64> = r.strain.iter().flatten().copied().collect();
+        assert_eq!(vtu_numbers(&text, "Strain"), e);
+        assert_eq!(
+            vtu_numbers(&text, "Equivalent strain"),
+            r.equivalent_strain()
+        );
         let u: Vec<f64> = r.displacement.iter().flatten().copied().collect();
         assert_eq!(vtu_numbers(&text, "Displacement (mm)"), u);
         let s: Vec<f64> = r.stress.iter().flatten().copied().collect();
@@ -674,12 +734,15 @@ mod tests {
         assert_eq!(vtu_numbers(&text, "Factor of safety")[0], VTU_NO_LIMIT);
         assert!(text.contains("\n1e300\n"));
         let csv = csv_string(&r, DisplayUnits::MmNMpa).unwrap();
-        assert!(csv.lines().nth(1).unwrap().ends_with(",no limit"));
+        assert_eq!(
+            csv.lines().nth(1).unwrap().split(',').nth(15),
+            Some("no limit")
+        );
         assert!(
             csv.lines()
                 .next()
                 .unwrap()
-                .ends_with("(no limit where the stress is zero)")
+                .contains("Factor of safety (no limit where the stress is zero),")
         );
         assert!(!csv.contains("inf"));
     }

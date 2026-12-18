@@ -450,6 +450,11 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
         "Maximum displacement: {:.6e} mm",
         max(&results.displacement_magnitude())
     );
+    let _ = writeln!(
+        text,
+        "Maximum equivalent strain: {:.6e}",
+        max(&results.equivalent_strain())
+    );
     match results.factor_of_safety_by(criterion) {
         Ok(fos) => {
             let label = criterion.label();
@@ -476,6 +481,21 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     let [rx, ry, rz] = results.reaction_total;
     let _ = writeln!(text, "Applied load total: ({ax:.6}, {ay:.6}, {az:.6}) N");
     let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
+    if !results.reactions.is_empty() {
+        let _ = writeln!(
+            text,
+            "Reactions by fixture (force in N; moment about the origin in N\u{b7}mm):"
+        );
+        for x in &results.reactions {
+            let [fx, fy, fz] = x.force;
+            let [mx, my, mz] = x.moment;
+            let _ = writeln!(
+                text,
+                "  {}: force ({fx:.6}, {fy:.6}, {fz:.6}), moment ({mx:.6}, {my:.6}, {mz:.6})",
+                x.name
+            );
+        }
+    }
     for line in results.checks.lines() {
         let _ = writeln!(text, "{}", line.text);
     }
@@ -984,6 +1004,8 @@ mod tests {
     fn results(yield_strength: Option<f64>, compressive: Option<f64>) -> RunResults {
         let s = [80.0, -40.0, 0.0, 25.0, 0.0, 0.0];
         RunResults {
+            strain: Vec::new(),
+            reactions: Vec::new(),
             study: StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),

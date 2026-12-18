@@ -1155,6 +1155,19 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         .map(|l| json!({"ok": l.ok, "text": l.text}))
         .collect();
     let name = project.study(study).map(|s| s.name.clone());
+    // Per fixture: force and moment about the origin (2D: same rules as the total).
+    let reactions: Vec<Value> = r
+        .reactions
+        .iter()
+        .map(|x| {
+            json!({
+                "fixture": x.fixture.0,
+                "name": x.name,
+                "force": shown_vec(units, Quantity::Force, x.force),
+                "moment_about_origin": shown_vec(units, Quantity::Moment, x.moment),
+            })
+        })
+        .collect();
     json!({
         "study": {"id": study.0, "name": name},
         "mesh": {
@@ -1168,6 +1181,12 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         "min_factor_of_safety": {"value": fos, "note": fos_note},
         "applied_total": shown_vec(units, Quantity::Force, r.applied_total),
         "reaction_total": shown_vec(units, Quantity::Force, r.reaction_total),
+        "reactions": reactions,
+        "max_equivalent_strain": {
+            "value": max(&r.equivalent_strain()),
+            "unit": "",
+            "note": "Von Mises equivalent strain sqrt(2/3 e':e') (no unit); strains use engineering shears.",
+        },
         "checks": checks,
         "all_checks_ok": r.checks.all_ok(),
         "mesh_seconds": r.mesh_seconds,

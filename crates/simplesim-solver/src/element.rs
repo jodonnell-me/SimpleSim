@@ -252,6 +252,20 @@ pub(crate) fn nodal_stress(
         .collect()
 }
 
+/// Strain ε = B u (xx, yy, zz and engineering shears γxy, γyz, γzx; Zienkiewicz &
+/// Taylor eq. 6.18 for B) at each of the element's nodes, evaluated at the node itself
+/// like [`nodal_stress`] (Tet4: constant). Independent of the material.
+pub(crate) fn nodal_strain(
+    nn: usize,
+    x: &[Point; MAX_NN],
+    u: &[f64; MAX_ND],
+) -> Option<Vec<[f64; 6]>> {
+    node_coords(nn)
+        .iter()
+        .map(|l| strain_at(nn, x, l, u))
+        .collect()
+}
+
 /// Internal nodal forces Σ_q w det J Bᵀ D B u (= K u), in the first `3·nn` entries.
 pub(crate) fn internal_force(
     nn: usize,

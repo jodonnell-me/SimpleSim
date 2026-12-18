@@ -62,7 +62,7 @@ and output only (CLAUDE.md rule 7).
 | `unlink_cell` | `study?`, `cell` | The study gets its own copy of a cell it shares; refused if it is not shared. |
 | `duplicate_study` | `study?`, `name` | A new study like `study` with copies of its material, mesh, fixtures and loads. The new study's id is first in `created`. |
 | `run_study` | `study?` | Meshes and solves and returns the summary. It blocks until the run ends and cannot be cancelled yet (while it runs, the server answers nothing else). Errors are the same plain-English ones as the app's Run button. |
-| `results_summary` | `study?` | Results of the last run: maximum von Mises stress, maximum displacement, minimum factor of safety, applied and reaction totals, the solve checks. The numbers match `simplesim-cli solve`. |
+| `results_summary` | `study?` | Results of the last run: maximum von Mises stress, maximum displacement, minimum factor of safety, applied and reaction totals, `reactions` (per fixture: `fixture` id, `name`, `force` and `moment_about_origin`, in display units; 2D: plane strain per 1 mm, axisymmetric axial only), `max_equivalent_strain` (no unit), the solve checks. The numbers match `simplesim-cli solve`. |
 
 2D studies and results (maximum hoop stress) are reached through `apply_command` once M4
 lands; `results_summary` will report them then.
@@ -99,6 +99,10 @@ A tool that fails:
  "min_factor_of_safety": {"value": 8.3, "note": "Minimum factor of safety (yield strength / von Mises)."},
  "applied_total": {"x": 0, "y": 0, "z": -1000, "unit": "N"},
  "reaction_total": {"x": 0, "y": 0, "z": 1000, "unit": "N"},
+ "reactions": [{"fixture": 3, "name": "Fixed support",
+   "force": {"x": 0, "y": 0, "z": 1000, "unit": "N"},
+   "moment_about_origin": {"x": 10000, "y": -200000, "z": 0, "unit": "N·mm"}}],
+ "max_equivalent_strain": {"value": 1.4e-4, "unit": "", "note": "Von Mises equivalent strain sqrt(2/3 e':e') (no unit); strains use engineering shears."},
  "checks": [{"ok": true, "text": "✓ Forces balance (0.000 %)"}],
  "all_checks_ok": true, "mesh_seconds": 0.4, "solve_seconds": 0.1}
 ```

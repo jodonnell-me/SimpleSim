@@ -351,6 +351,93 @@ impl Session {
         Ok(v.as_chunks::<3>().0.to_vec())
     }
 
+    /// Points of a curve (`dim` 1) with parametric coordinates `t` (one number each).
+    pub fn curve_points(&mut self, tag: i32, t: &[f64]) -> Result<Vec<[f64; 3]>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `t` is valid for `t.len()` reads; Gmsh fills `p`/`n`.
+        unsafe { (self.api.get_value)(1, tag, t.as_ptr(), t.len(), &mut p, &mut n, &mut ierr) };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<3>().0.to_vec())
+    }
+
+    /// Parametric range (start, end) of curve `tag`.
+    pub fn curve_bounds(&mut self, tag: i32) -> Result<(f64, f64), MeshError> {
+        let (mut lo, mut nlo, mut hi, mut nhi, mut ierr) = (
+            std::ptr::null_mut(),
+            0usize,
+            std::ptr::null_mut(),
+            0usize,
+            0,
+        );
+        // SAFETY: Gmsh fills both arrays and lengths; we free each below.
+        unsafe {
+            (self.api.get_parametrization_bounds)(
+                1, tag, &mut lo, &mut nlo, &mut hi, &mut nhi, &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let (lo, hi) = unsafe { (self.take_vec(lo, nlo), self.take_vec(hi, nhi)) };
+        self.check(ierr)?;
+        match (lo.first(), hi.first()) {
+            (Some(a), Some(b)) => Ok((*a, *b)),
+            _ => Err(MeshError::Gmsh(
+                "Gmsh gave no parametric range for an edge".into(),
+            )),
+        }
+    }
+
+    /// The (dim, tag) entities on the boundary of entity (`dim`, `tag`). With
+    /// `oriented`, each tag is negative when the boundary entity is used backwards (a
+    /// seam edge on a cylinder appears twice, once each way).
+    pub fn boundary(
+        &mut self,
+        dim: i32,
+        tag: i32,
+        oriented: bool,
+    ) -> Result<Vec<(i32, i32)>, MeshError> {
+        let input = [dim, tag];
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `input` holds one (dim, tag) pair; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_boundary)(
+                input.as_ptr(),
+                input.len(),
+                &mut p,
+                &mut n,
+                0,
+                c_int::from(oriented),
+                0,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect())
+    }
+
+    /// Exact shortest distance between two OpenCASCADE entities, with the closest point
+    /// on each: (distance, point on the first, point on the second).
+    pub fn occ_distance(
+        &mut self,
+        a: (i32, i32),
+        b: (i32, i32),
+    ) -> Result<(f64, [f64; 3], [f64; 3]), MeshError> {
+        let (mut d, mut ierr) = (0.0, 0);
+        let (mut x1, mut y1, mut z1, mut x2, mut y2, mut z2) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        // SAFETY: valid out-parameters.
+        unsafe {
+            (self.api.occ_get_distance)(
+                a.0, a.1, b.0, b.1, &mut d, &mut x1, &mut y1, &mut z1, &mut x2, &mut y2, &mut z2,
+                &mut ierr,
+            )
+        };
+        self.check(ierr)?;
+        Ok((d, [x1, y1, z1], [x2, y2, z2]))
+    }
+
     /// Points of surface `tag` at parametric points `uv`.
     pub fn surface_points(
         &mut self,

@@ -23,6 +23,7 @@ Usage:
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
   simplesim-cli import <part.step|part.iges> <file.ssim>
   simplesim-cli solve <file.ssim> [--study <study name>]
+  simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli gmsh
   simplesim-cli --version | help";
 
@@ -92,6 +93,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "import" => cmd_import(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
+        "measure" => cmd_measure(rest, out),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }
 }
@@ -318,6 +320,119 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         let _ = writeln!(text, "Reaction total: ({rx:.6}, {ry:.6}, {rz:.6}) N");
         for line in results.checks.lines() {
             let _ = writeln!(text, "{}", line.text);
+        }
+    }
+    out.write_all(text.as_bytes()).map_err(output_error)
+}
+
+/// `measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <name>]`: the Measure
+/// tool without the window. Nothing picked: the whole part's volume, mass (from the
+/// study's material), surface area and centre of mass. One pick: its area, perimeter,
+/// length, radius or position. Two picks: also the shortest distance with its X/Y/Z parts,
+/// the angle and the distance between centres. `list` prints every face, edge and corner
+/// with its number. Values are in the project's display units; nothing is saved.
+fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    use simplesim_mesh::Pick;
+    let (positional, study_name) = split_args(args, Some("--study"))?;
+    let Some((path, words)) = positional.split_first() else {
+        return Err(CliError::Usage(
+            "measure needs a project file, e.g. simplesim-cli measure bracket.ssim face:3 face:5"
+                .into(),
+        ));
+    };
+    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let study = match &study_name {
+        Some(name) => Some(
+            project
+                .studies
+                .iter()
+                .find(|s| &s.name == name)
+                .ok_or_else(|| {
+                    CliError::Failed(format!("This project has no study called '{name}'."))
+                })?,
+        ),
+        None => project.studies.first(),
+    };
+    let part = study
+        .and_then(|s| s.part)
+        .and_then(|id| project.part(id))
+        .or_else(|| project.parts.first())
+        .ok_or_else(|| CliError::Failed("This project has no part to measure.".into()))?;
+    let density = study
+        .and_then(|s| project.material_cell(s.material_cell))
+        .and_then(|cell| cell.material)
+        .and_then(|id| project.material(id))
+        .map(|m| m.density);
+    let units = project.display_units;
+    let failed = |e: simplesim_mesh::MeshError| CliError::Failed(e.to_string());
+
+    let mut picks = Vec::new();
+    let mut list = false;
+    for word in words {
+        if word == "list" {
+            list = true;
+            continue;
+        }
+        let bad = || {
+            CliError::Usage(format!(
+                "'{word}' is not something to measure. Use face:N, edge:N or corner:N (see 'measure <file> list')."
+            ))
+        };
+        let (kind, number) = word.split_once(':').ok_or_else(bad)?;
+        let number: u32 = number.parse().map_err(|_| bad())?;
+        picks.push(match kind {
+            "face" => Pick::Face(simplesim_core::FaceId(number)),
+            "edge" => Pick::Edge(number),
+            "corner" | "vertex" => Pick::Vertex(number),
+            _ => return Err(bad()),
+        });
+    }
+
+    let mut text = String::new();
+    {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "Part: {}", part.name);
+        if list {
+            let len = |v: f64| {
+                format!(
+                    "{:.4} {}",
+                    units.to_display(simplesim_core::Quantity::Length, v),
+                    units.unit_label(simplesim_core::Quantity::Length)
+                )
+            };
+            let _ = writeln!(text, "Faces:");
+            for f in part.faces.iter() {
+                let _ = writeln!(
+                    text,
+                    "  face:{} ({:?}), area {:.4} mm²",
+                    f.id.0, f.kind, f.area
+                );
+            }
+            let topology = simplesim_mesh::topology(part).map_err(failed)?;
+            let _ = writeln!(text, "Edges:");
+            for e in &topology.edges {
+                let _ = writeln!(
+                    text,
+                    "  edge:{} ({:?}), length {}",
+                    e.id,
+                    e.kind,
+                    len(e.length)
+                );
+            }
+            let _ = writeln!(text, "Corners:");
+            for v in &topology.vertices {
+                let [x, y, z] = v.position.map(len);
+                let _ = writeln!(text, "  corner:{} at ({x}, {y}, {z})", v.id);
+            }
+        }
+        if !list || !picks.is_empty() {
+            let measurement = simplesim_mesh::measure(part, &picks, density).map_err(failed)?;
+            for section in measurement.sections(units) {
+                let _ = writeln!(text, "{}:", section.heading);
+                for row in section.rows {
+                    let _ = writeln!(text, "  {}: {}", row.label, row.value);
+                }
+            }
         }
     }
     out.write_all(text.as_bytes()).map_err(output_error)

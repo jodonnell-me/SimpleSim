@@ -12,6 +12,7 @@ mod build;
 mod ffi;
 mod fit;
 mod import;
+mod measure;
 mod session;
 mod thickness;
 mod volume;
@@ -21,6 +22,10 @@ pub mod testing;
 
 pub use build::{Solid, build_step};
 pub use import::{ImportedPart, import_cad};
+pub use measure::{
+    CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
+    PartFacts, Pick, Row, Section, measure, topology,
+};
 pub use session::{is_available, library_path};
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, mesh_part, thinnest_wall,

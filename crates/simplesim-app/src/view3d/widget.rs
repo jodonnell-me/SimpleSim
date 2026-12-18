@@ -247,11 +247,35 @@ pub fn show(
         .map(|p| view.camera.ray(ndc(p), aspect));
     let mut hover = None;
     let mut picked = None;
+    let mut measure_pick = None;
     if view.results.is_none()
         && let (Some((o, d)), Some((_, part))) = (ray, input.part)
     {
         picked = part.pick_clipped(o, d, view.section_plane().as_ref());
         hover = picked.map(|(_, f)| f);
+    }
+    if let Some(overlay) = view.measure.as_mut() {
+        // The Measure tool also picks edges and corners.
+        let pointer = response.hover_pos().filter(|_| !response.dragged());
+        measure_pick = match (pointer, ray) {
+            (Some(p), Some((_, d))) if view.results.is_none() => {
+                crate::measure::overlay::hover_pick(
+                    overlay,
+                    &view.camera,
+                    rect,
+                    aspect,
+                    p,
+                    d,
+                    picked.map(|(hit, f)| (hit.dist, f)),
+                )
+            }
+            _ => None,
+        };
+        overlay.hover = measure_pick;
+        hover = match measure_pick {
+            Some(simplesim_mesh::Pick::Face(f)) => Some(f),
+            _ => None,
+        };
     }
     if hover != view.hover_face {
         view.hover_face = hover;
@@ -268,6 +292,13 @@ pub fn show(
                     point: point.to_array().map(f64::from),
                 });
             }
+        } else if let Some((part, _)) = input.part
+            && view.measure.is_some()
+        {
+            view.push_event(ViewEvent::MeasureClick {
+                part,
+                pick: measure_pick,
+            });
         } else if let Some((part, _)) = input.part {
             view.push_event(ViewEvent::FaceClick {
                 part,
@@ -313,6 +344,9 @@ pub fn show(
         );
     }
 
+    if let Some(overlay) = &view.measure {
+        crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
+    }
     draw_triad(&painter, rect, view);
     if let Some((text, problem)) = &input.message {
         let color = if *problem {

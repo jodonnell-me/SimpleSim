@@ -21,7 +21,9 @@ unsafe extern "C" {
 
 #[cfg(windows)]
 unsafe extern "C" {
+    fn _dup(fd: i32) -> i32;
     fn _dup2(from: i32, to: i32) -> i32;
+    fn _get_osfhandle(fd: i32) -> isize;
 }
 
 /// Moves everything written by C code to standard output over to standard error, and
@@ -56,14 +58,31 @@ fn reserve() -> Result<Box<dyn Write + Send>, String> {
 
 #[cfg(windows)]
 fn reserve() -> Result<Box<dyn Write + Send>, String> {
+    use std::os::windows::io::FromRawHandle;
     let _ = std::io::stdout().flush();
+    // SAFETY: `_dup` only reads descriptor number 1 and returns a new descriptor (or -1).
+    let saved = unsafe { _dup(1) };
+    if saved < 0 {
+        return Err("Could not copy the standard output.".into());
+    }
+    // SAFETY: `saved` is an open descriptor we just made; this returns its Windows
+    // handle (or -1, checked below).
+    let handle = unsafe { _get_osfhandle(saved) };
+    if handle == -1 {
+        return Err("Could not copy the standard output.".into());
+    }
     // SAFETY: both numbers are the C runtime's descriptors for standard output (1) and
-    // standard error (2). Rust's own `stdout()` uses the Windows handle, not the C
-    // descriptor, so it keeps reaching the real standard output.
+    // standard error (2). The runtime also points the Windows standard-output handle
+    // at standard error, so Rust's own `stdout()` no longer reaches the reader; the
+    // copy made above does.
     if unsafe { _dup2(2, 1) } < 0 {
         return Err("Could not redirect the standard output.".into());
     }
-    Ok(Box::new(std::io::stdout()))
+    // SAFETY: the handle belongs to descriptor `saved`, which is never closed, and
+    // nothing else writes to it, so the file may use it for the life of the process.
+    Ok(Box::new(unsafe {
+        std::fs::File::from_raw_handle(handle as *mut std::ffi::c_void)
+    }))
 }
 
 #[cfg(not(any(unix, windows)))]

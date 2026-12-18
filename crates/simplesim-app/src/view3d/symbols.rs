@@ -595,7 +595,7 @@ pub fn draw_labels(
         let rect = egui::Align2::CENTER_CENTER.anchor_size(at, galley.size());
         painter.rect_filled(
             rect.expand(2.0),
-            2.0,
+            0.0,
             if dark {
                 egui::Color32::from_black_alpha(190)
             } else {

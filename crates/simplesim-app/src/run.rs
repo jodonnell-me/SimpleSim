@@ -385,7 +385,10 @@ impl SimpleSimApp {
         for event in self.view.take_events() {
             match event {
                 crate::view3d::ViewEvent::NodeProbe { node, point, value } => {
-                    self.results.set_probe(node, point, value);
+                    // A diagram asking for a point takes the click.
+                    if !crate::diagram::take_pick(self, point) {
+                        self.results.set_probe(node, point, value);
+                    }
                 }
                 other => self.view.push_event(other),
             }

@@ -180,9 +180,17 @@ pub struct ResultsPanel {
     /// The shape the camera was last pointed at (2D results), so it turns only when the
     /// shape changes or new results arrive.
     aimed: Option<Shape>,
+    /// Counts how many times the shown results were replaced or removed, so a window that
+    /// was made from the old ones can tell.
+    revision: u64,
 }
 
 impl ResultsPanel {
+    /// Changes whenever the shown results are replaced or removed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Nothing shown yet.
     pub fn new() -> Self {
         Self::default()
@@ -358,6 +366,7 @@ impl ResultsPanel {
         view.animate = false;
         self.poor_elements = Some(plots::poor_element_count(&results));
         self.results = Some(results);
+        self.revision += 1;
         self.plots.reset_current();
         self.probe = None;
         self.shown = None;
@@ -375,6 +384,7 @@ impl ResultsPanel {
             (None, None) => {}
             (None, Some(_)) => {
                 self.results = None;
+                self.revision += 1;
                 self.poor_elements = None;
                 self.plots.reset_current();
                 self.probe = None;

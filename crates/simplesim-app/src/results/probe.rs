@@ -52,6 +52,6 @@ pub fn draw(painter: &Painter, area: Rect, view: &ViewState, probe: &Probe, dark
     let galley = painter.layout_no_wrap(probe.text.clone(), FontId::proportional(14.0), foreground);
     let text_at = at + vec2(8.0, -8.0 - galley.size().y);
     let frame = Rect::from_min_size(text_at, galley.size()).expand(4.0);
-    painter.rect_filled(frame, 4.0, background);
+    painter.rect_filled(frame, 0.0, background);
     painter.galley(text_at, galley, foreground);
 }

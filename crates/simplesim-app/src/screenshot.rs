@@ -305,6 +305,7 @@ pub fn draw_overlay(
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
     ctx.set_theme(egui::Theme::Light);
+    crate::layout::square_corners(&ctx);
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
@@ -519,6 +520,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_DIAGRAM") {
+        // For checks: the Diagram window next to the 3D view (see `screenshot_diagram`).
+        return crate::screenshot_diagram::run(out, loaded, &text, solve);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_MESH_EDITOR") {
         // For checks: the Mesh editor beside the part (see `screenshot_mesh`).
         return crate::screenshot_mesh::run(out, loaded, &text);
@@ -605,6 +610,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             plot,
             criterion,
         );
+        // For checks: iso / clip, for example `ge:120`, `le:120` or `surface:120`.
+        if let Ok(text) = std::env::var("SIMPLESIM_ISO") {
+            view.set_iso(crate::view3d::iso::IsoState::from_text(&text)?);
+        }
         if let Some(phase) = phase {
             view.animate = true;
             view.animation_phase = phase;
@@ -614,6 +623,32 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
     let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
     if let Some(spec) = &legend_spec {
         draw_legend(&mut image, &device, &queue, spec)?;
+    }
+    if std::env::var("SIMPLESIM_ISO").is_ok()
+        && let Some(range) = view.results().map(|r| r.range)
+    {
+        // The Iso / clip panel, drawn by the same code as the window, at the top right.
+        let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
+        let model = crate::layout::iso_panel::Model {
+            state: view.iso(),
+            range,
+            two_d: view.results().is_some_and(|r| r.mesh.is_2d()),
+            problem: view.iso_problem.clone(),
+            counts: view.iso_overlay.as_ref().map(|o| (o.kept, o.total)),
+            big: false,
+        };
+        draw_overlay(&mut image, &device, &queue, |ui, screen| {
+            let rect = egui::Rect::from_min_size(
+                screen.right_top() + egui::vec2(-292.0, 12.0),
+                egui::vec2(280.0, 330.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(260.0);
+                    crate::layout::iso_panel::contents(ui, &model, &|v| plots::value_text(plot, v));
+                });
+            });
+        })?;
     }
     std::fs::write(out, bmp_bytes(&image))
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))

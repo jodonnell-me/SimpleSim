@@ -16,6 +16,10 @@ stresses / Tresca / brittle safety factors (#120), STEP re-import (#121).
 compare studies side by side, automatic re-run). Before building, ask the owner multiple-choice
 questions about the study manager layout and record them in docs/OPEN_QUESTIONS.md.
 
+M5 progress: #141 done — `ResultsStore` (crates/simplesim-app/src/results/store.rs) keeps the
+latest results and run time of every study in memory; the results panel follows the active
+study and each study's Results cell reads the store.
+
 Known follow-ups (not blocking):
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,
   not gated); typed element sizes get no extra refinement near holes (#136 notes).

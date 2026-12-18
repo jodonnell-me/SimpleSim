@@ -6,6 +6,7 @@ All notable user-visible changes. Newest first.
 - **Export** writes the factor of safety by the criterion chosen in the Results tab (not always von Mises). The VTU field and the CSV column say which: "Factor of safety (Tresca)". A material that lacks a strength the criterion needs gets no VTU field and an empty CSV column. `simplesim-cli export` takes `--criterion` (as `solve` does).
 - The colour bar of the single view writes its two ends like Compare's bar: the smaller end uses the larger end's decimals ("28" – "298"). A value that is not zero is never written "0": it reads "< 0.1" (or "< 0.01", by the decimals). Compare's scale text follows the same rule (it used to read "0.0").
 - A run refused because a fixture, load or mesh control is on another part now says how to fix it: "… Open it and pick the faces again."
+- Plans for M6 (full static feature set) agreed with the owner: new fixtures and loads, mesh controls, new results views, soft springs / inertia relief (off by default), orthotropic materials; all in 0.6.0 (pictures in `docs/ui/m6-*-mockup.png`).
 
 ## v0.5.0 — M5 Studies (2026-12-18)
 - **Run ▾** menu (small arrow next to Run): Run active study (F5), **Run all studies that need a re-run** (one after another, in study order, skipping studies without a part; Stop stops the queue; the progress strip says "Study 2 of 3 · …"), and the switch "Re-run automatically (runs of 10 s or less)".

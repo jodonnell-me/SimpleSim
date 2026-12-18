@@ -21,10 +21,21 @@ new dependency.
 - #142: study manager (`layout/study_manager.rs`, `layout/study_drag.rs`).
 Pictures: `docs/screenshots/m5-*.png`.
 
-**Next: M6 — Full static feature set** (hinge, prescribed displacement and elastic
-fixtures; torque, bearing and remote loads; mesh controls; strain, reactions, diagrams,
-iso/clip, hot spots; path graphs, soft springs, orthotropic materials). Before building,
-ask the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md.
+**Now: M6 — Full static feature set** (GitHub milestone "M6 Full static feature set",
+issues #151–#164; ships as 0.6.0). Owner decisions 2026-12-18 (open question 9, `docs/UI.md`
+"M6", mock-ups `docs/ui/m6-*-mockup.png`): soft springs / inertia relief off by default
+(Run stops and says what is missing); orthotropic direction per study from part axes or a
+picked edge or face; cosine bearing load; rigid remote load by default; one 0.6.0 release;
+no new dependency.
+- Foundation: #151 file format 4 (orthotropic, material direction, remote connection,
+  free-part setting).
+- Solver: #152 hinge + elastic support, #153 bearing + remote load/mass, #157 soft springs
+  / inertia relief, #158 orthotropic.
+- Mesh: #154 mesh controls in the mesher; #160 mesh editor.
+- Results: #155 strain + per-fixture reactions, #156 path / section forces / hot spots /
+  iso; #161 Results tab, #162 Diagram and iso/clip.
+- UI: #159 fixture and load editors, #163 remote load, free-part setting, orthotropic.
+- Follow-ups: #164 (export criterion, colour-bar low end, wrong-part message).
 
 Known follow-ups (not blocking):
 - M5: the drag picture does not show the reason label by the pointer; Compare has no

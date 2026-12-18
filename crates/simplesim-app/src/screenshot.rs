@@ -370,6 +370,30 @@ pub fn draw_legend(
     Ok(())
 }
 
+/// Whether `SIMPLESIM_DEFORMED` asks for the deformed shape (`1`, `true` or `yes`).
+pub fn deformed_from_env(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+}
+
+/// The legend of a solved picture. The colour bar is always drawn. With `deformed`, the view
+/// shows the deformed shape at the suggested scale (as a new run does in the window) and the
+/// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
+pub fn legend_for_results(
+    results: &simplesim_core::run::RunResults,
+    view: &mut ViewState,
+    deformed: bool,
+) -> Option<LegendSpec> {
+    view.show_deformed = deformed;
+    if deformed {
+        view.deform_scale = plots::rounded_scale(plots::suggested_scale(results));
+    }
+    plots::plot_data(results, Plot::VonMises).map(|data| LegendSpec {
+        plot: Plot::VonMises,
+        range: data.range,
+        deform: deformed.then(|| plots::deform_label(view.deform_scale)),
+    })
+}
+
 /// Makes the screenshot and writes it to `out`. With `solve`, the project is solved first,
 /// the von Mises results are drawn with the colour legend, and the deformed shape is shown
 /// at the suggested scale with its "Shown N× larger" label (as a new run does in the window).
@@ -407,6 +431,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
     };
     let mut view = ViewState::new();
     let mut legend_spec = None;
+    if let Ok(text) = std::env::var("SIMPLESIM_SECTION") {
+        // For checks: a section view, for example `z`, `x=12.5` or `-y` (see
+        // `ViewState::set_section_from_text`).
+        view.set_section_from_text(&text, display.as_ref().and_then(|d| d.bounding_box()))?;
+    }
     if solve {
         let study = loaded
             .doc
@@ -428,14 +457,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             Plot::VonMises,
             ColorMap::Viridis,
         ));
-        // The deformed shape at the suggested scale, as a new run shows it in the window.
-        view.show_deformed = true;
-        view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
-        legend_spec = plots::plot_data(&results, Plot::VonMises).map(|data| LegendSpec {
-            plot: Plot::VonMises,
-            range: data.range,
-            deform: Some(plots::deform_label(view.deform_scale)),
-        });
+        legend_spec = legend_for_results(
+            &results,
+            &mut view,
+            deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
+        );
     }
     let (device, queue) = headless_device()?;
     let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
@@ -662,6 +688,46 @@ mod tests {
         assert_eq!(
             with.pixel(WIDTH / 2, HEIGHT / 2),
             plain.pixel(WIDTH / 2, HEIGHT / 2)
+        );
+    }
+
+    #[test]
+    fn the_deformed_label_only_shows_when_the_hook_asks_for_it() {
+        use simplesim_core::run::{FeMesh, RunResults};
+        let doc = Document::new();
+        let study = doc.active_study().unwrap().id;
+        let results = RunResults {
+            study,
+            inputs_hash: String::new(),
+            mesh: Arc::new(FeMesh::default()),
+            displacement: vec![],
+            stress: vec![],
+            von_mises: vec![1.0, 2.0],
+            yield_strength: None,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            checks: Default::default(),
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        };
+        assert!(deformed_from_env(Some("1")));
+        assert!(deformed_from_env(Some(" yes ")));
+        assert!(!deformed_from_env(Some("0")));
+        assert!(!deformed_from_env(None));
+        // Default: true size, colour bar only, no label.
+        let mut view = ViewState::new();
+        let plain = legend_for_results(&results, &mut view, deformed_from_env(None)).unwrap();
+        assert_eq!(plain.deform, None);
+        assert!(!view.show_deformed);
+        // With SIMPLESIM_DEFORMED=1: the deformed shape and its label.
+        let mut view = ViewState::new();
+        let shown = legend_for_results(&results, &mut view, deformed_from_env(Some("1"))).unwrap();
+        assert!(view.show_deformed);
+        assert!(
+            shown
+                .deform
+                .as_deref()
+                .is_some_and(|t| t.starts_with("Shown"))
         );
     }
 

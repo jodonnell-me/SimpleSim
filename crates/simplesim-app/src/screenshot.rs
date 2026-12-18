@@ -623,6 +623,32 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
     if let Some(spec) = &legend_spec {
         draw_legend(&mut image, &device, &queue, spec)?;
     }
+    if std::env::var("SIMPLESIM_ISO").is_ok()
+        && let Some(range) = view.results().map(|r| r.range)
+    {
+        // The Iso / clip panel, drawn by the same code as the window, at the top right.
+        let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
+        let model = crate::layout::iso_panel::Model {
+            state: view.iso(),
+            range,
+            two_d: view.results().is_some_and(|r| r.mesh.is_2d()),
+            problem: view.iso_problem.clone(),
+            counts: view.iso_overlay.as_ref().map(|o| (o.kept, o.total)),
+            big: false,
+        };
+        draw_overlay(&mut image, &device, &queue, |ui, screen| {
+            let rect = egui::Rect::from_min_size(
+                screen.right_top() + egui::vec2(-292.0, 12.0),
+                egui::vec2(280.0, 330.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(260.0);
+                    crate::layout::iso_panel::contents(ui, &model, &|v| plots::value_text(plot, v));
+                });
+            });
+        })?;
+    }
     std::fs::write(out, bmp_bytes(&image))
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))
 }

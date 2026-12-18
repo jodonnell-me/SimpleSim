@@ -4,7 +4,7 @@
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use super::data::{Graph, Series};
+use super::data::{Graph, GraphKind, Series};
 
 /// Room left of the plot for the tick labels (points).
 const LEFT: f32 = 62.0;
@@ -54,6 +54,11 @@ pub fn ticks(lo: f64, hi: f64, want: usize) -> Vec<f64> {
 
 /// The data range of all series, with zero kept in view and a little room.
 pub fn bounds(series: &[Series]) -> Option<([f64; 2], [f64; 2])> {
+    let xs: Vec<f64> = series
+        .iter()
+        .flat_map(|s| s.xs.iter().copied())
+        .filter(|x| x.is_finite())
+        .collect();
     let pts: Vec<[f64; 2]> = series
         .iter()
         .flat_map(|s| s.points.iter().flatten().copied())
@@ -69,7 +74,13 @@ pub fn bounds(series: &[Series]) -> Option<([f64; 2], [f64; 2])> {
                 (lo.min(v), hi.max(v))
             })
     };
-    let (x0, x1) = fold(0);
+    // The x range covers every sample, so a stretch with no value stays visible as a gap.
+    let (x0, x1) = xs
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+    let (x0, x1) = if x0.is_finite() { (x0, x1) } else { fold(0) };
     let (mut y0, mut y1) = fold(1);
     y0 = y0.min(0.0);
     y1 = y1.max(0.0);
@@ -104,7 +115,7 @@ pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
             ui.label("○ just outside the part");
         }
     });
-    if graph.title == "Axial force" {
+    if graph.kind == GraphKind::Axial {
         ui.label(
             egui::RichText::new(
                 "A small axial force on a cut with none by statics is stress recovery error.",
@@ -210,20 +221,24 @@ pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
         FontId::proportional(11.0),
         faint,
     );
-    // Read-out: the sample nearest to the pointer along x.
+    // Read-out: the sample nearest to the pointer along x. Over a gap it says there is no
+    // value, never the value of the far side.
     if let Some(pointer) = response.hover_pos().filter(|p| plot.contains(*p)) {
         let x = xr[0] + f64::from((pointer.x - plot.left()) / plot.width()) * (xr[1] - xr[0]);
         let mut lines = Vec::new();
         let mut at_x = None;
         for s in &graph.series {
-            let nearest = s
-                .points
-                .iter()
-                .flatten()
-                .min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()));
-            if let Some(p) = nearest {
-                at_x = Some(p[0]);
-                lines.push(format!("{} = {}", s.name, short(p[1])));
+            let nearest =
+                s.xs.iter()
+                    .enumerate()
+                    .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+                    .map(|(i, _)| i);
+            if let Some(i) = nearest {
+                at_x = Some(s.xs[i]);
+                match s.points.get(i).copied().flatten() {
+                    Some(p) => lines.push(format!("{} = {}", s.name, short(p[1]))),
+                    None => lines.push(format!("{}: no value here", s.name)),
+                }
             }
         }
         if let Some(px) = at_x {
@@ -266,15 +281,26 @@ mod tests {
         let s = Series {
             name: "a".into(),
             color: [0; 3],
+            xs: vec![0.0, 5.0, 10.0],
             points: vec![Some([0.0, 5.0]), None, Some([10.0, 9.0])],
             near_boundary: vec![false; 3],
         };
         let (x, y) = bounds(&[s]).unwrap();
         assert_eq!(x, [0.0, 10.0]);
         assert!(y[0] < 0.0 && y[1] > 9.0);
+        // A path whose last samples have no value still spans them.
+        let gap = Series {
+            name: "g".into(),
+            color: [0; 3],
+            xs: vec![0.0, 5.0, 10.0],
+            points: vec![Some([0.0, 1.0]), Some([5.0, 2.0]), None],
+            near_boundary: vec![false; 3],
+        };
+        assert_eq!(bounds(&[gap]).unwrap().0, [0.0, 10.0]);
         let empty = Series {
             name: "e".into(),
             color: [0; 3],
+            xs: vec![0.0, 1.0],
             points: vec![None, None],
             near_boundary: vec![false; 2],
         };

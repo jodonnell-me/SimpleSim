@@ -21,8 +21,10 @@ use simplesim_core::run::{FeMesh, Point};
 
 use super::scene::{LineVertex, NO_TINT, ResultsView, Vertex};
 
-/// The tint of the ghost (the part of the part that is left out): a light grey.
-pub const GHOST_TINT: [f32; 4] = [0.86, 0.87, 0.90, 1.0];
+/// The tint of the ghost (the part of the part that is left out): a light grey. An alpha
+/// above 1 makes the shader draw it see-through (every second pixel, so what is behind it
+/// shows).
+pub const GHOST_TINT: [f32; 4] = [0.86, 0.87, 0.90, 2.0];
 
 /// What the iso / clip button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

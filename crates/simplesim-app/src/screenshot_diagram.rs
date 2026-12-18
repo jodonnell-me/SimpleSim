@@ -1,7 +1,8 @@
 //! The `SIMPLESIM_DIAGRAM` screenshot hook: `SIMPLESIM_DIAGRAM=ax,ay,az,bx,by,bz simplesim
 //! --screenshot out.bmp --run file.ssim` draws the results (von Mises) with the line A to B
-//! over them and the shear and moment diagram at the right, drawn by the same code as the
-//! window. Points are in mm.
+//! over them and the shear and moment diagram at the right. The picture shows the graphs
+//! only (drawn by the same code as the window), not the whole Diagram window. Points are
+//! in mm.
 //!
 //! * `ax,ay,az,bx,by,bz`: shear and moment between A and B.
 //! * `path:ax,ay,az,bx,by,bz`: von Mises along the straight line A to B.
@@ -148,10 +149,10 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
                     });
                     ui.add_space(4.0);
                     for g in graphs(&output, units) {
-                        let height = if g.title == "Axial force" || g.title == "Torque" {
-                            100.0
-                        } else {
-                            150.0
+                        let height = match g.kind {
+                            crate::diagram::data::GraphKind::Axial
+                            | crate::diagram::data::GraphKind::Torque => 100.0,
+                            _ => 150.0,
                         };
                         graph::draw(ui, &g, height);
                         ui.add_space(4.0);

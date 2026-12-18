@@ -100,6 +100,21 @@ pub fn parse_edges(text: &str) -> Result<Vec<EdgeId>, String> {
     Ok(out)
 }
 
+/// What a graph shows (the window sizes and annotates graphs by this, not by their title).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphKind {
+    /// Shear forces.
+    Shear,
+    /// Bending moments.
+    Moment,
+    /// Axial force.
+    Axial,
+    /// Torque.
+    Torque,
+    /// A result along a path.
+    Path,
+}
+
 /// One line of a graph. `None` is a gap.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
@@ -107,6 +122,8 @@ pub struct Series {
     pub name: String,
     /// Colour (r, g, b).
     pub color: [u8; 3],
+    /// The x of every sample (also where there is no value, so a gap has a place).
+    pub xs: Vec<f64>,
     /// (x, y) per sample; `None` where there is no value.
     pub points: Vec<Option<[f64; 2]>>,
     /// True for a sample that is just outside the part (the nearest element's value).
@@ -116,6 +133,8 @@ pub struct Series {
 /// One graph: a title, axis labels and its series.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Graph {
+    /// What it shows.
+    pub kind: GraphKind,
     /// Heading.
     pub title: String,
     /// What the horizontal axis is, with its unit.
@@ -153,6 +172,7 @@ pub fn section_graphs(out: &SectionOutput, units: DisplayUnits) -> Vec<Graph> {
         Series {
             name: name.into(),
             color,
+            xs: out.stations.iter().map(x).collect(),
             near_boundary: vec![false; points.len()],
             points,
         }
@@ -165,11 +185,16 @@ pub fn section_graphs(out: &SectionOutput, units: DisplayUnits) -> Vec<Graph> {
         }));
     }
     graphs.push(Graph {
+        kind: GraphKind::Shear,
         title: "Shear force".into(),
         x_label: length_label(units),
         y_label: format!("Shear ({force_unit}{per})"),
         series: shear,
-        note: Some("V1 and V2 are the shear forces along the two cross directions.".into()),
+        note: Some(
+            "V1 and V2 are the shear forces that act along the first and second cross direction \
+             of the cut."
+                .into(),
+        ),
     });
     let mut moment = Vec::new();
     if out.two_d {
@@ -181,17 +206,20 @@ pub fn section_graphs(out: &SectionOutput, units: DisplayUnits) -> Vec<Graph> {
         moment.push(series("M2", ORANGE, &|s| s.forces.map(|k| m(k.bending_2))));
     }
     graphs.push(Graph {
+        kind: GraphKind::Moment,
         title: "Bending moment".into(),
         x_label: length_label(units),
         y_label: format!("Moment ({moment_unit}{per})"),
         series: moment,
         note: Some(
-            "M1 turns about the first cross direction, M2 about the second. Moments are taken \
-             about the centre of each cut."
+            "M1 turns about the first cross direction, M2 about the second. A shear along the \
+             second direction gives a moment about the first. Moments are taken about the \
+             centre of each cut."
                 .into(),
         ),
     });
     graphs.push(Graph {
+        kind: GraphKind::Axial,
         title: "Axial force".into(),
         x_label: length_label(units),
         y_label: format!("Axial ({force_unit}{per}, + is tension)"),
@@ -205,6 +233,7 @@ pub fn section_graphs(out: &SectionOutput, units: DisplayUnits) -> Vec<Graph> {
     });
     if !out.two_d {
         graphs.push(Graph {
+            kind: GraphKind::Torque,
             title: "Torque".into(),
             x_label: length_label(units),
             y_label: format!("Torque ({moment_unit})"),
@@ -255,6 +284,7 @@ pub fn path_graph(out: &PathOutput, units: DisplayUnits) -> Graph {
         .map(|s| s.value.is_some_and(|v| !v.inside))
         .collect();
     Graph {
+        kind: GraphKind::Path,
         title: out.field.label().to_owned(),
         x_label: format!(
             "Distance along the path ({})",
@@ -264,6 +294,11 @@ pub fn path_graph(out: &PathOutput, units: DisplayUnits) -> Graph {
         series: vec![Series {
             name: out.field.label().to_owned(),
             color: BLUE,
+            xs: out
+                .samples
+                .iter()
+                .map(|s| units.to_display(Quantity::Length, s.distance))
+                .collect(),
             points,
             near_boundary,
         }],

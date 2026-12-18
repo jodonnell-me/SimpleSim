@@ -82,7 +82,7 @@ pub struct DiagramState {
     /// The edge numbers of a chain, typed.
     pub edges: String,
     /// What was made, and for which run.
-    pub output: Option<(usize, Output)>,
+    pub output: Option<(u64, Output)>,
     /// Why nothing was made (plain English).
     pub message: Option<String>,
 }
@@ -109,11 +109,6 @@ impl DiagramState {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
-}
-
-/// An identity for a run, to know when the results changed under a graph.
-fn run_id(results: &RunResults) -> usize {
-    std::ptr::from_ref(results) as usize
 }
 
 /// Reads three typed numbers (display length units) as a point in mm.
@@ -267,7 +262,7 @@ fn body(app: &mut SimpleSimApp, ui: &mut Ui, units: DisplayUnits) {
         );
     }
     let two_d = results.mesh.is_2d();
-    let id = run_id(results);
+    let id = app.results.revision();
     let state = &mut app.diagram;
     if state.output.as_ref().is_some_and(|(o, _)| *o != id) {
         state.output = None;
@@ -380,13 +375,22 @@ fn body(app: &mut SimpleSimApp, ui: &mut Ui, units: DisplayUnits) {
         use simplesim_core::Vec3 as V;
         let w = |p: Point| world_words(V::new(p[0], p[1], p[2]));
         let cross = if s.two_d {
-            format!("Shear V1 acts along {}.", w(f.axis_1))
+            format!(
+                "Shear V1 acts along {} and the bending moment M turns about {}.",
+                w(f.axis_1),
+                w(f.axis_2)
+            )
         } else {
             format!(
-                "Shear V1 and moment M1 are about {}; V2 and M2 about {}. The cut normal \
-                 (axial force) is {}.",
+                "Shear V1 acts along {} and V2 along {}. Moment M1 turns about {} and M2 \
+                 about {} (a shear along {} gives a moment about {}). The axial force acts \
+                 along {}.",
                 w(f.axis_1),
                 w(f.axis_2),
+                w(f.axis_1),
+                w(f.axis_2),
+                w(f.axis_2),
+                w(f.axis_1),
                 w(f.normal)
             )
         };
@@ -397,10 +401,9 @@ fn body(app: &mut SimpleSimApp, ui: &mut Ui, units: DisplayUnits) {
     }
     ScrollArea::vertical().show(ui, |ui| {
         for g in graphs(output, units) {
-            let height = if g.title == "Axial force" || g.title == "Torque" {
-                100.0
-            } else {
-                150.0
+            let height = match g.kind {
+                data::GraphKind::Axial | data::GraphKind::Torque => 100.0,
+                _ => 150.0,
             };
             graph::draw(ui, &g, height);
             ui.add_space(6.0);

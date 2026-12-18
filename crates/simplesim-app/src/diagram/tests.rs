@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::document::Document;
-use simplesim_core::run::RunControl;
+use simplesim_core::run::{RunControl, RunResults};
 use simplesim_core::{
     Command, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Target, Vec3,
 };
@@ -88,8 +88,15 @@ fn cantilever() -> (Document, RunResults) {
     (doc, results)
 }
 
+/// Statics of the cantilever: fixed at x = 0, P = 1000 N pulling down (-Z) at x = L = 100.
+/// A to B runs along +X, so the cut normal is n = +X; the first cross direction is
+/// e2 = Z (world Z made square to n) and e1 = e2 x n = Y (`section_forces`, module notes).
+/// The force the B side puts on the A side is F = P = (0, 0, -1000): along e2, so
+/// V2 = -1000 N and V1 = 0, and the axial force N = F.n = 0. Its moment about the cut
+/// centroid is M = r x F with r = (L - x) n: M = (L - x) (n x e2) Pz = (L - x) (-e1) (-1000)
+/// = +1000 (L - x) e1, so M1 = +1000 (L - x) N·mm, M2 = 0 and T = M.n = 0.
 #[test]
-fn a_cantilever_has_constant_shear_and_a_straight_moment_diagram() {
+fn a_cantilever_has_its_shear_in_v2_and_its_moment_in_m1_with_the_signs_of_statics() {
     if !gmsh_ready() {
         return;
     }
@@ -103,28 +110,141 @@ fn a_cantilever_has_constant_shear_and_a_straight_moment_diagram() {
         panic!("not a section diagram");
     };
     assert_eq!(out.stations.len(), data::STATIONS);
-    // Statics: V = 1000 N everywhere; |M| = 1000 * (100 - x) N·mm.
+    let f0 = out.stations[0].forces.unwrap();
+    let close = |v: [f64; 3], w: [f64; 3]| (0..3).all(|i| (v[i] - w[i]).abs() < 1e-9);
+    assert!(close(f0.normal, [1.0, 0.0, 0.0]), "n = {:?}", f0.normal);
+    assert!(close(f0.axis_1, [0.0, 1.0, 0.0]), "e1 = {:?}", f0.axis_1);
+    assert!(close(f0.axis_2, [0.0, 0.0, 1.0]), "e2 = {:?}", f0.axis_2);
     for s in &out.stations {
         let f = s.forces.unwrap();
         let x = s.point[0];
-        let v = (f.shear_1.powi(2) + f.shear_2.unwrap().powi(2)).sqrt();
-        assert!((v - 1000.0).abs() < 30.0, "shear {v} at x = {x}");
-        let m = (f.bending_1.unwrap().powi(2) + f.bending_2.powi(2)).sqrt();
+        // V2 carries the load (negative: along -Z); V1 is near 0.
+        assert!(
+            (f.shear_2.unwrap() + 1000.0).abs() < 30.0,
+            "V2 {} at x = {x}",
+            f.shear_2.unwrap()
+        );
+        assert!(f.shear_1.abs() < 30.0, "V1 {} at x = {x}", f.shear_1);
+        // M1 carries the moment (positive here); M2 is near 0 (2 % of the largest moment).
+        let tol = 0.02 * 1000.0 * 100.0;
         let want = 1000.0 * (100.0 - x);
         assert!(
-            (m - want).abs() < 0.03 * 1000.0 * 100.0,
-            "moment {m} vs {want} at x = {x}"
+            (f.bending_1.unwrap() - want).abs() < tol,
+            "M1 {} vs {want} at x = {x}",
+            f.bending_1.unwrap()
         );
+        assert!(f.bending_2.abs() < tol, "M2 {} at x = {x}", f.bending_2);
+        // No torque and (by statics) no axial force; what shows is recovery error.
+        assert!(
+            f.torque.unwrap().abs() < tol * 0.1,
+            "T {}",
+            f.torque.unwrap()
+        );
+        assert!(f.axial.abs() < 100.0, "N {}", f.axial);
     }
-    // The graphs and the CSV have a row per station.
+    // The graphs carry the same numbers under the right names.
     let g = graphs(&Output::Section(out.clone()), DisplayUnits::MmNMpa);
     assert_eq!(g.len(), 4);
+    let v2 = g[0].series.iter().find(|s| s.name == "V2").unwrap();
+    assert!((v2.points[0].unwrap()[1] + 1000.0).abs() < 30.0);
+    let m1 = g[1].series.iter().find(|s| s.name == "M1").unwrap();
+    assert!(m1.points[0].unwrap()[1] > 0.0);
     assert_eq!(
         csv(&Output::Section(out), DisplayUnits::MmNMpa)
             .lines()
             .count(),
         51
     );
+}
+
+/// Results on the Tri6 rectangle of `surface2d` (x = 1..3, z = 0..1, in the XZ plane) with
+/// a uniform 100 MPa pull in the plane's first direction.
+fn flat_results(dimension: simplesim_core::Dimension) -> RunResults {
+    use simplesim_core::run::von_mises;
+    let mesh = crate::view3d::surface2d::tests::two_tri6();
+    let frame = mesh.plane.unwrap();
+    let n = mesh.nodes.len();
+    let stress: Vec<[f64; 6]> = (0..n)
+        .map(|_| frame.stress_to_world([100.0, 0.0, 0.0, 0.0]))
+        .collect();
+    RunResults {
+        dimension,
+        study: simplesim_core::StudyId(1),
+        inputs_hash: String::new(),
+        displacement: vec![[0.0; 3]; n],
+        von_mises: stress.iter().map(von_mises).collect(),
+        stress,
+        mesh: std::sync::Arc::new(mesh),
+        yield_strength: Some(250.0),
+        ultimate_strength: None,
+        compressive_strength: None,
+        reaction_total: [0.0; 3],
+        applied_total: [0.0; 3],
+        checks: Default::default(),
+        mesh_seconds: 0.0,
+        solve_seconds: 0.0,
+    }
+}
+
+fn across_the_rectangle() -> DiagramState {
+    DiagramState {
+        a: ["1.5".into(), "0".into(), "0.5".into()],
+        b: ["2.5".into(), "0".into(), "0.5".into()],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_axisymmetric_study_gets_the_plain_not_available_message() {
+    let results = flat_results(simplesim_core::Dimension::Axisymmetric);
+    let err = make(&across_the_rectangle(), &results, DisplayUnits::MmNMpa).unwrap_err();
+    assert!(
+        err.contains("not available for axisymmetric studies"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_2d_diagram_has_axial_shear_and_in_plane_moment_only_and_says_per_mm() {
+    use simplesim_core::Dimension;
+    // Plane stress, 4 mm thick: a uniform 100 MPa over the 1 mm cut line x 4 mm = 400 N.
+    let results = flat_results(Dimension::PlaneStress { thickness: 4.0 });
+    let Output::Section(out) =
+        make(&across_the_rectangle(), &results, DisplayUnits::MmNMpa).unwrap()
+    else {
+        panic!("not a section diagram");
+    };
+    assert!(out.two_d && !out.per_mm);
+    let f = out.stations.iter().find_map(|s| s.forces).unwrap();
+    assert!((f.axial - 400.0).abs() < 1e-6, "N = {}", f.axial);
+    assert!(f.shear_2.is_none() && f.torque.is_none() && f.bending_1.is_none());
+    let g = graphs(&Output::Section(out.clone()), DisplayUnits::MmNMpa);
+    assert_eq!(g.len(), 3, "shear, moment and axial; no torque graph");
+    assert!(g.iter().all(|g| g.kind != data::GraphKind::Torque));
+    assert!(!g[0].y_label.contains("per mm"));
+    // The moment graph is the in-plane bending moment M = bending_2, one series.
+    assert_eq!(g[1].series.len(), 1);
+    assert_eq!(g[1].series[0].name, "M");
+    let station = out
+        .stations
+        .iter()
+        .position(|s| s.forces.is_some())
+        .unwrap();
+    let shown = g[1].series[0].points[station].unwrap()[1];
+    assert!((shown - out.stations[station].forces.unwrap().bending_2).abs() < 1e-9);
+    // Plane strain: per mm of thickness, so 100 MPa x 1 mm x 1 mm = 100 N per mm.
+    let results = flat_results(Dimension::PlaneStrain);
+    let Output::Section(out) =
+        make(&across_the_rectangle(), &results, DisplayUnits::MmNMpa).unwrap()
+    else {
+        panic!("not a section diagram");
+    };
+    assert!(out.per_mm);
+    let f = out.stations.iter().find_map(|s| s.forces).unwrap();
+    assert!((f.axial - 100.0).abs() < 1e-6, "N = {}", f.axial);
+    let g = graphs(&Output::Section(out), DisplayUnits::MmNMpa);
+    assert!(g[0].y_label.contains("per mm") && g[1].y_label.contains("per mm"));
+    assert!(g[2].y_label.contains("per mm"));
 }
 
 #[test]

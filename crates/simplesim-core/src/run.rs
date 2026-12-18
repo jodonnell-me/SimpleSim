@@ -5,6 +5,7 @@
 
 use crate::ids::{EdgeId, FaceId, StudyId};
 use crate::model::{Dimension, Project, Section, Target};
+use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -462,6 +463,12 @@ pub struct RunResults {
     pub von_mises: Vec<f64>,
     /// Yield strength of the material (MPa), if known; used for the factor of safety.
     pub yield_strength: Option<f64>,
+    /// Ultimate (tensile) strength of the material (MPa), if known; used by the
+    /// brittle factor-of-safety criteria.
+    pub ultimate_strength: Option<f64>,
+    /// Ultimate compressive strength of the material (MPa, positive), if known; used by
+    /// the brittle factor-of-safety criteria.
+    pub compressive_strength: Option<f64>,
     /// Sum of the reaction forces at the fixtures (N).
     pub reaction_total: Point,
     /// Sum of the applied loads (N).
@@ -506,6 +513,45 @@ impl RunResults {
             return None;
         }
         Some(self.section_components()?.iter().map(|c| c[2]).collect())
+    }
+
+    /// The material strengths the results were made with.
+    pub fn strengths(&self) -> Strengths {
+        Strengths {
+            yield_strength: self.yield_strength,
+            tensile_strength: self.ultimate_strength,
+            compressive_strength: self.compressive_strength,
+        }
+    }
+
+    /// Principal stresses at each node, P1 ≥ P2 ≥ P3 (MPa), from `stress`. For 2D
+    /// results the out-of-plane stress is one of them (0 for plane stress).
+    pub fn principal_stresses(&self) -> Vec<[f64; 3]> {
+        self.stress.iter().map(principal_stresses).collect()
+    }
+
+    /// Tresca stress P1 − P3 at each node (MPa): twice the maximum shear stress.
+    pub fn tresca(&self) -> Vec<f64> {
+        self.principal_stresses()
+            .iter()
+            .map(|p| p[0] - p[2])
+            .collect()
+    }
+
+    /// Factor of safety at each node by `criterion`, or the plain-English reason the
+    /// material lacks a strength it needs. Where the stress does not count towards
+    /// failure the value is `f64::INFINITY`.
+    pub fn factor_of_safety_by(
+        &self,
+        criterion: FosCriterion,
+    ) -> Result<Vec<f64>, MissingStrength> {
+        let strengths = self.strengths();
+        criterion.check(&strengths)?;
+        self.stress
+            .iter()
+            .zip(&self.von_mises)
+            .map(|(s, &vm)| criterion.factor_of_safety_from(principal_stresses(s), vm, &strengths))
+            .collect()
     }
 
     /// Factor of safety at each node: yield strength / von Mises stress (the maximum
@@ -590,7 +636,7 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         section: Option<&'a crate::model::Section>,
         solver: &'a crate::model::SolverSettings,
         part_sha256: Option<&'a str>,
-        material: Option<(f64, f64, f64, Option<f64>)>,
+        material: Option<(f64, f64, f64, [Option<f64>; 3])>,
         mesh: &'a crate::model::MeshSettings,
         fixtures: Vec<(TargetKey<'a>, &'a crate::model::FixtureKind)>,
         loads: Vec<(TargetKey<'a>, &'a crate::model::LoadKind)>,
@@ -605,7 +651,11 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
                 m.youngs_modulus,
                 m.poisson_ratio,
                 m.density,
-                m.yield_strength,
+                [
+                    m.yield_strength,
+                    m.ultimate_strength,
+                    m.compressive_strength,
+                ],
             )
         });
     // Sections carry a name; hash a copy without it.
@@ -796,6 +846,8 @@ mod tests {
             stress: vec![[0.0; 6]; 2],
             von_mises: vec![100.0, 0.0],
             yield_strength: Some(250.0),
+            ultimate_strength: None,
+            compressive_strength: None,
             reaction_total: [0.0; 3],
             applied_total: [0.0; 3],
             checks: SolveChecks::default(),
@@ -806,6 +858,50 @@ mod tests {
         assert_eq!(r.displacement_magnitude(), vec![5.0, 0.0]);
         r.yield_strength = None;
         assert_eq!(r.factor_of_safety(), None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn principal_tresca_and_fos_per_node() {
+        let mut r = RunResults {
+            dimension: Dimension::Solid3d,
+            study: StudyId(1),
+            inputs_hash: String::new(),
+            mesh: Arc::new(unit_tet()),
+            displacement: vec![[0.0; 3]; 2],
+            // Node 0: σx = 80, σy = −40, τxy = 25 → P = 85, 0, −45. Node 1: zero.
+            stress: vec![[80.0, -40.0, 0.0, 25.0, 0.0, 0.0], [0.0; 6]],
+            von_mises: vec![von_mises(&[80.0, -40.0, 0.0, 25.0, 0.0, 0.0]), 0.0],
+            yield_strength: Some(260.0),
+            ultimate_strength: Some(200.0),
+            compressive_strength: None,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            checks: SolveChecks::default(),
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        };
+        let p = r.principal_stresses();
+        assert!((p[0][0] - 85.0).abs() < 1e-12 && p[0][1].abs() < 1e-12);
+        assert!((p[0][2] + 45.0).abs() < 1e-12);
+        let t = r.tresca();
+        assert!((t[0] - 130.0).abs() < 1e-12 && t[1] == 0.0);
+        let tresca = r.factor_of_safety_by(FosCriterion::Tresca).unwrap();
+        assert!((tresca[0] - 2.0).abs() < 1e-12 && tresca[1] == f64::INFINITY);
+        // Von Mises by criterion equals the old helper.
+        assert_eq!(
+            r.factor_of_safety_by(FosCriterion::VonMises).ok(),
+            r.factor_of_safety()
+        );
+        // Mohr-Coulomb needs the compressive strength, and says so.
+        let err = r
+            .factor_of_safety_by(FosCriterion::MohrCoulomb)
+            .unwrap_err();
+        assert!(err.to_string().contains("compressive strength"));
+        r.compressive_strength = Some(900.0);
+        let mc = r.factor_of_safety_by(FosCriterion::MohrCoulomb).unwrap();
+        // 1/n = 85/200 + 45/900 = 0.475.
+        assert!((mc[0] - 1.0 / 0.475).abs() < 1e-12);
     }
 
     #[test]

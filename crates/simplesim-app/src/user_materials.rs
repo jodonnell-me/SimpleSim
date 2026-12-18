@@ -234,6 +234,8 @@ pub struct MaterialDraft {
     pub yield_strength: String,
     /// Ultimate strength in display stress units. Empty when not known.
     pub ultimate_strength: String,
+    /// Compressive strength in display stress units, positive. Empty when not known.
+    pub compressive_strength: String,
     /// Free-form notes.
     pub notes: String,
 }
@@ -249,6 +251,9 @@ impl MaterialDraft {
             density: input_text(units.to_display(Quantity::Density, material.density)),
             yield_strength: material.yield_strength.map_or_else(String::new, stress),
             ultimate_strength: material.ultimate_strength.map_or_else(String::new, stress),
+            compressive_strength: material
+                .compressive_strength
+                .map_or_else(String::new, stress),
             notes: material.notes.clone(),
         }
     }
@@ -284,6 +289,12 @@ impl MaterialDraft {
             stress_unit,
             &mut errors,
         );
+        let compressive_shown = optional(
+            &self.compressive_strength,
+            "Compressive strength",
+            stress_unit,
+            &mut errors,
+        );
 
         if youngs.is_some_and(|v| v <= 0.0) {
             errors.push(format!(
@@ -316,6 +327,8 @@ impl MaterialDraft {
             density: units.from_display(Quantity::Density, density),
             yield_strength: yield_shown.map(|v| units.from_display(Quantity::Stress, v)),
             ultimate_strength: ultimate_shown.map(|v| units.from_display(Quantity::Stress, v)),
+            compressive_strength: compressive_shown
+                .map(|v| units.from_display(Quantity::Stress, v)),
             notes: self.notes.trim().to_owned(),
             source,
         })
@@ -486,6 +499,7 @@ mod tests {
             density: "1100".into(),
             yield_strength: "".into(),
             ultimate_strength: "12".into(),
+            compressive_strength: "".into(),
             notes: " made in house ".into(),
         }
     }
@@ -605,7 +619,51 @@ mod tests {
             check(|d| d.yield_strength = "300".into()).unwrap_err(),
             vec!["Ultimate strength must be at least the yield strength."]
         );
+        assert_eq!(
+            check(|d| d.compressive_strength = "-700".into()).unwrap_err(),
+            vec!["Compressive strength must be more than 0 MPa, or left empty."]
+        );
         assert!(check(|_| {}).is_ok());
+    }
+
+    #[test]
+    fn compressive_strength_is_typed_and_shown_in_display_units() {
+        let mut draft = valid_draft();
+        draft.compressive_strength = "7.52e8".into();
+        let si = DisplayUnits::Si;
+        let material = draft
+            .to_material(si, MaterialId(1), MaterialSource::User)
+            .unwrap();
+        assert!((material.compressive_strength.unwrap() - 752.0).abs() < 1e-9);
+        assert_eq!(
+            MaterialDraft::from_material(&material, si).compressive_strength,
+            "7.52e8"
+        );
+        let empty = valid_draft()
+            .to_material(si, MaterialId(1), MaterialSource::User)
+            .unwrap();
+        assert_eq!(empty.compressive_strength, None);
+    }
+
+    #[test]
+    fn a_library_file_from_before_the_compressive_strength_still_loads() {
+        // Written by SimpleSim before compressive strength existed: no such key.
+        let dir = temp_dir("old-library");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        fs::write(
+            &path,
+            r#"{"format_version": 1, "materials": [{"id": 7, "name": "Old",
+              "youngs_modulus": 1000.0, "poisson_ratio": 0.3, "density": 1e-9,
+              "yield_strength": null, "ultimate_strength": 20.0, "notes": "",
+              "source": {"type": "user"}}]}"#,
+        )
+        .unwrap();
+        let library = UserLibrary::load(path);
+        assert!(library.load_error().is_none(), "{:?}", library.load_error());
+        assert_eq!(library.materials().len(), 1);
+        assert_eq!(library.materials()[0].compressive_strength, None);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -7,20 +7,28 @@
 
 pub mod legend;
 pub mod maxmin;
+pub mod plane2d;
 pub mod plots;
 pub mod probe;
+pub mod spin;
+#[cfg(test)]
+mod tests2d;
+
+use std::sync::Arc;
 
 use egui::{Rect, Ui};
-use simplesim_core::Project;
 use simplesim_core::run::{RunResults, study_inputs_hash};
 use simplesim_core::stress::FosCriterion;
+use simplesim_core::{Dimension, Project};
 
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
 use crate::view3d::{ColorMap, ViewState};
 
+pub use plane2d::Shape;
 pub use plots::{Plot, PlotData};
 pub use probe::Probe;
+pub use spin::Spin;
 
 /// Shown instead of the plots when the project changed since the run.
 pub const OUT_OF_DATE: &str = "Out of date – Run to update";
@@ -136,11 +144,12 @@ impl PlotCycle {
 }
 
 /// What the 3D view is currently drawing from the results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct ShownKey {
     plot: Plot,
     criterion: FosCriterion,
     color_map: ColorMap,
+    shape: Shape,
 }
 
 /// The latest run's results and everything shown about them.
@@ -158,6 +167,15 @@ pub struct ResultsPanel {
     legend_range: [f64; 2],
     /// How many elements are worse than 10:1, counted once per run.
     poor_elements: Option<usize>,
+    /// Spin into 3D (axisymmetric results). A view setting for this session, not saved.
+    spin: Spin,
+    /// Show thickness (plane-stress results). A view setting for this session, not saved.
+    show_thickness: bool,
+    /// For a spun or slab view: the 2D node of each drawn node.
+    source: Option<Arc<Vec<usize>>>,
+    /// The shape the camera was last pointed at (2D results), so it turns only when the
+    /// shape changes or new results arrive.
+    aimed: Option<Shape>,
 }
 
 impl ResultsPanel {
@@ -217,12 +235,46 @@ impl ResultsPanel {
     }
 
     /// True if `plot` can be shown: the factor of safety needs the strengths its
-    /// criterion uses.
+    /// criterion uses, and the 2D stress plots need results of their kind of study.
     pub fn is_available(&self, plot: Plot) -> bool {
         match plot {
             Plot::FactorOfSafety => self.unavailable_reason(plot).is_none(),
-            _ => true,
+            _ => self.applies(plot),
         }
+    }
+
+    /// True if `plot` belongs to the latest results' kind of study (see
+    /// [`Plot::applies_to`]); for plots of every study also without results.
+    pub fn applies(&self, plot: Plot) -> bool {
+        match &self.results {
+            Some(r) => plot.applies_to(r.dimension),
+            None => plot.applies_to(Dimension::Solid3d),
+        }
+    }
+
+    /// The kind of study of the latest results.
+    pub fn dimension(&self) -> Option<Dimension> {
+        self.results.as_ref().map(|r| r.dimension)
+    }
+
+    /// Spin into 3D (used for axisymmetric results).
+    pub fn spin(&self) -> Spin {
+        self.spin
+    }
+
+    /// Chooses how an axisymmetric result is spun. View only.
+    pub fn set_spin(&mut self, spin: Spin) {
+        self.spin = spin;
+    }
+
+    /// Show thickness (used for plane-stress results).
+    pub fn show_thickness(&self) -> bool {
+        self.show_thickness
+    }
+
+    /// Shows a plane-stress result as a plate of its thickness, or flat. View only.
+    pub fn set_show_thickness(&mut self, on: bool) {
+        self.show_thickness = on;
     }
 
     /// Why `plot` cannot be shown, in plain English, or `None` when it can. Only the
@@ -236,6 +288,14 @@ impl ResultsPanel {
                 .err()
                 .map(|e| e.to_string()),
             (Plot::FactorOfSafety, None) => Some("Run the study first.".into()),
+            (Plot::HoopStress | Plot::RadialStress | Plot::AxialStress, _)
+                if !self.applies(plot) =>
+            {
+                Some("Only for axisymmetric 2D studies.".into())
+            }
+            (Plot::StressU | Plot::StressV, _) if !self.applies(plot) => {
+                Some("Only for plane stress and plane strain 2D studies.".into())
+            }
             _ => None,
         }
     }
@@ -292,6 +352,8 @@ impl ResultsPanel {
         self.plots.reset_current();
         self.probe = None;
         self.shown = None;
+        // New results: point the camera at them again (2D results only).
+        self.aimed = None;
     }
 
     /// Places the probe at a node picked in the 3D view. `value` is the value at the point
@@ -306,6 +368,14 @@ impl ResultsPanel {
         }
         let Some(data) = plots::plot_data(results, self.plots.current(), self.criterion) else {
             return;
+        };
+        // A spun or slab view: the drawn node stands for a 2D node.
+        let node = match &self.source {
+            Some(source) => match source.get(node) {
+                Some(&n) => n,
+                None => return,
+            },
+            None => node,
         };
         let Some(value) = value.or_else(|| data.values.get(node).copied()) else {
             return;
@@ -344,10 +414,14 @@ impl ResultsPanel {
         };
         self.freshness = Some(state);
 
+        let shape = self.results.as_ref().map_or(Shape::Solid, |r| {
+            Shape::choose(r.dimension, self.spin, self.show_thickness)
+        });
         let key = (state == Freshness::Current && !hidden).then(|| ShownKey {
             plot: self.plots.current(),
             criterion: self.criterion,
             color_map,
+            shape,
         });
         if key == self.shown {
             return;
@@ -355,8 +429,19 @@ impl ResultsPanel {
         self.shown = key;
         self.probe = None;
         self.extremes = None;
+        self.source = None;
         let built = match (key, &self.results) {
-            (Some(k), Some(r)) => plots::build_view(r, k.plot, k.criterion, k.color_map),
+            (Some(k), Some(r)) => {
+                if self.aimed != Some(k.shape) {
+                    plane2d::aim_camera(r, k.shape, view);
+                    self.aimed = Some(k.shape);
+                }
+                plots::build_view(r, k.plot, k.criterion, k.color_map).map(|flat| {
+                    let shaped = plane2d::shaped_view(flat, k.shape);
+                    self.source = shaped.source;
+                    shaped.view
+                })
+            }
             _ => None,
         };
         if let Some(k) = key

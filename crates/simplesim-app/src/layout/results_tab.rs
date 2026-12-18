@@ -94,6 +94,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.results.plots_mut().set_ticked(plot, ticked);
         }
     }
+    if let Some(count) = app.results.poor_elements() {
+        ui.label(plots::quality_line(count));
+    }
     criterion_choice(app, ui, criterion, fos_problem.as_deref());
     ui.separator();
 

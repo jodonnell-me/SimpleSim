@@ -407,7 +407,7 @@ pub fn legend_for_results(
 }
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
-/// `displacement`, `p1`, `p2`, `p3`, `tresca` or `fos`, ignoring case.
+/// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos` or `mesh-quality`, ignoring case.
 pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
     let Some(text) = text else {
         return Ok(Plot::VonMises);
@@ -420,8 +420,9 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "p3" => Ok(Plot::PrincipalP3),
         "tresca" => Ok(Plot::Tresca),
         "fos" => Ok(Plot::FactorOfSafety),
+        "mesh-quality" | "quality" => Ok(Plot::MeshQuality),
         _ => Err(format!(
-            "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca or fos."
+            "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos or mesh-quality."
         )),
     }
 }
@@ -520,13 +521,22 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             criterion,
             ColorMap::Viridis,
         ));
+        // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
+        let phase = crate::view3d::animation::phase_from_env(
+            std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
+        );
         legend_spec = legend_for_results(
             &results,
             &mut view,
-            deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
+            phase.is_some()
+                || deformed_from_env(std::env::var("SIMPLESIM_DEFORMED").ok().as_deref()),
             plot,
             criterion,
         );
+        if let Some(phase) = phase {
+            view.animate = true;
+            view.animation_phase = phase;
+        }
     }
     let (device, queue) = headless_device()?;
     let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
@@ -933,6 +943,7 @@ mod tests {
                 color_map,
                 bands: 0,
                 reverse: false,
+                element_values: None,
             }));
             let input = ViewInput {
                 part: None,
@@ -953,5 +964,11 @@ mod tests {
                 colours.len()
             );
         }
+    }
+
+    #[test]
+    fn the_plot_hook_knows_mesh_quality() {
+        assert_eq!(plot_from_text(Some("mesh-quality")), Ok(Plot::MeshQuality));
+        assert_eq!(plot_from_text(Some("Quality")), Ok(Plot::MeshQuality));
     }
 }

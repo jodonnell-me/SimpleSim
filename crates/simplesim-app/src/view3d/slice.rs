@@ -376,6 +376,38 @@ pub fn slice_mesh_indexed(
     out
 }
 
+/// The cut face for a plot with one value per element: like [`slice_mesh_indexed`], but
+/// every triangle takes the value of the element it cuts (flat, not interpolated).
+/// `element_values` has one value per tetrahedron.
+pub fn slice_mesh_flat(
+    tets: &[[usize; 4]],
+    mid: &[[usize; 6]],
+    pos: &[Vec3],
+    element_values: &[f64],
+    plane: &SectionPlane,
+    index: &SliceIndex,
+) -> Vec<CapTri> {
+    let mut out = Vec::new();
+    let cut_element = |e: usize, out: &mut Vec<CapTri>| {
+        let before = out.len();
+        slice_element(e, tets, mid, pos, &[], plane, out);
+        let value = element_values.get(e).copied().unwrap_or(0.0) as f32;
+        for t in &mut out[before..] {
+            t.value = [value; 3];
+        }
+    };
+    if index.axis() == plane.axis {
+        for &e in index.candidates(plane.offset) {
+            cut_element(e as usize, &mut out);
+        }
+    } else {
+        for e in 0..tets.len() {
+            cut_element(e, &mut out);
+        }
+    }
+    out
+}
+
 /// Area of a triangle (mm squared).
 pub fn tri_area(t: &CapTri) -> f32 {
     0.5 * (t.pos[1] - t.pos[0]).cross(t.pos[2] - t.pos[0]).length()

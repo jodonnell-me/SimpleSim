@@ -176,7 +176,7 @@ fn draw_pin(painter: &Painter, at: Pos2, pin: &Pin, dark: bool) {
     let y = if above { -8.0 - galley.size().y } else { 8.0 };
     let text_at = at + vec2(8.0, y);
     let frame = Rect::from_min_size(text_at, galley.size()).expand(4.0);
-    painter.rect_filled(frame, 4.0, background);
+    painter.rect_filled(frame, 0.0, background);
     painter.galley(text_at, galley, foreground);
 }
 

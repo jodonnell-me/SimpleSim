@@ -102,6 +102,8 @@ pub struct SimpleSimApp {
     pub setup: editors::Setup,
     /// The Measure tool: what is picked and the numbers read off the part.
     pub measure: crate::measure::MeasureState,
+    /// The Diagram window.
+    pub diagram: crate::diagram::DiagramState,
     /// The 2D shape panel, and the 2D shape drawn for the active 2D study.
     pub section: editors::section::SectionState,
     /// The graphics device the 3D view draws with (none in tests).
@@ -166,6 +168,7 @@ impl SimpleSimApp {
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
+            diagram: crate::diagram::DiagramState::default(),
             section: Default::default(),
             render_state: None,
             view_cube: Default::default(),
@@ -190,6 +193,7 @@ impl SimpleSimApp {
                 self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
+                self.diagram.reset();
                 self.section.reset();
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
@@ -228,6 +232,7 @@ impl SimpleSimApp {
                 Action::Compare => crate::compare::view::toggle(self),
                 _ => {
                     if !crate::measure::handle_action(self, action)
+                        && !crate::diagram::handle_action(self, action)
                         && !editors::handle_action(self, action)
                         && !editors::section::handle_action(self, action)
                     {
@@ -267,6 +272,7 @@ impl SimpleSimApp {
                 self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
+                self.diagram.reset();
                 self.section.reset();
                 self.status_note = "Started a new project".into();
             }
@@ -410,6 +416,7 @@ impl SimpleSimApp {
                 self.compare.leave();
                 self.setup.reset();
                 self.measure.reset();
+                self.diagram.reset();
                 self.recovery.adopt(found.path);
                 self.status_note = format!("Restored \"{}\". Save it to keep it", found.name);
             }
@@ -542,6 +549,7 @@ impl SimpleSimApp {
 impl eframe::App for SimpleSimApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::layout::square_corners(&ctx);
         ctx.set_theme(if self.settings.dark {
             Theme::Dark
         } else {

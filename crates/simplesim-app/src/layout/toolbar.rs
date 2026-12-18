@@ -221,7 +221,22 @@ pub fn groups() -> Vec<Group> {
                         ),
                     ],
                 }],
-                vec![Entry::Button(button("Diagram", icons::CHART_BAR, None))],
+                vec![Entry::Menu {
+                    label: "Diagram",
+                    icon: icons::CHART_BAR,
+                    items: vec![
+                        button(
+                            "Shear and moment between two points",
+                            icons::CHART_LINE_UP,
+                            Some(Action::DiagramShearMoment),
+                        ),
+                        button(
+                            "Graph along a path",
+                            icons::CHART_LINE,
+                            Some(Action::DiagramPath),
+                        ),
+                    ],
+                }],
             ],
         },
         Group {
@@ -377,8 +392,8 @@ mod tests {
     fn greyed_toolbar_buttons_are_exactly_the_coming_later_set() {
         let mut labels = greyed_labels();
         labels.sort_unstable();
-        let mut expected = vec!["Diagram"];
-        expected.sort_unstable();
+        // Every button works now (Diagram and Remote load came last).
+        let expected: Vec<&str> = Vec::new();
         assert_eq!(labels, expected);
     }
 
@@ -389,7 +404,7 @@ mod tests {
             assert_eq!(disabled_hint(label, false), COMING_LATER);
         }
         // Items that are only late, not 3D-only, keep the usual text.
-        assert_eq!(disabled_hint("Diagram", true), COMING_LATER);
+        assert_eq!(disabled_hint("Not yet", true), COMING_LATER);
         // Every 3D-only item is a toolbar item (active in 3D, greyed in 2D).
         let all: Vec<&str> = groups()
             .into_iter()
@@ -492,6 +507,9 @@ mod tests {
             "Plot",
             "Measure",
             "Compare",
+            "Diagram",
+            "Shear and moment between two points",
+            "Graph along a path",
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }

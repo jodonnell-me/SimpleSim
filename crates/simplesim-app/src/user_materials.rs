@@ -452,8 +452,7 @@ impl MaterialEditor {
     }
 
     /// An editor for a blank new orthotropic material (a different stiffness in each of
-    /// three directions), starting from the stiffness values of a typical material so every
-    /// box has a number to change.
+    /// three directions). All nine boxes start empty; the user types every value.
     pub fn new_orthotropic(units: DisplayUnits) -> Self {
         let mut editor = Self::new_material(units);
         editor.draft.orthotropic = Some(crate::editors::orthotropic::OrthoDraft::default());

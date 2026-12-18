@@ -13,9 +13,12 @@ use simplesim_core::{
     FaceId, FixtureKind, ForceDirection, LoadKind, PartId, Project, Study, Target,
 };
 
-/// How far (in symbol lengths) the arrow of a material direction reaches from the middle
-/// of the part.
-const DIRECTION_REACH: f32 = 2.4;
+/// A material direction arrow stands clear of the part so its whole shaft shows: it starts
+/// this many symbol lengths from the middle of the part (just outside the bounding sphere)
+/// and is `DIRECTION_LENGTH` long.
+const DIRECTION_START: f32 = 2.0;
+/// Length of a material direction arrow, in symbol lengths.
+const DIRECTION_LENGTH: f32 = 1.0;
 
 /// Number of arrows across the hole in a bearing load symbol.
 const BEARING_ARROWS: i32 = 5;
@@ -614,7 +617,9 @@ fn label_position(s: &Symbol, length: f32) -> Vec3 {
                 s.anchor + s.direction * length * 1.05
             }
         }
-        SymbolKind::MaterialDirection => s.anchor + s.direction * length * (DIRECTION_REACH + 0.3),
+        SymbolKind::MaterialDirection => {
+            s.anchor + s.direction * length * (DIRECTION_START + DIRECTION_LENGTH + 0.3)
+        }
         _ => s.anchor + s.normal * length * 0.55,
     }
 }
@@ -646,7 +651,7 @@ pub fn draw_labels(
         let rect = egui::Align2::CENTER_CENTER.anchor_size(at, galley.size());
         painter.rect_filled(
             rect.expand(2.0),
-            2.0,
+            0.0,
             if dark {
                 egui::Color32::from_black_alpha(190)
             } else {
@@ -719,14 +724,13 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
             SymbolKind::Bearing => bearing(&mut out, s, length),
             SymbolKind::Remote => remote(&mut out, s, length),
             SymbolKind::MaterialDirection => {
-                // From the middle of the part out through its surface, so the head
-                // stands clear of the part.
-                let tip = s.anchor + s.direction * (length * DIRECTION_REACH);
+                // Floating just outside the part, pointing away from its middle.
+                let tip = s.anchor + s.direction * (length * (DIRECTION_START + DIRECTION_LENGTH));
                 arrow(
                     &mut out,
                     tip,
                     s.direction,
-                    length * (DIRECTION_REACH - 0.4),
+                    length * DIRECTION_LENGTH,
                     s.color.unwrap_or(LOAD_COLOR),
                 );
             }
@@ -1054,6 +1058,6 @@ mod direction_tests {
         assert!(!verts.is_empty());
         let far = verts.iter().map(|v| v.pos[0]).fold(f32::MIN, f32::max);
         // The head tip stands beyond the part's bounding sphere.
-        assert!(far > size * 0.8, "{far}");
+        assert!(far > size, "{far}");
     }
 }

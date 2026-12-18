@@ -9,12 +9,18 @@ use crate::editors;
 use crate::settings::TreeStyle;
 use crate::status::{TreeRow, tree_rows};
 
+/// Height kept free under the study manager for the status bar (points).
+const STATUS_BAR: f32 = 30.0;
 /// Width of the overlay (points).
 const OVERLAY_WIDTH: f32 = 230.0;
 
 /// Draws the work tree as an overlay whose top-left corner is at `anchor`.
 pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
     let fill = translucent(ctx.global_style().visuals.panel_fill);
+    // Stop above the study manager (and the status bar under it) so the two never overlap.
+    let max_height =
+        (ctx.content_rect().bottom() - app.settings.study_height - STATUS_BAR - anchor.y)
+            .max(120.0);
     // `Id::unique` hashes its text, so this id is the same every frame.
     Area::new(Id::unique("work_tree_overlay"))
         .fixed_pos(anchor)
@@ -22,10 +28,11 @@ pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
         .show(ctx, |ui| {
             Frame::NONE
                 .fill(fill)
-                .corner_radius(6)
+                .corner_radius(0)
                 .inner_margin(8)
                 .show(ui, |ui| {
                     ui.set_width(OVERLAY_WIDTH);
+                    ui.set_max_height(max_height);
                     contents(app, ui);
                 });
         });

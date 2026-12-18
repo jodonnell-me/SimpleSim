@@ -262,8 +262,11 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
         .as_ref()
         .zip(display.as_ref())
         .map(|((id, _), d)| (*id, d));
+    // The direction picture shows only its own arrows, not the fixtures and loads.
     let mut symbols = match (&part, loaded.doc.active_study()) {
-        (Some((id, d)), Some(study)) => symbols_for(loaded.doc.project(), study, *id, d),
+        (Some((id, d)), Some(study)) if !matches!(editor, Editor::Direction(_)) => {
+            symbols_for(loaded.doc.project(), study, *id, d)
+        }
         _ => Vec::new(),
     };
     if let (Editor::Direction(d), Some((_, display))) = (&editor, &part) {

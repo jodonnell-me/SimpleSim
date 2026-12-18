@@ -113,6 +113,12 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
 - **Loads in 2D:**
   - Axisymmetric forces are entered as the **total around the full circle** (not per
     radian or per unit length).
+  - In axisymmetric studies a **radial** force component (a force vector with a radial
+    part, a normal force, or a pressure on a sloping or vertical edge) is a
+    self-balancing ring load: it acts outwards (or inwards) all round, so its total
+    around the circle is zero. The solver applies it in full but leaves it out of the
+    totals: applied and reaction totals, each fixture's reaction and the force balance
+    check are the axial part only.
   - A force given as a vector must lie in the section plane (checked by `validate`).
   - Plane stress uses the study's thickness; plane strain is per unit thickness (1 mm).
   - Pressures and stresses stay per unit area (MPa) and are never rescaled.

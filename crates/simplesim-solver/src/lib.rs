@@ -1,5 +1,5 @@
 //! SimpleSim solver: linear static analysis with Tet4 (draft) and Tet10 (high quality)
-//! elements.
+//! elements, and for 2D studies (plane stress, plane strain, axisymmetric) Tri3 and Tri6.
 //!
 //! [`solve`] takes a mesh, a material, fixtures and loads and returns displacements and
 //! stresses; [`run_study`] gathers those from a project, calls the mesher and then
@@ -8,13 +8,18 @@
 mod checks;
 mod constraints;
 mod element;
+mod element2d;
 mod loads;
+mod loads2d;
 pub mod ordering;
 mod solve;
+mod solve2d;
 mod study;
+#[cfg(test)]
+mod tests2d;
 
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
-pub use study::{RunError, run_study};
+pub use study::{RunError, run_study, run_study_2d};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

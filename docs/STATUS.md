@@ -67,6 +67,35 @@ starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run 
 New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
 `Document::{session(), session_mut()}`.
 
+M7 #192 (Agent tab): `layout/agent_tab.rs` (`show`, `TabAction` + `perform` (every button
+calls it), pure `connect_lines` / `connect_lines_for` / `bridge_path`, `badge_text`, `log_line`,
+`question_line`, `paint_badge`), `layout/agent_toast.rs` (`show`, `contents`),
+`agent/status.rs` (`AgentStatus` from `AgentState::status()`, `AgentState::note_arrivals`,
+`toast_text`, `toast_expired`, 6 s). New `AgentState` fields `other_window` (the pipe issue sets
+it) and `toasted`. `SimpleSimApp::agent_frame` runs every frame: Agent tab open marks suggestions
+seen; otherwise new ones set the toast (never switches the tab); the selection always points at a
+pending suggestion (first one by default; the ghost issue draws it). The tab scrolls and is
+drawn by `right_panel`. Screenshot hook `SIMPLESIM_AGENT=empty|suggestions|log simplesim
+--screenshot out.bmp file.ssim` (`screenshot_agent.rs`; real commands on the opened project:
+a fixture on the lowest flat face, the first force load x1.5, a run). Pictures:
+`AgentState::bridge_override` (screenshots only: shows `C:\SimpleSim\` as the example folder). Pictures: `docs/screenshots/m7-agent-not-connected.png`, `m7-agent-suggestions.png`, `m7-agent-log.png`.
+Open points: the log's "Withdrawn" and "Dropped" lines are worded here (`log_line`), not by
+`LogEntry::text`; the log is not capped, the tab scrolls.
+M7 #190 (in-app tool set, no transport yet): `simplesim_mcp::live`. `trait LiveHost {
+project(&self) -> &Project; can_undo_redo(&self) -> (bool, bool); assistant(&mut self) ->
+&mut Assistant; results(&self, StudyId) -> Option<(&RunResults, bool /*fresh*/)>;
+active_study(&self) -> Option<StudyId>; file_name(&self) -> Option<String>;
+view_picture(&mut self) -> PictureReply }`; `enum PictureReply { Ready(Result<Vec<u8>,
+String>), Later(Receiver<Result<Vec<u8>, String>>) }`; `LiveSession::{new(), client_name(),
+handle_line(&mut self, &mut dyn LiveHost, &str) -> Option<LiveReply>, picture_reply(&Value,
+Result<Vec<u8>, String>) -> String}`; `enum LiveReply { Now(String), WaitPicture { picture:
+Receiver<…>, id: Value } }`; `live::definitions()`, `live::initialize_result(&Value)`,
+`live::INSTRUCTIONS` (for the bridge when the window is closed); `MemoryHost` (a `LiveHost`
+in memory: `session`, `assistant`, `results`, `active`, `file`, `picture`, `picture_later`)
+for tests. The JSON-RPC layer is shared with the headless `Server` (`protocol::Dispatch`);
+headless tools are split into "arguments → command" (`fixture_command`, `load_command`,
+`material_choice`, `orientation_command`, …) used by both. Base64 encoder in
+`simplesim-mcp/src/base64.rs`. Tool table: docs/MCP.md "In the app".
 M7 #194 ("Ask AI about this"): core `simplesim_core::assistant_ask` (re-exported:
 `AskSubject::{Part, Material, Fixtures, Fixture(id), Loads, Load(id), Mesh, Study,
 Results { field, unit, spot }, Warning { text }, HotSpot { field, unit, rank, spot }}`,
@@ -80,9 +109,9 @@ Numbers use the project's display units; `data` is JSON with `{ value, unit }` p
 Result values arrive already formatted by the plot (`Spot::value_text`, in the plot's own
 unit, MPa / mm as on screen). App: `SimpleSimApp::{ask_ai(&Context, AskSubject) -> bool,
 can_ask_ai, ask_ai_entry(ui, subject), results_subject(), hot_spot_subject(rank),
-face_ask_choices(face)}` in `agent/ask.rs`; the toast is drawn by `layout/agent_toast.rs`
-(`show(app, ctx)` once per frame from `app.agent.toast`; first line bold, later lines small;
-gone after 4 s). Menus: tree items (`editors::tree_menu`), tree rows Part / Material /
+face_ask_choices(face)}` in `agent/ask.rs`; the toast is the Agent tab's (`layout/agent_toast.rs`): a
+two-line text ("Copied — paste it into Claude\nAlso added to Questions for the AI") shows the
+second line instead of "Open the Agent tab". Menus: tree items (`editors::tree_menu`), tree rows Part / Material /
 Fixtures / External loads / Mesh / Results, colour bar, plot name and draft-mesh line in
 the Results tab, hot-spot rows, the solve-checks line (when it has a warning), face menu
 (fixtures and loads on that face). Open points: the face menu exists only while no results

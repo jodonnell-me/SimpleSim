@@ -5,6 +5,8 @@ All notable user-visible changes. Newest first.
 ## Unreleased
 - Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.
 - Developer: the core of the AI assistant: suggestions the AI makes wait for Apply or Reject; Apply is one normal undo step; a suggested run starts only after Apply. Nothing shows in the window yet.
+- The **Agent tab** now works: a status line ("Claude connected" / "No AI connected"), a short "How to connect Claude" panel with the settings line to copy, the suggestions Claude makes (Apply, Reject, Apply all), questions for the AI, and a log of what you applied with Undo. A red badge on the tab counts new suggestions, and a small note at the bottom right tells you about them for 6 seconds; nothing opens by itself.
+- Developer: the tools an AI program will get while SimpleSim is open: it reads the project and results, suggests changes and runs (each waits for Apply), reads "Questions for the AI" and asks for a picture of the 3D view; it cannot move the view. Not connected to the window yet.
 - **Ask AI about this:** right-click a work tree item (part, material, fixtures, loads, mesh, results), the colour bar, the plot name, a hot spot, or a warning. The item and its details go into Questions for the AI, a ready-made plain-English question is copied to the clipboard, and a note says "Copied — paste it into Claude". Also in the face menu for the fixtures and loads on a face. Nothing in the project changes.
 
 ## v0.6.0 — M6 Full static feature set (2026-12-19)

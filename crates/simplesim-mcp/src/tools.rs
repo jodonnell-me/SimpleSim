@@ -40,6 +40,20 @@ impl State {
         }
     }
 
+    /// A state holding `project` (tests).
+    #[cfg(test)]
+    pub(crate) fn with_project(project: Project) -> Self {
+        let mut state = Self::new();
+        state.replace_project(project, None);
+        state
+    }
+
+    /// The session (tests).
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
     fn replace_project(&mut self, project: Project, path: Option<PathBuf>) {
         self.session = Session::new(project);
         self.path = path;
@@ -69,6 +83,44 @@ impl State {
             );
         }
         Ok(results)
+    }
+}
+
+/// What the read tools need: the project and the results of its studies. The headless
+/// [`State`] and the app's live host both provide it.
+pub(crate) trait Reader {
+    /// The project.
+    fn project(&self) -> &Project;
+    /// The last results of `study` if they match the study as it is now, else the
+    /// plain-English reason there are none.
+    fn fresh_results(&self, study: StudyId) -> Result<&RunResults, String>;
+    /// True if `study` has results (current or not).
+    fn has_results(&self, study: StudyId) -> bool;
+    /// The project's file, if it has one.
+    fn file(&self) -> Option<String>;
+    /// Whether undo and redo have something to do.
+    fn can_undo_redo(&self) -> (bool, bool);
+    /// The project's display units.
+    fn units(&self) -> DisplayUnits {
+        self.project().display_units
+    }
+}
+
+impl Reader for State {
+    fn project(&self) -> &Project {
+        self.session.project()
+    }
+    fn fresh_results(&self, study: StudyId) -> Result<&RunResults, String> {
+        State::fresh_results(self, study)
+    }
+    fn has_results(&self, study: StudyId) -> bool {
+        self.results.contains_key(&study.0)
+    }
+    fn file(&self) -> Option<String> {
+        self.path.as_ref().map(|x| x.display().to_string())
+    }
+    fn can_undo_redo(&self) -> (bool, bool) {
+        (self.session.can_undo(), self.session.can_redo())
     }
 }
 
@@ -367,20 +419,13 @@ fn merge(into: &mut Value, more: Value) {
     }
 }
 
-/// True if there is a tool with this name.
-pub(crate) fn exists(name: &str) -> bool {
-    definitions()
-        .iter()
-        .any(|d| d.get("name").and_then(Value::as_str) == Some(name))
-}
-
 /// Runs one tool. `args` is a JSON object.
 pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
     match name {
         "project_new" => project_new(state, args),
         "project_open" => project_open(state, args),
         "project_save" => project_save(state, args),
-        "project_info" => Ok(project_info(state)),
+        "project_info" => Ok(project_info(&*state)),
         "import_part" => import_part(state, args),
         "apply_command" => apply_command(state, args),
         "undo" => undo(state),
@@ -397,8 +442,8 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "unlink_cell" => unlink_cell(state, args),
         "duplicate_study" => duplicate_study(state, args),
         "run_study" => run_study(state, args),
-        "results_summary" => results_summary(state, args),
-        other => crate::query::call(state, other, args)
+        "results_summary" => results_summary(&*state, args),
+        other => crate::query::call(&*state, other, args)
             .unwrap_or_else(|| Err(format!("Unknown tool '{other}'."))),
     }
 }
@@ -536,7 +581,8 @@ fn project_save(state: &mut State, args: &Value) -> ToolResult {
     ))
 }
 
-fn project_info(state: &State) -> (String, Value) {
+/// The `project_info` reply.
+pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
     let p = state.project();
     let u = p.display_units;
     let parts: Vec<Value> = p
@@ -637,7 +683,7 @@ fn project_info(state: &State) -> (String, Value) {
                 "material": material, "material_orientation": orientation, "mesh": mesh,
                 "free_parts": serde_json::to_value(s.solver_settings.free_parts).unwrap_or(Value::Null),
                 "fixtures": fixtures, "loads": loads,
-                "has_results": state.results.contains_key(&s.id.0),
+                "has_results": state.has_results(s.id),
                 "cells": {
                     "material": s.material_cell.0, "mesh": s.mesh_cell.0,
                     "fixture": s.fixture_cell.0, "load": s.load_cell.0,
@@ -684,9 +730,9 @@ fn project_info(state: &State) -> (String, Value) {
     let data = json!({
         "name": p.name,
         "display_units": units_name(u),
-        "file": state.path.as_ref().map(|x| x.display().to_string()),
-        "can_undo": state.session.can_undo(),
-        "can_redo": state.session.can_redo(),
+        "file": state.file(),
+        "can_undo": state.can_undo_redo().0,
+        "can_redo": state.can_undo_redo().1,
         "parts": parts, "studies": studies, "materials": materials,
         "face_groups": face_groups, "cells": cells,
         "sections": sections, "edge_groups": edge_groups,
@@ -703,7 +749,7 @@ fn project_info(state: &State) -> (String, Value) {
     )
 }
 
-fn units_name(units: DisplayUnits) -> &'static str {
+pub(crate) fn units_name(units: DisplayUnits) -> &'static str {
     match units {
         DisplayUnits::MmNMpa => "mm, N, MPa",
         DisplayUnits::Ips => "inch, pound-force, psi",
@@ -793,7 +839,8 @@ fn import_part(state: &mut State, args: &Value) -> ToolResult {
     ))
 }
 
-fn apply_command(state: &mut State, args: &Value) -> ToolResult {
+/// The command given to `apply_command` as JSON (a part cannot be added this way).
+pub(crate) fn parse_command(args: &Value) -> Result<Command, String> {
     let command = present(args, "command")
         .ok_or_else(|| "\"command\" is missing. Give a command as a JSON object.".to_string())?;
     let command: Command = serde_json::from_value(command.clone())
@@ -812,6 +859,11 @@ fn apply_command(state: &mut State, args: &Value) -> ToolResult {
                 .into(),
         );
     }
+    Ok(command)
+}
+
+fn apply_command(state: &mut State, args: &Value) -> ToolResult {
+    let command = parse_command(args)?;
     applied(state, command)
 }
 
@@ -841,9 +893,10 @@ fn redo(state: &mut State) -> ToolResult {
 // ---------------------------------------------------------------------------------------
 // Typed helpers
 
-fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
-    let target = face_target(state.project(), study, args)?;
+/// The command `add_fixture` applies (and the app's `add_fixture` suggests).
+pub(crate) fn fixture_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
+    let target = face_target(project, study, args)?;
     let kind_name = required_str(args, "kind")?;
     let kind = match kind_name {
         "fixed" => FixtureKind::Fixed,
@@ -882,7 +935,7 @@ fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
                 (None, Some(v)) => {
                     let k = stiffness(v, StiffnessKind::Total, "the total stiffness")?;
                     positive(k, "total stiffness")?;
-                    let area = target_area(state.project(), &target)?;
+                    let area = target_area(project, &target)?;
                     FixtureKind::Elastic {
                         stiffness_per_area: k / area,
                     }
@@ -904,15 +957,17 @@ fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
         || default_fixture_name(kind_name).to_string(),
         str::to_string,
     );
-    applied(
-        state,
-        Command::AddFixture {
-            study,
-            name,
-            target,
-            kind,
-        },
-    )
+    Ok(Command::AddFixture {
+        study,
+        name,
+        target,
+        kind,
+    })
+}
+
+fn add_fixture(state: &mut State, args: &Value) -> ToolResult {
+    let command = fixture_command(state.project(), args)?;
+    applied(state, command)
 }
 
 fn default_fixture_name(kind: &str) -> &'static str {
@@ -925,8 +980,9 @@ fn default_fixture_name(kind: &str) -> &'static str {
     }
 }
 
-fn add_load(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+/// The command `add_load` applies.
+pub(crate) fn load_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
     let kind_name = required_str(args, "kind")?;
     let (target, kind, default_name) = match kind_name {
         "force" => {
@@ -954,7 +1010,7 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
                 }
             };
             (
-                face_target(state.project(), study, args)?,
+                face_target(project, study, args)?,
                 LoadKind::Force {
                     direction,
                     distribution,
@@ -966,7 +1022,7 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
             let v = present(args, "pressure")
                 .ok_or_else(|| "A pressure load needs \"pressure\" (value, unit).".to_string())?;
             (
-                face_target(state.project(), study, args)?,
+                face_target(project, study, args)?,
                 LoadKind::Pressure {
                     value: quantity(v, Quantity::Stress, "the pressure")?,
                 },
@@ -989,8 +1045,8 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
             if value <= 0.0 {
                 return Err("The torque must be above zero. Use \"reverse\": true to turn it the other way.".into());
             }
-            let target = face_target(state.project(), study, args)?;
-            let mut axis = torque_axis(state.project(), &target, args)?;
+            let target = face_target(project, study, args)?;
+            let mut axis = torque_axis(project, &target, args)?;
             if args
                 .get("reverse")
                 .and_then(Value::as_bool)
@@ -1009,7 +1065,7 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
                 return Err("The bearing force must not be zero.".into());
             }
             (
-                face_target(state.project(), study, args)?,
+                face_target(project, study, args)?,
                 LoadKind::Bearing { force },
                 "Bearing",
             )
@@ -1039,7 +1095,7 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
                 }
             };
             (
-                face_target(state.project(), study, args)?,
+                face_target(project, study, args)?,
                 LoadKind::Remote {
                     point,
                     force,
@@ -1060,15 +1116,17 @@ fn add_load(state: &mut State, args: &Value) -> ToolResult {
     let name = optional_str(args, "name")?
         .unwrap_or(default_name)
         .to_string();
-    applied(
-        state,
-        Command::AddLoad {
-            study,
-            name,
-            target,
-            kind,
-        },
-    )
+    Ok(Command::AddLoad {
+        study,
+        name,
+        target,
+        kind,
+    })
+}
+
+fn add_load(state: &mut State, args: &Value) -> ToolResult {
+    let command = load_command(state.project(), args)?;
+    applied(state, command)
 }
 
 /// Which stiffness a value is.
@@ -1239,8 +1297,23 @@ fn torque_axis(project: &Project, target: &Target, args: &Value) -> Result<Axis,
     Ok(Axis { origin, direction })
 }
 
-fn set_material(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+/// What `set_material` does: point the study at a material already in the project, or
+/// add a new one (built-in or custom) and point the study at it.
+pub(crate) enum MaterialChoice {
+    /// One command: `SetStudyMaterial` with an existing material.
+    Existing(Command),
+    /// Add `material`, then set it on `study` (one undo step).
+    New {
+        /// The study.
+        study: StudyId,
+        /// The material to add.
+        material: Material,
+    },
+}
+
+/// Reads the arguments of `set_material`.
+pub(crate) fn material_choice(project: &Project, args: &Value) -> Result<MaterialChoice, String> {
+    let study = study_id(project, args)?;
     let chosen = [
         present(args, "library").is_some(),
         present(args, "material_id").is_some(),
@@ -1253,20 +1326,30 @@ fn set_material(state: &mut State, args: &Value) -> ToolResult {
         let id = id
             .as_u64()
             .ok_or_else(|| "\"material_id\" must be a whole number.".to_string())?;
-        return applied(
-            state,
-            Command::SetStudyMaterial {
-                study,
-                material: Some(MaterialId(id)),
-            },
-        );
+        return Ok(MaterialChoice::Existing(Command::SetStudyMaterial {
+            study,
+            material: Some(MaterialId(id)),
+        }));
     }
     let material = if let Some(name) = optional_str(args, "library")? {
         find_builtin(name)?
     } else {
         custom_material(present(args, "custom").unwrap_or(&Value::Null))?
     };
-    let label = format!("Set material to '{}'", material.name);
+    Ok(MaterialChoice::New { study, material })
+}
+
+/// The undo label of adding and setting a new material.
+pub(crate) fn set_material_label(material: &Material) -> String {
+    format!("Set material to '{}'", material.name)
+}
+
+fn set_material(state: &mut State, args: &Value) -> ToolResult {
+    let (study, material) = match material_choice(state.project(), args)? {
+        MaterialChoice::Existing(command) => return applied(state, command),
+        MaterialChoice::New { study, material } => (study, material),
+    };
+    let label = set_material_label(&material);
     state
         .session
         .apply_group(label.clone(), |group| {
@@ -1394,13 +1477,13 @@ fn orthotropic_values(v: &Value) -> Result<Orthotropic, String> {
     })
 }
 
-fn update_material(state: &mut State, args: &Value) -> ToolResult {
+/// The command `update_material` applies.
+pub(crate) fn update_material_command(project: &Project, args: &Value) -> Result<Command, String> {
     let id = present(args, "material_id")
         .and_then(Value::as_u64)
         .ok_or_else(|| "\"material_id\" must be a whole number.".to_string())?;
     let id = MaterialId(id);
-    let old = state
-        .project()
+    let old = project
         .material(id)
         .ok_or_else(|| format!("There is no material with id {}.", id.0))?;
     let source = old.source.clone();
@@ -1408,7 +1491,12 @@ fn update_material(state: &mut State, args: &Value) -> ToolResult {
     let mut material = custom_material(present(args, "material").unwrap_or(&Value::Null))?;
     material.source = source;
     material.notes = notes;
-    applied(state, Command::UpdateMaterial { id, material })
+    Ok(Command::UpdateMaterial { id, material })
+}
+
+fn update_material(state: &mut State, args: &Value) -> ToolResult {
+    let command = update_material_command(state.project(), args)?;
+    applied(state, command)
 }
 
 fn part_axis(args: &Value, key: &str, default: PartAxis) -> Result<PartAxis, String> {
@@ -1423,10 +1511,10 @@ fn part_axis(args: &Value, key: &str, default: PartAxis) -> Result<PartAxis, Str
     }
 }
 
-fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
-    let s = state
-        .project()
+/// The command `set_material_orientation` applies.
+pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
+    let s = project
         .study(study)
         .ok_or_else(|| format!("There is no study with id {}.", study.0))?;
     let cell = s.material_cell;
@@ -1486,8 +1574,16 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
             ));
         }
     };
-    let (message, mut data) =
-        applied(state, Command::SetMaterialOrientation { cell, orientation })?;
+    Ok(Command::SetMaterialOrientation { cell, orientation })
+}
+
+fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
+    let command = orientation_command(state.project(), args)?;
+    let Command::SetMaterialOrientation { cell, .. } = &command else {
+        return Err("Something went wrong inside SimpleSim while doing that.".into());
+    };
+    let cell = *cell;
+    let (message, mut data) = applied(state, command)?;
     if let Some(c) = state.project().material_cell(cell)
         && let Some(obj) = data.as_object_mut()
     {
@@ -1501,10 +1597,10 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
     Ok((message, data))
 }
 
-fn set_solver_settings(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
-    let mut settings = state
-        .project()
+/// The command `set_solver_settings` applies.
+pub(crate) fn solver_settings_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
+    let mut settings = project
         .study(study)
         .map(|s| s.solver_settings.clone())
         .unwrap_or_default();
@@ -1518,15 +1614,20 @@ fn set_solver_settings(state: &mut State, args: &Value) -> ToolResult {
             ));
         }
     };
-    applied(state, Command::SetSolverSettings { study, settings })
+    Ok(Command::SetSolverSettings { study, settings })
 }
 
-fn set_mesh(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
-    let current: MeshSettings = state
-        .project()
+fn set_solver_settings(state: &mut State, args: &Value) -> ToolResult {
+    let command = solver_settings_command(state.project(), args)?;
+    applied(state, command)
+}
+
+/// The command `set_mesh` applies.
+pub(crate) fn mesh_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
+    let current: MeshSettings = project
         .study(study)
-        .and_then(|s| state.project().mesh_cell(s.mesh_cell))
+        .and_then(|s| project.mesh_cell(s.mesh_cell))
         .map(|c| c.settings.clone())
         .ok_or_else(|| "The study has no mesh settings.".to_string())?;
     let mut settings = current;
@@ -1548,7 +1649,12 @@ fn set_mesh(state: &mut State, args: &Value) -> ToolResult {
             settings.size = MeshSize::Value { size };
         }
     }
-    applied(state, Command::SetMeshSettings { study, settings })
+    Ok(Command::SetMeshSettings { study, settings })
+}
+
+fn set_mesh(state: &mut State, args: &Value) -> ToolResult {
+    let command = mesh_command(state.project(), args)?;
+    applied(state, command)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1567,10 +1673,14 @@ fn cell_kind(args: &Value) -> Result<CellKind, String> {
     }
 }
 
-/// `link_cell` (`link` true) or `copy_cell`.
-fn cell_pair(state: &mut State, args: &Value, link: bool) -> ToolResult {
-    let from = study_id_at(state.project(), args, "from")?;
-    let to = study_id_at(state.project(), args, "to")?;
+/// The command `link_cell` (`link` true) or `copy_cell` applies.
+pub(crate) fn cell_pair_command(
+    project: &Project,
+    args: &Value,
+    link: bool,
+) -> Result<Command, String> {
+    let from = study_id_at(project, args, "from")?;
+    let to = study_id_at(project, args, "to")?;
     let cell = cell_kind(args)?;
     let command = if link {
         Command::LinkCell {
@@ -1585,19 +1695,37 @@ fn cell_pair(state: &mut State, args: &Value, link: bool) -> ToolResult {
             cell,
         }
     };
+    Ok(command)
+}
+
+/// `link_cell` (`link` true) or `copy_cell`.
+fn cell_pair(state: &mut State, args: &Value, link: bool) -> ToolResult {
+    let command = cell_pair_command(state.project(), args, link)?;
     applied(state, command)
 }
 
-fn unlink_cell(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+/// The command `unlink_cell` applies.
+pub(crate) fn unlink_cell_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
     let cell = cell_kind(args)?;
-    applied(state, Command::UnlinkCell { study, cell })
+    Ok(Command::UnlinkCell { study, cell })
+}
+
+fn unlink_cell(state: &mut State, args: &Value) -> ToolResult {
+    let command = unlink_cell_command(state.project(), args)?;
+    applied(state, command)
+}
+
+/// The command `duplicate_study` applies.
+pub(crate) fn duplicate_study_command(project: &Project, args: &Value) -> Result<Command, String> {
+    let study = study_id(project, args)?;
+    let name = required_str(args, "name")?.to_string();
+    Ok(Command::DuplicateStudy { study, name })
 }
 
 fn duplicate_study(state: &mut State, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
-    let name = required_str(args, "name")?.to_string();
-    applied(state, Command::DuplicateStudy { study, name })
+    let command = duplicate_study_command(state.project(), args)?;
+    applied(state, command)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1621,7 +1749,8 @@ fn run_study(state: &mut State, args: &Value) -> ToolResult {
     Ok(("The study ran. ".to_string() + &headline(&summary), summary))
 }
 
-fn results_summary(state: &mut State, args: &Value) -> ToolResult {
+/// The `results_summary` reply.
+pub(crate) fn results_summary(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let results = state.fresh_results(study)?;
     let summary = summarize(state.units(), state.project(), study, results);

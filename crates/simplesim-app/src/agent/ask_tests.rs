@@ -185,12 +185,12 @@ fn the_toast_shows_and_goes_away() {
     frame(&ctx, |ctx| {
         app.ask_ai(ctx, AskSubject::Part);
     });
-    frame(&ctx, |ctx| crate::layout::agent_toast::show(&mut app, ctx));
-    assert!(app.agent.toast.is_some(), "a new toast stays");
-    let old = std::time::Instant::now()
-        .checked_sub(std::time::Duration::from_secs(30))
-        .unwrap();
-    app.agent.toast.as_mut().unwrap().since = old;
-    frame(&ctx, |ctx| crate::layout::agent_toast::show(&mut app, ctx));
-    assert!(app.agent.toast.is_none(), "an old toast is dropped");
+    let now = std::time::Instant::now();
+    assert!(app.agent.note_arrivals(false, now), "a new toast stays");
+    let later = now + std::time::Duration::from_secs(60);
+    assert!(
+        !app.agent.note_arrivals(false, later),
+        "an old toast is dropped"
+    );
+    assert!(app.agent.toast.is_none());
 }

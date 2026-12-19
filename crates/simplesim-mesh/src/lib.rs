@@ -32,7 +32,8 @@ pub use estimate::estimate_element_count;
 pub use import::{ImportedPart, import_cad};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
-    PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, topology, with_unit,
+    PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, solid_topology, topology,
+    with_unit,
 };
 pub use quality::{
     MeshQuality, count_worse_than, mesh_quality, tet_aspect_ratio, tet10_scaled_jacobian,

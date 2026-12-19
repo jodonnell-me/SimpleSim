@@ -212,7 +212,7 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
         add_face_to_display(&mut display, id, &tris);
         faces.push(face);
     }
-    let edges = part_edge_facts(s, diag)?;
+    let edges = part_edge_facts(s, volume, diag)?;
     for (_, curve) in s.entities(1)? {
         let seg: Vec<[usize; 2]> = s
             .element_nodes(1, curve)?
@@ -238,8 +238,8 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
     })
 }
 
-/// The CAD edges (curves) of the model open in `s`, with the facts stored in
-/// `Part::edges`:
+/// The CAD edges (curves) of the solid `volume` open in `s` (see [`solid_curves`]), with
+/// the facts stored in `Part::edges`:
 /// * `id`: Gmsh's curve tag;
 /// * `kind`: a straight line (`gmsh/model/getType` "Line"), an arc or full circle (65
 ///   samples on one circle, the Measure tool's test), or any other curve;
@@ -248,9 +248,13 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
 ///   parameter range (`gmsh/model/getValue`);
 /// * `fingerprint`: kind, length, midpoint and both ends (in either order) rounded to
 ///   1e-6 of the part's diagonal `diag`, as for section edges.
-pub(crate) fn part_edge_facts(s: &mut Session, diag: f64) -> Result<Vec<PartEdge>, MeshError> {
+pub(crate) fn part_edge_facts(
+    s: &mut Session,
+    volume: i32,
+    diag: f64,
+) -> Result<Vec<PartEdge>, MeshError> {
     let mut out = Vec::new();
-    for (_, tag) in s.entities(1)? {
+    for tag in solid_curves(s, volume)? {
         let cad = crate::measure::read_edge(s, tag)?;
         let (t0, t1) = s.curve_bounds(tag)?;
         let pts = s.curve_points(tag, &[t0, t1, 0.5 * (t0 + t1)])?;
@@ -361,6 +365,23 @@ fn add_face_to_display(display: &mut DisplayMesh, id: FaceId, tris: &[[V; 3]]) {
         ]);
         display.triangle_faces.push(id);
     }
+}
+
+/// The curves that bound the faces of the solid `volume`, in tag order. A STEP file may
+/// also hold curves that are not part of the solid (sketch or construction lines, or the
+/// section wires a loft was made from); Gmsh reads and meshes those too, but no element
+/// of the solid touches them, so they are not edges of the part.
+pub(crate) fn solid_curves(
+    s: &mut Session,
+    volume: i32,
+) -> Result<std::collections::BTreeSet<i32>, MeshError> {
+    let mut out = std::collections::BTreeSet::new();
+    for (_, face) in s.boundary(3, volume, false)? {
+        for (_, curve) in s.boundary(2, face.abs(), false)? {
+            out.insert(curve.abs());
+        }
+    }
+    Ok(out)
 }
 
 /// Join line segments (node pairs) into polylines.

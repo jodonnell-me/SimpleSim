@@ -414,7 +414,7 @@ pub(crate) fn solve_inner(
                     fx.name
                 )));
             }
-            let nodes = constraints::edge_nodes(mesh, ids, edges.as_ref())?;
+            let nodes = constraints::edge_nodes(mesh, &fx.name, ids, edges.as_ref())?;
             if nodes.is_empty() {
                 return Err(SolveError::EmptyTarget(fx.name.clone()));
             }

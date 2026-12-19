@@ -228,9 +228,20 @@ fn kinds_that_need_faces_and_edges_with_no_mesh_are_refused_in_plain_words() {
         &[edge_fixture("Ghost", PART, &[99], FixtureKind::Fixed)],
         &loads,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
-        matches!(err, SolveError::EmptyTarget(ref n) if n == "Ghost"),
-        "{err:?}"
+        err.contains("'Ghost' is on edge 99, which is not an edge of the meshed part"),
+        "{err}"
     );
+    // One usable edge and one without mesh segments: refused, never held on the usable
+    // edge alone (a used edge is never dropped silently).
+    let err = run(
+        &mesh,
+        &[edge_fixture("Half", PART, &[1, 77], FixtureKind::Fixed)],
+        &loads,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("'Half' is on edge 77"), "{err}");
 }

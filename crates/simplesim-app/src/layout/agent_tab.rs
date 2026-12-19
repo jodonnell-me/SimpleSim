@@ -89,12 +89,12 @@ fn json_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// The two lines to copy for a bridge at `bridge`: the Claude Desktop settings line (JSON,
-/// backslashes escaped) and the Claude Code command (path in quotes, so spaces are fine).
+/// The two texts to copy for a bridge at `bridge`: the Claude Desktop settings block (valid
+/// JSON with "mcpServers", backslashes escaped) and the Claude Code command (path in quotes, so spaces are fine).
 pub fn connect_lines_for(bridge: &str) -> (String, String) {
     (
         format!(
-            "\"simplesim\": {{ \"command\": \"{}\" }}",
+            "{{\n  \"mcpServers\": {{\n    \"simplesim\": {{ \"command\": \"{}\" }}\n  }}\n}}",
             json_escape(bridge)
         ),
         format!("claude mcp add simplesim -- \"{bridge}\""),
@@ -195,7 +195,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     status_line(ui, &status, dark, app);
     if status == AgentStatus::NotConnected {
         ui.add_space(6.0);
-        connect_panel(ui, dark, &mut actions);
+        connect_panel(ui, dark, app.agent.bridge_override.as_deref(), &mut actions);
     }
     ui.add_space(8.0);
     suggestions(app, ui, dark, &mut actions);
@@ -222,10 +222,16 @@ fn status_line(ui: &mut Ui, status: &AgentStatus, dark: bool, app: &SimpleSimApp
     }
 }
 
-fn connect_panel(ui: &mut Ui, dark: bool, actions: &mut Vec<TabAction>) {
-    let (desktop, code) = match std::env::current_exe() {
-        Ok(exe) => connect_lines(&exe),
-        Err(_) => connect_lines_for(bridge_name()),
+fn connect_panel(
+    ui: &mut Ui,
+    dark: bool,
+    bridge_override: Option<&str>,
+    actions: &mut Vec<TabAction>,
+) {
+    let (desktop, code) = match (bridge_override, std::env::current_exe()) {
+        (Some(path), _) => connect_lines_for(path),
+        (None, Ok(exe)) => connect_lines(&exe),
+        (None, Err(_)) => connect_lines_for(bridge_name()),
     };
     let fill = if dark {
         Color32::from_rgb(30, 38, 52)
@@ -248,8 +254,9 @@ fn connect_panel(ui: &mut Ui, dark: bool, actions: &mut Vec<TabAction>) {
             );
             ui.add(
                 egui::Label::new(
-                    "2. Paste this line (it starts SimpleSim's small helper program; \
-                     nothing uses the network):",
+                    "2. Paste this inside \"mcpServers\" in that file (if the file is empty, paste the \
+                     whole block below). It starts SimpleSim's small helper program; \
+                     nothing uses the network:",
                 )
                 .wrap(),
             );
@@ -282,7 +289,7 @@ fn copy_box(ui: &mut Ui, text: &str, id: &str, actions: &mut Vec<TabAction>) {
     ui.add(
         egui::TextEdit::multiline(&mut shown)
             .id_salt(id)
-            .desired_rows(2)
+            .desired_rows(text.lines().count().max(2))
             .desired_width(f32::INFINITY)
             .font(egui::TextStyle::Monospace),
     );
@@ -331,7 +338,7 @@ fn suggestions(app: &SimpleSimApp, ui: &mut Ui, dark: bool, actions: &mut Vec<Ta
                 } else {
                     format!("Claude: \"{}\"", s.reason)
                 };
-                ui.add(egui::Label::new(RichText::new(reason).small().weak()).wrap());
+                ui.add(egui::Label::new(RichText::new(reason).weak()).wrap());
                 ui.horizontal(|ui| {
                     let apply = egui::Button::new("Apply").fill(apply_fill(dark));
                     if ui.add(apply).clicked() {

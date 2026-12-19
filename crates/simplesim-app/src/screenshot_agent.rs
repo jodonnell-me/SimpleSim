@@ -120,6 +120,8 @@ fn examples(project: &Project) -> Result<Vec<(Option<String>, String, SuggestedC
 /// Fills the window's assistant for `mode`.
 pub fn fill(app: &mut SimpleSimApp, mode: Mode) -> Result<(), String> {
     app.right_tab = RightTab::Agent;
+    // A fixed example folder, so the picture shows no path of this machine.
+    app.agent.bridge_override = Some(r"C:\SimpleSim\simplesim-bridge.exe".into());
     if mode == Mode::Empty {
         return Ok(());
     }

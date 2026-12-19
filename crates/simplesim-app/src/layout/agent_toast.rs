@@ -22,11 +22,7 @@ pub fn contents(ui: &mut Ui, toast: &Toast) -> bool {
                     .strong()
                     .color(Color32::from_rgb(245, 245, 250)),
             );
-            ui.label(
-                RichText::new("Open the Agent tab")
-                    .small()
-                    .color(Color32::from_rgb(170, 190, 255)),
-            );
+            ui.label(RichText::new("Open the Agent tab").color(Color32::from_rgb(170, 190, 255)));
         })
         .response
         .interact(Sense::click());

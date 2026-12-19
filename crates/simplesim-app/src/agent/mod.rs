@@ -46,6 +46,9 @@ pub struct AgentState {
     pub other_window: bool,
     /// How many unseen suggestions the toast has already told about.
     pub toasted: usize,
+    /// Screenshots only: the bridge program's path to show in "How to connect" instead of
+    /// the real one.
+    pub bridge_override: Option<String>,
 }
 
 impl AgentState {

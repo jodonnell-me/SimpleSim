@@ -78,7 +78,7 @@ pending suggestion (first one by default; the ghost issue draws it). The tab scr
 drawn by `right_panel`. Screenshot hook `SIMPLESIM_AGENT=empty|suggestions|log simplesim
 --screenshot out.bmp file.ssim` (`screenshot_agent.rs`; real commands on the opened project:
 a fixture on the lowest flat face, the first force load x1.5, a run). Pictures:
-`docs/screenshots/m7-agent-not-connected.png`, `m7-agent-suggestions.png`, `m7-agent-log.png`.
+`AgentState::bridge_override` (screenshots only: shows `C:\SimpleSim\` as the example folder). Pictures: `docs/screenshots/m7-agent-not-connected.png`, `m7-agent-suggestions.png`, `m7-agent-log.png`.
 Open points: the log's "Withdrawn" and "Dropped" lines are worded here (`log_line`), not by
 `LogEntry::text`; the log is not capped, the tab scrolls.
 M7 #190 (in-app tool set, no transport yet): `simplesim_mcp::live`. `trait LiveHost {

@@ -92,21 +92,17 @@ fn fixture_count(app: &SimpleSimApp) -> usize {
 
 #[test]
 fn connect_lines_escape_backslashes_and_keep_spaces() {
-    let (desktop, code) = connect_lines_for(r"C:\Program Files\SimpleSim\simplesim-bridge.exe");
-    assert_eq!(
-        desktop,
-        r#""simplesim": { "command": "C:\\Program Files\\SimpleSim\\simplesim-bridge.exe" }"#
-    );
+    let exe = r"C:\Program Files\SimpleSim\simplesim-bridge.exe";
+    let (desktop, code) = connect_lines_for(exe);
     assert_eq!(
         code,
         r#"claude mcp add simplesim -- "C:\Program Files\SimpleSim\simplesim-bridge.exe""#
     );
-    // The settings line is valid JSON once wrapped in braces, and gives the path back.
-    let v: serde_json::Value = serde_json::from_str(&format!("{{{desktop}}}")).unwrap();
-    assert_eq!(
-        v["simplesim"]["command"],
-        r"C:\Program Files\SimpleSim\simplesim-bridge.exe"
-    );
+    // The block is pretty-printed, valid JSON, and gives the path back.
+    assert!(desktop.lines().count() > 1);
+    assert!(desktop.contains(r#""command": "C:\\Program Files\\SimpleSim\\simplesim-bridge.exe""#));
+    let v: serde_json::Value = serde_json::from_str(&desktop).unwrap();
+    assert_eq!(v["mcpServers"]["simplesim"]["command"], exe);
 }
 
 #[test]
@@ -117,7 +113,8 @@ fn connect_lines_use_the_bridge_next_to_the_program() {
     assert!(path.contains("my apps"), "{path}");
     assert!(!path.contains("simplesim/simplesim"), "{path}");
     let (desktop, code) = connect_lines(exe);
-    assert!(desktop.contains("my apps") && desktop.starts_with("\"simplesim\": {"));
+    let v: serde_json::Value = serde_json::from_str(&desktop).unwrap();
+    assert_eq!(v["mcpServers"]["simplesim"]["command"], path.as_str());
     assert!(code.starts_with("claude mcp add simplesim -- \"") && code.ends_with('"'));
 }
 

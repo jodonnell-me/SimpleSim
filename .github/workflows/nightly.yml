@@ -56,7 +56,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: cargo run --release -p simplesim-bench -- speed --json bench-speed.json
-      # The eight example projects (issue #214): every one meshes and solves with all solve
+      # The seven example projects (issue #214): every one meshes and solves with all solve
       # checks OK; the run times are printed. Not run on pull requests (too slow for the PR
       # level). Continues on failure; the job fails at the end.
       - name: Example projects run

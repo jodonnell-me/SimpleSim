@@ -36,7 +36,9 @@ Pictures: `docs/screenshots/m6-*.png`, `heads-up-*.png`, `square-corners-*.png`.
 
 **Next: M7 — AI assistant** (MCP server in the app with Apply / Reject suggestions; Agent
 tab with status, suggestions and a log with undo; "Ask AI about this"). Before building, ask
-the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md.
+the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md. Answered
+2026-12-19 (open question 10): bridge program, suggest-only with Apply/Reject (runs too),
+"Ask AI about this" queues + copies, one 0.7.0 release, Agent tab in both modes.
 
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`

@@ -56,3 +56,17 @@ Decisions still to make. Claude adds to this list; the owner answers.
    - Hot-spot list: 5 places by default (up to 20), at least 5 % of the part size apart.
    - Remote load also offers a **Flexible** connection as an option.
    - No new dependency.
+10. ~~**AI assistant (M7).**~~ Answered 2026-12-19:
+   - **Connection:** a small helper ("bridge") program shipped with SimpleSim. The user adds
+     one line to the AI program's settings (Claude Desktop, Claude Code) that starts the
+     bridge; the bridge talks to the open SimpleSim window through a private local pipe. No
+     network port (CLAUDE.md rule 7). The Agent tab shows the line to copy.
+   - **What the AI may do:** suggest only. Every change shows as a pending suggestion with a
+     ghost preview; nothing changes until the user clicks Apply (or Apply all) or Reject. The
+     AI must also **ask before it starts a run** (a pending "Run study" suggestion). Reading
+     the model and the latest results needs no approval.
+   - **Ask AI about this** (right-click on an item, result or warning): the item and its
+     details go into a "Questions for the AI" list in the Agent tab that the connected AI can
+     read, **and** a ready-made question is copied to the clipboard.
+   - **Release:** one release, **0.7.0**. The Agent tab shows in Simple and Advanced mode,
+     with a short "How to connect Claude" panel when nothing is connected. No new dependency.

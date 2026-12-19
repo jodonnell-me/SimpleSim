@@ -309,6 +309,21 @@ default; the orthotropic direction can also come from a picked edge or face).
   X, Y or Z (with "layers stacked in Z" for 3D printing), or from a picked straight edge
   or flat face; arrows show directions 1, 2, 3 on the part while editing.
 
+## M7 — AI assistant
+Owner decisions 2026-12-19 (open question 10). Mock-ups to follow before building; where
+they differ, this text wins.
+- **Agent** tab (Simple and Advanced mode): connection status ("Claude connected" / "No AI
+  connected"); when nothing is connected, a short "How to connect Claude" panel with the
+  settings line to copy (it starts SimpleSim's bridge program; no network port).
+- **Suggestions:** every change the AI asks for is a pending suggestion with a plain one-line
+  summary and a ghost preview in the 3D view; **Apply**, **Reject**, **Apply all**. A run
+  the AI asks for is also a suggestion ("Run study 'Bracket'") and starts only after Apply.
+  New suggestions show a badge on the tab and a small toast; nothing pops open.
+- **Log:** applied AI changes in order, each with Undo (normal undo steps).
+- **Questions for the AI:** right-click → **Ask AI about this** adds the item (with its
+  details) to this list, which the AI can read, and copies a ready-made question to the
+  clipboard ("Copied — paste it into Claude").
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

@@ -74,13 +74,16 @@ pub enum ViewEvent {
         /// True when Alt was held: pick the edge behind when two lie on top of each other.
         behind: bool,
     },
-    /// A left click while the Measure tool is open: the face, edge or corner under the
-    /// cursor, or `None` for empty space.
+    /// A left click while edges are drawn for picking (the Measure tool, the material
+    /// direction editor, the Fixed and Prescribed displacement editors): the face, edge or
+    /// corner under the cursor, or `None` for empty space.
     MeasureClick {
         /// The part that was clicked.
         part: PartId,
         /// What was picked.
         pick: Option<simplesim_mesh::Pick>,
+        /// True when Alt was held: an editor that picks faces hides the face instead.
+        hide: bool,
     },
     /// A left click on the results surface.
     NodeProbe {

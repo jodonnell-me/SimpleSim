@@ -256,7 +256,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     let mut others = Vec::new();
     for event in app.view.take_events() {
         match event {
-            ViewEvent::MeasureClick { part, pick } if part == part_id => {
+            ViewEvent::MeasureClick { part, pick, .. } if part == part_id => {
                 if let Some(pick) = pick
                     && !app.measure.toggle(pick)
                 {
@@ -669,6 +669,7 @@ mod tests {
             app.view.push_event(ViewEvent::MeasureClick {
                 part,
                 pick: Some(Pick::Face(*face)),
+                hide: false,
             });
         }
         settle(&mut app, &ctx);
@@ -692,6 +693,7 @@ mod tests {
         app.view.push_event(ViewEvent::MeasureClick {
             part,
             pick: Some(Pick::Face(ends[0])),
+            hide: false,
         });
         frame(&mut app, &ctx);
         assert_eq!(app.measure.picks, vec![Pick::Face(ends[1])]);

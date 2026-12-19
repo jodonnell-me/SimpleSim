@@ -3,7 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
-- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
+- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces. In the Fixed support and Prescribed displacement editors, click faces or edges; the part's edges are drawn for picking and the symbols stand along the edge. The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
 - The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
 - Project files are now format 5 (parts store their edges). Older files open as before.
 - **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over

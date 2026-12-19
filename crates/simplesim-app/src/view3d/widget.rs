@@ -360,6 +360,7 @@ pub fn show(
             view.push_event(ViewEvent::MeasureClick {
                 part,
                 pick: measure_pick,
+                hide,
             });
         } else if let Some((part, _)) = input.part {
             view.push_event(ViewEvent::FaceClick {

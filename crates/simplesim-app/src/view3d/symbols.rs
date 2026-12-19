@@ -180,6 +180,38 @@ fn target_faces(project: &Project, target: &Target, part: PartId) -> Vec<FaceId>
     }
 }
 
+/// Where to put the symbols of a support along CAD edges of `part`: the start, the
+/// middle and the end of each edge (`Part::edges`), each with the direction away from the
+/// middle of the part as its "normal" (the side the symbol stands on). Nothing for other
+/// targets, or when the part's edges are not known (a part from a format 4 file).
+fn anchors_on_edges(
+    project: &Project,
+    target: &Target,
+    part: PartId,
+    display: &PartDisplay,
+) -> Vec<(Vec3, Vec3)> {
+    let Target::PartEdges { part: p, edges } = target else {
+        return Vec::new();
+    };
+    let Some(on) = project.part(*p).filter(|_| *p == part) else {
+        return Vec::new();
+    };
+    let v = |p: simplesim_core::Vec3| Vec3::new(p.x as f32, p.y as f32, p.z as f32);
+    let mut out = Vec::new();
+    for e in edges.iter().filter_map(|id| on.edge(*id)) {
+        let mut points = vec![v(e.start), v(e.midpoint)];
+        if e.end.minus(e.start).length() > 1e-9 * (1.0 + e.length) {
+            points.push(v(e.end));
+        }
+        for point in points {
+            let away = (point - display.center).normalize_or_zero();
+            let normal = if away == Vec3::ZERO { Vec3::Z } else { away };
+            out.push((point, normal));
+        }
+    }
+    out
+}
+
 /// Where to put a symbol on `face`, and the outward normal there. A flat face uses its
 /// centroid; any other face uses the surface point nearest the centroid (the centroid of
 /// a hole lies in the air).
@@ -247,13 +279,27 @@ pub fn symbols_for_only(
             .iter()
             .filter(|f| !f.suppressed && fixture_ok(f.id))
         {
-            for face in target_faces(project, &fixture.target, part) {
-                let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
-                    continue;
-                };
+            // Where the symbols go: on each face, or along each CAD edge (a support on a
+            // line has no face; a hinge, the only kind that needs the face itself, cannot
+            // be on edges).
+            let places: Vec<(Option<FaceId>, Vec3, Vec3)> =
+                target_faces(project, &fixture.target, part)
+                    .into_iter()
+                    .filter_map(|face| {
+                        anchor_on_face(project, part, face, display)
+                            .map(|(a, n)| (Some(face), a, n))
+                    })
+                    .chain(
+                        anchors_on_edges(project, &fixture.target, part, display)
+                            .into_iter()
+                            .map(|(a, n)| (None, a, n)),
+                    )
+                    .collect();
+            for (face, anchor, normal) in places {
                 match &fixture.kind {
                     FixtureKind::Hinge => {
-                        let Some((axis, radius, extent, end)) = round_geometry(project, part, face)
+                        let Some((axis, radius, extent, end)) =
+                            face.and_then(|face| round_geometry(project, part, face))
                         else {
                             continue;
                         };

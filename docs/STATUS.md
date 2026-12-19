@@ -95,9 +95,20 @@ help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): exa
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
 Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
+M8 #227 part 2 of 2 (the editor): the Fixed support and Prescribed displacement editors pick
+faces or CAD edges (`editors::part_edges`: `EdgeReader` in `Setup::part_edges` reads
+`simplesim_mesh::topology` on a thread and hands the 3D view the Measure overlay without
+corners; `part_edges::{frame, picked, target_of, edges_of, draw_picked}`, `HINT` "Click faces
+or edges", `PICK_SOMETHING`, `NOT_BOTH`; `Editor::edge_picks()`; `FixtureEditor::edges` and
+`FixtureKindEditor::edges` with `picks_edges()`). `ViewEvent::MeasureClick` has `hide` (Alt),
+so Alt-click still hides a face while edges are drawn. Symbols along the edge (start, middle,
+end from `Part::edges`). Screenshot hook `SIMPLESIM_EDITOR=edge` (a set movement Z = 0 on the
+longest edge nearest mid-height, side view, edges drawn): `docs/screenshots/m8-edge-support.png`
+(LE10 from `simplesim-bench save --case nafems-le10`). App tests drive the same click event
+the 3D view sends (`editors::part_edges::tests`).
+
 M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
-solver, file format, MCP and benchmark. The fixture editor's edge picking, symbols along
-the edge and the screenshot follow in part 2.
+solver, file format, MCP and benchmark.
 - Core: `PartEdgeId(u32)` (the CAD reader's curve number), `PartEdge { id, kind: EdgeKind,
   length, start, end, midpoint, fingerprint }`, `Part::edges: Arc<Vec<PartEdge>>` (serde
   default; empty = not known), `Part::edge(id)`, `Target::PartEdges { part, edges }`.

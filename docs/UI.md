@@ -310,7 +310,8 @@ default; the orthotropic direction can also come from a picked edge or face).
   or flat face; arrows show directions 1, 2, 3 on the part while editing.
 
 ## M7 — AI assistant
-Owner decisions 2026-12-19 (open question 10). Mock-ups to follow before building; where
+Owner decisions 2026-12-19 (open question 10). Mock-ups:
+[suggestions](ui/m7-agent-suggestions-mockup.png) · [Ask AI](ui/m7-ask-ai-mockup.png); where
 they differ, this text wins.
 - **Agent** tab (Simple and Advanced mode): connection status ("Claude connected" / "No AI
   connected"); when nothing is connected, a short "How to connect Claude" panel with the

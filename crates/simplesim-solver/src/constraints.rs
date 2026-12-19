@@ -156,19 +156,34 @@ impl Constraints {
     }
 }
 
-/// The mesh nodes on the CAD edges `ids` (`FeMesh::edge_lines`): the corners of every
-/// segment and, for Tet10 (`edges` given), the mid-edge node of each segment, which
-/// Gmsh places on the curve. Sorted, without repeats; empty when the mesh has no
-/// segments on those edges. A segment that is no element edge is an error. 3D only: a 2D
-/// mesh has no `edge_lines` (its edge supports use `FeMesh::edge_segs`).
+/// The mesh nodes on the CAD edges `ids` (`FeMesh::edge_lines`) of the support `name`:
+/// the corners of every segment and, for Tet10 (`edges` given), the mid-edge node of each
+/// segment, which Gmsh places on the curve. Sorted, without repeats. Every listed edge
+/// must have segments: an edge the mesh has none for (a curve that is not part of the
+/// meshed solid, or one the mesher could not follow) is refused in plain words, naming
+/// it, so a used edge is never dropped silently. A segment that is no element edge is an
+/// error. 3D only: a 2D mesh has no `edge_lines` (its edge supports use
+/// `FeMesh::edge_segs`).
 pub(crate) fn edge_nodes(
     mesh: &FeMesh,
+    name: &str,
     ids: &[PartEdgeId],
     edges: Option<&EdgeMap>,
 ) -> Result<Vec<usize>, SolveError> {
     let mut out = Vec::new();
     for id in ids {
-        for &[a, b] in mesh.edge_lines.get(id).map(Vec::as_slice).unwrap_or(&[]) {
+        let segments = mesh
+            .edge_lines
+            .get(id)
+            .filter(|l| !l.is_empty())
+            .ok_or_else(|| {
+                SolveError::NotSupported(format!(
+                    "'{name}' is on edge {}, which is not an edge of the meshed part (it may be \
+                     a sketch or construction line in the CAD file). Pick its edges again.",
+                    id.0
+                ))
+            })?;
+        for &[a, b] in segments {
             out.extend([a, b]);
             if let Some(map) = edges {
                 let mid = map.get(&(a.min(b), a.max(b))).ok_or_else(|| {

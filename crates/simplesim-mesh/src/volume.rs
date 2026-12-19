@@ -306,13 +306,15 @@ fn mesh_in_session(
     } else {
         (GMSH_LINE2, 2)
     };
+    // Only the curves of the solid: a STEP file may hold free curves too (see
+    // `solid_curves`), whose line elements share no node with the tetrahedra.
     let mut raw_lines: Vec<(i32, Vec<usize>)> = Vec::new();
-    for (_, tag) in s.entities(1)? {
+    for tag in crate::import::solid_curves(s, volume)? {
         raw_lines.push((tag, s.element_nodes(line_type, tag)?));
     }
     check_cancel(control)?;
     let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
-    mesh.edge_lines = edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))?;
+    mesh.edge_lines = edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets));
     mesh.notes = notes;
     Ok(mesh)
 }
@@ -390,14 +392,19 @@ fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
 }
 
 /// The mesh segments along each CAD curve: corner nodes of Gmsh's line elements
-/// (`line_n` nodes each: 2, or 3 for second order), in compact node numbers. Every
-/// segment must be an edge of a tetrahedron (it bounds the volume), which is checked.
+/// (`line_n` nodes each: 2, or 3 for second order), in compact node numbers.
+///
+/// Lenient on purpose: a curve whose line elements use a node that no tetrahedron has,
+/// or a segment that is not an edge of a tetrahedron, is left out (no entry) instead of
+/// failing the mesh. Most curves are never used by a support; a support on a curve that
+/// is left out is refused by the solver in plain words, naming the edge, so a used edge
+/// is never dropped silently.
 fn edge_lines(
     mesh: &FeMesh,
     raw_lines: &[(i32, Vec<usize>)],
     line_n: usize,
     index: &HashMap<usize, usize>,
-) -> Result<BTreeMap<PartEdgeId, Vec<[usize; 2]>>, MeshError> {
+) -> BTreeMap<PartEdgeId, Vec<[usize; 2]>> {
     let mut tet_edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
     for t in &mesh.tets {
         for [a, b] in simplesim_core::run::TET_EDGES {
@@ -406,24 +413,18 @@ fn edge_lines(
     }
     let mut out = BTreeMap::new();
     for (tag, flat) in raw_lines {
-        let mut list = Vec::with_capacity(flat.len() / line_n.max(1));
-        for c in flat.chunks_exact(line_n) {
-            let node = |t: usize| {
-                index.get(&t).copied().ok_or_else(|| {
-                    MeshError::Gmsh(format!("an edge uses node {t}, which no element has"))
-                })
-            };
-            let (a, b) = (node(c[0])?, node(c[1])?);
-            if !tet_edges.contains(&(a.min(b), a.max(b))) {
-                return Err(MeshError::Gmsh(
-                    "a segment of a CAD edge is not an edge of any element".into(),
-                ));
-            }
-            list.push([a, b]);
+        let list: Option<Vec<[usize; 2]>> = flat
+            .chunks_exact(line_n)
+            .map(|c| {
+                let (a, b) = (*index.get(&c[0])?, *index.get(&c[1])?);
+                tet_edges.contains(&(a.min(b), a.max(b))).then_some([a, b])
+            })
+            .collect();
+        if let Some(list) = list.filter(|l| !l.is_empty()) {
+            out.insert(PartEdgeId(*tag as u32), list);
         }
-        out.insert(PartEdgeId(*tag as u32), list);
     }
-    Ok(out)
+    out
 }
 
 /// Convert Gmsh's node tags and element lists into an [`FeMesh`]: compact node numbers
@@ -520,4 +521,38 @@ fn build_mesh(
         notes: Vec::new(),
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// One tetrahedron with Gmsh node tags 10, 11, 12, 13.
+    fn one_tet() -> (FeMesh, HashMap<usize, usize>) {
+        let raw = [10, 11, 12, 13];
+        let index = node_index(&raw);
+        let mesh = FeMesh {
+            nodes: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            tets: vec![[0, 1, 2, 3]],
+            ..FeMesh::default()
+        };
+        (mesh, index)
+    }
+
+    #[test]
+    fn edge_lines_keep_good_curves_and_leave_out_odd_ones_without_failing() {
+        let (mesh, index) = one_tet();
+        let raw = vec![
+            (1, vec![10, 11]),         // a tetrahedron edge
+            (2, vec![10, 11, 11, 99]), // node 99 is in no element
+            (3, Vec::new()),           // no segments at all
+        ];
+        let lines = edge_lines(&mesh, &raw, 2, &index);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[&PartEdgeId(1)], vec![[0, 1]]);
+        // Second order lines: corners first, the mid node is ignored here.
+        let lines = edge_lines(&mesh, &[(4, vec![12, 13, 77])], 3, &index);
+        assert_eq!(lines[&PartEdgeId(4)], vec![[2, 3]]);
+    }
 }

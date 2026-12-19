@@ -172,3 +172,43 @@ fn tet10_edge_lines_give_the_corner_and_mid_side_nodes_on_the_cad_edge() {
     assert_eq!(nodes.len(), 21);
     assert_eq!(nodes, nodes_on_bottom_front(&m));
 }
+
+/// The MacNeal-Harder twisted beam (the nightly cases `mh-twisted-in-plane` and
+/// `mh-twisted-out-of-plane`, coarse size 32 mm). Its STEP file, a loft through 19
+/// sections, also holds the 19 section outlines as free curves (76 straight lines that
+/// are not part of the solid). Those must neither break meshing nor be offered as edges
+/// of the part: only the 12 curves of the solid are edges, and each has mesh segments.
+#[test]
+fn a_part_whose_file_has_free_curves_meshes_and_lists_only_its_own_edges() {
+    if !gmsh_ready() {
+        return;
+    }
+    let bytes = simplesim_mesh::build_step(&simplesim_mesh::Solid::twisted_bar(
+        1200.0,
+        110.0,
+        32.0,
+        std::f64::consts::FRAC_PI_2,
+        18,
+    ))
+    .unwrap();
+    let p = part("twisted.step", bytes);
+    assert_eq!(p.edges.len(), 12, "{:?}", p.edges);
+    // The four long edges run from the root (x = 0) to the tip (x = 1200).
+    let long = p
+        .edges
+        .iter()
+        .filter(|e| (e.start.x - e.end.x).abs() > 1199.0)
+        .count();
+    assert_eq!(long, 4);
+    for order in [ElementOrder::Linear, ElementOrder::Quadratic] {
+        let m = mesh(&p, order, 32.0);
+        assert!(!m.tets.is_empty());
+        let ids: BTreeSet<u32> = m.edge_lines.keys().map(|e| e.0).collect();
+        let want: BTreeSet<u32> = p.edges.iter().map(|e| e.id.0).collect();
+        assert_eq!(
+            ids, want,
+            "{order:?}: edge lines on exactly the part's edges"
+        );
+        assert!(m.edge_lines.values().all(|l| !l.is_empty()));
+    }
+}

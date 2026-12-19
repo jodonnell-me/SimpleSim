@@ -21,6 +21,9 @@ pub struct Document {
     /// True for a project restored from a recovery copy: it counts as changed until it is
     /// saved, although its undo history is empty.
     recovered: bool,
+    /// The name shown for a project that has no file yet but came from somewhere, such
+    /// as an example ("Bracket (example)"). Cleared when it is saved.
+    unsaved_name: Option<String>,
 }
 
 impl Default for Document {
@@ -46,6 +49,7 @@ impl Document {
             path: None,
             active_study: None,
             recovered: false,
+            unsaved_name: None,
         }
     }
 
@@ -57,6 +61,19 @@ impl Document {
             path: None,
             active_study: None,
             recovered: true,
+            unsaved_name: None,
+        }
+    }
+
+    /// A copy of an example project. It has no file, counts as changed (so Save asks for a
+    /// place, and the shipped file is never written) and shows as "`title` (example)".
+    pub fn from_example(project: Project, title: &str) -> Self {
+        Self {
+            session: Session::new(project),
+            path: None,
+            active_study: None,
+            recovered: true,
+            unsaved_name: Some(format!("{title} (example)")),
         }
     }
 
@@ -68,6 +85,7 @@ impl Document {
             path: Some(path.to_path_buf()),
             active_study: None,
             recovered: false,
+            unsaved_name: None,
         })
     }
 
@@ -77,6 +95,7 @@ impl Document {
         self.path = Some(path.to_path_buf());
         self.session.mark_saved();
         self.recovered = false;
+        self.unsaved_name = None;
         Ok(())
     }
 
@@ -103,12 +122,15 @@ impl Document {
 
     /// Name shown in messages: the file name, or "Untitled".
     pub fn display_name(&self) -> String {
-        self.file_name().unwrap_or_else(|| "Untitled".into())
+        self.file_name()
+            .or_else(|| self.unsaved_name.clone())
+            .unwrap_or_else(|| "Untitled".into())
     }
 
     /// The window title for the current state.
     pub fn title(&self) -> String {
-        window_title(self.file_name().as_deref(), self.is_modified())
+        let name = self.file_name().or_else(|| self.unsaved_name.clone());
+        window_title(name.as_deref(), self.is_modified())
     }
 
     /// True if there are changes since the last save or open.
@@ -309,6 +331,23 @@ mod tests {
         let path = temp_file("recovered");
         doc.save_to(&path).unwrap();
         assert!(!doc.is_modified());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_example_copy_has_no_file_and_asks_where_to_save() {
+        let source = sample();
+        let mut doc = Document::from_example(source.project().clone(), "Bracket");
+        assert_eq!(doc.project(), source.project());
+        assert!(doc.path().is_none());
+        assert!(doc.is_modified());
+        assert_eq!(doc.display_name(), "Bracket (example)");
+        assert_eq!(doc.title(), "SimpleSim – Bracket (example)*");
+        assert!(!doc.save().unwrap(), "no file to save to yet");
+        let path = temp_file("example-copy");
+        doc.save_to(&path).unwrap();
+        assert!(!doc.is_modified());
+        assert_eq!(doc.display_name(), doc.file_name().unwrap());
         let _ = std::fs::remove_file(&path);
     }
 

@@ -108,6 +108,21 @@ longest edge nearest mid-height, side view, edges drawn): `docs/screenshots/m8-e
 the 3D view sends (`editors::part_edges::tests`). A part from a format 4 file (no
 `Part::edges`): edges are read from the stored STEP bytes and can be picked; the editor shows
 `part_edges::OLD_FILE_NOTE` (symbols appear after "Replace with a newer STEP file…").
+M8 #217 (Start page): the Start page fills the 3D view area (`layout::start_page::show`, drawn
+instead of `layout::viewport::show` while `app.start.open`). It is open at every start without a
+file (`SimpleSimApp::new` closes it when a file is given), the Home button toggles it
+(`toggle_start_page`), Esc closes it. State and button logic: `crate::start` (`StartState`,
+`ExamplesList::{Ready, NotFound, Broken}`, `load_examples`, `StartAction`,
+`request_start_action` (asks "Save changes?" through `Discard::Start` only when the project has
+changes), `open_recent`, `open_example(id)`, `install_document`). `Document::from_example(project,
+title)` is an unsaved copy named "Title (example)" (no path, counts as changed). Recent list:
+`UiSettings::recent_projects` (`RecentProject { path, when }`, `note_recent`, `remove_recent`,
+`MAX_RECENT = 8`), noted on open and save. Card pictures are read by `crate::png_picture::decode`
+(ordinary 8-bit RGB/RGBA PNGs without interlacing; no new dependency). Hook for the tours issue: the one-line stub
+`SimpleSimApp::start_tour_for_example(&mut self, id)` in `start.rs`, called after an example
+opens. Later clean-up: one shared inflater (core `test_png.rs`, app `png_picture.rs` and core `deflate` tests hold separate copies of the tables). "New from STEP…" asks for the file first, so a cancelled dialog leaves the page and project as they were. Open points: the 3D-view export is not blocked while the page is open; the page has no
+tooltips yet (#218).
+Picture: `docs/screenshots/m8-start-page.png`.
 
 M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
 solver, file format, MCP and benchmark.

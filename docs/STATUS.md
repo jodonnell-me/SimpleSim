@@ -44,6 +44,17 @@ Pictures: `docs/screenshots/m7-*.png`.
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
 
+M8 #216 (Simple mode hides advanced supports, loads and plots): one place decides:
+`Action::is_advanced()` / `Action::shown_in(UiMode)` (`actions.rs`) and `Plot::is_advanced()`
+(`results/plots.rs`; principal P1-P3, Tresca, mesh quality, every strain plot). Used by
+`toolbar::visible_items(items, mode)` (Fixture ▾, Load ▾, Plot ▾), `shortcut_box::{commands_in,
+matches, pinned}` (now take a `UiMode`), `results_tab::{tick_list, shows_strain_group}` and the
+arrow-key / ◀ ▶ plot cycle. New module `simple_mode.rs`: `MORE_HINT`, `visible_plots`,
+`follow_mode` (when the mode changes to Simple while a hidden plot is shown, selects von Mises
+and sets the status note; a view change, not a command; `SimpleSimApp::last_mode`). Items
+already in a project show and edit as before. The face right-click menu only offers Fixed,
+Force and Measure, so it has nothing to hide. Picture: `docs/screenshots/m8-simple-menus.png`.
+
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,
 SuggestedChange, String client) -> Result<SuggestionId, String>` (tries the commands on a copy

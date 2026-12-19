@@ -50,7 +50,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let current = app.results.plots().current();
     let criterion = app.results.criterion();
     let data = plots::plot_data(results, current, criterion);
-    let available = app.results.available_plots();
+    let mode = app.settings.mode;
+    let available = crate::simple_mode::visible_plots(mode, &app.results.available_plots());
     let fos_problem = app.results.unavailable_reason(Plot::FactorOfSafety);
 
     ui.horizontal(|ui| {
@@ -93,9 +94,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut on = true;
     ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
     // Only the plots of this kind of study (the 2D stress plots only for 2D results).
-    let applies = |p: &Plot| *p != Plot::VonMises && p.applies_to(dimension) && !p.is_strain();
     let is_2d = dimension.is_2d();
-    for plot in Plot::ALL.into_iter().filter(applies) {
+    for plot in tick_list(dimension, mode) {
         let mut ticked = app.results.plots().is_ticked(plot);
         let problem = app.results.unavailable_reason(plot);
         let enabled = problem.is_none();
@@ -108,7 +108,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.results.plots_mut().set_ticked(plot, ticked);
         }
     }
-    strain_ticks(app, ui, dimension);
+    if shows_strain_group(mode) {
+        strain_ticks(app, ui, dimension);
+    }
     if let Some(count) = app.results.poor_elements() {
         ui.label(plots::quality_line(count));
     }
@@ -176,6 +178,26 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     crate::layout::results_extra::show(app, ui);
 }
 
+/// The plots with a tick box in the cycle list (strain plots have their own group): the
+/// plots of this kind of study, without von Mises (always on) and, in Simple mode, without
+/// the advanced plots.
+pub fn tick_list(dimension: simplesim_core::Dimension, mode: UiMode) -> Vec<Plot> {
+    Plot::ALL
+        .into_iter()
+        .filter(|p| {
+            *p != Plot::VonMises
+                && p.applies_to(dimension)
+                && !p.is_strain()
+                && (mode == UiMode::Advanced || !p.is_advanced())
+        })
+        .collect()
+}
+
+/// Whether the strain plots' group is drawn: strain plots are advanced plots.
+pub fn shows_strain_group(mode: UiMode) -> bool {
+    mode == UiMode::Advanced
+}
+
 /// The factor-of-safety criterion (a display choice, not saved in the project). When the
 /// material lacks a strength the criterion needs, says so under the choice.
 fn criterion_choice(
@@ -241,4 +263,37 @@ fn strain_ticks(app: &mut SimpleSimApp, ui: &mut Ui, dimension: simplesim_core::
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simplesim_core::Dimension;
+
+    #[test]
+    fn simple_mode_ticks_leave_out_the_advanced_plots() {
+        for dimension in [
+            Dimension::Solid3d,
+            Dimension::PlaneStress { thickness: 1.0 },
+            Dimension::Axisymmetric,
+        ] {
+            let simple = tick_list(dimension, UiMode::Simple);
+            assert!(simple.iter().all(|p| !p.is_advanced()), "{simple:?}");
+            assert!(simple.contains(&Plot::Displacement));
+            assert!(simple.contains(&Plot::FactorOfSafety));
+        }
+        let advanced = tick_list(Dimension::Solid3d, UiMode::Advanced);
+        for p in [
+            Plot::PrincipalP1,
+            Plot::PrincipalP2,
+            Plot::PrincipalP3,
+            Plot::Tresca,
+            Plot::MeshQuality,
+        ] {
+            assert!(advanced.contains(&p), "{p:?}");
+            assert!(!tick_list(Dimension::Solid3d, UiMode::Simple).contains(&p));
+        }
+        assert!(shows_strain_group(UiMode::Advanced));
+        assert!(!shows_strain_group(UiMode::Simple));
+    }
 }

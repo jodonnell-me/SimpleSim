@@ -335,7 +335,10 @@ impl SimpleSimApp {
         let right = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight));
         let left = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
         if (right || left) && self.results.is_showing() {
-            let available = self.results.available_plots();
+            let available = crate::simple_mode::visible_plots(
+                self.settings.mode,
+                &self.results.available_plots(),
+            );
             self.results.step(right, &available);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {

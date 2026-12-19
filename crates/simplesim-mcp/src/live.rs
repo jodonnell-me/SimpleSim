@@ -59,6 +59,10 @@ pub trait LiveHost {
     fn view_description(&self) -> String {
         String::new()
     }
+    /// How long the last run of `study` took, when known (for "Run study 'X' (about 4 s)").
+    fn last_run_time(&self, _study: StudyId) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 /// What [`LiveSession::handle_line`] came to.
@@ -260,7 +264,7 @@ fn suggest_properties(mut props: Value) -> Value {
         );
         obj.insert(
             "summary".into(),
-            json!({"type": "string", "description": "Optional one-line summary (default: what the change does, e.g. \"Add fixture 'Base'\")."}),
+            json!({"type": "string", "description": "Optional one-line summary of your own. The user's summary line is worked out by SimpleSim (what changes, with values and units); yours is shown with the reason."}),
         );
     }
     props
@@ -367,12 +371,8 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
 }
 
 /// The change a suggest tool asks for, and its default summary.
-fn planned(
-    project: &Project,
-    name: &str,
-    args: &Value,
-) -> Result<(SuggestedChange, Option<String>), String> {
-    let one = |c: Command| (SuggestedChange::Commands(vec![c]), None);
+fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChange, String> {
+    let one = |c: Command| SuggestedChange::Commands(vec![c]);
     Ok(match name {
         "add_fixture" => one(tools::fixture_command(project, args)?),
         "add_load" => one(tools::load_command(project, args)?),
@@ -382,17 +382,13 @@ fn planned(
                 // Ids come from `next_id` while commands are applied, so the new material
                 // gets this id (Apply refuses the suggestion if it would not).
                 let id = MaterialId(project.next_id);
-                let label = tools::set_material_label(&material);
-                (
-                    SuggestedChange::Commands(vec![
-                        Command::AddMaterial { material },
-                        Command::SetStudyMaterial {
-                            study,
-                            material: Some(id),
-                        },
-                    ]),
-                    Some(label),
-                )
+                SuggestedChange::Commands(vec![
+                    Command::AddMaterial { material },
+                    Command::SetStudyMaterial {
+                        study,
+                        material: Some(id),
+                    },
+                ])
             }
         },
         "update_material" => one(tools::update_material_command(project, args)?),
@@ -404,12 +400,9 @@ fn planned(
         "unlink_cell" => one(tools::unlink_cell_command(project, args)?),
         "duplicate_study" => one(tools::duplicate_study_command(project, args)?),
         "apply_command" => one(tools::parse_command(args)?),
-        "run_study" => (
-            SuggestedChange::Run {
-                study: tools::study_id(project, args)?,
-            },
-            None,
-        ),
+        "run_study" => SuggestedChange::Run {
+            study: tools::study_id(project, args)?,
+        },
         other => return Err(format!("Unknown tool '{other}'.")),
     })
 }
@@ -430,13 +423,19 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         Some(_) => return Err("\"summary\" must be text. Nothing was suggested.".into()),
     };
     let project = host.project().clone();
-    let (change, default_summary) = planned(&project, name, args)?;
-    let id = host.assistant().propose(
+    let change = planned(&project, name, args)?;
+    let took = match &change {
+        SuggestedChange::Run { study } => host.last_run_time(*study),
+        SuggestedChange::Commands(_) => None,
+    };
+    // The summary is worked out by the assistant; the AI's own one joins the reason line.
+    let id = host.assistant().propose_timed(
         &project,
-        summary.or(default_summary),
+        summary,
         reason,
         change,
         client.to_string(),
+        took,
     )?;
     let summary = host
         .assistant()
@@ -692,6 +691,8 @@ pub struct MemoryHost {
     pub picture_later: bool,
     /// What `view_description` says.
     pub description: String,
+    /// How long the last run of a study took (`last_run_time`).
+    pub run_times: HashMap<StudyId, std::time::Duration>,
 }
 
 impl MemoryHost {
@@ -702,6 +703,7 @@ impl MemoryHost {
             session: Session::new(project),
             assistant: Assistant::new(),
             results: HashMap::new(),
+            run_times: HashMap::new(),
             active: None,
             file: None,
             picture,
@@ -738,6 +740,10 @@ impl LiveHost for MemoryHost {
 
     fn view_description(&self) -> String {
         self.description.clone()
+    }
+
+    fn last_run_time(&self, study: StudyId) -> Option<std::time::Duration> {
+        self.run_times.get(&study).copied()
     }
 
     fn view_picture(&mut self) -> PictureReply {

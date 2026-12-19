@@ -4,6 +4,7 @@
 
 pub mod assistant;
 pub mod assistant_ask;
+pub mod assistant_summary;
 pub mod cells;
 pub mod command;
 pub mod deflate;

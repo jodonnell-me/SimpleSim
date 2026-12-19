@@ -173,6 +173,16 @@ changed load's ghost stands beside the real one (slot +1). Screenshot:
 Open points: no half-transparency (the symbol shader has no alpha), light colour is used instead;
 the ghost is only for the active study.
 
+M7 #205 (suggestion summaries): `simplesim_core::assistant_summary` (`describe_command(before,
+cmd, after, outcome)`, `run_summary`, `number`): the summary of a suggestion is always worked out
+from the project before and after each command, in the display units (fixture and load add /
+change / remove / switch off, material, mesh, solver, cell link / copy / unlink, duplicate study;
+other commands keep their own label). `Assistant::propose_timed(.., took)` adds the last run time
+to a run ("(about 4 s)"); `propose` is the same without a time. A summary the AI gives is no
+longer the summary: it is shown in front of the reason ("<its summary> — <reason>"). New
+`LiveHost::last_run_time` (app: `ResultsStore::last_took`; `MemoryHost::run_times`). The tab
+swaps "→" for the icon-font arrow when drawing. Open points: a suggestion of several commands
+joins the texts with "; " and is cut at 300 characters.
 M7 #204 (smaller PNGs): `simplesim_core::deflate::{zlib_compress, adler32}` — LZ77 with hash
 chains over the 32 KiB window and fixed Huffman codes (RFC 1950/1951), stored blocks when
 that is smaller. `export::png_bytes` (same signature) filters each row (None / Sub / Up /

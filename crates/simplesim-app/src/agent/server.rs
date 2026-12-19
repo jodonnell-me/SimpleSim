@@ -230,6 +230,10 @@ impl LiveHost for AppHost<'_> {
         self.view_text.clone()
     }
 
+    fn last_run_time(&self, study: StudyId) -> Option<Duration> {
+        self.store.last_took(study)
+    }
+
     fn view_picture(&mut self) -> PictureReply {
         // Answered by the window when its screenshot has arrived (see
         // `SimpleSimApp::pictures_frame`); the connection thread waits for it.

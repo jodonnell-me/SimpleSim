@@ -657,8 +657,12 @@ fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
     match done.result {
         Ok(imported) => {
             let file_name = done.file_name.clone();
-            let simplesim_mesh::ImportedPart { faces, display } = imported;
-            match import::add_part(&mut app.doc, &file_name, done.bytes, faces) {
+            let simplesim_mesh::ImportedPart {
+                faces,
+                edges,
+                display,
+            } = imported;
+            match import::add_part_with_edges(&mut app.doc, &file_name, done.bytes, faces, edges) {
                 Ok(part) => {
                     app.parts
                         .insert_ready(app.doc.project(), part, Arc::new(display));

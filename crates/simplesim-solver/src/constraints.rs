@@ -16,8 +16,9 @@
 //! Cholesky solve is unchanged, and rollers may face any direction.
 
 use crate::SolveError;
-use simplesim_core::FaceId;
+use crate::loads::EdgeMap;
 use simplesim_core::run::{FeMesh, Point};
+use simplesim_core::{FaceId, PartEdgeId};
 
 /// A node's local frame. `t[k]` is column k of the transformation T (a unit vector in
 /// global axes). Columns `0..n_free` are free; the rest are constrained to `g[k]`.
@@ -153,6 +154,32 @@ impl Constraints {
             })
             .collect()
     }
+}
+
+/// The mesh nodes on the CAD edges `ids` (`FeMesh::edge_lines`): the corners of every
+/// segment and, for Tet10 (`edges` given), the mid-edge node of each segment, which
+/// Gmsh places on the curve. Sorted, without repeats; empty when the mesh has no
+/// segments on those edges. A segment that is no element edge is an error.
+pub(crate) fn edge_nodes(
+    mesh: &FeMesh,
+    ids: &[PartEdgeId],
+    edges: Option<&EdgeMap>,
+) -> Result<Vec<usize>, SolveError> {
+    let mut out = Vec::new();
+    for id in ids {
+        for &[a, b] in mesh.edge_lines.get(id).map(Vec::as_slice).unwrap_or(&[]) {
+            out.extend([a, b]);
+            if let Some(map) = edges {
+                let mid = map.get(&(a.min(b), a.max(b))).ok_or_else(|| {
+                    SolveError::Numerical("A segment of a CAD edge belongs to no element.".into())
+                })?;
+                out.push(*mid);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }
 
 /// The unit outward normal of a flat CAD face, from the corner nodes of its triangles,

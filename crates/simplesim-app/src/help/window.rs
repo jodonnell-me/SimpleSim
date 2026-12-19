@@ -223,7 +223,8 @@ fn tours_list(state: &mut HelpState, ui: &mut Ui) {
     ui.separator();
     ui.label(
         "A tour shows the main buttons of an example, one at a time. It changes nothing in \
-         your project. The Start page offers each tour when you open its example.",
+         the example. Each tour starts when you open its example from the Start page. \
+         \"Show me\" opens the example for you.",
     );
     ui.add_space(6.0);
     ScrollArea::vertical()

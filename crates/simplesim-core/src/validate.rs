@@ -12,12 +12,16 @@
 //! is parallel to `axes.v` (either sign) and lies in the section plane. Directions are compared to
 //! [`DIRECTION_TOLERANCE`]. Edges named by targets and edge groups must be edges of the
 //! section, when the section's edges are known (a section from a version 1 file has
-//! none until it is updated).
+//! none until it is updated). Likewise edges of a 3D part (`Target::PartEdges`) must be
+//! CAD edges of the part when its edges are known (a part from a version 4 file has
+//! none), and only fixed supports and prescribed movements may hold them (see
+//! [`edge_kind_problem`]); loads and mesh controls go on faces.
 //!
 //! [`Project::warnings`] lists things that leave the project valid (it can still be
 //! saved and changed) but must be fixed before a study runs: a face group or a face
 //! target with no faces "needs faces" (a re-imported CAD file can leave one like that;
-//! it is kept, never deleted). A material cell whose material direction came from a
+//! it is kept, never deleted); a fixture on edges of a 3D part with no edges "needs
+//! edges" likewise. A material cell whose material direction came from a
 //! face that a re-import lost keeps its direction, and is listed too.
 
 use crate::geom::Vec3;
@@ -71,12 +75,15 @@ impl Project {
         }
         let empty = |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.is_empty());
         for c in &self.fixture_cells {
-            for f in c
-                .fixtures
-                .iter()
-                .filter(|f| !f.suppressed && empty(&f.target))
-            {
-                out.push(needs_faces(&format!("Fixture '{}'", f.name)));
+            for f in c.fixtures.iter().filter(|f| !f.suppressed) {
+                if empty(&f.target) {
+                    out.push(needs_faces(&format!("Fixture '{}'", f.name)));
+                } else if matches!(&f.target, Target::PartEdges { edges, .. } if edges.is_empty()) {
+                    out.push(format!(
+                        "Fixture '{}' needs edges: it has none. Pick its edges again, or delete it.",
+                        f.name
+                    ));
+                }
             }
         }
         for c in &self.load_cells {
@@ -223,11 +230,22 @@ impl Project {
         for c in &self.fixture_cells {
             for f in &c.fixtures {
                 self.check_target(&f.target, &format!("Fixture '{}'", f.name), out);
+                if matches!(f.target, Target::PartEdges { .. })
+                    && let Some(why) = edge_kind_problem(&f.kind)
+                {
+                    out.push(format!("Fixture '{}' is on edges, but {why}", f.name));
+                }
             }
         }
         for c in &self.load_cells {
             for l in &c.loads {
                 self.check_target(&l.target, &format!("Load '{}'", l.name), out);
+                if matches!(l.target, Target::PartEdges { .. }) {
+                    out.push(format!(
+                        "Load '{}' is on edges of the part. Loads go on faces: pick faces instead.",
+                        l.name
+                    ));
+                }
             }
         }
     }
@@ -276,6 +294,20 @@ impl Project {
                 }
             }
             Target::Body => {}
+            Target::PartEdges { part, edges } => match self.part(*part) {
+                None => out.push(format!("{who} uses part {part}, which does not exist.")),
+                Some(p) if !p.edges.is_empty() => {
+                    for e in edges {
+                        if p.edge(*e).is_none() {
+                            out.push(format!(
+                                "{who} uses edge {}, which is not on part '{}'.",
+                                e.0, p.name
+                            ));
+                        }
+                    }
+                }
+                Some(_) => {}
+            },
         }
     }
 
@@ -542,20 +574,39 @@ impl Project {
         out: &mut Vec<String>,
     ) {
         let bad = match t {
-            Target::Faces { .. } | Target::FaceGroup { .. } => two_d,
+            Target::Faces { .. } | Target::FaceGroup { .. } | Target::PartEdges { .. } => two_d,
             Target::Edges { .. } | Target::EdgeGroup { .. } => !two_d,
             Target::Body => false,
         };
         if bad {
-            let (is, wants) = if two_d {
-                ("faces", "edges")
-            } else {
-                ("edges", "faces")
+            let (is, wants) = match (two_d, t) {
+                (true, Target::PartEdges { .. }) => ("edges of the 3D part", "edges"),
+                (true, _) => ("faces", "edges"),
+                (false, _) => ("edges", "faces"),
             };
             out.push(format!(
                 "{what} '{item}' is set on {is}, but study '{study}' is {kind} and needs {wants}."
             ));
         }
+    }
+}
+
+/// Why a fixture of `kind` cannot hold edges of a 3D part, or `None` when it can. Only
+/// a fixed support and a prescribed movement act on single points of a line; a roller
+/// slides in a face's plane, a hinge turns about a round face's axis and an elastic
+/// support has a stiffness per area, so those three need faces.
+pub fn edge_kind_problem(kind: &FixtureKind) -> Option<&'static str> {
+    match kind {
+        FixtureKind::Fixed | FixtureKind::Displacement { .. } => None,
+        FixtureKind::Roller => Some(
+            "a roller slides along a face, so it needs faces. On edges use Fixed or Set movement.",
+        ),
+        FixtureKind::Hinge => Some(
+            "a hinge turns about the axis of a round face, so it needs faces. On edges use Fixed or Set movement.",
+        ),
+        FixtureKind::Elastic { .. } => Some(
+            "an elastic support has a stiffness per area, so it needs faces. On edges use Fixed or Set movement.",
+        ),
     }
 }
 

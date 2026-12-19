@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 use simplesim_core::run::FeMesh;
 use simplesim_core::{
-    Dimension, EdgeId, EdgeKind, Face, FaceId, FaceKind, FixtureKind, LoadKind, SectionEdge,
+    Dimension, EdgeId, EdgeKind, Face, FaceId, FaceKind, FixtureKind, LoadKind, PartEdge,
+    PartEdgeId, SectionEdge,
 };
 use simplesim_mesh::Solid;
 
@@ -407,6 +408,98 @@ pub fn resolve_edges(edges: &[SectionEdge], set: &[EdgePick]) -> Result<Vec<Edge
     Ok(out)
 }
 
+/// Which CAD edges of a 3D part a support holds. Edges are found by their geometry
+/// (never by id), like faces.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartEdgePick {
+    /// Among the curved (not straight) edges whose start, end and midpoint all lie on the
+    /// plane `normal . p = offset` (mm, `normal` a unit vector, within 1e-3 mm), the one
+    /// whose midpoint is farthest from (or nearest to) `centre`.
+    CurvedOnPlane {
+        /// Unit normal of the plane.
+        normal: [f64; 3],
+        /// Offset of the plane along the normal (mm).
+        offset: f64,
+        /// Reference point (mm).
+        centre: [f64; 3],
+        /// True: the farthest such edge; false: the nearest.
+        farthest: bool,
+    },
+}
+
+impl PartEdgePick {
+    /// Short text for error messages.
+    pub fn describe(&self) -> String {
+        format!("{self:?}")
+    }
+
+    /// The ids of the edges of `edges` this pick selects (empty when none).
+    pub fn select(&self, edges: &[PartEdge]) -> Vec<PartEdgeId> {
+        let p = |v: &simplesim_core::Vec3| [v.x, v.y, v.z];
+        match self {
+            PartEdgePick::CurvedOnPlane {
+                normal,
+                offset,
+                centre,
+                farthest,
+            } => {
+                let off = |q: [f64; 3]| q[0] * normal[0] + q[1] * normal[1] + q[2] * normal[2];
+                let dist = |a: [f64; 3]| {
+                    ((a[0] - centre[0]).powi(2)
+                        + (a[1] - centre[1]).powi(2)
+                        + (a[2] - centre[2]).powi(2))
+                    .sqrt()
+                };
+                let mut best: Option<(PartEdgeId, f64)> = None;
+                for e in edges.iter().filter(|e| {
+                    e.kind != EdgeKind::Line
+                        && [&e.start, &e.end, &e.midpoint]
+                            .iter()
+                            .all(|v| (off(p(v)) - offset).abs() <= EDGE_TOLERANCE)
+                }) {
+                    let d = dist(p(&e.midpoint));
+                    let better = best.is_none_or(|(_, b)| if *farthest { d > b } else { d < b });
+                    if better {
+                        best = Some((e.id, d));
+                    }
+                }
+                best.into_iter().map(|(id, _)| id).collect()
+            }
+        }
+    }
+}
+
+/// The ids of the part edges picked by `set`. Each pick must match at least one edge.
+pub fn resolve_part_edges(
+    edges: &[PartEdge],
+    set: &[PartEdgePick],
+) -> Result<Vec<PartEdgeId>, String> {
+    let mut out: Vec<PartEdgeId> = Vec::new();
+    for pick in set {
+        let found = pick.select(edges);
+        if found.is_empty() {
+            return Err(format!("no edge of the part matches {}", pick.describe()));
+        }
+        for id in found {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A support on CAD edges of a 3D part (a support along a line).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartEdgeFixtureSpec {
+    /// Name shown in the project.
+    pub name: String,
+    /// The edges it holds.
+    pub edges: Vec<PartEdgePick>,
+    /// What it does (`Fixed` or `Displacement`).
+    pub kind: FixtureKind,
+}
+
 /// A support on section edges.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeFixtureSpec {
@@ -498,6 +591,9 @@ pub struct Case {
     pub fine_level: Level,
     /// Bench-only constraints, if the case needs them.
     pub extra_constraints: Option<ExtraConstraints>,
+    /// Supports on CAD edges of the part (a support along a line, `Target::PartEdges`),
+    /// added like `fixtures` through the normal app path. 3D cases only.
+    pub part_edge_fixtures: Vec<PartEdgeFixtureSpec>,
     /// Set for a 2D case (plane stress, plane strain, axisymmetric): the section, edge
     /// fixtures and edge loads. Gated on Tri6; Tri3 is only recorded.
     pub two_d: Option<TwoD>,
@@ -522,6 +618,12 @@ impl Case {
     /// it starts): sizes strictly decreasing and positive, sources present, at least one
     /// fixture, load and measure.
     pub fn check(&self) -> Result<(), String> {
+        if self.two_d.is_some() && !self.part_edge_fixtures.is_empty() {
+            return Err(format!(
+                "case '{}': supports on part edges are for 3D cases",
+                self.name
+            ));
+        }
         let [a, b, c] = self.sizes;
         if !(a > b && b > c && c > 0.0 && a.is_finite()) {
             return Err(format!(

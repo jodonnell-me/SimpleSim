@@ -65,6 +65,8 @@ pub enum Discard {
     Open,
     /// Close the window.
     Close,
+    /// An action on the Start page (see [`crate::start::StartAction`]).
+    Start,
 }
 
 /// The whole application state.
@@ -125,6 +127,8 @@ pub struct SimpleSimApp {
     /// The AI assistant: suggestions, their log, questions and connected programs (not
     /// saved in the project).
     pub agent: crate::agent::AgentState,
+    /// The Start page: shown at start without a file, and by the Home button.
+    pub start: crate::start::StartState,
     /// The help window and the page it shows.
     pub help: crate::help::HelpState,
     /// The guided tour that runs now (not saved).
@@ -193,6 +197,7 @@ impl SimpleSimApp {
             recovery: crate::recovery::Recovery::disabled(),
             recovered: Vec::new(),
             agent: crate::agent::AgentState::new(),
+            start: crate::start::StartState::new(),
             help: Default::default(),
             tour: Default::default(),
             settings_open: false,
@@ -206,14 +211,9 @@ impl SimpleSimApp {
     pub fn open_path(&mut self, path: &Path) {
         match Document::open(path) {
             Ok(doc) => {
-                self.doc = doc;
-                self.view.reset();
-                self.forget_run();
-                self.compare.leave();
-                self.setup.reset();
-                self.measure.reset();
-                self.diagram.reset();
-                self.section.reset();
+                self.install_document(doc);
+                self.settings
+                    .note_recent(path, std::time::SystemTime::now());
                 self.agent_new_project("another project was opened");
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
@@ -274,7 +274,7 @@ impl SimpleSimApp {
     }
 
     /// Does `what` now if there are no unsaved changes, otherwise asks first.
-    fn request_discard(&mut self, what: Discard) {
+    pub(crate) fn request_discard(&mut self, what: Discard) {
         if self.doc.is_modified() {
             self.confirm = Some(what);
         } else {
@@ -283,20 +283,10 @@ impl SimpleSimApp {
     }
 
     /// Carries out a discard. `ctx` is needed only to close the window.
-    fn perform(&mut self, what: Discard, ctx: Option<&egui::Context>) {
+    pub(crate) fn perform(&mut self, what: Discard, ctx: Option<&egui::Context>) {
         match what {
-            Discard::New => {
-                self.doc = Document::new();
-                self.view.reset();
-                self.forget_run();
-                self.compare.leave();
-                self.setup.reset();
-                self.measure.reset();
-                self.diagram.reset();
-                self.section.reset();
-                self.agent_new_project("a new project was started");
-                self.status_note = "Started a new project".into();
-            }
+            Discard::New => self.new_project(),
+            Discard::Start => self.run_pending_start_action(),
             Discard::Open => {
                 if let Some(path) = pick_open_path() {
                     self.open_path(&path);
@@ -312,6 +302,13 @@ impl SimpleSimApp {
         }
     }
 
+    /// Replaces the project with a new, empty one (no question asked here).
+    pub(crate) fn new_project(&mut self) {
+        self.install_document(Document::new());
+        self.agent_new_project("a new project was started");
+        self.status_note = "Started a new project".into();
+    }
+
     /// Save (Ctrl+S). Asks for a file name first if the project has none. Returns true
     /// when the project was saved.
     pub fn save(&mut self) -> bool {
@@ -321,6 +318,7 @@ impl SimpleSimApp {
         match self.doc.save() {
             Ok(saved) => {
                 self.status_note = format!("Saved {}", self.doc.display_name());
+                self.note_saved_path();
                 saved
             }
             Err(e) => {
@@ -344,6 +342,7 @@ impl SimpleSimApp {
         match self.doc.save_to(path) {
             Ok(()) => {
                 self.status_note = format!("Saved {}", self.doc.display_name());
+                self.note_saved_path();
                 true
             }
             Err(e) => {
@@ -354,6 +353,14 @@ impl SimpleSimApp {
                 self.error = Some(format!("Could not save '{name}'. {e}"));
                 false
             }
+        }
+    }
+
+    /// Puts the project's file at the top of the recent list.
+    fn note_saved_path(&mut self) {
+        if let Some(path) = self.doc.path().map(Path::to_path_buf) {
+            self.settings
+                .note_recent(&path, std::time::SystemTime::now());
         }
     }
 
@@ -397,6 +404,7 @@ impl SimpleSimApp {
         if take(Key::Y) {
             self.redo();
         }
+        self.start_page_keys(ctx);
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
             // F1 over a button opens that button's page, otherwise Getting started.
             let page = crate::ui_help::hovered_help_page(ctx).unwrap_or(crate::help::FIRST_PAGE);
@@ -437,6 +445,7 @@ impl SimpleSimApp {
         match found.project {
             Ok(project) => {
                 self.doc = Document::from_recovered(*project);
+                self.start.open = false;
                 self.view.reset();
                 self.forget_run();
                 self.compare.leave();
@@ -584,6 +593,7 @@ impl eframe::App for SimpleSimApp {
         });
         self.intercept_close(&ctx);
         crate::ui_help::set_tooltips(&ctx, self.settings.show_tooltips);
+        crate::tour::keys(self, &ctx);
         self.shortcuts(&ctx);
         self.sync_title(&ctx);
         self.autosave(&ctx);
@@ -627,7 +637,13 @@ impl eframe::App for SimpleSimApp {
             }
         }
 
-        let view = egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
+        let view = egui::CentralPanel::no_frame().show(ui, |ui| {
+            if self.start.open {
+                layout::start_page::show(self, ui)
+            } else {
+                layout::viewport::show(self, ui)
+            }
+        });
         crate::ui_help::register(&ctx, crate::tour::VIEWPORT, view.response.rect);
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);

@@ -16,9 +16,11 @@
 
 ```
 Project { format_version, name, display_units }
-├─ parts[]           Part { id, name, step (embedded file + hash), faces[] }
+├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[] }
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
+│                     PartEdge { id, kind (line | arc | other), length,
+│                                start, end, midpoint, fingerprint }   (file version 5)
 ├─ face_groups[]     FaceGroup { id, name, part, faces[] }
 ├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source,
 │                               orthotropic? }
@@ -40,6 +42,11 @@ Project { format_version, name, display_units }
   **fingerprint** built from them. Fingerprints let fixtures and loads find "the same face"
   again after the part is re-imported or swapped.
 - v1: one body per part.
+- Every CAD edge (curve) of the part gets facts too (`Part::edges`, file version 5): its
+  kind (straight, circle or arc, other curve), exact length, ends, the point halfway along
+  its parameter range and a fingerprint. Its id is the CAD reader's curve number, like a
+  face id. Supports along a line use them. A part from a version 4 file has no edge facts
+  (an empty list) until its CAD file is replaced; its edge ids are then not checked.
 
 ### Re-importing a changed CAD file
 `ReplacePartGeometry { part, step, faces, sections }` replaces a part's embedded file and
@@ -52,6 +59,12 @@ numbers, so the new file's ids are new; every old face is looked up in the new f
    cylinder/cone axes within 1° (either sign), cylinder/sphere radii within a factor
    of 1.25. Best score first (centre distance / part size + |ln area ratio| + |ln radius
    ratio|); each new face is used once.
+
+CAD edges of fixtures on the part (`Target::PartEdges`) are found the same way
+(`reimport::match_edges`): fingerprint, then the nearest edge of the same kind whose
+midpoint is at most 10 % of the part size away and whose length is within a factor of 2. A
+fixture that loses all its edges is kept and listed as "needs edges". When the old edge
+facts are not known (version 4 file), the ids are kept only if the file is identical.
 
 Face groups and fixture, load and mesh-control targets on the part keep the faces found,
 under their new ids. A face not found is dropped from the list. An item that loses
@@ -220,8 +233,14 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
 Fixture { id, name, suppressed, target, kind }
 kind = fixed | roller (slides in the face plane) | hinge (rotates about a cylinder axis)
      | displacement { x?, y?, z? } | elastic { stiffness per area }
-target = faces / face group (3D) or edges / edge group (2D)
+target = faces / face group (3D), edges of the 3D part (3D, file version 5)
+         or edges / edge group (2D)
 ```
+A fixture on **edges of a 3D part** (`Target::PartEdges { part, edges }`) holds the part
+along a line: every mesh node on those CAD edges (Tet10 mid-edge nodes too) gets the same
+conditions as the nodes of a face. Only `fixed` and `displacement` (any of X, Y, Z) may
+hold edges; a roller, hinge or elastic support needs faces and is refused in plain words.
+Loads and mesh controls go on faces. One fixture holds faces or edges, not both.
 
 ### Loads
 ```
@@ -338,6 +357,7 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   `Material.orthotropic`, `MaterialCell.orientation`, the remote load's `connection` and
   `SolverSettings.free_parts`; opening a version 3 file gives `null` (same in every
   direction), the default directions (1 along X, 3 along Z), a rigid connection and
-  "stop", so results do not change.
+  "stop", so results do not change. Version 5 (M8) adds `Part.edges` and the target
+  `part_edges`; opening a version 4 file gives every part an empty edge list (not known).
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

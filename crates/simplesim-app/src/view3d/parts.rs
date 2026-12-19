@@ -172,6 +172,7 @@ mod tests {
                 name: "P".into(),
                 step: StepFile::new("p.step", bytes),
                 faces: vec![],
+                edges: Vec::new(),
             })
             .unwrap();
         (s.project().clone(), PartId(created.created[0]))

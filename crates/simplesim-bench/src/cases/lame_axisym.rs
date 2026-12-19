@@ -94,6 +94,7 @@ pub fn lame_axisym() -> Case {
         level: Level::Pr,
         fine_level: Level::Pr,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::Axisymmetric,
             section: SectionSpec {

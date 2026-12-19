@@ -27,6 +27,7 @@ fn run_frame(ctx: &Context, app: &mut SimpleSimApp, events: Vec<Event>) {
     };
     let mut output = ctx.run_ui(input, |ui| {
         let ctx = ui.ctx().clone();
+        crate::tour::keys(app, &ctx);
         crate::tour::frame(app, &ctx);
     });
     output.textures_delta.clear();
@@ -235,45 +236,183 @@ fn a_tall_panel_gets_the_box_beside_it_and_the_view_gets_it_inside() {
     assert!(inside.arrow.is_none());
 }
 
-#[test]
-fn a_whole_tour_changes_nothing_in_the_project() {
-    let ctx = Context::default();
+/// One frame of the whole window, as the real program draws it.
+fn full_frame(ctx: &Context, app: &mut SimpleSimApp, events: Vec<Event>) {
+    let input = RawInput {
+        screen_rect: Some(screen()),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest());
+    });
+    output.textures_delta.clear();
+}
+
+fn example_app() -> SimpleSimApp {
     let mut app = new_app();
-    let before = serde_json::to_string(app.doc.project()).unwrap();
-    let camera = format!("{:?}", app.view.camera.rot);
-    assert!(start_for_example(&mut app, "bracket"));
-    let count = find("bracket").unwrap().steps.len();
-    for _ in 0..count {
-        run_frame(&ctx, &mut app, vec![]);
-        app.tour.go_next();
-    }
-    run_frame(&ctx, &mut app, vec![]);
-    assert!(!app.tour.is_running());
-    assert_eq!(serde_json::to_string(app.doc.project()).unwrap(), before);
-    assert!(!app.doc.is_modified());
-    assert_eq!(format!("{:?}", app.view.camera.rot), camera);
+    app.start.examples_dir = Some(examples_dir());
+    app
+}
+
+/// Everything a tour must leave alone: the project, its modified flag, the camera and the
+/// view settings.
+fn fingerprint(app: &SimpleSimApp) -> String {
+    format!(
+        "{}|{}|{:?}|{}|{}|{:?}|{}|{}|{:?}",
+        serde_json::to_string(app.doc.project()).unwrap(),
+        app.doc.is_modified(),
+        app.view.camera,
+        app.view.show_symbols,
+        app.view.show_deformed,
+        app.view.style,
+        app.view.flat,
+        app.view.section_on,
+        app.view.selected_faces,
+    )
+}
+
+fn box_rect(ctx: &Context) -> Rect {
+    ctx.memory(|m| m.area_rect(Id::NULL.with("tour box")))
+        .unwrap()
 }
 
 #[test]
-fn the_keys_work_only_while_the_box_has_the_pointer_or_the_focus() {
-    let ctx = Context::default();
-    let mut app = new_app();
-    assert!(start_for_example(&mut app, "bracket"));
-    run_frame(&ctx, &mut app, vec![]);
-    run_frame(&ctx, &mut app, vec![]);
-    // The pointer is away and no button has the focus: the keys are not taken.
-    app.tour.keys_live = false;
-    run_frame(&ctx, &mut app, vec![key(Key::ArrowRight), key(Key::Escape)]);
-    assert_eq!(app.tour.current().unwrap().1, 0);
-    assert!(app.tour.is_running());
-    app.tour.keys_live = true;
-    let before = app.tour.current().unwrap().1;
-    run_frame(&ctx, &mut app, vec![key(Key::ArrowRight)]);
-    assert_eq!(app.tour.current().unwrap().1, before + 1);
-    app.tour.keys_live = true;
-    run_frame(&ctx, &mut app, vec![key(Key::ArrowLeft)]);
-    assert_eq!(app.tour.current().unwrap().1, before);
-    app.tour.keys_live = true;
-    run_frame(&ctx, &mut app, vec![key(Key::Escape)]);
+fn opening_an_example_from_the_start_page_starts_its_tour_at_step_1() {
+    let mut app = example_app();
+    assert!(app.start.open && !app.tour.is_running());
+    app.request_start_action(crate::start::StartAction::OpenExample("bracket".into()));
+    assert!(!app.start.open, "the example is open");
+    let (tour, step) = app.tour.current().unwrap();
+    assert_eq!((tour.id.as_str(), step), ("bracket", 0));
+}
+
+#[test]
+fn every_example_opens_with_its_own_tour() {
+    for tour in all() {
+        let mut app = example_app();
+        app.request_start_action(crate::start::StartAction::OpenExample(tour.id.clone()));
+        assert_eq!(app.tour.current().unwrap().0.id, tour.id);
+    }
+}
+
+#[test]
+fn opening_another_project_ends_the_tour() {
+    let mut app = example_app();
+    app.request_start_action(crate::start::StartAction::OpenExample("bracket".into()));
+    app.request_start_action(crate::start::StartAction::OpenExample("plate-2d".into()));
+    app.confirm = None; // "Don't save"
+    app.run_pending_start_action();
+    assert_eq!(app.tour.current().unwrap().0.id, "plate-2d");
+    app.install_document(crate::document::Document::new());
     assert!(!app.tour.is_running());
+}
+
+#[test]
+fn help_show_me_asks_save_changes_then_opens_the_example_and_starts_the_tour() {
+    let mut app = example_app();
+    app.doc
+        .apply(simplesim_core::Command::SetProjectName {
+            name: "Mine".into(),
+        })
+        .unwrap();
+    start_from_help(&mut app, "bracket");
+    assert_eq!(app.confirm, Some(crate::app::Discard::Start), "asks first");
+    assert!(!app.tour.is_running());
+    // Answer "Don't save".
+    app.confirm = None;
+    app.run_pending_start_action();
+    assert_eq!(app.tour.current().unwrap().0.id, "bracket");
+    assert!(app.doc.display_name().contains("xample") || app.doc.path().is_none());
+}
+
+#[test]
+fn a_whole_tour_in_full_window_frames_changes_nothing() {
+    for id in ["bracket", "plate-2d", "two-study-compare"] {
+        let ctx = Context::default();
+        let mut app = example_app();
+        app.request_start_action(crate::start::StartAction::OpenExample(id.into()));
+        full_frame(&ctx, &mut app, vec![]);
+        full_frame(&ctx, &mut app, vec![]);
+        let before = fingerprint(&app);
+        let count = find(id).unwrap().steps.len();
+        for step in 0..count {
+            full_frame(&ctx, &mut app, vec![]);
+            full_frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.tour.current().unwrap().1, step, "{id}");
+            assert_eq!(fingerprint(&app), before, "{id} step {step}");
+            // Click Next with the pointer on the box.
+            let at = box_rect(&ctx).center();
+            full_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+            app.tour.go_next();
+        }
+        full_frame(&ctx, &mut app, vec![]);
+        assert!(!app.tour.is_running());
+        assert_eq!(fingerprint(&app), before, "{id} after the tour");
+    }
+}
+
+#[test]
+fn the_keys_work_on_the_box_and_the_window_gets_them_back_when_the_pointer_leaves() {
+    let ctx = Context::default();
+    let mut app = example_app();
+    app.request_start_action(crate::start::StartAction::OpenExample("bracket".into()));
+    full_frame(&ctx, &mut app, vec![]);
+    full_frame(&ctx, &mut app, vec![]);
+
+    // The pointer is away: the arrow key is not taken by the tour.
+    full_frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(Pos2::new(3.0, 790.0))],
+    );
+    full_frame(&ctx, &mut app, vec![key(Key::ArrowRight)]);
+    assert_eq!(app.tour.current().unwrap().1, 0);
+
+    // The pointer is on the box: right arrow goes on, left arrow goes back.
+    let at = box_rect(&ctx).center();
+    full_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+    full_frame(&ctx, &mut app, vec![key(Key::ArrowRight)]);
+    assert_eq!(app.tour.current().unwrap().1, 1);
+    // The box moved; follow it with the pointer, as a user would.
+    full_frame(&ctx, &mut app, vec![]);
+    let at = box_rect(&ctx).center();
+    full_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+    full_frame(&ctx, &mut app, vec![key(Key::ArrowLeft)]);
+    assert_eq!(app.tour.current().unwrap().1, 0);
+
+    // Give the Next button the focus, then leave: nothing of the tour keeps the keyboard.
+    let at = box_rect(&ctx).center();
+    full_frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+    app.tour.go_next();
+    full_frame(&ctx, &mut app, vec![]);
+    full_frame(&ctx, &mut app, vec![]);
+    full_frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(Pos2::new(3.0, 790.0))],
+    );
+    full_frame(&ctx, &mut app, vec![]);
+    assert!(
+        ctx.memory(|m| m.focused()).is_none(),
+        "no button keeps the focus"
+    );
+    let step = app.tour.current().unwrap().1;
+    // The window can use the arrow key: it is still there to be consumed after a frame.
+    let mut free = false;
+    let input = RawInput {
+        screen_rect: Some(screen()),
+        events: vec![key(Key::ArrowRight)],
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        crate::tour::keys(&mut app, &ui.ctx().clone());
+        free = ui
+            .ctx()
+            .input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight));
+        crate::tour::frame(&mut app, &ui.ctx().clone());
+    });
+    output.textures_delta.clear();
+    assert!(free, "the tour did not take the arrow key");
+    assert_eq!(app.tour.current().unwrap().1, step);
 }

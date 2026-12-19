@@ -250,7 +250,7 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .filter(|n| !n.is_empty())
         .unwrap_or("Part")
         .to_string();
-    let imported = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
+    let (imported, edges) = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
     let faces = imported.len();
     let mut session = Session::new(Project::new(name.clone()));
     let failed = |e: simplesim_core::CommandError| CliError::Failed(e.to_string());
@@ -259,6 +259,7 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             name: name.clone(),
             step: StepFile::new(file_name, bytes),
             faces: imported,
+            edges,
         })
         .map_err(failed)?
         .created
@@ -325,11 +326,18 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .and_then(|n| n.to_str())
         .unwrap_or("part.step")
         .to_string();
-    let faces = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
+    let (faces, edges) = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
     let step = StepFile::new(file_name, bytes);
     let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
-    let mut report = simplesim_core::reimport::plan(&project, part_id, &faces, &sections.updated())
-        .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
+    let mut report = simplesim_core::reimport::plan(
+        &project,
+        part_id,
+        &step,
+        &faces,
+        &edges,
+        &sections.updated(),
+    )
+    .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
     report.kept_reasons = sections.kept;
     writeln!(
         out,
@@ -347,6 +355,7 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             part: part_id,
             step,
             faces,
+            edges,
             sections: sections.edges,
         })
         .map_err(|e| CliError::Failed(e.to_string()))?;
@@ -354,11 +363,15 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     writeln!(out, "Saved {}", project_path.display()).map_err(output_error)
 }
 
-/// Reads a STEP or IGES file through Gmsh and returns its faces. Used by both `import` and
-/// a script's `import_step`, so both give the same faces. A failure is plain English.
-fn read_faces(file_name: &str, bytes: &[u8]) -> Result<Vec<simplesim_core::Face>, String> {
+/// Reads a STEP or IGES file through Gmsh and returns its faces and CAD edges. Used by
+/// both `import` and a script's `import_step`, so both give the same faces. A failure is
+/// plain English.
+fn read_faces(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<(Vec<simplesim_core::Face>, Vec<simplesim_core::PartEdge>), String> {
     simplesim_mesh::import_cad(file_name, bytes)
-        .map(|imported| imported.faces)
+        .map(|imported| (imported.faces, imported.edges))
         .map_err(|e| e.to_string())
 }
 
@@ -1077,11 +1090,12 @@ fn apply_step(
             let file_name = Path::new(&path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-            let faces = read_faces(&file_name, &bytes)?;
+            let (faces, edges) = read_faces(&file_name, &bytes)?;
             let command = Command::AddPart {
                 name,
                 step: StepFile::new(file_name, bytes),
                 faces,
+                edges,
             };
             let outcome = session.apply(command).map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))

@@ -60,6 +60,10 @@ pub fn target_text(project: &Project, target: &Target) -> String {
             None => "on an edge group".into(),
         },
         Target::Body => "on the whole part".into(),
+        Target::PartEdges { edges, .. } if edges.is_empty() => {
+            "on no edges (needs edges: pick them again)".into()
+        }
+        Target::PartEdges { edges, .. } => format!("on {}", count(edges.len(), "edge", "edges")),
     }
 }
 

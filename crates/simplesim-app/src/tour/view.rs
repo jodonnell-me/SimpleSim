@@ -112,6 +112,43 @@ fn size_id() -> Id {
     Id::NULL.with("tour box size")
 }
 
+/// The tour's keys: Esc closes, right arrow or Enter goes on, left arrow goes back. They
+/// work only while the pointer is over the box, so the arrow keys keep their other uses
+/// (the plot cycle). Call it early in the frame, before the window's own shortcuts.
+pub fn keys(app: &mut SimpleSimApp, ctx: &Context) {
+    if !app.tour.is_running() || !app.tour.keys_live {
+        return;
+    }
+    use egui::{Key, Modifiers};
+    let click = ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            Some(Click::Close)
+        } else if input.consume_key(Modifiers::NONE, Key::ArrowRight)
+            || input.consume_key(Modifiers::NONE, Key::Enter)
+        {
+            Some(Click::Next)
+        } else if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+            Some(Click::Back)
+        } else {
+            None
+        }
+    });
+    apply(app, click);
+}
+
+fn apply(app: &mut SimpleSimApp, click: Option<Click>) {
+    match click {
+        Some(Click::Next) => {
+            app.tour.go_next();
+        }
+        Some(Click::Back) => {
+            app.tour.go_back();
+        }
+        Some(Click::Close) => app.tour.close(),
+        None => {}
+    }
+}
+
 /// Draws the tour box when a tour is running. Call it after the panels, so that the
 /// anchors of this frame are known.
 pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
@@ -121,23 +158,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
     let step = &tour.steps[step_index];
     let last = step_index + 1 == tour.steps.len();
 
-    // The keys: only while the pointer is over the box or a button of it has the focus.
     let mut click = None;
-    if app.tour.keys_live {
-        ctx.input_mut(|input| {
-            use egui::{Key, Modifiers};
-            if input.consume_key(Modifiers::NONE, Key::Escape) {
-                click = Some(Click::Close);
-            } else if input.consume_key(Modifiers::NONE, Key::ArrowRight)
-                || input.consume_key(Modifiers::NONE, Key::Enter)
-            {
-                click = Some(Click::Next);
-            } else if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
-                click = Some(Click::Back);
-            }
-        });
-    }
-
     let screen = ctx.content_rect();
     let target = step.target.and_then(|id| ui_help::anchor(ctx, id));
     let on_screen = target.filter(|t| t.intersects(screen));
@@ -169,7 +190,8 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
     }
 
     let mut focused = false;
-    let mut pointer_over = false;
+    let mut button_ids = [Id::NULL; 3];
+    let was_live = app.tour.keys_live;
     let step_count = tour.steps.len();
     let focus_next = std::mem::take(&mut app.tour.focus_next);
     let inner = Area::new(Id::NULL.with("tour box"))
@@ -207,38 +229,41 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
                         if next.clicked() {
                             click = Some(Click::Next);
                         }
-                        if focus_next {
+                        // Only while the pointer is on the box, so the keys of the rest of
+                        // the window (the plot cycle) are never held back by the tour.
+                        if focus_next && was_live {
                             next.request_focus();
                         }
                         let close = ui.add(egui::Button::new("Close"));
                         if close.clicked() {
                             click = Some(Click::Close);
                         }
-                        focused = back.has_focus() || next.has_focus() || close.has_focus();
+                        if back.has_focus() || next.has_focus() || close.has_focus() {
+                            focused = true;
+                            button_ids = [back.id, next.id, close.id];
+                        }
                     });
                 });
         });
     let rect = inner.response.rect;
-    pointer_over = pointer_over
-        || ctx
-            .pointer_hover_pos()
-            .is_some_and(|pos| rect.contains(pos));
-    app.tour.keys_live = pointer_over || focused;
+    let pointer_over = ctx
+        .pointer_hover_pos()
+        .is_some_and(|pos| rect.contains(pos));
+    if focused && !pointer_over {
+        // The pointer left the box: give the keyboard back to the window.
+        ctx.memory_mut(|m| {
+            for id in button_ids {
+                m.surrender_focus(id);
+            }
+        });
+    }
+    app.tour.keys_live = pointer_over;
     if (rect.size() - size).abs().max_elem() > 0.5 {
         ctx.data_mut(|d| d.insert_temp(size_id(), rect.size()));
         ctx.request_repaint();
     }
 
-    match click {
-        Some(Click::Next) => {
-            app.tour.go_next();
-        }
-        Some(Click::Back) => {
-            app.tour.go_back();
-        }
-        Some(Click::Close) => app.tour.close(),
-        None => {}
-    }
+    apply(app, click);
 }
 
 /// A line with an arrow head at `to`.

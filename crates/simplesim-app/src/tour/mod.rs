@@ -9,14 +9,14 @@
 //!   file. [`data`] reads them.
 //! * [`TourState`] is the engine: which tour, which step, Next / Back / Close.
 //! * [`view`] draws the box beside the target's anchor (`crate::ui_help::anchor`).
-//! * [`start_for_example`] starts the tour of an example; the Start page calls it. The Help
-//!   window's "Tours" entry lists them ([`start_from_help`]).
+//! * [`start_for_example`] starts the tour of an example; opening an example calls it. The
+//!   Help window's "Tours" entry lists them ([`start_from_help`]).
 
 pub mod data;
 pub mod view;
 
 pub use data::{Step, Tour, all, find, parse, sources};
-pub use view::frame;
+pub use view::{frame, keys};
 
 use crate::app::SimpleSimApp;
 use crate::ui_help::UiId;
@@ -34,7 +34,7 @@ pub const NOT_SHOWN: &str = "(this button is not shown now)";
 pub struct TourState {
     /// The id of the running tour and the index of its step.
     running: Option<(&'static str, usize)>,
-    /// True while the pointer is over the box or a button in it has the keyboard focus.
+    /// True while the pointer is over the box.
     /// Only then do the keys work, so the arrow keys keep their other uses.
     keys_live: bool,
     /// True when the step just changed, so the Next button takes the keyboard focus.
@@ -122,18 +122,12 @@ pub fn start_from_env(app: &mut SimpleSimApp) {
     }
 }
 
-/// The Help window's "Tours" entry asks for the tour `id`.
-///
-/// A tour points at the buttons of its own example, so it only makes sense on that
-/// example. The example is opened from the Start page, which starts the tour by itself.
+/// The Help window's "Tours" entry asks for the tour `id`: the example is opened as on the
+/// Start page (after the "Save changes?" question when needed) and its tour starts.
 pub fn start_from_help(app: &mut SimpleSimApp, id: &str) {
-    let Some(tour) = find(id) else {
-        return;
-    };
-    app.error = Some(format!(
-        "To see the tour \"{}\", open the example \"{}\" from the Start page (the Home button). Its tour starts by itself.",
-        tour.title, tour.title
-    ));
+    if find(id).is_some() {
+        app.request_start_action(crate::start::StartAction::OpenExample(id.to_owned()));
+    }
 }
 
 #[cfg(test)]

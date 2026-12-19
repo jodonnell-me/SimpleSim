@@ -92,6 +92,7 @@ pub fn cook() -> Case {
         level: Level::Pr,
         fine_level: Level::Pr,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: None,
     }
 }

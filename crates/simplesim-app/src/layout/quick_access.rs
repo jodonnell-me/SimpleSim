@@ -16,7 +16,9 @@ const RIGHT_GROUP_WIDTH: f32 = 430.0;
 /// Search, Dark and Simple/Advanced right-aligned.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        greyed(ui, icons::HOUSE, "Home", ids::QA_HOME);
+        if icon(ui, icons::HOUSE, ids::QA_HOME, None, true) {
+            app.toggle_start_page();
+        }
         if icon(ui, icons::FILE_PLUS, ids::QA_NEW, None, true) {
             app.request_new();
         }
@@ -97,12 +99,6 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 fn icon(ui: &mut Ui, glyph: &str, id: ui_help::UiId, text: Option<&str>, enabled: bool) -> bool {
     let response = ui.add_enabled(enabled, Button::new(RichText::new(glyph).size(16.0)));
     ui_help::meta_text(ui, response, id, text).clicked()
-}
-
-/// An icon button that is not available yet.
-fn greyed(ui: &mut Ui, glyph: &str, name: &str, id: ui_help::UiId) {
-    let response = ui.add_enabled(false, Button::new(RichText::new(glyph).size(16.0)));
-    ui_help::meta(ui, response, id).on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
 }
 
 /// The Export button: a menu of VTU, CSV and PNG. Greyed until there are results.

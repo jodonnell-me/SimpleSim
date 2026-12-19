@@ -336,6 +336,7 @@ fn bar_project(with_material: bool) -> (Session, StudyId) {
             name: "Bar".into(),
             step: StepFile::new("bar.step", b"STEP".to_vec()),
             faces,
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],
@@ -524,6 +525,7 @@ fn run_refuses_targets_on_another_part() {
             name: "Other".into(),
             step: StepFile::new("other.step", b"x".to_vec()),
             faces: vec![],
+            edges: Vec::new(),
         })
         .unwrap();
     s.apply(Command::SetStudyPart {

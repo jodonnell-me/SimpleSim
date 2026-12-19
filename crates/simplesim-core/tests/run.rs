@@ -24,6 +24,7 @@ fn setup() -> (Session, StudyId, PartId) {
                 radius: None,
                 fingerprint: "p".into(),
             }],
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0];

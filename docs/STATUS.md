@@ -123,6 +123,18 @@ pushes a `PictureRequest` (`Sender<Result<Vec<u8>, String>>`) onto
 (up to 30 s); `answer_picture_requests()` at the end of `agent_pump` answers each — today with
 `PICTURE_NOT_AVAILABLE`; #195 replaces that with the PNG of the view. `ViewState::fingerprint()`
 (camera, deformed, style, section, iso). Packaging copies and checks `simplesim-bridge.exe`.
+M7 #193 (ghost preview): `view3d/ghost.rs`: pure `ghost_diff(current, preview, study) ->
+GhostDiff` (added / changed / removed fixture and load ids, `load_labels` "500 N → 750 N" in the
+display units, `lines` for material, mesh and solver changes), `run_line`, `ghost_symbols`,
+`GhostState` (cached in `AgentState::ghost`; `SimpleSimApp::refresh_ghost` runs at the start of
+the viewport frame and only works while the Agent tab is open and a suggestion is selected).
+`symbols_for_only` (filter by id), `Symbol::ghost: Option<GhostKind>` (`New`: washed towards
+white, `Removed`: grey; applied in `symbol_vertices`), `section2d::draw_symbols_only` for flat
+2D views (labels become text lines there). Text lines are drawn under the heads-up row. A
+changed load's ghost stands beside the real one (slot +1). Screenshot:
+`SIMPLESIM_AGENT=ghost` (one suggestion: add a fixture + load x1.5), `docs/screenshots/m7-ghost.png`.
+Open points: no half-transparency (the symbol shader has no alpha), light colour is used instead;
+the ghost is only for the active study.
 
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`

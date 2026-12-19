@@ -55,6 +55,8 @@ pub struct AgentState {
     /// Screenshots only: the bridge program's path to show in "How to connect" instead of
     /// the real one.
     pub bridge_override: Option<String>,
+    /// The ghost preview of the selected suggestion.
+    pub ghost: crate::view3d::ghost::GhostState,
 }
 
 impl AgentState {

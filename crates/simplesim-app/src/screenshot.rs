@@ -533,6 +533,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: Compare, the studies side by side (see `compare::screenshot`).
         return crate::compare::screenshot::run(out, loaded, solve, &mode);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_HELP") {
+        // For checks: the help window on a page (see `help::screenshot`).
+        return crate::help::screenshot::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_AGENT") {
         // For checks: the Agent tab with example suggestions (see `screenshot_agent`).
         return crate::screenshot_agent::run(out, loaded, &text);

@@ -2,6 +2,13 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
+  22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
+  plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of
+  pages on the left, links between pages, a Back button and a search box that finds words in
+  the page text.
+
 ## v0.7.0 — M7 AI assistant (2026-12-19)
 Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read
 your project and results and suggest changes; nothing changes until you click Apply.

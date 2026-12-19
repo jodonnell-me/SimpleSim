@@ -33,6 +33,25 @@ eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
   place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
 Pictures: `docs/screenshots/m7-*.png`.
 
+M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
+the 22 page ids, `help::page_exists(id)`, `help::page_source(id)`, `help::page_title(id)`,
+`help::search(query) -> Vec<Hit { id, title, line }>`, `help::FIRST_PAGE`), `help::render`
+(`parse`, `parse_inline`, `Block`, `Span`, `draw`: headings `#`/`##`, paragraphs, `-` lists,
+bold, code, `[text](page-id)` links; anything else stays plain text), `help::HelpState` as
+`SimpleSimApp::help`, and `SimpleSimApp::open_help(page_id)` (an unknown id opens
+`getting-started` and writes a note in the status line). The pages are Markdown files in
+`crates/simplesim-app/help/<id>.md` (`include_str!`). Help button (question mark, after
+Settings) in the quick-access row and F1 (opens `getting-started`; the tooltips issue #218
+calls `open_help` for "F1: learn more" on a hovered button). The window is resizable, keeps
+its size, and has the page list and search box on the left and Back above the page. Pictures
+without a window: `SIMPLESIM_HELP="supports|soft springs" simplesim --screenshot out.bmp
+file.ssim` (page id, then search words); picture `docs/screenshots/m8-help.png`. The accuracy
+page quotes the scoreboard of 2026-12-19 (docs/SCOREBOARD.md: 42 of 42 gated quantities in
+their bands; cantilever tip 0.86 % with high quality elements, 32.27 % draft at the automatic
+size). Open points: the help text must be updated when #216 (Simple mode) changes what Simple
+hides; the units page says the window has no switch for the display units (true today);
+Scale and Transparency buttons are greyed and left out of the pages.
+
 **Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.

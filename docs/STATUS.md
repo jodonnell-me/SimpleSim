@@ -7,6 +7,13 @@ _Last updated: 2026-12-19_
 GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with `simplesim-bridge.exe`).
 
+Bridge fix (M8, after #213's flaky run): before a tool call on an older connection the bridge
+sends its own ping (`id: "simplesim-bridge-probe"`, answer not passed on); if that gets no
+answer it reconnects (replaying `initialize`) and sends the call there. The restart test was
+racy because a socket can still take a write after the window closed it (e.g. its descriptor
+was copied into a process another test started); fake windows in the bridge tests answer the
+probe without counting it.
+
 M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
 #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
 `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads

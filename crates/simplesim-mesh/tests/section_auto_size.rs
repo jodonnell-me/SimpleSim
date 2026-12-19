@@ -40,6 +40,7 @@ fn part_from(name: &str, solid: &Solid) -> Part {
             bytes: Arc::new(bytes),
         },
         faces: Arc::new(imported.faces),
+        edges: Arc::new(imported.edges),
     }
 }
 

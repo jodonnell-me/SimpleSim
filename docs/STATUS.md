@@ -45,6 +45,46 @@ help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): exa
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
 Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
+M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
+solver, file format, MCP and benchmark. The fixture editor's edge picking, symbols along
+the edge and the screenshot follow in part 2.
+- Core: `PartEdgeId(u32)` (the CAD reader's curve number), `PartEdge { id, kind: EdgeKind,
+  length, start, end, midpoint, fingerprint }`, `Part::edges: Arc<Vec<PartEdge>>` (serde
+  default; empty = not known), `Part::edge(id)`, `Target::PartEdges { part, edges }`.
+  `Command::AddPart` and `Command::ReplacePartGeometry` take `edges: Vec<PartEdge>` (serde
+  default). Validation: edge ids must be on the part when its edges are known; only
+  `FixtureKind::Fixed` and `Displacement` may hold edges
+  (`simplesim_core::validate::edge_kind_problem(&FixtureKind) -> Option<&str>`); loads and
+  mesh controls on part edges are refused; an empty edge list warns "needs edges"; the
+  inputs hash adds `TargetKey::PartEdges` (sorted, deduplicated; other hashes unchanged,
+  tested on the frozen `format_v4_sample.ssim`). Re-import: `reimport::match_edges(old,
+  new) -> EdgeMatch` (fingerprint, then same kind, midpoint within `POSITION_TOLERANCE` ×
+  part size, `LENGTH_RATIO_LIMIT` = 2), `ReimportReport::edges_changed: Vec<EdgeChange>`,
+  and `reimport::plan` now takes the new `&StepFile` and `&[PartEdge]` too (a part without
+  edge facts keeps its edge ids only for the identical file).
+- Format 5: `migrate_v4_to_v5` gives every part `edges: []`. Sample
+  `crates/simplesim-core/tests/data/format_v4_sample.ssim` (frozen, written by the v4 code).
+- Mesher: `ImportedPart::edges` (kind from the Measure tool's circle test, OpenCASCADE length,
+  ends and mid-parameter point, `edge_fingerprint`), `FeMesh::edge_lines: BTreeMap<PartEdgeId,
+  Vec<[usize; 2]>>` from Gmsh's line elements (checked to be element edges); Tet10 mid nodes
+  come from the tetrahedra, as for faces.
+- Solver: a fixed support or set movement on `Target::PartEdges` holds every node of the edge
+  lines (Tet10 mid-edge nodes too) with the same nodal constraints as on faces; reactions and
+  checks include it; other kinds are refused in plain words.
+- MCP: `add_fixture` takes `edges` (headless and live suggestion; not together with faces);
+  `project_info` lists each part's `edges` (id, kind, length, start, end, midpoint, with units).
+- App (only what the model needs): imports and re-imports pass the edges on
+  (`import::add_part_with_edges`); the work tree says "on 2 edges" / "needs edges".
+- Bench: `Case::part_edge_fixtures: Vec<PartEdgeFixtureSpec>` with `PartEdgePick::CurvedOnPlane`
+  and `case::resolve_part_edges`. `nafems-le10` now holds EE' with "No Z movement on the line
+  EE'" (an app edge fixture) instead of `extra_constraints` (which LE3 and tests still use).
+  Same nodes (tested against `cases::line_support`), bit-identical displacements and sigma_yy
+  at D on the coarse Tet4 and Tet10 meshes; gate, band and -5.38 MPa unchanged. Nightly
+  numbers before and after are in the PR. `simplesim-bench save --case nafems-le10` now works.
+- Open: the PR-level benchmark test runs over its 60 s limit in the shared cloud machine (63–74
+  s, also on `main`); CI decides. A project from a format 4 file has no edge facts until its
+  part is re-imported, so `project_info` lists no edges for it (ids are then not checked).
+
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,
 SuggestedChange, String client) -> Result<SuggestionId, String>` (tries the commands on a copy

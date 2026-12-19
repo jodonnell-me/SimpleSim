@@ -99,6 +99,7 @@ pub fn orthotropic_hole_2d() -> Case {
         level: Level::Nightly,
         fine_level: Level::Nightly,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: t },
             section: SectionSpec {

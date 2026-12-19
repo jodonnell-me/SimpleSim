@@ -1455,6 +1455,7 @@ mod tests {
                 name: "Plate".into(),
                 step: StepFile::new("plate.step", b"x".to_vec()),
                 faces: vec![face(1, FaceKind::Plane), face(2, FaceKind::Cylinder)],
+                edges: Vec::new(),
             })
             .unwrap();
         p = s.project().clone();

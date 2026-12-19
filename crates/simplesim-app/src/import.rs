@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
-use simplesim_core::{Command, CommandError, Dimension, Face, PartId, StepFile, StudyId};
+use simplesim_core::{Command, CommandError, Dimension, Face, PartEdge, PartId, StepFile, StudyId};
 use simplesim_mesh::{ImportedPart, MeshError};
 
 use crate::document::Document;
@@ -117,6 +117,18 @@ pub fn add_part(
     bytes: Vec<u8>,
     faces: Vec<Face>,
 ) -> Result<PartId, CommandError> {
+    add_part_with_edges(doc, file_name, bytes, faces, Vec::new())
+}
+
+/// [`add_part`] with the part's CAD edges (`simplesim_mesh::ImportedPart::edges`), as
+/// a real import gives them; [`add_part`] leaves them empty ("not known").
+pub fn add_part_with_edges(
+    doc: &mut Document,
+    file_name: &str,
+    bytes: Vec<u8>,
+    faces: Vec<Face>,
+    edges: Vec<PartEdge>,
+) -> Result<PartId, CommandError> {
     let name = part_name_for(file_name);
     let active = doc.active_study().map(|s| s.id);
     let file_name_owned = file_name.to_owned();
@@ -125,6 +137,7 @@ pub fn add_part(
             name: name.clone(),
             step: StepFile::new(file_name_owned, bytes),
             faces,
+            edges,
         })?;
         let part = PartId(created.created[0]);
         match active {
@@ -262,6 +275,7 @@ mod tests {
                 name: "x".into(),
                 step: StepFile::new("x.step", b"x".to_vec()),
                 faces: vec![],
+                edges: Vec::new(),
             })?;
             g.apply(Command::SetStudyPart {
                 study: StudyId(999_999),

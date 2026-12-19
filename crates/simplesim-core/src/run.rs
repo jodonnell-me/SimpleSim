@@ -3,7 +3,7 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{EdgeId, FaceId, FixtureId, StudyId};
+use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
 use crate::model::{Dimension, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -202,6 +202,11 @@ pub struct FeMesh {
     /// For Tet10 the triangle's mid-edge nodes are found from `tets`/`mid` through
     /// [`TET_EDGES`] (an edge → mid-node map).
     pub face_tris: BTreeMap<FaceId, Vec<[usize; 3]>>,
+    /// 3D: mesh segments (corner nodes) along each CAD edge of the part, keyed by the
+    /// edge's id (as in `Part::edges`). Supports on edges find their nodes here. For
+    /// Tet10 the segment's mid-node is found from `tets`/`mid` through [`TET_EDGES`], as
+    /// for `face_tris`. Empty for 2D meshes.
+    pub edge_lines: BTreeMap<PartEdgeId, Vec<[usize; 2]>>,
     /// Plain-English notes from the mesher about this mesh (for example that the
     /// automatic size was kept coarser than thin walls need), and from the run (for
     /// example that the stress criteria treat an orthotropic material as isotropic).
@@ -288,7 +293,12 @@ impl FeMesh {
                 .face_tris
                 .values()
                 .flatten()
-                .any(|t| !t.iter().all(in_range));
+                .any(|t| !t.iter().all(in_range))
+            || self
+                .edge_lines
+                .values()
+                .flatten()
+                .any(|l| !l.iter().all(in_range));
         if bad_index {
             return Err("The mesh refers to a node that does not exist.".into());
         }
@@ -787,12 +797,14 @@ pub fn von_mises(s: &[f64; 6]) -> f64 {
 
 /// What a target means for a run: face targets as a sorted face list (face groups
 /// expanded, order and duplicates ignored), edge targets likewise as a sorted edge
-/// list; other targets as they are.
+/// list, and 3D part edge targets as a sorted part edge list; other targets as they
+/// are.
 #[derive(Serialize)]
 enum TargetKey<'a> {
     Faces(Vec<FaceId>),
     Other(&'a Target),
     Edges(Vec<EdgeId>),
+    PartEdges(Vec<PartEdgeId>),
 }
 
 fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
@@ -820,6 +832,12 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
         e.sort();
         e.dedup();
         return TargetKey::Edges(e);
+    }
+    if let Target::PartEdges { edges, .. } = target {
+        let mut e = edges.clone();
+        e.sort();
+        e.dedup();
+        return TargetKey::PartEdges(e);
     }
     match faces {
         Some(mut f) => {

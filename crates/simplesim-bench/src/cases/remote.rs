@@ -84,6 +84,7 @@ pub fn torsion_remote() -> Case {
         sizes: [9.0, 4.5, 2.5],
         level: Level::Nightly,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: None,
     }
 }
@@ -156,6 +157,7 @@ pub fn remote_cantilever() -> Case {
         sizes: [10.0, 6.0, 4.0],
         level: Level::Nightly,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: None,
     }
 }
@@ -207,6 +209,7 @@ pub fn bearing_plate() -> Case {
         sizes: [8.0, 4.0, 2.0],
         level: Level::Nightly,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: None,
     }
 }

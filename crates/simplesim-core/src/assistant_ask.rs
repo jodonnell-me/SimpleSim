@@ -265,6 +265,7 @@ impl Ctx<'_> {
                 None => "an edge group".into(),
             },
             Target::Body => "the whole body".into(),
+            Target::PartEdges { edges, .. } => ids_text("edge", "edges", edges.iter().map(|e| e.0)),
         }
     }
 
@@ -281,6 +282,10 @@ impl Ctx<'_> {
             }),
             Target::EdgeGroup { group } => json!({ "type": "edge_group", "id": group.0 }),
             Target::Body => json!({ "type": "body" }),
+            Target::PartEdges { edges, .. } => json!({
+                "type": "part_edges",
+                "edge_ids": edges.iter().map(|e| e.0).collect::<Vec<_>>(),
+            }),
         }
     }
 

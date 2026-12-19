@@ -37,6 +37,7 @@ fn add_part() -> Command {
         name: "Bracket".into(),
         step: StepFile::new("bracket.step", b"STEP DATA".to_vec()),
         faces: vec![face(1), face(2), face(3)],
+        edges: Vec::new(),
     }
 }
 
@@ -127,6 +128,7 @@ fn every_command_undoes_and_redoes() {
             step: StepFile::new("bracket-v2.step", b"NEW STEP DATA".to_vec()),
             faces: vec![face(1), face(2), face(3)],
             sections: vec![],
+            edges: Vec::new(),
         },
         Command::AddSection {
             name: "Cut".into(),
@@ -713,11 +715,13 @@ fn every_variant() -> Vec<Command> {
             name: "p".into(),
             step: step.clone(),
             faces: vec![face(1)],
+            edges: Vec::new(),
         },
         Command::ReplacePartGeometry {
             part: PartId(1),
             step,
             faces: vec![face(1)],
+            edges: Vec::new(),
             sections: vec![SectionEdges {
                 section: SectionId(4),
                 edges: vec![edge(1, "a")],

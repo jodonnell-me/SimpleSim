@@ -3,6 +3,9 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
+- The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
+- Project files are now format 5 (parts store their edges). Older files open as before.
 - Plans for M8 (examples and help) agreed with the owner: eight examples ready to run, a Start page, show-and-tell tours, tooltips with F1 help, a help window, and a simpler Simple mode; release 0.8.0.
 - The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
 

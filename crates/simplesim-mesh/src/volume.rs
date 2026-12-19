@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
-use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part};
+use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdgeId};
 
 use crate::MeshError;
 use crate::controls;
@@ -27,6 +27,8 @@ pub(crate) const MESHING_SHARE: f64 = 0.3;
 /// Elements per full circle on curved edges when the settings give no value.
 pub(crate) const DEFAULT_CURVATURE: u32 = 12;
 /// Gmsh element type numbers (gmsh.model.mesh.getElementsByType).
+const GMSH_LINE2: i32 = 1;
+const GMSH_LINE3: i32 = 8;
 const GMSH_TRI3: i32 = 2;
 const GMSH_TET4: i32 = 4;
 const GMSH_TRI6: i32 = 9;
@@ -162,6 +164,10 @@ pub(crate) fn check_settings(settings: &MeshSettings) -> Result<(), MeshError> {
 /// * Every tetrahedron has positive volume, and `face_tris` holds the boundary triangles
 ///   of each CAD face ([`FaceId`] = Gmsh surface tag, as in
 ///   [`import_cad`](crate::import_cad)) wound counter-clockwise seen from outside.
+/// * `edge_lines` holds the mesh segments (corner nodes) along each CAD edge
+///   ([`PartEdgeId`] = Gmsh curve tag, as in `import_cad`'s edges). They are edges of
+///   the tetrahedra, so a Tet10 segment's mid-node (Gmsh's 3-node line, which lies on
+///   the curve) is the tetrahedron's mid-edge node there.
 /// * Progress: `Stage::Meshing`, fraction 0 to 0.3 of the whole run, with `nodes` and
 ///   `elements` set when done. A cancelled `control` gives [`MeshError::Cancelled`].
 ///
@@ -295,8 +301,18 @@ fn mesh_in_session(
     for &tag in &surfaces {
         raw_tris.push((tag, s.element_nodes(tri_type, tag)?));
     }
+    let (line_type, line_n) = if quadratic {
+        (GMSH_LINE3, 3)
+    } else {
+        (GMSH_LINE2, 2)
+    };
+    let mut raw_lines: Vec<(i32, Vec<usize>)> = Vec::new();
+    for (_, tag) in s.entities(1)? {
+        raw_lines.push((tag, s.element_nodes(line_type, tag)?));
+    }
     check_cancel(control)?;
     let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
+    mesh.edge_lines = edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))?;
     mesh.notes = notes;
     Ok(mesh)
 }
@@ -364,6 +380,52 @@ pub fn automatic_element_size(part: &Part) -> Result<f64, MeshError> {
     result
 }
 
+/// Gmsh node tag -> compact node number: the tags some tetrahedron uses, numbered in
+/// tag order (the numbering of [`build_mesh`]).
+fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
+    let mut used: Vec<usize> = raw_tets.to_vec();
+    used.sort_unstable();
+    used.dedup();
+    used.into_iter().enumerate().map(|(i, t)| (t, i)).collect()
+}
+
+/// The mesh segments along each CAD curve: corner nodes of Gmsh's line elements
+/// (`line_n` nodes each: 2, or 3 for second order), in compact node numbers. Every
+/// segment must be an edge of a tetrahedron (it bounds the volume), which is checked.
+fn edge_lines(
+    mesh: &FeMesh,
+    raw_lines: &[(i32, Vec<usize>)],
+    line_n: usize,
+    index: &HashMap<usize, usize>,
+) -> Result<BTreeMap<PartEdgeId, Vec<[usize; 2]>>, MeshError> {
+    let mut tet_edges: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for t in &mesh.tets {
+        for [a, b] in simplesim_core::run::TET_EDGES {
+            tet_edges.insert((t[a].min(t[b]), t[a].max(t[b])));
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (tag, flat) in raw_lines {
+        let mut list = Vec::with_capacity(flat.len() / line_n.max(1));
+        for c in flat.chunks_exact(line_n) {
+            let node = |t: usize| {
+                index.get(&t).copied().ok_or_else(|| {
+                    MeshError::Gmsh(format!("an edge uses node {t}, which no element has"))
+                })
+            };
+            let (a, b) = (node(c[0])?, node(c[1])?);
+            if !tet_edges.contains(&(a.min(b), a.max(b))) {
+                return Err(MeshError::Gmsh(
+                    "a segment of a CAD edge is not an edge of any element".into(),
+                ));
+            }
+            list.push([a, b]);
+        }
+        out.insert(PartEdgeId(*tag as u32), list);
+    }
+    Ok(out)
+}
+
 /// Convert Gmsh's node tags and element lists into an [`FeMesh`]: compact node numbers
 /// (in tag order, so the result is deterministic), mid nodes in [`simplesim_core::run::TET_EDGES`] order,
 /// positive tetrahedra, and boundary triangles wound outward.
@@ -376,17 +438,12 @@ fn build_mesh(
     quadratic: bool,
 ) -> Result<FeMesh, MeshError> {
     // Only nodes some tetrahedron uses are kept.
-    let mut used: Vec<usize> = raw_tets.to_vec();
-    used.sort_unstable();
-    used.dedup();
-    let mut index: HashMap<usize, usize> = HashMap::with_capacity(used.len());
-    let mut nodes: Vec<Point> = Vec::with_capacity(used.len());
-    for tag in used {
-        let p = xyz
-            .get(&tag)
+    let index = node_index(raw_tets);
+    let mut nodes: Vec<Point> = vec![[0.0; 3]; index.len()];
+    for (tag, &i) in &index {
+        nodes[i] = *xyz
+            .get(tag)
             .ok_or_else(|| MeshError::Gmsh(format!("Gmsh gave no position for node {tag}")))?;
-        index.insert(tag, nodes.len());
-        nodes.push(*p);
     }
     let node = |tag: usize| -> Result<usize, MeshError> {
         index

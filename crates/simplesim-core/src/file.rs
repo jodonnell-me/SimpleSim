@@ -39,6 +39,9 @@
 //!   Z), a remote load's connection (`LoadKind::Remote::connection`, v3: rigid) and
 //!   the solver setting for parts without enough fixtures (`SolverSettings::free_parts`,
 //!   v3: stop; left out of the file while it is "stop").
+//! - 5: parts store their CAD edges (`Part::edges`, v4: an empty list, "not known") and
+//!   fixtures may hold CAD edges of a 3D part (`Target::PartEdges`, a support along a
+//!   line; a v4 file has none).
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -274,6 +277,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         1 => migrate_v1_to_v2(value),
         2 => migrate_v2_to_v3(value),
         3 => migrate_v3_to_v4(value),
+        4 => migrate_v4_to_v5(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -364,5 +368,25 @@ fn migrate_v3_to_v4(mut value: Value) -> Result<Value, FileError> {
         }
     }
     obj.insert("format_version".into(), Value::from(4u32));
+    Ok(value)
+}
+
+/// Version 5 stores the CAD edges of each part (for supports along a line). A version 4
+/// file had none, so every part gets an empty edge list ("not known"); they are filled
+/// in the next time the part's CAD file is replaced. No target of a version 4 file is on
+/// edges of a 3D part, so nothing else changes and results are the same as before.
+fn migrate_v4_to_v5(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    if let Some(parts) = obj.get_mut("parts").and_then(Value::as_array_mut) {
+        for part in parts {
+            let p = part.as_object_mut().ok_or_else(|| {
+                FileError::Damaged("A part in the project file could not be read.".into())
+            })?;
+            p.entry("edges").or_insert_with(|| Value::Array(Vec::new()));
+        }
+    }
+    obj.insert("format_version".into(), Value::from(5u32));
     Ok(value)
 }

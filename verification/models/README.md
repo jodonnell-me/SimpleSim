@@ -50,7 +50,8 @@ result (about -5.35 MPa); the reason is not established.
   (roller). Outer curved face: no movement in X and Y. The line where the outer face
   meets the mid-plane (z = 0, NAFEMS line EE'): no movement in Z. The outer face has no
   CAD edge at z = 0, so the benchmark uses `nafems_le10_split.step` (below) and holds
-  the mesh nodes on that edge with a bench-only constraint; the app has no line support.
+  that CAD edge with a support on the edge ("set movement" Z = 0), as the app can since
+  file format 5 (before that, a bench-only constraint held the same nodes).
 - **Load:** 1 MPa pressure pushing down on the top face (z = +300).
 - **Target:** stress in Y (σyy) at point D = (2000, 0, 300) = **−5.38 MPa**.
 

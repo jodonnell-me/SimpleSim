@@ -2,7 +2,7 @@
 
 use crate::case::{
     Case, Component, FacePick, FixtureSpec, Geometry, Level, LoadSpec, Location, MaterialSpec,
-    Measure,
+    Measure, PartEdgeFixtureSpec, PartEdgePick,
 };
 use simplesim_core::run::FeMesh;
 use simplesim_core::{FaceKind, FixtureKind, LoadKind};
@@ -11,8 +11,13 @@ use simplesim_core::{FaceKind, FixtureKind, LoadKind};
 const OUTER_A: f64 = 3250.0;
 const OUTER_B: f64 = 2750.0;
 
-/// The nodes of the line support EE': where the outer curved face meets the mid-plane
-/// z = 0, each held against movement in Z (direction 2).
+/// The nodes of the line EE' found by their position, each with direction 2 (Z): where
+/// the outer curved face meets the mid-plane z = 0.
+///
+/// The case holds EE' with a support on that CAD edge ([`nafems_le10`]), through the
+/// normal app path. Before the app could hold edges (format version 5) the case added
+/// exactly these constraints itself (as `extra_constraints`); the tests use this function
+/// to check that the edge support holds the same nodes, and nothing else.
 ///
 /// The outer face has no CAD edge at z = 0, so the case uses the same part with every
 /// face split there (`nafems_le10_split.step`, made from `nafems_le10.step` by
@@ -49,9 +54,10 @@ pub fn line_support(mesh: &FeMesh) -> Vec<(usize, usize)> {
 ///   identical; only extra CAD edges are added, so the line EE' can be supported).
 /// * Supports, as in NAFEMS: the face x = 0 has no movement in X; the face y = 0 has no
 ///   movement in Y; the outer curved face has no movement in X or Y; and the line EE'
-///   where the outer face meets the mid-plane has no movement in Z. The line is held
-///   with bench-only extra constraints ([`line_support`]); the app cannot express a
-///   line support. It is not replaced by anything else.
+///   where the outer face meets the mid-plane has no movement in Z. The line is held by
+///   a support on that CAD edge ("Set movement" Z = 0 on the outer curved edge at
+///   z = 0), so every mesh node on EE' (Tet10 mid-edge nodes too) is held in Z, exactly
+///   the nodes [`line_support`] finds.
 /// * Load: `Pressure { value: 1 }` on the top face z = +300 (positive pushes into the
 ///   face, so the plate is pressed down).
 /// * Reference: -5.38 MPa is the NAFEMS target for sigma_yy at D, quoted in the Abaqus
@@ -123,8 +129,28 @@ pub fn nafems_le10() -> Case {
         sizes: [450.0, 130.0, 75.0],
         level: Level::Nightly,
         fine_level: Level::Pr,
-        extra_constraints: Some(line_support),
+        extra_constraints: None,
+        part_edge_fixtures: vec![PartEdgeFixtureSpec {
+            name: "No Z movement on the line EE'".into(),
+            edges: vec![line_ee()],
+            kind: FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(0.0),
+            },
+        }],
         two_d: None,
+    }
+}
+
+/// The line EE': of the curved CAD edges on the mid-plane z = 0 (the inner and the outer
+/// ellipse), the one farthest from the centre.
+pub fn line_ee() -> PartEdgePick {
+    PartEdgePick::CurvedOnPlane {
+        normal: [0.0, 0.0, 1.0],
+        offset: 0.0,
+        centre: [0.0, 0.0, 0.0],
+        farthest: true,
     }
 }
 
@@ -165,7 +191,17 @@ mod tests {
     fn the_case_sheet_numbers_are_the_published_ones() {
         let c = nafems_le10();
         assert_eq!(c.measures[0].reference, -5.38);
-        assert!(c.extra_constraints.is_some());
+        // The line support is an app support on the CAD edge, not a bench-only hook.
+        assert!(c.extra_constraints.is_none());
+        assert_eq!(c.part_edge_fixtures.len(), 1);
+        assert_eq!(
+            c.part_edge_fixtures[0].kind,
+            FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(0.0)
+            }
+        );
         let l = crate::cases::nafems_le1();
         assert_eq!(l.measures[0].reference, 92.7);
         assert!(l.extra_constraints.is_none());

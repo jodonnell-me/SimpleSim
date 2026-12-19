@@ -193,6 +193,9 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
             }
             Ok((1, tags))
         }
+        (_, Target::PartEdges { .. }) => Err(MeshError::Input(format!(
+            "{label} is on edges of the part. A mesh control goes on faces, a sphere or a box."
+        ))),
         (Scope::Volume { .. }, Target::Edges { .. } | Target::EdgeGroup { .. }) => {
             Err(MeshError::Input(format!(
                 "{label} is on edges, but a 3D study refines faces."

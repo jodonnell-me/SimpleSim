@@ -39,6 +39,7 @@ fn full() -> Project {
             b"ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n".to_vec(),
         ),
         faces: Arc::new(vec![face(1), face(2)]),
+        edges: Default::default(),
     });
     let part2 = PartId(p.allocate_id());
     p.parts.push(Part {
@@ -46,6 +47,7 @@ fn full() -> Project {
         name: "Washer".into(),
         step: StepFile::new("b.step", (0..=255u8).cycle().take(5000).collect()),
         faces: Arc::new(vec![face(1)]),
+        edges: Default::default(),
     });
     let fg = FaceGroupId(p.allocate_id());
     p.face_groups.push(FaceGroup {
@@ -757,10 +759,10 @@ fn format_v3_sample_opens() {
             .all(|s| s.solver_settings.free_parts == FreeParts::Stop)
     );
     assert!(p.validate().is_empty(), "{:?}", p.validate());
-    // Saved again it is a version 4 file, and the round trip is equal.
+    // Saved again it is a file of the current version, and the round trip is equal.
     let saved = file::to_bytes(&p).unwrap();
     let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
-    assert!(json.contains("\"format_version\": 4"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     // A rigid connection is the default and is left out, as `free_parts: stop` is.
     assert!(!json.contains("\"connection\""));
     assert_eq!(file::from_bytes(&saved).unwrap(), p);
@@ -842,7 +844,7 @@ fn format_v4_fields_round_trip() {
     let back = file::from_bytes(&saved).unwrap();
     assert_eq!(back, p);
     let json = String::from_utf8(entries(&saved)[0].1.clone()).unwrap();
-    assert!(json.contains("\"format_version\": 4"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     assert!(json.contains("\"free_parts\": \"inertia_relief\""));
     assert!(json.contains("\"connection\": \"flexible\""));
     assert!(json.contains("\"g23\": 60.0"));

@@ -645,6 +645,7 @@ fn cells_project(dir: &std::path::Path) -> String {
         name: "Plate".into(),
         step: StepFile::new("plate.step", b"x".to_vec()),
         faces: vec![],
+        edges: Vec::new(),
     })
     .unwrap();
     for name in ["One", "Two"] {
@@ -788,6 +789,7 @@ fn round_part_project(dir: &std::path::Path) -> String {
         name: "Block".into(),
         step: StepFile::new("block.step", b"x".to_vec()),
         faces: vec![flat(1, 100.0), flat(2, 300.0), round],
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::NewStudy {
@@ -917,4 +919,72 @@ fn m6_fixture_and_load_kinds_take_explicit_units() {
         panic!("not a bearing load");
     };
     assert!((force.z + 444.82216152605).abs() < 1e-9);
+}
+
+/// The CAD edge of `info`'s first part along Y at x = `x`, z = `z` (ends in mm).
+fn edge_along_y(info: &Value, x: f64, z: f64) -> u64 {
+    info["parts"][0]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| {
+            let (s, t) = (&e["start"], &e["end"]);
+            let at = |p: &Value, k: &str, v: f64| (p[k].as_f64().unwrap() - v).abs() < 1e-6;
+            at(s, "x", x) && at(t, "x", x) && at(s, "z", z) && at(t, "z", z)
+        })
+        .map(|e| e["id"].as_u64().unwrap())
+        .unwrap()
+}
+
+/// Issue #227 headless: project_info lists the part's CAD edges with units, and
+/// add_fixture with "edges" holds the part along two lines; the study then runs and the
+/// reactions balance the load. Kinds that need faces are refused in plain words.
+#[test]
+fn add_fixture_holds_a_part_along_its_edges() {
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = initialized();
+    c.ok("import_part", json!({"path": cantilever_step(dir.path())}));
+    let info = c.ok("project_info", json!({}));
+    let edges = info["parts"][0]["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 12, "a box has 12 edges");
+    assert!(edges.iter().all(|e| e["kind"] == "line"));
+    assert!(edges.iter().all(|e| e["length"]["unit"] == "mm"));
+    let lengths: Vec<f64> = edges
+        .iter()
+        .map(|e| e["length"]["value"].as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        lengths.iter().filter(|l| (*l - 200.0).abs() < 1e-6).count(),
+        4
+    );
+    let (bottom, top) = (
+        edge_along_y(&info, 0.0, 0.0),
+        edge_along_y(&info, 0.0, 20.0),
+    );
+    let tip = face_with_normal(&info, [1.0, 0.0, 0.0]);
+    c.ok("set_material", json!({"library": "aisi 1020"}));
+    assert!(
+        c.fails("add_fixture", json!({"kind": "hinge", "edges": [bottom]}))
+            .contains("needs faces")
+    );
+    c.ok(
+        "add_fixture",
+        json!({"kind": "fixed", "edges": [bottom, top], "name": "Two lines"}),
+    );
+    c.ok(
+        "add_load",
+        json!({"kind": "force", "faces": [tip],
+        "force": {"x": 0, "y": 0, "z": -1, "unit": "kN"}}),
+    );
+    let info = c.ok("project_info", json!({}));
+    let target = &info["studies"][0]["fixtures"][0]["target"];
+    assert_eq!(target["type"], "part_edges");
+    assert_eq!(target["edges"], json!([bottom, top]));
+    c.ok("run_study", json!({}));
+    let summary = c.ok("results_summary", json!({}));
+    assert!((summary["reaction_total"]["z"].as_f64().unwrap() - 1000.0).abs() < 1.0);
+    assert_eq!(summary["all_checks_ok"], true);
 }

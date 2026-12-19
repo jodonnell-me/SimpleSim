@@ -55,6 +55,7 @@ fn session() -> (Session, StudyId, LoadId) {
         name: "Box".into(),
         step: StepFile::new("box.step", b"x".to_vec()),
         faces,
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::NewStudy {

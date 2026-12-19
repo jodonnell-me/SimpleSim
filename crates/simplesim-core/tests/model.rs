@@ -30,6 +30,7 @@ fn full() -> Project {
         name: "Bracket".into(),
         step: StepFile::new("a.step", b"SECRET-STEP-BYTES".to_vec()),
         faces: Arc::new(vec![face(1), face(2)]),
+        edges: Default::default(),
     });
     let fg = FaceGroupId(p.allocate_id());
     p.face_groups.push(FaceGroup {
@@ -311,6 +312,7 @@ fn rule3_section_vs_dimension() {
         name: "Other".into(),
         step: StepFile::new("b.step", vec![]),
         faces: Arc::new(vec![]),
+        edges: Default::default(),
     });
     p.next_id = 1000;
     p.studies[1].part = Some(PartId(900));

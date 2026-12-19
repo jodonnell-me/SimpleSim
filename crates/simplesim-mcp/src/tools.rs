@@ -13,8 +13,8 @@ use simplesim_core::model::{
 };
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{
-    Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartId, Quantity,
-    Session, StudyId, Vec3,
+    Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartEdgeId, PartId,
+    Quantity, Session, StudyId, Vec3,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -211,6 +211,8 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "description": "Total spring stiffness for all the faces (kind elastic, instead of stiffness_per_area), with a unit: {\"value\": 800, \"unit\": \"N/mm\"}. It is stored per area, divided by the total face area. Units: N/mm, N/m, lbf/in.",
                 "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
                 "required": ["value", "unit"]},
+            "edges": {"type": "array", "items": {"type": "integer"},
+                "description": "Edge numbers of the study's 3D part (see project_info), instead of faces: a support along a line. Only kinds fixed and displacement can hold edges."},
             "x": quantity_schema("Displacement in X (kind displacement only)"),
             "y": quantity_schema("Displacement in Y (kind displacement only)"),
             "z": quantity_schema("Displacement in Z (kind displacement only)"),
@@ -302,7 +304,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         tool("redo", "Redoes the last undone change.", json!({}), &[]),
         tool(
             "add_fixture",
-            "Adds a support to a study. Pick faces (or a face group).",
+            "Adds a support to a study. Pick faces (or a face group), or edges of the 3D part for a support along a line (fixed or displacement only).",
             fixture,
             &["kind"],
         ),
@@ -541,6 +543,40 @@ fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target
     Ok(Target::Faces { part, faces })
 }
 
+/// The CAD edges of the study's 3D part a fixture holds (`"edges"`), refused with
+/// faces or a face group as well (a fixture holds faces or edges, not both).
+fn edge_target(
+    project: &Project,
+    study: StudyId,
+    args: &Value,
+    list: &Value,
+) -> Result<Target, String> {
+    if present(args, "faces").is_some() || present(args, "face_group").is_some() {
+        return Err(
+            "Give either \"edges\" or faces, not both. Add a second fixture for the other.".into(),
+        );
+    }
+    let part = project
+        .study(study)
+        .and_then(|s| s.part)
+        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let edges = list
+        .as_array()
+        .ok_or_else(|| "\"edges\" must be a list of whole edge numbers.".to_string())?
+        .iter()
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(PartEdgeId)
+                .ok_or_else(|| "\"edges\" must be a list of whole edge numbers.".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if edges.is_empty() {
+        return Err("\"edges\" is empty. Pick at least one edge.".into());
+    }
+    Ok(Target::PartEdges { part, edges })
+}
+
 // ---------------------------------------------------------------------------------------
 // Project tools
 
@@ -603,7 +639,22 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                     })
                 })
                 .collect();
-            json!({"id": part.id.0, "name": part.name, "file": part.step.file_name, "faces": faces})
+            let edges: Vec<Value> = part
+                .edges
+                .iter()
+                .map(|e| {
+                    json!({
+                        "id": e.id.0,
+                        "kind": format!("{:?}", e.kind).to_lowercase(),
+                        "length": shown(u, Quantity::Length, e.length),
+                        "start": shown_vec(u, Quantity::Length, e.start.to_array()),
+                        "end": shown_vec(u, Quantity::Length, e.end.to_array()),
+                        "midpoint": shown_vec(u, Quantity::Length, e.midpoint.to_array()),
+                    })
+                })
+                .collect();
+            json!({"id": part.id.0, "name": part.name, "file": part.step.file_name,
+                "faces": faces, "edges": edges})
         })
         .collect();
     let studies: Vec<Value> = p
@@ -804,6 +855,7 @@ fn import_part(state: &mut State, args: &Value) -> ToolResult {
                     name: name.clone(),
                     step: StepFile::new(file_name.clone(), bytes.clone()),
                     faces: imported.faces.clone(),
+                    edges: imported.edges.clone(),
                 })?
                 .created
                 .first()
@@ -896,7 +948,10 @@ fn redo(state: &mut State) -> ToolResult {
 /// The command `add_fixture` applies (and the app's `add_fixture` suggests).
 pub(crate) fn fixture_command(project: &Project, args: &Value) -> Result<Command, String> {
     let study = study_id(project, args)?;
-    let target = face_target(project, study, args)?;
+    let target = match present(args, "edges") {
+        Some(list) => edge_target(project, study, args, list)?,
+        None => face_target(project, study, args)?,
+    };
     let kind_name = required_str(args, "kind")?;
     let kind = match kind_name {
         "fixed" => FixtureKind::Fixed,

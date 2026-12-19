@@ -45,7 +45,7 @@ pub use nafems_le1::nafems_le1;
 pub use nafems_le1_2d::nafems_le1_2d;
 pub use nafems_le3::nafems_le3;
 pub use nafems_le5::nafems_le5;
-pub use nafems_le10::nafems_le10;
+pub use nafems_le10::{line_ee, line_support, nafems_le10};
 pub use orthotropic_hole::orthotropic_hole_2d;
 pub use remote::{bearing_plate, remote_cantilever, torsion_remote};
 pub use sphere::sphere;

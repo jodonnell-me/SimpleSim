@@ -842,6 +842,7 @@ mod tests {
                 name: "Box".into(),
                 step: StepFile::new("box.step", b"x".to_vec()),
                 faces,
+                edges: Vec::new(),
             })
             .unwrap();
         let part = PartId(created.created[0]);

@@ -71,6 +71,7 @@ fn project(dir: &std::path::Path) -> String {
             radius: None,
             fingerprint: "top".into(),
         }],
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::NewStudy {
@@ -229,11 +230,11 @@ fn orthotropic_material_orientation_and_solver_settings() {
     );
     assert!(msg.contains("Use rigid or flexible"), "{msg}");
 
-    // Saved as format 4 and opened again unchanged.
+    // Saved in the current format and opened again unchanged.
     let out = dir.path().join("out.ssim");
     c.ok("project_save", json!({"path": out.to_str().unwrap()}));
     let back = simplesim_core::file::open(&out).unwrap();
-    assert_eq!(back.format_version, 4);
+    assert_eq!(back.format_version, simplesim_core::FORMAT_VERSION);
     assert_eq!(back.materials[0].orthotropic.unwrap().g23, 60.0);
     assert_eq!(back.materials[0].youngs_modulus, 11_000.0);
     assert_eq!(

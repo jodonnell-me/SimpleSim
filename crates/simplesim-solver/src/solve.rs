@@ -291,10 +291,31 @@ fn target_faces(
     }
 }
 
+/// The conditions (global direction, value in mm) a fixed support or a prescribed
+/// movement puts on each of its nodes: all three axes held at 0, or each listed axis
+/// moved by its value. Empty for the other kinds, which are not per-node conditions.
+fn point_conditions(kind: &FixtureKind) -> Vec<([f64; 3], f64)> {
+    let axis = |k: usize| {
+        let mut e = [0.0; 3];
+        e[k] = 1.0;
+        e
+    };
+    match kind {
+        FixtureKind::Fixed => (0..3).map(|k| (axis(k), 0.0)).collect(),
+        FixtureKind::Displacement { x, y, z } => [x, y, z]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(k, v)| v.map(|v| (axis(k), v)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Solves the linear static problem. See the module documentation for the method.
 ///
 /// Fixtures of kind `Fixed` hold every node of their faces (mid-edge nodes too) in all
-/// three directions; a hinge holds the radial and axial movement of its cylinder faces
+/// three directions; on CAD edges of the part (`Target::PartEdges`) a fixed support or
+/// a prescribed movement holds every node on those edges the same way; a hinge holds the radial and axial movement of its cylinder faces
 /// (see `hinge`); an elastic support adds springs along the face normal (see `springs`).
 /// Forces and pressures become consistent nodal loads. Checks the
 /// Cancel flag between stages and while assembling.
@@ -383,6 +404,29 @@ pub(crate) fn solve_inner(
         .enumerate()
         .filter(|(_, f)| !f.suppressed)
     {
+        if let Target::PartEdges { edges: ids, .. } = &fx.target {
+            // A support along a line: every mesh node on the CAD edges (mid-edge nodes
+            // too) gets the same conditions a fixed support or a prescribed movement
+            // gives a face's nodes (see `constraints::edge_nodes`).
+            if let Some(why) = simplesim_core::validate::edge_kind_problem(&fx.kind) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}' is on edges, but {why}",
+                    fx.name
+                )));
+            }
+            let nodes = constraints::edge_nodes(mesh, ids, edges.as_ref())?;
+            if nodes.is_empty() {
+                return Err(SolveError::EmptyTarget(fx.name.clone()));
+            }
+            let per_node = point_conditions(&fx.kind);
+            for &node in &nodes {
+                for (e, v) in &per_node {
+                    cons.add(node, *e, *v, Some(fi))?;
+                }
+            }
+            any_fixture = true;
+            continue;
+        }
         let mut faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
         // A face picked twice counts once (an elastic support would otherwise add its
         // springs twice).
@@ -394,23 +438,10 @@ pub(crate) fn solve_inner(
         let mut hinge_axis: Option<HingeAxis> = None;
         let mut elastic: Option<f64> = None;
         match &fx.kind {
-            FixtureKind::Fixed => {
-                for k in 0..3 {
-                    let mut e = [0.0; 3];
-                    e[k] = 1.0;
-                    per_node.push((e, 0.0));
-                }
+            FixtureKind::Fixed | FixtureKind::Displacement { .. } => {
+                per_node = point_conditions(&fx.kind);
             }
             FixtureKind::Roller => roller = true,
-            FixtureKind::Displacement { x, y, z } => {
-                for (k, v) in [x, y, z].into_iter().enumerate() {
-                    if let Some(v) = v {
-                        let mut e = [0.0; 3];
-                        e[k] = 1.0;
-                        per_node.push((e, *v));
-                    }
-                }
-            }
             FixtureKind::Hinge => {
                 let axis = hinge::hinge_axis(&fx.name, &faces, input.part_faces, part_size)?;
                 hinges.push(axis);

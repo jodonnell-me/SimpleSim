@@ -203,6 +203,7 @@ fn build(model: &Model) -> Result<Built, String> {
             name: model.name.into(),
             step: StepFile::new(file_name, bytes),
             faces: imported.faces.clone(),
+            edges: imported.edges.clone(),
         },
     )?);
     let material = MaterialId(apply(

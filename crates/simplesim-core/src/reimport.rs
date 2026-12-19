@@ -20,13 +20,22 @@
 //!    |ln(area ratio)| + |ln(radius ratio)|; ties by old id, then new id) and each new
 //!    face is used once.
 //!
+//! CAD edges of the part (`Part::edges`, used by supports along a line) are found the
+//! same way by [`match_edges`]: same fingerprint first, then the same kind of edge
+//! whose midpoint is at most [`POSITION_TOLERANCE`] × the part size away (part size =
+//! diagonal of the box around the ends and midpoints of all old and new edges) and whose
+//! larger length is at most [`LENGTH_RATIO_LIMIT`] × the smaller (score = midpoint
+//! distance / part size + |ln(length ratio)|, best first, each new edge used once). When
+//! the old edges are not known (a part from a version 4 file), an edge keeps its id only
+//! if the CAD file is identical; otherwise it is lost.
+//!
 //! An old face with no match is "lost". [`plan`] turns the match into a
 //! [`ReimportReport`] for the user before anything changes; the command
 //! `ReplacePartGeometry` applies the same match.
 
 use crate::command::{CommandError, SectionEdges};
 use crate::geom::Vec3;
-use crate::ids::{FaceId, PartId, SectionId, StudyId};
+use crate::ids::{FaceId, PartEdgeId, PartId, SectionId, StudyId};
 use crate::model::*;
 use crate::units::Quantity;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -40,6 +49,8 @@ pub const ANGLE_TOLERANCE_DEG: f64 = 1.0;
 pub const AREA_RATIO_LIMIT: f64 = 2.0;
 /// Largest ratio of the larger to the smaller radius (cylinders and spheres).
 pub const RADIUS_RATIO_LIMIT: f64 = 1.25;
+/// Largest ratio of the larger to the smaller edge length (CAD edges of a part).
+pub const LENGTH_RATIO_LIMIT: f64 = 2.0;
 
 /// How an old face was found in the new file.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -215,6 +226,168 @@ pub fn match_faces(old: &[Face], new: &[Face]) -> FaceMatch {
     out
 }
 
+/// The result of [`match_edges`]: where each old CAD edge of a part went.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EdgeMatch {
+    /// Old edge id → (new edge id, how it was found). Old edges not here are lost.
+    pub pairs: BTreeMap<PartEdgeId, (PartEdgeId, MatchHow)>,
+}
+
+impl EdgeMatch {
+    /// The new id of an old edge, or `None` if the edge is lost.
+    pub fn new_id(&self, old: PartEdgeId) -> Option<PartEdgeId> {
+        self.pairs.get(&old).map(|(n, _)| *n)
+    }
+
+    /// Maps a list of old edge ids: the new ids of the edges found (in the same order,
+    /// without repeats) and the old ids of the edges lost.
+    pub fn map_list(&self, edges: &[PartEdgeId]) -> (Vec<PartEdgeId>, Vec<PartEdgeId>) {
+        let mut kept = Vec::new();
+        let mut lost = Vec::new();
+        for e in edges {
+            match self.new_id(*e) {
+                Some(n) if !kept.contains(&n) => kept.push(n),
+                Some(_) => {}
+                None => lost.push(*e),
+            }
+        }
+        (kept, lost)
+    }
+}
+
+/// Size of the part for the edge position tolerance: the diagonal of the box around the
+/// ends and midpoints of all old and new edges, or the total length if that box is a
+/// point.
+fn edge_part_size(old: &[PartEdge], new: &[PartEdge]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for e in old.iter().chain(new) {
+        for p in [e.start, e.end, e.midpoint] {
+            let c = p.to_array();
+            for k in 0..3 {
+                lo[k] = lo[k].min(c[k]);
+                hi[k] = hi[k].max(c[k]);
+            }
+        }
+    }
+    let diag = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length();
+    if diag.is_finite() && diag > 0.0 {
+        diag
+    } else {
+        old.iter().chain(new).map(|e| e.length).sum()
+    }
+}
+
+/// Finds each old CAD edge in the new edge list. See the module documentation for the
+/// rules.
+pub fn match_edges(old: &[PartEdge], new: &[PartEdge]) -> EdgeMatch {
+    let mut out = EdgeMatch::default();
+    let mut used: BTreeSet<PartEdgeId> = BTreeSet::new();
+    let mut by_fp: HashMap<&str, Vec<&PartEdge>> = HashMap::new();
+    for n in new {
+        by_fp.entry(n.fingerprint.as_str()).or_default().push(n);
+    }
+    for o in old {
+        let Some(list) = by_fp.get(o.fingerprint.as_str()) else {
+            continue;
+        };
+        let free = |n: &&&PartEdge| !used.contains(&n.id);
+        let pick = list
+            .iter()
+            .filter(free)
+            .find(|n| n.id == o.id)
+            .or_else(|| list.iter().find(free));
+        if let Some(n) = pick {
+            used.insert(n.id);
+            out.pairs.insert(o.id, (n.id, MatchHow::Fingerprint));
+        }
+    }
+    let size = edge_part_size(old, new);
+    let mut candidates: Vec<(f64, PartEdgeId, PartEdgeId, f64)> = Vec::new();
+    for o in old.iter().filter(|o| !out.pairs.contains_key(&o.id)) {
+        for n in new
+            .iter()
+            .filter(|n| !used.contains(&n.id) && n.kind == o.kind)
+        {
+            let distance = o.midpoint.minus(n.midpoint).length();
+            // A distance that is not a number is never a match.
+            if distance.is_nan() || distance > POSITION_TOLERANCE * size {
+                continue;
+            }
+            let Some(lr) = log_ratio(o.length, n.length, LENGTH_RATIO_LIMIT) else {
+                continue;
+            };
+            candidates.push((distance / size + lr, o.id, n.id, distance));
+        }
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    for (_, o, n, distance) in candidates {
+        if out.pairs.contains_key(&o) || used.contains(&n) {
+            continue;
+        }
+        used.insert(n);
+        out.pairs.insert(o, (n, MatchHow::Nearest { distance }));
+    }
+    out
+}
+
+/// Where the edges of `old` go when its CAD file becomes `step` with `new_edges`: by
+/// [`match_edges`] when the old edges are known; otherwise every id that the new file
+/// has, if the file is identical (same CAD reader numbering), and none if not.
+fn edge_match_for(
+    old: &Part,
+    step: &StepFile,
+    new_edges: &[PartEdge],
+    used: &[PartEdgeId],
+) -> EdgeMatch {
+    if !old.edges.is_empty() {
+        return match_edges(&old.edges, new_edges);
+    }
+    let mut out = EdgeMatch::default();
+    if old.step.sha256 == step.sha256 {
+        for id in used {
+            if new_edges.is_empty() || new_edges.iter().any(|e| e.id == *id) {
+                out.pairs.insert(*id, (*id, MatchHow::Fingerprint));
+            }
+        }
+    }
+    out
+}
+
+/// Every CAD edge list of `part` in the project (fixtures on edges of the part), with
+/// who owns it, in project order.
+pub(crate) fn edge_lists(p: &Project, part: PartId) -> Vec<(String, Vec<PartEdgeId>)> {
+    let mut out = Vec::new();
+    for c in &p.fixture_cells {
+        for f in &c.fixtures {
+            if let Target::PartEdges { part: tp, edges } = &f.target
+                && *tp == part
+            {
+                out.push((format!("Fixture '{}'", f.name), edges.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// What re-importing does to one fixture on CAD edges of the part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeChange {
+    /// Who it is, for example "Fixture 'Line support'".
+    pub who: String,
+    /// How many edges it had before.
+    pub edges_before: usize,
+    /// The old ids of its edges that were not found.
+    pub lost: Vec<PartEdgeId>,
+}
+
+impl EdgeChange {
+    /// True when the item lost every edge it had (it is kept, marked "needs edges").
+    pub fn lost_all(&self) -> bool {
+        self.edges_before > 0 && self.lost.len() == self.edges_before
+    }
+}
+
 /// What re-importing does to one fixture, load, mesh control, face group or section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemChange {
@@ -250,6 +423,8 @@ pub struct ReimportReport {
     /// Items that lose at least one face, in project order (face groups, fixtures,
     /// loads, mesh controls).
     pub changed: Vec<ItemChange>,
+    /// Fixtures on CAD edges of the part that lose at least one edge, in project order.
+    pub edges_changed: Vec<EdgeChange>,
     /// Sections cut on a flat face that is gone: they change to a cutting plane at the
     /// same place.
     pub sections_to_plane: Vec<String>,
@@ -269,6 +444,7 @@ impl ReimportReport {
     /// True when re-importing changes nothing that uses the faces.
     pub fn nothing_lost(&self) -> bool {
         self.changed.is_empty()
+            && self.edges_changed.is_empty()
             && self.sections_to_plane.is_empty()
             && self.orientations_kept.is_empty()
     }
@@ -311,6 +487,22 @@ impl ReimportReport {
                 ));
             }
         }
+        for c in &self.edges_changed {
+            if c.lost_all() {
+                out.push(format!(
+                    "{} lost all its edges. It is kept and marked \"needs edges\": pick \
+                     its edges again or delete it.",
+                    c.who
+                ));
+            } else {
+                out.push(format!(
+                    "{} lost {} of its {} edges.",
+                    c.who,
+                    c.lost.len(),
+                    c.edges_before
+                ));
+            }
+        }
         for s in &self.sections_to_plane {
             out.push(format!(
                 "Section '{s}' was cut on a flat face that is gone. It now uses a cutting \
@@ -335,7 +527,7 @@ impl ReimportReport {
             ));
         }
         if self.nothing_lost() {
-            out.push("Every fixture, load and face group keeps all its faces.".into());
+            out.push("Every fixture, load and face group keeps all its faces and edges.".into());
         }
         out
     }
@@ -410,18 +602,34 @@ pub(crate) fn face_lists(p: &Project, part: PartId) -> Vec<(String, Vec<FaceId>)
     out
 }
 
-/// Works out what replacing `part`'s faces with `new_faces` would do, without changing
-/// anything. `sections_updated` lists the sections whose new edges the caller will pass
+/// Works out what replacing `part`'s CAD file with `new_step` (faces `new_faces`, CAD
+/// edges `new_edges`) would do, without changing anything. `sections_updated` lists the sections whose new edges the caller will pass
 /// with the command; other sections of the part are reported as keeping their old 2D
 /// shape. `None` if the part does not exist.
 pub fn plan(
     project: &Project,
     part: PartId,
+    new_step: &StepFile,
     new_faces: &[Face],
+    new_edges: &[PartEdge],
     sections_updated: &[SectionId],
 ) -> Option<ReimportReport> {
     let old = project.part(part)?;
     let matching = match_faces(&old.faces, new_faces);
+    let lists = edge_lists(project, part);
+    let used: Vec<PartEdgeId> = lists.iter().flat_map(|(_, e)| e.iter().copied()).collect();
+    let edge_matching = edge_match_for(old, new_step, new_edges, &used);
+    let edges_changed = lists
+        .into_iter()
+        .filter_map(|(who, edges)| {
+            let (_, lost) = edge_matching.map_list(&edges);
+            (!lost.is_empty()).then_some(EdgeChange {
+                who,
+                edges_before: edges.len(),
+                lost,
+            })
+        })
+        .collect();
     let face = |id: FaceId| old.faces.iter().find(|f| f.id == id);
     let mut changed = Vec::new();
     for (who, faces) in face_lists(project, part) {
@@ -475,6 +683,7 @@ pub fn plan(
         faces_after: new_faces.len(),
         matching,
         changed,
+        edges_changed,
         sections_to_plane,
         sections_kept,
         kept_reasons: Vec::new(),
@@ -576,6 +785,7 @@ pub(crate) fn replace_part_geometry(
     part: PartId,
     step: &StepFile,
     faces: &[Face],
+    edges: &[PartEdge],
     sections: &[SectionEdges],
 ) -> Result<Vec<StudyId>, CommandError> {
     let old = p
@@ -597,19 +807,24 @@ pub(crate) fn replace_part_geometry(
             )));
         }
     }
-    let changed = old.step.sha256 != step.sha256 || old.faces.as_slice() != faces;
+    let changed = old.step.sha256 != step.sha256
+        || old.faces.as_slice() != faces
+        || old.edges.as_slice() != edges;
     let m = match_faces(&old.faces, faces);
+    let used: Vec<PartEdgeId> = edge_lists(p, part)
+        .into_iter()
+        .flat_map(|(_, e)| e)
+        .collect();
+    let em = edge_match_for(&old, step, edges, &used);
 
     // Face lists: keep the faces found, under their new ids.
     for g in p.face_groups.iter_mut().filter(|g| g.part == part) {
         g.faces = m.map_list(&g.faces).0;
     }
-    let remap = |t: &mut Target| {
-        if let Target::Faces { part: tp, faces } = t
-            && *tp == part
-        {
-            *faces = m.map_list(faces).0;
-        }
+    let remap = |t: &mut Target| match t {
+        Target::Faces { part: tp, faces } if *tp == part => *faces = m.map_list(faces).0,
+        Target::PartEdges { part: tp, edges } if *tp == part => *edges = em.map_list(edges).0,
+        _ => {}
     };
     for c in &mut p.fixture_cells {
         for f in &mut c.fixtures {
@@ -655,6 +870,7 @@ pub(crate) fn replace_part_geometry(
     if let Some(target) = p.part_mut(part) {
         target.step = step.clone();
         target.faces = Arc::new(faces.to_vec());
+        target.edges = Arc::new(edges.to_vec());
     }
 
     // Material directions picked on a face follow the face; if it is gone they keep

@@ -36,6 +36,7 @@ fn part_from(name: &str, bytes: Vec<u8>) -> Part {
             bytes: Arc::new(bytes),
         },
         faces: Arc::new(imported.faces),
+        edges: Arc::new(imported.edges),
     }
 }
 

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +83,41 @@ pub struct Part {
     pub step: StepFile,
     /// Faces of the part (shared cheaply between undo states).
     pub faces: Arc<Vec<Face>>,
+    /// CAD edges (curves) of the part, for supports along a line (shared cheaply
+    /// between undo states). Empty when not known: a file from before format version 5
+    /// has none until the part's CAD file is next imported or replaced.
+    #[serde(default)]
+    pub edges: Arc<Vec<PartEdge>>,
+}
+
+impl Part {
+    /// Finds a CAD edge by id.
+    pub fn edge(&self, id: PartEdgeId) -> Option<&PartEdge> {
+        self.edges.iter().find(|e| e.id == id)
+    }
+}
+
+/// A CAD edge (curve) of a 3D part, with geometric facts. Computed by the caller (the
+/// app, the command line or the AI connection, through `simplesim-mesh`) when the CAD
+/// file is read, and stored with the part like [`Part::faces`]. Added in file format
+/// version 5.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartEdge {
+    /// Id, local to the part (the CAD reader's curve number).
+    pub id: PartEdgeId,
+    /// Geometric type.
+    pub kind: EdgeKind,
+    /// Length (mm).
+    pub length: f64,
+    /// Start point (mm).
+    pub start: Vec3,
+    /// End point (mm); the same as `start` for a closed curve (a full circle).
+    pub end: Vec3,
+    /// Point halfway along the curve's parameter range (mm).
+    pub midpoint: Vec3,
+    /// Text built from the facts above, used to find "the same edge" when the CAD file
+    /// is replaced.
+    pub fingerprint: String,
 }
 
 /// The geometric type of a face.
@@ -472,6 +507,15 @@ pub enum Target {
     },
     /// The whole part or section (used by gravity).
     Body,
+    /// CAD edges (curves) of a 3D part: a support along a line. Only fixtures of kind
+    /// fixed and prescribed displacement may use it (see `Project::validate`). Added in
+    /// file format version 5.
+    PartEdges {
+        /// The part.
+        part: PartId,
+        /// The edges.
+        edges: Vec<PartEdgeId>,
+    },
 }
 
 /// What a fixture does.

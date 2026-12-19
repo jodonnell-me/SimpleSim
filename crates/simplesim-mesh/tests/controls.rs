@@ -49,6 +49,7 @@ fn plate_with_hole() -> Part {
             bytes: Arc::new(bytes),
         },
         faces: Arc::new(imported.faces),
+        edges: Arc::new(imported.edges),
     }
 }
 

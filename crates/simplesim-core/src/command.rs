@@ -111,6 +111,9 @@ pub enum Command {
         step: StepFile,
         /// The part's faces.
         faces: Vec<Face>,
+        /// The part's CAD edges (may be empty when not known).
+        #[serde(default)]
+        edges: Vec<PartEdge>,
     },
     /// Replaces a part's CAD file and faces with a newer version of the file, as one
     /// undo step. `step.bytes` is not serialized (as for `AddPart`).
@@ -119,7 +122,9 @@ pub enum Command {
     /// over by matching new faces to old ones (`crate::reimport::match_faces`: fingerprint
     /// first, then same kind and nearest within stated tolerances). A face that is not
     /// found is removed from the list; an item that loses all its faces is kept with an
-    /// empty list, which `Project::warnings` reports as "needs faces" (never deleted). It
+    /// empty list, which `Project::warnings` reports as "needs faces" (never deleted).
+    /// Edge ids of fixtures on CAD edges of the part are carried over the same way
+    /// (`crate::reimport::match_edges`); one that loses all its edges "needs edges". It
     /// stays valid, so the project can be saved; the solver refuses an empty target. A section
     /// cut on a flat face follows that face; if the face is gone it changes to a cutting
     /// plane at the old face's place. Sections listed in `sections` get their new edges
@@ -136,6 +141,9 @@ pub enum Command {
         step: StepFile,
         /// The faces of the new file.
         faces: Vec<Face>,
+        /// The CAD edges of the new file (may be empty when not known).
+        #[serde(default)]
+        edges: Vec<PartEdge>,
         /// New edges for sections of the part (may be empty).
         #[serde(default)]
         sections: Vec<SectionEdges>,
@@ -685,13 +693,19 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
     match cmd {
         Command::SetProjectName { name } => p.name = name.clone(),
         Command::SetDisplayUnits { units } => p.display_units = *units,
-        Command::AddPart { name, step, faces } => {
+        Command::AddPart {
+            name,
+            step,
+            faces,
+            edges,
+        } => {
             let id = PartId(p.allocate_id());
             p.parts.push(Part {
                 id,
                 name: name.clone(),
                 step: step.clone(),
                 faces: Arc::new(faces.clone()),
+                edges: Arc::new(edges.clone()),
             });
             fx.created.push(id.0);
         }
@@ -699,9 +713,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             part,
             step,
             faces,
+            edges,
             sections,
         } => {
-            fx.touched = crate::reimport::replace_part_geometry(p, *part, step, faces, sections)?;
+            fx.touched =
+                crate::reimport::replace_part_geometry(p, *part, step, faces, edges, sections)?;
         }
         Command::Rename { id, name } => rename(p, *id, name)?,
         Command::Delete { id } => delete(p, *id, fx)?,
@@ -1418,7 +1434,7 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     .map(|s| format!("section '{}'", s.name)),
             );
             v.extend(targets(
-                &|t| matches!(t, Target::Faces { part, .. } if part.0 == id),
+                &|t| matches!(t, Target::Faces { part, .. } | Target::PartEdges { part, .. } if part.0 == id),
             ));
             v.extend(
                 p.material_cells

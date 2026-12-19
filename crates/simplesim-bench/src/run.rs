@@ -355,8 +355,8 @@ fn geometry_bytes(case: &Case) -> Result<(String, Vec<u8>), BenchError> {
 }
 
 /// Builds the project of `case` through core commands: import the part, add the
-/// material, a study, the fixtures and the loads (faces picked from the imported face
-/// facts), as the app and the command line do.
+/// material, a study, the fixtures (faces picked from the imported face facts, CAD edges
+/// from the imported edge facts) and the loads, as the app and the command line do.
 pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
     case.check().map_err(|message| BenchError::Case {
         case: case.name.clone(),
@@ -391,6 +391,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
             name: case.name.clone(),
             step: StepFile::new(file_name, bytes),
             faces: imported.faces.clone(),
+            edges: imported.edges.clone(),
         },
     )?);
     let material = MaterialId(apply(
@@ -436,6 +437,19 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
                 study,
                 name: f.name.clone(),
                 target: Target::Faces { part, faces },
+                kind: f.kind.clone(),
+            },
+        )?;
+    }
+    for f in &case.part_edge_fixtures {
+        let edges = crate::case::resolve_part_edges(&imported.edges, &f.edges)
+            .map_err(|e| case_error(format!("fixture '{}': {e}", f.name)))?;
+        apply(
+            &mut s,
+            Command::AddFixture {
+                study,
+                name: f.name.clone(),
+                target: Target::PartEdges { part, edges },
                 kind: f.kind.clone(),
             },
         )?;
@@ -508,6 +522,7 @@ fn prepare_2d(
             name: case.name.clone(),
             step: StepFile::new(file_name, bytes),
             faces: faces.clone(),
+            edges: Vec::new(),
         },
     )?));
     let material = MaterialId(first(apply(

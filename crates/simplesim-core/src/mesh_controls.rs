@@ -14,6 +14,7 @@ use crate::model::{MeshControl, MeshRegion, MeshSettings, Project, Target};
 ///
 /// A control needs an element size above zero, a growth rate above 1, a sphere radius
 /// above zero and a box whose minimum corner is below its maximum corner in X, Y and Z.
+/// A control cannot be on edges of a 3D part (`Target::PartEdges`, a fixture target).
 pub fn mesh_control_problems(settings: &MeshSettings, who: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, c) in settings.controls.iter().enumerate() {
@@ -57,6 +58,13 @@ fn control_problems(c: &MeshControl, name: &str) -> Vec<String> {
                     "{name} needs a box whose smallest corner is below its largest corner in X, Y and Z."
                 ));
             }
+        }
+        MeshRegion::Target {
+            target: Target::PartEdges { .. },
+        } => {
+            out.push(format!(
+                "{name} is on edges of the part. A mesh control goes on faces, a sphere or a box."
+            ));
         }
         MeshRegion::Target { .. } => {}
     }

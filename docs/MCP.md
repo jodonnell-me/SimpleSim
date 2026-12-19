@@ -5,15 +5,16 @@ can set up and run studies. MCP is a standard way for an assistant to call tools
 
 - **Headless** (`simplesim-cli mcp`, built in M7, described below): full access, no window.
   Used for scripts, automated testing and benchmarks.
-- **In the app** (M7, tool set built; the connection comes next, see "In the app" below): an assistant connects to the running SimpleSim, can
-  **read** everything and **suggest** changes. Suggestions appear as pending changes in the
-  Agent tab with a ghost preview; the user clicks Apply or Reject. A run is a suggestion
-  too: the assistant asks, and the run starts only after Apply (owner decision 2026-12-19).
-  The assistant may also ask for a picture of the 3D view (read-only). It cannot move the
-  view (camera, plot, section, iso/clip): only the user does that.
+- **In the app** (M7, see "In the app" below): an assistant connects to the running
+  SimpleSim, can **read** everything and **suggest** changes. Suggestions appear as pending
+  changes in the Agent tab with a ghost preview; the user clicks Apply or Reject. A run is a
+  suggestion too: the assistant asks, and the run starts only after Apply (owner decision
+  2026-12-19). The assistant may also ask for a picture of the 3D view (read-only). It cannot
+  move the view (camera, plot, section, iso/clip): only the user does that.
 
 Nothing listens on the network. The headless server talks over the program's standard input
-and output only (CLAUDE.md rule 7).
+and output only. The app's connection uses a private local pipe, never a network port
+(CLAUDE.md rule 7).
 
 ## Protocol
 - JSON-RPC 2.0, one JSON message per line, on standard input (requests) and standard output
@@ -130,29 +131,156 @@ A tool that fails:
 (The numbers above only show the shape of the reply; they are not a benchmark.)
 
 ## In the app
-While SimpleSim is open, a connected assistant gets this tool set (`simplesim_mcp::live`). The
-protocol, error codes and reply shape `{ok, message, data}` are the same as headless. The
-assistant starts the helper program `simplesim-bridge` (no arguments), which talks to the open
-window through a private local pipe (Windows named pipe `\\.\pipe\simplesim-<user>`, a Unix
-socket on Linux; no network port). With SimpleSim closed the bridge answers tool calls with
-"SimpleSim is not open. Open SimpleSim and try again." The full setup text comes with the docs.
+While SimpleSim is open, an AI program (Claude Desktop, Claude Code) can connect to the
+window and use the tools below. The protocol, the error codes and the reply shape
+`{ok, message, data}` are the same as in the headless server.
 
-| Tool | What it does |
-|---|---|
-| `project_info`, `results_summary`, `sample_points`, `sample_path`, `section_forces`, `hot_spots` | Read, same arguments and replies as headless. Results are the window's latest; out-of-date results say so |
-| `app_status` | Open file, chosen study, display units, pending suggestions, questions |
-| `list_questions`, `read_question {id: "q1"}` | The user's "Questions for the AI"; reading one marks it read |
-| `list_suggestions` | Pending suggestions and the log (applied, run_started, rejected, failed, withdrawn, dropped) |
-| `view_picture` | A PNG of the 3D view as the user sees it (MCP image content, long side at most 1024 px) and a text line saying what it shows (study, plot and unit, deformed on/off and scale, section on/off). Read-only; errors in plain English (Compare, minimised, no answer in 10 s) |
-| `add_fixture`, `add_load`, `set_material`, `update_material`, `set_material_orientation`, `set_solver_settings`, `set_mesh`, `link_cell`, `copy_cell`, `unlink_cell`, `duplicate_study`, `apply_command` | Suggest: same arguments as headless plus `reason` (required) and `summary`. The change waits for Apply. Reply: `Suggested (s3): Add fixture 'Base'. Nothing changes until the user clicks Apply.` |
-| `run_study` | Suggests a run; it starts only after Apply |
-| `withdraw_suggestion {id: "s3"}` | Takes back the program's own pending suggestion |
+The AI program starts SimpleSim's helper program `simplesim-bridge` (no arguments). The
+bridge passes each message to the open window through a private local pipe (see "The pipe"
+below). Only one window at a time can hold the pipe.
 
-Not offered in the app: `project_new`, `project_open`, `project_save`, `import_part`, `undo`,
-`redo` (the user does those), and nothing that turns the camera or changes the plot, section,
-deformed shape or iso/clip.
+### What the AI may do
+- **Read freely.** The AI can read the project, the latest results, the list of your
+  questions and its own suggestions. Reading changes nothing.
+- **Suggest, never change.** Every change the AI wants is a pending suggestion. It has a
+  one-line summary, the AI's reason and a ghost preview in the 3D view. Nothing changes until
+  you click **Apply** (one normal undo step) or **Reject**. **Apply all** applies every
+  pending suggestion. Reject tells the AI no.
+- **Runs need Apply.** A run the AI asks for ("Run study 'Bracket'") is a suggestion. It
+  starts only after you click Apply. It can also wait in the "Run all" queue while another
+  run is going.
+- **Pictures.** `view_picture` gives a PNG of the 3D view exactly as you see it. It does not
+  turn the camera or change what is shown.
+- **It cannot move the view.** The AI cannot change the camera, the plot, the section, the
+  deformed shape or iso/clip. Only you change those.
+- **Not offered in the app:** `project_new`, `project_open`, `project_save`, `import_part`,
+  `undo` and `redo`. You do those yourself.
+- **Questions for the AI.** Right-click an item and choose **Ask AI about this**. Items: a
+  work tree item, a result plot, a warning or a hot spot. The item goes to the Agent tab's
+  "Questions for the AI" list, and the AI can read it. A ready-made question is also copied
+  to the clipboard, so you can paste it into Claude. The AI marks each question as read.
+  Remove a question with **Remove**.
 
-## Use it from Claude Desktop or Claude Code
+### Live tools
+Each suggest tool takes the same arguments as its headless tool (see the table above), plus
+`reason` (required: one line for you) and `summary?` (one line; the default says what the
+change does). Its reply is, for example: `Suggested (s3): Add fixture 'Base'. Nothing changes
+until the user clicks Apply.` Every number carries its unit.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `project_info` | – | Same as headless: describes the project. Changes nothing. |
+| `results_summary` | `study?` | Same as headless: the main results of the last run. Results are the window's latest; out-of-date results say so. |
+| `app_status` | – | What is open in SimpleSim: the file, the study you have chosen, the display units, how many of its suggestions wait for you and how many questions you have sent. Changes nothing. |
+| `sample_points` | `points`, `field?`, `study?` | Same as headless: a result at each point. Points outside the part have no value (null), never 0. A view: changes nothing. |
+| `sample_path` | `start` and `end`, or `points`, `count?`, `field?`, `study?` | Same as headless: a result along a straight line or a chain of points. Changes nothing. |
+| `section_forces` | `start`, `end`, `stations?`, `study?` | Same as headless: the force and moment carried across cuts along a line. Changes nothing. |
+| `hot_spots` | `field?`, `count?`, `separation?`, `smallest?`, `study?` | Same as headless: the highest (or lowest) values of a result, with their position. Changes nothing. |
+| `list_questions` | – | Your "Questions for the AI", and whether the AI has read each. Changes nothing. |
+| `read_question` | `id` (for example `"q1"`) | Reads one question in full (its details and data) and marks it as read for you. |
+| `list_suggestions` | – | Your pending suggestions, and the log: applied, run_started, rejected, failed (with why), withdrawn or dropped. Changes nothing. |
+| `view_picture` | – | A PNG of the 3D view as you see it now, with a text line that says what it shows (study, plot and unit, deformed shape on or off with its scale, section on or off). Read-only. |
+| `add_fixture` | as headless, plus `reason`, `summary?` | Suggests a fixture. Nothing changes until Apply. |
+| `add_load` | as headless, plus `reason`, `summary?` | Suggests a load. Nothing changes until Apply. |
+| `set_material` | as headless, plus `reason`, `summary?` | Suggests the study's material. Nothing changes until Apply. |
+| `update_material` | as headless, plus `reason`, `summary?` | Suggests new values for a material. Nothing changes until Apply. |
+| `set_material_orientation` | as headless, plus `reason`, `summary?` | Suggests the directions of an orthotropic material. Nothing changes until Apply. |
+| `set_solver_settings` | as headless, plus `reason`, `summary?` | Suggests what a run does when the part can move freely. Nothing changes until Apply. |
+| `set_mesh` | as headless, plus `reason`, `summary?` | Suggests mesh settings. Nothing changes until Apply. |
+| `link_cell` | as headless, plus `reason`, `summary?` | Suggests sharing a cell between two studies. Nothing changes until Apply. |
+| `copy_cell` | as headless, plus `reason`, `summary?` | Suggests giving a study its own copy of a cell. Nothing changes until Apply. |
+| `unlink_cell` | as headless, plus `reason`, `summary?` | Suggests that a study takes its own copy of a shared cell. Nothing changes until Apply. |
+| `duplicate_study` | as headless, plus `reason`, `summary?` | Suggests a new study like an existing one. Nothing changes until Apply. |
+| `apply_command` | as headless, plus `reason`, `summary?` | Suggests any change written as a core command. Nothing changes until Apply. |
+| `run_study` | `study?`, `reason`, `summary?` | Suggests a run. The run starts only when you click Apply. Read the results afterwards with `results_summary`. |
+| `withdraw_suggestion` | `id` (for example `"s3"`) | Takes back one of the AI's own suggestions that still waits for you. |
+
+The suggest tools' descriptions in the program start with "Suggests a change to the user:"
+and end with "Nothing changes until the user clicks Apply."
+
+### The Agent tab
+The **Agent** tab (in Simple and Advanced mode) shows:
+- the connection line: **"Claude connected"** (with a count when several programs are
+  connected), or **"No AI connected"**;
+- your pending suggestions, with Apply and Reject (a red badge shows how many are new);
+- the **log** of what happened, in order (applied, rejected, run started, could not apply,
+  withdrawn, dropped). An applied change has **Undo**, which works only on the newest step.
+  Ctrl+Z works too. A run has no Undo: it changes no setting;
+- **Questions for the AI**.
+
+When new suggestions arrive while the Agent tab is closed, a small note at the lower right
+says, for example, "Claude suggests 3 changes". Click it to open the tab. Nothing opens by
+itself.
+
+When no program is connected, the tab shows the panel **"How to connect Claude"** (below).
+
+### The bridge
+`simplesim-bridge` is a small program in the download, next to `simplesim.exe`. It passes
+requests from the AI program to SimpleSim and passes the replies back. It connects again for
+each request, so it works if you open SimpleSim after the AI program starts. If the window
+closes and opens again, the bridge connects to it again on the next request.
+
+With SimpleSim closed, the bridge answers itself:
+- `initialize`, `ping` and `tools/list` are answered as usual, so the AI program still sees
+  the tool list;
+- every tool call gets the reply "SimpleSim is not open. Open SimpleSim and try again."
+
+Other replies from the bridge:
+- "SimpleSim is busy — try again." The window did not answer within 30 seconds.
+- "SimpleSim closed before it answered. Check list_suggestions, then try again." The window
+  may have received a tool call that changes things (for example a suggestion) and did not
+  answer. The bridge never sends such a call twice, so a suggestion never appears twice. Check
+  `list_suggestions` before you try again.
+- "Another SimpleSim window is connected to the AI." Only one window can hold the pipe.
+
+The picture tool waits up to 10 seconds for the window. Its plain-English errors are: the
+view is in Compare mode, the window is minimised, and "no answer in 10 seconds".
+
+### The pipe
+The bridge and the window talk through a private local pipe. Nothing else can reach it, and
+it is never a network port, not even on localhost.
+- **Windows:** a named pipe `\\.\pipe\simplesim-<your Windows user name>`. It admits only your
+  user account and refuses clients from other computers.
+- **Linux:** a Unix socket named `simplesim.sock` in `$XDG_RUNTIME_DIR` (a folder only your
+  user can open). If that is not set, the socket is in `/tmp/simplesim-<your user id>/`, a
+  folder made with permissions 700.
+- **`SIMPLESIM_PIPE`:** an environment variable that sets another pipe name. Tests use it. Most
+  people never need it.
+
+### Connect Claude Desktop / Claude Code
+Open the **Agent** tab. When no program is connected, the panel **"How to connect Claude"**
+shows two boxes, each with a **Copy** button. The text below is what the tab shows, with the
+real folder of your SimpleSim program (here the example folder `C:\SimpleSim\`; the tab shows
+the folder where `simplesim.exe` is).
+
+1. Open Claude Desktop → Settings → Developer → Edit config (Claude Code: run the command in
+   step 2 in a terminal).
+2. Paste this inside `"mcpServers"` in that file (if the file is empty, paste the whole
+   block). It starts SimpleSim's small helper program; nothing uses the network:
+
+```json
+{
+  "mcpServers": {
+    "simplesim": { "command": "C:\\SimpleSim\\simplesim-bridge.exe" }
+  }
+}
+```
+
+   Claude Code, in a terminal:
+
+```
+claude mcp add simplesim -- "C:\SimpleSim\simplesim-bridge.exe"
+```
+
+3. Restart Claude. The line **"Claude connected"** turns green in the Agent tab.
+
+The menu names in step 1 and the config file location are **to be checked** against the
+current Claude documentation.
+
+Claude can read the model and suggest changes. It cannot change anything or start a run
+until you click Apply.
+
+## Headless server: use it from Claude Desktop or Claude Code
 SimpleSim needs Gmsh to read CAD files (see the install notes). Use the full path of
 `simplesim-cli`.
 

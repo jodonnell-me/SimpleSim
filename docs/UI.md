@@ -312,29 +312,42 @@ default; the orthotropic direction can also come from a picked edge or face).
 ## M7 — AI assistant
 Owner decisions 2026-12-19 (open question 10). Mock-ups:
 [suggestions](ui/m7-agent-suggestions-mockup.png) · [Ask AI](ui/m7-ask-ai-mockup.png); where
-they differ, this text wins.
-- **Agent** tab (Simple and Advanced mode): connection status ("Claude connected" / "No AI
-  connected"); when nothing is connected, a short "How to connect Claude" panel with the
-  settings line to copy (it starts SimpleSim's bridge program; no network port).
+they differ, this text wins. Pictures of the built tab: [not connected](screenshots/m7-agent-not-connected.png),
+[suggestions](screenshots/m7-agent-suggestions.png), [log](screenshots/m7-agent-log.png),
+[ghost preview](screenshots/m7-ghost.png), [Ask AI](screenshots/m7-ask-ai.png).
+- **Agent** tab (Simple and Advanced mode). Its top line is the connection status: **"Claude
+  connected"** (with a count when several programs are connected), **"No AI connected"**, or
+  "Another SimpleSim window is connected to the AI". When nothing is connected, a **"How to
+  connect Claude"** panel shows two text boxes, each with a **Copy** button: the settings text
+  for Claude Desktop and the command for Claude Code. The text starts SimpleSim's bridge program
+  (`simplesim-bridge`, next to `simplesim.exe`); nothing uses the network. Step 3 says to restart
+  Claude; the line **"Claude connected"** turns green when it has connected.
 - **Suggestions:** every change the AI asks for is a pending suggestion with a plain one-line
-  summary, Claude's reason (one line) and a ghost preview in the 3D view (click a suggestion
-  to see its ghost); **Apply**, **Reject**, **Apply all**. Apply is one normal undo step
-  and runs the same commands as the buttons. A run
-  the AI asks for is also a suggestion ("Run study 'Bracket'") and starts only after Apply.
-  New suggestions show a badge on the tab and a small toast; nothing pops open.
-- **Log:** applied and rejected suggestions in order; an applied change has **Undo** (the
-  normal undo, Ctrl+Z works too). A run has no Undo: it changes no setting.
+  summary, Claude's reason (one line) and a ghost preview in the 3D view. Click a suggestion to
+  see its ghost. **Apply** and **Reject** work on each suggestion; **Apply all** applies every
+  pending one. Apply is one normal undo step and runs the same commands as the buttons. A run
+  the AI asks for is also a suggestion ("Run study 'Bracket'") and starts only after Apply. If
+  a run is already going, it waits in the "Run all" queue.
+- **Toast:** when suggestions arrive while the Agent tab is closed, a small dark note at the
+  lower right says, for example, "Claude suggests 3 changes" (or "Claude suggests 1 change"). The
+  tab's badge shows how many are new. Clicking the note opens the Agent tab. The note goes away
+  by itself after a few seconds. Nothing else opens, and the tab does not switch by itself.
+- **Log:** what happened, in order: applied, rejected, run started, could not apply (with why),
+  withdrawn by Claude, dropped (with why). An applied change has **Undo**. Only the newest step can
+  be undone: an older entry's Undo is greyed out, with the hint "Undo the later changes first
+  (Ctrl+Z)". Undo is the normal Undo (Ctrl+Z works too). A run has no Undo: it changes no setting.
 - **3D view:** the AI can ask for a picture of the current view (read-only). It cannot move
   the view: the camera, plot, section, deformed shape and iso/clip change only when the user
   changes them (owner decision 2026-12-19).
 - **Questions for the AI:** right-click → **Ask AI about this** (on a work tree item, a
-  result plot, a warning or a hot spot) adds the item (with its details) to this list, which
-  the AI can read, and copies a ready-made plain-English question to the clipboard
-  ("Copied — paste it into Claude"). Each entry shows whether Claude has read it, and has
-  **Remove**.
+  result plot, a warning or a hot spot) adds the item (with its details) to the Agent tab's
+  "Questions for the AI" list, which the AI can read, and copies a ready-made plain-English
+  question to the clipboard. The toast then says "Copied — paste it into Claude" with the line
+  "Also added to Questions for the AI". Each entry shows whether Claude has read it ("Claude
+  has read it" or "not read yet") and has **Remove**.
 - Suggestions, questions and the log belong to the open window: they are not saved in the
-  project file. Times show as "2 min ago" (decided by Claude: no new dependency for clock
-  times).
+  project file. They are cleared when you start a new project or open another one. Times show
+  as "2 min ago" (decided by Claude: no new dependency for clock times).
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

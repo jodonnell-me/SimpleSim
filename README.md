@@ -13,6 +13,15 @@ through MCP to help set up studies and explain results.
 Double-click **`Update SimpleSim.cmd`** in this folder. It updates the folder and downloads
 the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
 
+## AI assistant (optional)
+
+You can connect an AI program, such as Claude Desktop or Claude Code, to the open SimpleSim
+window. The AI can read your project and results, and it can ask for changes. It cannot
+change anything on its own: every change it asks for waits in the **Agent** tab until you
+click Apply or Reject. The connection uses a private local pipe; nothing uses the network.
+The **Agent** tab shows the text to copy into the AI program's settings. See
+[MCP](docs/MCP.md) for the full list of what the AI may do.
+
 ## Documents
 
 | Document | What it covers |

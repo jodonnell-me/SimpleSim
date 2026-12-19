@@ -96,3 +96,52 @@ Decisions still to make. Claude adds to this list; the owner answers.
      Items already in a project always show, whatever the mode.
    - **Words:** Claude writes the tour and help texts; the owner reviews them in the program.
    - **Release:** one release, **0.8.0**. No new dependency.
+12. ~~**Release 1.0 (M9).**~~ Answered 2026-12-19:
+   - **Polish for 1.0:** (a) menus and hover texts: the Plot ▾ menu offers only plots that fit
+     the study (no 2D-only plots in a 3D study and the reverse); the older hover texts in the
+     set-up editors, Measure, Compare, the Materials tab, the Diagram window and the Results tab
+     buttons move to the tooltip table with "F1: learn more"; the "Studies" heading is no longer
+     clipped. (b) Result extras: the hot-spot list can also show the most negative values; iso
+     lines in 2D studies; the solve check also checks moment balance. (c) 3D view details: max/min
+     pins hide when the section cuts their point away; mesh lines on the section cut face;
+     Wireframe + section draws the cap; the flat 2D view draws the symmetry axis.
+     **Waits until after 1.0:** checking the "to be checked" book citations (the books cannot be
+     read here; no mark is removed unless someone reads the source), and the other known
+     follow-ups in `docs/STATUS.md`.
+   - **Performance:** goal "everyday models faster" (up to about 500 000 unknowns), best effort,
+     no fixed number. Measure first, then speed up the slow parts **on one core**, results
+     unchanged (proven by the benchmarks and the scoreboard). **No multi-core changes** for 1.0
+     (meshing, building the equations and stress recovery stay on one core; the solve already
+     uses all cores). **No change for very big models** (memory use as it is; no approximate
+     solver).
+   - **Portable Windows zip:** the program, the command-line tool, the AI bridge, the examples
+     with a sample part, the Gmsh library with its licence, README, LICENSE, CHANGELOG, a short
+     "Read me first.txt", the release notes, **the Gmsh source code inside the zip** (and still
+     attached to the release), `THIRD-PARTY-LICENSES.txt` and an **update script** (all of this already in the 0.9.0 zip).
+   - **Update script in the zip:** it **asks each time** which build to download: the newest
+     release or the rolling latest build. It asks before replacing and never runs by itself (the
+     program itself never goes online, rule 7). The owner's own `Update SimpleSim.cmd` in
+     `c:\dev\SimpleSim` stays.
+   - **Settings, own materials and recovery copies** stay in the user folder
+     (`%APPDATA%\SimpleSim`), as now.
+   - **Autosave / crash recovery "verified"** = automated tests on Linux and Windows (CI) plus a
+     written hand-check list the owner can follow. Cases: a never-saved project and a saved one
+     (the user's own .ssim file is never written over); "Don't restore" removes the copy, a
+     normal close removes it, a project with no changes leaves no copy. (Forced close while
+     editing or during a run was not chosen as a required case; the automated tests still leave a
+     copy behind the way a crash does, to test the restore offer.)
+   - **Version text:** an **About SimpleSim** entry in the Help window (version, build date,
+     licence GPL-2.0-or-later, Gmsh version and licence, where the source code is, the
+     third-party licences list) **and** the version in the title bar ("SimpleSim 0.9.0 – project
+     name"; it always shows the current version).
+   - **Third-party licences:** a list made automatically from the project's library list (a
+     small script, no new program dependency), shipped as `THIRD-PARTY-LICENSES.txt`; the About
+     window shows it.
+   - **README and release notes:** README rewritten for users first (what SimpleSim does,
+     download, first steps, accuracy, the AI bridge, licence), developer notes lower down; plain
+     English release notes (for 0.9.0 now; the 1.0.0 notes wait for the owner) with what SimpleSim does, what is not in 1.0 (the "After 1.0" list)
+     and known limits.
+   - **Release:** a **0.9.0 test release** first (all the work above), the owner tries it. Then
+     **stop**: the owner expects many things to work on after 0.9.0, so 1.0.0 is **not**
+     prepared now (owner message 2026-12-19). The owner's list of fixes after trying 0.9.0 comes
+     first; 1.0.0 follows when the owner says so.

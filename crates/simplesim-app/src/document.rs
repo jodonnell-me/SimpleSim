@@ -121,6 +121,17 @@ impl Document {
         self.session.project()
     }
 
+    /// The project and its undo history.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// The project and its undo history, for code that applies or undoes whole steps
+    /// itself (the AI assistant's Apply and log Undo). Changes still go through commands.
+    pub fn session_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+
     /// Applies a command (undoable).
     pub fn apply(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
         self.session.apply(cmd)

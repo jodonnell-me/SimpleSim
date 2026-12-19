@@ -12,8 +12,18 @@
 //! then point the study at it) can be applied as a **group** with [`Session::apply_group`]:
 //! they succeed or fail together and undo/redo as one step.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::command::{Command, CommandError, Outcome, apply_command};
 use crate::model::Project;
+
+/// Serial numbers for undo steps, unique within the process (across sessions), so a step
+/// recorded elsewhere (e.g. the assistant's log) can never be mistaken for a later one.
+static NEXT_STEP: AtomicU64 = AtomicU64::new(1);
+
+fn new_step() -> u64 {
+    NEXT_STEP.fetch_add(1, Ordering::Relaxed)
+}
 
 struct Entry {
     /// The project as it was before the command(s).
@@ -24,6 +34,8 @@ struct Entry {
     /// True for a group: its label is kept on redo (a single command's label is
     /// rebuilt from the project, so it shows current names).
     grouped: bool,
+    /// Serial number of this step (kept through undo and redo).
+    step: u64,
 }
 
 /// An undone step waiting to be redone.
@@ -31,6 +43,7 @@ struct Redo {
     commands: Vec<Command>,
     description: String,
     grouped: bool,
+    step: u64,
 }
 
 /// Applies the commands of a group; see [`Session::apply_group`].
@@ -107,6 +120,7 @@ impl Session {
             commands: vec![cmd],
             description: outcome.description.clone(),
             grouped: false,
+            step: new_step(),
         });
         self.redo.clear();
         Ok(outcome)
@@ -141,6 +155,7 @@ impl Session {
             commands: group.commands,
             description: description.into(),
             grouped: true,
+            step: new_step(),
         });
         self.redo.clear();
         Ok(value)
@@ -161,6 +176,7 @@ impl Session {
             commands: entry.commands,
             description: entry.description.clone(),
             grouped: entry.grouped,
+            step: entry.step,
         });
         Some(entry.description)
     }
@@ -184,6 +200,7 @@ impl Session {
             commands: step.commands,
             description: description.clone(),
             grouped: step.grouped,
+            step: step.step,
         });
         Some(description)
     }
@@ -206,6 +223,18 @@ impl Session {
     /// Label of the command that redo would re-apply.
     pub fn redo_description(&self) -> Option<&str> {
         self.redo.last().map(|r| r.description.as_str())
+    }
+
+    /// How many steps undo can reverse (the length of the undo history).
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Serial number of the newest undo step, if any. Every applied command or group gets
+    /// a new number, unique within the program; undo followed by redo keeps the number.
+    /// Use it to check that a step you made is still the one undo would reverse.
+    pub fn last_step(&self) -> Option<u64> {
+        self.undo.last().map(|e| e.step)
     }
 
     /// True if the project differs from the last saved or opened state (by undo position).

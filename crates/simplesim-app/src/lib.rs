@@ -6,6 +6,7 @@
 //! the toolbar contents) are plain functions and are unit-tested.
 
 pub mod actions;
+pub mod agent;
 pub mod app;
 pub mod args;
 pub mod auto_rerun;

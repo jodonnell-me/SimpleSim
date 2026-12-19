@@ -1,0 +1,15 @@
+{
+  "id": "pressure-tube",
+  "title": "Pressure tube",
+  "summary": "A thick steel tube with pressure inside the bore.",
+  "steps": [
+    { "target": "viewport", "text": "This is a thick steel tube. Pressure acts inside the bore, the hole through the tube. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The tube is made of steel. Click here to see it or to change it." },
+    { "target": "menu.fixture", "text": "Fixture. The base of the tube is fixed. It cannot move." },
+    { "target": "menu.load", "text": "Load. A pressure pushes on the wall of the bore. A pressure is a force that is spread over a surface." },
+    { "target": "action.mesh", "text": "Mesh. The solver cuts the tube into small elements. Click Mesh to see them." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. Choose von Mises stress. In a thick tube, the stress is highest at the inside wall." },
+    { "target": "action.toggle-section", "text": "Section. This button cuts the tube with a flat plane. You can then look at the stress inside the wall." }
+  ]
+}

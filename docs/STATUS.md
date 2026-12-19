@@ -69,6 +69,23 @@ size). Open points: the help text must be updated when #216 (Simple mode) change
 hides; the units page says the window has no switch for the display units (true today);
 Scale and Transparency buttons are greyed and left out of the pages.
 
+M8 #219 (guided tours, show and tell): `crate::tour` (`mod.rs` engine, `data.rs` files, `view.rs`
+box). One JSON file per example in `crates/simplesim-app/tours/<example-id>.json`
+(`{id, title, summary, steps:[{target, text}]}`; `target` is a `ui_help` id, `"viewport"`,
+`"right-panel"` or null for a centred box). `build.rs` lists the folder, so the tour of a new
+example (NAFEMS LE10 later) is one new file; a test fails for a manifest example without one.
+`tour::start_for_example(app, id) -> bool` starts a tour at step 1; `app.tour: TourState`
+(`start`, `go_next`, `go_back`, `close`, `current`). `tour::frame(app, ctx)` runs after the panels and
+reads `ui_help::anchor`; a target that is not drawn (Simple mode, closed panel) gives a centred
+box with "(this button is not shown now)". Keys (Esc, right arrow / Enter, left arrow) work only
+while the pointer is over the box (`tour::keys` runs before the window's shortcuts; focus on a tour
+button is released when the pointer leaves). A tour changes nothing in the project and does not
+move the camera. Opening an example (`open_example`) starts its tour; opening any other project
+ends it. The help window has a "Tours" entry above the pages; "Show me" goes through
+`request_start_action(OpenExample)` ("Save changes?" first). Open point: the NAFEMS LE10 tour is
+one new file `tours/<id>.json` once its example is on main. Pictures:
+`docs/screenshots/m8-tour-*.png`.
+
 M8 #218 (tooltips, F1 help and button anchors): `crate::ui_help` has one table
 (`ui_help::TABLE: &[UiInfo { id, tooltip, help_page }]`, `ui_help::info(id)`) for the toolbar
 commands and menus, every plot, the quick-access row, the heads-up buttons, the right-panel
@@ -95,9 +112,37 @@ help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): exa
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
 Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
+M8 #227 part 2 of 2 (the editor): the Fixed support and Prescribed displacement editors pick
+faces or CAD edges (`editors::part_edges`: `EdgeReader` in `Setup::part_edges` reads
+`simplesim_mesh::topology` on a thread and hands the 3D view the Measure overlay without
+corners; `part_edges::{frame, picked, target_of, edges_of, draw_picked}`, `HINT` "Click faces
+or edges", `PICK_SOMETHING`, `NOT_BOTH`; `Editor::edge_picks()`; `FixtureEditor::edges` and
+`FixtureKindEditor::edges` with `picks_edges()`). `ViewEvent::MeasureClick` has `hide` (Alt),
+so Alt-click still hides a face while edges are drawn. Symbols along the edge (start, middle,
+end from `Part::edges`). Screenshot hook `SIMPLESIM_EDITOR=edge` (a set movement Z = 0 on the
+longest edge nearest mid-height, side view, edges drawn): `docs/screenshots/m8-edge-support.png`
+(LE10 from `simplesim-bench save --case nafems-le10`). App tests drive the same click event
+the 3D view sends (`editors::part_edges::tests`). A part from a format 4 file (no
+`Part::edges`): edges are read from the stored STEP bytes and can be picked; the editor shows
+`part_edges::OLD_FILE_NOTE` (symbols appear after "Replace with a newer STEP file…").
+M8 #217 (Start page): the Start page fills the 3D view area (`layout::start_page::show`, drawn
+instead of `layout::viewport::show` while `app.start.open`). It is open at every start without a
+file (`SimpleSimApp::new` closes it when a file is given), the Home button toggles it
+(`toggle_start_page`), Esc closes it. State and button logic: `crate::start` (`StartState`,
+`ExamplesList::{Ready, NotFound, Broken}`, `load_examples`, `StartAction`,
+`request_start_action` (asks "Save changes?" through `Discard::Start` only when the project has
+changes), `open_recent`, `open_example(id)`, `install_document`). `Document::from_example(project,
+title)` is an unsaved copy named "Title (example)" (no path, counts as changed). Recent list:
+`UiSettings::recent_projects` (`RecentProject { path, when }`, `note_recent`, `remove_recent`,
+`MAX_RECENT = 8`), noted on open and save. Card pictures are read by `crate::png_picture::decode`
+(ordinary 8-bit RGB/RGBA PNGs without interlacing; no new dependency). Hook for the tours issue: the one-line stub
+`SimpleSimApp::start_tour_for_example(&mut self, id)` in `start.rs`, called after an example
+opens. Later clean-up: one shared inflater (core `test_png.rs`, app `png_picture.rs` and core `deflate` tests hold separate copies of the tables). "New from STEP…" asks for the file first, so a cancelled dialog leaves the page and project as they were. Open points: the 3D-view export is not blocked while the page is open; the page has no
+tooltips yet (#218).
+Picture: `docs/screenshots/m8-start-page.png`.
+
 M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
-solver, file format, MCP and benchmark. The fixture editor's edge picking, symbols along
-the edge and the screenshot follow in part 2.
+solver, file format, MCP and benchmark.
 - Core: `PartEdgeId(u32)` (the CAD reader's curve number), `PartEdge { id, kind: EdgeKind,
   length, start, end, midpoint, fingerprint }`, `Part::edges: Arc<Vec<PartEdge>>` (serde
   default; empty = not known), `Part::edge(id)`, `Target::PartEdges { part, edges }`.

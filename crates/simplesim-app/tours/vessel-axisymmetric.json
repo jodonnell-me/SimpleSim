@@ -1,0 +1,14 @@
+{
+  "id": "vessel-axisymmetric",
+  "title": "Pressure vessel (spun)",
+  "summary": "A round vessel with a domed end, drawn as one wall section spun around its axis.",
+  "steps": [
+    { "target": "viewport", "text": "This is a round vessel with a domed end. You see one section of its wall. SimpleSim spins this section around the axis. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The vessel is made of steel. Click here to see it or to change it." },
+    { "target": "menu.fixture", "text": "Fixture. The vessel rests on its base edge. A roller lets the edge slide along itself but not move into the base." },
+    { "target": "menu.load", "text": "Load. Pressure acts on the inside edges of the wall. It pushes the wall outward." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. A spun study is fast. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. A round part has extra plots. Hoop stress is the stress around the axis. Radial stress and axial stress are also there." },
+    { "target": "heads.spin", "text": "Spin into 3D. This button spins the wall section around its axis to show the whole vessel. It changes the view only." }
+  ]
+}

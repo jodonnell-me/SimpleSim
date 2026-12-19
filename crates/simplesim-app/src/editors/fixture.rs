@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 
 use egui::Ui;
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, Fixture, FixtureId, FixtureKind, PartId, Project, Study, Target,
+    Command, FaceGroupId, FaceId, Fixture, FixtureId, FixtureKind, PartEdgeId, PartId, Project,
+    Study, Target,
 };
 
-use super::face_group;
 use super::{Click, Verdict, fixture_names, header, next_name};
+use super::{face_group, part_edges};
 
 /// Which support the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,10 @@ pub struct FixtureEditor {
     pub faces: BTreeSet<FaceId>,
     /// A face group of the part to use instead of the picked faces, if chosen.
     pub group: Option<FaceGroupId>,
+    /// The picked CAD edges of the part (a Fixed support along a line; not for a roller).
+    pub edges: BTreeSet<PartEdgeId>,
+    /// "Reading the part's edges…" or why they cannot be picked, set each frame.
+    pub edges_note: Option<String>,
 }
 
 impl FixtureEditor {
@@ -99,11 +104,13 @@ impl FixtureEditor {
             name: next_name(support.base_name(), taken.iter().map(String::as_str)),
             faces: BTreeSet::new(),
             group: None,
+            edges: BTreeSet::new(),
+            edges_note: None,
         }
     }
 
     /// The editor for an existing fixture. `None` if the fixture is not a Fixed or Roller
-    /// support on faces or a face group (other kinds are edited in a later version).
+    /// support on faces or a face group, or a Fixed support on edges of the part.
     pub fn edit(project: &Project, _study: &Study, fixture: &Fixture) -> Option<Self> {
         let support = SupportType::from_kind(&fixture.kind)?;
         let (part, faces, group) = match &fixture.target {
@@ -111,6 +118,9 @@ impl FixtureEditor {
             Target::FaceGroup { group } => {
                 let g = project.face_group(*group)?;
                 (g.part, BTreeSet::new(), Some(*group))
+            }
+            Target::PartEdges { part, .. } if support == SupportType::Fixed => {
+                (*part, BTreeSet::new(), None)
             }
             _ => return None,
         };
@@ -121,15 +131,26 @@ impl FixtureEditor {
             name: fixture.name.clone(),
             faces,
             group,
+            edges: part_edges::edges_of(&fixture.target),
+            edges_note: None,
         })
     }
 
+    /// True when this editor may pick CAD edges (a Fixed support; a roller needs faces).
+    pub fn picks_edges(&self) -> bool {
+        self.support == SupportType::Fixed
+    }
+
     /// The command OK applies: `AddFixture` for a new fixture, `UpdateFixture` for an
-    /// existing one. Refused (with the reason) until at least one face is picked or a face
-    /// group is chosen.
+    /// existing one. Refused (with the reason) until at least one face or edge is picked
+    /// or a face group is chosen, and when faces and edges are both picked.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
         let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = face_group::target_of(project, part, &self.faces, self.group)?;
+        let target = if self.picks_edges() {
+            part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+        } else {
+            face_group::target_of(project, part, &self.faces, self.group)?
+        };
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the fixture a name.".into());
@@ -174,6 +195,9 @@ pub fn draw(
         &mut editor.group,
         ui,
     );
+    if editor.picks_edges() {
+        part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
+    }
     click
 }
 
@@ -218,7 +242,7 @@ mod tests {
         assert_eq!(editor.name, "Fixed 1");
         assert_eq!(
             editor.command(doc.project(), study),
-            Err("Pick at least one face in the 3D view.".to_owned())
+            Err(part_edges::PICK_SOMETHING.to_owned())
         );
         editor.faces.insert(FaceId(1));
         assert!(matches!(editor.command(doc.project(), study), Ok(Some(_))));

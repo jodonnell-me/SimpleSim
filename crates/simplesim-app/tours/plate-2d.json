@@ -1,0 +1,14 @@
+{
+  "id": "plate-2d",
+  "title": "Plate with a hole (flat)",
+  "summary": "The same plate as a flat 2D study (plane stress): fast, with the same stress peak.",
+  "steps": [
+    { "target": "viewport", "text": "This is a flat 2D study of the plate with a hole. It is a plane stress study: it models a thin plate. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The plate is made of steel. Click here to see it or to change it." },
+    { "target": "menu.fixture", "text": "Fixture. In a 2D study you fix an edge, not a face. One end edge of the plate is fixed." },
+    { "target": "menu.load", "text": "Load. A force pulls on the opposite end edge. The edge has a name in the edge groups." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. A 2D study is fast. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. Choose von Mises stress. The stress is highest next to the hole, as in the 3D plate." },
+    { "target": "heads.spin", "text": "Spin into 3D. This button turns the flat result into a 3D picture. It changes the view only." }
+  ]
+}

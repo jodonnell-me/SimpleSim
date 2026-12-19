@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Eight example projects**, ready to run, in the `examples` folder of the download: bracket,
+  plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
+  Compare), NAFEMS LE10 thick plate, the plate as a flat 2D study (plane stress) and a pressure
+  vessel as a spun 2D study (axisymmetric). Each has a material, supports, a load and a mesh
+  already set: open it and press Run. (The Start page that lists them comes next.)
 - The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
 
 ## v0.7.0 — M7 AI assistant (2026-12-19)

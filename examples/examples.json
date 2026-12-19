@@ -1,0 +1,66 @@
+[
+  {
+    "id": "bracket",
+    "title": "Bracket",
+    "summary": "An L-shaped steel bracket, fixed at its base and pushed down on one pad.",
+    "file": "bracket.ssim",
+    "picture": "bracket.png",
+    "kind": "3D"
+  },
+  {
+    "id": "plate-with-hole",
+    "title": "Plate with a hole",
+    "summary": "A steel plate with a round hole, held at one end and pulled at the other.",
+    "file": "plate-with-hole.ssim",
+    "picture": "plate-with-hole.png",
+    "kind": "3D"
+  },
+  {
+    "id": "shaft-torsion",
+    "title": "Shaft in torsion",
+    "summary": "A round steel shaft held at one end and twisted at the other.",
+    "file": "shaft-torsion.ssim",
+    "picture": "shaft-torsion.png",
+    "kind": "3D"
+  },
+  {
+    "id": "pressure-tube",
+    "title": "Pressure tube",
+    "summary": "A thick steel tube with pressure inside the bore.",
+    "file": "pressure-tube.ssim",
+    "picture": "pressure-tube.png",
+    "kind": "3D"
+  },
+  {
+    "id": "two-study-compare",
+    "title": "Steel or aluminium",
+    "summary": "The same bracket in steel and in aluminium, ready for Compare.",
+    "file": "two-study-compare.ssim",
+    "picture": "two-study-compare.png",
+    "kind": "Compare"
+  },
+  {
+    "id": "nafems-le10",
+    "title": "NAFEMS LE10 thick plate",
+    "summary": "The thick elliptic plate of the NAFEMS benchmark LE10, pressed down by 1 MPa (outer wall held in Z).",
+    "file": "nafems-le10.ssim",
+    "picture": "nafems-le10.png",
+    "kind": "3D"
+  },
+  {
+    "id": "plate-2d",
+    "title": "Plate with a hole (flat)",
+    "summary": "The same plate as a flat 2D study (plane stress): fast, with the same stress peak.",
+    "file": "plate-2d.ssim",
+    "picture": "plate-2d.png",
+    "kind": "2D plane stress"
+  },
+  {
+    "id": "vessel-axisymmetric",
+    "title": "Pressure vessel (spun)",
+    "summary": "A round vessel with a domed end, drawn as one wall section spun around its axis.",
+    "file": "vessel-axisymmetric.ssim",
+    "picture": "vessel-axisymmetric.png",
+    "kind": "2D axisymmetric"
+  }
+]

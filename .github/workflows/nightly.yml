@@ -56,6 +56,14 @@ jobs:
         if: always()
         continue-on-error: true
         run: cargo run --release -p simplesim-bench -- speed --json bench-speed.json
+      # The eight example projects (issue #214): every one meshes and solves with all solve
+      # checks OK; the run times are printed. Not run on pull requests (too slow for the PR
+      # level). Continues on failure; the job fails at the end.
+      - name: Example projects run
+        id: examples
+        if: always()
+        continue-on-error: true
+        run: cargo test --release -p simplesim-cli --test examples -- --ignored --nocapture
       # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
       - name: Last night's speed results (for the 15 % check)
         if: always()
@@ -149,7 +157,7 @@ jobs:
             bench-speed.json
           retention-days: 90
       - name: Fail the job when a gate failed or a run did not finish
-        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure'
+        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
           exit 1

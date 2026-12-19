@@ -153,7 +153,9 @@ tetrahedron uses, and the new edge-line reading refused the whole mesh. Now only
 bounding the solid's faces are part edges and get edge lines (`import::solid_curves`), edge
 lines are built leniently (an odd curve is left out, never a mesh failure), and the solver
 refuses, naming the edge, a support on an edge without mesh segments (no used edge is
-dropped silently). `mh-twisted-*` pass their nightly gates again with the same numbers.
+dropped silently). `mh-twisted-*` pass their nightly gates again with the same numbers. The fixture
+editor's edge overlay reads `simplesim_mesh::solid_topology` (only the solid's curves and
+corners), so loose curves are never offered; the Measure tool keeps `topology` (every curve).
 
 M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
 solver, file format, MCP and benchmark.

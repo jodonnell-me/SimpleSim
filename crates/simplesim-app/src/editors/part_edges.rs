@@ -2,7 +2,8 @@
 //! "M8 — supports on edges"). The Fixed support and Prescribed displacement editors
 //! pick faces **or** CAD edges: while one of them is open on a 3D part, the part's edges
 //! are read on another thread (as in the Measure tool and the material direction editor)
-//! and drawn over the part; a click on an edge adds it, a second click removes it. Faces
+//! and drawn over the part — only the solid's own edges (`simplesim_mesh::solid_topology`),
+//! never loose sketch curves of the CAD file, which no support can hold; a click on an edge adds it, a second click removes it. Faces
 //! are picked as before. One fixture holds faces or edges, not both.
 
 use std::collections::BTreeSet;
@@ -152,7 +153,8 @@ impl EdgeReader {
             let spawned = std::thread::Builder::new()
                 .name("fixture-edges".into())
                 .spawn(move || {
-                    let _ = tx.send(simplesim_mesh::topology(&copy).map_err(|e| e.to_string()));
+                    let _ =
+                        tx.send(simplesim_mesh::solid_topology(&copy).map_err(|e| e.to_string()));
                 });
             self.state = match spawned {
                 Ok(_) => State::Loading(rx),
@@ -504,6 +506,59 @@ mod tests {
             &app.doc.project().fixture_cells[0].fixtures[0].target,
             Target::PartEdges { edges, .. } if *edges == vec![edge]
         ));
+    }
+
+    /// The twisted beam's STEP file also holds the 19 loft sections as loose lines (76
+    /// curves that are not part of the solid). The editor offers only the solid's own 12
+    /// edges, exactly the part's stored edges, so it never offers an edge a support
+    /// cannot hold.
+    #[test]
+    fn loose_curves_of_the_cad_file_are_not_offered() {
+        if !gmsh() {
+            return;
+        }
+        let _idle = crate::testing::WaitForGmsh;
+        let bytes = build_step(&Solid::twisted_bar(
+            1200.0,
+            110.0,
+            32.0,
+            std::f64::consts::FRAC_PI_2,
+            18,
+        ))
+        .unwrap();
+        let imported = import_cad("twisted.step", &bytes).unwrap();
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        let part = crate::import::add_part_with_edges(
+            &mut app.doc,
+            "twisted.step",
+            bytes,
+            imported.faces,
+            imported.edges.clone(),
+        )
+        .unwrap();
+        app.parts.insert_ready(
+            app.doc.project(),
+            part,
+            std::sync::Arc::new(imported.display),
+        );
+        // The file really has loose curves: the Measure tool's list is longer.
+        let all = simplesim_mesh::topology(&app.doc.project().parts[0]).unwrap();
+        assert!(all.edges.len() > 12, "{}", all.edges.len());
+        let ctx = egui::Context::default();
+        assert!(crate::editors::handle_action(&mut app, Action::AddFixed));
+        until_edges_shown(&mut app, &ctx);
+        let offered: BTreeSet<u32> = app
+            .view
+            .measure
+            .as_ref()
+            .unwrap()
+            .edges
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        let stored: BTreeSet<u32> = imported.edges.iter().map(|e| e.id.0).collect();
+        assert_eq!(stored.len(), 12);
+        assert_eq!(offered, stored);
     }
 
     #[test]

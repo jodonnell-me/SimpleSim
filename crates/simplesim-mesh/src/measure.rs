@@ -370,6 +370,26 @@ pub fn topology(part: &Part) -> Result<CadTopology, MeshError> {
     })
 }
 
+/// Like [`topology`], but only the CAD edges of the solid itself (the curves that bound
+/// its faces) and their corners: loose curves a STEP file may also hold (sketch lines,
+/// the sections a loft was made from) are left out. Supports pick from this, since a
+/// loose curve is not an edge of the part. Needs Gmsh.
+pub fn solid_topology(part: &Part) -> Result<CadTopology, MeshError> {
+    with_solid(part, |s, volume| {
+        let mut out = CadTopology::default();
+        for tag in crate::import::solid_curves(s, volume)? {
+            let edge = read_edge(s, tag)?;
+            for v in &edge.vertices {
+                if !out.vertices.iter().any(|x| x.id == *v) {
+                    out.vertices.push(read_vertex(s, *v as i32)?);
+                }
+            }
+            out.edges.push(edge);
+        }
+        Ok(out)
+    })
+}
+
 /// A direction that angles are measured from.
 #[derive(Clone, Copy)]
 enum Dir {

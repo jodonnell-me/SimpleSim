@@ -332,7 +332,7 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
                 .project()
                 .part(*id)
                 .ok_or("The study has no part.")?;
-            let topology = simplesim_mesh::topology(shown).map_err(|e| e.to_string())?;
+            let topology = simplesim_mesh::solid_topology(shown).map_err(|e| e.to_string())?;
             let mut o = crate::measure::overlay::Overlay::new(*id, &topology, d.radius);
             o.vertices.clear();
             o.picked = picked

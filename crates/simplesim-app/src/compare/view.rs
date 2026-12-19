@@ -207,7 +207,7 @@ pub struct BarClicks {
 }
 
 /// The bar's model for the app as it is now.
-fn bar_model(app: &SimpleSimApp) -> BarModel {
+pub(crate) fn bar_model(app: &SimpleSimApp) -> BarModel {
     let project = app.doc.project();
     let compare = &app.compare;
     BarModel {
@@ -217,7 +217,10 @@ fn bar_model(app: &SimpleSimApp) -> BarModel {
             .map(|s| (s.id, s.name.clone(), compare.ticked().contains(&s.id)))
             .collect(),
         plot: compare.plot(),
-        plots: compare.plots(project, &app.store, app.results.criterion()),
+        plots: crate::simple_mode::visible_plots(
+            app.settings.mode,
+            &compare.plots(project, &app.store, app.results.criterion()),
+        ),
         scale: compare
             .shared_range
             .map(|r| scale::scale_text(compare.plot(), r)),

@@ -370,7 +370,7 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   ready to run, as a new unsaved copy. The shipped file is never changed. Press **Run** to solve
   it.
 - **Tours** (show and tell): a small box with an arrow points at one button or area at a time.
-  The box shows "Step 2 of 7", a short text, **Back**, **Next** and **Close**. The tour does not
+  The box shows the tour name and "step 2 of 7", a short text, **Back**, **Next** and **Close**. The tour does not
   wait for you to do the step. A tour changes nothing in the project and does not move the camera.
   An example's tour starts when the example opens. The **Tours** entry at the top of the
   help window lists every tour, with a **Show me** button for each.
@@ -391,7 +391,7 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   load from the Fixture ▾ and Load ▾ menus, the shortcut box and the search. It also hides the
   principal, Tresca, strain and mesh-quality plots from the Plot ▾ menu and the Results tab. Each
   menu with hidden items ends with a grey "More in Advanced mode". The right-click menu on a face
-  offers only Fixed, Force and Measure, so it has nothing to hide. Items already in a project
+  has no Advanced-only entries, so it has nothing to hide. Items already in a project
   always show and can be edited, whatever the mode. If a hidden plot is on screen when you
   switch to Simple mode, the view changes to von Mises.
 - **Supports on edges** (issue #227; owner decision 2026-12-19, so NAFEMS LE10 is held as in

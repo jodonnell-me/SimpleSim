@@ -13,6 +13,15 @@ through MCP to help set up studies and explain results.
 Double-click **`Update SimpleSim.cmd`** in this folder. It updates the folder and downloads
 the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
 
+## Examples and help
+
+The **Start page** opens when SimpleSim starts without a file. It lists your recent projects
+and seven example projects: Bracket, Plate with a hole, Shaft in torsion, Pressure tube,
+Steel or aluminium, Plate with a hole (flat) and Pressure vessel (spun). Each example opens
+ready to run, as a new copy. Guided tours point at the buttons one at a time. Hover over a
+button to see what it does, and press **F1** for its help page. The **help window** (the
+question-mark button, or F1) holds offline help pages with a search box.
+
 ## AI assistant (optional)
 
 You can connect an AI program, such as Claude Desktop or Claude Code, to the open SimpleSim

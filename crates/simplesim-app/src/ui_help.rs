@@ -361,6 +361,51 @@ pub const TABLE: &[UiInfo] = &[
         Some("plots"),
     ),
     e(
+        "plot.displacement-x",
+        "Displacement in X: how far each point moves along X (negative means towards -X).",
+        Some("plots"),
+    ),
+    e(
+        "plot.displacement-y",
+        "Displacement in Y: how far each point moves along Y (negative means towards -Y).",
+        Some("plots"),
+    ),
+    e(
+        "plot.displacement-z",
+        "Displacement in Z: how far each point moves along Z (negative means down).",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-x",
+        "Stress in X: the pull (positive) or push (negative) along X.",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-y",
+        "Stress in Y: the pull (positive) or push (negative) along Y.",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-z",
+        "Stress in Z: the pull (positive) or push (negative) along Z.",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-xy",
+        "Shear stress XY: the sliding stress between the X and Y directions.",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-yz",
+        "Shear stress YZ: the sliding stress between the Y and Z directions.",
+        Some("plots"),
+    ),
+    e(
+        "plot.stress-zx",
+        "Shear stress ZX: the sliding stress between the Z and X directions.",
+        Some("plots"),
+    ),
+    e(
         "plot.principal-p1",
         "Principal stress P1: the largest stress at each point. The largest pull.",
         Some("plots"),
@@ -708,6 +753,15 @@ pub fn plot_id(plot: Plot) -> UiId {
     match plot {
         Plot::VonMises => "plot.von-mises",
         Plot::Displacement => "plot.displacement",
+        Plot::DisplacementX => "plot.displacement-x",
+        Plot::DisplacementY => "plot.displacement-y",
+        Plot::DisplacementZ => "plot.displacement-z",
+        Plot::StressX => "plot.stress-x",
+        Plot::StressY => "plot.stress-y",
+        Plot::StressZ => "plot.stress-z",
+        Plot::StressXY => "plot.stress-xy",
+        Plot::StressYZ => "plot.stress-yz",
+        Plot::StressZX => "plot.stress-zx",
         Plot::PrincipalP1 => "plot.principal-p1",
         Plot::PrincipalP2 => "plot.principal-p2",
         Plot::PrincipalP3 => "plot.principal-p3",

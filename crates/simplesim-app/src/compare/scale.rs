@@ -63,6 +63,8 @@ pub fn pane_summary(plot: Plot, data: &PlotData, max_displacement: Option<f64>) 
     let main = match plot {
         Plot::FactorOfSafety => format!("Min {}", plots::value_text(plot, data.min)),
         Plot::MeshQuality => format!("Worst {}", plots::value_text(plot, data.max)),
+        // A signed component can be all negative: say both ends, not only the highest.
+        p if p.is_signed_component() => plots::summary(plot, data),
         _ => format!("Max {}", plots::value_text(plot, data.max)),
     };
     match max_displacement {

@@ -430,7 +430,7 @@ pub fn legend_for_results(
 }
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
-/// `displacement`, `p1`, `p2`, `p3`, `tresca`, `fos`, `mesh-quality`, and for 2D results
+/// `displacement`, `ux|uy|uz`, `stress-x|y|z` (also `sxx` ...), `sxy|syz|szx`, `p1`, `p2`, `p3`, `tresca`, `fos`, `mesh-quality`, and for 2D results
 /// `hoop`, `radial`, `axial` (axisymmetric), `stress-u`, `stress-v` (plane), and the strain
 /// plots `strain` (equivalent), `strain-x|y|z`, `shear-xy|yz|zx`, `e1|e2|e3` (principal),
 /// `strain-u|v` (plane) and `strain-radial|axial|hoop` (axisymmetric), ignoring case.
@@ -441,6 +441,15 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
     match text.trim().to_ascii_lowercase().as_str() {
         "" | "von-mises" | "vm" => Ok(Plot::VonMises),
         "displacement" => Ok(Plot::Displacement),
+        "ux" => Ok(Plot::DisplacementX),
+        "uy" => Ok(Plot::DisplacementY),
+        "uz" => Ok(Plot::DisplacementZ),
+        "sx" | "sxx" | "stress-x" => Ok(Plot::StressX),
+        "sy" | "syy" | "stress-y" => Ok(Plot::StressY),
+        "sz" | "szz" | "stress-z" => Ok(Plot::StressZ),
+        "sxy" | "tau-xy" => Ok(Plot::StressXY),
+        "syz" | "tau-yz" => Ok(Plot::StressYZ),
+        "szx" | "tau-zx" => Ok(Plot::StressZX),
         "p1" => Ok(Plot::PrincipalP1),
         "p2" => Ok(Plot::PrincipalP2),
         "p3" => Ok(Plot::PrincipalP3),
@@ -469,7 +478,7 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "stress-v" | "v" => Ok(Plot::StressV),
         _ => Err(format!(
             "'{text}' is not a plot. Use von-mises, displacement, p1, p2, p3, tresca, fos, \
-             mesh-quality, hoop, radial, axial, stress-u, stress-v, strain, strain-x, strain-y, \
+             mesh-quality, ux, uy, uz, stress-x, stress-y, stress-z, sxy, syz, szx, hoop, radial, axial, stress-u, stress-v, strain, strain-x, strain-y, \
              strain-z, shear-xy, shear-yz, shear-zx, e1, e2, e3, strain-u, strain-v, strain-radial, \
              strain-axial or strain-hoop."
         )),

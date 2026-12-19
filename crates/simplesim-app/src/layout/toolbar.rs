@@ -166,6 +166,21 @@ pub fn groups() -> Vec<Group> {
                             Some(Action::PlotDisplacement),
                         ),
                         button(
+                            "Displacement in X (UX)",
+                            icons::ARROW_RIGHT,
+                            Some(Action::Plot2d(Plot::DisplacementX)),
+                        ),
+                        button(
+                            "Displacement in Y (UY)",
+                            icons::ARROW_UP_RIGHT,
+                            Some(Action::Plot2d(Plot::DisplacementY)),
+                        ),
+                        button(
+                            "Displacement in Z (UZ)",
+                            icons::ARROW_UP,
+                            Some(Action::Plot2d(Plot::DisplacementZ)),
+                        ),
+                        button(
                             "Principal stress P1",
                             icons::ARROW_UP,
                             Some(Action::PlotPrincipalP1),
@@ -184,6 +199,36 @@ pub fn groups() -> Vec<Group> {
                             "Tresca stress (max shear)",
                             icons::SCISSORS,
                             Some(Action::PlotTresca),
+                        ),
+                        button(
+                            "Stress in X (σx)",
+                            icons::ARROW_RIGHT,
+                            Some(Action::Plot2d(Plot::StressX)),
+                        ),
+                        button(
+                            "Stress in Y (σy)",
+                            icons::ARROW_UP_RIGHT,
+                            Some(Action::Plot2d(Plot::StressY)),
+                        ),
+                        button(
+                            "Stress in Z (σz)",
+                            icons::ARROW_UP,
+                            Some(Action::Plot2d(Plot::StressZ)),
+                        ),
+                        button(
+                            "Shear stress XY (τxy)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::StressXY)),
+                        ),
+                        button(
+                            "Shear stress YZ (τyz)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::StressYZ)),
+                        ),
+                        button(
+                            "Shear stress ZX (τzx)",
+                            icons::SCISSORS,
+                            Some(Action::Plot2d(Plot::StressZX)),
                         ),
                         button(
                             "Hoop stress (around the axis)",

@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Stress components and displacement in X, Y and Z:** **Plot** now has *Stress in X, Y, Z
+  (σx, σy, σz)* and *Shear stress XY, YZ, ZX (τxy, τyz, τzx)* (3D studies, Advanced mode) and
+  *Displacement in X, Y, Z (UX, UY, UZ)* (also in Simple mode). Values are signed (tension
+  positive, a point that moves down has a negative UZ), in the world axes, and are the same
+  numbers Claude reads with `sample_points`. The probe, colour bar, Min and Max pins, hot spots,
+  Compare and the CSV / VTU export work as for the other plots.
 - **Fix:** the corner view cube and the Section and Iso / clip panels no longer cover the Help
   and Settings windows. The help pages now say that Fixed and Prescribed displacement can hold
   the edges of a 3D part.

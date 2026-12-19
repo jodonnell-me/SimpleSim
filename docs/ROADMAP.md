@@ -94,11 +94,16 @@ but not move the 3D view; Ask AI about this queues the item and copies a questio
 - [x] Headless MCP with full access (for automated testing) (built early, 0.4.0)
 
 ## M8 — Examples and help
-- [ ] Eight examples: bracket, plate with hole, shaft in torsion, pressure tube,
+Done in 0.8.0 (owner decisions 2026-12-19: examples ready to run; show-and-tell tours; Start
+page at every start; help inside SimpleSim; tooltips with F1; Simple mode hides advanced
+supports, loads and plots; a real line support first so NAFEMS LE10 matches the test).
+- [x] Eight examples: bracket, plate with hole, shaft in torsion, pressure tube,
       two-study compare, NAFEMS LE10, 2D plate with a hole (plane stress),
       axisymmetric pressure vessel
-- [ ] Start page, guided tours, tooltips, offline help pages
-- [ ] Simple / Advanced mode
+- [x] Start page, guided tours, tooltips, offline help pages
+- [x] Simple / Advanced mode
+- [x] Supports on 3D edges (line support), stress-component and displacement X/Y/Z plots
+      (added in M8)
 
 ## M9 — Release 1.0
 - [ ] Polish pass, performance pass

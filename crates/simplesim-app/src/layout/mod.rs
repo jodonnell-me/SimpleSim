@@ -28,6 +28,12 @@ pub mod top_right;
 pub mod viewport;
 pub mod work_tree;
 
+/// The layer order of the panels and the cube that sit on the 3D view (corner cube, Section
+/// and Iso / clip panels). Windows (Help, Settings, Diagram ...) are `Order::Middle`, so
+/// these must be below that: just above the central panel (also `Background`, drawn first)
+/// and below every window. Guided tours and tooltips stay above everything.
+pub const VIEW_OVERLAY_ORDER: egui::Order = egui::Order::Background;
+
 /// Hover text for buttons that arrive in a later version.
 pub const COMING_LATER: &str = "Coming in a later version";
 

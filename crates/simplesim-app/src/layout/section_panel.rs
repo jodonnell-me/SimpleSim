@@ -2,7 +2,7 @@
 //! side to keep. The cut is a view setting, not part of the project, so nothing here is a
 //! command and nothing is saved.
 
-use egui::{Align2, Area, Context, Frame, Id, Order, Rect, Slider};
+use egui::{Align2, Area, Context, Frame, Id, Rect, Slider};
 
 use crate::app::SimpleSimApp;
 use crate::view3d::{Axis, ViewState};
@@ -13,7 +13,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
         return;
     }
     Area::new(Id::unique("section_panel"))
-        .order(Order::Foreground)
+        .order(super::VIEW_OVERLAY_ORDER)
         .pivot(Align2::RIGHT_TOP)
         .fixed_pos(super::top_right::section_anchor(area))
         .show(ctx, |ui| {

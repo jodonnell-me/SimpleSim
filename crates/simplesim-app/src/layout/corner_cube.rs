@@ -8,7 +8,7 @@
 //! Iso / clip panel is open the corner cube is not drawn and takes no clicks. It is not
 //! drawn in the flat view of a 2D study either, which does not turn.
 
-use egui::{Area, Context, Id, Order, Rect, Vec2, vec2};
+use egui::{Area, Context, Id, Rect, Vec2, vec2};
 
 use crate::app::SimpleSimApp;
 use crate::view_cube::{interact, view_rotation};
@@ -50,7 +50,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) -> Option<Rect> {
     let flat = app.view.flat;
     let camera = &mut app.view.camera;
     let shown = Area::new(Id::NULL.with("corner view cube"))
-        .order(Order::Foreground)
+        .order(super::VIEW_OVERLAY_ORDER)
         .fixed_pos(rect(area).min)
         .show(ctx, |ui| {
             let (rect, response, event) = interact(ui, Vec2::splat(SIZE), HALF, camera, flat, dark);
@@ -198,5 +198,50 @@ mod tests {
         // Not drawn in the flat view of a 2D study.
         app.view.flat = true;
         assert!(frame(&ctx, &mut app, &mut time, vec![]).is_none());
+    }
+
+    /// The cube must be above the 3D view but below windows such as Help and Settings,
+    /// and below the tour box.
+    #[test]
+    fn the_cube_is_below_windows_and_above_the_view() {
+        let ctx = Context::default();
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let centre = rect(AREA).center();
+        let mut at_centre = None;
+        for pass in 0..3 {
+            let input = RawInput {
+                screen_rect: Some(AREA),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::no_frame().show(ui, |ui| {
+                    ui.label("the 3D view");
+                });
+                let ctx = ui.ctx().clone();
+                show(&mut app, &ctx, AREA);
+                // Seen from above, before any window: the cube is the top layer.
+                if pass == 0 {
+                    at_centre = ctx.layer_id_at(centre);
+                }
+                egui::Window::new("Help")
+                    .fixed_pos(centre - vec2(40.0, 40.0))
+                    .fixed_size(vec2(200.0, 200.0))
+                    .show(&ctx, |ui| {
+                        ui.label("a page");
+                    });
+            });
+            out.textures_delta.clear();
+        }
+        let cube = ctx
+            .layer_id_at(centre)
+            .expect("something is at the cube's place");
+        // The window is on top of the cube now.
+        assert_eq!(cube.order, egui::Order::Middle, "{cube:?}");
+        assert!(crate::layout::VIEW_OVERLAY_ORDER < egui::Order::Middle);
+        assert!(crate::layout::VIEW_OVERLAY_ORDER < egui::Order::Foreground);
+        // Without the window the cube itself is what is there (not the view under it).
+        let layer = at_centre.unwrap();
+        assert_eq!(layer.order, crate::layout::VIEW_OVERLAY_ORDER);
+        assert_ne!(layer.id, egui::Id::NULL, "the cube is its own layer");
     }
 }

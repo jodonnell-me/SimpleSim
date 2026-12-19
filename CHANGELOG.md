@@ -3,6 +3,9 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Fix:** the corner view cube and the Section and Iso / clip panels no longer cover the Help
+  and Settings windows. The help pages now say that Fixed and Prescribed displacement can hold
+  the edges of a 3D part.
 - **Guided tours:** each of the seven examples has a short tour. It starts when you open the
   example from the Start page. A small box with an arrow points at one button at a time and says
   what it is for (Next, Back, Close; Esc closes). A tour never waits for you, changes nothing in

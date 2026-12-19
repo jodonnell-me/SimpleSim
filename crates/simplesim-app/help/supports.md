@@ -1,14 +1,15 @@
 # Supports
 
-A support holds the part in place. Without a support, the part would float away. SimpleSim stops the run and tells you in plain words which way the part can move.
+A support holds the part in place. Without one, the part would float away. SimpleSim stops the run and says which way it can move.
 
 ## Add a support
 
 - Click **Fixture** in the toolbar and choose a kind.
 - Click the faces to hold. Click a picked face again to remove it.
+- **Fixed** and **Prescribed displacement** can also hold the edges of a 3D part. Click edges instead of faces. This holds a part along a line, as in the NAFEMS LE10 example. The other kinds need faces.
 - Click **OK**.
 
-You can also right-click a face and choose to add a fixture there. Each OK is one undo step.
+One support holds faces or edges, not both. Make a second support for the other. You can also right-click a face and choose to add a fixture there. 
 
 ## The kinds
 
@@ -22,7 +23,7 @@ Simple mode hides **Hinge**, **Prescribed displacement** and **Elastic support**
 
 ## Symbols
 
-Symbols on the faces show the supports. The **Symbols** button in the 3D view hides them. It does not change the project. To change or remove a support, double-click it in the work tree, or right-click it and choose **Edit**, **Suppress** or **Delete**.
+Symbols show the supports. The **Symbols** button in the 3D view hides them. It does not change the project. To change or remove a support, double-click it in the work tree, or right-click it and choose **Edit**, **Suppress** or **Delete**.
 
 ## Parts without enough supports
 
@@ -32,6 +33,6 @@ You can choose another behaviour for the active study. Open the **Run** menu. Lo
 
 ## Check the supports
 
-After a run, read the **Reactions** table on the **Results** tab. The reaction forces must balance the loads. See [Results](results).
+After a run, the **Reactions** table on the **Results** tab must balance the loads. See [Results](results).
 
 Next step: [Loads](loads).

@@ -551,3 +551,160 @@ fn the_ais_own_summary_joins_the_reason() {
     assert_eq!(sug.summary, "Add fixture 'Base': fixed, on 1 face");
     assert_eq!(sug.reason, "Hold the base — the part can slide in X");
 }
+
+#[test]
+fn a_small_real_change_is_never_hidden_behind_equal_looking_numbers() {
+    let (mut s, study, fixture, load) = base();
+    // Load: 1500 N → 1500.4 N (the same to four figures).
+    s.apply(Command::UpdateLoad {
+        id: load,
+        name: "Push".into(),
+        target: faces(&[3]),
+        kind: force(1500.0),
+    })
+    .unwrap();
+    assert_eq!(
+        summary(
+            &s,
+            vec![Command::UpdateLoad {
+                id: load,
+                name: "Push".into(),
+                target: faces(&[3]),
+                kind: force(1500.4),
+            }]
+        ),
+        "Change load 'Push': 1500 N → 1500.4 N"
+    );
+    // Fixture: a displacement of 0.5 mm → 0.50004 mm.
+    s.apply(Command::UpdateFixture {
+        id: fixture,
+        name: "Base".into(),
+        target: faces(&[1]),
+        kind: FixtureKind::Displacement {
+            x: Some(0.5),
+            y: None,
+            z: None,
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        summary(
+            &s,
+            vec![Command::UpdateFixture {
+                id: fixture,
+                name: "Base".into(),
+                target: faces(&[1]),
+                kind: FixtureKind::Displacement {
+                    x: Some(0.50004),
+                    y: None,
+                    z: None
+                },
+            }]
+        ),
+        "Change fixture 'Base': prescribed displacement X 0.5 mm → prescribed displacement X 0.50004 mm"
+    );
+    // Mesh size: 2 mm → 2.00001 mm.
+    let mesh = |size| MeshSettings {
+        size: MeshSize::Value { size },
+        ..MeshSettings::default()
+    };
+    s.apply(Command::SetMeshSettings {
+        study,
+        settings: mesh(2.0),
+    })
+    .unwrap();
+    assert_eq!(
+        summary(
+            &s,
+            vec![Command::SetMeshSettings {
+                study,
+                settings: mesh(2.00001)
+            }]
+        ),
+        "Mesh settings of study 'Bracket': size 2 mm → 2.00001 mm"
+    );
+    // The same in inches.
+    inch(&mut s);
+    let text = summary(
+        &s,
+        vec![Command::SetMeshSettings {
+            study,
+            settings: mesh(2.00001),
+        }],
+    );
+    assert!(
+        text.contains("size 0.07874") && text.contains(" → "),
+        "{text}"
+    );
+    let (a, b) = text.split_once(" → ").unwrap();
+    assert_ne!(a.rsplit(' ').nth(1), b.split(' ').next(), "{text}");
+}
+
+#[test]
+fn a_small_material_change_shows_both_values() {
+    let (mut s, ..) = base();
+    let steel = materials::builtin_materials()[0].1.clone();
+    let id = MaterialId(
+        s.apply(Command::AddMaterial { material: steel })
+            .unwrap()
+            .created[0],
+    );
+    let mut m = s.project().material(id).unwrap().clone();
+    m.youngs_modulus = 210_000.0;
+    s.apply(Command::UpdateMaterial {
+        id,
+        material: m.clone(),
+    })
+    .unwrap();
+    m.youngs_modulus = 210_000.4;
+    m.poisson_ratio = s.project().material(id).unwrap().poisson_ratio + 0.00001;
+    let text = summary(&s, vec![Command::UpdateMaterial { id, material: m }]);
+    assert!(text.contains("E 210000 MPa → 210000.4 MPa"), "{text}");
+    assert!(text.contains("Poisson's ratio "), "{text}");
+    let ratio = text.split("Poisson's ratio ").nth(1).unwrap();
+    let (a, b) = ratio.split_once(" → ").unwrap();
+    assert_ne!(a, b, "{text}");
+}
+
+#[test]
+fn a_mesh_command_that_changes_nothing_listed_has_no_dangling_colon() {
+    let (s, study, ..) = base();
+    let same = s
+        .project()
+        .mesh_cell(s.project().study(study).unwrap().mesh_cell)
+        .unwrap()
+        .settings
+        .clone();
+    let text = summary(
+        &s,
+        vec![Command::SetMeshSettings {
+            study,
+            settings: same,
+        }],
+    );
+    assert_eq!(text, "Mesh settings of study 'Bracket': other mesh values");
+}
+
+#[test]
+fn a_change_of_how_a_force_is_shared_is_said() {
+    let (s, _, _, load) = base();
+    // Same name, faces, direction and size: only the sharing of a total over faces differs.
+    let text = summary(
+        &s,
+        vec![Command::UpdateLoad {
+            id: load,
+            name: "Push".into(),
+            target: faces(&[3]),
+            kind: LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: Vec3::new(0.0, 0.0, -500.0),
+                },
+                distribution: ForceDistribution::PerFace,
+            },
+        }],
+    );
+    assert_eq!(
+        text,
+        "Change load 'Push': force 500 N along -Z → force 500 N along -Z, per face"
+    );
+}

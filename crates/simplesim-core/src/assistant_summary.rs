@@ -14,15 +14,22 @@ use crate::{ElementOrder, StudyId, Vec3};
 /// The arrow between an old and a new value.
 pub const ARROW: &str = "→";
 
+thread_local! {
+    /// Significant figures [`number`] writes (4 unless [`pair_by`] asks for more).
+    static SIG: std::cell::Cell<usize> = const { std::cell::Cell::new(4) };
+}
+
 /// A number for people: four significant figures, no trailing zeros, scientific notation
-/// for very large or very small values; a value that is not zero never reads "0".
+/// for very large or very small values; a value that is not zero never reads "0". Inside
+/// [`pair_by`] it writes more figures, so that an old and a new value never read the same.
 pub fn number(v: f64) -> String {
+    let sig = SIG.with(|s| s.get());
     if v == 0.0 || !v.is_finite() {
         return if v == 0.0 { "0".into() } else { format!("{v}") };
     }
     let a = v.abs();
     if !(1e-3..1e7).contains(&a) {
-        let text = format!("{v:.3e}");
+        let text = format!("{v:.*e}", sig - 1);
         let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
         let mantissa = if mantissa.contains('.') {
             mantissa.trim_end_matches('0').trim_end_matches('.')
@@ -32,13 +39,26 @@ pub fn number(v: f64) -> String {
         return format!("{mantissa}e{exp}");
     }
     let magnitude = a.log10().floor() as i32;
-    let decimals = (3 - magnitude).max(0) as usize;
+    let decimals = (sig as i32 - 1 - magnitude).max(0) as usize;
     let text = format!("{v:.decimals$}");
     if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_string()
     } else {
         text
     }
+}
+
+/// "old → new" where `old` and `new` write the same thing with more and more figures
+/// (4 up to 17) until the two texts differ, so a real change is never hidden behind two
+/// equal-looking numbers. `None` when they are the same at every length.
+fn pair_by(old: impl Fn() -> String, new: impl Fn() -> String) -> Option<String> {
+    let result = (4..=17).find_map(|sig| {
+        SIG.with(|s| s.set(sig));
+        let (o, n) = (old(), new());
+        (o != n).then(|| format!("{o} {ARROW} {n}"))
+    });
+    SIG.with(|s| s.set(4));
+    result
 }
 
 /// A value with its unit in the project's display units: "750 N", "0.5 mm", "2 MPa".
@@ -274,6 +294,9 @@ fn change_text(what: &str, old_name: &str, new_name: &str, parts: Vec<String>) -
         all.push(format!("renamed '{new_name}'"));
     }
     all.extend(parts);
+    if all.is_empty() {
+        all.push("other values".into());
+    }
     if !all.is_empty() {
         out.push_str(": ");
         out.push_str(&all.join(", "));
@@ -311,9 +334,9 @@ pub fn describe_command(
                 return outcome.description.clone();
             };
             let parts = [
-                pair(
-                    &fixture_kind_text(before, &old.kind),
-                    &fixture_kind_text(after, kind),
+                pair_by(
+                    || fixture_kind_text(before, &old.kind),
+                    || fixture_kind_text(after, kind),
                 ),
                 pair(
                     &target_text(before, &old.target),
@@ -345,10 +368,13 @@ pub fn describe_command(
                 && load_direction(&old.kind) == load_direction(kind);
             let kind_change = match (load_size(before, &old.kind), load_size(after, kind)) {
                 // Only the size changed: "500 N → 750 N".
-                (Some(a), Some(b)) if same_shape => pair(&a, &b),
-                _ => pair(
-                    &load_kind_text(before, &old.kind),
-                    &load_kind_text(after, kind),
+                (Some(_), Some(_)) if same_shape => pair_by(
+                    || load_size(before, &old.kind).unwrap_or_default(),
+                    || load_size(after, kind).unwrap_or_default(),
+                ),
+                _ => pair_by(
+                    || load_kind_text(before, &old.kind),
+                    || load_kind_text(after, kind),
                 ),
             };
             let parts = [
@@ -397,12 +423,8 @@ pub fn describe_command(
             };
             let mut parts = vec![];
             let mut add = |label: &str, a: f64, b: f64, q: Quantity| {
-                if a != b {
-                    parts.push(format!(
-                        "{label} {} {ARROW} {}",
-                        value(before, q, a),
-                        value(after, q, b)
-                    ));
+                if let Some(text) = pair_by(|| value(before, q, a), || value(after, q, b)) {
+                    parts.push(format!("{label} {text}"));
                 }
             };
             add(
@@ -424,19 +446,18 @@ pub fn describe_command(
                     material.ultimate_strength,
                 ),
             ] {
-                if a != b {
-                    let text = |v: Option<f64>| {
-                        v.map_or("none".to_string(), |v| value(before, Quantity::Stress, v))
-                    };
-                    parts.push(format!("{label} {} {ARROW} {}", text(a), text(b)));
+                let text = |v: Option<f64>| {
+                    v.map_or("none".to_string(), |v| value(before, Quantity::Stress, v))
+                };
+                if let Some(pair) = pair_by(|| text(a), || text(b)) {
+                    parts.push(format!("{label} {pair}"));
                 }
             }
-            if old.poisson_ratio != material.poisson_ratio {
-                parts.push(format!(
-                    "Poisson's ratio {} {ARROW} {}",
-                    number(old.poisson_ratio),
-                    number(material.poisson_ratio)
-                ));
+            if let Some(text) = pair_by(
+                || number(old.poisson_ratio),
+                || number(material.poisson_ratio),
+            ) {
+                parts.push(format!("Poisson's ratio {text}"));
             }
             if parts.is_empty() {
                 parts.push("other values".into());
@@ -479,12 +500,8 @@ pub fn describe_command(
                     elements(y.element)
                 ));
             }
-            if x.size != y.size {
-                parts.push(format!(
-                    "size {} {ARROW} {}",
-                    size(before, x.size),
-                    size(after, y.size)
-                ));
+            if let Some(text) = pair_by(|| size(before, x.size), || size(after, y.size)) {
+                parts.push(format!("size {text}"));
             }
             if x.min_size != y.min_size || x.curvature != y.curvature {
                 parts.push("fineness on curves".into());
@@ -495,6 +512,9 @@ pub fn describe_command(
                     plural(x.controls.len(), "local refinement", "local refinements"),
                     plural(y.controls.len(), "local refinement", "local refinements")
                 ));
+            }
+            if parts.is_empty() {
+                parts.push("other mesh values".into());
             }
             format!("Mesh settings of study '{}': {}", b.name, parts.join(", "))
         }

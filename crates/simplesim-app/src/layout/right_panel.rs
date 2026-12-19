@@ -21,7 +21,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.separator();
     ui.add_space(6.0);
     if app.right_tab == RightTab::Results {
-        results_tab::show(app, ui);
+        // The tab now holds tables as well as the plot choice, so it scrolls.
+        egui::ScrollArea::vertical()
+            .id_salt("results_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| results_tab::show(app, ui));
     } else if app.right_tab == RightTab::Materials {
         materials_tab::show(app, ui);
     } else {

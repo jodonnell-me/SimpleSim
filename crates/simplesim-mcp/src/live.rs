@@ -53,6 +53,12 @@ pub trait LiveHost {
     fn file_name(&self) -> Option<String>;
     /// A PNG picture of the 3D view as the user sees it (read-only).
     fn view_picture(&mut self) -> PictureReply;
+    /// Plain-English words for what the picture shows: the study, the plot and its unit,
+    /// the deformed shape (on or off, with its scale) and the section (on or off). Empty
+    /// when the host does not know.
+    fn view_description(&self) -> String {
+        String::new()
+    }
 }
 
 /// What [`LiveSession::handle_line`] came to.
@@ -66,6 +72,8 @@ pub enum LiveReply {
         picture: Receiver<Result<Vec<u8>, String>>,
         /// The JSON-RPC id of the request.
         id: Value,
+        /// What the picture shows, for the reply text.
+        description: String,
     },
 }
 
@@ -115,14 +123,26 @@ impl LiveSession {
         };
         Some(match protocol::handle_line(&mut live, line)? {
             Handled::Reply(reply) => LiveReply::Now(reply),
-            Handled::WaitPicture { id, picture } => LiveReply::WaitPicture { picture, id },
+            Handled::WaitPicture {
+                id,
+                picture,
+                description,
+            } => LiveReply::WaitPicture {
+                picture,
+                id,
+                description,
+            },
         })
     }
 
     /// The reply line for a picture that arrived after [`LiveReply::WaitPicture`]: an image
     /// content item, or a tool error with the reason.
-    pub fn picture_reply(id: &Value, picture: Result<Vec<u8>, String>) -> String {
-        protocol::picture_reply(id, picture)
+    pub fn picture_reply(
+        id: &Value,
+        picture: Result<Vec<u8>, String>,
+        description: &str,
+    ) -> String {
+        protocol::picture_reply(id, picture, description)
     }
 }
 
@@ -332,11 +352,14 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
         "list_suggestions" => done(Ok(list_suggestions(host))),
         "view_picture" => match host.view_picture() {
             PictureReply::Ready(Ok(png)) => CallOutcome::Image {
-                result: protocol::picture_message(png.len()),
+                result: protocol::picture_message(png.len(), &host.view_description()),
                 png,
             },
             PictureReply::Ready(Err(message)) => done(Err(message)),
-            PictureReply::Later(picture) => CallOutcome::WaitPicture(picture),
+            PictureReply::Later(picture) => CallOutcome::WaitPicture {
+                picture,
+                description: host.view_description(),
+            },
         },
         "withdraw_suggestion" => done(withdraw(host, client, args)),
         _ => done(suggest_tool(host, client, name, args)),
@@ -586,7 +609,9 @@ pub fn is_initialize(line: &str) -> bool {
 pub fn offline_reply(line: &str) -> Option<String> {
     match protocol::handle_line(&mut Offline, line)? {
         Handled::Reply(reply) => Some(reply),
-        Handled::WaitPicture { id, .. } => Some(protocol::picture_reply(&id, Err(NOT_OPEN.into()))),
+        Handled::WaitPicture { id, .. } => {
+            Some(protocol::picture_reply(&id, Err(NOT_OPEN.into()), ""))
+        }
     }
 }
 
@@ -665,6 +690,8 @@ pub struct MemoryHost {
     pub picture: Vec<u8>,
     /// True to hand the picture over later, through a channel.
     pub picture_later: bool,
+    /// What `view_description` says.
+    pub description: String,
 }
 
 impl MemoryHost {
@@ -679,6 +706,7 @@ impl MemoryHost {
             file: None,
             picture,
             picture_later: false,
+            description: String::new(),
         }
     }
 }
@@ -706,6 +734,10 @@ impl LiveHost for MemoryHost {
 
     fn file_name(&self) -> Option<String> {
         self.file.clone()
+    }
+
+    fn view_description(&self) -> String {
+        self.description.clone()
     }
 
     fn view_picture(&mut self) -> PictureReply {

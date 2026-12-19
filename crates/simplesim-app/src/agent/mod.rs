@@ -6,6 +6,7 @@
 //! it). A suggested run starts only after Apply, through the same code as the Run button.
 
 pub mod ask;
+pub mod picture;
 
 use std::time::{Instant, SystemTime};
 
@@ -34,7 +35,7 @@ pub struct Toast {
 }
 
 /// The assistant state of the window (not saved in the project file).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AgentState {
     /// Pending suggestions, their log and the questions.
     pub assistant: Assistant,
@@ -49,9 +50,10 @@ pub struct AgentState {
     pub connection: server::Connection,
     /// Requests for a picture of the 3D view, answered at the end of the frame's pump.
     pub picture_requests: Vec<server::PictureRequest>,
-    /// Tests: the picture `view_picture` answers with.
-    #[cfg(test)]
-    pub(crate) test_picture: Option<Vec<u8>>,
+    /// The window screenshot that is on its way for the waiting requests, if any.
+    pub(crate) capture: Option<picture::Capture>,
+    /// How long a window screenshot may take.
+    pub(crate) picture_timeout: std::time::Duration,
     /// How many unseen suggestions the toast has already told about.
     pub toasted: usize,
     /// Screenshots only: the bridge program's path to show in "How to connect" instead of
@@ -59,6 +61,24 @@ pub struct AgentState {
     pub bridge_override: Option<String>,
     /// The ghost preview of the selected suggestion.
     pub ghost: crate::view3d::ghost::GhostState,
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        Self {
+            assistant: Assistant::default(),
+            selected: None,
+            clients: Vec::new(),
+            toast: None,
+            connection: server::Connection::default(),
+            picture_requests: Vec::new(),
+            capture: None,
+            picture_timeout: picture::CAPTURE_TIMEOUT,
+            toasted: 0,
+            bridge_override: None,
+            ghost: Default::default(),
+        }
+    }
 }
 
 impl AgentState {
@@ -192,6 +212,8 @@ impl SimpleSimApp {
 
 pub mod server;
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod pipe_tests;
 #[cfg(test)]

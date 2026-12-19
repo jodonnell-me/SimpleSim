@@ -60,8 +60,30 @@ impl ExportKind {
     }
 }
 
-/// The part of a captured window that holds the 3D view, as PNG bytes. `rect` is in points;
-/// `pixels_per_point` turns it into pixels. The area is cut to what the window holds.
+/// The 3D view cut out of a captured window: width, height and tightly packed RGBA bytes.
+/// `rect` is in points; `pixels_per_point` turns it into pixels. The area is cut to what the
+/// window holds; `None` when nothing is left.
+pub fn view_rgba(
+    window: &egui::ColorImage,
+    rect: Rect,
+    pixels_per_point: f32,
+) -> Option<(usize, usize, Vec<u8>)> {
+    let [w, h] = window.resolution();
+    let to_px = |v: f32, max: usize| ((v * pixels_per_point).round().max(0.0) as usize).min(max);
+    let (x0, x1) = (to_px(rect.min.x, w), to_px(rect.max.x, w));
+    let (y0, y1) = (to_px(rect.min.y, h), to_px(rect.max.y, h));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let raw = window.as_raw();
+    let mut rgba = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        rgba.extend_from_slice(&raw[(y * w + x0) * 4..(y * w + x1) * 4]);
+    }
+    Some((x1 - x0, y1 - y0, rgba))
+}
+
+/// The part of a captured window that holds the 3D view, as PNG bytes (see [`view_rgba`]).
 ///
 /// # Errors
 /// A plain-English message when the area is empty or outside the picture.
@@ -70,19 +92,9 @@ pub fn view_png(
     rect: Rect,
     pixels_per_point: f32,
 ) -> Result<Vec<u8>, String> {
-    let [w, h] = window.resolution();
-    let to_px = |v: f32, max: usize| ((v * pixels_per_point).round().max(0.0) as usize).min(max);
-    let (x0, x1) = (to_px(rect.min.x, w), to_px(rect.max.x, w));
-    let (y0, y1) = (to_px(rect.min.y, h), to_px(rect.max.y, h));
-    if x1 <= x0 || y1 <= y0 {
-        return Err("The 3D view is not on screen, so there is nothing to save.".into());
-    }
-    let raw = window.as_raw();
-    let mut rgba = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-    for y in y0..y1 {
-        rgba.extend_from_slice(&raw[(y * w + x0) * 4..(y * w + x1) * 4]);
-    }
-    export::png_bytes((x1 - x0) as u32, (y1 - y0) as u32, &rgba)
+    let (w, h, rgba) = view_rgba(window, rect, pixels_per_point)
+        .ok_or_else(|| "The 3D view is not on screen, so there is nothing to save.".to_string())?;
+    export::png_bytes(w as u32, h as u32, &rgba)
         .ok_or_else(|| "The picture could not be made.".to_string())
 }
 

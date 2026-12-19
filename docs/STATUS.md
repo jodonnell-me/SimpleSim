@@ -140,12 +140,26 @@ PICTURE_TIMEOUT, PICTURE_NOT_AVAILABLE, PictureRequest}`, `AgentState::{connecti
 picture_requests}`; `AgentState::status()` (agent/status.rs, from #199) now reads
 `connection` (no separate `other_window` flag) and gained `AgentStatus::Unavailable(reason)`
 for a pipe that could not start. `agent_pump(Some(&ctx))` runs before `agent_frame` and asks
-for a repaint when a line changed the suggestions or questions. Pictures (for #195): the app's `LiveHost::view_picture`
-pushes a `PictureRequest` (`Sender<Result<Vec<u8>, String>>`) onto
-`AgentState::picture_requests` and returns `PictureReply::Later`; the connection thread waits
-(up to 30 s); `answer_picture_requests()` at the end of `agent_pump` answers each — today with
-`PICTURE_NOT_AVAILABLE`; #195 replaces that with the PNG of the view. `ViewState::fingerprint()`
+for a repaint when a line changed the suggestions or questions. Pictures: see M7 #195. `ViewState::fingerprint()`
 (camera, deformed, style, section, iso). Packaging copies and checks `simplesim-bridge.exe`.
+M7 #195 (view picture, read-only): `agent/picture.rs`: `scale_down(rgba, w, h, max_side) ->
+(w, h, rgba)` (box filter, pure), `picture_png(&ColorImage, Rect, ppp)` (cut with
+`export::view_rgba`, scale to `MAX_SIDE` = 1024, `png_bytes`), `SimpleSimApp::{view_description(),
+pictures_frame(ctx)}`, `CAPTURE_TIMEOUT` (10 s), plain errors `NOT_ON_SCREEN`, `COMPARE_MODE`,
+`NO_ANSWER`. `AppHost::view_picture` queues a `PictureRequest`; `pictures_frame` (end of
+`agent_pump`) asks egui for ONE window screenshot (`ctx.request_screenshot`; egui 0.38 has a
+callback, not an `Event::Screenshot`, so tests complete the `ViewportCommand::Screenshot`
+callback by hand), keeps the requests queued, and when the image arrives in a later frame cuts
+`export.view_rect`, scales, encodes and answers the requests that were queued when it was asked
+for (later ones get the next capture). Errors: Compare, no view area, minimised window, no answer
+in 10 s (the capture is dropped, the next call works). mcp: `LiveHost::view_description()`
+(default empty; `MemoryHost::description`), `LiveReply::WaitPicture` and `picture_reply` carry
+the description, which is appended to the reply text ("Study: …. Plot: … in MPa. Deformed
+shape: on (shown 250× larger). Section: off."). `start_agent_server_with(name, ctx, ui_timeout,
+picture_timeout)`; `PICTURE_NOT_AVAILABLE` and `AgentState::test_picture` are gone. Picture:
+`docs/screenshots/m7-view-picture.png` (what the tool returned in the real window). Open
+points: the cut uses the view rectangle of the frame in which the picture was asked for; the
+text says "Plot: …" from the plot cycle, also for a plot not available for the study.
 M7 #193 (ghost preview): `view3d/ghost.rs`: pure `ghost_diff(current, preview, study) ->
 GhostDiff` (added / changed / removed fixture and load ids, `load_labels` "500 N → 750 N" in the
 display units, `lines` for material, mesh and solver changes), `run_line`, `ghost_symbols`,

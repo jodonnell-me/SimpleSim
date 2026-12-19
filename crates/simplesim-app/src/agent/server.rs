@@ -27,11 +27,7 @@ use crate::results::ResultsStore;
 pub const UI_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a connection waits for a picture of the 3D view.
-pub const PICTURE_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The reply to `view_picture` until the window can draw pictures for the AI.
-pub const PICTURE_NOT_AVAILABLE: &str =
-    "A picture of the 3D view is not available yet in this version of SimpleSim.";
+pub const PICTURE_TIMEOUT: Duration = super::picture::CAPTURE_TIMEOUT;
 
 /// A picture request waiting for the next frame: send the PNG (or why there is none).
 pub type PictureRequest = Sender<Result<Vec<u8>, String>>;
@@ -76,7 +72,12 @@ pub enum Connection {
 
 /// Starts listening on pipe `name`. `ctx` (none in tests) is asked to repaint when a line
 /// arrives; `ui_timeout` is how long a connection waits for the window.
-pub(crate) fn start(name: &str, ctx: Option<egui::Context>, ui_timeout: Duration) -> Connection {
+pub(crate) fn start(
+    name: &str,
+    ctx: Option<egui::Context>,
+    ui_timeout: Duration,
+    picture_timeout: Duration,
+) -> Connection {
     let mut listener = match Listener::bind(name) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return Connection::OtherWindow,
@@ -97,7 +98,9 @@ pub(crate) fn start(name: &str, ctx: Option<egui::Context>, ui_timeout: Duration
                 let (tx, ctx, id) = (tx.clone(), ctx.clone(), next_id);
                 let _ = std::thread::Builder::new()
                     .name(format!("simplesim-ai-{id}"))
-                    .spawn(move || serve(id, stream, &tx, ctx.as_ref(), ui_timeout));
+                    .spawn(move || {
+                        serve(id, stream, &tx, ctx.as_ref(), (ui_timeout, picture_timeout));
+                    });
             }
         });
     if let Err(e) = spawned {
@@ -123,7 +126,7 @@ fn serve(
     stream: Stream,
     tx: &Sender<Event>,
     ctx: Option<&egui::Context>,
-    ui_timeout: Duration,
+    (ui_timeout, picture_timeout): (Duration, Duration),
 ) {
     let Ok(read_half) = stream.try_clone() else {
         return;
@@ -157,11 +160,15 @@ fn serve(
                 match reply_rx.recv_timeout(ui_timeout) {
                     Ok(None) => None,
                     Ok(Some(LiveReply::Now(reply))) => Some(reply),
-                    Ok(Some(LiveReply::WaitPicture { picture, id })) => {
-                        let png = picture.recv_timeout(PICTURE_TIMEOUT).unwrap_or_else(|_| {
-                            Err("The picture of the 3D view did not arrive in time.".into())
-                        });
-                        Some(LiveSession::picture_reply(&id, png))
+                    Ok(Some(LiveReply::WaitPicture {
+                        picture,
+                        id,
+                        description,
+                    })) => {
+                        let png = picture
+                            .recv_timeout(picture_timeout)
+                            .unwrap_or_else(|_| Err(super::picture::NO_ANSWER.into()));
+                        Some(LiveSession::picture_reply(&id, png, &description))
                     }
                     Err(RecvTimeoutError::Timeout) => live::busy_reply(&line),
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -186,6 +193,8 @@ struct AppHost<'a> {
     store: &'a ResultsStore,
     assistant: &'a mut Assistant,
     pictures: &'a mut Vec<PictureRequest>,
+    /// What the view shows now (see [`SimpleSimApp::view_description`]).
+    view_text: String,
 }
 
 impl LiveHost for AppHost<'_> {
@@ -217,9 +226,13 @@ impl LiveHost for AppHost<'_> {
         self.doc.file_name()
     }
 
+    fn view_description(&self) -> String {
+        self.view_text.clone()
+    }
+
     fn view_picture(&mut self) -> PictureReply {
-        // Answered by the window at the end of this frame's pump (see
-        // `answer_picture_requests`); the connection thread waits for it.
+        // Answered by the window when its screenshot has arrived (see
+        // `SimpleSimApp::pictures_frame`); the connection thread waits for it.
         let (tx, rx) = mpsc::channel();
         self.pictures.push(tx);
         PictureReply::Later(rx)
@@ -239,7 +252,20 @@ impl SimpleSimApp {
         ctx: Option<egui::Context>,
         ui_timeout: Duration,
     ) {
-        self.agent.connection = start(name, ctx, ui_timeout);
+        self.start_agent_server_with(name, ctx, ui_timeout, PICTURE_TIMEOUT);
+    }
+
+    /// Like [`Self::start_agent_server_on`] with the wait for a picture too (tests make it
+    /// short).
+    pub fn start_agent_server_with(
+        &mut self,
+        name: &str,
+        ctx: Option<egui::Context>,
+        ui_timeout: Duration,
+        picture_timeout: Duration,
+    ) {
+        self.agent.picture_timeout = picture_timeout;
+        self.agent.connection = start(name, ctx, ui_timeout, picture_timeout);
     }
 
     /// Once per frame: answers the lines the connected programs sent, keeps the list of
@@ -252,8 +278,10 @@ impl SimpleSimApp {
         };
         let events: Vec<Event> = server.events.try_iter().collect();
         if events.is_empty() {
+            self.pictures_frame(ctx);
             return;
         }
+        let view_text = self.view_description();
         let generation = self.agent.assistant.generation();
         for event in events {
             match event {
@@ -285,6 +313,7 @@ impl SimpleSimApp {
                             store: &self.store,
                             assistant: &mut self.agent.assistant,
                             pictures: &mut self.agent.picture_requests,
+                            view_text: view_text.clone(),
                         };
                         session.handle_line(&mut host, &line)
                     };
@@ -297,7 +326,7 @@ impl SimpleSimApp {
             }
         }
         self.refresh_clients();
-        self.answer_picture_requests();
+        self.pictures_frame(ctx);
         if self.agent.assistant.generation() != generation
             && let Some(ctx) = ctx
         {
@@ -321,18 +350,5 @@ impl SimpleSimApp {
                 connected_at: *since,
             })
             .collect();
-    }
-
-    /// Answers the picture requests of this frame. The window cannot draw pictures for the
-    /// AI yet, so each gets a plain reason.
-    fn answer_picture_requests(&mut self) {
-        for request in self.agent.picture_requests.drain(..) {
-            #[cfg(test)]
-            if let Some(png) = &self.agent.test_picture {
-                let _ = request.send(Ok(png.clone()));
-                continue;
-            }
-            let _ = request.send(Err(PICTURE_NOT_AVAILABLE.into()));
-        }
     }
 }

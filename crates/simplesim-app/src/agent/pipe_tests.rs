@@ -14,7 +14,7 @@ use simplesim_core::{
 };
 use simplesim_mcp::pipe::{self, Stream};
 
-use super::server::{PICTURE_NOT_AVAILABLE, UI_TIMEOUT};
+use super::server::UI_TIMEOUT;
 use super::status::AgentStatus;
 use crate::app::SimpleSimApp;
 use crate::document::Document;
@@ -23,7 +23,7 @@ use crate::testing::WaitForGmsh;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-fn unique() -> String {
+pub(super) fn unique() -> String {
     format!(
         "simplesim-app{}-{}",
         std::process::id(),
@@ -46,7 +46,7 @@ fn face(id: u32) -> Face {
 
 /// An app with a part (faces 1–3) and studies "Bracket" and "Second", listening on a
 /// unique pipe. Returns the pipe name.
-fn app() -> (SimpleSimApp, String) {
+pub(super) fn app() -> (SimpleSimApp, String) {
     let mut s = Session::new(Project::new("Pipe test"));
     s.apply(Command::AddPart {
         name: "Bracket part".into(),
@@ -72,14 +72,14 @@ fn app() -> (SimpleSimApp, String) {
 }
 
 /// A program on the other end of the pipe.
-struct Client {
+pub(super) struct Client {
     reader: BufReader<Stream>,
     writer: Stream,
     next_id: i64,
 }
 
 impl Client {
-    fn connect(name: &str) -> Self {
+    pub(super) fn connect(name: &str) -> Self {
         let writer = pipe::connect(name).unwrap();
         let reader = BufReader::new(writer.try_clone().unwrap());
         Self {
@@ -112,7 +112,7 @@ impl Client {
         reply
     }
 
-    fn initialize(&mut self, name: &str) -> Value {
+    pub(super) fn initialize(&mut self, name: &str) -> Value {
         self.request(
             "initialize",
             json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": name, "version": "1"}}),
@@ -120,7 +120,7 @@ impl Client {
     }
 
     /// Calls a tool; returns (isError, the `{ok, message, data}` reply, the whole result).
-    fn tool(&mut self, name: &str, args: Value) -> (bool, Value, Value) {
+    pub(super) fn tool(&mut self, name: &str, args: Value) -> (bool, Value, Value) {
         let reply = self.request("tools/call", json!({"name": name, "arguments": args}));
         let result = reply["result"].clone();
         let text = result["content"][0]["text"].as_str().unwrap();
@@ -442,39 +442,6 @@ fn a_window_that_does_not_answer_says_it_is_busy() {
     // Then the window answers again.
     let ping = talk(&mut app, move || c.request("ping", json!({})));
     assert_eq!(ping["result"], json!({}));
-}
-
-#[test]
-fn a_picture_is_waited_for_on_the_connection_thread() {
-    let (mut app, name) = app();
-    let n = name.clone();
-    let (is_error, reply) = talk(&mut app, move || {
-        let mut c = Client::connect(&n);
-        let (is_error, reply, _) = c.tool("view_picture", json!({}));
-        (is_error, reply)
-    });
-    assert!(is_error);
-    assert_eq!(reply["message"], PICTURE_NOT_AVAILABLE);
-
-    // With a picture (what the view will hand over), it arrives as image content.
-    let png = simplesim_core::export::png_bytes(1, 1, &[1, 2, 3, 255]).unwrap();
-    app.agent.test_picture = Some(png.clone());
-    let image = talk(&mut app, move || {
-        let mut c = Client::connect(&name);
-        let (is_error, _, result) = c.tool("view_picture", json!({}));
-        assert!(!is_error);
-        result["content"][1].clone()
-    });
-    assert_eq!(image["type"], "image");
-    assert_eq!(image["mimeType"], "image/png");
-    // Exactly the bytes handed over (the reply the live tools build for this PNG).
-    let expected: Value = serde_json::from_str(&simplesim_mcp::live::LiveSession::picture_reply(
-        &json!(1),
-        Ok(png),
-    ))
-    .unwrap();
-    assert_eq!(image["data"], expected["result"]["content"][1]["data"]);
-    assert!(app.agent.picture_requests.is_empty());
 }
 
 #[test]

@@ -469,7 +469,7 @@ pub fn deform_label(scale: f64) -> String {
 }
 
 /// A number for a label: whole numbers without a decimal point.
-fn plain_number(x: f64) -> String {
+pub(crate) fn plain_number(x: f64) -> String {
     if x.fract() == 0.0 {
         format!("{}", x as i64)
     } else {

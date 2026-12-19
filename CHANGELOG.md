@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Start page.** Every time SimpleSim starts without a file, the 3D view area shows the Start
+  page: **New from STEP…**, **Open…**, **New empty project**, your **recent projects** (up to 8,
+  with "2 days ago"; a file that was moved shows "File not found" and a Remove button) and a card
+  for each example with a picture, a one-line summary and **Open**. An example opens as a new
+  unsaved copy ("Bracket (example)"): Save asks where to keep it and the shipped file is never
+  changed. The Home button (top left) shows the page again; Esc or Home closes it. Starting with
+  a file (double-click, or `simplesim file.ssim`) skips the page.
 - **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
 - The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
 - Project files are now format 5 (parts store their edges). Older files open as before.

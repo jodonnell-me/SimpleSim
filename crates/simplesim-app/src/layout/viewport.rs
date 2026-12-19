@@ -10,6 +10,7 @@ use crate::editors;
 use crate::layout::{COMING_LATER, heads_up_row, top_right, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
+use crate::view3d::section2d;
 use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{DisplayStyle, PartState, StandardView, shown_part, symbols_for};
 
@@ -40,6 +41,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     }
 
+    app.refresh_ghost();
     // What to draw: the study's part (or the first part) once its drawing is ready.
     let project = app.doc.project();
     let id = shown_part(project, app.doc.active_study());
@@ -67,6 +69,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
         _ => Vec::new(),
     };
+    // The ghost of the selected suggestion (only while the Agent tab is open).
+    if let (Some((id, display)), Some(study)) = (part, app.doc.active_study()) {
+        symbols.extend(app.agent.ghost.symbols(project, study.id, id, display));
+    }
     // The material direction editor shows the arrows 1, 2 and 3 on the part.
     if let (Some((_, display)), Some(editors::Editor::Direction(d))) =
         (part, app.setup.editor.as_ref())
@@ -170,6 +176,28 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         ctx.request_repaint();
     }
 
+    // Changes the ghost cannot draw (material, mesh, a run, …) as a line under the row.
+    if !app.agent.ghost.lines().is_empty() {
+        let painter = ui.painter_at(area);
+        let mut y = row_rect.bottom() + 8.0;
+        for line in app.agent.ghost.lines() {
+            let galley = painter.layout_no_wrap(
+                line.clone(),
+                egui::FontId::proportional(13.0),
+                ui.visuals().text_color(),
+            );
+            let r = egui::Align2::CENTER_TOP
+                .anchor_size(egui::pos2(row_rect.center().x, y), galley.size());
+            painter.rect_filled(
+                r.expand(3.0),
+                0.0,
+                ui.visuals().extreme_bg_color.gamma_multiply(0.85),
+            );
+            painter.galley(r.min, galley, ui.visuals().text_color());
+            y = r.bottom() + 8.0;
+        }
+    }
+
     if app.settings.tree_style == TreeStyle::Overlay {
         let anchor = heads_up_row::overlay_anchor(area, info, placed, row_rect.height());
         work_tree::overlay(app, &ctx, anchor);
@@ -236,7 +264,60 @@ fn flat_view(
             app.doc.project(),
             study,
         );
+        draw_ghost_2d(&painter, app, area, shape, study);
     }
+}
+
+/// The ghost of the selected suggestion on a flat 2D view (edge symbols in light colours).
+fn draw_ghost_2d(
+    painter: &egui::Painter,
+    app: &SimpleSimApp,
+    area: Rect,
+    shape: &crate::editors::section::Computed,
+    study: &simplesim_core::Study,
+) {
+    use crate::view3d::symbols::GhostKind;
+    let Some((preview, diff)) = app.agent.ghost.diff_and_preview() else {
+        return;
+    };
+    let current = app.doc.project();
+    let camera = &app.view.camera;
+    let new_fixtures: Vec<_> = diff
+        .added_fixtures
+        .iter()
+        .chain(&diff.changed_fixtures)
+        .copied()
+        .collect();
+    let new_loads: Vec<_> = diff
+        .added_loads
+        .iter()
+        .chain(&diff.changed_loads)
+        .copied()
+        .collect();
+    if let Some(s) = preview.study(study.id) {
+        section2d::draw_symbols_only(
+            painter,
+            camera,
+            area,
+            shape,
+            preview,
+            s,
+            &|f| new_fixtures.contains(&f),
+            &|l| new_loads.contains(&l),
+            Some(GhostKind::New),
+        );
+    }
+    section2d::draw_symbols_only(
+        painter,
+        camera,
+        area,
+        shape,
+        current,
+        study,
+        &|f| diff.removed_fixtures.contains(&f),
+        &|l| diff.removed_loads.contains(&l),
+        Some(GhostKind::Removed),
+    );
 }
 
 /// The heads-up buttons. Active: Symbols, Style, Deformed and Max/min (only with results), Fit, Iso and Section.

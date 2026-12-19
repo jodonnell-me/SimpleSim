@@ -9,8 +9,8 @@
 //! * CSV is written in the project's display units, with the unit in each column title.
 //! * Numbers are written with `{:e}`, which is the shortest text that reads back as the
 //!   same `f64`, so a file holds exactly the values in [`RunResults`].
-//! * [`png_bytes`] writes a PNG without any library: the data is stored in uncompressed
-//!   deflate blocks. The files are larger than with compression, but valid.
+//! * [`png_bytes`] writes a PNG without any library: each row gets the PNG filter that
+//!   suits it best, and the data is compressed with [`crate::deflate`].
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -415,47 +415,101 @@ fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// A PNG file (8-bit RGB, no compression) of a picture given as tightly packed RGBA bytes,
-/// top row first. The alpha channel is dropped. Returns `None` when `rgba` is not
-/// `width * height * 4` bytes long or the size is zero.
+/// A PNG file of a picture given as tightly packed RGBA bytes, top row first: 8-bit RGB
+/// (colour type 2) when every pixel is opaque, else RGBA (colour type 6). Each row is
+/// filtered (None, Sub, Up, Average or Paeth, chosen per row by the smallest sum of
+/// absolute values, the usual heuristic of the PNG specification, section 12.8) and the
+/// data is compressed with [`crate::deflate::zlib_compress`]. Returns `None` when `rgba`
+/// is not `width * height * 4` bytes long or the size is zero.
 pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
-    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() != w * h * 4 {
         return None;
     }
-    // Each row: filter byte 0 (none) and the RGB bytes.
-    let mut raw = Vec::with_capacity(height as usize * (1 + 3 * width as usize));
-    for row in rgba.chunks_exact(width as usize * 4) {
-        raw.push(0);
-        for x in 0..width as usize {
-            raw.extend_from_slice(&row[x * 4..x * 4 + 3]);
-        }
-    }
-    // zlib stream made of stored (uncompressed) deflate blocks of at most 65535 bytes.
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
-    for (i, block) in blocks.iter().enumerate() {
-        z.push(u8::from(i + 1 == blocks.len()));
-        let n = block.len() as u16;
-        z.extend_from_slice(&n.to_le_bytes());
-        z.extend_from_slice(&(!n).to_le_bytes());
-        z.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+    let (bpp, color_type) = if opaque { (3, 2) } else { (4, 6) };
+    let pixels: Vec<u8> = if opaque {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect()
+    } else {
+        rgba.to_vec()
+    };
+    let raw = filter_rows(&pixels, w * bpp, bpp);
+    let z = crate::deflate::zlib_compress(&raw);
 
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let mut header = Vec::with_capacity(13);
     header.extend_from_slice(&width.to_be_bytes());
     header.extend_from_slice(&height.to_be_bytes());
-    header.extend_from_slice(&[8, 2, 0, 0, 0]);
+    header.extend_from_slice(&[8, color_type, 0, 0, 0]);
     push_chunk(&mut out, b"IHDR", &header);
     push_chunk(&mut out, b"IDAT", &z);
     push_chunk(&mut out, b"IEND", &[]);
     Some(out)
+}
+
+/// The Paeth predictor (PNG specification, section 9.4).
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = i16::from(a) + i16::from(b) - i16::from(c);
+    let pa = (p - i16::from(a)).abs();
+    let pb = (p - i16::from(b)).abs();
+    let pc = (p - i16::from(c)).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Each row as its filter byte and the filtered bytes (PNG specification, section 9.2),
+/// with the filter of the smallest sum of absolute values (bytes read as signed).
+fn filter_rows(pixels: &[u8], stride: usize, bpp: usize) -> Vec<u8> {
+    let rows = pixels.len() / stride;
+    let mut out = Vec::with_capacity(rows * (stride + 1));
+    let zero = vec![0u8; stride];
+    let mut candidate = vec![0u8; stride];
+    let mut best = vec![0u8; stride];
+    for y in 0..rows {
+        let row = &pixels[y * stride..(y + 1) * stride];
+        let up = if y > 0 {
+            &pixels[(y - 1) * stride..y * stride]
+        } else {
+            &zero[..]
+        };
+        let mut best_filter = 0u8;
+        let mut best_sum = u64::MAX;
+        for filter in 0..=4u8 {
+            let mut sum = 0u64;
+            for x in 0..stride {
+                let a = if x >= bpp { row[x - bpp] } else { 0 };
+                let b = up[x];
+                let c = if x >= bpp { up[x - bpp] } else { 0 };
+                let predicted = match filter {
+                    0 => 0,
+                    1 => a,
+                    2 => b,
+                    3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+                    _ => paeth(a, b, c),
+                };
+                let v = row[x].wrapping_sub(predicted);
+                candidate[x] = v;
+                sum += u64::from((v as i8).unsigned_abs());
+            }
+            if sum < best_sum {
+                best_sum = sum;
+                best_filter = filter;
+                best.copy_from_slice(&candidate);
+            }
+        }
+        out.push(best_filter);
+        out.extend_from_slice(&best);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -812,57 +866,73 @@ mod tests {
         ));
     }
 
-    /// A tiny PNG reader for the test: size, and the RGB bytes of the stored data.
-    fn read_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
-        assert_eq!(
-            &bytes[..8],
-            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
-        );
-        let mut pos = 8;
-        let (mut w, mut h) = (0, 0);
-        let mut idat = Vec::new();
-        let mut ended = false;
-        while pos < bytes.len() {
-            let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-            let kind = &bytes[pos + 4..pos + 8];
-            let data = &bytes[pos + 8..pos + 8 + len];
-            let crc = u32::from_be_bytes(bytes[pos + 8 + len..pos + 12 + len].try_into().unwrap());
-            assert_eq!(crc, !crc32_update(crc32_update(!0, kind), data), "crc");
-            match kind {
-                b"IHDR" => {
-                    w = u32::from_be_bytes(data[0..4].try_into().unwrap());
-                    h = u32::from_be_bytes(data[4..8].try_into().unwrap());
-                    assert_eq!(&data[8..], &[8, 2, 0, 0, 0]);
-                }
-                b"IDAT" => idat.extend_from_slice(data),
-                b"IEND" => ended = true,
-                _ => {}
-            }
-            pos += 12 + len;
-        }
-        assert!(ended);
-        // zlib header, stored blocks, Adler-32.
-        assert_eq!(&idat[..2], &[0x78, 0x01]);
-        let mut raw = Vec::new();
-        let mut p = 2;
-        loop {
-            let last = idat[p] == 1;
-            let n = u16::from_le_bytes([idat[p + 1], idat[p + 2]]) as usize;
-            let nn = u16::from_le_bytes([idat[p + 3], idat[p + 4]]);
-            assert_eq!(nn, !(n as u16));
-            raw.extend_from_slice(&idat[p + 5..p + 5 + n]);
-            p += 5 + n;
-            if last {
-                break;
+    use crate::test_png::read_png;
+
+    /// A small deterministic noise source.
+    fn noise(n: usize, seed: u32) -> Vec<u8> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (x >> 16) as u8
+            })
+            .collect()
+    }
+
+    fn opaque(w: usize, h: usize, f: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b] = f(x, y);
+                rgba.extend_from_slice(&[r, g, b, 255]);
             }
         }
-        let (mut a, mut b) = (1u32, 0u32);
-        for &byte in &raw {
-            a = (a + u32::from(byte)) % 65521;
-            b = (b + a) % 65521;
-        }
-        assert_eq!(&idat[p..], &((b << 16) | a).to_be_bytes());
-        (w, h, raw)
+        rgba
+    }
+
+    /// Like the 3D view: a vertical gradient background, a coloured part with darker
+    /// edges, a legend bar and some text-like marks.
+    pub(crate) fn view_like(w: usize, h: usize) -> Vec<u8> {
+        opaque(w, h, |x, y| {
+            let bg = [
+                (200 + 40 * y / h) as u8,
+                (210 + 35 * y / h) as u8,
+                (225 + 25 * y / h) as u8,
+            ];
+            let (cx, cy) = (w as f64 * 0.45, h as f64 * 0.5);
+            let (dx, dy) = (
+                (x as f64 - cx) / (w as f64 * 0.3),
+                (y as f64 - cy) / (h as f64 * 0.12),
+            );
+            let inside = dx.abs() < 1.0 && dy.abs() < 1.0;
+            let edge = inside && (dx.abs() > 0.98 || dy.abs() > 0.95);
+            if edge {
+                [30, 30, 40]
+            } else if inside {
+                // A smooth stress colour along the beam.
+                let t = (dx + 1.0) / 2.0;
+                [
+                    (255.0 * t) as u8,
+                    (255.0 * (1.0 - (2.0 * t - 1.0).abs())) as u8,
+                    (255.0 * (1.0 - t)) as u8,
+                ]
+            } else if x > w - 60 && x < w - 40 && y > 40 && y < h - 40 {
+                let t = (y - 40) as f64 / (h - 80) as f64;
+                [(255.0 * (1.0 - t)) as u8, 128, (255.0 * t) as u8]
+            } else if y > 10 && y < 22 && x > 10 && x < 300 && (x / 3 + y) % 4 == 0 {
+                [20, 20, 20]
+            } else {
+                bg
+            }
+        })
+    }
+
+    fn check(w: usize, h: usize, rgba: &[u8]) -> (usize, Vec<u8>) {
+        let png = png_bytes(w as u32, h as u32, rgba).unwrap();
+        let read = read_png(&png).unwrap();
+        assert_eq!((read.width, read.height), (w, h));
+        assert_eq!(read.rgba, rgba, "the pixels come back exactly");
+        (png.len(), read.filters)
     }
 
     #[test]
@@ -872,22 +942,84 @@ mod tests {
             .flat_map(|i| [i as u8, 10 + i as u8, 20 + i as u8, 255])
             .collect();
         let png = png_bytes(w, h, &rgba).unwrap();
-        let (rw, rh, raw) = read_png(&png);
-        assert_eq!((rw, rh), (w, h));
-        assert_eq!(raw.len(), (h * (1 + 3 * w)) as usize);
+        let read = read_png(&png).unwrap();
+        assert_eq!((read.width, read.height), (3, 2));
+        assert_eq!(read.color_type, 2, "opaque pictures are RGB");
         // Second row, second pixel.
-        let i = (1 + 3 * w) as usize + 1 + 3;
-        assert_eq!(&raw[i..i + 3], &[4, 14, 24]);
-        assert_eq!(raw[0], 0);
+        assert_eq!(&read.rgba[(3 + 1) * 4..(3 + 1) * 4 + 4], &[4, 14, 24, 255]);
+        assert_eq!(read.rgba, rgba);
     }
 
     #[test]
-    fn big_png_uses_several_blocks() {
-        let (w, h) = (300u32, 300u32);
-        let rgba = vec![200u8; (w * h * 4) as usize];
-        let (rw, rh, raw) = read_png(&png_bytes(w, h, &rgba).unwrap());
-        assert_eq!((rw, rh), (w, h));
-        assert_eq!(raw.len(), (h * (1 + 3 * w)) as usize);
+    fn noise_flat_gradient_and_view_like_pictures_come_back_exactly() {
+        let (w, h) = (257, 131);
+        let random: Vec<u8> = noise(w * h * 4, 9)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect();
+        let (random_size, _) = check(w, h, &random);
+        // Noise cannot be compressed; it must not grow much either.
+        assert!(random_size < w * h * 3 + h + 200, "{random_size}");
+
+        let (flat_size, _) = check(w, h, &opaque(w, h, |_, _| [12, 200, 99]));
+        assert!(flat_size < 1_000, "{flat_size}");
+
+        let gradient = opaque(w, h, |x, y| {
+            [(x % 256) as u8, (y * 2 % 256) as u8, ((x + y) % 256) as u8]
+        });
+        let (gradient_size, filters) = check(w, h, &gradient);
+        assert!(gradient_size < w * h * 3 / 20, "{gradient_size}");
+        // A gradient is filtered (not stored as is) on most rows.
+        assert!(
+            filters.iter().filter(|f| **f != 0).count() > h / 2,
+            "{filters:?}"
+        );
+
+        let (view_size, filters) = check(w, h, &view_like(w, h));
+        assert!(view_size < w * h * 3 / 10, "{view_size}");
+        assert!(filters.iter().all(|f| *f <= 4));
+    }
+
+    #[test]
+    fn a_picture_with_transparency_is_rgba() {
+        let (w, h) = (40, 30);
+        let mut rgba = opaque(w, h, |x, y| [x as u8, y as u8, 7]);
+        rgba[4 * 17 + 3] = 128;
+        let png = png_bytes(w as u32, h as u32, &rgba).unwrap();
+        let read = read_png(&png).unwrap();
+        assert_eq!(read.color_type, 6);
+        assert_eq!(read.rgba, rgba);
+    }
+
+    #[test]
+    fn the_view_picture_is_small() {
+        // The size of the AI's picture of a cantilever view (1024 x 460) was 1.4 MB when
+        // PNG data was stored uncompressed.
+        let (w, h) = (1024, 460);
+        let (size, _) = check(w, h, &view_like(w, h));
+        assert!(size < 300_000, "{size} bytes");
+    }
+
+    #[test]
+    #[ignore = "timing: run with --release -- --ignored"]
+    fn a_large_picture_is_encoded_quickly() {
+        let (w, h) = (1024, 1024);
+        let rgba = view_like(w, h);
+        let start = std::time::Instant::now();
+        let png = png_bytes(w as u32, h as u32, &rgba).unwrap();
+        let took = start.elapsed();
+        let random: Vec<u8> = noise(w * h * 4, 5);
+        let start = std::time::Instant::now();
+        let png2 = png_bytes(w as u32, h as u32, &random).unwrap();
+        let took2 = start.elapsed();
+        println!(
+            "view-like 1024x1024: {} bytes in {took:?}; noise RGBA 1024x1024: {} bytes in {took2:?}",
+            png.len(),
+            png2.len()
+        );
+        assert!(took.as_secs_f64() < 1.0 && took2.as_secs_f64() < 1.0);
     }
 
     #[test]

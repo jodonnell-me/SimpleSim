@@ -256,8 +256,9 @@ impl Assistant {
     /// `project` (validated as by [`Session::apply_group`]); otherwise it is refused with
     /// the command's plain-English message and nothing is queued. An empty list is
     /// refused. A `Run` needs an existing study. `reason` must not be empty. Summary and
-    /// reason are cut to [`MAX_TEXT_CHARS`]. With no summary, the commands' own
-    /// descriptions are used ("Add fixture 'Base'"), or "Run study 'Bracket'" for a run.
+    /// reason are cut to [`MAX_TEXT_CHARS`]. The summary is worked out here ("Add fixture 'Base':
+    /// fixed, on 1 face", "Run study 'Bracket'"); see [`Assistant::propose_timed`] for the
+    /// summary the AI wrote.
     pub fn propose(
         &mut self,
         project: &Project,
@@ -265,6 +266,24 @@ impl Assistant {
         reason: String,
         change: SuggestedChange,
         client: String,
+    ) -> Result<SuggestionId, String> {
+        self.propose_timed(project, summary, reason, change, client, None)
+    }
+
+    /// Like [`Assistant::propose`], with the time the last run of the study took (for a
+    /// run suggestion: "Run study 'Bracket' (about 4 s)").
+    ///
+    /// The one-line summary is always worked out from the project before and after the
+    /// commands ("Change load 'Push': 500 N → 750 N"). A summary the AI wrote is kept as
+    /// part of the reason line: "<its summary> — <reason>".
+    pub fn propose_timed(
+        &mut self,
+        project: &Project,
+        summary: Option<String>,
+        reason: String,
+        change: SuggestedChange,
+        client: String,
+        took: Option<std::time::Duration>,
     ) -> Result<SuggestionId, String> {
         let reason = one_line(&reason);
         if reason.is_empty() {
@@ -286,13 +305,18 @@ impl Assistant {
                     }
                     .to_string());
                 };
-                (format!("Run study '{}'", s.name), Vec::new())
+                (
+                    crate::assistant_summary::run_summary(&s.name, took),
+                    Vec::new(),
+                )
             }
         };
-        let summary = summary
-            .map(|s| one_line(&s))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| cut(&default_summary));
+        let own = summary.map(|s| one_line(&s)).filter(|s| !s.is_empty());
+        let reason = match own {
+            Some(own) => cut(&format!("{own} — {reason}")),
+            None => reason,
+        };
+        let summary = cut(&default_summary);
         let id = SuggestionId(self.next_suggestion);
         self.next_suggestion += 1;
         self.pending.push(Suggestion {
@@ -557,8 +581,14 @@ fn try_commands(
             let mut descriptions = Vec::new();
             let mut created = Vec::new();
             for cmd in commands {
+                let before = g.project().clone();
                 let outcome = g.apply(cmd.clone())?;
-                descriptions.push(outcome.description);
+                descriptions.push(crate::assistant_summary::describe_command(
+                    &before,
+                    cmd,
+                    g.project(),
+                    &outcome,
+                ));
                 created.push(outcome.created);
             }
             Ok((descriptions, created))

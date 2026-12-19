@@ -3,6 +3,8 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- Copy buttons now really copy to the clipboard (Ask AI about this, the Agent tab's settings line, Measure, picked points). Before, they silently did nothing.
+- PNG files are now compressed: the picture of the 3D view that Claude asks for is about 60 KB instead of 1.4 MB, and **Export → PNG** files are much smaller too. The pictures look exactly the same.
 - Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.
 - Developer: the core of the AI assistant: suggestions the AI makes wait for Apply or Reject; Apply is one normal undo step; a suggested run starts only after Apply. Nothing shows in the window yet.
 - The **Agent tab** now works: a status line ("Claude connected" / "No AI connected"), a short "How to connect Claude" panel with the settings line to copy, the suggestions Claude makes (Apply, Reject, Apply all), questions for the AI, and a log of what you applied with Undo. A red badge on the tab counts new suggestions, and a small note at the bottom right tells you about them for 6 seconds; nothing opens by itself.
@@ -11,6 +13,7 @@ All notable user-visible changes. Newest first.
 - **Ghost preview** of AI suggestions: while the Agent tab is open, the selected suggestion is drawn in the 3D view in light colours (a new fixture or load, a changed load with a label such as "1000 N → 1500 N", removed items in grey), also on flat 2D views. Changes with no picture (material, mesh, solver settings, a run) show as one line under the buttons at the top of the view. The ghost never changes the model or the view.
 - **Ask AI about this:** right-click a work tree item (part, material, fixtures, loads, mesh, results), the colour bar, the plot name, a hot spot, or a warning. The item and its details go into Questions for the AI, a ready-made plain-English question is copied to the clipboard, and a note says "Copied — paste it into Claude". Also in the face menu for the fixtures and loads on a face. Nothing in the project changes.
 - **The AI can see the 3D view:** the `view_picture` tool now returns a picture of the view exactly as you see it (plot, colour bar, symbols, section), at most 1024 pixels on its long side, with a line saying what it shows (study, plot and unit, deformed shape and scale, section). It cannot move the view or change anything. With Compare open, a minimised window or no answer in 10 seconds it says so in plain English.
+- AI suggestions now say what they change: "Add fixture 'Base': fixed, on 1 face", "Change load 'Push': 500 N → 750 N" (in your display units), a material, mesh or solver change with old → new, and "Run study 'Bracket' (about 4 s)". A summary the AI writes is shown with its reason.
 
 ## v0.6.0 — M6 Full static feature set (2026-12-19)
 Also in this release (owner decisions 2026-12-18): square corners everywhere, centred heads-up buttons, and a rotatable view cube in the corner and in the Space popup.

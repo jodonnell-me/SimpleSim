@@ -163,9 +163,12 @@ below). Only one window at a time can hold the pipe.
 
 ### Live tools
 Each suggest tool takes the same arguments as its headless tool (see the table above), plus
-`reason` (required: one line for you) and `summary?` (one line; the default says what the
-change does). Its reply is, for example: `Suggested (s3): Add fixture 'Base'. Nothing changes
-until the user clicks Apply.` Every number carries its unit.
+`reason` (required: one line for the user) and `summary?`. The user always sees a one-line
+summary that SimpleSim works out itself from the change (`Add fixture 'Base': fixed, on 1 face`,
+`Change load 'Push': 500 N → 750 N`, `Run study 'Bracket' (about 4 s)`). A `summary` the AI
+gives never replaces it: it is shown with the reason (`Claude: <summary> — <reason>`). The reply
+is, for example: `Suggested (s3): Add fixture 'Base': fixed, on 1 face. Nothing changes until
+the user clicks Apply.` Every number carries its unit.
 
 | Tool | Arguments | What it does |
 |---|---|---|

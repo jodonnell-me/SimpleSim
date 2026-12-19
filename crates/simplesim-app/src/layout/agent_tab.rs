@@ -17,6 +17,12 @@ use crate::app::SimpleSimApp;
 /// An arrow that the window's fonts have.
 const ARROW: &str = egui_phosphor::regular::ARROW_RIGHT;
 
+/// Text for the window: the arrow "→" that the texts use is not in the window's text font,
+/// so it is swapped for the icon font's arrow.
+fn glyphs(text: &str) -> String {
+    text.replace('→', ARROW)
+}
+
 /// What a click in the tab asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabAction {
@@ -332,11 +338,11 @@ fn suggestions(app: &SimpleSimApp, ui: &mut Ui, dark: bool, actions: &mut Vec<Ta
             .inner_margin(Margin::same(6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(&s.summary).strong()).wrap());
+                ui.add(egui::Label::new(RichText::new(glyphs(&s.summary)).strong()).wrap());
                 let reason = if s.is_run() {
                     "Claude asks before every run.".to_string()
                 } else {
-                    format!("Claude: \"{}\"", s.reason)
+                    format!("Claude: \"{}\"", glyphs(&s.reason))
                 };
                 ui.add(egui::Label::new(RichText::new(reason).weak()).wrap());
                 ui.horizontal(|ui| {
@@ -432,7 +438,7 @@ fn log(app: &SimpleSimApp, ui: &mut Ui, actions: &mut Vec<TabAction>) {
     for (index, entry) in entries.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(ago_text(entry.at, now)).small().weak());
-            ui.add(egui::Label::new(log_line(entry)).wrap());
+            ui.add(egui::Label::new(glyphs(&log_line(entry))).wrap());
             if matches!(entry.kind, LogKind::Applied { .. }) {
                 let can = Assistant::can_undo(entry, app.doc.session());
                 let button = ui.add_enabled(can, egui::Button::new("Undo"));

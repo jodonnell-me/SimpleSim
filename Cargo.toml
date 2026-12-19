@@ -23,7 +23,9 @@ simplesim-core = { path = "crates/simplesim-core" }
 simplesim-mesh = { path = "crates/simplesim-mesh" }
 simplesim-solver = { path = "crates/simplesim-solver" }
 libloading = "0.8"
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11", "persistence"] }
+# "clipboard": owner approved 2026-12-19 (arboard, clipboard-win, smithay-clipboard; MIT / Apache-2.0 /
+# BSL-1.0). Without it every Copy button silently did nothing.
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11", "persistence", "clipboard"] }
 egui = { version = "0.38", features = ["serde"] }
 egui-wgpu = "0.38"
 egui-phosphor = "0.15"

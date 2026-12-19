@@ -94,7 +94,7 @@ fn a_proposed_suggestion_changes_nothing() {
     assert_eq!(s.undo_description().map(String::from), desc);
     assert_eq!(a.pending().len(), 1);
     let p = a.get(id).unwrap();
-    assert_eq!(p.summary, "Add fixture 'Base'");
+    assert_eq!(p.summary, "Add fixture 'Base': fixed, on 1 face");
     assert_eq!(p.reason, "The base must be held.");
     assert_eq!(p.client, "claude-code");
     assert_eq!(id.to_string(), "s1");
@@ -190,8 +190,21 @@ fn long_text_is_cut_and_a_given_summary_is_kept() {
         )
         .unwrap();
     let p = a.get(id).unwrap();
-    assert_eq!(p.summary.chars().count(), assistant::MAX_TEXT_CHARS);
-    assert!(p.summary.ends_with('…'));
+    // The summary is worked out; the AI's own one goes in front of the reason.
+    assert_eq!(p.summary, "Add fixture 'Base': fixed, on 1 face");
+    assert!(p.reason.starts_with("xxxx"));
+    assert!(p.reason.ends_with('…'));
+    assert_eq!(p.reason.chars().count(), assistant::MAX_TEXT_CHARS);
+    let id = a
+        .propose(
+            s.project(),
+            None,
+            format!("line one\nline   two {long}"),
+            SuggestedChange::Commands(vec![fixture(study(&s), "Base", 1)]),
+            "c".into(),
+        )
+        .unwrap();
+    let p = a.get(id).unwrap();
     assert!(p.reason.starts_with("line one line two x"));
     assert_eq!(p.reason.chars().count(), assistant::MAX_TEXT_CHARS);
 
@@ -204,7 +217,7 @@ fn long_text_is_cut_and_a_given_summary_is_kept() {
             "c".into(),
         )
         .unwrap();
-    assert_eq!(a.get(id).unwrap().summary, "Hold the base");
+    assert_eq!(a.get(id).unwrap().reason, "Hold the base — r");
 }
 
 // 3. Apply of two commands is one undo step; undo and redo.
@@ -222,7 +235,7 @@ fn applying_two_commands_is_one_undo_step() {
     );
     assert_eq!(
         a.get(id).unwrap().summary,
-        "Add fixture 'Base'; Add load 'Push'"
+        "Add fixture 'Base': fixed, on 1 face; Add load 'Push': force 1000 N along -Z, on 1 face"
     );
     let preview = a.preview(id, s.project()).unwrap();
 
@@ -230,13 +243,15 @@ fn applying_two_commands_is_one_undo_step() {
     assert_eq!(
         applied,
         Applied::Changed {
-            description: "Add fixture 'Base'; Add load 'Push'".into()
+            description: "Add fixture 'Base': fixed, on 1 face; Add load 'Push': force 1000 N along -Z, on 1 face".into()
         }
     );
     assert_eq!(s.undo_len(), len + 1);
     assert_eq!(
         s.undo_description(),
-        Some("Add fixture 'Base'; Add load 'Push'")
+        Some(
+            "Add fixture 'Base': fixed, on 1 face; Add load 'Push': force 1000 N along -Z, on 1 face"
+        )
     );
     assert_ne!(s.project(), &before);
     // The preview was exactly the applied project.
@@ -246,7 +261,7 @@ fn applying_two_commands_is_one_undo_step() {
     assert!(matches!(a.log()[0].kind, LogKind::Applied { .. }));
     assert_eq!(
         a.log()[0].text(),
-        "Applied: Add fixture 'Base'; Add load 'Push'"
+        "Applied: Add fixture 'Base': fixed, on 1 face; Add load 'Push': force 1000 N along -Z, on 1 face"
     );
 
     s.undo().unwrap();
@@ -270,7 +285,10 @@ fn reject_changes_nothing_and_is_logged() {
     assert!(a.pending().is_empty());
     assert_eq!(a.log().len(), 1);
     assert_eq!(a.log()[0].kind, LogKind::Rejected);
-    assert_eq!(a.log()[0].text(), "Rejected: Add fixture 'Base'");
+    assert_eq!(
+        a.log()[0].text(),
+        "Rejected: Add fixture 'Base': fixed, on 1 face"
+    );
     assert_eq!(a.log()[0].outcome(), "rejected");
 }
 
@@ -328,7 +346,7 @@ fn a_stale_suggestion_fails_and_leaves_the_project_alone() {
     assert_eq!(a.log()[0].kind, LogKind::Failed(err.clone()));
     assert_eq!(
         a.log()[0].text(),
-        format!("Could not apply: Add fixture 'Base'. {err}")
+        format!("Could not apply: Add fixture 'Base': fixed, on 1 face. {err}")
     );
 
     // A stale run suggestion fails the same way.
@@ -417,11 +435,20 @@ fn apply_all_makes_one_undo_step_per_suggestion_in_order() {
     assert_eq!(results[1].1, Ok(Applied::RunRequested { study: sid }));
     assert!(results.iter().all(|(_, r)| r.is_ok()));
     assert_eq!(s.undo_len(), len + 3);
-    assert_eq!(s.undo_description(), Some("Add fixture 'C'"));
+    assert_eq!(
+        s.undo_description(),
+        Some("Add fixture 'C': fixed, on 1 face")
+    );
     s.undo();
-    assert_eq!(s.undo_description(), Some("Add fixture 'B'"));
+    assert_eq!(
+        s.undo_description(),
+        Some("Add fixture 'B': fixed, on 1 face")
+    );
     s.undo();
-    assert_eq!(s.undo_description(), Some("Add fixture 'A'"));
+    assert_eq!(
+        s.undo_description(),
+        Some("Add fixture 'A': fixed, on 1 face")
+    );
     let logged: Vec<SuggestionId> = a.log().iter().map(|e| e.suggestion).collect();
     assert_eq!(logged, vec![s1, s2, s3, s4]);
     assert!(a.pending().is_empty());
@@ -463,7 +490,10 @@ fn log_undo_only_while_the_applied_step_is_newest() {
     let id = propose(&mut a, &s, vec![fixture(sid, "A", 1)]);
     a.apply(id, &mut s).unwrap();
     let index = a.log().len() - 1;
-    assert_eq!(a.undo_entry(index, &mut s).unwrap(), "Add fixture 'A'");
+    assert_eq!(
+        a.undo_entry(index, &mut s).unwrap(),
+        "Add fixture 'A': fixed, on 1 face"
+    );
     assert_eq!(s.project(), &before);
     // Redo brings it back, and its Undo with it.
     s.redo();
@@ -599,7 +629,7 @@ fn questions_have_ids_read_marks_and_can_be_removed() {
     );
     assert_eq!(
         last.text(),
-        "Dropped: Add fixture 'B' (another project was opened)"
+        "Dropped: Add fixture 'B': fixed, on 1 face (another project was opened)"
     );
     assert_eq!(a.log().len(), 2, "one rejected, one dropped");
 }

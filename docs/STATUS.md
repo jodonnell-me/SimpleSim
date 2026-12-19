@@ -173,6 +173,25 @@ changed load's ghost stands beside the real one (slot +1). Screenshot:
 Open points: no half-transparency (the symbol shader has no alpha), light colour is used instead;
 the ghost is only for the active study.
 
+M7 #205 (suggestion summaries): `simplesim_core::assistant_summary` (`describe_command(before,
+cmd, after, outcome)`, `run_summary`, `number`): the summary of a suggestion is always worked out
+from the project before and after each command, in the display units (fixture and load add /
+change / remove / switch off, material, mesh, solver, cell link / copy / unlink, duplicate study;
+other commands keep their own label). `Assistant::propose_timed(.., took)` adds the last run time
+to a run ("(about 4 s)"); `propose` is the same without a time. A summary the AI gives is no
+longer the summary: it is shown in front of the reason ("<its summary> — <reason>"). New
+`LiveHost::last_run_time` (app: `ResultsStore::last_took`; `MemoryHost::run_times`). The tab
+swaps "→" for the icon-font arrow when drawing. Open points: a suggestion of several commands
+joins the texts with "; " and is cut at 300 characters.
+M7 #204 (smaller PNGs): `simplesim_core::deflate::{zlib_compress, adler32}` — LZ77 with hash
+chains over the 32 KiB window and fixed Huffman codes (RFC 1950/1951), stored blocks when
+that is smaller. `export::png_bytes` (same signature) filters each row (None / Sub / Up /
+Average / Paeth, smallest sum of absolute values) and writes RGB when every pixel is opaque,
+else RGBA. The AI's picture of a 1024 × 459 cantilever view: 1.41 MB → 58.5 KB, encoded in
+20 ms (release); 1024 × 1024 noise in 0.14 s. Export PNG gets the same. Test-only PNG reader
+and inflater: `simplesim-core/src/test_png.rs` (also included by the app's picture tests),
+checked against a zlib-made stream (`tests/data/zlib_fixed.bin`).
+
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
 (`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,
@@ -215,6 +234,12 @@ called from one line in `viewport.rs`), `section_panel::contents` split out for 
 `SIMPLESIM_CUBE=corner|popup|section` (`screenshot_cube.rs`). The popup cube area is now 200 points
 so a corner of the cube is not cut off. Pictures `docs/screenshots/m6-cube-*.png`.
 
+
+M7 clipboard fix: the workspace `eframe` dependency now has its `clipboard` feature (owner approved
+2026-12-19; arboard, clipboard-win, smithay-clipboard). Before, `ctx.copy_text` only filled egui's own
+clipboard, so every Copy button did nothing outside the window. Guard test
+`crates/simplesim-app/tests/clipboard_feature.rs`. The Ask AI "Copied" toast now also shows while the
+Agent tab is open (`AgentState::note_arrivals` keeps it; suggestion toasts still do not show there).
 
 Known follow-ups (not blocking):
 - M6: no 2D iso lines yet (core `iso_lines` exists; the 2D Iso panel has ≥ and ≤ only); the

@@ -336,7 +336,7 @@ fn each_suggest_tool_queues_the_headless_commands_and_changes_nothing() {
 }
 
 #[test]
-fn the_default_summary_matches_the_headless_undo_label() {
+fn the_summary_says_what_changes_and_the_ais_own_text_joins_the_reason() {
     let base = project();
     let mut host = MemoryHost::new(base.clone());
     let mut session = connected(&mut host, "x");
@@ -348,7 +348,10 @@ fn the_default_summary_matches_the_headless_undo_label() {
             "youngs_modulus": {"value": 100, "unit": "GPa"}, "poisson_ratio": 0.34,
             "density": {"value": 8500, "unit": "kg/m3"}}}),
     );
-    assert_eq!(reply["data"]["summary"], "Set material to 'Brass test'");
+    assert_eq!(
+        reply["data"]["summary"],
+        "Add material 'Brass test': E 100000 MPa; Material of study 'A': Steel → Brass test"
+    );
     let (_, reply, _) = call_tool(
         &mut session,
         &mut host,
@@ -356,7 +359,13 @@ fn the_default_summary_matches_the_headless_undo_label() {
         json!({"study": "A", "faces": [1], "kind": "fixed", "reason": "r",
             "summary": "Hold the base"}),
     );
-    assert_eq!(reply["data"]["summary"], "Hold the base");
+    let summary = reply["data"]["summary"].as_str().unwrap().to_string();
+    assert!(
+        summary.starts_with("Add fixture '") && summary.ends_with(": fixed, on 1 face"),
+        "{summary}"
+    );
+    let pending = host.assistant.pending();
+    assert_eq!(pending[1].reason, "Hold the base — r");
 }
 
 // 3. No reason: an error, nothing queued.
@@ -472,6 +481,16 @@ fn run_study_queues_a_run_suggestion_and_runs_nothing() {
     );
     assert!(!is_error, "{reply}");
     assert_eq!(reply["data"]["summary"], "Run study 'A'");
+    // With a known last run time the summary says how long it takes.
+    host.run_times
+        .insert(study_a(&base), std::time::Duration::from_millis(3600));
+    let (_, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "run_study",
+        json!({"study": "A", "reason": "Again."}),
+    );
+    assert_eq!(reply["data"]["summary"], "Run study 'A' (about 4 s)");
     assert_eq!(
         host.assistant.pending()[0].change,
         SuggestedChange::Run {

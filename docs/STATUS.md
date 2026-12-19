@@ -69,6 +69,23 @@ size). Open points: the help text must be updated when #216 (Simple mode) change
 hides; the units page says the window has no switch for the display units (true today);
 Scale and Transparency buttons are greyed and left out of the pages.
 
+M8 #219 (guided tours, show and tell): `crate::tour` (`mod.rs` engine, `data.rs` files, `view.rs`
+box). One JSON file per example in `crates/simplesim-app/tours/<example-id>.json`
+(`{id, title, summary, steps:[{target, text}]}`; `target` is a `ui_help` id, `"viewport"`,
+`"right-panel"` or null for a centred box). `build.rs` lists the folder, so the tour of a new
+example (NAFEMS LE10 later) is one new file; a test fails for a manifest example without one.
+`tour::start_for_example(app, id) -> bool` starts a tour at step 1; `app.tour: TourState`
+(`start`, `go_next`, `go_back`, `close`, `current`). `tour::frame(app, ctx)` runs after the panels and
+reads `ui_help::anchor`; a target that is not drawn (Simple mode, closed panel) gives a centred
+box with "(this button is not shown now)". Keys (Esc, right arrow / Enter, left arrow) work only
+while the pointer is over the box (`tour::keys` runs before the window's shortcuts; focus on a tour
+button is released when the pointer leaves). A tour changes nothing in the project and does not
+move the camera. Opening an example (`open_example`) starts its tour; opening any other project
+ends it. The help window has a "Tours" entry above the pages; "Show me" goes through
+`request_start_action(OpenExample)` ("Save changes?" first). Open point: the NAFEMS LE10 tour is
+one new file `tours/<id>.json` once its example is on main. Pictures:
+`docs/screenshots/m8-tour-*.png`.
+
 M8 #218 (tooltips, F1 help and button anchors): `crate::ui_help` has one table
 (`ui_help::TABLE: &[UiInfo { id, tooltip, help_page }]`, `ui_help::info(id)`) for the toolbar
 commands and menus, every plot, the quick-access row, the heads-up buttons, the right-panel

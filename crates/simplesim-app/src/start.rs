@@ -186,13 +186,16 @@ impl SimpleSimApp {
         }
     }
 
-    /// Starts the guided tour of the example `id`. Does nothing until the tours arrive.
-    pub fn start_tour_for_example(&mut self, _id: &str) {}
+    /// Starts the guided tour of the example `id` (nothing happens when it has none).
+    pub fn start_tour_for_example(&mut self, id: &str) {
+        crate::tour::start_for_example(self, id);
+    }
 
     /// Makes `doc` the open project, clears everything that belonged to the old one and
     /// closes the Start page.
     pub(crate) fn install_document(&mut self, doc: Document) {
         self.doc = doc;
+        self.tour.close();
         self.start.open = false;
         self.view.reset();
         self.forget_run();

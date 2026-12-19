@@ -39,6 +39,7 @@ pub mod simple_mode;
 pub mod start;
 pub mod status;
 pub mod summary;
+pub mod tour;
 pub mod ui_help;
 pub mod user_materials;
 pub mod view3d;

@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Guided tours:** each of the seven examples has a short tour. It starts when you open the
+  example from the Start page. A small box with an arrow points at one button at a time and says
+  what it is for (Next, Back, Close; Esc closes). A tour never waits for you, changes nothing in
+  your project and does not move the view. **Help > Tours** lists the tours; **Show me** opens
+  that example (asking "Save changes?" first) and starts its tour.
 - **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces. In the Fixed support and Prescribed displacement editors, click faces or edges; the part's edges are drawn for picking and the symbols stand along the edge. The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
 - **Start page.** Every time SimpleSim starts without a file, the 3D view area shows the Start
   page: **New from STEP…**, **Open…**, **New empty project**, your **recent projects** (up to 8,

@@ -1,0 +1,15 @@
+{
+  "id": "shaft-torsion",
+  "title": "Shaft in torsion",
+  "summary": "A round steel shaft held at one end and twisted at the other.",
+  "steps": [
+    { "target": "viewport", "text": "This is a round steel shaft. One end is held. The other end is twisted. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The shaft is made of steel. Click here to see it or to change it." },
+    { "target": "menu.fixture", "text": "Fixture. One end face of the shaft is fixed. It cannot move or turn." },
+    { "target": "menu.load", "text": "Load. A torque twists the other end of the shaft about its axis. A torque is a turning force." },
+    { "target": "action.mesh", "text": "Mesh. The solver cuts the shaft into small elements. Click Mesh to see them." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. Choose a plot to see how the twist loads the shaft. Displacement shows how far each point moves. A stress plot shows where the shaft works hardest." },
+    { "target": "heads.deformed", "text": "Deformed shape. This button shows the shaft as it twists. The movement is small, so the view makes it larger." }
+  ]
+}

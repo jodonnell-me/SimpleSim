@@ -5,13 +5,23 @@ everyday workflow of SolidWorks Simulation: open a part, pick a material, add fi
 loads, run, and see stress, displacement and factor of safety. An AI assistant can connect
 through MCP to help set up studies and explain results.
 
-> **Status: planning (M0 starting).** Nothing usable yet. See [docs/STATUS.md](docs/STATUS.md)
-> for where things stand and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes when.
+> **Status: version 0.8.0 (milestone M8 of 9).** Usable for linear static studies in 3D and 2D.
+> See [docs/STATUS.md](docs/STATUS.md) for where things stand and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes when.
 
 ## Get the newest build (Windows)
 
 Double-click **`Update SimpleSim.cmd`** in this folder. It updates the folder and downloads
 the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
+
+## Examples and help
+
+The **Start page** opens when SimpleSim starts without a file. It lists your recent projects
+and eight example projects: Bracket, Plate with a hole, Shaft in torsion, Pressure tube,
+Steel or aluminium, NAFEMS LE10 thick plate, Plate with a hole (flat) and Pressure vessel
+(spun). Each example opens
+ready to run, as a new copy. Guided tours point at the buttons one at a time. Hover over a
+button to see what it does, and press **F1** for its help page. The **help window** (the
+question-mark button, or F1) holds offline help pages with a search box.
 
 ## AI assistant (optional)
 

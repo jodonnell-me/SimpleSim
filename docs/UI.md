@@ -32,7 +32,7 @@
 and the left tree's edge when it is a solid panel. Sizes are remembered per user.
 
 ## Top
-- **Quick-access row:** home (start page), new, open, save, undo, redo, settings; the file
+- **Quick-access row:** home (start page), new, open, save, undo, redo, settings, help; the file
   name; the **search bar** (finds commands); **Dark** and **Simple/Advanced** switches.
 - **Toolbar:** one bar, **no tabs and no big pictures**. Commands are small icon + label,
   **stacked two high**, grouped left to right in workflow order:
@@ -356,39 +356,56 @@ they differ, this text wins. Pictures of the built tab: [not connected](screensh
 
 ## M8 — Examples and help
 Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in the program.
-- **Start page** (every start without a file; Home button): recent projects (with the date),
-  **New from STEP…**, **Open…**, and eight **example cards** (picture, name, one line, Open).
-  It fills the window area of the 3D view; any action closes it.
-- **Examples** (shipped in the `examples` folder): bracket, plate with hole, shaft in torsion,
-  pressure tube, two-study compare, NAFEMS LE10, 2D plate with a hole (plane stress),
-  axisymmetric pressure vessel. Each opens ready to run, as a new unsaved copy (the shipped file
-  is never changed), and offers its tour.
-- **Tours** (show and tell): a small box with an arrow points at one button or area at a time:
-  "Step 2 of 7", a short text, **Back**, **Next**, **Close**. An example's tour starts when the
-  example opens from the Start page; Help → Tours lists them all.
-- **Tooltips:** every button has one; "F1: learn more" opens the matching help page. Settings →
-  "Show tooltips" (on by default).
-- **Help window** (Help button or F1): page list on the left, the page on the right, a search
-  box. Pages: getting started, each toolbar command, supports, loads, mesh, results and plots,
-  studies and Compare, 2D studies, the AI assistant, units, how accurate SimpleSim is, keys and
-  mouse.
+- **Start page:** opens at every start without a file. The **Home** button in the quick-access
+  row opens it too. It shows recent projects (with the date), **New from STEP…**, **Open…**, and
+  one card per example (picture, name, one line, **Open**). It fills the window area of the 3D
+  view. **Esc** closes it. Any action on the page closes it.
+- **New from STEP…** asks for the CAD file first. If you cancel the file dialog, the Start page
+  stays open and your project is unchanged. If the project has changes, SimpleSim asks "Save
+  changes?" first.
+- **Examples** (shipped in the `examples` folder, listed in `examples.json`): bracket, plate with
+  a hole, shaft in torsion, pressure tube, steel or aluminium (two studies for Compare), NAFEMS
+  LE10 thick plate (held as in the NAFEMS test, with a line support), plate with a hole (flat,
+  2D plane stress) and pressure vessel (spun, 2D axisymmetric). Each opens
+  ready to run, as a new unsaved copy. The shipped file is never changed. Press **Run** to solve
+  it.
+- **Tours** (show and tell): a small box with an arrow points at one button or area at a time.
+  The box shows the tour name and "step 2 of 7", a short text, **Back**, **Next** and **Close**. The tour does not
+  wait for you to do the step. A tour changes nothing in the project and does not move the camera.
+  An example's tour starts when the example opens. The **Tours** entry at the top of the
+  help window lists every tour, with a **Show me** button for each.
+- **Tour keys:** Esc closes the tour, the right arrow or Enter goes to the next step, and the
+  left arrow goes back. The keys work only while the mouse pointer is over the tour box.
+- **Tooltips:** most buttons and menus have one short plain-English text. Where a help page
+  exists, the text ends with "F1: learn more". Press F1 over a button to open its page. Press F1
+  anywhere else to open the first help page. F1 works even when tooltips are off.
+- **Settings window:** the gear in the quick-access row opens it. It has one switch, **Show
+  tooltips** (on by default).
+- **Help window** (question-mark button after Settings, or F1): the page list is on the left, the
+  page is on the right, and a search box sits above the list. **Back** returns to the last page.
+  The window can be resized. The pages are built into the program, so they work offline. They
+  cover getting started, most toolbar commands, supports, loads, mesh, results and plots,
+  studies and Compare, 2D studies, the AI assistant, units, how accurate SimpleSim is, and keys
+  and mouse.
 - **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and remote
-  load (toolbar menus, right-click menus) and the principal, Tresca, strain and mesh-quality
-  plots. Items already in a project always show and can be edited, whatever the mode.
+  load from the Fixture ▾ and Load ▾ menus, the shortcut box and the search. It also hides the
+  principal, Tresca, strain and mesh-quality plots from the Plot ▾ menu and the Results tab. Each
+  menu with hidden items ends with a grey "More in Advanced mode". The right-click menu on a face
+  has no Advanced-only entries, so it has nothing to hide. Items already in a project
+  always show and can be edited, whatever the mode. If a hidden plot is on screen when you
+  switch to Simple mode, the view changes to von Mises.
 - **Supports on edges** (issue #227; owner decision 2026-12-19, so NAFEMS LE10 is held as in
   the real test): the **Fixed support** and **Prescribed displacement** editors pick faces
-  **or** edges of a 3D part. While one is open, the part's CAD edges are drawn over the part
-  (read in the background, as in the Measure tool); click an edge to add it, click it again to
-  remove it; picked edges are highlighted. Under the faces list: "Click faces or edges",
-  "1 edge picked." and **Clear edges**. One fixture holds faces or edges, not both ("Pick faces
-  or edges, not both. Make a second fixture for the other."). A roller, hinge or elastic
-  support needs faces and offers no edges. Alt-click still hides a face. Symbols stand along
-  the edge (at both ends and the middle). The work tree says "Fixed on 1 edge". Both modes
-  (Prescribed displacement itself is Advanced only, as above). A part from a format 4 project
-  file stores no edge facts: its edges are still read from the stored STEP file and can be
-  picked, and the editor says that their symbols show after "Replace with a newer STEP
-  file…". Picture:
-  `docs/screenshots/m8-edge-support.png`.
+  **or** edges of a 3D part. While one is open, the part's CAD edges are drawn over the part.
+  Click an edge to add it, and click it again to remove it. Picked edges are highlighted. Under
+  the faces list: "Click faces or edges", "1 edge picked." and **Clear edges**. One fixture holds
+  faces or edges, not both ("Pick faces or edges, not both. Make a second fixture for the
+  other."). A roller, hinge or elastic support takes faces only. Alt-click still hides a face.
+  Symbols stand along the edge (at both ends and the middle). The work tree says "Fixed on 1
+  edge". Fixed support works in Simple and Advanced mode. Prescribed displacement is Advanced
+  only, as above. A part from a format 4 project file stores no edge facts. Its edges are still
+  read from the stored STEP file and can be picked. The editor then says that the symbols show
+  after "Replace with a newer STEP file…". Picture: `docs/screenshots/m8-edge-support.png`.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

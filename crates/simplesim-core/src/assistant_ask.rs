@@ -21,9 +21,11 @@ use crate::{Assistant, QuestionId};
 /// spot).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
-    /// The value, in the unit the plot shows.
+    /// The value in the plot's own unit (MPa for stress, mm for length, none otherwise).
     pub value: f64,
-    /// The value as the plot writes it, with its unit ("0.8", "250 MPa", "≥ 10").
+    /// The value as the plot writes it ("0.8", "≥ 10"). Used when the plot's unit is not a
+    /// stress ("MPa") or a length ("mm"); those values are converted to the project's
+    /// display units from `value`.
     pub value_text: String,
     /// True when this is the lowest value of the plot (the factor of safety), false for
     /// the highest.
@@ -736,16 +738,19 @@ impl Ctx<'_> {
                     Some(sp) => {
                         let place = place_text(sp);
                         let word = extreme_word(field, sp);
-                        let title =
-                            format!("Results: {name} {}{}", sp.value_text, place_suffix(&place));
+                        let title = format!(
+                            "Results: {name} {}{}",
+                            self.spot_text(sp, unit),
+                            place_suffix(&place)
+                        );
                         let question = format!(
                             "Why is the {word}{name} {} in my SimpleSim study '{{study}}'?",
-                            sp.value_text
+                            self.spot_text(sp, unit)
                         );
                         let sentence = format!(
                             "{} {name} {} at {}{}.",
                             capitalise(extreme_label(sp)),
-                            sp.value_text,
+                            self.spot_text(sp, unit),
                             point_text(self, sp),
                             place_suffix(&place)
                         );
@@ -798,13 +803,13 @@ impl Ctx<'_> {
                 let place = place_text(spot);
                 let title = format!(
                     "Hot spot {rank}: {name} {}{}",
-                    spot.value_text,
+                    self.spot_text(spot, unit),
                     place_suffix(&place)
                 );
                 let at = format!("at {}{}", point_text(self, spot), place_suffix(&place));
                 let sentence = format!(
                     "Hot spot {rank} of the {name} plot: {} {at}.",
-                    spot.value_text
+                    self.spot_text(spot, unit)
                 );
                 Some(Item {
                     title,
@@ -813,7 +818,7 @@ impl Ctx<'_> {
                         "rank": rank, "spot": self.spot_data(spot, unit) }),
                     question: format!(
                         "Why is the {name} {} at hot spot {rank} ({at}) in my SimpleSim study '{{study}}'?",
-                        spot.value_text
+                        self.spot_text(spot, unit)
                     ),
                     sentence: Some(sentence),
                 })
@@ -832,13 +837,34 @@ impl Ctx<'_> {
         }
     }
 
+    /// The value of a spot as text in the project's display units ("250 MPa" becomes
+    /// "36259 psi" in an inch project). A plot without a length or stress unit keeps the
+    /// plot's own text ("1.66", "≥ 10").
+    fn spot_text(&self, spot: &Spot, unit: &str) -> String {
+        match plot_quantity(unit) {
+            Some(q) => {
+                let u = self.units();
+                format!(
+                    "{} {}",
+                    plain_sig(u.to_display(q, spot.value), 4),
+                    u.unit_label(q)
+                )
+            }
+            None => spot.value_text.clone(),
+        }
+    }
+
     fn spot_data(&self, spot: &Spot, unit: &str) -> Value {
         let u = self.units();
         let conv = |v: f64| u.to_display(Quantity::Length, v);
+        let (value, shown_unit) = match plot_quantity(unit) {
+            Some(q) => (u.to_display(q, spot.value), u.unit_label(q)),
+            None => (spot.value, unit),
+        };
         json!({
-            "value": spot.value,
-            "unit": unit,
-            "text": spot.value_text,
+            "value": value,
+            "unit": shown_unit,
+            "text": self.spot_text(spot, unit),
             "is_lowest": spot.lowest,
             "point": {
                 "x": conv(spot.point[0]), "y": conv(spot.point[1]), "z": conv(spot.point[2]),
@@ -939,9 +965,23 @@ fn round_to(v: f64, decimals: i32) -> f64 {
     (v * f).round() / f
 }
 
+/// The kind of number behind a plot's unit: "MPa" is a stress, "mm" a length.
+fn plot_quantity(unit: &str) -> Option<Quantity> {
+    match unit {
+        "MPa" => Some(Quantity::Stress),
+        "mm" => Some(Quantity::Length),
+        _ => None,
+    }
+}
+
 /// A number with up to six significant figures and no trailing zeros. A non-zero value is
 /// never written as 0: very small and very large ones use scientific notation.
 pub fn plain(value: f64) -> String {
+    plain_sig(value, 6)
+}
+
+/// Like [`plain`] with `sig` significant figures.
+fn plain_sig(value: f64, sig: i32) -> String {
     if !value.is_finite() {
         return "-".into();
     }
@@ -950,14 +990,14 @@ pub fn plain(value: f64) -> String {
     }
     let a = value.abs();
     if !(1e-4..1e9).contains(&a) {
-        let text = format!("{value:.5e}");
+        let text = format!("{value:.prec$e}", prec = (sig - 1) as usize);
         return match text.split_once('e') {
             Some((m, e)) => format!("{}e{e}", trim_zeros(m)),
             None => text,
         };
     }
     let magnitude = a.log10().floor() as i32;
-    let decimals = (5 - magnitude).clamp(0, 12) as usize;
+    let decimals = (sig - 1 - magnitude).clamp(0, 12) as usize;
     trim_zeros(&format!("{value:.decimals$}"))
 }
 

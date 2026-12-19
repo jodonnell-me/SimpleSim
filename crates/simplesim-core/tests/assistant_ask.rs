@@ -352,3 +352,80 @@ fn a_study_without_a_part_has_nothing_to_ask_about() {
         assert!(ask_details(s.project(), study, &subject).is_none());
     }
 }
+
+fn stress_spot(value: f64, rank_text: &str) -> Spot {
+    Spot {
+        value,
+        value_text: rank_text.into(),
+        lowest: false,
+        point: [25.4, 0.0, 50.8],
+        face: Some(FaceId(1)),
+        edge: None,
+        on_boundary: true,
+    }
+}
+
+#[test]
+fn results_and_hot_spots_follow_the_display_units() {
+    let (mut p, study) = project();
+    let results = AskSubject::Results {
+        field: "Von Mises stress".into(),
+        unit: "MPa".into(),
+        spot: Some(stress_spot(250.0, "250 MPa")),
+    };
+    // In mm / N / MPa the value stays 250 MPa.
+    let d = ask_details(&p, study, &results).unwrap();
+    assert!(d.title.contains("250 MPa"), "{}", d.title);
+    p.display_units = DisplayUnits::Ips;
+    let d = ask_details(&p, study, &results).unwrap();
+    // 250 MPa = 36259.4 psi (250 / 0.006894757), whole psi; the place in inches.
+    assert!(d.title.contains("36259 psi"), "{}", d.title);
+    assert!(!d.title.contains("MPa"), "{}", d.title);
+    assert!(d.question.contains("36259 psi"), "{}", d.question);
+    assert!(d.context.contains("(1, 0, 2) in"), "{}", d.context);
+    let spot = &d.data["subject"]["value_to_watch"];
+    assert_eq!(spot["unit"], "psi");
+    let v = spot["value"].as_f64().unwrap();
+    assert!((v - 36259.43).abs() < 0.5, "{v}");
+
+    let hot = AskSubject::HotSpot {
+        field: "Displacement (total)".into(),
+        unit: "mm".into(),
+        rank: 1,
+        spot: stress_spot(2.54, "2.54 mm"),
+    };
+    let d = ask_details(&p, study, &hot).unwrap();
+    assert!(d.title.contains("0.1 in"), "{}", d.title);
+    assert_eq!(d.data["subject"]["spot"]["unit"], "in");
+    let v = d.data["subject"]["spot"]["value"].as_f64().unwrap();
+    assert!((v - 0.1).abs() < 1e-9, "{v}");
+
+    // A tiny displacement is never written as 0.
+    let tiny = AskSubject::HotSpot {
+        field: "Displacement (total)".into(),
+        unit: "mm".into(),
+        rank: 1,
+        spot: stress_spot(1.0e-9, "1e-9 mm"),
+    };
+    let d = ask_details(&p, study, &tiny).unwrap();
+    assert!(d.title.contains("e-"), "{}", d.title);
+}
+
+#[test]
+fn the_factor_of_safety_has_no_unit() {
+    let (mut p, study) = project();
+    p.display_units = DisplayUnits::Ips;
+    let subject = AskSubject::Results {
+        field: "Factor of safety".into(),
+        unit: String::new(),
+        spot: Some(fos_spot()),
+    };
+    let d = ask_details(&p, study, &subject).unwrap();
+    assert!(
+        d.question.contains("factor of safety 0.8 in"),
+        "{}",
+        d.question
+    );
+    assert_eq!(d.data["subject"]["value_to_watch"]["unit"], "");
+    assert_eq!(d.data["subject"]["value_to_watch"]["value"], 0.8);
+}

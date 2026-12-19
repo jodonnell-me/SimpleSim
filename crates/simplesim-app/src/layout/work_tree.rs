@@ -91,9 +91,19 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         let response = ui
             .horizontal(|ui| {
                 ui.colored_label(colour, mark);
-                ui.add(egui::Label::new(row.title).sense(Sense::click()))
+                ui.label(row.title);
             })
-            .inner;
+            .response;
+        // The whole row is the right-click target (its own id: the row's scope id is taken).
+        let row_rect = egui::Rect::from_min_max(
+            response.rect.min,
+            egui::pos2(ui.max_rect().right(), response.rect.max.y),
+        );
+        let response = ui.interact(
+            row_rect,
+            egui::Id::unique(format!("tree_row_{}", row.title)),
+            Sense::click(),
+        );
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
         response.context_menu(|ui| {
@@ -154,4 +164,23 @@ fn row_subject(title: &str) -> Option<simplesim_core::AskSubject> {
 /// The panel colour with some transparency, so the viewport shows through.
 fn translucent(c: Color32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 215)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simplesim_core::AskSubject;
+
+    #[test]
+    fn rows_map_to_what_ask_ai_asks_about() {
+        assert_eq!(row_subject("Part"), Some(AskSubject::Part));
+        assert_eq!(row_subject("Material"), Some(AskSubject::Material));
+        assert_eq!(row_subject("Fixtures"), Some(AskSubject::Fixtures));
+        assert_eq!(row_subject("External loads"), Some(AskSubject::Loads));
+        assert_eq!(row_subject("Mesh"), Some(AskSubject::Mesh));
+        // Results is built from the shown plot (not here); the rest has nothing to ask.
+        for title in ["Results", "Face groups", "Diagrams and probes", "2D shape"] {
+            assert_eq!(row_subject(title), None, "{title}");
+        }
+    }
 }

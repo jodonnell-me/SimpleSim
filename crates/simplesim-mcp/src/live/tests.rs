@@ -104,6 +104,7 @@ fn project() -> Project {
         name: "Bracket".into(),
         step: StepFile::new("bracket.step", b"STEP DATA".to_vec()),
         faces: vec![face(1), face(2), face(3)],
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::AddMaterial { material: steel() }).unwrap();
@@ -896,4 +897,95 @@ fn bridge_helpers_follow_the_protocol_rules() {
     assert!(busy_reply(r#"{"jsonrpc":"2.0","method":"x"}"#).is_none());
     let junk: Value = serde_json::from_str(&not_text_reply()).unwrap();
     assert_eq!(junk["error"]["code"], -32700);
+}
+
+/// A support along a line (issue #227): `add_fixture` with `edges` becomes a suggestion
+/// whose command holds the part's CAD edges; lengths keep their units (0.1 in = 2.54 mm)
+/// and kinds that need faces are refused before anything is queued.
+#[test]
+fn add_fixture_with_edges_suggests_a_line_support() {
+    let mut base = project();
+    let edges = vec![
+        simplesim_core::PartEdge {
+            id: simplesim_core::PartEdgeId(7),
+            kind: simplesim_core::EdgeKind::Line,
+            length: 100.0,
+            start: Vec3::new(0.0, 0.0, 0.0),
+            end: Vec3::new(100.0, 0.0, 0.0),
+            midpoint: Vec3::new(50.0, 0.0, 0.0),
+            fingerprint: "e7".into(),
+        },
+        simplesim_core::PartEdge {
+            id: simplesim_core::PartEdgeId(8),
+            kind: simplesim_core::EdgeKind::Line,
+            length: 20.0,
+            start: Vec3::new(0.0, 0.0, 0.0),
+            end: Vec3::new(0.0, 20.0, 0.0),
+            midpoint: Vec3::new(0.0, 10.0, 0.0),
+            fingerprint: "e8".into(),
+        },
+    ];
+    base.parts[0].edges = Arc::new(edges);
+    let mut host = MemoryHost::new(base.clone());
+    let mut session = connected(&mut host, "x");
+    // project_info lists the edges with their units.
+    let (_, info, _) = call_tool(&mut session, &mut host, "project_info", json!({}));
+    let listed = &info["data"]["parts"][0]["edges"];
+    assert_eq!(listed[0]["id"], 7);
+    assert_eq!(listed[0]["kind"], "line");
+    assert_eq!(listed[0]["length"]["value"], 100.0);
+    assert_eq!(listed[0]["length"]["unit"], "mm");
+    assert_eq!(listed[1]["end"]["y"], 20.0);
+    let (is_error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "add_fixture",
+        json!({"study": "A", "edges": [7, 8], "kind": "displacement",
+            "z": {"value": 0.1, "unit": "in"}, "reason": "hold the line"}),
+    );
+    assert!(!is_error, "{reply}");
+    let summary = reply["data"]["summary"].as_str().unwrap();
+    assert!(summary.ends_with("on 2 edges"), "{summary}");
+    let pending = host.assistant.pending();
+    assert_eq!(pending.len(), 1);
+    let SuggestedChange::Commands(cmds) = &pending[0].change else {
+        panic!("not a command suggestion");
+    };
+    let Command::AddFixture { target, kind, .. } = &cmds[0] else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(
+        *target,
+        simplesim_core::Target::PartEdges {
+            part: PartId(1),
+            edges: vec![simplesim_core::PartEdgeId(7), simplesim_core::PartEdgeId(8)],
+        }
+    );
+    let simplesim_core::FixtureKind::Displacement { x, y, z } = kind else {
+        panic!("{kind:?}");
+    };
+    assert_eq!((*x, *y), (None, None));
+    assert!((z.unwrap() - 2.54).abs() < 1e-12);
+    // A roller needs faces; an edge the part does not have is refused; faces and edges
+    // together are refused. None of them is queued.
+    for (args, words) in [
+        (
+            json!({"study": "A", "edges": [7], "kind": "roller", "reason": "r"}),
+            "needs faces",
+        ),
+        (
+            json!({"study": "A", "edges": [99], "kind": "fixed", "reason": "r"}),
+            "edge 99",
+        ),
+        (
+            json!({"study": "A", "edges": [7], "faces": [1], "kind": "fixed", "reason": "r"}),
+            "not both",
+        ),
+    ] {
+        let (is_error, reply, _) = call_tool(&mut session, &mut host, "add_fixture", args);
+        assert!(is_error, "{reply}");
+        let message = reply["message"].as_str().unwrap();
+        assert!(message.contains(words), "{message}");
+    }
+    assert_eq!(host.assistant.pending().len(), 1);
 }

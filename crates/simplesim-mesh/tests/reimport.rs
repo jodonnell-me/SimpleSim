@@ -77,6 +77,7 @@ fn setup() -> Setup {
             name: "Plate".into(),
             step: StepFile::new("plate.step", bytes),
             faces: old.clone(),
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],
@@ -146,6 +147,7 @@ fn replace(part: PartId, bytes: Vec<u8>, faces: Vec<Face>) -> Command {
         step: StepFile::new("plate.step", bytes),
         faces,
         sections: vec![],
+        edges: Vec::new(),
     }
 }
 
@@ -163,7 +165,15 @@ fn a_moved_hole_is_found_by_position_and_the_fixture_kept() {
     } = setup();
     let bytes = plate_step(Some(55.0));
     let new = faces_of(&bytes);
-    let report = plan(s.project(), part, &new, &[]).unwrap();
+    let report = plan(
+        s.project(),
+        part,
+        &StepFile::new("any.step", Vec::new()),
+        &new,
+        &[],
+        &[],
+    )
+    .unwrap();
     assert_eq!(
         report.matching.pairs.len(),
         old.len(),
@@ -215,7 +225,15 @@ fn a_removed_hole_is_reported_lost_and_flagged() {
     } = setup();
     let bytes = plate_step(None);
     let new = faces_of(&bytes);
-    let report = plan(s.project(), part, &new, &[]).unwrap();
+    let report = plan(
+        s.project(),
+        part,
+        &StepFile::new("any.step", Vec::new()),
+        &new,
+        &[],
+        &[],
+    )
+    .unwrap();
     let lines = report.lines();
     assert!(
         lines.iter().any(|l| l.starts_with(
@@ -248,7 +266,15 @@ fn re_importing_the_identical_file_changes_nothing() {
     let before = s.project().clone();
     let bytes = plate_step(Some(50.0));
     let new = faces_of(&bytes);
-    let report = plan(&before, part, &new, &[]).unwrap();
+    let report = plan(
+        &before,
+        part,
+        &StepFile::new("any.step", Vec::new()),
+        &new,
+        &[],
+        &[],
+    )
+    .unwrap();
     assert_eq!(report.matching.by_fingerprint(), new.len());
     assert_eq!(report.matching.by_position(), 0);
     // The same file read again: the faces (and fingerprints) are the same.
@@ -349,12 +375,21 @@ fn sections_get_their_new_edges_and_edge_targets_follow() {
         new_edges, old_edges,
         "the hole moved, so the 2D shape changed"
     );
-    let report = plan(s.project(), part, &new, &updates.updated()).unwrap();
+    let report = plan(
+        s.project(),
+        part,
+        &StepFile::new("any.step", Vec::new()),
+        &new,
+        &[],
+        &updates.updated(),
+    )
+    .unwrap();
     assert!(report.sections_kept.is_empty());
     s.apply(Command::ReplacePartGeometry {
         part,
         step,
         faces: new,
+        edges: Vec::new(),
         sections: updates.edges,
     })
     .unwrap();
@@ -408,7 +443,15 @@ fn a_section_whose_used_edge_is_lost_keeps_its_old_shape_with_a_reason() {
                 .to_string()
         ]
     );
-    let mut report = plan(s.project(), part, &new, &updates.updated()).unwrap();
+    let mut report = plan(
+        s.project(),
+        part,
+        &StepFile::new("any.step", Vec::new()),
+        &new,
+        &[],
+        &updates.updated(),
+    )
+    .unwrap();
     report.kept_reasons = updates.kept.clone();
     assert!(report.lines().contains(&updates.kept[0]));
     // The replacement still goes ahead; the section keeps its old edges.
@@ -416,6 +459,7 @@ fn a_section_whose_used_edge_is_lost_keeps_its_old_shape_with_a_reason() {
         part,
         step,
         faces: new,
+        edges: Vec::new(),
         sections: updates.edges,
     })
     .unwrap();

@@ -31,6 +31,7 @@ fn app() -> SimpleSimApp {
         name: "Bracket part".into(),
         step: StepFile::new("bracket.step", b"STEP DATA".to_vec()),
         faces: vec![face(1), face(2), face(3)],
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::NewStudy {

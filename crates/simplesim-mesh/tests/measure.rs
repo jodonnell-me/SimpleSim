@@ -28,6 +28,7 @@ fn part_of(solid: &Solid) -> Part {
         name: "Test".into(),
         step: StepFile::new("part.step", bytes),
         faces: Arc::new(imported.faces),
+        edges: Arc::new(imported.edges),
     }
 }
 

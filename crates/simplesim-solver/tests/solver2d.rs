@@ -562,6 +562,7 @@ fn run_study_2d_pipeline() {
             name: "Ring".into(),
             step: StepFile::new("ring.step", b"STEP".to_vec()),
             faces: Vec::new(),
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],

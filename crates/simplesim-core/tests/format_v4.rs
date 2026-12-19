@@ -92,6 +92,7 @@ fn setup() -> Setup {
             name: "Shelf".into(),
             step: StepFile::new("shelf.step", b"STEP".to_vec()),
             faces: faces(),
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],
@@ -593,6 +594,7 @@ fn a_face_direction_follows_a_re_import_and_is_kept_when_the_face_is_lost() {
         step: StepFile::new("shelf.step", b"STEP v2".to_vec()),
         faces: renumbered,
         sections: Vec::new(),
+        edges: Vec::new(),
     })
     .unwrap();
     let o =
@@ -612,7 +614,8 @@ fn a_face_direction_follows_a_re_import_and_is_kept_when_the_face_is_lost() {
     assert!(t.s.project().warnings().is_empty());
 
     // The sloping face is gone: the vectors are kept and a warning says so.
-    let report = reimport::plan(t.s.project(), t.part, &faces()[..1], &[]).unwrap();
+    let v3 = StepFile::new("shelf.step", b"STEP v3".to_vec());
+    let report = reimport::plan(t.s.project(), t.part, &v3, &faces()[..1], &[], &[]).unwrap();
     assert_eq!(report.orientations_kept, vec!["Material".to_string()]);
     assert!(
         report
@@ -626,6 +629,7 @@ fn a_face_direction_follows_a_re_import_and_is_kept_when_the_face_is_lost() {
         part: t.part,
         step: StepFile::new("shelf.step", b"STEP v3".to_vec()),
         faces: faces()[..1].to_vec(),
+        edges: Vec::new(),
         sections: Vec::new(),
     })
     .unwrap();

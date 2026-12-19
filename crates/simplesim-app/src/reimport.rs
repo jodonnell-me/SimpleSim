@@ -17,7 +17,7 @@ use egui::{Align2, RichText, Ui, vec2};
 use egui_phosphor::regular as icons;
 use simplesim_core::reimport::{ReimportReport, plan};
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Command, CommandError, Face, PartId, Project, StepFile};
+use simplesim_core::{Command, CommandError, Face, PartEdge, PartId, Project, StepFile};
 use simplesim_mesh::{SectionUpdates, reimport_sections};
 
 use crate::app::SimpleSimApp;
@@ -34,6 +34,8 @@ pub struct Read {
     pub bytes: Vec<u8>,
     /// The new file's faces.
     pub faces: Vec<Face>,
+    /// The new file's CAD edges.
+    pub edges: Vec<PartEdge>,
     /// The new display mesh.
     pub display: DisplayMesh,
     /// New edges of the part's sections, and the sections that keep their old shape.
@@ -110,6 +112,7 @@ fn read_new_file(
         file_name,
         bytes,
         faces: imported.faces,
+        edges: imported.edges,
         display: imported.display,
         sections,
     })
@@ -162,7 +165,9 @@ pub fn pending_from(app: &SimpleSimApp, part: PartId, read: Read) -> Result<Pend
     let mut report = plan(
         app.doc.project(),
         part,
+        &StepFile::new(read.file_name.clone(), read.bytes.clone()),
         &read.faces,
+        &read.edges,
         &read.sections.updated(),
     )
     .ok_or_else(|| "The part to replace is no longer in the project.".to_owned())?;
@@ -177,6 +182,7 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
         part,
         step: StepFile::new(read.file_name, read.bytes),
         faces: read.faces,
+        edges: read.edges,
         sections: read.sections.edges,
     })?;
     app.parts
@@ -285,6 +291,7 @@ mod tests {
             file_name: "bracket-v2.step".into(),
             bytes: b"V2".to_vec(),
             faces,
+            edges: Vec::new(),
             display: DisplayMesh::default(),
             sections: SectionUpdates::default(),
         }

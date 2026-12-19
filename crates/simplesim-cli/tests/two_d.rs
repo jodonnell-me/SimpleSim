@@ -195,6 +195,7 @@ fn undo_of_the_2d_study_is_one_step() {
             name: "P".into(),
             step: StepFile::new("p.step", vec![1, 2, 3]),
             faces: Vec::new(),
+            edges: Vec::new(),
         })
         .unwrap();
     let before = session.project().clone();

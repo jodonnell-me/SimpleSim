@@ -247,6 +247,7 @@ mod tests {
                 name: "Bracket".into(),
                 step: StepFile::new("bracket.step", b"ISO-10303-21;".to_vec()),
                 faces: vec![face(1), face(2)],
+                edges: Vec::new(),
             })
             .unwrap();
         let part = PartId(created.created[0]);

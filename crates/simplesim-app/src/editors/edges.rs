@@ -1341,6 +1341,7 @@ mod tests {
                     name: "Plate".into(),
                     step: StepFile::new("plate.step", b"x".to_vec()),
                     faces: Vec::new(),
+                    edges: Vec::new(),
                 })
                 .unwrap();
             PartId(created.created[0])

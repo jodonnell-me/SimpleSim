@@ -83,6 +83,7 @@ fn setup() -> Setup {
         name: "Plate".into(),
         step: StepFile::new("plate.step", b"PLATE V1".to_vec()),
         faces: plate(Some(50.0), 1),
+        edges: Vec::new(),
     })
     .unwrap();
     let study = StudyId(
@@ -154,6 +155,7 @@ fn replace(new_faces: Vec<Face>, bytes: &[u8]) -> Command {
         step: StepFile::new("plate.step", bytes.to_vec()),
         faces: new_faces,
         sections: vec![],
+        edges: Vec::new(),
     }
 }
 
@@ -181,7 +183,7 @@ fn target_of_fixture(p: &Project, id: FixtureId) -> Target {
 fn re_importing_the_identical_file_changes_nothing() {
     let Setup { mut s, .. } = setup();
     let before = s.project().clone();
-    let report = plan(&before, PART, &plate(Some(50.0), 1), &[]).unwrap();
+    let report = plan(&before, PART, &any_step(), &plate(Some(50.0), 1), &[], &[]).unwrap();
     assert_eq!(report.matching.by_fingerprint(), 7);
     assert!(report.nothing_lost());
     assert_eq!(
@@ -205,7 +207,7 @@ fn a_moved_hole_keeps_its_loads_under_new_ids() {
     } = setup();
     // Same plate, hole 5 mm along X, and the faces numbered from 11.
     let new = plate(Some(55.0), 11);
-    let report = plan(s.project(), PART, &new, &[]).unwrap();
+    let report = plan(s.project(), PART, &any_step(), &new, &[], &[]).unwrap();
     assert_eq!(report.matching.pairs.len(), 7);
     assert_eq!(report.matching.by_fingerprint(), 4);
     assert_eq!(report.matching.by_position(), 3);
@@ -239,7 +241,7 @@ fn a_removed_hole_is_reported_lost_and_flagged_never_deleted() {
         ..
     } = setup();
     let new = plate(None, 1);
-    let report = plan(s.project(), PART, &new, &[]).unwrap();
+    let report = plan(s.project(), PART, &any_step(), &new, &[], &[]).unwrap();
     assert_eq!(report.matching.pairs.len(), 6);
     let lines = report.lines();
     assert_eq!(
@@ -361,7 +363,7 @@ fn a_section_follows_its_face_and_takes_new_edges() {
     let Setup { mut s, .. } = setup();
     let (sec, fix) = add_face_section(&mut s);
     let new = plate(Some(55.0), 11);
-    let report = plan(s.project(), PART, &new, &[]).unwrap();
+    let report = plan(s.project(), PART, &any_step(), &new, &[], &[]).unwrap();
     assert_eq!(report.sections_kept, vec!["Top".to_string()]);
     assert!(
         report.lines().contains(
@@ -370,7 +372,7 @@ fn a_section_follows_its_face_and_takes_new_edges() {
         )
     );
     assert!(
-        plan(s.project(), PART, &new, &[sec])
+        plan(s.project(), PART, &any_step(), &new, &[], &[sec])
             .unwrap()
             .sections_kept
             .is_empty()
@@ -380,6 +382,7 @@ fn a_section_follows_its_face_and_takes_new_edges() {
         part: PART,
         step: StepFile::new("plate.step", b"V2".to_vec()),
         faces: new,
+        edges: Vec::new(),
         sections: vec![SectionEdges {
             section: sec,
             edges: vec![edge(5, "b"), edge(6, "c"), edge(7, "d")],
@@ -408,7 +411,7 @@ fn a_section_on_a_lost_face_keeps_its_plane() {
     let mut new = plate(None, 1);
     new.retain(|f| f.id != FaceId(6));
     new.push(plane(6, [100.0, 25.0, 12.0], [0.0, 0.0, 1.0], 10000.0));
-    let report = plan(s.project(), PART, &new, &[]).unwrap();
+    let report = plan(s.project(), PART, &any_step(), &new, &[], &[]).unwrap();
     assert_eq!(report.sections_to_plane, vec!["Top".to_string()]);
     s.apply(replace(new, b"BIGGER")).unwrap();
     let section = s.project().section(sec).unwrap();
@@ -431,6 +434,7 @@ fn lost_section_edges_in_use_refuse_the_whole_replacement() {
             part: PART,
             step: StepFile::new("plate.step", b"V2".to_vec()),
             faces: plate(Some(55.0), 11),
+            edges: Vec::new(),
             sections: vec![SectionEdges {
                 section: sec,
                 edges: vec![edge(5, "a"), edge(6, "c")],
@@ -453,6 +457,7 @@ fn bad_parts_and_sections_are_refused() {
             step: StepFile::new("x.step", b"X".to_vec()),
             faces: vec![],
             sections: vec![],
+            edges: Vec::new(),
         })
         .unwrap_err();
     assert_eq!(err.to_string(), "There is no part with id 999.");
@@ -461,6 +466,7 @@ fn bad_parts_and_sections_are_refused() {
         name: "Other".into(),
         step: StepFile::new("o.step", b"O".to_vec()),
         faces: plate(None, 1),
+        edges: Vec::new(),
     })
     .unwrap();
     let other = PartId(s.project().next_id - 1);
@@ -487,6 +493,7 @@ fn bad_parts_and_sections_are_refused() {
             part: PART,
             step: StepFile::new("x.step", b"X".to_vec()),
             faces: plate(None, 1),
+            edges: Vec::new(),
             sections: vec![SectionEdges {
                 section: sec,
                 edges: vec![],
@@ -497,7 +504,7 @@ fn bad_parts_and_sections_are_refused() {
         err.to_string(),
         "Section 'Elsewhere' is not cut from part 'Plate'."
     );
-    assert!(plan(s.project(), PartId(999), &[], &[]).is_none());
+    assert!(plan(s.project(), PartId(999), &any_step(), &[], &[], &[]).is_none());
 }
 
 #[test]
@@ -532,4 +539,10 @@ fn a_section_on_a_slightly_turned_face_is_refused_in_plain_english() {
          section to a cutting plane first, then replace the part."
     );
     assert_eq!(s.project(), &before);
+}
+
+/// A CAD file for `plan` in tests without supports on edges (only used when old edge
+/// facts are unknown).
+fn any_step() -> StepFile {
+    StepFile::new("any.step", Vec::new())
 }

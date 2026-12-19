@@ -88,6 +88,7 @@ pub fn lame_plane_strain() -> Case {
         level: Level::Pr,
         fine_level: Level::Pr,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStrain,
             section: SectionSpec {

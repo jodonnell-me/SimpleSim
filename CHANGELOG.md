@@ -10,6 +10,9 @@ All notable user-visible changes. Newest first.
   unsaved copy ("Bracket (example)"): Save asks where to keep it and the shipped file is never
   changed. The Home button (top left) shows the page again; Esc or Home closes it. Starting with
   a file (double-click, or `simplesim file.ssim`) skips the page.
+- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
+- The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
+- Project files are now format 5 (parts store their edges). Older files open as before.
 - **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
   the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
   the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button

@@ -308,7 +308,7 @@ fn circle_through(a: V, b: V, c: V) -> Option<Circle> {
     })
 }
 
-fn read_edge(s: &mut Session, tag: i32) -> Result<CadEdge, MeshError> {
+pub(crate) fn read_edge(s: &mut Session, tag: i32) -> Result<CadEdge, MeshError> {
     let type_name = s.entity_type(1, tag)?.to_ascii_lowercase();
     let length = s.occ_mass(1, tag)?;
     let (t0, t1) = s.curve_bounds(tag)?;

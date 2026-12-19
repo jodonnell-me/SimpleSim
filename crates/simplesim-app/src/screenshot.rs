@@ -183,6 +183,7 @@ fn load(input: Option<&Path>) -> Result<Loaded, String> {
             name: stem,
             step: StepFile::new(name, bytes),
             faces: imported.faces,
+            edges: Vec::new(),
         })
         .map_err(|e| e.to_string())?;
     let id = PartId(*created.created.first().ok_or("The part was not added.")?);

@@ -46,6 +46,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.redo();
         }
         greyed(ui, icons::GEAR, "Settings");
+        if icon(ui, icons::QUESTION, "Help (F1)", true) {
+            app.open_help(crate::help::FIRST_PAGE);
+        }
 
         // Title in the space between the icons and the right-hand group.
         let middle = (ui.available_width() - RIGHT_GROUP_WIDTH).max(0.0);

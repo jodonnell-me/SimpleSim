@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- Clicking a suggestion in the Agent tab now really selects it and shows its ghost in the 3D view (before, only the first suggestion could be shown).
 - Copy buttons now really copy to the clipboard (Ask AI about this, the Agent tab's settings line, Measure, picked points). Before, they silently did nothing.
 - PNG files are now compressed: the picture of the 3D view that Claude asks for is about 60 KB instead of 1.4 MB, and **Export → PNG** files are much smaller too. The pictures look exactly the same.
 - Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.

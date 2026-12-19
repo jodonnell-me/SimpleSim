@@ -364,10 +364,11 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   stays open and your project is unchanged. If the project has changes, SimpleSim asks "Save
   changes?" first.
 - **Examples** (shipped in the `examples` folder, listed in `examples.json`): bracket, plate with
-  a hole, shaft in torsion, pressure tube, steel or aluminium (two studies for Compare), plate
-  with a hole (flat, 2D plane stress) and pressure vessel (spun, 2D axisymmetric). Each opens
+  a hole, shaft in torsion, pressure tube, steel or aluminium (two studies for Compare), NAFEMS
+  LE10 thick plate (held as in the NAFEMS test, with a line support), plate with a hole (flat,
+  2D plane stress) and pressure vessel (spun, 2D axisymmetric). Each opens
   ready to run, as a new unsaved copy. The shipped file is never changed. Press **Run** to solve
-  it. NAFEMS LE10 is not in the list yet.
+  it.
 - **Tours** (show and tell): a small box with an arrow points at one button or area at a time.
   The box shows "Step 2 of 7", a short text, **Back**, **Next** and **Close**. The tour does not
   wait for you to do the step. A tour changes nothing in the project and does not move the camera.

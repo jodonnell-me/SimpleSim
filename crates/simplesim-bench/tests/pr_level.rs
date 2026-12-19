@@ -5,7 +5,7 @@
 use simplesim_bench::case::Level;
 use simplesim_bench::cases;
 use simplesim_bench::cli::{read_json, write_json};
-use simplesim_bench::run::{SCHEMA_VERSION, run_cases, select_cases};
+use simplesim_bench::run::{SCHEMA_VERSION, run_cases_parallel, select_cases};
 
 fn gmsh() -> bool {
     if simplesim_mesh::is_available() {
@@ -19,6 +19,26 @@ fn gmsh() -> bool {
     false
 }
 
+/// Mesh and solve seconds per case (with several threads, a mesh time includes waiting
+/// for Gmsh).
+fn case_times(report: &simplesim_bench::run::Report) -> String {
+    let mut rows: Vec<(String, f64, f64)> = Vec::new();
+    for r in &report.records {
+        match rows.iter_mut().find(|(c, _, _)| *c == r.case) {
+            Some(row) => {
+                row.1 += r.mesh_seconds;
+                row.2 += r.solve_seconds;
+            }
+            None => rows.push((r.case.clone(), r.mesh_seconds, r.solve_seconds)),
+        }
+    }
+    let mut t = format!("{:<22} {:>8} {:>8}\n", "case", "mesh s", "solve s");
+    for (case, mesh, solve) in rows {
+        t.push_str(&format!("{case:<22} {mesh:>8.2} {solve:>8.2}\n"));
+    }
+    t
+}
+
 #[test]
 fn pr_level_passes_its_gates_and_the_report_round_trips() {
     if !gmsh() {
@@ -26,11 +46,17 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
     }
     let selected = select_cases(cases::all(), Level::Pr, None);
     assert!(!selected.is_empty());
+    // Several cases at once: Gmsh takes turns, so one case meshes while others solve
+    // (issue #222). Same records and gates as one at a time; only the times differ.
+    let threads = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(2, 4);
     let t = std::time::Instant::now();
-    let report = run_cases(&selected, Level::Pr, &mut |_| {});
+    let report = run_cases_parallel(&selected, Level::Pr, threads);
     let elapsed = t.elapsed().as_secs_f64();
     println!("{}", report.table());
-    println!("pr level took {elapsed:.1} s");
+    println!("{}", case_times(&report));
+    println!("pr level took {elapsed:.1} s ({threads} threads)");
 
     // Every run finished and every record has numbers.
     for r in &report.records {
@@ -145,4 +171,55 @@ fn extra_constraint_hook_matches_the_study_run() {
             "{x:?} {y:?}"
         );
     }
+}
+
+/// Records with the times taken out (the only thing allowed to differ).
+fn without_times(report: &simplesim_bench::run::Report) -> simplesim_bench::run::Report {
+    let mut r = report.clone();
+    for rec in &mut r.records {
+        rec.mesh_seconds = 0.0;
+        rec.solve_seconds = 0.0;
+    }
+    r
+}
+
+fn same_as_one_at_a_time(names: Option<&[&str]>) {
+    let selected: Vec<_> = select_cases(cases::all(), Level::Pr, None)
+        .into_iter()
+        .filter(|c| names.is_none_or(|n| n.contains(&c.name.as_str())))
+        .collect();
+    assert!(!selected.is_empty());
+    let one = simplesim_bench::run::run_cases(&selected, Level::Pr, &mut |_| {});
+    let many = run_cases_parallel(&selected, Level::Pr, 3);
+    let (one, many) = (without_times(&one), without_times(&many));
+    assert_eq!(one.records.len(), many.records.len());
+    for (a, b) in one.records.iter().zip(&many.records) {
+        assert!(a == b, "{} {} {:?} differs", a.case, a.element, a.size);
+    }
+    assert!(one == many, "the gates differ");
+}
+
+/// Running cases side by side gives exactly the records and gates of one at a time (same
+/// meshes, same values, same order): a small set of 3D and 2D cases.
+#[test]
+fn cases_side_by_side_give_the_same_records_as_one_at_a_time() {
+    if !gmsh() {
+        return;
+    }
+    same_as_one_at_a_time(Some(&[
+        "bar",
+        "gravity-bar",
+        "elastic-bar-2d",
+        "lame-axisym",
+    ]));
+}
+
+/// The same for the whole pull-request level (slow: run by hand with `--ignored`).
+#[test]
+#[ignore = "slow: about two pull-request runs"]
+fn the_whole_pr_level_side_by_side_matches_one_at_a_time() {
+    if !gmsh() {
+        return;
+    }
+    same_as_one_at_a_time(None);
 }

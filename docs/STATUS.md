@@ -7,6 +7,12 @@ _Last updated: 2026-12-19_
 GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with `simplesim-bridge.exe`).
 
+Bench time (#222): the pull-request test runs cases side by side
+(`simplesim_bench::run::run_cases_parallel(cases, level, threads)`, 2–4 threads); same records
+and gates as `run_cases` (tests `cases_side_by_side_give_the_same_records_as_one_at_a_time`
+and, by hand, `the_whole_pr_level_side_by_side_matches_one_at_a_time`). Locally 64 s → 33 s.
+The CLI and scoreboard keep `run_cases` (times stay comparable). No case moved to nightly.
+
 M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
 #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
 `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads

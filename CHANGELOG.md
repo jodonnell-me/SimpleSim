@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
+  the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
+  the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
+  opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
+  default) turns the tooltips off. F1 still works then.
 - **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
   22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
   plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of

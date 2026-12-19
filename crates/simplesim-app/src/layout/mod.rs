@@ -17,6 +17,7 @@ pub mod results_extra;
 pub mod results_tab;
 pub mod right_panel;
 pub mod section_panel;
+pub mod settings_window;
 pub mod spin_button;
 pub mod status_strip;
 pub mod study_drag;

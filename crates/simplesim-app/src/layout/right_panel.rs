@@ -6,6 +6,7 @@ use egui::{RichText, Ui};
 use crate::app::{RightTab, SimpleSimApp};
 use crate::layout::materials_tab;
 use crate::layout::results_tab;
+use crate::ui_help::{self, ids};
 
 /// Draws the tab bar and the chosen tab.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -16,6 +17,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         for tab in RightTab::ALL {
             let response = ui.selectable_value(&mut app.right_tab, tab, tab.label());
+            let response = ui_help::meta(ui, response, tab_id(tab));
             if tab == RightTab::Agent {
                 // New suggestions that nobody has looked at yet.
                 crate::layout::agent_tab::paint_badge(
@@ -43,6 +45,16 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         materials_tab::show(app, ui);
     } else {
         ui.label(RichText::new(placeholder(app.right_tab)).weak());
+    }
+}
+
+/// The [`ui_help`] id of a tab.
+pub fn tab_id(tab: RightTab) -> ui_help::UiId {
+    match tab {
+        RightTab::Results => ids::TAB_RESULTS,
+        RightTab::Agent => ids::TAB_AGENT,
+        RightTab::Properties => ids::TAB_PROPERTIES,
+        RightTab::Materials => ids::TAB_MATERIALS,
     }
 }
 

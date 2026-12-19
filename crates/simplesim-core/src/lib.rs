@@ -3,6 +3,7 @@
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
 pub mod assistant;
+pub mod assistant_ask;
 pub mod cells;
 pub mod command;
 pub mod export;
@@ -29,6 +30,7 @@ pub use assistant::{
     Applied, Assistant, LogEntry, LogKind, Question, QuestionId, SuggestedChange, Suggestion,
     SuggestionId, ago_text,
 };
+pub use assistant_ask::{AskDetails, AskSubject, Spot, ask_details, question_text};
 pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;

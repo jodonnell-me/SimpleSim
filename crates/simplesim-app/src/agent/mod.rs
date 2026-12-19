@@ -5,6 +5,8 @@
 //! Apply runs the suggestion's commands as one undo step of the open project (Ctrl+Z undoes
 //! it). A suggested run starts only after Apply, through the same code as the Run button.
 
+pub mod ask;
+
 use std::time::{Instant, SystemTime};
 
 use simplesim_core::{Applied, Assistant, StudyId, SuggestionId};

@@ -62,7 +62,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         {
             app.results.step(false, &available);
         }
-        ui.label(RichText::new(current.label()).strong());
+        let name = ui.add(
+            egui::Label::new(RichText::new(current.label()).strong()).sense(egui::Sense::click()),
+        );
+        name.context_menu(|ui| {
+            if let Some(subject) = app.results_subject() {
+                app.ask_ai_entry(ui, subject);
+            }
+        });
         if ui
             .add_enabled(can_step, Button::new(icons::CARET_RIGHT))
             .on_hover_text("Next plot (Right arrow)")
@@ -127,11 +134,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.separator();
 
     if draft {
-        ui.label(
-            RichText::new("Draft mesh – approximate")
-                .color(attention_color(dark))
-                .strong(),
+        let draft_note = ui.add(
+            egui::Label::new(
+                RichText::new("Draft mesh – approximate")
+                    .color(attention_color(dark))
+                    .strong(),
+            )
+            .sense(egui::Sense::click()),
         );
+        draft_note.context_menu(|ui| {
+            app.ask_ai_entry(
+                ui,
+                simplesim_core::AskSubject::Warning {
+                    text: "Draft mesh \u{2013} approximate. The results come from a coarse draft \
+                           mesh and are only a first estimate."
+                        .into(),
+                },
+            );
+        });
         if ui
             .button("Re-run at high quality")
             .on_hover_text(if is_2d {

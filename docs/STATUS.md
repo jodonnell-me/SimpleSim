@@ -67,6 +67,28 @@ starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run 
 New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
 `Document::{session(), session_mut()}`.
 
+M7 #194 ("Ask AI about this"): core `simplesim_core::assistant_ask` (re-exported:
+`AskSubject::{Part, Material, Fixtures, Fixture(id), Loads, Load(id), Mesh, Study,
+Results { field, unit, spot }, Warning { text }, HotSpot { field, unit, rank, spot }}`,
+`Spot { value, value_text, lowest, point, face, edge, on_boundary }`, `AskDetails { title,
+details, data, question, context }`, `ask_details(&Project, StudyId, &AskSubject) ->
+Option<AskDetails>` (None for a study without a part, a missing item, an empty warning),
+`question_text(&AskDetails, QuestionId)`; in the module: `ask(&mut Assistant, &Project,
+StudyId, &AskSubject) -> Option<(QuestionId, String)>`, `subject_of_item(&Project, id)`,
+`plain(f64)` (6 significant figures, scientific below 1e-4, never "0" for a non-zero value)).
+Numbers use the project's display units; `data` is JSON with `{ value, unit }` pairs.
+Result values arrive already formatted by the plot (`Spot::value_text`, in the plot's own
+unit, MPa / mm as on screen). App: `SimpleSimApp::{ask_ai(&Context, AskSubject) -> bool,
+can_ask_ai, ask_ai_entry(ui, subject), results_subject(), hot_spot_subject(rank),
+face_ask_choices(face)}` in `agent/ask.rs`; the toast is drawn by `layout/agent_toast.rs`
+(`show(app, ctx)` once per frame from `app.agent.toast`; first line bold, later lines small;
+gone after 4 s). Menus: tree items (`editors::tree_menu`), tree rows Part / Material /
+Fixtures / External loads / Mesh / Results, colour bar, plot name and draft-mesh line in
+the Results tab, hot-spot rows, the solve-checks line (when it has a warning), face menu
+(fixtures and loads on that face). Open points: the face menu exists only while no results
+are shown, so it asks about fixtures and loads only; result values stay in MPa / mm like
+the legend.
+
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
 (`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,

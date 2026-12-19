@@ -604,6 +604,7 @@ impl eframe::App for SimpleSimApp {
         egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);
+        layout::agent_toast::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();

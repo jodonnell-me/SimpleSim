@@ -94,14 +94,22 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 ui.label(row.title);
             })
             .response;
-        if row.title == "Part" {
-            // Right-click the Part row: "Replace with a newer STEP file…".
-            let response = response.interact(Sense::click());
-            response.context_menu(|ui| crate::reimport::part_menu(app, ui));
-            response.on_hover_text(&row.summary);
-        } else {
-            response.on_hover_text(&row.summary);
-        }
+        // Right-click: "Replace with a newer STEP file…" on the Part row, and
+        // "Ask AI about this" on the rows that have something to ask about.
+        let response = response.interact(Sense::click());
+        response.context_menu(|ui| {
+            if row.title == "Part" {
+                crate::reimport::part_menu(app, ui);
+            }
+            if row.title == "Results" {
+                if let Some(subject) = app.results_subject() {
+                    app.ask_ai_entry(ui, subject);
+                }
+            } else if let Some(subject) = row_subject(row.title) {
+                app.ask_ai_entry(ui, subject);
+            }
+        });
+        response.on_hover_text(&row.summary);
         return;
     }
     ui.horizontal(|ui| {
@@ -121,8 +129,27 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                     }
                 }
             });
-        header.header_response.on_hover_text(&row.summary);
+        let header_response = header.header_response.interact(Sense::click());
+        header_response.context_menu(|ui| {
+            if let Some(subject) = row_subject(row.title) {
+                app.ask_ai_entry(ui, subject);
+            }
+        });
+        header_response.on_hover_text(&row.summary);
     });
+}
+
+/// What "Ask AI about this" asks about on a tree row without items of its own.
+fn row_subject(title: &str) -> Option<simplesim_core::AskSubject> {
+    use simplesim_core::AskSubject;
+    match title {
+        "Part" => Some(AskSubject::Part),
+        "Material" => Some(AskSubject::Material),
+        "Fixtures" => Some(AskSubject::Fixtures),
+        "External loads" => Some(AskSubject::Loads),
+        "Mesh" => Some(AskSubject::Mesh),
+        _ => None,
+    }
 }
 
 /// The panel colour with some transparency, so the viewport shows through.

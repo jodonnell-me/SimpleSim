@@ -3,8 +3,11 @@
 //! the editor panel at the left, drawn by the same code as the window.
 //!
 //! The value is one of `hinge`, `displacement`, `elastic`, `torque`, `bearing`, `remote`,
-//! `direction` (the material direction editor, with its arrows), `orthotropic` (the
-//! orthotropic material editor) or `freeparts` (the Run ▾ choices). The hook
+//! `edge` (a set movement "no movement in Z" on an edge of the part, with the part's
+//! edges drawn for picking and that edge picked), `direction` (the material direction
+//! editor, with its arrows), `orthotropic` (the orthotropic material editor) or
+//! `freeparts` (the Run ▾ choices). For `edge` the hook picks the longest CAD edge
+//! nearest the middle height of the part (NAFEMS LE10: the line EE'). The hook
 //! picks a face for you (the first round face for hinge, torque and bearing; the top
 //! flat face for the others), fills in example values, adds the item to the study so that
 //! its symbol is drawn, and shows the editor open on that item. It needs a project with a
@@ -117,6 +120,13 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
             e.moment = ["0".into(), "20000".into(), "0".into()];
             Ok(Editor::Remote(e))
         }
+        "edge" => {
+            let mut e = FixtureKindEditor::new(project, study, FixtureChoice::Displacement);
+            e.edges.insert(edge_to_show(project, part)?);
+            e.displacement.on = [false, false, true];
+            e.displacement.text = [String::new(), String::new(), "0".into()];
+            Ok(Editor::FixtureKind(e))
+        }
         "direction" => {
             // Direction 1 along Y (layers stacked in Z), so the arrows differ from the default.
             let mut e = DirectionEditor::new(project, study);
@@ -125,9 +135,41 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
         }
         other => Err(format!(
             "'{other}' is not understood. Use hinge, displacement, elastic, torque, bearing, \
-             remote, direction, orthotropic or freeparts."
+             remote, edge, direction, orthotropic or freeparts."
         )),
     }
+}
+
+/// The CAD edge the `edge` picture holds: the longest edge of the part (to 1e-5), and of
+/// those the one whose middle is nearest the middle height of the part.
+fn edge_to_show(
+    project: &Project,
+    part: simplesim_core::PartId,
+) -> Result<simplesim_core::PartEdgeId, String> {
+    let edges = &project.part(part).ok_or("The study has no part.")?.edges;
+    let longest = edges.iter().map(|e| e.length).fold(0.0_f64, f64::max);
+    let (lo, hi) = edges
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), e| {
+            (lo.min(e.midpoint.z), hi.max(e.midpoint.z))
+        });
+    let middle = 0.5 * (lo + hi);
+    edges
+        .iter()
+        // Within 1e-5: a curve made by splitting a face (LE10's EE') is a few micrometres
+        // shorter than the original arcs.
+        .filter(|e| e.length >= longest * (1.0 - 1e-5))
+        .min_by(|a, b| {
+            (a.midpoint.z - middle)
+                .abs()
+                .total_cmp(&(b.midpoint.z - middle).abs())
+        })
+        .map(|e| e.id)
+        .ok_or_else(|| {
+            "The part's edges are not known (a file from before format 5). Replace the part \
+             with its CAD file first."
+                .to_string()
+        })
 }
 
 fn study_of(project: &Project) -> Option<&simplesim_core::Study> {
@@ -282,13 +324,46 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
         dark: false,
         message: part.is_none().then(|| ("No part yet.".to_string(), false)),
     };
+    // A support on edges: the part's edges drawn for picking, the picked ones marked.
+    let edge_overlay = match (&editor, &part, editor.edge_picks()) {
+        (Editor::FixtureKind(_), Some((id, d)), Some(picked)) if !picked.is_empty() => {
+            let shown = loaded
+                .doc
+                .project()
+                .part(*id)
+                .ok_or("The study has no part.")?;
+            let topology = simplesim_mesh::topology(shown).map_err(|e| e.to_string())?;
+            let mut o = crate::measure::overlay::Overlay::new(*id, &topology, d.radius);
+            o.vertices.clear();
+            o.picked = picked
+                .iter()
+                .map(|e| simplesim_mesh::Pick::Edge(e.0))
+                .collect();
+            Some(o)
+        }
+        _ => None,
+    };
     let (device, queue) = screenshot::headless_device()?;
     let mut view = ViewState::new();
+    if edge_overlay.is_some() {
+        // Look at the outside of the part from low down, so a line on its side is seen.
+        view.request_view(glam::Vec3::new(1.0, 0.45, 0.5), glam::Vec3::Z);
+    }
     let mut image = screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
     let doc = &loaded.doc;
     let size = display.as_ref().map_or(1.0, |d| d.radius);
     screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
         let view_rect = egui::Rect::from_min_max(screen.min, screen.max);
+        if let Some(o) = &edge_overlay {
+            crate::measure::overlay::draw(
+                ui.painter(),
+                &view.camera,
+                view_rect,
+                WIDTH as f32 / HEIGHT as f32,
+                o,
+                false,
+            );
+        }
         crate::view3d::symbols::draw_labels(
             ui.painter(),
             &view.camera,

@@ -974,6 +974,7 @@ fn panel_clicks(app: &mut SimpleSimApp) {
             ViewEvent::MeasureClick {
                 part: clicked,
                 pick: Some(pick),
+                ..
             } if clicked == panel.part && axis_picking(panel) => {
                 match axis_from_pick(part, &panel.edges, pick) {
                     Ok(choice) => panel.axis = choice,

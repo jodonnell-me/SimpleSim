@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::{
     Command, DisplayUnits, EdgeGroupId, EdgeId, Face, FaceGroupId, FaceId, FaceKind, Fixture,
-    FixtureId, FixtureKind, PartId, Project, Quantity, SectionId, Study, Target,
+    FixtureId, FixtureKind, PartEdgeId, PartId, Project, Quantity, SectionId, Study, Target,
 };
 
 use super::edges::{direction_labels, edge_target_choice, edge_target_of};
-use super::face_group;
 use super::{Click, Verdict, fixture_names, header, input_text, next_name, value_of};
+use super::{face_group, part_edges};
 
 /// Which fixture the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +280,11 @@ pub struct FixtureKindEditor {
     pub displacement: DisplacementFields,
     /// The stiffness entries.
     pub spring: SpringFields,
+    /// The picked CAD edges of the part (a prescribed displacement along a line; a hinge
+    /// and an elastic support need faces).
+    pub edges: BTreeSet<PartEdgeId>,
+    /// "Reading the part's edges…" or why they cannot be picked, set each frame.
+    pub edges_note: Option<String>,
 }
 
 impl FixtureKindEditor {
@@ -295,11 +300,13 @@ impl FixtureKindEditor {
             group: None,
             displacement: DisplacementFields::default(),
             spring: SpringFields::default(),
+            edges: BTreeSet::new(),
+            edges_note: None,
         }
     }
 
     /// The editor for an existing Hinge, Displacement or Elastic fixture on faces or a face
-    /// group. `None` for other fixtures.
+    /// group, or a Displacement on edges of the part. `None` for other fixtures.
     pub fn edit(project: &Project, fixture: &Fixture) -> Option<Self> {
         let choice = FixtureChoice::from_kind(&fixture.kind)?;
         let (part, faces, group) = match &fixture.target {
@@ -307,6 +314,9 @@ impl FixtureKindEditor {
             Target::FaceGroup { group } => {
                 let g = project.face_group(*group)?;
                 (g.part, BTreeSet::new(), Some(*group))
+            }
+            Target::PartEdges { part, .. } if choice == FixtureChoice::Displacement => {
+                (*part, BTreeSet::new(), None)
             }
             _ => return None,
         };
@@ -320,6 +330,8 @@ impl FixtureKindEditor {
             group,
             displacement: DisplacementFields::default(),
             spring: SpringFields::default(),
+            edges: part_edges::edges_of(&fixture.target),
+            edges_note: None,
         };
         match &fixture.kind {
             FixtureKind::Displacement { x, y, z } => {
@@ -343,10 +355,19 @@ impl FixtureKindEditor {
         })
     }
 
+    /// True when this editor may pick CAD edges (a prescribed displacement only).
+    pub fn picks_edges(&self) -> bool {
+        self.choice == FixtureChoice::Displacement
+    }
+
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
         let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = face_group::target_of(project, part, &self.faces, self.group)?;
+        let target = if self.picks_edges() {
+            part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+        } else {
+            face_group::target_of(project, part, &self.faces, self.group)?
+        };
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the fixture a name.".into());
@@ -442,6 +463,9 @@ pub fn draw(
         &mut editor.group,
         ui,
     );
+    if editor.picks_edges() {
+        part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
+    }
     click
 }
 

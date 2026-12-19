@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces. In the Fixed support and Prescribed displacement editors, click faces or edges; the part's edges are drawn for picking and the symbols stand along the edge. The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
 - **Start page.** Every time SimpleSim starts without a file, the 3D view area shows the Start
   page: **New from STEP…**, **Open…**, **New empty project**, your **recent projects** (up to 8,
   with "2 days ago"; a file that was moved shows "File not found" and a Remove button) and a card

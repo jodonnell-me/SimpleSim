@@ -5,6 +5,9 @@
 //! * `empty`: nothing connected (the "How to connect Claude" panel), no suggestions.
 //! * `suggestions`: Claude connected, three suggestions (a fixture, a change to the first
 //!   load, a run), the red badge on the tab and the toast.
+//! * `ghost`: Claude connected, one selected suggestion that adds a fixture and makes the
+//!   first load 50% bigger: its ghost is drawn in the 3D view in light colours with the
+//!   label "old → new".
 //! * `log`: Claude connected, two suggestions applied (so the log shows Undo on the newest
 //!   only), one rejected, one question, a run still waiting.
 //!
@@ -39,6 +42,8 @@ pub enum Mode {
     Suggestions,
     /// Connected, some applied and rejected, a question.
     Log,
+    /// Connected, one selected suggestion with its ghost in the 3D view.
+    Ghost,
 }
 
 /// Reads the hook's text.
@@ -47,8 +52,9 @@ pub fn parse(text: &str) -> Result<Mode, String> {
         "empty" => Ok(Mode::Empty),
         "suggestions" => Ok(Mode::Suggestions),
         "log" => Ok(Mode::Log),
+        "ghost" => Ok(Mode::Ghost),
         other => Err(format!(
-            "'{other}' is not understood. Use empty, suggestions or log."
+            "'{other}' is not understood. Use empty, suggestions, log or ghost."
         )),
     }
 }
@@ -131,7 +137,22 @@ pub fn fill(app: &mut SimpleSimApp, mode: Mode) -> Result<(), String> {
     });
     let project = app.doc.project().clone();
     let mut ids = Vec::new();
-    for (summary, reason, change) in examples(&project)? {
+    let mut list = examples(&project)?;
+    if mode == Mode::Ghost {
+        // One suggestion with both changes, so the ghost shows an added and a changed item.
+        let mut commands = Vec::new();
+        for (_, _, change) in list.iter().take(2) {
+            if let SuggestedChange::Commands(c) = change {
+                commands.extend(c.iter().cloned());
+            }
+        }
+        list = vec![(
+            None,
+            "the part can slide and your note says the load is 50% higher".to_string(),
+            SuggestedChange::Commands(commands),
+        )];
+    }
+    for (summary, reason, change) in list {
         ids.push(app.agent.assistant.propose(
             &project,
             summary,
@@ -142,6 +163,9 @@ pub fn fill(app: &mut SimpleSimApp, mode: Mode) -> Result<(), String> {
     }
     match mode {
         Mode::Empty => {}
+        Mode::Ghost => {
+            app.agent.selected = ids.first().copied();
+        }
         Mode::Suggestions => {
             app.agent.selected = ids.first().copied();
             app.agent.toast = Some(Toast {
@@ -194,10 +218,14 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         .as_ref()
         .zip(display.as_ref())
         .map(|((id, _), d)| (*id, d));
-    let symbols = match (&part, app.doc.active_study()) {
+    app.refresh_ghost();
+    let mut symbols = match (&part, app.doc.active_study()) {
         (Some((id, d)), Some(study)) => symbols_for(app.doc.project(), study, *id, d),
         _ => Vec::new(),
     };
+    if let (Some((id, d)), Some(study)) = (&part, app.doc.active_study()) {
+        symbols.extend(app.agent.ghost.symbols(app.doc.project(), study.id, *id, d));
+    }
     let input = ViewInput {
         part,
         symbols: &symbols,
@@ -224,7 +252,31 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         image.rgba[to..to + n].copy_from_slice(&left.rgba[from..from + n]);
     }
     let toast = app.agent.toast.clone();
+    let size = display.as_ref().map_or(1.0, |d| d.radius);
+    let lines: Vec<String> = app.agent.ghost.lines().to_vec();
     screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
+        let view_rect = egui::Rect::from_min_max(
+            screen.min,
+            egui::pos2(screen.max.x - TAB_WIDTH as f32, screen.max.y),
+        );
+        crate::view3d::symbols::draw_labels(
+            ui.painter(),
+            &app.view.camera,
+            view_rect,
+            view_size[0] as f32 / view_size[1] as f32,
+            &symbols,
+            size,
+            false,
+        );
+        for (i, line) in lines.iter().enumerate() {
+            ui.painter().text(
+                egui::pos2(view_rect.center().x, 60.0 + 24.0 * i as f32),
+                egui::Align2::CENTER_TOP,
+                line,
+                egui::FontId::proportional(13.0),
+                Color32::BLACK,
+            );
+        }
         let rect = egui::Rect::from_min_max(
             egui::pos2(screen.max.x - TAB_WIDTH as f32, screen.min.y),
             screen.max,

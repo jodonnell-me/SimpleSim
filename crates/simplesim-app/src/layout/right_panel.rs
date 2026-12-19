@@ -1,5 +1,5 @@
-//! The right panel: tabs for Results, Agent, Properties and Materials. Only placeholder
-//! text in this milestone step.
+//! The right panel: tabs for Results, Agent, Properties and Materials. The Agent tab
+//! is drawn by `agent_tab`.
 
 use egui::{RichText, Ui};
 
@@ -15,7 +15,15 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         for tab in RightTab::ALL {
-            ui.selectable_value(&mut app.right_tab, tab, tab.label());
+            let response = ui.selectable_value(&mut app.right_tab, tab, tab.label());
+            if tab == RightTab::Agent {
+                // New suggestions that nobody has looked at yet.
+                crate::layout::agent_tab::paint_badge(
+                    ui,
+                    response.rect,
+                    app.agent.assistant.unseen_count(),
+                );
+            }
         }
     });
     ui.separator();
@@ -26,6 +34,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             .id_salt("results_tab_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| results_tab::show(app, ui));
+    } else if app.right_tab == RightTab::Agent {
+        egui::ScrollArea::vertical()
+            .id_salt("agent_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| crate::layout::agent_tab::show(app, ui));
     } else if app.right_tab == RightTab::Materials {
         materials_tab::show(app, ui);
     } else {
@@ -37,7 +50,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 pub fn placeholder(tab: RightTab) -> &'static str {
     match tab {
         RightTab::Results => "Results and plots appear here after a run.",
-        RightTab::Agent => "AI assistant arrives in a later version.",
+        RightTab::Agent => "The AI assistant: suggestions, questions and the log.",
         RightTab::Properties => "Details of the selected item appear here.",
         RightTab::Materials => "The material library arrives in a later version.",
     }

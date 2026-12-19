@@ -7,14 +7,15 @@ A plot colours the part by one value. Open **Plot** in the toolbar to show one. 
 - **Von Mises stress**: one number that sums up the stress at a point. Compare it with the yield strength of the material. It is the default plot.
 - **Principal stress P1, P2 and P3**: the largest, middle and smallest stress. P1 is the largest pull. P3 is the largest push.
 - **Tresca stress (max shear)**: twice the largest shear stress.
+- **Stress in X, Y, Z and shear stress XY, YZ, ZX**: the stress along each axis, 3D only. Positive is a pull, negative a push.
 
 ## Displacement
 
-**Displacement** shows how far each point moves, in total.
+**Displacement** shows how far each point moves, in total. **Displacement in X, Y and Z (UX, UY, UZ)** shows the move along one axis. A point that moves down has a negative UZ.
 
 ## Factor of safety
 
-**Factor of safety** is the strength of the material divided by the stress. A value above 1 means the stress is below the limit. A value below 1 means the stress is above the limit. The colour bar shows values of 10 and more as "≥ 10". Choose the **Safety criterion** on the tab: max von Mises stress, max shear stress (Tresca), Mohr-Coulomb (brittle) or max normal stress (brittle). The material needs the strength that the criterion uses. If it does not, the tab says so.
+**Factor of safety** is the strength of the material divided by the stress. A value above 1 means the stress is below the limit. A value below 1 means the stress is above the limit. Choose the **Safety criterion** on the tab: max von Mises stress, max shear stress (Tresca), Mohr-Coulomb (brittle) or max normal stress (brittle). The material needs the strength the criterion uses.
 
 ## Strain
 
@@ -30,10 +31,10 @@ Round (axisymmetric) studies add hoop, radial and axial stress and strain. Plane
 
 ## Simple mode
 
-Simple mode hides the principal stress plots, the Tresca plot, the strain plots and the mesh quality plot. Switch to **Advanced** to see them.
+Simple mode hides the principal stress plots, the Tresca plot, the stress components, the strain plots and the mesh quality plot. Switch to **Advanced** to see them.
 
 ## Good to know
 
 - The unit of each plot is on the colour bar. See [Units](units).
 - Click the part to read the exact value at a point.
-- Use the same plot in two studies with [Compare](compare). It uses one colour scale for both.
+- [Compare](compare) shows one plot of two studies on one colour scale.

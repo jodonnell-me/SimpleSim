@@ -50,6 +50,16 @@ Pictures: `docs/screenshots/m7-*.png`.
 **Next: M8 — Examples and help** (seven examples so far, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
+M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
+(`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
+from `Plot::result_field()` -> `ResultField::values`, the same nodal numbers MCP `sample_points`
+reads (no second recovery). Stress components: 3D only, advanced (`is_advanced`); displacement
+X/Y/Z: 3D and plane studies (not axisymmetric), Simple mode. Compare shows "Max · Min" for these
+(`Plot::is_signed_component`). Hook values for `SIMPLESIM_PLOT`: `ux uy uz stress-x|y|z sxy syz szx`.
+CSV/VTU already held all components. Tests: `results/tests_components.rs`. Open: hot spots list
+only the largest positive values (a hint points to the Min pin); displacement X/Y/Z for
+axisymmetric studies not offered.
+
 M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
 the 22 page ids, `help::page_exists(id)`, `help::page_source(id)`, `help::page_title(id)`,
 `help::search(query) -> Vec<Hit { id, title, line }>`, `help::FIRST_PAGE`), `help::render`

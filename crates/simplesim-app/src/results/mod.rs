@@ -19,6 +19,8 @@ pub mod strain;
 #[cfg(test)]
 mod tests2d;
 #[cfg(test)]
+mod tests_components;
+#[cfg(test)]
 mod tests_store;
 
 use std::sync::Arc;
@@ -421,6 +423,26 @@ impl ResultsPanel {
                 if !self.applies(plot) =>
             {
                 Some("Only for axisymmetric 2D studies.".into())
+            }
+            (
+                Plot::StressX
+                | Plot::StressY
+                | Plot::StressZ
+                | Plot::StressXY
+                | Plot::StressYZ
+                | Plot::StressZX,
+                _,
+            ) if !self.applies(plot) => Some(
+                "Only for 3D studies (the 2D studies have stress in the u and v directions)."
+                    .into(),
+            ),
+            (Plot::DisplacementX | Plot::DisplacementY | Plot::DisplacementZ, _)
+                if !self.applies(plot) =>
+            {
+                Some(
+                    "Not for axisymmetric 2D studies (the displacement plot shows the total)."
+                        .into(),
+                )
             }
             (p, _) if p.is_strain() && !self.applies(p) => {
                 Some("Only for 3D studies (the 2D studies have their own strain plots).".into())

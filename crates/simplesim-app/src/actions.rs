@@ -233,6 +233,12 @@ mod tests {
                     | Plot::PrincipalP3
                     | Plot::Tresca
                     | Plot::MeshQuality
+                    | Plot::StressX
+                    | Plot::StressY
+                    | Plot::StressZ
+                    | Plot::StressXY
+                    | Plot::StressYZ
+                    | Plot::StressZX
                     | Plot::EquivalentStrain
                     | Plot::StrainX
                     | Plot::StrainY
@@ -252,11 +258,14 @@ mod tests {
             assert_eq!(p.is_advanced(), expect, "{p:?}");
             assert_eq!(Action::Plot2d(p).is_advanced(), expect, "{p:?}");
         }
-        assert_eq!(advanced.len(), 20);
+        assert_eq!(advanced.len(), 26);
         // Kept plots.
         for p in [
             Plot::VonMises,
             Plot::Displacement,
+            Plot::DisplacementX,
+            Plot::DisplacementY,
+            Plot::DisplacementZ,
             Plot::FactorOfSafety,
             Plot::HoopStress,
             Plot::RadialStress,

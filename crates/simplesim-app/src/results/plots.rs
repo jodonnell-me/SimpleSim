@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use simplesim_core::Dimension;
+use simplesim_core::results_sampling::ResultField;
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
 
@@ -22,6 +23,12 @@ pub enum Plot {
     VonMises,
     /// Total displacement (mm).
     Displacement,
+    /// Displacement in X, UX (mm), signed.
+    DisplacementX,
+    /// Displacement in Y, UY (mm), signed.
+    DisplacementY,
+    /// Displacement in Z, UZ (mm), signed.
+    DisplacementZ,
     /// Largest principal stress P1 (MPa).
     PrincipalP1,
     /// Middle principal stress P2 (MPa).
@@ -30,6 +37,18 @@ pub enum Plot {
     PrincipalP3,
     /// Tresca stress P1 − P3 (MPa), twice the maximum shear stress.
     Tresca,
+    /// 3D only: normal stress in X, σx (MPa), world axes, tension positive.
+    StressX,
+    /// 3D only: normal stress in Y, σy (MPa), world axes, tension positive.
+    StressY,
+    /// 3D only: normal stress in Z, σz (MPa), world axes, tension positive.
+    StressZ,
+    /// 3D only: shear stress τxy (MPa), world axes.
+    StressXY,
+    /// 3D only: shear stress τyz (MPa), world axes.
+    StressYZ,
+    /// 3D only: shear stress τzx (MPa), world axes.
+    StressZX,
     /// Axisymmetric only: hoop stress σθθ (MPa), around the axis.
     HoopStress,
     /// Axisymmetric only: radial stress σrr (MPa), away from the axis.
@@ -93,13 +112,22 @@ pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 28] = [
+    pub const ALL: [Plot; 37] = [
         Plot::VonMises,
         Plot::Displacement,
+        Plot::DisplacementX,
+        Plot::DisplacementY,
+        Plot::DisplacementZ,
         Plot::PrincipalP1,
         Plot::PrincipalP2,
         Plot::PrincipalP3,
         Plot::Tresca,
+        Plot::StressX,
+        Plot::StressY,
+        Plot::StressZ,
+        Plot::StressXY,
+        Plot::StressYZ,
+        Plot::StressZX,
         Plot::HoopStress,
         Plot::RadialStress,
         Plot::AxialStress,
@@ -134,6 +162,15 @@ impl Plot {
         match self {
             Plot::VonMises => "Von Mises stress",
             Plot::Displacement => "Displacement (total)",
+            Plot::DisplacementX => "Displacement in X (UX)",
+            Plot::DisplacementY => "Displacement in Y (UY)",
+            Plot::DisplacementZ => "Displacement in Z (UZ)",
+            Plot::StressX => "Stress in X (σx)",
+            Plot::StressY => "Stress in Y (σy)",
+            Plot::StressZ => "Stress in Z (σz)",
+            Plot::StressXY => "Shear stress XY (τxy)",
+            Plot::StressYZ => "Shear stress YZ (τyz)",
+            Plot::StressZX => "Shear stress ZX (τzx)",
             Plot::PrincipalP1 => "Principal stress P1 (largest)",
             Plot::PrincipalP2 => "Principal stress P2 (middle)",
             Plot::PrincipalP3 => "Principal stress P3 (smallest)",
@@ -174,7 +211,39 @@ impl Plot {
                 | Plot::PrincipalP3
                 | Plot::Tresca
                 | Plot::MeshQuality
+                | Plot::StressX
+                | Plot::StressY
+                | Plot::StressZ
+                | Plot::StressXY
+                | Plot::StressYZ
+                | Plot::StressZX
         ) || self.is_strain()
+    }
+
+    /// The result field (the one MCP and the command line call `ux`, `sxx`, ...) that holds
+    /// this plot's values per node, for the displacement and stress component plots.
+    /// These plots read their values from [`ResultField::values`], so the window, MCP
+    /// `sample_points` and the exports all show the same nodal numbers.
+    pub fn result_field(self) -> Option<ResultField> {
+        match self {
+            Plot::DisplacementX => Some(ResultField::DisplacementX),
+            Plot::DisplacementY => Some(ResultField::DisplacementY),
+            Plot::DisplacementZ => Some(ResultField::DisplacementZ),
+            Plot::StressX => Some(ResultField::StressXX),
+            Plot::StressY => Some(ResultField::StressYY),
+            Plot::StressZ => Some(ResultField::StressZZ),
+            Plot::StressXY => Some(ResultField::StressXY),
+            Plot::StressYZ => Some(ResultField::StressYZ),
+            Plot::StressZX => Some(ResultField::StressZX),
+            _ => None,
+        }
+    }
+
+    /// True for the plots of one signed component (stress components, displacement in X,
+    /// Y or Z): both ends of the colour bar matter, so the lowest value is shown next to the
+    /// highest.
+    pub fn is_signed_component(self) -> bool {
+        self.result_field().is_some()
     }
 
     /// True for the strain plots (no unit; they need `RunResults::strain`).
@@ -202,7 +271,16 @@ impl Plot {
             | Plot::StrainZ
             | Plot::ShearXY
             | Plot::ShearYZ
-            | Plot::ShearZX => matches!(dimension, Dimension::Solid3d),
+            | Plot::ShearZX
+            | Plot::StressX
+            | Plot::StressY
+            | Plot::StressZ
+            | Plot::StressXY
+            | Plot::StressYZ
+            | Plot::StressZX => matches!(dimension, Dimension::Solid3d),
+            Plot::DisplacementX | Plot::DisplacementY | Plot::DisplacementZ => {
+                !matches!(dimension, Dimension::Axisymmetric)
+            }
             _ => true,
         }
     }
@@ -210,7 +288,10 @@ impl Plot {
     /// Unit shown after values; empty for the factor of safety.
     pub fn unit(self) -> &'static str {
         match self {
-            Plot::Displacement => "mm",
+            Plot::Displacement
+            | Plot::DisplacementX
+            | Plot::DisplacementY
+            | Plot::DisplacementZ => "mm",
             Plot::FactorOfSafety | Plot::MeshQuality => "",
             p if p.is_strain() => "",
             _ => "MPa",
@@ -223,6 +304,15 @@ impl Plot {
         match self {
             Plot::VonMises => "Von Mises stress (MPa)",
             Plot::Displacement => "Displacement (mm)",
+            Plot::DisplacementX => "Displacement in X, UX (mm)",
+            Plot::DisplacementY => "Displacement in Y, UY (mm)",
+            Plot::DisplacementZ => "Displacement in Z, UZ (mm)",
+            Plot::StressX => "Stress in X, \u{3c3}x (MPa)",
+            Plot::StressY => "Stress in Y, \u{3c3}y (MPa)",
+            Plot::StressZ => "Stress in Z, \u{3c3}z (MPa)",
+            Plot::StressXY => "Shear stress XY, \u{3c4}xy (MPa)",
+            Plot::StressYZ => "Shear stress YZ, \u{3c4}yz (MPa)",
+            Plot::StressZX => "Shear stress ZX, \u{3c4}zx (MPa)",
             Plot::PrincipalP1 => "Principal stress P1 (MPa)",
             Plot::PrincipalP2 => "Principal stress P2 (MPa)",
             Plot::PrincipalP3 => "Principal stress P3 (MPa)",
@@ -325,6 +415,12 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
             .map(clamp_fos)
             .collect(),
         Plot::MeshQuality => return None,
+        p if p.result_field().is_some() => p
+            .applies_to(results.dimension)
+            .then(|| p.result_field())
+            .flatten()?
+            .values(results)
+            .ok()?,
         p if p.is_strain() => strain::values(results, p)?,
         _ => return None,
     };
@@ -879,7 +975,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 28);
+        assert_eq!(Plot::ALL.len(), 37);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }

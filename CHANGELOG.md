@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Stress components and displacement in X, Y and Z:** **Plot** now has *Stress in X, Y, Z
+  (σx, σy, σz)* and *Shear stress XY, YZ, ZX (τxy, τyz, τzx)* (3D studies, Advanced mode) and
+  *Displacement in X, Y, Z (UX, UY, UZ)* (also in Simple mode). Values are signed (tension
+  positive, a point that moves down has a negative UZ), in the world axes, and are the same
+  numbers Claude reads with `sample_points`. The probe, colour bar, Min and Max pins, hot spots,
+  Compare and the CSV / VTU export work as for the other plots.
 - **Guided tours:** each of the seven examples has a short tour. It starts when you open the
   example from the Start page. A small box with an arrow points at one button at a time and says
   what it is for (Next, Back, Close; Esc closes). A tour never waits for you, changes nothing in

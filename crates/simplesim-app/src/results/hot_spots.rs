@@ -89,10 +89,19 @@ pub fn signed_hint(plot: Plot) -> Option<&'static str> {
         | Plot::AxialStress
         | Plot::StressU
         | Plot::StressV
+        | Plot::StressX
+        | Plot::StressY
+        | Plot::StressZ
+        | Plot::StressXY
+        | Plot::StressYZ
+        | Plot::StressZX
         | Plot::PrincipalP1
         | Plot::PrincipalP2 => Some(
             "Largest positive values only. Use P3 or E3 (the smallest principal value) for the \
              most negative ones.",
+        ),
+        Plot::DisplacementX | Plot::DisplacementY | Plot::DisplacementZ => Some(
+            "Largest positive values only. The most negative values are the Min pin of the plot.",
         ),
         _ => None,
     }

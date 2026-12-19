@@ -549,6 +549,89 @@ fn list_suggestions(host: &mut dyn LiveHost) -> (String, Value) {
     )
 }
 
+/// The reply to a tool call while SimpleSim is not open (the bridge answers it).
+pub const NOT_OPEN: &str = "SimpleSim is not open. Open SimpleSim and try again.";
+
+/// The reply when the window did not answer in time.
+pub const BUSY: &str = "SimpleSim is busy \u{2014} try again.";
+
+/// True if the server answers `line` (a request with an id, or a message it must refuse);
+/// false for notifications, replies from the client and empty lines. Same rules as
+/// [`LiveSession::handle_line`].
+pub fn expects_reply(line: &str) -> bool {
+    let line = line.trim();
+    if line.is_empty() {
+        return false;
+    }
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
+        return true;
+    };
+    match (obj.get("method"), obj.get("id")) {
+        (Some(_), Some(_)) => true,
+        (Some(_), None) => false,
+        (None, Some(_)) => !(obj.contains_key("result") || obj.contains_key("error")),
+        (None, None) => true,
+    }
+}
+
+/// True if `line` is an `initialize` request.
+pub fn is_initialize(line: &str) -> bool {
+    serde_json::from_str::<Value>(line.trim())
+        .ok()
+        .is_some_and(|v| v["method"] == "initialize")
+}
+
+/// The answer to `line` while SimpleSim is not open: `initialize`, `ping` and `tools/list`
+/// as usual, every tool call an error saying to open SimpleSim.
+pub fn offline_reply(line: &str) -> Option<String> {
+    match protocol::handle_line(&mut Offline, line)? {
+        Handled::Reply(reply) => Some(reply),
+        Handled::WaitPicture { id, .. } => Some(protocol::picture_reply(&id, Err(NOT_OPEN.into()))),
+    }
+}
+
+/// A tool error for `line` saying SimpleSim is busy (the window did not answer in time);
+/// `None` if `line` needs no reply.
+pub fn busy_reply(line: &str) -> Option<String> {
+    if !expects_reply(line) {
+        return None;
+    }
+    let id = serde_json::from_str::<Value>(line.trim())
+        .ok()
+        .and_then(|v| v.get("id").cloned())
+        .filter(|id| id.is_string() || id.is_number())
+        .unwrap_or(Value::Null);
+    let result = protocol::tool_result(Err(BUSY.into()));
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())
+}
+
+/// The reply to a line that is not valid text (UTF-8).
+pub fn not_text_reply() -> String {
+    protocol::error_reply(
+        &Value::Null,
+        protocol::PARSE_ERROR,
+        "That line is not valid text (UTF-8).",
+    )
+    .to_string()
+}
+
+/// Answers for the bridge while the window is closed.
+struct Offline;
+
+impl Dispatch for Offline {
+    fn initialize(&mut self, params: &Value) -> Value {
+        initialize_result(params)
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        definitions()
+    }
+
+    fn call(&mut self, _name: &str, _args: &Value) -> CallOutcome {
+        CallOutcome::Done(Err(NOT_OPEN.into()))
+    }
+}
+
 /// A [`LiveHost`] held in memory: a session, an assistant, results and a fixed picture.
 /// For tests and tools that do not need a window.
 pub struct MemoryHost {

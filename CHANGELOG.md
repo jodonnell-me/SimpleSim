@@ -6,6 +6,7 @@ All notable user-visible changes. Newest first.
 - Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.
 - Developer: the core of the AI assistant: suggestions the AI makes wait for Apply or Reject; Apply is one normal undo step; a suggested run starts only after Apply. Nothing shows in the window yet.
 - Developer: the tools an AI program will get while SimpleSim is open: it reads the project and results, suggests changes and runs (each waits for Apply), reads "Questions for the AI" and asks for a picture of the 3D view; it cannot move the view. Not connected to the window yet.
+- New helper program `simplesim-bridge` (in the download): an AI program such as Claude Desktop or Claude Code starts it and it connects to the open SimpleSim window through a private local pipe that only your user account can open (no network). With SimpleSim closed it answers that SimpleSim is not open. The Agent tab that shows the connection comes next.
 
 ## v0.6.0 — M6 Full static feature set (2026-12-19)
 Also in this release (owner decisions 2026-12-18): square corners everywhere, centred heads-up buttons, and a rotatable view cube in the corner and in the Space popup.

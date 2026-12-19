@@ -40,12 +40,59 @@ pub struct AgentState {
     pub clients: Vec<ClientInfo>,
     /// The note about a new suggestion, while it shows.
     pub toast: Option<Toast>,
+    /// The pipe the AI programs connect through.
+    pub connection: server::Connection,
+    /// Requests for a picture of the 3D view, answered at the end of the frame's pump.
+    pub picture_requests: Vec<server::PictureRequest>,
+    /// Tests: the picture `view_picture` answers with.
+    #[cfg(test)]
+    pub(crate) test_picture: Option<Vec<u8>>,
+}
+
+/// What the Agent tab says about the connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentStatus {
+    /// Listening, nobody connected.
+    NoAi,
+    /// This many programs are connected.
+    Connected(usize),
+    /// Another SimpleSim window owns the connection.
+    OtherWindow,
+    /// The connection is not running (with the reason, if it failed).
+    Unavailable(Option<String>),
+}
+
+impl AgentStatus {
+    /// Plain-English status line: "No AI connected", "Claude connected",
+    /// "Claude connected (2)", "Another SimpleSim window is connected to the AI".
+    pub fn text(&self) -> String {
+        match self {
+            Self::NoAi | Self::Unavailable(None) => "No AI connected".into(),
+            Self::Connected(1) => "Claude connected".into(),
+            Self::Connected(n) => format!("Claude connected ({n})"),
+            Self::OtherWindow => simplesim_mcp::pipe::OWNED_ELSEWHERE
+                .trim_end_matches('.')
+                .to_string(),
+            Self::Unavailable(Some(reason)) => reason.clone(),
+        }
+    }
 }
 
 impl AgentState {
     /// Nothing pending, nobody connected.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The connection status for the Agent tab.
+    pub fn status(&self) -> AgentStatus {
+        match &self.connection {
+            server::Connection::Listening(_) if self.clients.is_empty() => AgentStatus::NoAi,
+            server::Connection::Listening(_) => AgentStatus::Connected(self.clients.len()),
+            server::Connection::OtherWindow => AgentStatus::OtherWindow,
+            server::Connection::Off => AgentStatus::Unavailable(None),
+            server::Connection::Failed(reason) => AgentStatus::Unavailable(Some(reason.clone())),
+        }
     }
 }
 
@@ -154,5 +201,9 @@ impl SimpleSimApp {
     }
 }
 
+pub mod server;
+
+#[cfg(test)]
+mod pipe_tests;
 #[cfg(test)]
 mod tests;

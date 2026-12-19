@@ -36,6 +36,7 @@ jobs:
         run: |
           $d = "./dist/SimpleSim"
           & "$d/simplesim-cli.exe" --version; if ($LASTEXITCODE -ne 0) { throw "cli failed" }
+          & "$d/simplesim-bridge.exe" --version; if ($LASTEXITCODE -ne 0) { throw "bridge failed" }
           & "$d/simplesim-cli.exe" gmsh; if ($LASTEXITCODE -ne 0) { throw "Gmsh not found in the package" }
           & "$d/simplesim-cli.exe" import "$d/examples/bracket.step" bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "STEP import failed" }
           & "$d/simplesim-cli.exe" info bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "info failed" }

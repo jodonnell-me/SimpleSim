@@ -51,7 +51,15 @@ questions and record them in docs/OPEN_QUESTIONS.md. Performance note from the o
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
 the equations and stress recovery use one core — candidates for the M9 performance pass.
 
-
+M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
+(`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
+from `Plot::result_field()` -> `ResultField::values`, the same nodal numbers MCP `sample_points`
+reads (no second recovery). Stress components: 3D only, advanced (`is_advanced`); displacement
+X/Y/Z: 3D and plane studies (not axisymmetric), Simple mode. Compare shows "Max · Min" for these
+(`Plot::is_signed_component`). Hook values for `SIMPLESIM_PLOT`: `ux uy uz stress-x|y|z sxy syz szx`.
+CSV/VTU already held all components. Tests: `results/tests_components.rs`. Open: hot spots list
+only the largest positive values (a hint points to the Min pin); displacement X/Y/Z for
+axisymmetric studies not offered.
 
 M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
 the 22 page ids, `help::page_exists(id)`, `help::page_source(id)`, `help::page_title(id)`,
@@ -415,7 +423,6 @@ called from one line in `viewport.rs`), `section_panel::contents` split out for 
 `SIMPLESIM_CUBE=corner|popup|section` (`screenshot_cube.rs`). The popup cube area is now 200 points
 so a corner of the cube is not cut off. Pictures `docs/screenshots/m6-cube-*.png`.
 
-
 M7 clipboard fix: the workspace `eframe` dependency now has its `clipboard` feature (owner approved
 2026-12-19; arboard, clipboard-win, smithay-clipboard). Before, `ctx.copy_text` only filled egui's own
 clipboard, so every Copy button did nothing outside the window. Guard test
@@ -465,7 +472,31 @@ Known follow-ups (not blocking):
   neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Done
-- M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203, #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads freely, every change and every run is a suggestion that waits for Apply; it can see but never move the 3D view; Ask AI about this queues the item and copies a question; badge + toast, nothing pops open; one 0.7.0 release; Agent tab in both modes. Clipboard: the owner approved turning on eframe's `clipboard` feature (2026-12-19; the only new dependency of M7). - Core: suggestions and questions (`simplesim_core::assistant`, #189), summaries that say what changes (`assistant_summary`, #205), Ask AI details and question text (`assistant_ask`, #194), compressed PNG (`deflate`, #204). - MCP: the in-app tool set (`simplesim_mcp::live`, #190), the pipe (`simplesim_mcp::pipe`) and the bridge program (`simplesim-bridge`, #191). - App: Agent tab (#192), ghost preview (#193), Ask AI menus (#194), view picture (#195), clipboard (#208), card selection fix (#210), arrow glyph in the status line (#211). - Checked by hand in the real window under Xvfb with the real bridge: connect, suggestions with badge and toast, ghost, Apply / Reject, log Undo, Ctrl+Y, a run only after Apply, Ask AI (clipboard text read back), Claude reads the question ("Claude has read it"), a 64 KB picture. - Decisions taken by Claude during M7 (recorded here for the owner): times show as "2 min ago" (no clock-time dependency); suggestions, questions and the log belong to the open window and are not saved in the project; several AI programs may connect at once; the log's Undo works only while that change is the newest undo step; a suggestion of several commands is refused at Apply if the project changed so that its new items would get other ids; an AI's own summary is shown with its reason and never replaces SimpleSim's; Windows pipe code is the one place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`). Pictures: `docs/screenshots/m7-*.png`.
+- M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
+  #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
+  `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads
+  freely, every change and every run is a suggestion that waits for Apply; it can see but never
+  move the 3D view; Ask AI about this queues the item and copies a question; badge + toast, nothing
+  pops open; one 0.7.0 release; Agent tab in both modes. Clipboard: the owner approved turning on
+  eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
+  - Core: suggestions and questions (`simplesim_core::assistant`, #189), summaries that say what
+    changes (`assistant_summary`, #205), Ask AI details and question text (`assistant_ask`, #194),
+    compressed PNG (`deflate`, #204).
+  - MCP: the in-app tool set (`simplesim_mcp::live`, #190), the pipe (`simplesim_mcp::pipe`) and
+    the bridge program (`simplesim-bridge`, #191).
+  - App: Agent tab (#192), ghost preview (#193), Ask AI menus (#194), view picture (#195),
+    clipboard (#208), card selection fix (#210), arrow glyph in the status line (#211).
+  - Checked by hand in the real window under Xvfb with the real bridge: connect, suggestions with
+    badge and toast, ghost, Apply / Reject, log Undo, Ctrl+Y, a run only after Apply, Ask AI
+    (clipboard text read back), Claude reads the question ("Claude has read it"), a 64 KB picture.
+  - Decisions taken by Claude during M7 (recorded here for the owner): times show as "2 min ago"
+    (no clock-time dependency); suggestions, questions and the log belong to the open window and
+    are not saved in the project; several AI programs may connect at once; the log's Undo works
+    only while that change is the newest undo step; a suggestion of several commands is refused
+    at Apply if the project changed so that its new items would get other ids; an AI's own
+    summary is shown with its reason and never replaces SimpleSim's; Windows pipe code is the one
+    place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
+  Pictures: `docs/screenshots/m7-*.png`.
 - M6 — Full static feature set (0.6.0): GitHub milestone "M6 Full static feature set", issues #151–#164 and #174–#176, PRs #165–#183, #185–#187 — file format 4, hinge / elastic support / bearing / remote load / soft springs / inertia relief / orthotropic in the solver, mesh controls and editor, strain, reactions, path sampling, section forces, hot spots, iso/clip, Diagram ▾, the Results tab, square corners, centred heads-up row, rotatable view cube. Pictures `docs/screenshots/m6-*.png`.
 - M5 — Studies (0.5.0): GitHub milestone "M5 Studies", issues #140–#144, PRs #139 and #145–#150 — `ResultsStore` (#141), cell link/copy rules and `DuplicateStudy` (#140), Run ▾ and automatic re-run (#144), Compare (#143), study manager (#142). Pictures `docs/screenshots/m5-*.png`.
 - M6: bearing and remote loads in the solver (#153). New modules `simplesim-solver/src/bearing.rs` (`bearing_axis`, `across` (refuses an axial part above `AXIAL_TOLERANCE` = 1e-6 of the force), `add_bearing`: traction −p₀ cos θ n_r on the half facing the force, consistent loads, p₀ from the discrete resultant, the rest shared ∝ |g_i| so Σ = F to round-off) and `coupling.rs` (`RigidCoupling`, `slave_map`, `columns`, `nodal_weights`, `add_flexible`). Rigid remote = kinematic coupling by elimination: face nodes get no equations of their own, six reference equations per remote load are numbered last, elements touching them go through `scatter_coupled` (K' = colᵀ K col), `SymCsc::pattern` takes extra pairs; `LinearSystem` gained `couplings`, `slave_of`. Flexible = distributing coupling (weights ∫ N_i dA). Remote mass adds m·Σ(gravity). `SolvedFields.applied_moment`, `reaction_moment` (about the origin, 3D; zero in 2D). The #151 flexible refusal is lifted; with #158 and #157 nothing is left in `unsupported.rs`, so the module is removed (`tests/unsupported.rs` now checks that those set-ups run). Tests: unit (bearing cosine profile pinned: column forces at 60° / 80° over 0° = 0.5 / 0.17365 to 1e-6 on a 180-column ring, a uniform or cos² shape fails it; bearing resultant 1e-9, far half empty, no twist, pushes into the material, hole and shaft; flexible Σf = F and moment about P; collinear refusal; rigid columns), `tests/remote_bearing.rs` (rigid remote cantilever tip 0.73 % / σ 0.14 % vs Timoshenko, reaction moment F(L+d) to 7e-11; rigid vs flexible same resultants and moments, end face rigid 1e-16 vs flexible warps; remote moment on a tube τ 0.36 %, twist 0.05 %, base takes −T; remote mass reaction (m_part + m) g; refusals; bearing on a bore). Bench (nightly): `torsion-remote` gated (UY 0.0003 %, SYZ 0.4 % fine), `remote-cantilever` and `bearing-plate` tracked. With #157: soft springs work with remote loads (springs on coupled nodes go through `scatter_coupled`); inertia relief with a rigid remote load is refused (its load is on the point). Citations (Cook et al. ch. 9, Abaqus / Nastran coupling definitions, the cosine bearing model) to be checked.

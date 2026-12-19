@@ -107,8 +107,14 @@ fn with_simplesim_closed_it_still_answers_and_says_to_open_it() {
     bridge.finish();
 }
 
+/// True for the bridge's own ping (sent before a tool call on an older connection).
+fn is_probe(line: &str) -> bool {
+    line.contains("simplesim-bridge-probe")
+}
+
 /// A test window: answers `count` lines with a `LiveSession` on a `MemoryHost`, then closes
-/// the connection and stops listening. Returns the lines it got.
+/// the connection and stops listening. The bridge's own pings are answered but not
+/// counted. Returns the lines it got.
 fn test_window(mut listener: Listener, count: usize) -> std::thread::JoinHandle<Vec<String>> {
     std::thread::spawn(move || {
         let mut host = MemoryHost::new(Project::new("Bridge test"));
@@ -123,7 +129,9 @@ fn test_window(mut listener: Listener, count: usize) -> std::thread::JoinHandle<
                 if reader.read_line(&mut line).unwrap_or(0) == 0 {
                     break;
                 }
-                got.push(line.trim().to_string());
+                if !is_probe(&line) {
+                    got.push(line.trim().to_string());
+                }
                 if let Some(LiveReply::Now(reply)) = session.handle_line(&mut host, &line) {
                     writeln!(writer, "{reply}").unwrap();
                     writer.flush().unwrap();
@@ -166,18 +174,21 @@ fn it_passes_lines_both_ways_and_survives_a_restart_of_simplesim() {
     bridge.finish();
 }
 
-/// A window that, on its first connection, answers `answered` lines, then reads one more
-/// and drops that connection without answering (as if it failed while working on it). It
-/// keeps listening: its second connection is answered normally for `then` lines. Returns
-/// the lines of each connection.
-fn window_that_drops_a_call(
+/// A window that, on its first connection, answers every line until one contains
+/// `drop_at`, then drops that connection without answering it (as if it failed while
+/// working on it, or as if its socket took the write after it had gone). It keeps
+/// listening: its second connection is answered normally for `then` lines (the bridge's
+/// pings not counted). Returns the lines of each connection.
+fn window_that_drops(
     mut listener: Listener,
-    answered: usize,
+    drop_at: &'static str,
     then: usize,
 ) -> std::thread::JoinHandle<(Vec<String>, Vec<String>)> {
     std::thread::spawn(move || {
         let mut host = MemoryHost::new(Project::new("Bridge test"));
-        let mut serve = |limit: usize, drop_last: bool| {
+        // Serves one connection: stops after a line containing `drop_at` (not answered)
+        // or after `limit` counted lines.
+        let mut serve = |drop_at: Option<&str>, limit: usize| {
             let stream = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;
@@ -188,9 +199,13 @@ fn window_that_drops_a_call(
                 if reader.read_line(&mut line).unwrap_or(0) == 0 {
                     break;
                 }
-                got.push(line.trim().to_string());
-                if drop_last && got.len() == limit {
+                let line = line.trim().to_string();
+                if drop_at.is_some_and(|d| line.contains(d)) {
+                    got.push(line);
                     break;
+                }
+                if !is_probe(&line) {
+                    got.push(line.clone());
                 }
                 if let Some(LiveReply::Now(reply)) = session.handle_line(&mut host, &line) {
                     writeln!(writer, "{reply}").unwrap();
@@ -199,8 +214,8 @@ fn window_that_drops_a_call(
             }
             got
         };
-        let first = serve(answered + 1, true);
-        let second = serve(then, false);
+        let first = serve(Some(drop_at), usize::MAX);
+        let second = serve(None, then);
         (first, second)
     })
 }
@@ -208,7 +223,7 @@ fn window_that_drops_a_call(
 #[test]
 fn a_tool_call_the_window_got_but_did_not_answer_is_not_sent_twice() {
     let name = unique("midcall");
-    let window = window_that_drops_a_call(Listener::bind(&name).unwrap(), 1, 2);
+    let window = window_that_drops(Listener::bind(&name).unwrap(), "Twice?", 2);
     let mut bridge = Bridge::start(&name);
     bridge.ask(initialize(1));
     let suggest = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
@@ -241,7 +256,7 @@ fn a_tool_call_the_window_got_but_did_not_answer_is_not_sent_twice() {
 #[test]
 fn a_request_that_changes_nothing_is_sent_again_after_a_lost_answer() {
     let name = unique("safe");
-    let window = window_that_drops_a_call(Listener::bind(&name).unwrap(), 1, 2);
+    let window = window_that_drops(Listener::bind(&name).unwrap(), "tools/list", 2);
     let mut bridge = Bridge::start(&name);
     bridge.ask(initialize(1));
     let reply = bridge.ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
@@ -252,5 +267,29 @@ fn a_request_that_changes_nothing_is_sent_again_after_a_lost_answer() {
     // Sent again on the new connection, after the replayed initialize.
     assert!(live::is_initialize(&second[0]), "{second:?}");
     assert!(second[1].contains("tools/list"), "{second:?}");
+    bridge.finish();
+}
+
+#[test]
+fn a_tool_call_on_a_connection_that_no_longer_answers_goes_to_a_fresh_one() {
+    // The old connection takes the bridge's ping but never answers it (as a closed
+    // window's socket can): the call must still reach the window, once.
+    let name = unique("probe");
+    let window = window_that_drops(Listener::bind(&name).unwrap(), "simplesim-bridge-probe", 2);
+    let mut bridge = Bridge::start(&name);
+    bridge.ask(initialize(1));
+    let reply = bridge.ask(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "apply_command", "arguments": {"reason": "r",
+            "command": {"command": "set_project_name", "name": "Once"}}}}),
+    );
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let (first, second) = window.join().unwrap();
+    assert!(is_probe(&first[1]), "{first:?}");
+    assert!(!first.iter().any(|l| l.contains("Once")), "{first:?}");
+    assert!(live::is_initialize(&second[0]), "{second:?}");
+    assert!(second[1].contains("Once"), "{second:?}");
+    assert_eq!(second.len(), 2, "{second:?}");
     bridge.finish();
 }

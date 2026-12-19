@@ -360,6 +360,16 @@ pub fn item_usable(item: &ToolButton, two_d: bool) -> bool {
     item.action.is_some() && !(two_d && THREE_D_ITEMS.contains(&item.label))
 }
 
+/// The items of a menu that `mode` shows: all of them in Advanced mode, without the
+/// advanced ones (`Action::is_advanced`) in Simple mode.
+pub fn visible_items(items: &[ToolButton], mode: crate::settings::UiMode) -> Vec<ToolButton> {
+    items
+        .iter()
+        .filter(|i| i.action.is_none_or(|a| a.shown_in(mode)))
+        .copied()
+        .collect()
+}
+
 /// The label a button shows: "Face group" becomes "Edge group" in a 2D study.
 pub fn shown_label(button: &ToolButton, two_d: bool) -> &'static str {
     if two_d && button.action == Some(Action::FaceGroup) {
@@ -429,11 +439,14 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
         }
         Entry::Menu { label, icon, items } => {
             let enabled = items.iter().any(|i| i.action.is_some());
+            let mode = app.settings.mode;
+            let shown = visible_items(items, mode);
+            let hidden_some = shown.len() < items.len();
             ui.add_enabled_ui(enabled, |ui| {
                 let text =
                     RichText::new(format!("{icon} {label} {}", icons::CARET_DOWN)).size(12.0);
                 ui.menu_button(text, |ui| {
-                    for item in items {
+                    for item in &shown {
                         let text = RichText::new(format!("{} {}", item.icon, item.label));
                         // 3D-only items are greyed in a 2D study.
                         let usable = item_usable(item, two_d);
@@ -445,6 +458,14 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
                             app.pending_action = Some(action);
                             ui.close();
                         }
+                    }
+                    if hidden_some {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(crate::simple_mode::MORE_HINT)
+                                .weak()
+                                .size(11.0),
+                        );
                     }
                 });
             });

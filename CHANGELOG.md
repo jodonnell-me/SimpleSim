@@ -2,6 +2,14 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Simple mode is simpler.** It now hides hinge, prescribed movement, elastic support, torque,
+  bearing and remote load (Fixture and Load menus, shortcut box, search) and the principal
+  stress, Tresca, strain and mesh-quality plots (Plot menu and the Results tab). A small grey
+  line "More in Advanced mode" ends each menu that has hidden entries. Items already in a
+  project always show and can be edited and run, whatever the mode. Switching to Simple while
+  a hidden plot is on screen shows von Mises stress and says so in the status line.
+
 ## v0.7.0 — M7 AI assistant (2026-12-19)
 Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read
 your project and results and suggest changes; nothing changes until you click Apply.

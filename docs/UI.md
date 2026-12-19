@@ -38,7 +38,12 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   **stacked two high**, grouped left to right in workflow order:
   `Import part / New study | Material, Face group / Fixture ▾, Load ▾ | Mesh / Run, Stop |
   Plot ▾ / Diagram | Measure / Compare`.
-  Simple mode hides advanced commands. Studies are not tabs: they live in the study manager.
+  **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and
+  remote load (Fixture ▾, Load ▾, shortcut box, search) and the principal, Tresca, strain and
+  mesh-quality plots (Plot ▾ and the Results tab ticks); each menu with hidden entries ends
+  with a grey "More in Advanced mode". Items already in a project always show and can be
+  edited, whatever the mode. Switching to Simple while a hidden plot is shown switches the
+  view to von Mises. The mesh editor keeps its own Simple-mode rule. Studies are not tabs: they live in the study manager.
 
 ## Left: work tree
 - Part → Material → Fixtures → External loads → Mesh → Results, plus Face groups and

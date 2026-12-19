@@ -45,7 +45,9 @@ fn read_png(bytes: &[u8]) -> (usize, usize, Vec<u8>) {
     assert_eq!(png.color_type, 2, "the view picture is opaque RGB");
     let rgb = png
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
     (png.width, png.height, rgb)

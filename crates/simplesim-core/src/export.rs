@@ -426,10 +426,12 @@ pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || rgba.len() != w * h * 4 {
         return None;
     }
-    let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let (bpp, color_type) = if opaque { (3, 2) } else { (4, 6) };
     let pixels: Vec<u8> = if opaque {
-        rgba.chunks_exact(4)
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect()
     } else {
@@ -952,7 +954,9 @@ mod tests {
     fn noise_flat_gradient_and_view_like_pictures_come_back_exactly() {
         let (w, h) = (257, 131);
         let random: Vec<u8> = noise(w * h * 4, 9)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect();
         let (random_size, _) = check(w, h, &random);

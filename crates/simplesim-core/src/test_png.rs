@@ -343,7 +343,9 @@ pub fn read_png(bytes: &[u8]) -> Result<Png, String> {
         pixels
     } else {
         pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect()
     };

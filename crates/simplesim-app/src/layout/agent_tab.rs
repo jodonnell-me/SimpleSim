@@ -19,7 +19,7 @@ const ARROW: &str = egui_phosphor::regular::ARROW_RIGHT;
 
 /// Text for the window: the arrow "→" that the texts use is not in the window's text font,
 /// so it is swapped for the icon font's arrow.
-fn glyphs(text: &str) -> String {
+pub(crate) fn glyphs(text: &str) -> String {
     text.replace('→', ARROW)
 }
 

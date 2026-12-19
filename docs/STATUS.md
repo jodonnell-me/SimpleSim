@@ -47,7 +47,7 @@ eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
   place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
 Pictures: `docs/screenshots/m7-*.png`.
 
-**Next: M8 — Examples and help** (seven examples so far, start page, guided tours, tooltips, offline
+**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
 M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
@@ -132,7 +132,7 @@ the edge and the screenshot follow in part 2.
   at D on the coarse Tet4 and Tet10 meshes; gate, band and -5.38 MPa unchanged. Nightly
   numbers before and after are in the PR. `simplesim-bench save --case nafems-le10` now works.
 - The seven `examples/*.ssim` are rebuilt in format 5 (`simplesim-cli examples build
-  examples`; only the version and the parts' edges change). Adding the LE10 example is next.
+  examples`; only the version and the parts' edges change). The LE10 example follows (below).
 - Nightly LE10 Tet10 coarse is not repeatable run to run, also on `main` (-5.5697 to -5.5733
   MPa in three runs: Gmsh's second-order optimisation of that mesh varies); on one mesh the
   edge support and the old constraints agree bit for bit.
@@ -166,7 +166,7 @@ Nightly (not PR level): `cargo test --release -p simplesim-cli
 --test examples -- --ignored` (a step of `nightly.yml`) runs every study and checks every solve
 check is OK and prints the times. Packaging: `scripts/package.ps1` copies the whole `examples/`
 folder (and `bracket.step`); the latest and release workflows check `examples/examples.json` is
-in the package. `bracket_setup.json` now picks faces (the old follow-up, #68). NAFEMS LE10 is not shipped yet: it needs a line support (owner decision 2026-12-19: build the edge support first, separate issue). Adding it later is one script `scripts/nafems-le10.json` (geometry `verification/models/nafems_le10_split.step`, benchmark material and load) plus one `Recipe` row in `simplesim-cli/src/examples.rs`, then `examples build` and a picture.
+in the package. `bracket_setup.json` now picks faces (the old follow-up, #68). M8 LE10 example (#227): `nafems-le10` is the 8th example (kind "3D", title "NAFEMS LE10 thick plate") with the true NAFEMS supports: rollers on x = 0 and y = 0, no X or Y on the outer curved face, no Z along the line EE' (`verification/models/nafems_le10_split.step`), 1 MPa on the top, the benchmark's steel (E 210 GPa, nu 0.3), Tet10 130 mm. New script step `add_part_edge_fixture` (`{study, name, part, curved_on_plane: {normal, offset, centre, farthest}, kind}`: the curved edge on a plane farthest from / nearest to a point, as the bench's `line_ee`; no edge numbers). Result at D (2000, 0, 300): -5.348 MPa against the NAFEMS -5.38 MPa (0.6 %) at this mesh; 2.5 s release. The example shows no reference value.
 M8 #216 (Simple mode hides advanced supports, loads and plots): one place decides:
 `Action::is_advanced()` / `Action::shown_in(UiMode)` (`actions.rs`) and `Plot::is_advanced()`
 (`results/plots.rs`; principal P1-P3, Tresca, mesh quality, every strain plot). Used by

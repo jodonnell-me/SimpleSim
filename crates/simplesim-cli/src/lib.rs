@@ -77,6 +77,8 @@ enum Step {
         /// The library name, such as "Aluminium 6061-T6".
         name: String,
     },
+    /// Adds a support on a CAD edge of a 3D part, found by its geometry (not by number).
+    PartEdgeFixture(Box<PartEdgeFixtureStep>),
     /// Cuts the 2D shape from a part and adds the section and a 2D study (one undo step).
     NewStudy2d(Box<two_d::NewStudy2dStep>),
     /// A cell step: link, copy, unlink or duplicate study.
@@ -100,6 +102,7 @@ enum CliStep {
     AddLibraryMaterial {
         name: String,
     },
+    AddPartEdgeFixture(PartEdgeFixtureStep),
     Undo,
     Redo,
 }
@@ -1058,6 +1061,7 @@ fn parse_step(value: Value) -> Result<Step, String> {
             CliStep::ImportStep { name, path } => Step::Import { name, path },
             CliStep::NewStudy2d(step) => Step::NewStudy2d(Box::new(step)),
             CliStep::AddLibraryMaterial { name } => Step::LibraryMaterial { name },
+            CliStep::AddPartEdgeFixture(step) => Step::PartEdgeFixture(Box::new(step)),
             CliStep::Undo => Step::Undo,
             CliStep::Redo => Step::Redo,
         })
@@ -1066,6 +1070,96 @@ fn parse_step(value: Value) -> Result<Step, String> {
             .map(|c| Step::Core(Box::new(c)))
             .map_err(|e| e.to_string())
     }
+}
+
+/// The `add_part_edge_fixture` step: a fixed or prescribed-movement support along one CAD
+/// edge of a 3D part. The edge is the curved edge lying on a plane that is farthest from
+/// (or nearest to) a point, so a script needs no edge numbers:
+///
+/// ```json
+/// { "step": "add_part_edge_fixture", "study": 3, "name": "No Z movement on the line EE'",
+///   "part": 1,
+///   "curved_on_plane": { "normal": {"x":0,"y":0,"z":1}, "offset": 0,
+///                        "centre": {"x":0,"y":0,"z":0}, "farthest": true },
+///   "kind": { "type": "displacement", "x": null, "y": null, "z": 0 } }
+/// ```
+#[derive(Debug, Deserialize)]
+struct PartEdgeFixtureStep {
+    study: u64,
+    name: String,
+    part: u64,
+    curved_on_plane: CurvedOnPlane,
+    kind: simplesim_core::FixtureKind,
+}
+
+/// How a script picks a curved edge on a plane.
+#[derive(Debug, Deserialize)]
+struct CurvedOnPlane {
+    /// Unit normal of the plane.
+    normal: simplesim_core::Vec3,
+    /// Offset of the plane along the normal (mm).
+    offset: f64,
+    /// Reference point (mm).
+    centre: simplesim_core::Vec3,
+    /// The farthest such edge from `centre` (true) or the nearest (false).
+    farthest: bool,
+}
+
+/// Edges lie on the plane when start, end and midpoint are within this distance (mm).
+const EDGE_PLANE_TOLERANCE: f64 = 1e-3;
+
+fn apply_part_edge_fixture(
+    session: &mut Session,
+    step: PartEdgeFixtureStep,
+) -> Result<(String, Vec<u64>), String> {
+    let part_id = simplesim_core::PartId(step.part);
+    let part = session
+        .project()
+        .part(part_id)
+        .ok_or_else(|| format!("There is no part with id {}.", step.part))?;
+    let n = step.curved_on_plane.normal;
+    let c = step.curved_on_plane.centre;
+    let offset_of = |p: &simplesim_core::Vec3| p.x * n.x + p.y * n.y + p.z * n.z;
+    let distance = |p: &simplesim_core::Vec3| {
+        ((p.x - c.x).powi(2) + (p.y - c.y).powi(2) + (p.z - c.z).powi(2)).sqrt()
+    };
+    let mut best: Option<(simplesim_core::PartEdgeId, f64)> = None;
+    for edge in part.edges.iter().filter(|e| {
+        e.kind != simplesim_core::EdgeKind::Line
+            && [&e.start, &e.end, &e.midpoint]
+                .iter()
+                .all(|p| (offset_of(p) - step.curved_on_plane.offset).abs() <= EDGE_PLANE_TOLERANCE)
+    }) {
+        let d = distance(&edge.midpoint);
+        let better = best.is_none_or(|(_, b)| {
+            if step.curved_on_plane.farthest {
+                d > b
+            } else {
+                d < b
+            }
+        });
+        if better {
+            best = Some((edge.id, d));
+        }
+    }
+    let (edge, _) = best.ok_or_else(|| {
+        format!(
+            "No curved edge of part {} lies on that plane. Import the file again, or check the plane.",
+            step.part
+        )
+    })?;
+    let outcome = session
+        .apply(Command::AddFixture {
+            study: simplesim_core::StudyId(step.study),
+            name: step.name,
+            target: simplesim_core::Target::PartEdges {
+                part: part_id,
+                edges: vec![edge],
+            },
+            kind: step.kind,
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((outcome.description, outcome.created))
 }
 
 /// Runs one step. Returns its description and the ids it created, or the reason it failed.
@@ -1111,6 +1205,7 @@ fn apply_step(
                 .map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))
         }
+        Step::PartEdgeFixture(step) => apply_part_edge_fixture(session, *step),
         Step::NewStudy2d(step) => {
             let (description, created, notes) = two_d::apply_new_study_2d(session, *step)?;
             let notes: String = notes.iter().map(|n| format!("\n  Note: {n}")).collect();

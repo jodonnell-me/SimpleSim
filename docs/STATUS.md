@@ -43,6 +43,10 @@ Pictures: `docs/screenshots/m7-*.png`.
 **Next: M8 — Examples and help** (seven examples so far, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
+**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
+help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): examples ready to
+run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
+Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
 M8 #214 (seven examples, ready to run; no Start page yet): `examples/` at the top of the
 repository holds `examples.json`, `<id>.ssim` and `<id>.png` (about 320 x 200, a run, made with

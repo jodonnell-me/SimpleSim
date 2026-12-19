@@ -354,6 +354,28 @@ they differ, this text wins. Pictures of the built tab: [not connected](screensh
   project file. They are cleared when you start a new project or open another one. Times show
   as "2 min ago" (decided by Claude: no new dependency for clock times).
 
+## M8 — Examples and help
+Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in the program.
+- **Start page** (every start without a file; Home button): recent projects (with the date),
+  **New from STEP…**, **Open…**, and eight **example cards** (picture, name, one line, Open).
+  It fills the window area of the 3D view; any action closes it.
+- **Examples** (shipped in the `examples` folder): bracket, plate with hole, shaft in torsion,
+  pressure tube, two-study compare, NAFEMS LE10, 2D plate with a hole (plane stress),
+  axisymmetric pressure vessel. Each opens ready to run, as a new unsaved copy (the shipped file
+  is never changed), and offers its tour.
+- **Tours** (show and tell): a small box with an arrow points at one button or area at a time:
+  "Step 2 of 7", a short text, **Back**, **Next**, **Close**. An example's tour starts when the
+  example opens from the Start page; Help → Tours lists them all.
+- **Tooltips:** every button has one; "F1: learn more" opens the matching help page. Settings →
+  "Show tooltips" (on by default).
+- **Help window** (Help button or F1): page list on the left, the page on the right, a search
+  box. Pages: getting started, each toolbar command, supports, loads, mesh, results and plots,
+  studies and Compare, 2D studies, the AI assistant, units, how accurate SimpleSim is, keys and
+  mouse.
+- **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and remote
+  load (toolbar menus, right-click menus) and the principal, Tresca, strain and mesh-quality
+  plots. Items already in a project always show and can be edited, whatever the mode.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

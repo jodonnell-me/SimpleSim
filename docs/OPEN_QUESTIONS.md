@@ -13,7 +13,8 @@ Decisions still to make. Claude adds to this list; the owner answers.
 3. ~~**Built-in material list.**~~ Answered 2026-12-18: about 30 materials (metals, plastics,
    3D printing), each with a public source (handbooks, makers' datasheets; not MatWeb).
 4. ~~**Icons.**~~ Answered 2026-12-17: Phosphor icons (MIT).
-5. **Example tour scripts.** Wording and steps for each guided tour (M8).
+5. ~~**Example tour scripts.**~~ Answered 2026-12-19 (see 11): Claude writes the tour and help
+   texts in plain English; the owner reviews them in the program after the 0.8.0 release.
 6. ~~**Gmsh version.**~~ Answered 2026-12-17: pin 4.13.1.
 7. ~~**2D section workflow.**~~ Answered 2026-12-18 (mock-up `docs/ui/m4-2d-section-mockup.png`):
    a plane through the part or a flat face; the user always picks the axis for
@@ -80,3 +81,18 @@ Decisions still to make. Claude adds to this list; the owner answers.
    - **Clipboard (asked 2026-12-19):** the Copy buttons did nothing because the window library
      was built without its clipboard part. Owner decision: turn on the window library's clipboard
      (adds arboard, clipboard-win and smithay-clipboard; MIT / Apache-2.0 / BSL-1.0 licences).
+11. ~~**Examples and help (M8).**~~ Answered 2026-12-19:
+   - **Examples** open **ready to run** (material, fixtures, loads and mesh set); press Run.
+   - **Guided tours** are **show and tell**: a small box points at one button at a time with a
+     short text; Next / Back / Close. A tour never waits for the user to do the step.
+   - **Start page** shows **every time** SimpleSim starts without a file (no switch to turn it
+     off); the Home button opens it too.
+   - **Help pages** open **inside SimpleSim** (a help window with the pages and a search box).
+   - **Tooltips** on every button, plain English, ending with "F1: learn more" where a help page
+     exists (F1 opens it). A Settings switch turns tooltips off.
+   - **Simple mode** hides the advanced supports and loads (hinge, prescribed movement, elastic
+     support, torque, bearing, remote load) and the advanced plots (principal stresses, Tresca,
+     strain, mesh quality). It keeps diagrams, iso/clip, Compare, local mesh sizes and 2D studies.
+     Items already in a project always show, whatever the mode.
+   - **Words:** Claude writes the tour and help texts; the owner reviews them in the program.
+   - **Release:** one release, **0.8.0**. No new dependency.

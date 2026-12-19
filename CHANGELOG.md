@@ -9,6 +9,7 @@ All notable user-visible changes. Newest first.
   line "More in Advanced mode" ends each menu that has hidden entries. Items already in a
   project always show and can be edited and run, whatever the mode. Switching to Simple while
   a hidden plot is on screen shows von Mises stress and says so in the status line.
+- Plans for M8 (examples and help) agreed with the owner: eight examples ready to run, a Start page, show-and-tell tours, tooltips with F1 help, a help window, and a simpler Simple mode; release 0.8.0.
 - The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
 
 ## v0.7.0 — M7 AI assistant (2026-12-19)

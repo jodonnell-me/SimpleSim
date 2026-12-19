@@ -5,7 +5,7 @@ can set up and run studies. MCP is a standard way for an assistant to call tools
 
 - **Headless** (`simplesim-cli mcp`, built in M7, described below): full access, no window.
   Used for scripts, automated testing and benchmarks.
-- **In the app** (not built yet): an assistant connects to the running SimpleSim, can
+- **In the app** (M7, tool set built; the connection comes next, see "In the app" below): an assistant connects to the running SimpleSim, can
   **read** everything and **suggest** changes. Suggestions appear as pending changes in the
   Agent tab with a ghost preview; the user clicks Apply or Reject. A run is a suggestion
   too: the assistant asks, and the run starts only after Apply (owner decision 2026-12-19).
@@ -128,6 +128,26 @@ A tool that fails:
 ```
 
 (The numbers above only show the shape of the reply; they are not a benchmark.)
+
+## In the app
+While SimpleSim is open, a connected assistant gets this tool set (`simplesim_mcp::live`). The
+protocol, error codes and reply shape `{ok, message, data}` are the same as headless. The full
+setup text comes with the connection.
+
+| Tool | What it does |
+|---|---|
+| `project_info`, `results_summary`, `sample_points`, `sample_path`, `section_forces`, `hot_spots` | Read, same arguments and replies as headless. Results are the window's latest; out-of-date results say so |
+| `app_status` | Open file, chosen study, display units, pending suggestions, questions |
+| `list_questions`, `read_question {id: "q1"}` | The user's "Questions for the AI"; reading one marks it read |
+| `list_suggestions` | Pending suggestions and the log (applied, run_started, rejected, failed, withdrawn, dropped) |
+| `view_picture` | A PNG of the 3D view as the user sees it (MCP image content). Read-only |
+| `add_fixture`, `add_load`, `set_material`, `update_material`, `set_material_orientation`, `set_solver_settings`, `set_mesh`, `link_cell`, `copy_cell`, `unlink_cell`, `duplicate_study`, `apply_command` | Suggest: same arguments as headless plus `reason` (required) and `summary`. The change waits for Apply. Reply: `Suggested (s3): Add fixture 'Base'. Nothing changes until the user clicks Apply.` |
+| `run_study` | Suggests a run; it starts only after Apply |
+| `withdraw_suggestion {id: "s3"}` | Takes back the program's own pending suggestion |
+
+Not offered in the app: `project_new`, `project_open`, `project_save`, `import_part`, `undo`,
+`redo` (the user does those), and nothing that turns the camera or changes the plot, section,
+deformed shape or iso/clip.
 
 ## Use it from Claude Desktop or Claude Code
 SimpleSim needs Gmsh to read CAD files (see the install notes). Use the full path of

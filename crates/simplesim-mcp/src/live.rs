@@ -1,0 +1,624 @@
+//! The tools an AI program may call while SimpleSim is open ("live"), independent of how
+//! it is connected.
+//!
+//! The AI reads the project and the latest results freely. Every change it wants is a
+//! pending suggestion ([`simplesim_core::Assistant`]): nothing changes until the user clicks
+//! Apply. A run is a suggestion too. No tool moves the view (camera, plot, section,
+//! deformed shape, iso/clip); the AI can only ask for a picture of it.
+//!
+//! The suggest tools read their arguments with the same code as the headless tools, so a
+//! suggestion holds exactly the commands the headless tool would apply (already in mm, N,
+//! MPa: units are converted here, at the edge).
+//!
+//! The window implements [`LiveHost`]; each connected program gets a [`LiveSession`].
+
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+use std::time::SystemTime;
+
+use serde_json::{Value, json};
+use simplesim_core::run::RunResults;
+use simplesim_core::{
+    Assistant, Command, MaterialId, Project, QuestionId, Session, StudyId, SuggestedChange,
+    SuggestionId, ago_text,
+};
+
+use crate::VERSION;
+use crate::protocol::{self, CallOutcome, Dispatch, Handled};
+use crate::tools::{self, MaterialChoice, Reader, ToolResult, present, tool};
+
+/// A picture of the 3D view, now or later.
+pub enum PictureReply {
+    /// The PNG bytes (or why there is no picture), ready now.
+    Ready(Result<Vec<u8>, String>),
+    /// The picture is drawn on the window's next frame and arrives on this channel.
+    Later(Receiver<Result<Vec<u8>, String>>),
+}
+
+/// What the live tools need from the open window. The window owns the project and the
+/// assistant; the tools never change the project, the undo history or the view.
+pub trait LiveHost {
+    /// The open project.
+    fn project(&self) -> &Project;
+    /// Whether undo and redo have something to do (shown by `project_info`).
+    fn can_undo_redo(&self) -> (bool, bool);
+    /// The suggestions and questions of the window.
+    fn assistant(&mut self) -> &mut Assistant;
+    /// The latest results of `study` and whether they are fresh (match the study as it
+    /// is now).
+    fn results(&self, study: StudyId) -> Option<(&RunResults, bool)>;
+    /// The study the user has chosen in the window.
+    fn active_study(&self) -> Option<StudyId>;
+    /// The project's file name, if it has been saved or opened.
+    fn file_name(&self) -> Option<String>;
+    /// A PNG picture of the 3D view as the user sees it (read-only).
+    fn view_picture(&mut self) -> PictureReply;
+}
+
+/// What [`LiveSession::handle_line`] came to.
+pub enum LiveReply {
+    /// The reply line (without the newline).
+    Now(String),
+    /// A picture is on its way. Wait for it away from the window's thread, then send
+    /// [`LiveSession::picture_reply`] for `id`.
+    WaitPicture {
+        /// Where the picture arrives.
+        picture: Receiver<Result<Vec<u8>, String>>,
+        /// The JSON-RPC id of the request.
+        id: Value,
+    },
+}
+
+/// One connected AI program: remembers its name from `initialize`.
+#[derive(Debug, Default)]
+pub struct LiveSession {
+    client: Option<String>,
+}
+
+/// Name used for a program that did not say its name.
+const UNNAMED: &str = "unnamed program";
+
+/// Suggest tools built from the headless tool of the same name.
+const SUGGEST_TOOLS: [&str; 12] = [
+    "add_fixture",
+    "add_load",
+    "set_material",
+    "update_material",
+    "set_material_orientation",
+    "set_solver_settings",
+    "set_mesh",
+    "link_cell",
+    "copy_cell",
+    "unlink_cell",
+    "duplicate_study",
+    "apply_command",
+];
+
+impl LiveSession {
+    /// A session for a program that has not said its name yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The program's name from its `initialize` (`clientInfo.name`), once known.
+    pub fn client_name(&self) -> Option<&str> {
+        self.client.as_deref()
+    }
+
+    /// Handles one line from the program. `None` when no reply is due (a notification or
+    /// an empty line). Same JSON-RPC rules, error codes and reply shape `{ok, message,
+    /// data}` as the headless server; never panics.
+    pub fn handle_line(&mut self, host: &mut dyn LiveHost, line: &str) -> Option<LiveReply> {
+        let mut live = Live {
+            session: self,
+            host,
+        };
+        Some(match protocol::handle_line(&mut live, line)? {
+            Handled::Reply(reply) => LiveReply::Now(reply),
+            Handled::WaitPicture { id, picture } => LiveReply::WaitPicture { picture, id },
+        })
+    }
+
+    /// The reply line for a picture that arrived after [`LiveReply::WaitPicture`]: an image
+    /// content item, or a tool error with the reason.
+    pub fn picture_reply(id: &Value, picture: Result<Vec<u8>, String>) -> String {
+        protocol::picture_reply(id, picture)
+    }
+}
+
+/// The `initialize` result of the live tools.
+pub fn initialize_result(params: &Value) -> Value {
+    json!({
+        "protocolVersion": protocol::negotiated_version(params),
+        "capabilities": {"tools": {"listChanged": false}},
+        "serverInfo": {"name": "simplesim", "version": VERSION},
+        "instructions": INSTRUCTIONS,
+    })
+}
+
+/// What the AI is told on `initialize`.
+pub const INSTRUCTIONS: &str = "SimpleSim is open on the user's computer. You may read the \
+    project and the latest results freely (project_info, app_status, results_summary, \
+    sample_points, sample_path, section_forces, hot_spots). Every change you want is a \
+    suggestion: give a one-line reason; the user sees it with a preview and clicks Apply or \
+    Reject. Nothing changes until Apply, and a run (run_study) also starts only after Apply. \
+    Check list_suggestions to see what the user applied or rejected. You cannot move the \
+    view (camera, plot, section, deformed shape, iso/clip); ask for a picture of it with \
+    view_picture. The user can send you items with \"Ask AI about this\": read them with \
+    list_questions and read_question. Every number carries its unit.";
+
+/// The live tool list for `tools/list`.
+pub fn definitions() -> Vec<Value> {
+    let headless = tools::definitions();
+    let find = |name: &str| {
+        headless
+            .iter()
+            .find(|d| d["name"] == name)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let mut defs = Vec::new();
+    for name in ["project_info", "results_summary"] {
+        defs.push(find(name));
+    }
+    defs.push(tool(
+        "app_status",
+        "What is open in SimpleSim: the file, the study the user has chosen, the display units, how many of your suggestions wait for the user and how many questions the user has sent. Changes nothing.",
+        json!({}),
+        &[],
+    ));
+    for name in [
+        "sample_points",
+        "sample_path",
+        "section_forces",
+        "hot_spots",
+    ] {
+        defs.push(find(name));
+    }
+    defs.push(tool(
+        "list_questions",
+        "The user's \"Questions for the AI\": items they right-clicked with \"Ask AI about this\" (a work tree item, a result plot, a warning or a hot spot), with whether you have read each. Changes nothing.",
+        json!({}),
+        &[],
+    ));
+    defs.push(tool(
+        "read_question",
+        "Reads one question in full (its details and data) and marks it as read for the user.",
+        json!({"id": {"type": "string", "description": "The question id, e.g. \"q1\"."}}),
+        &["id"],
+    ));
+    defs.push(tool(
+        "list_suggestions",
+        "Your suggestions that wait for the user, and what happened to earlier ones: applied, run_started, rejected, failed (with why), withdrawn or dropped. Changes nothing.",
+        json!({}),
+        &[],
+    ));
+    defs.push(tool(
+        "view_picture",
+        "A PNG picture of the 3D view exactly as the user sees it now. Read-only: it does not turn the camera or change what is shown.",
+        json!({}),
+        &[],
+    ));
+    for name in SUGGEST_TOOLS {
+        defs.push(suggest_definition(find(name)));
+    }
+    defs.push(tool(
+        "run_study",
+        "Suggests running a study (meshing and solving it). The run starts only when the user clicks Apply; read its results afterwards with results_summary.",
+        suggest_properties(json!({"study": tools::study_schema()})),
+        &["reason"],
+    ));
+    defs.push(tool(
+        "withdraw_suggestion",
+        "Takes back one of your own suggestions that still waits for the user.",
+        json!({"id": {"type": "string", "description": "The suggestion id, e.g. \"s3\"."}}),
+        &["id"],
+    ));
+    defs
+}
+
+/// Turns a headless tool definition into its suggest form: same arguments plus `reason`
+/// (required) and `summary`.
+fn suggest_definition(mut def: Value) -> Value {
+    let description = def["description"].as_str().unwrap_or_default().to_string();
+    def["description"] = json!(format!(
+        "Suggests a change to the user: {description} Nothing changes until the user clicks Apply."
+    ));
+    let props = def["inputSchema"]["properties"].take();
+    def["inputSchema"]["properties"] = suggest_properties(props);
+    if let Some(required) = def["inputSchema"]["required"].as_array_mut() {
+        required.push(json!("reason"));
+    }
+    def
+}
+
+fn suggest_properties(mut props: Value) -> Value {
+    if let Some(obj) = props.as_object_mut() {
+        obj.insert(
+            "reason".into(),
+            json!({"type": "string", "description": "One line for the user: why you suggest this."}),
+        );
+        obj.insert(
+            "summary".into(),
+            json!({"type": "string", "description": "Optional one-line summary (default: what the change does, e.g. \"Add fixture 'Base'\")."}),
+        );
+    }
+    props
+}
+
+/// The JSON-RPC dispatch of one live call.
+struct Live<'a> {
+    session: &'a mut LiveSession,
+    host: &'a mut dyn LiveHost,
+}
+
+impl Dispatch for Live<'_> {
+    fn initialize(&mut self, params: &Value) -> Value {
+        let name = params
+            .pointer("/clientInfo/name")
+            .and_then(Value::as_str)
+            .map(|n| n.trim().chars().take(64).collect::<String>())
+            .filter(|n| !n.is_empty());
+        if let Some(name) = name {
+            self.session.client = Some(name);
+        }
+        initialize_result(params)
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        definitions()
+    }
+
+    fn call(&mut self, name: &str, args: &Value) -> CallOutcome {
+        let client = self
+            .session
+            .client
+            .as_deref()
+            .unwrap_or(UNNAMED)
+            .to_string();
+        call(self.host, &client, name, args)
+    }
+}
+
+/// [`Reader`] over a live host: the host says whether results are fresh.
+struct HostReader<'a>(&'a dyn LiveHost);
+
+impl Reader for HostReader<'_> {
+    fn project(&self) -> &Project {
+        self.0.project()
+    }
+
+    fn fresh_results(&self, study: StudyId) -> Result<&RunResults, String> {
+        match self.0.results(study) {
+            Some((results, true)) => Ok(results),
+            Some((_, false)) => Err(
+                "The study changed after its last run, so those results are \
+                 out of date. Suggest a run with run_study; it starts when the user clicks Apply."
+                    .into(),
+            ),
+            None => Err(
+                "This study has no results yet. Suggest a run with run_study; it \
+                 starts when the user clicks Apply."
+                    .into(),
+            ),
+        }
+    }
+
+    fn has_results(&self, study: StudyId) -> bool {
+        self.0.results(study).is_some()
+    }
+
+    fn file(&self) -> Option<String> {
+        self.0.file_name()
+    }
+
+    fn can_undo_redo(&self) -> (bool, bool) {
+        self.0.can_undo_redo()
+    }
+}
+
+fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> CallOutcome {
+    let done = CallOutcome::Done;
+    match name {
+        "project_info" => done(Ok(tools::project_info(&HostReader(host)))),
+        "results_summary" => done(tools::results_summary(&HostReader(host), args)),
+        "sample_points" | "sample_path" | "section_forces" | "hot_spots" => done(
+            crate::query::call(&HostReader(host), name, args)
+                .unwrap_or_else(|| Err(format!("Unknown tool '{name}'."))),
+        ),
+        "app_status" => done(Ok(app_status(host))),
+        "list_questions" => done(Ok(list_questions(host))),
+        "read_question" => done(read_question(host, args)),
+        "list_suggestions" => done(Ok(list_suggestions(host))),
+        "view_picture" => match host.view_picture() {
+            PictureReply::Ready(Ok(png)) => CallOutcome::Image {
+                result: protocol::picture_message(png.len()),
+                png,
+            },
+            PictureReply::Ready(Err(message)) => done(Err(message)),
+            PictureReply::Later(picture) => CallOutcome::WaitPicture(picture),
+        },
+        "withdraw_suggestion" => done(withdraw(host, client, args)),
+        _ => done(suggest_tool(host, client, name, args)),
+    }
+}
+
+/// The change a suggest tool asks for, and its default summary.
+fn planned(
+    project: &Project,
+    name: &str,
+    args: &Value,
+) -> Result<(SuggestedChange, Option<String>), String> {
+    let one = |c: Command| (SuggestedChange::Commands(vec![c]), None);
+    Ok(match name {
+        "add_fixture" => one(tools::fixture_command(project, args)?),
+        "add_load" => one(tools::load_command(project, args)?),
+        "set_material" => match tools::material_choice(project, args)? {
+            MaterialChoice::Existing(c) => one(c),
+            MaterialChoice::New { study, material } => {
+                // Ids come from `next_id` while commands are applied, so the new material
+                // gets this id (Apply refuses the suggestion if it would not).
+                let id = MaterialId(project.next_id);
+                let label = tools::set_material_label(&material);
+                (
+                    SuggestedChange::Commands(vec![
+                        Command::AddMaterial { material },
+                        Command::SetStudyMaterial {
+                            study,
+                            material: Some(id),
+                        },
+                    ]),
+                    Some(label),
+                )
+            }
+        },
+        "update_material" => one(tools::update_material_command(project, args)?),
+        "set_material_orientation" => one(tools::orientation_command(project, args)?),
+        "set_solver_settings" => one(tools::solver_settings_command(project, args)?),
+        "set_mesh" => one(tools::mesh_command(project, args)?),
+        "link_cell" => one(tools::cell_pair_command(project, args, true)?),
+        "copy_cell" => one(tools::cell_pair_command(project, args, false)?),
+        "unlink_cell" => one(tools::unlink_cell_command(project, args)?),
+        "duplicate_study" => one(tools::duplicate_study_command(project, args)?),
+        "apply_command" => one(tools::parse_command(args)?),
+        "run_study" => (
+            SuggestedChange::Run {
+                study: tools::study_id(project, args)?,
+            },
+            None,
+        ),
+        other => return Err(format!("Unknown tool '{other}'.")),
+    })
+}
+
+fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> ToolResult {
+    let reason = match present(args, "reason") {
+        Some(Value::String(r)) if !r.trim().is_empty() => r.clone(),
+        Some(Value::String(_)) | None => {
+            return Err(
+                "Give a \"reason\": one line telling the user why. Nothing was suggested.".into(),
+            );
+        }
+        Some(_) => return Err("\"reason\" must be text. Nothing was suggested.".into()),
+    };
+    let summary = match present(args, "summary") {
+        None => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err("\"summary\" must be text. Nothing was suggested.".into()),
+    };
+    let project = host.project().clone();
+    let (change, default_summary) = planned(&project, name, args)?;
+    let id = host.assistant().propose(
+        &project,
+        summary.or(default_summary),
+        reason,
+        change,
+        client.to_string(),
+    )?;
+    let summary = host
+        .assistant()
+        .get(id)
+        .map(|s| s.summary.clone())
+        .unwrap_or_default();
+    Ok((
+        format!("Suggested ({id}): {summary}. Nothing changes until the user clicks Apply."),
+        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending"}),
+    ))
+}
+
+fn id_text(args: &Value) -> Result<String, String> {
+    match present(args, "id") {
+        Some(Value::String(s)) => Ok(s.clone()),
+        Some(Value::Number(n)) => Ok(n.to_string()),
+        _ => Err("\"id\" is missing.".into()),
+    }
+}
+
+fn withdraw(host: &mut dyn LiveHost, client: &str, args: &Value) -> ToolResult {
+    let id: SuggestionId = id_text(args)?.parse()?;
+    host.assistant().withdraw(id, client)?;
+    Ok((
+        format!("Withdrew suggestion {id}."),
+        json!({"suggestion": id.0, "id": id.to_string(), "status": "withdrawn"}),
+    ))
+}
+
+fn app_status(host: &mut dyn LiveHost) -> (String, Value) {
+    let file = host.file_name();
+    let units = tools::units_name(host.project().display_units);
+    let active = host
+        .active_study()
+        .and_then(|id| host.project().study(id))
+        .map(|s| (s.id.0, s.name.clone()));
+    let assistant = host.assistant();
+    let pending = assistant.pending().len();
+    let questions = assistant.questions().len();
+    let unread = assistant.questions().iter().filter(|q| !q.read).count();
+    let message = format!(
+        "SimpleSim is open with {}{}. {pending} suggestion(s) wait for the user; {questions} question(s) from the user ({unread} not read).",
+        file.as_deref()
+            .map_or("a project not saved yet".to_string(), |f| format!("'{f}'")),
+        active.as_ref().map_or(String::new(), |(_, name)| format!(
+            ", study '{name}' chosen"
+        )),
+    );
+    (
+        message,
+        json!({
+            "file": file,
+            "active_study": active.map(|(id, name)| json!({"id": id, "name": name})),
+            "display_units": units,
+            "pending_suggestions": pending,
+            "questions": questions,
+            "unread_questions": unread,
+        }),
+    )
+}
+
+fn list_questions(host: &mut dyn LiveHost) -> (String, Value) {
+    let now = SystemTime::now();
+    let assistant = host.assistant();
+    let rows: Vec<Value> = assistant
+        .questions()
+        .iter()
+        .map(|q| {
+            json!({"id": q.id.to_string(), "title": q.title, "details": q.details,
+                "read": q.read, "asked": ago_text(q.asked, now)})
+        })
+        .collect();
+    let unread = assistant.questions().iter().filter(|q| !q.read).count();
+    (
+        format!(
+            "{} question(s) from the user; {unread} not read yet.",
+            rows.len()
+        ),
+        json!({"questions": rows}),
+    )
+}
+
+fn read_question(host: &mut dyn LiveHost, args: &Value) -> ToolResult {
+    let id: QuestionId = id_text(args)?.parse()?;
+    let assistant = host.assistant();
+    let q = assistant
+        .question(id)
+        .cloned()
+        .ok_or_else(|| format!("There is no question {id}. See list_questions."))?;
+    assistant.mark_read(id);
+    Ok((
+        format!("Question {id}: {}. {}", q.title, q.details),
+        json!({"id": id.to_string(), "title": q.title, "details": q.details, "data": q.data,
+            "asked": ago_text(q.asked, SystemTime::now()), "read": true}),
+    ))
+}
+
+fn list_suggestions(host: &mut dyn LiveHost) -> (String, Value) {
+    let now = SystemTime::now();
+    let assistant = host.assistant();
+    let pending: Vec<Value> = assistant
+        .pending()
+        .iter()
+        .map(|s| {
+            json!({"id": s.id.to_string(), "summary": s.summary, "reason": s.reason,
+                "kind": if s.is_run() { "run" } else { "change" },
+                "client": s.client, "suggested": ago_text(s.created, now)})
+        })
+        .collect();
+    let log: Vec<Value> = assistant
+        .log()
+        .iter()
+        .map(|e| {
+            let why = match &e.kind {
+                simplesim_core::LogKind::Failed(w) | simplesim_core::LogKind::Dropped(w) => {
+                    json!(w)
+                }
+                _ => Value::Null,
+            };
+            json!({"id": e.suggestion.to_string(), "summary": e.summary,
+                "outcome": e.outcome(), "why": why, "text": e.text(),
+                "kind": if e.run { "run" } else { "change" },
+                "when": ago_text(e.at, now)})
+        })
+        .collect();
+    (
+        format!(
+            "{} suggestion(s) wait for the user; {} earlier one(s) in the log.",
+            pending.len(),
+            log.len()
+        ),
+        json!({"pending": pending, "log": log}),
+    )
+}
+
+/// A [`LiveHost`] held in memory: a session, an assistant, results and a fixed picture.
+/// For tests and tools that do not need a window.
+pub struct MemoryHost {
+    /// The project and its undo history (Apply goes through it).
+    pub session: Session,
+    /// The suggestions and questions.
+    pub assistant: Assistant,
+    /// Results by study, with whether they are fresh.
+    pub results: HashMap<StudyId, (RunResults, bool)>,
+    /// The chosen study.
+    pub active: Option<StudyId>,
+    /// The file name.
+    pub file: Option<String>,
+    /// The PNG `view_picture` returns.
+    pub picture: Vec<u8>,
+    /// True to hand the picture over later, through a channel.
+    pub picture_later: bool,
+}
+
+impl MemoryHost {
+    /// A host on `project` with no results and a 2 × 2 grey PNG as its picture.
+    pub fn new(project: Project) -> Self {
+        let picture = simplesim_core::export::png_bytes(2, 2, &[128; 16]).unwrap_or_default();
+        Self {
+            session: Session::new(project),
+            assistant: Assistant::new(),
+            results: HashMap::new(),
+            active: None,
+            file: None,
+            picture,
+            picture_later: false,
+        }
+    }
+}
+
+impl LiveHost for MemoryHost {
+    fn project(&self) -> &Project {
+        self.session.project()
+    }
+
+    fn can_undo_redo(&self) -> (bool, bool) {
+        (self.session.can_undo(), self.session.can_redo())
+    }
+
+    fn assistant(&mut self) -> &mut Assistant {
+        &mut self.assistant
+    }
+
+    fn results(&self, study: StudyId) -> Option<(&RunResults, bool)> {
+        self.results.get(&study).map(|(r, fresh)| (r, *fresh))
+    }
+
+    fn active_study(&self) -> Option<StudyId> {
+        self.active
+    }
+
+    fn file_name(&self) -> Option<String> {
+        self.file.clone()
+    }
+
+    fn view_picture(&mut self) -> PictureReply {
+        if self.picture_later {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = tx.send(Ok(self.picture.clone()));
+            PictureReply::Later(rx)
+        } else {
+            PictureReply::Ready(Ok(self.picture.clone()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

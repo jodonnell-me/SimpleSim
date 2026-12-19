@@ -34,42 +34,23 @@ fn window(w: usize, h: usize) -> ColorImage {
     ColorImage::new([w, h], pixels)
 }
 
-/// Width, height and RGB bytes of a PNG made by `png_bytes` (stored blocks).
+/// The PNG reader and inflater of core's tests (written apart from the writer).
+#[path = "../../../simplesim-core/src/test_png.rs"]
+mod test_png;
+
+/// Width, height and RGB bytes of a PNG made by `png_bytes` (decompressed, unfiltered,
+/// CRCs and Adler-32 checked).
 fn read_png(bytes: &[u8]) -> (usize, usize, Vec<u8>) {
-    assert_eq!(
-        &bytes[..8],
-        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
-    );
-    let (mut pos, mut w, mut h, mut idat) = (8, 0, 0, Vec::new());
-    while pos < bytes.len() {
-        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        let data = &bytes[pos + 8..pos + 8 + len];
-        match &bytes[pos + 4..pos + 8] {
-            b"IHDR" => {
-                w = u32::from_be_bytes(data[0..4].try_into().unwrap()) as usize;
-                h = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
-            }
-            b"IDAT" => idat.extend_from_slice(data),
-            _ => {}
-        }
-        pos += 12 + len;
-    }
-    let (mut raw, mut p) = (Vec::new(), 2);
-    loop {
-        let last = idat[p] == 1;
-        let n = u16::from_le_bytes([idat[p + 1], idat[p + 2]]) as usize;
-        raw.extend_from_slice(&idat[p + 5..p + 5 + n]);
-        p += 5 + n;
-        if last {
-            break;
-        }
-    }
-    let mut rgb = Vec::new();
-    for row in raw.chunks(1 + 3 * w) {
-        assert_eq!(row[0], 0);
-        rgb.extend_from_slice(&row[1..]);
-    }
-    (w, h, rgb)
+    let png = test_png::read_png(bytes).unwrap();
+    assert_eq!(png.color_type, 2, "the view picture is opaque RGB");
+    let rgb = png
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    (png.width, png.height, rgb)
 }
 
 fn decode_base64(text: &str) -> Vec<u8> {

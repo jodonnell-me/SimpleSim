@@ -317,16 +317,24 @@ they differ, this text wins.
   connected"); when nothing is connected, a short "How to connect Claude" panel with the
   settings line to copy (it starts SimpleSim's bridge program; no network port).
 - **Suggestions:** every change the AI asks for is a pending suggestion with a plain one-line
-  summary and a ghost preview in the 3D view; **Apply**, **Reject**, **Apply all**. A run
+  summary, Claude's reason (one line) and a ghost preview in the 3D view (click a suggestion
+  to see its ghost); **Apply**, **Reject**, **Apply all**. Apply is one normal undo step
+  and runs the same commands as the buttons. A run
   the AI asks for is also a suggestion ("Run study 'Bracket'") and starts only after Apply.
   New suggestions show a badge on the tab and a small toast; nothing pops open.
-- **Log:** applied AI changes in order, each with Undo (normal undo steps).
+- **Log:** applied and rejected suggestions in order; an applied change has **Undo** (the
+  normal undo, Ctrl+Z works too). A run has no Undo: it changes no setting.
 - **3D view:** the AI can ask for a picture of the current view (read-only). It cannot move
   the view: the camera, plot, section, deformed shape and iso/clip change only when the user
   changes them (owner decision 2026-12-19).
-- **Questions for the AI:** right-click → **Ask AI about this** adds the item (with its
-  details) to this list, which the AI can read, and copies a ready-made question to the
-  clipboard ("Copied — paste it into Claude").
+- **Questions for the AI:** right-click → **Ask AI about this** (on a work tree item, a
+  result plot, a warning or a hot spot) adds the item (with its details) to this list, which
+  the AI can read, and copies a ready-made plain-English question to the clipboard
+  ("Copied — paste it into Claude"). Each entry shows whether Claude has read it, and has
+  **Remove**.
+- Suggestions, questions and the log belong to the open window: they are not saved in the
+  project file. Times show as "2 min ago" (decided by Claude: no new dependency for clock
+  times).
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

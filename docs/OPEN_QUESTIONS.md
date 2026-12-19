@@ -65,11 +65,15 @@ Decisions still to make. Claude adds to this list; the owner answers.
      ghost preview; nothing changes until the user clicks Apply (or Apply all) or Reject. The
      AI must also **ask before it starts a run** (a pending "Run study" suggestion). Reading
      the model and the latest results needs no approval.
-   - **Ask AI about this** (right-click on an item, result or warning): the item and its
+   - **Ask AI about this** (right-click on an item, result plot, warning or hot spot): the item and its
      details go into a "Questions for the AI" list in the Agent tab that the connected AI can
      read, **and** a ready-made question is copied to the clipboard.
    - **3D view (added 2026-12-19):** the AI can **ask for a picture** of the current 3D view
      (read-only). The AI **cannot move the view**: it never turns the camera or changes the
      plot, section, deformed shape or iso/clip. Only the user moves the view (owner decision).
+   - **Suggestions:** each shows a one-line summary, Claude's reason and a ghost preview;
+     **Apply** / **Reject** / **Apply all**. Apply is one normal undo step. The log lists
+     applied and rejected suggestions, with Undo. New suggestions: a badge on the Agent tab
+     and a small toast; nothing pops open. The questions list shows read / not read.
    - **Release:** one release, **0.7.0**. The Agent tab shows in Simple and Advanced mode,
-     with a short "How to connect Claude" panel when nothing is connected. No new dependency.
+     with a short "How to connect Claude" panel when nothing is connected. No new dependency. A built-in chat stays after 1.0.

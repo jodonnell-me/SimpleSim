@@ -7,6 +7,7 @@ pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod cells;
 pub mod command;
+pub mod deflate;
 pub mod export;
 pub mod file;
 pub mod geom;
@@ -24,6 +25,8 @@ pub mod section_forces;
 pub mod session;
 pub mod strain;
 pub mod stress;
+#[cfg(test)]
+mod test_png;
 pub mod units;
 pub mod validate;
 

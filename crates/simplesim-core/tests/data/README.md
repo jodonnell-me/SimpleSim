@@ -18,3 +18,34 @@ opening. Never regenerate or edit it either.
 strength of 600 MPa on the steel and a remote load "Remote pull" added to the 3D load
 cell. It was written once by SimpleSim at format version 3 (just before version 4). The
 test `format_v3_sample_opens` keeps it opening. Never regenerate or edit it either.
+
+`zlib_fixed.bin` is a zlib stream made by the zlib library (Python 3 `zlib`, zlib 1.3) with fixed Huffman codes only, from the bytes of `zlib_fixed_input()` in `src/deflate.rs` (noise over 64 values, then copies that use every length and distance code). The test `the_test_inflater_reads_a_stream_made_by_zlib` decodes it with the test inflater (`src/test_png.rs`), which checks that inflater against an independent implementation. It was made with:
+
+```python
+import zlib, sys
+def noise(n, seed):
+    x = seed; out = bytearray()
+    for _ in range(n):
+        x = (x * 1103515245 + 12345) & 0xffffffff
+        out.append((x >> 16) & 0xff)
+    return out
+data = bytearray(b & 63 for b in noise(33000, 7))
+lengths = [3,4,5,6,7,8,9,10,11,12,14,16,18,22,26,30,34,40,50,58,66,80,98,114,130,160,194,226,257,258]
+dists = [1,2,3,4,6,8,12,16,24,32,48,64,96,128,192,256,384,512,768,1024,1536,2048,3072,4096,6144,8192,12288,16384,24576,28000]
+for i, d in enumerate(dists):
+    L = lengths[i % len(lengths)]
+    start = len(data) - d
+    for k in range(L):
+        data.append(data[start + k])
+    data.append(noise(1, i + 100)[0])
+for i, L in enumerate(lengths):
+    start = len(data) - 300 - i
+    for k in range(L):
+        data.append(data[start + k])
+    data.append(noise(1, i + 500)[0])
+c = zlib.compressobj(9, zlib.DEFLATED, 15, 9, zlib.Z_FIXED)
+z = c.compress(bytes(data)) + c.flush()
+open(sys.argv[1], 'wb').write(z)
+```
+
+Run as `python3 make.py zlib_fixed.bin`. If `zlib_fixed_input()` changes, make the file again the same way.

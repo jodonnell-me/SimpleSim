@@ -183,6 +183,14 @@ longer the summary: it is shown in front of the reason ("<its summary> — <reas
 `LiveHost::last_run_time` (app: `ResultsStore::last_took`; `MemoryHost::run_times`). The tab
 swaps "→" for the icon-font arrow when drawing. Open points: a suggestion of several commands
 joins the texts with "; " and is cut at 300 characters.
+M7 #204 (smaller PNGs): `simplesim_core::deflate::{zlib_compress, adler32}` — LZ77 with hash
+chains over the 32 KiB window and fixed Huffman codes (RFC 1950/1951), stored blocks when
+that is smaller. `export::png_bytes` (same signature) filters each row (None / Sub / Up /
+Average / Paeth, smallest sum of absolute values) and writes RGB when every pixel is opaque,
+else RGBA. The AI's picture of a 1024 × 459 cantilever view: 1.41 MB → 58.5 KB, encoded in
+20 ms (release); 1024 × 1024 noise in 0.14 s. Export PNG gets the same. Test-only PNG reader
+and inflater: `simplesim-core/src/test_png.rs` (also included by the app's picture tests),
+checked against a zlib-made stream (`tests/data/zlib_fixed.bin`).
 
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`

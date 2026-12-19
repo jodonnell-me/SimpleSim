@@ -232,8 +232,11 @@ faces may deform). Solver (issue #153, `simplesim-solver/src/coupling.rs`): rigi
 kinematic coupling, the face nodes eliminated onto six unknowns (u, θ) at the point;
 flexible = distributing coupling, F and M shared out by nodal area so they add up to F
 and to M about the point (no stiffness added). A remote `mass` adds m·a at the point for
-each gravity load in the same load list. A rigid remote load on faces that a support
-also holds, or two rigid ones sharing faces, is refused. A **bearing** load presses the
+each gravity load in the same load list. A rigid remote load is refused, with a plain
+message, when any node of its faces is also held by a support (even a face that only
+touches a fixed face along an edge shares those edge nodes), or when two rigid ones
+share nodes; a flexible remote load has no such limit. Inertia relief with a rigid
+remote load is refused too (its load acts on the point, not on nodes). A **bearing** load presses the
 half of its round faces that the force pushes on with p₀ cos θ, scaled so the resultant
 is the force exactly; an axial part is refused (`bearing.rs`). A rigid connection is
 left out when saved (like `free_parts: stop`), so version 3 remote loads keep their

@@ -287,6 +287,62 @@ mod tests {
         }
     }
 
+    /// The profile is p₀ cos θ, not a uniform half pressure (ratio 1) nor cos² θ (ratios
+    /// 0.25 and 0.030): on a fine, even ring (180 columns, 2° apart) every node has the
+    /// same area share, and the consistent nodal force of a column at θ is p₀ times the
+    /// mean of cos over its symmetric hat, cos θ · ∫ w(φ) cos φ — the same
+    /// factor for every node away from the edge of the loaded half. So the radial nodal
+    /// forces at 60° and 80° over the one at 0° are cos 60° = 0.5 and cos 80° = 0.17365
+    /// up to the triangle rule's error on cos within a 2° element (degree-4 rule:
+    /// far below 1e-6); checked to 1e-6, much tighter than the gap to the other shapes.
+    #[test]
+    fn the_pressure_follows_cos_theta() {
+        let n = 180;
+        for shaft in [false, true] {
+            let (nodes, tris) = ring(n, 5.0, 1.0, shaft);
+            // Force along +X for a hole (loaded side x > 0), −X for a shaft (also x > 0).
+            let fv = if shaft {
+                [-100.0, 0.0, 0.0]
+            } else {
+                [100.0, 0.0, 0.0]
+            };
+            let mut f = vec![0.0; 3 * nodes.len()];
+            let g = add_bearing(
+                "Pin",
+                &nodes,
+                &tris,
+                None,
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                fv,
+                &mut f,
+            )
+            .unwrap();
+            // Radial size of the nodal forces of column k (θ = 2k°), its bottom and top
+            // node together: their two shape functions add up to a hat in θ that is
+            // symmetric about the column (one node alone is not, as each quad is cut by
+            // one diagonal).
+            let radial = |k: usize| {
+                (2 * k..2 * k + 2)
+                    .map(|i| {
+                        let p = nodes[i];
+                        (g[3 * i] * p[0] + g[3 * i + 1] * p[1]).abs() / 5.0
+                    })
+                    .sum::<f64>()
+            };
+            let at0 = radial(0);
+            for (deg, want) in [(60usize, 0.5f64), (80, 80f64.to_radians().cos())] {
+                let ratio = radial(deg / 2) / at0;
+                assert!(
+                    (ratio - want).abs() < 1e-6,
+                    "shaft {shaft}: {deg}°: {ratio} vs {want}"
+                );
+                // The other half (θ = 180° + deg) carries nothing.
+                assert!(radial((180 + deg) / 2) < 1e-12 * at0);
+            }
+        }
+    }
+
     #[test]
     fn the_force_must_be_across_the_axis() {
         assert!(across("Pin", [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]).is_ok());

@@ -402,8 +402,9 @@ fn rigid_remote_on_a_held_face_is_refused() {
     assert_eq!(
         err,
         SolveError::NotSupported(
-            "'Lever' is a rigid remote load on faces that a support also holds. Pick other \
-             faces, or make the remote load flexible."
+            "'Lever' is a rigid remote load on faces that touch a support (they share \
+             points with it). Pick faces that do not touch a support, or make the remote \
+             load flexible."
                 .into()
         )
     );

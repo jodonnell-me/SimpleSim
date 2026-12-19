@@ -88,8 +88,9 @@ pub(crate) fn slave_map(
             }
             if frames[n].is_some() {
                 return Err(SolveError::NotSupported(format!(
-                    "'{name}' is a rigid remote load on faces that a support also holds. \
-                     Pick other faces, or make the remote load flexible."
+                    "'{name}' is a rigid remote load on faces that touch a support (they \
+                     share points with it). Pick faces that do not touch a support, or make \
+                     the remote load flexible."
                 )));
             }
             if of[n].is_some() {

@@ -3,42 +3,39 @@
 _Last updated: 2026-12-19_
 
 ## Now
-**M6 — Full static feature set is done** (version 0.6.0). The owner makes the git tag
-`v0.6.0` on the GitHub Releases page (and `v0.5.0` / `v0.4.0` / `v0.3.1` if still missing);
-the Release workflow then builds the Windows download.
+**M7 — AI assistant is done** (version 0.7.0). The owner makes the git tag `v0.7.0` on the
+GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
+builds the Windows download (now with `simplesim-bridge.exe`).
 
-M6 was GitHub milestone "M6 Full static feature set": issues #151–#164 and #174–#176, PRs
-#165–#183, #185 and #186. Owner decisions (open question 9, `docs/UI.md` "M6", mock-ups
-`docs/ui/m6-*-mockup.png`): soft springs / inertia relief off by default (Run stops and says
-what is missing); orthotropic direction per study from part axes or a picked edge or face;
-cosine bearing load; rigid remote load by default; one 0.6.0 release; no new dependency.
-Also from the owner (planning chat 2026-12-18): square corners (#174), centred heads-up row
-(#175), rotatable view cube (#176).
-- File format 4 (#151): orthotropic materials, material direction per material cell, remote
-  connection, `SolverSettings.free_parts`; commands `SetSolverSettings`, `SetMaterialOrientation`.
-- Solver: hinge + elastic support (#152), bearing + remote load/mass (#153), soft springs /
-  inertia relief (#157), orthotropic 3D and 2D (#158). No "cannot be solved in this version"
-  refusals remain.
-- Mesh: mesh controls in the mesher (#154), mesh editor with size slider and local sizes (#160).
-- Results: strain and per-fixture reactions (#155); path sampling, section forces, hot spots,
-  iso/clip in core with MCP tools and CLI `results` (#156); Diagram ▾ and Iso / clip (#162);
-  Results tab with strain, reactions, hot spots, picked points and run notes (#161).
-- UI: fixture and load editors (#159); remote load, "Parts without enough fixtures" (Run ▾),
-  orthotropic material editor and material direction (#163).
-- Follow-ups fixed (#164): export uses the chosen safety criterion; colour-bar ends never
-  read a non-zero value as "0"; wrong-part message says what to do.
-- Decisions taken by Claude during M6 (recorded here for the owner): equivalent strain is the
-  von Mises form √(2/3 e′:e′) (bar in tension: 2(1+ν)/3 · σ/E; other programs may scale it
-  differently); inertia relief is for parts with no fixtures at all; a rigid remote load on
-  faces that touch a support is refused (flexible works there); hinge-torsion's finest mesh
-  runs nightly only to keep the pull-request suite inside 60 s (bands unchanged).
-Pictures: `docs/screenshots/m6-*.png`, `heads-up-*.png`, `square-corners-*.png`.
+M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
+#206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
+`docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads
+freely, every change and every run is a suggestion that waits for Apply; it can see but never
+move the 3D view; Ask AI about this queues the item and copies a question; badge + toast, nothing
+pops open; one 0.7.0 release; Agent tab in both modes. Clipboard: the owner approved turning on
+eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
+- Core: suggestions and questions (`simplesim_core::assistant`, #189), summaries that say what
+  changes (`assistant_summary`, #205), Ask AI details and question text (`assistant_ask`, #194),
+  compressed PNG (`deflate`, #204).
+- MCP: the in-app tool set (`simplesim_mcp::live`, #190), the pipe (`simplesim_mcp::pipe`) and
+  the bridge program (`simplesim-bridge`, #191).
+- App: Agent tab (#192), ghost preview (#193), Ask AI menus (#194), view picture (#195),
+  clipboard (#208), card selection fix (#210), arrow glyph in the status line (#211).
+- Checked by hand in the real window under Xvfb with the real bridge: connect, suggestions with
+  badge and toast, ghost, Apply / Reject, log Undo, Ctrl+Y, a run only after Apply, Ask AI
+  (clipboard text read back), Claude reads the question ("Claude has read it"), a 64 KB picture.
+- Decisions taken by Claude during M7 (recorded here for the owner): times show as "2 min ago"
+  (no clock-time dependency); suggestions, questions and the log belong to the open window and
+  are not saved in the project; several AI programs may connect at once; the log's Undo works
+  only while that change is the newest undo step; a suggestion of several commands is refused
+  at Apply if the project changed so that its new items would get other ids; an AI's own
+  summary is shown with its reason and never replaces SimpleSim's; Windows pipe code is the one
+  place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
+Pictures: `docs/screenshots/m7-*.png`.
 
-**Next: M7 — AI assistant** (MCP server in the app with Apply / Reject suggestions; Agent
-tab with status, suggestions and a log with undo; "Ask AI about this"). Before building, ask
-the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md. Answered
-2026-12-19 (open question 10): bridge program, suggest-only with Apply/Reject (runs too),
-"Ask AI about this" queues + copies, one 0.7.0 release, Agent tab in both modes.
+**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
+help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
+(open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
 
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,
@@ -262,7 +259,15 @@ Known follow-ups (not blocking):
 - Flat 2D view does not draw the symmetry axis yet; a section cut of a spun result has no
   coloured cut face.
 - Book section numbers and some reference citations are still marked "to be checked".
-- MCP protocol version and Claude setup steps in docs/MCP.md are "to be checked" (M7).
+- MCP protocol version and Claude setup steps in docs/MCP.md (menu names, config file
+  location) are "to be checked" against the current Claude documentation.
+- M7: a run the AI asked for that waits in the queue is lost if the current run is stopped or
+  fails (the existing "Run all" queue clears then); the view picture's text is read when the
+  request arrives, so it can differ slightly from the picture if the view changes in that
+  frame; a fixture summary gives the number of faces, not a name ("the bottom"); the ghost of a
+  new load on the same face as an existing one sits behind the real arrow; after a "SimpleSim
+  is busy" reply (30 s) the suggestion may still be queued (it still needs Apply); on Linux
+  `$XDG_RUNTIME_DIR` is used without a permission check.
 - Material values (32 built-ins) are typical values written from memory, marked "typical
   value, to be checked" in each source note; check them against the named handbooks and
   datasheets when those sites can be read.
@@ -277,6 +282,7 @@ Known follow-ups (not blocking):
   neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Done
+- M6 — Full static feature set (0.6.0): GitHub milestone "M6 Full static feature set", issues #151–#164 and #174–#176, PRs #165–#183, #185–#187 — file format 4, hinge / elastic support / bearing / remote load / soft springs / inertia relief / orthotropic in the solver, mesh controls and editor, strain, reactions, path sampling, section forces, hot spots, iso/clip, Diagram ▾, the Results tab, square corners, centred heads-up row, rotatable view cube. Pictures `docs/screenshots/m6-*.png`.
 - M5 — Studies (0.5.0): GitHub milestone "M5 Studies", issues #140–#144, PRs #139 and #145–#150 — `ResultsStore` (#141), cell link/copy rules and `DuplicateStudy` (#140), Run ▾ and automatic re-run (#144), Compare (#143), study manager (#142). Pictures `docs/screenshots/m5-*.png`.
 - M6: bearing and remote loads in the solver (#153). New modules `simplesim-solver/src/bearing.rs` (`bearing_axis`, `across` (refuses an axial part above `AXIAL_TOLERANCE` = 1e-6 of the force), `add_bearing`: traction −p₀ cos θ n_r on the half facing the force, consistent loads, p₀ from the discrete resultant, the rest shared ∝ |g_i| so Σ = F to round-off) and `coupling.rs` (`RigidCoupling`, `slave_map`, `columns`, `nodal_weights`, `add_flexible`). Rigid remote = kinematic coupling by elimination: face nodes get no equations of their own, six reference equations per remote load are numbered last, elements touching them go through `scatter_coupled` (K' = colᵀ K col), `SymCsc::pattern` takes extra pairs; `LinearSystem` gained `couplings`, `slave_of`. Flexible = distributing coupling (weights ∫ N_i dA). Remote mass adds m·Σ(gravity). `SolvedFields.applied_moment`, `reaction_moment` (about the origin, 3D; zero in 2D). The #151 flexible refusal is lifted; with #158 and #157 nothing is left in `unsupported.rs`, so the module is removed (`tests/unsupported.rs` now checks that those set-ups run). Tests: unit (bearing cosine profile pinned: column forces at 60° / 80° over 0° = 0.5 / 0.17365 to 1e-6 on a 180-column ring, a uniform or cos² shape fails it; bearing resultant 1e-9, far half empty, no twist, pushes into the material, hole and shaft; flexible Σf = F and moment about P; collinear refusal; rigid columns), `tests/remote_bearing.rs` (rigid remote cantilever tip 0.73 % / σ 0.14 % vs Timoshenko, reaction moment F(L+d) to 7e-11; rigid vs flexible same resultants and moments, end face rigid 1e-16 vs flexible warps; remote moment on a tube τ 0.36 %, twist 0.05 %, base takes −T; remote mass reaction (m_part + m) g; refusals; bearing on a bore). Bench (nightly): `torsion-remote` gated (UY 0.0003 %, SYZ 0.4 % fine), `remote-cantilever` and `bearing-plate` tracked. With #157: soft springs work with remote loads (springs on coupled nodes go through `scatter_coupled`); inertia relief with a rigid remote load is refused (its load is on the point). Citations (Cook et al. ch. 9, Abaqus / Nastran coupling definitions, the cosine bearing model) to be checked.
 - M6: orthotropic materials in the solver (#158). New module `simplesim-solver/src/orthotropic.rs`: `material_stiffness` (inverse of `core::orthotropic::compliance`, normal block by Gauss–Jordan; shears G12 → xy, G23 → yz, G13 → zx), `rotate` (fourth-order tensor rotation = Bond transformation; Voigt with engineering shear so D_IJ = C_ijkl), `elasticity_3d`, `elasticity_for_2d` (rotated into (u, v, n); plane strain / axisymmetric take the [uu, vv, nn, uv] rows and columns, plane stress the inverse of the in-plane compliance block; refused unless a material direction is within 1e-6 of the normal / hoop direction), `ORTHOTROPIC_CRITERIA_NOTE` (pub, added to `FeMesh.notes` of an orthotropic run). `SolveInput.material_orientation: Option<&MaterialOrientation>` (None = default; `run_with` passes the material cell's). The #151 orthotropic refusal is lifted (`unsupported::input_refusal(loads)`). Tests: unit (iso-as-ortho matrix in any orientation, uniaxial engineering strains along each tilted direction, rotation round trip, plane stress strains at 30°, 2D refusal), `tests/orthotropic.rs` (3D iso-as-ortho vs isotropic code 1e-9 Tet4/Tet10; uniaxial bar along directions 1, 2, 3 patch-grade; turned problem = aligned 1e-9; 2D plane stress at 30° in a tilted plane, iso-as-ortho for all three 2D kinds, axisymmetric rod; refusal; pure shear in the 1-2, 2-3 and 1-3 planes with three different G, aligned and tilted (non-symmetric R), γ = τ/G to 1e-13, a G13/G23 swap is caught; plane strain pull with in-plane axes at 30° against the hand result incl. σ_nn). The note is added once. With #155's strain: orthotropic plane stress takes its thickness strain from the section compliance (`plane_stress_nn_strain`, checked ε33 = −ν13σ11/E1 − ν23σ22/E2 to 1e-9). Bench: `MaterialSpec.orthotropic`, case `orthotropic-hole-2d` (nightly, tracked). Citations (Jones, Bond, Ting, Lekhnitskii) to be checked. Results tab itself has no note (the solve-checks hover, CLI `solve` and MCP `results_summary` show it).

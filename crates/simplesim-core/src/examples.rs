@@ -242,6 +242,7 @@ mod tests {
                 "shaft-torsion",
                 "pressure-tube",
                 "two-study-compare",
+                "nafems-le10",
                 "plate-2d",
                 "vessel-axisymmetric"
             ]

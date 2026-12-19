@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The seven example projects of milestone 8 (issue #214): the committed `examples/`
+//! The eight example projects of milestone 8 (issue #214): the committed `examples/`
 //! folder, the `examples build` command, and (nightly only) a real run of every example.
 //! Tests that need Gmsh are skipped with a note when it is missing, but fail when
 //! `SIMPLESIM_REQUIRE_GMSH=1`.
@@ -45,18 +45,19 @@ fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
 
-const IDS: [&str; 7] = [
+const IDS: [&str; 8] = [
     "bracket",
     "plate-with-hole",
     "shaft-torsion",
     "pressure-tube",
     "two-study-compare",
+    "nafems-le10",
     "plate-2d",
     "vessel-axisymmetric",
 ];
 
 #[test]
-fn the_list_has_the_seven_examples_in_order_with_their_kinds() {
+fn the_list_has_the_eight_examples_in_order_with_their_kinds() {
     let list = load_manifest(&shipped()).unwrap();
     let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, IDS);
@@ -69,6 +70,7 @@ fn the_list_has_the_seven_examples_in_order_with_their_kinds() {
             ExampleKind::Solid3d,
             ExampleKind::Solid3d,
             ExampleKind::Compare,
+            ExampleKind::Solid3d,
             ExampleKind::PlaneStress,
             ExampleKind::Axisymmetric,
         ]
@@ -427,4 +429,40 @@ fn the_tolerant_comparison_accepts_round_off_and_nothing_else() {
     ] {
         assert!(json_difference(&base, &changed, "p").is_some(), "{changed}");
     }
+}
+
+#[test]
+fn the_le10_example_holds_the_line_ee_in_z_only() {
+    let dir = shipped();
+    let list = load_manifest(&dir).unwrap();
+    let example = list.iter().find(|e| e.id == "nafems-le10").unwrap();
+    let project = simplesim_core::file::open(&example.file_path(&dir)).unwrap();
+    let study = &project.studies[0];
+    let fixtures = &project.fixture_cell(study.fixture_cell).unwrap().fixtures;
+    assert_eq!(fixtures.len(), 4);
+    let line: Vec<_> = fixtures
+        .iter()
+        .filter(|f| matches!(f.target, simplesim_core::Target::PartEdges { .. }))
+        .collect();
+    let [line] = line.as_slice() else {
+        panic!("one line support expected");
+    };
+    assert_eq!(
+        line.kind,
+        simplesim_core::FixtureKind::Displacement {
+            x: None,
+            y: None,
+            z: Some(0.0)
+        }
+    );
+    let simplesim_core::Target::PartEdges { part, edges } = &line.target else {
+        unreachable!()
+    };
+    let [edge] = edges.as_slice() else {
+        panic!("one edge expected");
+    };
+    // The outer ellipse at the mid-plane: its midpoint is on z = 0 and far from the centre.
+    let edge = project.part(*part).unwrap().edge(*edge).unwrap();
+    assert!(edge.midpoint.z.abs() < 1e-3);
+    assert!(edge.midpoint.x.hypot(edge.midpoint.y) > 2500.0);
 }

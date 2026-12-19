@@ -1,4 +1,4 @@
-//! `simplesim-cli examples build <out-dir>`: makes the seven example projects of
+//! `simplesim-cli examples build <out-dir>`: makes the eight example projects of
 //! milestone 8 and their list `examples.json`.
 //!
 //! Each example is a script in `examples/scripts/<id>.json` (the same steps `run`
@@ -22,7 +22,7 @@ struct Recipe {
 }
 
 /// The examples, in the order the Start page shows them.
-const RECIPES: [Recipe; 7] = [
+const RECIPES: [Recipe; 8] = [
     Recipe {
         id: "bracket",
         title: "Bracket",
@@ -52,6 +52,12 @@ const RECIPES: [Recipe; 7] = [
         title: "Steel or aluminium",
         summary: "The same bracket in steel and in aluminium, ready for Compare.",
         kind: ExampleKind::Compare,
+    },
+    Recipe {
+        id: "nafems-le10",
+        title: "NAFEMS LE10 thick plate",
+        summary: "The thick elliptic plate of the NAFEMS test LE10, pressed down by 1 MPa on its top face.",
+        kind: ExampleKind::Solid3d,
     },
     Recipe {
         id: "plate-2d",

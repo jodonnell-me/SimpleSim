@@ -1,0 +1,27 @@
+[
+  { "step": "import_step", "name": "Thick plate", "path": "../../../../verification/models/nafems_le10_split.step" },
+  {
+    "command": "add_material",
+    "material": {
+      "id": 0, "name": "Steel (E 210 GPa)", "youngs_modulus": 210000, "poisson_ratio": 0.3,
+      "density": 7.85e-9, "yield_strength": null, "ultimate_strength": null,
+      "notes": "The steel of the NAFEMS LE10 sheet: E = 210 GPa, nu = 0.3 (as in the benchmark case; docs/BENCHMARKS.md). Source of the sheet: The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990.",
+      "source": { "type": "user" }
+    }
+  },
+  { "command": "new_study", "name": "Thick plate under pressure", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+  { "command": "set_study_material", "study": 3, "material": 2 },
+  {
+    "command": "set_mesh_settings", "study": 3,
+    "settings": { "element": "quadratic", "size": { "type": "value", "size": 130 }, "min_size": null, "curvature": null, "controls": [] }
+  },
+  { "command": "add_fixture", "study": 3, "name": "No X movement on x = 0", "target": { "type": "faces", "part": 1, "faces": [5, 9] }, "kind": { "type": "roller" } },
+  { "command": "add_fixture", "study": 3, "name": "No Y movement on y = 0", "target": { "type": "faces", "part": 1, "faces": [3, 7] }, "kind": { "type": "roller" } },
+  { "command": "add_fixture", "study": 3, "name": "No X or Y movement on the outer face", "target": { "type": "faces", "part": 1, "faces": [6, 10] }, "kind": { "type": "displacement", "x": 0, "y": 0, "z": null } },
+  {
+    "step": "add_part_edge_fixture", "study": 3, "name": "No Z movement on the line EE'", "part": 1,
+    "curved_on_plane": { "normal": { "x": 0, "y": 0, "z": 1 }, "offset": 0, "centre": { "x": 0, "y": 0, "z": 0 }, "farthest": true },
+    "kind": { "type": "displacement", "x": null, "y": null, "z": 0 }
+  },
+  { "command": "add_load", "study": 3, "name": "Pressure 1 MPa on the top", "target": { "type": "faces", "part": 1, "faces": [2] }, "kind": { "type": "pressure", "value": 1 } }
+]

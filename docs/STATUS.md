@@ -7,6 +7,13 @@ _Last updated: 2026-12-19_
 GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with `simplesim-bridge.exe`).
 
+Bench time (#222): the pull-request test runs each case in its own `simplesim-bench run
+--level pr --case NAME --json FILE` process, 2–4 at a time (each process has its own Gmsh), and
+joins the reports; same records and gates as one run (tests
+`cases_side_by_side_give_the_same_records_as_one_run` and, by hand,
+`the_whole_pr_level_side_by_side_matches_one_run`). Here 64 s (loaded) / about 52 s (idle) →
+17.5 s (idle). The CLI and scoreboard keep one process (times stay comparable). No case moved
+to nightly; no band, reference or gate changed.
 Bridge fix (M8, after #213's flaky run): before a tool call on an older connection the bridge
 sends its own ping (`id: "simplesim-bridge-probe"`, answer not passed on); if that gets no
 answer it reconnects (replaying `initialize`) and sends the call there. The restart test was

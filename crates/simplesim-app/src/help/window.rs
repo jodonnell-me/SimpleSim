@@ -19,6 +19,10 @@ pub struct HelpState {
     query: String,
     /// True when the page just changed, so the page text scrolls to the top.
     scroll_top: bool,
+    /// True while the "Tours" entry is shown in place of a page.
+    tours: bool,
+    /// The tour the user asked for in the Tours list (the window handles it after drawing).
+    start_tour: Option<String>,
 }
 
 impl HelpState {
@@ -53,6 +57,17 @@ impl HelpState {
         self.open = true;
     }
 
+    /// Opens the window on the list of tours.
+    pub fn open_tours(&mut self) {
+        self.tours = true;
+        self.open = true;
+    }
+
+    /// True while the list of tours is shown in place of a page.
+    pub fn shows_tours(&self) -> bool {
+        self.tours
+    }
+
     /// Closes the window.
     pub fn close(&mut self) {
         self.open = false;
@@ -65,6 +80,7 @@ impl HelpState {
         }
         self.page = id.to_owned();
         self.scroll_top = true;
+        self.tours = false;
     }
 
     /// Goes back to the page before this one. Returns false when there is none.
@@ -100,6 +116,9 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     if !open {
         app.help.close();
     }
+    if let Some(id) = app.help.start_tour.take() {
+        crate::tour::start_from_help(app, &id);
+    }
 }
 
 pub(crate) fn body(state: &mut HelpState, ui: &mut Ui) {
@@ -115,6 +134,10 @@ pub(crate) fn body(state: &mut HelpState, ui: &mut Ui) {
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(4.0);
+            if state.query.trim().is_empty() && ui.selectable_label(state.tours, "Tours").clicked()
+            {
+                state.tours = true;
+            }
             ScrollArea::vertical()
                 .id_salt("help_list")
                 .auto_shrink([false, false])
@@ -123,13 +146,17 @@ pub(crate) fn body(state: &mut HelpState, ui: &mut Ui) {
                         ui.label(RichText::new("No page has these words.").weak());
                     }
                     for hit in &hits {
-                        if page_row(ui, hit, state.page() == hit.id) {
+                        if page_row(ui, hit, !state.tours && state.page() == hit.id) {
                             chosen = Some(hit.id.to_owned());
                         }
                     }
                 });
         });
     egui::CentralPanel::default().show(ui, |ui| {
+        if state.tours {
+            tours_list(state, ui);
+            return;
+        }
         ui.horizontal(|ui| {
             let back = ui
                 .add_enabled(
@@ -188,4 +215,32 @@ fn shorten(line: &str) -> String {
         let cut: String = line.chars().take(MAX).collect();
         format!("{}\u{2026}", cut.trim_end())
     }
+}
+
+/// The "Tours" entry: one row for each guided tour, with a button that starts it.
+fn tours_list(state: &mut HelpState, ui: &mut Ui) {
+    ui.label(RichText::new("Tours").weak());
+    ui.separator();
+    ui.label(
+        "A tour shows the main buttons of an example, one at a time. It changes nothing in \
+         your project. The Start page offers each tour when you open its example.",
+    );
+    ui.add_space(6.0);
+    ScrollArea::vertical()
+        .id_salt("help_tours")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for tour in crate::tour::all() {
+                ui.horizontal(|ui| {
+                    if ui.button("Show me").clicked() {
+                        state.start_tour = Some(tour.id.clone());
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&tour.title).strong());
+                        ui.label(RichText::new(&tour.summary).weak());
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        });
 }

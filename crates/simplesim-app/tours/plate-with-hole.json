@@ -1,0 +1,16 @@
+{
+  "id": "plate-with-hole",
+  "title": "Plate with a hole",
+  "summary": "A steel plate with a round hole, held at one end and pulled at the other.",
+  "steps": [
+    { "target": "viewport", "text": "This is a steel plate with a round hole. One end is held. The other end is pulled. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The plate is made of steel. Click here to see it or to change it." },
+    { "target": "menu.fixture", "text": "Fixture. The end on one side of the plate is fixed. It cannot move." },
+    { "target": "menu.load", "text": "Load. A force pulls on the opposite end of the plate. The pull is along the plate." },
+    { "target": "action.mesh", "text": "Mesh. The solver cuts the plate into small elements. Click Mesh to see them." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. Choose von Mises stress to see where the plate works hardest. A hole makes the stress higher next to the hole." },
+    { "target": "heads.max-min", "text": "Max/min. This button puts pins on the highest and the lowest value of the plot. Look for the highest value next to the hole." },
+    { "target": "heads.deformed", "text": "Deformed shape. This button shows the plate as it stretches. The movement is small, so the view makes it larger." }
+  ]
+}

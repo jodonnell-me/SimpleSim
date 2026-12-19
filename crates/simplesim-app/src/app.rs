@@ -127,6 +127,8 @@ pub struct SimpleSimApp {
     pub agent: crate::agent::AgentState,
     /// The help window and the page it shows.
     pub help: crate::help::HelpState,
+    /// The guided tour that runs now (not saved).
+    pub tour: crate::tour::TourState,
     /// True while the Settings window is open.
     pub settings_open: bool,
     /// Set once the user has chosen to close without saving.
@@ -155,6 +157,7 @@ impl SimpleSimApp {
         if let Some(path) = startup {
             app.open_path(&path);
         }
+        crate::tour::start_from_env(&mut app);
         app.start_agent_server(Some(cc.egui_ctx.clone()));
         app
     }
@@ -191,6 +194,7 @@ impl SimpleSimApp {
             recovered: Vec::new(),
             agent: crate::agent::AgentState::new(),
             help: Default::default(),
+            tour: Default::default(),
             settings_open: false,
             allow_close: false,
             last_title: String::new(),
@@ -608,6 +612,7 @@ impl eframe::App for SimpleSimApp {
             .default_size(self.settings.right_width)
             .show(ui, |ui| layout::right_panel::show(self, ui));
         self.settings.right_width = right.response.rect.width();
+        crate::ui_help::register(&ctx, crate::tour::RIGHT_PANEL, right.response.rect);
         layout::agent_toast::show(self, &ctx, right.response.rect);
 
         if self.settings.tree_style == TreeStyle::Panel {
@@ -622,10 +627,12 @@ impl eframe::App for SimpleSimApp {
             }
         }
 
-        egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
+        let view = egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
+        crate::ui_help::register(&ctx, crate::tour::VIEWPORT, view.response.rect);
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);
         crate::help::show(self, &ctx);
+        crate::tour::frame(self, &ctx);
         layout::settings_window::show(self, &ctx);
 
         self.dialogs(&ctx);

@@ -1,0 +1,14 @@
+{
+  "id": "two-study-compare",
+  "title": "Steel or aluminium",
+  "summary": "The same bracket in steel and in aluminium, ready for Compare.",
+  "steps": [
+    { "target": "viewport", "text": "This is the same bracket two times: one study in steel and one study in aluminium. This tour does not change your project." },
+    { "target": "study-manager", "text": "Studies. Each column is one study. Here you have the study Steel and the study Aluminium. Click a column to make it active." },
+    { "target": "action.material", "text": "Material. This is the only thing that is different. Each study has its own material. The fixture and the load are the same." },
+    { "target": "menu.load", "text": "Load. Both studies have the same force on the same pad. A fair comparison changes only one thing." },
+    { "target": "run.menu", "text": "Run menu. Open it and choose Run all studies that need a re-run. Both studies are solved, one after the other." },
+    { "target": "action.compare", "text": "Compare. After both runs, click Compare. The two studies show side by side with one color scale, so you can see the difference." },
+    { "target": "tab.results", "text": "Results. This tab shows the numbers of the active study. Make the other study active to see its numbers." }
+  ]
+}

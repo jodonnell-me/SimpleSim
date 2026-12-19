@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Guided tours:** every example has a short tour. A small box with an arrow points at one
+  button at a time and says what it is for (Next, Back, Close; Esc closes). A tour never waits
+  for you, changes nothing in your project and does not move the view. **Help** has a new
+  **Tours** entry that lists them.
 - **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
   the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
   the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button

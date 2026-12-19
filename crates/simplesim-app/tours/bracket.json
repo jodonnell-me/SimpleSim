@@ -1,0 +1,16 @@
+{
+  "id": "bracket",
+  "title": "Bracket",
+  "summary": "The main buttons, on a steel bracket held at its base and pushed down on one pad.",
+  "steps": [
+    { "target": "viewport", "text": "This is a steel bracket in the shape of an L. This tour shows you the main buttons. It does not change your project." },
+    { "target": "action.material", "text": "Material. The bracket is made of steel. Click here to see the material or to choose a different one." },
+    { "target": "menu.fixture", "text": "Fixture. A fixture holds the part. Here the base of the bracket is fixed: it cannot move. Open this menu to add other supports." },
+    { "target": "menu.load", "text": "Load. A force pushes down on one pad of the bracket. Open this menu to add other loads." },
+    { "target": "action.mesh", "text": "Mesh. The solver cuts the part into small elements. Click Mesh to make them. Run also makes them if they do not exist." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. The example is ready to run. You do not have to change anything first." },
+    { "target": "menu.plot", "text": "Plot. After the run, choose here what the colors show, for example the stress or the movement." },
+    { "target": "tab.results", "text": "Results. This tab shows the plots and the numbers of the last run. The color bar tells you which color is which value." },
+    { "target": "tab.agent", "text": "Agent. Connect an AI program here, for example Claude. It can read your project and suggest changes. You decide which changes to apply." }
+  ]
+}

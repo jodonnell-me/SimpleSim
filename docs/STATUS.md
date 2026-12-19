@@ -67,6 +67,22 @@ starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run 
 New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
 `Document::{session(), session_mut()}`.
 
+M7 #190 (in-app tool set, no transport yet): `simplesim_mcp::live`. `trait LiveHost {
+project(&self) -> &Project; can_undo_redo(&self) -> (bool, bool); assistant(&mut self) ->
+&mut Assistant; results(&self, StudyId) -> Option<(&RunResults, bool /*fresh*/)>;
+active_study(&self) -> Option<StudyId>; file_name(&self) -> Option<String>;
+view_picture(&mut self) -> PictureReply }`; `enum PictureReply { Ready(Result<Vec<u8>,
+String>), Later(Receiver<Result<Vec<u8>, String>>) }`; `LiveSession::{new(), client_name(),
+handle_line(&mut self, &mut dyn LiveHost, &str) -> Option<LiveReply>, picture_reply(&Value,
+Result<Vec<u8>, String>) -> String}`; `enum LiveReply { Now(String), WaitPicture { picture:
+Receiver<…>, id: Value } }`; `live::definitions()`, `live::initialize_result(&Value)`,
+`live::INSTRUCTIONS` (for the bridge when the window is closed); `MemoryHost` (a `LiveHost`
+in memory: `session`, `assistant`, `results`, `active`, `file`, `picture`, `picture_later`)
+for tests. The JSON-RPC layer is shared with the headless `Server` (`protocol::Dispatch`);
+headless tools are split into "arguments → command" (`fixture_command`, `load_command`,
+`material_choice`, `orientation_command`, …) used by both. Base64 encoder in
+`simplesim-mcp/src/base64.rs`. Tool table: docs/MCP.md "In the app".
+
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
 (`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,

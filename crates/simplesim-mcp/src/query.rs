@@ -4,7 +4,7 @@
 //! unit; inside SimpleSim everything is mm, N, MPa.
 
 use crate::tools::{
-    State, ToolResult, present, quantity_schema, study_id, study_schema, tool, vector_schema,
+    Reader, ToolResult, present, quantity_schema, study_id, study_schema, tool, vector_schema,
 };
 use crate::units::{quantity, shown, shown_vec, vector};
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ pub(crate) fn definitions() -> Vec<Value> {
 }
 
 /// Runs one tool of this module; `None` if `name` is not one of them.
-pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> Option<ToolResult> {
+pub(crate) fn call(state: &dyn Reader, name: &str, args: &Value) -> Option<ToolResult> {
     Some(match name {
         "sample_points" => tool_sample_points(state, args),
         "sample_path" => tool_sample_path(state, args),
@@ -171,7 +171,7 @@ fn sample_row(
     row
 }
 
-fn tool_sample_points(state: &mut State, args: &Value) -> ToolResult {
+fn tool_sample_points(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let field = field_arg(args)?;
     let points = point_list(args, "points")?
@@ -207,7 +207,7 @@ fn tool_sample_points(state: &mut State, args: &Value) -> ToolResult {
     ))
 }
 
-fn tool_sample_path(state: &mut State, args: &Value) -> ToolResult {
+fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let field = field_arg(args)?;
     let count = count_arg(args, "count", 50)?;
@@ -254,7 +254,7 @@ fn tool_sample_path(state: &mut State, args: &Value) -> ToolResult {
     ))
 }
 
-fn tool_section_forces(state: &mut State, args: &Value) -> ToolResult {
+fn tool_section_forces(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let a = point_arg(args, "start", "the start")?;
     let b = point_arg(args, "end", "the end")?;
@@ -309,7 +309,7 @@ fn tool_section_forces(state: &mut State, args: &Value) -> ToolResult {
     Ok((message, json!({"stations": rows, "note": note})))
 }
 
-fn tool_hot_spots(state: &mut State, args: &Value) -> ToolResult {
+fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let field = field_arg(args)?;
     let count = count_arg(args, "count", 5)?;

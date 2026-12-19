@@ -9,8 +9,8 @@ can set up and run studies. MCP is a standard way for an assistant to call tools
   **read** everything and **suggest** changes. Suggestions appear as pending changes in the
   Agent tab with a ghost preview; the user clicks Apply or Reject. A run is a suggestion
   too: the assistant asks, and the run starts only after Apply (owner decision 2026-12-19).
-  The assistant may also ask for a picture of the 3D view and move the view (camera, plot,
-  section, iso/clip) without approval; these change nothing in the project.
+  The assistant may also ask for a picture of the 3D view (read-only). It cannot move the
+  view (camera, plot, section, iso/clip): only the user does that.
 
 Nothing listens on the network. The headless server talks over the program's standard input
 and output only (CLAUDE.md rule 7).

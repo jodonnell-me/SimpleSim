@@ -321,10 +321,9 @@ they differ, this text wins.
   the AI asks for is also a suggestion ("Run study 'Bracket'") and starts only after Apply.
   New suggestions show a badge on the tab and a small toast; nothing pops open.
 - **Log:** applied AI changes in order, each with Undo (normal undo steps).
-- **3D view:** the AI can ask for a picture of the current view and can move the view (camera
-  to a point, face or hot spot; plot; section; deformed shape; iso/clip) without asking,
-  because that changes nothing in the project. Each move shows in the log ("Claude turned
-  the view to hot spot 1") with **Back to my view**. The window is never resized or moved.
+- **3D view:** the AI can ask for a picture of the current view (read-only). It cannot move
+  the view: the camera, plot, section, deformed shape and iso/clip change only when the user
+  changes them (owner decision 2026-12-19).
 - **Questions for the AI:** right-click → **Ask AI about this** adds the item (with its
   details) to this list, which the AI can read, and copies a ready-made question to the
   clipboard ("Copied — paste it into Claude").

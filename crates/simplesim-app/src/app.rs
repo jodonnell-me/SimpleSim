@@ -125,6 +125,8 @@ pub struct SimpleSimApp {
     /// The AI assistant: suggestions, their log, questions and connected programs (not
     /// saved in the project).
     pub agent: crate::agent::AgentState,
+    /// The help window and the page it shows.
+    pub help: crate::help::HelpState,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -186,6 +188,7 @@ impl SimpleSimApp {
             recovery: crate::recovery::Recovery::disabled(),
             recovered: Vec::new(),
             agent: crate::agent::AgentState::new(),
+            help: Default::default(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -364,7 +367,7 @@ impl SimpleSimApp {
     }
 
     /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y, and the view cube (Space) and shortcut box (S).
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         // While a question or message is on screen, the shortcuts must not act behind it.
         if self.confirm.is_some() || self.error.is_some() {
             return;
@@ -386,6 +389,9 @@ impl SimpleSimApp {
         }
         if take(Key::Y) {
             self.redo();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
+            self.open_help(crate::help::FIRST_PAGE);
         }
         crate::view_cube::handle_keys(self, ctx);
         crate::shortcut_box::handle_keys(self, ctx);
@@ -613,6 +619,7 @@ impl eframe::App for SimpleSimApp {
         egui::CentralPanel::no_frame().show(ui, |ui| layout::viewport::show(self, ui));
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);
+        crate::help::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();

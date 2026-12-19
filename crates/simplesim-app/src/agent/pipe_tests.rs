@@ -144,12 +144,19 @@ fn talk<T: Send + 'static>(
         std::thread::sleep(Duration::from_millis(2));
         assert!(Instant::now() < deadline, "the conversation took too long");
     }
-    // Disconnects arrive a moment later.
-    for _ in 0..20 {
-        app.agent_pump(None);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    app.agent_pump(None);
     handle.join().unwrap()
+}
+
+/// Pumps the app until `done` holds (disconnects arrive a moment after the program
+/// leaves), failing after 10 s.
+fn pump_until(app: &mut SimpleSimApp, what: &str, done: impl Fn(&SimpleSimApp) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(app) {
+        app.agent_pump(None);
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(Instant::now() < deadline, "timed out waiting: {what}");
+    }
 }
 
 // 1. initialize and tools/list over the pipe; the program shows in the client list.
@@ -176,8 +183,9 @@ fn initialize_and_tools_list_over_the_pipe() {
     );
     assert_eq!(app.agent.status().text(), "Claude connected");
     drop(held);
-    talk(&mut app, || ());
-    assert!(app.agent.clients.is_empty());
+    pump_until(&mut app, "the program leaves the list", |a| {
+        a.agent.clients.is_empty()
+    });
     assert_eq!(app.agent.status().text(), "No AI connected");
 }
 
@@ -333,28 +341,39 @@ fn calling_every_tool_leaves_the_view_alone() {
     let before = app.view.fingerprint();
     let plot_before = app.results.plots().current();
     let project_before = app.doc.project().clone();
-    let called = talk(&mut app, move || {
+    let (mut client, tools) = talk(&mut app, move || {
         let mut c = Client::connect(&name);
         c.initialize("claude-code");
         let list = c.request("tools/list", json!({}));
-        let mut called = Vec::new();
-        for t in list["result"]["tools"].as_array().unwrap() {
-            let tool = t["name"].as_str().unwrap().to_string();
-            c.tool(&tool, arguments(&tool));
-            called.push(tool);
-        }
-        called
+        let tools: Vec<String> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        (c, tools)
     });
-    assert_eq!(called.len(), simplesim_mcp::live::definitions().len());
-    assert!(called.iter().any(|t| t == "view_picture"));
-    assert_eq!(app.view.fingerprint(), before, "a tool moved the view");
-    assert_eq!(app.results.plots().current(), plot_before);
-    assert_eq!(
-        app.doc.project(),
-        &project_before,
-        "a tool changed the project"
-    );
-    assert!(!app.run.is_running());
+    assert_eq!(tools.len(), simplesim_mcp::live::definitions().len());
+    assert!(tools.iter().any(|t| t == "view_picture"));
+    for tool in &tools {
+        let name = tool.clone();
+        client = talk(&mut app, move || {
+            client.tool(&name, arguments(&name));
+            client
+        });
+        assert_eq!(app.view.fingerprint(), before, "{tool} moved the view");
+        assert_eq!(
+            app.results.plots().current(),
+            plot_before,
+            "{tool} changed the plot"
+        );
+        assert_eq!(
+            app.doc.project(),
+            &project_before,
+            "{tool} changed the project"
+        );
+        assert!(!app.run.is_running(), "{tool} started a run");
+    }
 }
 
 // 7. Several programs, a program that drops mid-call, a junk line.
@@ -405,7 +424,9 @@ fn two_programs_a_dropped_call_and_junk_do_not_stop_the_window() {
         assert_eq!(ping["result"], json!({}));
     });
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(app.agent.clients.is_empty());
+    pump_until(&mut app, "every program leaves the list", |a| {
+        a.agent.clients.is_empty()
+    });
 }
 
 #[test]

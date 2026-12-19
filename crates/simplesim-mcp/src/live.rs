@@ -593,6 +593,12 @@ pub fn offline_reply(line: &str) -> Option<String> {
 /// A tool error for `line` saying SimpleSim is busy (the window did not answer in time);
 /// `None` if `line` needs no reply.
 pub fn busy_reply(line: &str) -> Option<String> {
+    tool_error_reply(line, BUSY)
+}
+
+/// A `tools/call`-style error result with `message` for the request in `line` (its id,
+/// or null); `None` if `line` needs no reply.
+pub fn tool_error_reply(line: &str, message: &str) -> Option<String> {
     if !expects_reply(line) {
         return None;
     }
@@ -601,8 +607,18 @@ pub fn busy_reply(line: &str) -> Option<String> {
         .and_then(|v| v.get("id").cloned())
         .filter(|id| id.is_string() || id.is_number())
         .unwrap_or(Value::Null);
-    let result = protocol::tool_result(Err(BUSY.into()));
+    let result = protocol::tool_result(Err(message.into()));
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())
+}
+
+/// True for a request that changes nothing in the window whatever it is (so it may be
+/// sent again): `initialize`, `ping`, `tools/list` and notifications. Tool calls are not:
+/// a suggestion sent twice would show twice.
+pub fn is_safe_to_resend(line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+        return true;
+    };
+    !matches!(v.get("method").and_then(Value::as_str), Some(m) if m == "tools/call")
 }
 
 /// The reply to a line that is not valid text (UTF-8).

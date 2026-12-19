@@ -34,22 +34,36 @@ impl Connection {
     }
 
     /// Sends one line; reads one reply line if one is due.
-    fn exchange(&mut self, line: &str, expect_reply: bool) -> io::Result<Option<String>> {
-        writeln!(self.writer, "{}", line.trim_end())?;
-        self.writer.flush()?;
+    fn exchange(&mut self, line: &str, expect_reply: bool) -> Result<Option<String>, Failure> {
+        writeln!(self.writer, "{}", line.trim_end())
+            .and_then(|()| self.writer.flush())
+            .map_err(Failure::NotSent)?;
         if !expect_reply {
             return Ok(None);
         }
         let mut reply = String::new();
-        if self.reader.read_line(&mut reply)? == 0 {
-            return Err(io::Error::new(
+        match self.reader.read_line(&mut reply) {
+            Ok(0) => Err(Failure::NoAnswer(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "SimpleSim closed the connection.",
-            ));
+            ))),
+            Ok(_) => Ok(Some(reply.trim_end().to_string())),
+            Err(e) => Err(Failure::NoAnswer(e)),
         }
-        Ok(Some(reply.trim_end().to_string()))
     }
 }
+
+/// How an exchange failed.
+enum Failure {
+    /// Writing failed: the window never got the line, so it may be sent again.
+    NotSent(io::Error),
+    /// The line went out but no answer came back: the window may have acted on it.
+    NoAnswer(io::Error),
+}
+
+/// The reply to a tool call the window may have received but did not answer.
+pub const CLOSED_BEFORE_ANSWER: &str =
+    "SimpleSim closed before it answered. Check list_suggestions, then try again.";
 
 /// The bridge's state between lines.
 struct Bridge {
@@ -60,8 +74,12 @@ struct Bridge {
 }
 
 impl Bridge {
-    /// Passes `line` to the window, connecting (again) if needed. One retry on a fresh
-    /// connection when the old one turns out to be gone.
+    /// Passes `line` to the window, connecting (again) if needed. If the old connection
+    /// turns out to be gone, the line is sent once more on a fresh one, but only when the
+    /// window cannot have acted on it: it was not sent at all, or it changes nothing
+    /// (`initialize`, `ping`, `tools/list`). A tool call that went out without an answer
+    /// gets [`CLOSED_BEFORE_ANSWER`] instead, so a suggestion is never made twice.
+    /// `Err` means no window: answer offline.
     fn forward(&mut self, line: &str) -> io::Result<Option<String>> {
         let expect = live::expects_reply(line);
         let mut last_error = None;
@@ -71,7 +89,9 @@ impl Bridge {
                 if let Some(init) = &self.initialize
                     && !live::is_initialize(line)
                 {
-                    c.exchange(init, true)?;
+                    c.exchange(init, true).map_err(|f| match f {
+                        Failure::NotSent(e) | Failure::NoAnswer(e) => e,
+                    })?;
                 }
                 eprintln!("simplesim-bridge: connected to SimpleSim");
                 self.connection = Some(c);
@@ -81,7 +101,12 @@ impl Bridge {
             };
             match c.exchange(line, expect) {
                 Ok(reply) => return Ok(reply),
-                Err(e) => {
+                Err(Failure::NoAnswer(e)) if !live::is_safe_to_resend(line) => {
+                    eprintln!("simplesim-bridge: SimpleSim closed before it answered ({e})");
+                    self.connection = None;
+                    return Ok(live::tool_error_reply(line, CLOSED_BEFORE_ANSWER));
+                }
+                Err(Failure::NotSent(e) | Failure::NoAnswer(e)) => {
                     eprintln!("simplesim-bridge: lost SimpleSim ({e})");
                     self.connection = None;
                     last_error = Some(e);

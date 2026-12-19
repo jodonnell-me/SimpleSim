@@ -126,7 +126,9 @@ Windows named pipe `\\.\pipe\simplesim-<user>` (`pipe/windows.rs`, `windows-sys`
 for the current user only, `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`;
 the only `unsafe` outside Gmsh). One request at a time per connection (both ends read and
 write in turn). `simplesim_mcp::live::{expects_reply, is_initialize, offline_reply,
-busy_reply, not_text_reply, NOT_OPEN, BUSY}`. New crate `simplesim-bridge` (binary
+busy_reply, tool_error_reply, is_safe_to_resend, not_text_reply, NOT_OPEN, BUSY}`. A tool call
+that reached the window but got no answer is never resent: the bridge replies
+`simplesim_bridge::CLOSED_BEFORE_ANSWER` (only initialize / ping / tools/list are resent). New crate `simplesim-bridge` (binary
 `simplesim-bridge`, `--version`; `simplesim_bridge::run(input, output, pipe_name)`): forwards
 stdin lines to the pipe; with SimpleSim closed answers initialize / ping / tools/list itself
 and tool calls with "SimpleSim is not open…"; reconnects per message and replays

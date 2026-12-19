@@ -165,3 +165,92 @@ fn it_passes_lines_both_ways_and_survives_a_restart_of_simplesim() {
     assert_eq!(text(&call)["message"], live::NOT_OPEN);
     bridge.finish();
 }
+
+/// A window that, on its first connection, answers `answered` lines, then reads one more
+/// and drops that connection without answering (as if it failed while working on it). It
+/// keeps listening: its second connection is answered normally for `then` lines. Returns
+/// the lines of each connection.
+fn window_that_drops_a_call(
+    mut listener: Listener,
+    answered: usize,
+    then: usize,
+) -> std::thread::JoinHandle<(Vec<String>, Vec<String>)> {
+    std::thread::spawn(move || {
+        let mut host = MemoryHost::new(Project::new("Bridge test"));
+        let mut serve = |limit: usize, drop_last: bool| {
+            let stream = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut session = LiveSession::new();
+            let mut got = Vec::new();
+            while got.len() < limit {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                got.push(line.trim().to_string());
+                if drop_last && got.len() == limit {
+                    break;
+                }
+                if let Some(LiveReply::Now(reply)) = session.handle_line(&mut host, &line) {
+                    writeln!(writer, "{reply}").unwrap();
+                    writer.flush().unwrap();
+                }
+            }
+            got
+        };
+        let first = serve(answered + 1, true);
+        let second = serve(then, false);
+        (first, second)
+    })
+}
+
+#[test]
+fn a_tool_call_the_window_got_but_did_not_answer_is_not_sent_twice() {
+    let name = unique("midcall");
+    let window = window_that_drops_a_call(Listener::bind(&name).unwrap(), 1, 2);
+    let mut bridge = Bridge::start(&name);
+    bridge.ask(initialize(1));
+    let suggest = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "apply_command", "arguments": {"reason": "r",
+            "command": {"command": "set_project_name", "name": "Twice?"}}}});
+    let reply = bridge.ask(suggest);
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(
+        text(&reply)["message"],
+        simplesim_bridge::CLOSED_BEFORE_ANSWER
+    );
+
+    // The next call reaches the window on a new connection, which never sees the
+    // unanswered one again.
+    let status = bridge.ask(tool(3, "app_status"));
+    assert_eq!(status["result"]["isError"], false, "{status}");
+    let (first, second) = window.join().unwrap();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(first[1].contains("Twice?"));
+    assert!(live::is_initialize(&second[0]), "{second:?}");
+    assert!(second[1].contains("app_status"), "{second:?}");
+    assert!(
+        !second.iter().any(|l| l.contains("Twice?")),
+        "sent twice: {second:?}"
+    );
+    bridge.finish();
+}
+
+#[test]
+fn a_request_that_changes_nothing_is_sent_again_after_a_lost_answer() {
+    let name = unique("safe");
+    let window = window_that_drops_a_call(Listener::bind(&name).unwrap(), 1, 2);
+    let mut bridge = Bridge::start(&name);
+    bridge.ask(initialize(1));
+    let reply = bridge.ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["result"]["tools"], json!(live::definitions()));
+    let (first, second) = window.join().unwrap();
+    assert!(first[1].contains("tools/list"));
+    // Sent again on the new connection, after the replayed initialize.
+    assert!(live::is_initialize(&second[0]), "{second:?}");
+    assert!(second[1].contains("tools/list"), "{second:?}");
+    bridge.finish();
+}

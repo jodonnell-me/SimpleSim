@@ -61,7 +61,7 @@ fn a_script_sets_an_orthotropic_material_its_direction_and_the_solver_setting() 
     );
 
     let p = simplesim_core::file::open(&file).unwrap();
-    assert_eq!(p.format_version, 4);
+    assert_eq!(p.format_version, simplesim_core::FORMAT_VERSION);
     let m = &p.materials[0];
     assert_eq!((m.youngs_modulus, m.poisson_ratio), (11_000.0, 0.37));
     let o = &p.material_cells[0].orientation;

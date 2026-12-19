@@ -201,6 +201,7 @@ fn document_with(name: &str, solid: &simplesim_mesh::Solid) -> (Document, Part, 
             name: name.trim_end_matches(".step").into(),
             step: simplesim_core::StepFile::new(name, bytes),
             faces: imported.faces,
+            edges: Vec::new(),
         })
         .unwrap();
     let part = doc

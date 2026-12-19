@@ -461,6 +461,7 @@ fn box_project(dir: &Path, quadratic: bool) -> PathBuf {
             name: "Box".into(),
             step: StepFile::new("box.step", bytes),
             faces: part.faces.clone(),
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],

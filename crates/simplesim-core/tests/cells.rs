@@ -80,6 +80,7 @@ fn world() -> W {
         name: "Bracket".into(),
         step: StepFile::new("bracket.step", b"x".to_vec()),
         faces: vec![face(1), face(2)],
+        edges: Vec::new(),
     })
     .unwrap();
     s.apply(Command::AddMaterial { material: steel() }).unwrap();
@@ -487,6 +488,7 @@ fn three_d_cells_must_match_the_part() {
             name: "Other".into(),
             step: StepFile::new("other.step", b"y".to_vec()),
             faces: vec![face(1)],
+            edges: Vec::new(),
         })
         .unwrap();
     let other = PartId(o.created[0]);

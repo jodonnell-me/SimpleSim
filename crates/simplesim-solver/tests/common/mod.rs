@@ -39,7 +39,7 @@ fn rnd(state: &mut u64) -> f64 {
 /// to that fraction of the cell size (boundary nodes stay on the box faces).
 pub fn box_mesh(size: [f64; 3], cells: [usize; 3], quadratic: bool, distort: f64) -> FeMesh {
     let [nx, ny, nz] = cells;
-    let idx = |i: usize, j: usize, k: usize| (k * (ny + 1) + j) * (nx + 1) + i;
+    let idx = move |i: usize, j: usize, k: usize| (k * (ny + 1) + j) * (nx + 1) + i;
     let h = [
         size[0] / nx as f64,
         size[1] / ny as f64,
@@ -150,16 +150,84 @@ pub fn box_mesh(size: [f64; 3], cells: [usize; 3], quadratic: bool, distort: f64
             mid.push(m);
         }
     }
+    let edge_lines = box_edge_lines(idx, cells);
     let mesh = FeMesh {
         nodes,
         tets,
         mid,
         face_tris,
+        edge_lines,
         notes: Vec::new(),
         ..Default::default()
     };
     mesh.validate().unwrap();
     mesh
+}
+
+/// The twelve edges of the box, as `(id, free axis, the two fixed coordinates)`: along X
+/// 1 (y=0, z=0), 2 (y=W, z=0), 3 (y=0, z=H), 4 (y=W, z=H); along Y 5 (x=0, z=0),
+/// 6 (x=L, z=0), 7 (x=0, z=H), 8 (x=L, z=H); along Z 9 (x=0, y=0), 10 (x=L, y=0),
+/// 11 (x=0, y=W), 12 (x=L, y=W). The fixed coordinates are 0 or 1 (start or end).
+pub const BOX_EDGES: [(u32, usize, [usize; 2]); 12] = [
+    (1, 0, [0, 0]),
+    (2, 0, [1, 0]),
+    (3, 0, [0, 1]),
+    (4, 0, [1, 1]),
+    (5, 1, [0, 0]),
+    (6, 1, [1, 0]),
+    (7, 1, [0, 1]),
+    (8, 1, [1, 1]),
+    (9, 2, [0, 0]),
+    (10, 2, [1, 0]),
+    (11, 2, [0, 1]),
+    (12, 2, [1, 1]),
+];
+
+/// The other two axes of `axis`, in order.
+fn others(axis: usize) -> [usize; 2] {
+    match axis {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    }
+}
+
+/// Mesh segments along the twelve box edges ([`BOX_EDGES`]), between neighbouring grid
+/// corners (every cell edge is an edge of the Kuhn split's tetrahedra).
+fn box_edge_lines(
+    idx: impl Fn(usize, usize, usize) -> usize,
+    cells: [usize; 3],
+) -> BTreeMap<PartEdgeId, Vec<[usize; 2]>> {
+    let mut out = BTreeMap::new();
+    for (id, axis, at) in BOX_EDGES {
+        let [a, b] = others(axis);
+        let mut segs = Vec::new();
+        for step in 0..cells[axis] {
+            let mut c0 = [0usize; 3];
+            c0[a] = at[0] * cells[a];
+            c0[b] = at[1] * cells[b];
+            c0[axis] = step;
+            let mut c1 = c0;
+            c1[axis] = step + 1;
+            segs.push([idx(c0[0], c0[1], c0[2]), idx(c1[0], c1[1], c1[2])]);
+        }
+        out.insert(PartEdgeId(id), segs);
+    }
+    out
+}
+
+/// A fixture of `kind` on box edges ([`BOX_EDGES`] ids).
+pub fn edge_fixture(name: &str, part: PartId, edges: &[u32], kind: FixtureKind) -> Fixture {
+    Fixture {
+        id: FixtureId(1),
+        name: name.into(),
+        suppressed: false,
+        target: Target::PartEdges {
+            part,
+            edges: edges.iter().map(|e| PartEdgeId(*e)).collect(),
+        },
+        kind,
+    }
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -337,6 +405,8 @@ pub fn tube_mesh(
         }
         mesh.face_tris.remove(&FaceId(3));
         mesh.face_tris.remove(&FaceId(4));
+        // The box's edges are not edges of the tube.
+        mesh.edge_lines.clear();
         for tris in mesh.face_tris.values_mut() {
             for t in tris.iter_mut() {
                 *t = t.map(remap);

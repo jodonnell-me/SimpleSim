@@ -54,6 +54,7 @@ fn bar_study() -> (Session, StudyId, PartId) {
             name: "Bar".into(),
             step: StepFile::new("bar.step", b"STEP".to_vec()),
             faces,
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0],

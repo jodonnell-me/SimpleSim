@@ -257,6 +257,7 @@ fn app_with_studies() -> (SimpleSimApp, StudyId, StudyId, StudyId, StudyId) {
                 name: name.into(),
                 step: StepFile::new(format!("{name}.step"), name.as_bytes().to_vec()),
                 faces: vec![],
+                edges: Vec::new(),
             })
             .unwrap();
         PartId(out.created[0])
@@ -348,6 +349,7 @@ fn box_app() -> (SimpleSimApp, StudyId, LoadId, Target) {
                 name: "Box".into(),
                 step: StepFile::new("box.step", bytes),
                 faces: part.faces.clone(),
+                edges: Vec::new(),
             })
             .unwrap()
             .created[0],

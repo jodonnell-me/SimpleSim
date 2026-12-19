@@ -62,6 +62,7 @@ pub fn nafems_le1_2d() -> Case {
         level: Level::Pr,
         fine_level: Level::Pr,
         extra_constraints: None,
+        part_edge_fixtures: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: 100.0 },
             section: SectionSpec {

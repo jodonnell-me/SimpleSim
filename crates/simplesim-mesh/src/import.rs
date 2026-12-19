@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Axis, Face, FaceId, FaceKind, Vec3};
+use simplesim_core::{Axis, Face, FaceId, FaceKind, PartEdge, PartEdgeId, Vec3};
 
 use crate::MeshError;
 use crate::fit::{
-    FingerprintInput, V, add, cross, dot, fingerprint, fit_cylinder, fit_sphere, norm, scale, sub,
-    unit,
+    EdgeFingerprintInput, FingerprintInput, V, add, cross, dot, edge_fingerprint, fingerprint,
+    fit_cylinder, fit_sphere, norm, scale, sub, unit,
 };
 use crate::session::Session;
 
@@ -19,6 +19,9 @@ use crate::session::Session;
 pub struct ImportedPart {
     /// One entry per CAD face; the face id is Gmsh's surface tag.
     pub faces: Vec<Face>,
+    /// One entry per CAD edge (curve); the edge id is Gmsh's curve tag, as in
+    /// [`topology`](crate::topology) and the volume mesh's `edge_lines`.
+    pub edges: Vec<PartEdge>,
     /// Coarse triangulated surface for drawing and picking.
     pub display: DisplayMesh,
 }
@@ -40,6 +43,9 @@ pub struct ImportedPart {
 ///   neither (their radius varies and the fit is not implemented), so both are `None`;
 /// * `fingerprint`: kind, area, centroid and normal / axis / radius rounded to 1e-6
 ///   relative, so re-importing the same file gives the same text.
+///
+/// Edge facts (see [`part_edge_facts`]): kind, exact length, ends, the point halfway
+/// along the parameter range and a fingerprint.
 pub fn import_cad(file_name: &str, bytes: &[u8]) -> Result<ImportedPart, MeshError> {
     let ext = cad_extension(file_name, bytes)?;
     let file = TempFile::write(&ext, bytes)?;
@@ -206,6 +212,7 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
         add_face_to_display(&mut display, id, &tris);
         faces.push(face);
     }
+    let edges = part_edge_facts(s, diag)?;
     for (_, curve) in s.entities(1)? {
         let seg: Vec<[usize; 2]> = s
             .element_nodes(1, curve)?
@@ -224,7 +231,57 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
             }
         }
     }
-    Ok(ImportedPart { faces, display })
+    Ok(ImportedPart {
+        faces,
+        edges,
+        display,
+    })
+}
+
+/// The CAD edges (curves) of the model open in `s`, with the facts stored in
+/// `Part::edges`:
+/// * `id`: Gmsh's curve tag;
+/// * `kind`: a straight line (`gmsh/model/getType` "Line"), an arc or full circle (65
+///   samples on one circle, the Measure tool's test), or any other curve;
+/// * `length`: OpenCASCADE's exact length (`gmsh/model/occ/getMass`);
+/// * `start`, `end`, `midpoint`: the curve at the start, end and middle of its
+///   parameter range (`gmsh/model/getValue`);
+/// * `fingerprint`: kind, length, midpoint and both ends (in either order) rounded to
+///   1e-6 of the part's diagonal `diag`, as for section edges.
+pub(crate) fn part_edge_facts(s: &mut Session, diag: f64) -> Result<Vec<PartEdge>, MeshError> {
+    let mut out = Vec::new();
+    for (_, tag) in s.entities(1)? {
+        let cad = crate::measure::read_edge(s, tag)?;
+        let (t0, t1) = s.curve_bounds(tag)?;
+        let pts = s.curve_points(tag, &[t0, t1, 0.5 * (t0 + t1)])?;
+        let [start, end, midpoint] = pts.as_slice() else {
+            return Err(MeshError::Gmsh(format!(
+                "the CAD reader gave no points on edge {tag}"
+            )));
+        };
+        let kind = match cad.kind {
+            crate::measure::EdgeKind::Line => simplesim_core::EdgeKind::Line,
+            crate::measure::EdgeKind::Circle => simplesim_core::EdgeKind::Arc,
+            crate::measure::EdgeKind::Other => simplesim_core::EdgeKind::Other,
+        };
+        let fingerprint = edge_fingerprint(&EdgeFingerprintInput {
+            kind,
+            length: cad.length,
+            midpoint: *midpoint,
+            ends: [*start, *end],
+            scale: diag,
+        });
+        out.push(PartEdge {
+            id: PartEdgeId(tag as u32),
+            kind,
+            length: cad.length,
+            start: v3(*start),
+            end: v3(*end),
+            midpoint: v3(*midpoint),
+            fingerprint,
+        });
+    }
+    Ok(out)
 }
 
 /// The face's surface triangles (corner coordinates), wound counter-clockwise seen from

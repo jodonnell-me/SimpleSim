@@ -53,6 +53,7 @@ fn world() -> World {
             name: "Bracket".into(),
             step: StepFile::new("bracket.step", b"x".to_vec()),
             faces: vec![face(1), face(2)],
+            edges: Vec::new(),
         })
         .unwrap()
         .created[0];

@@ -83,15 +83,47 @@ fn a_saved_2d_case_opens_with_its_section_and_edge_setup() {
 
 #[test]
 fn a_case_with_a_bench_only_support_is_refused() {
+    // NAFEMS LE3 pins two points with bench-only constraints, which a project cannot hold.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("le3.ssim");
+    let case = cases::nafems_le3();
+    assert!(case.extra_constraints.is_some());
+    let err = save_case(&case, &path, ElementOrder::Quadratic, SizeLabel::Coarse).unwrap_err();
+    assert!(err.contains("bench-only support"), "{err}");
+    assert!(!path.exists());
+}
+
+/// NAFEMS LE10 holds its line EE' with an app support on the CAD edge (file format 5),
+/// so it now saves; the saved file holds that edge fixture and the part's edges.
+#[test]
+fn le10_saves_with_its_line_support_on_the_edge() {
+    use simplesim_core::{FixtureKind, Target};
+    if !gmsh() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("le10.ssim");
-    let err = save_case(
+    save_case(
         &cases::nafems_le10(),
         &path,
         ElementOrder::Quadratic,
         SizeLabel::Coarse,
     )
-    .unwrap_err();
-    assert!(err.contains("line support"), "{err}");
-    assert!(!path.exists());
+    .unwrap();
+    let project = simplesim_core::file::open(&path).unwrap();
+    assert!(!project.parts[0].edges.is_empty());
+    let study = &project.studies[0];
+    let fixtures = &project.fixture_cell(study.fixture_cell).unwrap().fixtures;
+    assert_eq!(fixtures.len(), 4);
+    let line = &fixtures[3];
+    assert_eq!(line.name, "No Z movement on the line EE'");
+    assert!(matches!(&line.target, Target::PartEdges { edges, .. } if edges.len() == 1));
+    assert_eq!(
+        line.kind,
+        FixtureKind::Displacement {
+            x: None,
+            y: None,
+            z: Some(0.0)
+        }
+    );
 }

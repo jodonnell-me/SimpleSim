@@ -76,10 +76,10 @@ fn capitalise(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// The part a face target is on (face targets only).
+/// The part a face or 3D edge target is on (those targets only).
 fn target_part(p: &Project, t: &Target) -> Option<PartId> {
     match t {
-        Target::Faces { part, .. } => Some(*part),
+        Target::Faces { part, .. } | Target::PartEdges { part, .. } => Some(*part),
         Target::FaceGroup { group } => p.face_group(*group).map(|g| g.part),
         _ => None,
     }

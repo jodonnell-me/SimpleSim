@@ -93,6 +93,7 @@ fn target_text(p: &Project, t: &Target) -> String {
             None => "on an edge group".into(),
         },
         Target::Body => "on the whole part".into(),
+        Target::PartEdges { edges, .. } => format!("on {}", plural(edges.len(), "edge", "edges")),
     }
 }
 

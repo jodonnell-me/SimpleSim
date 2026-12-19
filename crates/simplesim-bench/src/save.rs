@@ -16,7 +16,7 @@ pub fn save_case(
 ) -> Result<(), String> {
     if case.extra_constraints.is_some() {
         return Err(format!(
-            "'{}' uses a support the app cannot hold yet (a line support), so it is not saved.",
+            "'{}' uses a bench-only support that a project cannot hold, so it is not saved.",
             case.name
         ));
     }

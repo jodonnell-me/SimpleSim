@@ -55,3 +55,9 @@ pub struct FaceId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EdgeId(pub u32);
+
+/// Id of a CAD edge (curve) of a 3D part, local to that part (the CAD reader's curve
+/// number, as in `Part::edges`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PartEdgeId(pub u32);

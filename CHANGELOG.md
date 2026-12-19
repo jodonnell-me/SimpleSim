@@ -8,6 +8,12 @@ All notable user-visible changes. Newest first.
   the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
   opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
   default) turns the tooltips off. F1 still works then.
+- **Seven example projects**, ready to run, in the `examples` folder of the download: bracket,
+  plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
+  Compare), the plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study
+  (axisymmetric). Each has a material, supports, a load and a mesh already set: open it and
+  press Run. (The Start page that lists them comes next; the NAFEMS LE10 example follows once
+  SimpleSim can hold a part along a line.)
 - **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
   22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
   plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of

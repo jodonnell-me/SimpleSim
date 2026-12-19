@@ -69,6 +69,27 @@ size). Open points: the help text must be updated when #216 (Simple mode) change
 hides; the units page says the window has no switch for the display units (true today);
 Scale and Transparency buttons are greyed and left out of the pages.
 
+M8 #218 (tooltips, F1 help and button anchors): `crate::ui_help` has one table
+(`ui_help::TABLE: &[UiInfo { id, tooltip, help_page }]`, `ui_help::info(id)`) for the toolbar
+commands and menus, every plot, the quick-access row, the heads-up buttons, the right-panel
+tabs, the work tree rows, the study manager, the Results plot name, the 2D shape panel and the
+Agent status line. `UiId` is a `&'static str`; the ids that are not commands are the constants
+in `ui_help::ids`, a toolbar command has `ui_help::action_id(Action)` and a plot
+`ui_help::plot_id(Plot)`. At each button: `ui_help::meta(ui, response, id)` (or
+`meta_text(ui, response, id, Some(text))` for a state-dependent text such as "Undo: Add
+force") shows the tooltip with "F1: learn more" under it, remembers the button's rectangle and
+what the pointer is over. Tours: `ui_help::anchor(ctx, id) -> Option<Rect>` is the rectangle
+drawn in the current frame (None when not drawn: Simple mode, a closed menu, another tab);
+`ui_help::register(ctx, id, rect)` does the same for an area. The window clears the anchors
+first thing each frame (`ui_help::set_tooltips`). F1 over a button opens its page
+(`ui_help::hovered_help_page`), elsewhere `getting-started`; it works with tooltips off.
+Settings: the gear in the quick-access row now opens a small Settings window
+(`layout::settings_window`, `SimpleSimApp::settings_open`) with "Show tooltips"
+(`UiSettings::show_tooltips`, on by default, personal). A disabled button keeps its own
+"why it is grey" hover text. Not yet in the table (they keep their own hover texts): the
+set-up editors, Measure, Compare bar, Materials tab, Diagram window, the small buttons inside
+the Results tab. Picture `docs/screenshots/m8-tooltip.png`.
+
 **Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): examples ready to
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,

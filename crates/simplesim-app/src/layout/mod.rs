@@ -17,6 +17,7 @@ pub mod results_extra;
 pub mod results_tab;
 pub mod right_panel;
 pub mod section_panel;
+pub mod settings_window;
 pub mod spin_button;
 pub mod start_page;
 pub mod status_strip;

@@ -129,6 +129,11 @@ pub struct UiSettings {
     /// not part of the project; the Start page lists them.
     #[serde(default)]
     pub recent_projects: Vec<RecentProject>,
+    /// Show a short tooltip on every button (on by default). Personal, not part of the
+    /// project. Off hides the tooltips only; F1 still opens the help page of the button
+    /// under the pointer.
+    #[serde(default = "symbols_on")]
+    pub show_tooltips: bool,
 }
 
 impl Default for UiSettings {
@@ -149,6 +154,7 @@ impl Default for UiSettings {
             study_zoom: 1.0,
             auto_rerun: true,
             recent_projects: Vec::new(),
+            show_tooltips: true,
         }
     }
 }

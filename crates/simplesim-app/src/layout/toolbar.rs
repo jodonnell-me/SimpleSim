@@ -8,6 +8,7 @@ use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
 use crate::results::Plot;
+use crate::ui_help::{self, ids};
 
 /// One button. `action: None` means the button is greyed ("Coming in a later version").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,8 +422,12 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
             let enabled =
                 b.action.is_some() && (!compare || crate::compare::can_compare(app.doc.project()));
             let response = small_button(ui, b.icon, label, enabled);
+            let response = match b.action {
+                Some(action) => ui_help::meta(ui, response, ui_help::action_id(action)),
+                None => response,
+            };
             let response = if enabled {
-                response.on_hover_text(label)
+                response
             } else if compare {
                 response.on_disabled_hover_text(crate::compare::NEEDS_TWO)
             } else {
@@ -445,13 +450,17 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
             ui.add_enabled_ui(enabled, |ui| {
                 let text =
                     RichText::new(format!("{icon} {label} {}", icons::CARET_DOWN)).size(12.0);
-                ui.menu_button(text, |ui| {
+                let menu = ui.menu_button(text, |ui| {
                     for item in &shown {
                         let text = RichText::new(format!("{} {}", item.icon, item.label));
                         // 3D-only items are greyed in a 2D study.
                         let usable = item_usable(item, two_d);
-                        let clicked = ui
-                            .add_enabled(usable, Button::new(text))
+                        let response = ui.add_enabled(usable, Button::new(text));
+                        let response = match item.action {
+                            Some(action) => ui_help::meta(ui, response, ui_help::action_id(action)),
+                            None => response,
+                        };
+                        let clicked = response
                             .on_disabled_hover_text(disabled_hint(item.label, two_d))
                             .clicked();
                         if clicked && let Some(action) = item.action {
@@ -468,9 +477,24 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
                         );
                     }
                 });
+                if let Some(id) = menu_id(label) {
+                    ui_help::meta(ui, menu.response, id);
+                }
             });
         }
     }
+}
+
+/// The [`ui_help`] id of a toolbar menu.
+pub fn menu_id(label: &str) -> Option<ui_help::UiId> {
+    Some(match label {
+        "New study" => ids::MENU_NEW_STUDY,
+        "Fixture" => ids::MENU_FIXTURE,
+        "Load" => ids::MENU_LOAD,
+        "Plot" => ids::MENU_PLOT,
+        "Diagram" => ids::MENU_DIAGRAM,
+        _ => return None,
+    })
 }
 
 /// A toolbar-sized button: icon and label on one line, small text.

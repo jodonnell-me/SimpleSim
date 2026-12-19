@@ -10,6 +10,11 @@ All notable user-visible changes. Newest first.
   unsaved copy ("Bracket (example)"): Save asks where to keep it and the shipped file is never
   changed. The Home button (top left) shows the page again; Esc or Home closes it. Starting with
   a file (double-click, or `simplesim file.ssim`) skips the page.
+- **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
+  the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
+  the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
+  opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
+  default) turns the tooltips off. F1 still works then.
 - **Seven example projects**, ready to run, in the `examples` folder of the download: bracket,
   plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
   Compare), the plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study

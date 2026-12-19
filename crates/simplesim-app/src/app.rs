@@ -131,6 +131,8 @@ pub struct SimpleSimApp {
     pub start: crate::start::StartState,
     /// The help window and the page it shows.
     pub help: crate::help::HelpState,
+    /// True while the Settings window is open.
+    pub settings_open: bool,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -194,6 +196,7 @@ impl SimpleSimApp {
             agent: crate::agent::AgentState::new(),
             start: crate::start::StartState::new(),
             help: Default::default(),
+            settings_open: false,
             allow_close: false,
             last_title: String::new(),
         }
@@ -399,7 +402,9 @@ impl SimpleSimApp {
         }
         self.start_page_keys(ctx);
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
-            self.open_help(crate::help::FIRST_PAGE);
+            // F1 over a button opens that button's page, otherwise Getting started.
+            let page = crate::ui_help::hovered_help_page(ctx).unwrap_or(crate::help::FIRST_PAGE);
+            self.open_help(page);
         }
         crate::view_cube::handle_keys(self, ctx);
         crate::shortcut_box::handle_keys(self, ctx);
@@ -583,6 +588,7 @@ impl eframe::App for SimpleSimApp {
             Theme::Light
         });
         self.intercept_close(&ctx);
+        crate::ui_help::set_tooltips(&ctx, self.settings.show_tooltips);
         self.shortcuts(&ctx);
         self.sync_title(&ctx);
         self.autosave(&ctx);
@@ -635,6 +641,7 @@ impl eframe::App for SimpleSimApp {
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);
         crate::help::show(self, &ctx);
+        layout::settings_window::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();

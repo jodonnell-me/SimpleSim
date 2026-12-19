@@ -7,6 +7,7 @@ use egui_phosphor::regular as icons;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
 use crate::settings::UiMode;
+use crate::ui_help::{self, ids};
 
 /// Width kept free on the right for Search, Dark and Simple/Advanced.
 const RIGHT_GROUP_WIDTH: f32 = 430.0;
@@ -15,16 +16,16 @@ const RIGHT_GROUP_WIDTH: f32 = 430.0;
 /// Search, Dark and Simple/Advanced right-aligned.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        if icon(ui, icons::HOUSE, "Home: the Start page", true) {
+        if icon(ui, icons::HOUSE, ids::QA_HOME, None, true) {
             app.toggle_start_page();
         }
-        if icon(ui, icons::FILE_PLUS, "New project (Ctrl+N)", true) {
+        if icon(ui, icons::FILE_PLUS, ids::QA_NEW, None, true) {
             app.request_new();
         }
-        if icon(ui, icons::FOLDER_OPEN, "Open project (Ctrl+O)", true) {
+        if icon(ui, icons::FOLDER_OPEN, ids::QA_OPEN, None, true) {
             app.request_open();
         }
-        if icon(ui, icons::FLOPPY_DISK, "Save (Ctrl+S)", true) {
+        if icon(ui, icons::FLOPPY_DISK, ids::QA_SAVE, None, true) {
             app.save();
         }
         export_menu(app, ui);
@@ -35,7 +36,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         if icon(
             ui,
             icons::ARROW_COUNTER_CLOCKWISE,
-            &undo_text,
+            ids::QA_UNDO,
+            Some(&undo_text),
             app.doc.can_undo(),
         ) {
             app.undo();
@@ -44,11 +46,19 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             Some(d) => format!("Redo: {d} (Ctrl+Y)"),
             None => "Redo (Ctrl+Y)".to_owned(),
         };
-        if icon(ui, icons::ARROW_CLOCKWISE, &redo_text, app.doc.can_redo()) {
+        if icon(
+            ui,
+            icons::ARROW_CLOCKWISE,
+            ids::QA_REDO,
+            Some(&redo_text),
+            app.doc.can_redo(),
+        ) {
             app.redo();
         }
-        greyed(ui, icons::GEAR, "Settings");
-        if icon(ui, icons::QUESTION, "Help (F1)", true) {
+        if icon(ui, icons::GEAR, ids::QA_SETTINGS, None, true) {
+            app.settings_open = !app.settings_open;
+        }
+        if icon(ui, icons::QUESTION, ids::QA_HELP, None, true) {
             app.open_help(crate::help::FIRST_PAGE);
         }
 
@@ -64,33 +74,31 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mode = &mut app.settings.mode;
-            ui.selectable_value(mode, UiMode::Advanced, "Advanced");
-            ui.selectable_value(mode, UiMode::Simple, "Simple");
+            let r = ui.selectable_value(mode, UiMode::Advanced, "Advanced");
+            ui_help::meta(ui, r, ids::QA_ADVANCED);
+            let r = ui.selectable_value(mode, UiMode::Simple, "Simple");
+            ui_help::meta(ui, r, ids::QA_SIMPLE);
             ui.separator();
-            ui.toggle_value(&mut app.settings.dark, "Dark");
+            let r = ui.toggle_value(&mut app.settings.dark, "Dark");
+            ui_help::meta(ui, r, ids::QA_DARK);
             ui.separator();
             let mut search = String::new();
-            ui.add_enabled(
+            let r = ui.add_enabled(
                 false,
                 TextEdit::singleline(&mut search)
                     .hint_text("Search (S)")
                     .desired_width(160.0),
-            )
-            .on_disabled_hover_text(COMING_LATER);
+            );
+            ui_help::meta(ui, r, ids::QA_SEARCH).on_disabled_hover_text(COMING_LATER);
         });
     });
 }
 
-/// A toolbar icon button with a tooltip. Returns true when clicked.
-fn icon(ui: &mut Ui, glyph: &str, tooltip: &str, enabled: bool) -> bool {
+/// A toolbar icon button with a tooltip (`text` replaces the table's when the tooltip
+/// depends on the state). Returns true when clicked.
+fn icon(ui: &mut Ui, glyph: &str, id: ui_help::UiId, text: Option<&str>, enabled: bool) -> bool {
     let response = ui.add_enabled(enabled, Button::new(RichText::new(glyph).size(16.0)));
-    response.on_hover_text(tooltip).clicked()
-}
-
-/// An icon button that is not available yet.
-fn greyed(ui: &mut Ui, glyph: &str, name: &str) {
-    ui.add_enabled(false, Button::new(RichText::new(glyph).size(16.0)))
-        .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
+    ui_help::meta_text(ui, response, id, text).clicked()
 }
 
 /// The Export button: a menu of VTU, CSV and PNG. Greyed until there are results.
@@ -108,10 +116,9 @@ fn export_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
         })
         .response
     });
-    let hint = if can {
-        "Export results (VTU, CSV, PNG)"
-    } else {
-        "Export results: run the study first"
-    };
-    response.inner.on_hover_text(hint);
+    let hint = "Export results as VTU, CSV or PNG files.";
+    let response = ui_help::meta_text(ui, response.inner, ids::QA_EXPORT, Some(hint));
+    if !can {
+        response.on_disabled_hover_text("Export results: run the study first");
+    }
 }

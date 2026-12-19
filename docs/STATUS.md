@@ -67,6 +67,21 @@ starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run 
 New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
 `Document::{session(), session_mut()}`.
 
+M7 #192 (Agent tab): `layout/agent_tab.rs` (`show`, `TabAction` + `perform` (every button
+calls it), pure `connect_lines` / `connect_lines_for` / `bridge_path`, `badge_text`, `log_line`,
+`question_line`, `paint_badge`), `layout/agent_toast.rs` (`show`, `contents`),
+`agent/status.rs` (`AgentStatus` from `AgentState::status()`, `AgentState::note_arrivals`,
+`toast_text`, `toast_expired`, 6 s). New `AgentState` fields `other_window` (the pipe issue sets
+it) and `toasted`. `SimpleSimApp::agent_frame` runs every frame: Agent tab open marks suggestions
+seen; otherwise new ones set the toast (never switches the tab); the selection always points at a
+pending suggestion (first one by default; the ghost issue draws it). The tab scrolls and is
+drawn by `right_panel`. Screenshot hook `SIMPLESIM_AGENT=empty|suggestions|log simplesim
+--screenshot out.bmp file.ssim` (`screenshot_agent.rs`; real commands on the opened project:
+a fixture on the lowest flat face, the first force load x1.5, a run). Pictures:
+`docs/screenshots/m7-agent-not-connected.png`, `m7-agent-suggestions.png`, `m7-agent-log.png`.
+Open points: the log's "Withdrawn" and "Dropped" lines are worded here (`log_line`), not by
+`LogEntry::text`; the log is not capped, the tab scrolls.
+
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
 (`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,

@@ -11,6 +11,8 @@ use simplesim_core::{Applied, Assistant, StudyId, SuggestionId};
 
 use crate::app::SimpleSimApp;
 
+pub mod status;
+
 /// An AI program connected to this window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientInfo {
@@ -40,6 +42,10 @@ pub struct AgentState {
     pub clients: Vec<ClientInfo>,
     /// The note about a new suggestion, while it shows.
     pub toast: Option<Toast>,
+    /// Another SimpleSim window holds the AI connection (the status line says so).
+    pub other_window: bool,
+    /// How many unseen suggestions the toast has already told about.
+    pub toasted: usize,
 }
 
 impl AgentState {
@@ -131,6 +137,23 @@ impl SimpleSimApp {
             Err(why) => self.status_note = why.clone(),
         }
         result
+    }
+
+    /// Once per frame: the Agent tab being open marks suggestions as seen; new ones
+    /// otherwise raise the toast (never a tab change); the selection always points at a
+    /// pending suggestion (the first one when none was chosen).
+    pub(crate) fn agent_frame(&mut self, ctx: &egui::Context) {
+        let selected_ok = self
+            .agent
+            .selected
+            .is_some_and(|id| self.agent.assistant.get(id).is_some());
+        if !selected_ok {
+            self.agent.selected = self.agent.assistant.pending().first().map(|s| s.id);
+        }
+        let open = self.right_tab == crate::app::RightTab::Agent;
+        if self.agent.note_arrivals(open, Instant::now()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     /// Another project was opened, started or restored: the suggestions and questions were

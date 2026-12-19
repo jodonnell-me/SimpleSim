@@ -569,6 +569,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        self.agent_frame(&ctx);
         self.poll_export();
         crate::measure::frame(self, &ctx);
         editors::section::frame(self, &ctx);
@@ -588,6 +589,7 @@ impl eframe::App for SimpleSimApp {
             .default_size(self.settings.right_width)
             .show(ui, |ui| layout::right_panel::show(self, ui));
         self.settings.right_width = right.response.rect.width();
+        layout::agent_toast::show(self, &ctx, right.response.rect);
 
         if self.settings.tree_style == TreeStyle::Panel {
             let mut open = self.settings.tree_open;

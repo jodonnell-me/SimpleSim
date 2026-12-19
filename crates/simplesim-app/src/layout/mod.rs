@@ -5,6 +5,8 @@ use egui::Color32;
 
 use crate::status::Health;
 
+pub mod agent_tab;
+pub mod agent_toast;
 pub mod corner_cube;
 pub mod free_parts;
 pub mod heads_up_row;

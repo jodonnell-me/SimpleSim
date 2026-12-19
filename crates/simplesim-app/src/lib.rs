@@ -24,6 +24,7 @@ pub mod results;
 pub mod run;
 pub mod screenshot;
 pub mod screenshot2d;
+pub mod screenshot_agent;
 pub mod screenshot_cube;
 pub mod screenshot_diagram;
 pub mod screenshot_editor;

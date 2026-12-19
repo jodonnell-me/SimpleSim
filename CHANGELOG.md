@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- Copy buttons now really copy to the clipboard (Ask AI about this, the Agent tab's settings line, Measure, picked points). Before, they silently did nothing.
 - PNG files are now compressed: the picture of the 3D view that Claude asks for is about 60 KB instead of 1.4 MB, and **Export → PNG** files are much smaller too. The pictures look exactly the same.
 - Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.
 - Developer: the core of the AI assistant: suggestions the AI makes wait for Apply or Reject; Apply is one normal undo step; a suggested run starts only after Apply. Nothing shows in the window yet.

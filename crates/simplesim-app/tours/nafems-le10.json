@@ -1,0 +1,15 @@
+{
+  "id": "nafems-le10",
+  "title": "NAFEMS LE10 thick plate",
+  "summary": "The thick elliptic plate of the NAFEMS test LE10, pressed down on its top face.",
+  "steps": [
+    { "target": "viewport", "text": "This is the thick plate of the NAFEMS test LE10. NAFEMS is a group that publishes standard tests for solvers. This tour does not change your project." },
+    { "target": "action.material", "text": "Material. The plate is made of steel. The test sets its stiffness and its Poisson ratio. Click here to see them." },
+    { "target": "tree.fixtures", "text": "Fixtures. This plate has four supports. Two cut faces slide along themselves. The outer wall cannot move sideways. One edge line cannot move up or down." },
+    { "target": "menu.fixture", "text": "Fixture menu. The edge line is a line support. It holds an edge, not a face. Hold a face or an edge from this menu." },
+    { "target": "menu.load", "text": "Load. A pressure pushes down on the top face of the plate. It is the only load." },
+    { "target": "action.mesh", "text": "Mesh. The solver cuts the plate into small elements. Click Mesh to see them." },
+    { "target": "action.run", "text": "Run. Click Run to solve the study. The example is ready to run." },
+    { "target": "menu.plot", "text": "Plot. After the run, choose a stress plot to see how the pressure loads the plate. The test compares one stress value at a set point." }
+  ]
+}

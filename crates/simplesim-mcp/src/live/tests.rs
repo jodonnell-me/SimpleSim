@@ -598,6 +598,19 @@ fn view_picture_returns_the_host_png_as_image_content() {
     let (is_error, reply, result) = call_tool(&mut session, &mut host, "view_picture", json!({}));
     assert!(!is_error);
     assert_eq!(reply["data"]["bytes"], png.len());
+    // Without a description the text is only the fixed sentence.
+    assert_eq!(
+        reply["message"],
+        "A picture of the 3D view as the user sees it now (PNG)."
+    );
+    host.description = "It shows study A.".into();
+    let (_, reply, _) = call_tool(&mut session, &mut host, "view_picture", json!({}));
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .ends_with(" It shows study A.")
+    );
     let image = &result["content"][1];
     assert_eq!(image["type"], "image");
     assert_eq!(image["mimeType"], "image/png");
@@ -610,18 +623,34 @@ fn view_picture_returns_the_host_png_as_image_content() {
     let line = json!({"jsonrpc": "2.0", "id": "p1", "method": "tools/call",
         "params": {"name": "view_picture"}})
     .to_string();
-    let Some(LiveReply::WaitPicture { picture, id }) = session.handle_line(&mut host, &line) else {
+    let Some(LiveReply::WaitPicture {
+        picture,
+        id,
+        description,
+    }) = session.handle_line(&mut host, &line)
+    else {
         panic!("expected a wait");
     };
     assert_eq!(id, json!("p1"));
-    let reply: Value =
-        serde_json::from_str(&LiveSession::picture_reply(&id, picture.recv().unwrap())).unwrap();
+    assert_eq!(description, "It shows study A.");
+    let reply: Value = serde_json::from_str(&LiveSession::picture_reply(
+        &id,
+        picture.recv().unwrap(),
+        &description,
+    ))
+    .unwrap();
     assert_eq!(reply["id"], "p1");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("It shows study A."));
     let data = reply["result"]["content"][1]["data"].as_str().unwrap();
     assert_eq!(decode(data).unwrap(), png);
     // No picture: a tool error with the reason.
-    let reply: Value =
-        serde_json::from_str(&LiveSession::picture_reply(&id, Err("No view yet.".into()))).unwrap();
+    let reply: Value = serde_json::from_str(&LiveSession::picture_reply(
+        &id,
+        Err("No view yet.".into()),
+        "",
+    ))
+    .unwrap();
     assert_eq!(reply["result"]["isError"], true);
     assert!(
         reply["result"]["content"][0]["text"]

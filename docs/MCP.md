@@ -143,7 +143,7 @@ socket on Linux; no network port). With SimpleSim closed the bridge answers tool
 | `app_status` | Open file, chosen study, display units, pending suggestions, questions |
 | `list_questions`, `read_question {id: "q1"}` | The user's "Questions for the AI"; reading one marks it read |
 | `list_suggestions` | Pending suggestions and the log (applied, run_started, rejected, failed, withdrawn, dropped) |
-| `view_picture` | A PNG of the 3D view as the user sees it (MCP image content). Read-only |
+| `view_picture` | A PNG of the 3D view as the user sees it (MCP image content, long side at most 1024 px) and a text line saying what it shows (study, plot and unit, deformed on/off and scale, section on/off). Read-only; errors in plain English (Compare, minimised, no answer in 10 s) |
 | `add_fixture`, `add_load`, `set_material`, `update_material`, `set_material_orientation`, `set_solver_settings`, `set_mesh`, `link_cell`, `copy_cell`, `unlink_cell`, `duplicate_study`, `apply_command` | Suggest: same arguments as headless plus `reason` (required) and `summary`. The change waits for Apply. Reply: `Suggested (s3): Add fixture 'Base'. Nothing changes until the user clicks Apply.` |
 | `run_study` | Suggests a run; it starts only after Apply |
 | `withdraw_suggestion {id: "s3"}` | Takes back the program's own pending suggestion |

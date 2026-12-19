@@ -29,7 +29,12 @@ pub(crate) enum CallOutcome {
     },
     /// The picture comes later on this channel; the transport waits for it (never on the
     /// window's thread) and builds the reply with [`picture_reply`].
-    WaitPicture(Receiver<Result<Vec<u8>, String>>),
+    WaitPicture {
+        /// Where the picture arrives.
+        picture: Receiver<Result<Vec<u8>, String>>,
+        /// What the picture will show (added to the reply text).
+        description: String,
+    },
 }
 
 /// The methods a server answers; the JSON-RPC rules around them are shared.
@@ -52,6 +57,8 @@ pub(crate) enum Handled {
         id: Value,
         /// Where the picture comes from.
         picture: Receiver<Result<Vec<u8>, String>>,
+        /// What the picture shows (added to the reply text).
+        description: String,
     },
 }
 
@@ -116,8 +123,15 @@ fn handle_message(d: &mut dyn Dispatch, message: &Value) -> Option<Handled> {
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": d.definitions()})),
         "tools/call" => match call_tool(d, &params) {
-            Ok(CallOutcome::WaitPicture(picture)) => {
-                return Some(Handled::WaitPicture { id, picture });
+            Ok(CallOutcome::WaitPicture {
+                picture,
+                description,
+            }) => {
+                return Some(Handled::WaitPicture {
+                    id,
+                    picture,
+                    description,
+                });
             }
             Ok(outcome) => Ok(outcome_value(outcome)),
             Err(e) => Err(e),
@@ -172,7 +186,7 @@ fn outcome_value(outcome: CallOutcome) -> Value {
     match outcome {
         CallOutcome::Done(result) => tool_result(result),
         CallOutcome::Image { result, png } => image_result(result, &png),
-        CallOutcome::WaitPicture(_) => tool_result(Err(
+        CallOutcome::WaitPicture { .. } => tool_result(Err(
             "Something went wrong inside SimpleSim while doing that.".into(),
         )),
     }
@@ -204,18 +218,27 @@ fn image_result((message, data): (String, Value), png: &[u8]) -> Value {
 }
 
 /// The reply line for a picture that came later (see [`Handled::WaitPicture`]).
-pub(crate) fn picture_reply(id: &Value, picture: Result<Vec<u8>, String>) -> String {
+pub(crate) fn picture_reply(
+    id: &Value,
+    picture: Result<Vec<u8>, String>,
+    description: &str,
+) -> String {
     let result = match picture {
-        Ok(png) => image_result(picture_message(png.len()), &png),
+        Ok(png) => image_result(picture_message(png.len(), description), &png),
         Err(message) => tool_result(Err(message)),
     };
     json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string()
 }
 
 /// The message and data that go with a picture of the 3D view.
-pub(crate) fn picture_message(bytes: usize) -> (String, Value) {
+pub(crate) fn picture_message(bytes: usize, description: &str) -> (String, Value) {
+    let message = "A picture of the 3D view as the user sees it now (PNG).";
     (
-        "A picture of the 3D view as the user sees it now (PNG).".into(),
+        if description.is_empty() {
+            message.into()
+        } else {
+            format!("{message} {description}")
+        },
         json!({"mime_type": "image/png", "bytes": bytes}),
     )
 }

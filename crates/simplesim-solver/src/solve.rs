@@ -23,7 +23,7 @@ use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::{
     Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
-    ForceDistribution, FreeParts, Load, LoadKind, Material, Target,
+    ForceDistribution, FreeParts, Load, LoadKind, Material, MaterialOrientation, Target,
 };
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -33,8 +33,12 @@ use thiserror::Error;
 pub struct SolveInput<'a> {
     /// The finite element mesh (Tet4 / Tet10, or Tri3 / Tri6 for 2D studies).
     pub mesh: &'a FeMesh,
-    /// The material: E (MPa) and Poisson's ratio.
+    /// The material: E (MPa) and Poisson's ratio, or its orthotropic values.
     pub material: &'a Material,
+    /// Which way an orthotropic material's directions 1, 2, 3 point (world axes); `None`
+    /// means the default, direction 1 along X and 3 along Z. Ignored for a material that
+    /// is the same in every direction.
+    pub material_orientation: Option<&'a MaterialOrientation>,
     /// Supports: fixed, roller, hinge (3D), prescribed displacement and elastic support;
     /// suppressed ones are skipped.
     pub fixtures: &'a [Fixture],
@@ -302,7 +306,7 @@ pub(crate) fn solve_inner(
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
     check_cancel(control)?;
-    if let Some(message) = crate::unsupported::input_refusal(input.material, input.loads) {
+    if let Some(message) = crate::unsupported::input_refusal(input.loads) {
         return Err(SolveError::NotSupported(message));
     }
     let mesh = input.mesh;
@@ -328,12 +332,7 @@ pub(crate) fn solve_inner(
     set_stage(control, Stage::Assembling, 0.30);
 
     let m = input.material;
-    if !(m.youngs_modulus > 0.0 && m.poisson_ratio > -1.0 && m.poisson_ratio < 0.5) {
-        return Err(SolveError::Numerical(
-            "The material needs a positive Young's modulus and a Poisson's ratio below 0.5.".into(),
-        ));
-    }
-    let d: Mat6 = element::elasticity(m.youngs_modulus, m.poisson_ratio);
+    let d: Mat6 = crate::orthotropic::elasticity_3d(m, input.material_orientation)?;
 
     // Element connectivity (corners, then mid-edge nodes) and the edge -> mid-node map.
     let mut conn = Vec::with_capacity(mesh.tets.len() * nn);

@@ -58,6 +58,7 @@ pub fn kirsch_2d() -> Case {
             .into(),
         geometry: Geometry::Built(quarter),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: e,
             poisson_ratio: nu,
             density: 7.85e-9,

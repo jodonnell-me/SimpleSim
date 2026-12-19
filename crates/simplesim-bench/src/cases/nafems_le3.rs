@@ -154,6 +154,7 @@ pub fn nafems_le3() -> Case {
             .into(),
         geometry: Geometry::Built(quarter_shell()),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: 68_250.0,
             poisson_ratio: 0.3,
             density: 2.7e-9,

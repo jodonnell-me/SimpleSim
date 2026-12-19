@@ -159,7 +159,11 @@ Section { id, name, part, source: plane { origin, normal } | flat_face { face },
   compliance matrix that is not positive definite (Sylvester's criterion on the scaled
   normal block; `simplesim_core::orthotropic`, sources in its documentation, to be
   checked); the 0 ≤ ν < 0.5 rule applies to materials that are the same in every
-  direction only. The solver refuses orthotropic materials until issue #158.
+  direction only. The solver uses the full orthotropic stiffness turned to world axes
+  with the material cell's directions (issue #158, `simplesim-solver/src/orthotropic.rs`;
+  2D studies need one material direction along the section normal, the hoop direction
+  for axisymmetric). Von Mises, principal stresses and factors of safety are unchanged
+  (isotropic criteria); a run says so in its notes.
 - **Material directions** live in the material cell (`MaterialCell.orientation`, file
   version 4), so each study (or linked group of studies) sets its own:
   `MaterialOrientation { source, direction1, direction2, direction3 }`. The three unit

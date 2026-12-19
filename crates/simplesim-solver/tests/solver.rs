@@ -23,6 +23,7 @@ fn bar(quadratic: bool, distort: f64, cells: [usize; 3]) -> (FeMesh, SolvedField
     let mat = steel();
     let loads = [force("Pull", PART, &[X1], [10_000.0, 0.0, 0.0])];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &[],
@@ -90,6 +91,7 @@ fn cantilever(quadratic: bool, cells: [usize; 3]) -> (FeMesh, SolvedFields) {
     let fixtures = [fixture("Wall", PART, &[X0])];
     let loads = [force("Tip", PART, &[X1], [0.0, 0.0, -1000.0])];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -163,6 +165,7 @@ fn free_part_and_empty_target() {
     let mat = steel();
     let loads = [force("Pull", PART, &[X1], [1.0, 0.0, 0.0])];
     let mut input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &[],
@@ -211,6 +214,7 @@ fn pressure_total_and_direction() {
             kind: LoadKind::Pressure { value: 1.0 },
         }];
         let input = SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material: &mat,
             fixtures: &fixtures,
@@ -249,6 +253,7 @@ fn normal_and_per_face_forces() {
     }
     let loads = [normal, per_face];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -271,6 +276,7 @@ fn cancel_before_call() {
     let fixtures = [fixture("Wall", PART, &[X0])];
     let loads = [force("Pull", PART, &[X1], [1.0, 0.0, 0.0])];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -295,6 +301,7 @@ fn unsupported_kinds() {
     let fixtures = [fx];
     let loads = [];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -435,6 +442,7 @@ fn run_study_matches_bar() {
         .unwrap();
     let direct = solve(
         &SolveInput {
+            material_orientation: None,
             mesh: &mesh,
             material,
             fixtures: &p.fixture_cell(st.fixture_cell).unwrap().fixtures,

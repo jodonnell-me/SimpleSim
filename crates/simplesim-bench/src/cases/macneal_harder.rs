@@ -35,6 +35,7 @@ const FORCE: f64 = S * S;
 
 fn material(e: f64, nu: f64) -> MaterialSpec {
     MaterialSpec {
+        orthotropic: None,
         youngs_modulus: e,
         poisson_ratio: nu,
         density: 7.85e-9,

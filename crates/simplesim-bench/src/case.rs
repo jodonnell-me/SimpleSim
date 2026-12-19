@@ -169,6 +169,10 @@ pub struct MaterialSpec {
     pub density: f64,
     /// Yield strength (MPa), if the case needs a factor of safety.
     pub yield_strength: Option<f64>,
+    /// Orthotropic values, for a case with a material stiffer in one direction (the
+    /// default material directions are used: 1 along X, 3 along Z). `None`: the same in
+    /// every direction.
+    pub orthotropic: Option<simplesim_core::Orthotropic>,
 }
 
 /// A support, by the faces it holds.

@@ -203,8 +203,9 @@ pub struct FeMesh {
     /// [`TET_EDGES`] (an edge → mid-node map).
     pub face_tris: BTreeMap<FaceId, Vec<[usize; 3]>>,
     /// Plain-English notes from the mesher about this mesh (for example that the
-    /// automatic size was kept coarser than thin walls need). Empty when there is
-    /// nothing to say. Runs are not saved, so this is not part of the file format.
+    /// automatic size was kept coarser than thin walls need), and from the run (for
+    /// example that the stress criteria treat an orthotropic material as isotropic).
+    /// Empty when there is nothing to say. Runs are not saved, so this is not part of the file format.
     pub notes: Vec<String>,
     /// 2D: corner nodes of each triangle, counter-clockwise in the (u, v) plane of
     /// `plane` (positive [`tri_area`]). Empty for 3D meshes.

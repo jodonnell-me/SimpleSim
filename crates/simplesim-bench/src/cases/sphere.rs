@@ -52,6 +52,7 @@ pub fn sphere() -> Case {
             .into(),
         geometry: Geometry::Built(shell),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: e,
             poisson_ratio: nu,
             density: 7.85e-9,

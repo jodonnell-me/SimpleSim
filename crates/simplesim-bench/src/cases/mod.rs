@@ -19,6 +19,7 @@ mod nafems_le10;
 mod nafems_le1_2d;
 mod nafems_le3;
 mod nafems_le5;
+mod orthotropic_hole;
 mod sphere;
 mod torsion;
 
@@ -44,6 +45,7 @@ pub use nafems_le1_2d::nafems_le1_2d;
 pub use nafems_le3::nafems_le3;
 pub use nafems_le5::nafems_le5;
 pub use nafems_le10::nafems_le10;
+pub use orthotropic_hole::orthotropic_hole_2d;
 pub use sphere::sphere;
 pub use torsion::torsion;
 
@@ -85,6 +87,7 @@ pub fn all() -> Vec<Case> {
         elastic_rod_axisym(),
         hinge_torsion(),
         hinge_lame(),
+        orthotropic_hole_2d(),
     ]
 }
 

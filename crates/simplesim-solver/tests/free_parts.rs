@@ -30,6 +30,7 @@ fn input<'a>(
     loads: &'a [Load],
 ) -> SolveInput<'a> {
     SolveInput {
+        material_orientation: None,
         mesh,
         material: mat,
         fixtures,

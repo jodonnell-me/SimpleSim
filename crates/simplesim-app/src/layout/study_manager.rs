@@ -106,7 +106,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         }
     }
     ui.horizontal(|ui| {
-        ui.strong("Studies");
+        let title = ui.add(
+            egui::Label::new(egui::RichText::new("Studies").strong()).sense(egui::Sense::hover()),
+        );
+        crate::ui_help::meta(ui, title, crate::ui_help::ids::STUDY_MANAGER);
         ui.label(
             egui::RichText::new("Drag a cell onto another study to link it. Hold Ctrl to copy.")
                 .small()
@@ -131,6 +134,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         });
     });
 
+    // The whole manager is the anchor (after the title row, whose own rect it replaces).
+    crate::ui_help::register(ui.ctx(), crate::ui_help::ids::STUDY_MANAGER, panel);
     let cols = columns(app);
     if cols.is_empty() {
         ui.label("No studies yet.");

@@ -55,6 +55,35 @@ pub fn cylinder_step(radius: f64, height: f64) -> Result<Vec<u8>, MeshError> {
     )
 }
 
+/// A STEP file with a hollow pressure vessel: a tube along +Z from the origin (outer radius
+/// `outer`, wall `wall`, straight length `length`, open at z = 0) closed at the top by a
+/// hemispherical dome of the same radii, in mm. Used to make the M8 example
+/// `crates/simplesim-cli/examples/vessel.step`.
+pub fn vessel_step(outer: f64, wall: f64, length: f64) -> Result<Vec<u8>, MeshError> {
+    export(
+        |s| {
+            let inner = outer - wall;
+            let body_cyl = s.occ_add_cylinder([0.0; 3], [0.0, 0.0, length], outer)?;
+            let body_dome = s.occ_add_sphere([0.0, 0.0, length], outer)?;
+            let body = *s
+                .occ_boolean(1, body_cyl, body_dome)?
+                .first()
+                .ok_or_else(|| MeshError::Gmsh("the fuse gave no solid".into()))?;
+            // The hollow reaches below z = 0 so the bottom end is open.
+            let hole_cyl = s.occ_add_cylinder([0.0, 0.0, -1.0], [0.0, 0.0, length + 1.0], inner)?;
+            let hole_dome = s.occ_add_sphere([0.0, 0.0, length], inner)?;
+            let hole = *s
+                .occ_boolean(1, hole_cyl, hole_dome)?
+                .first()
+                .ok_or_else(|| MeshError::Gmsh("the fuse gave no solid".into()))?;
+            // The sphere's lower half lies inside the cylinder, so the fused solid has no
+            // part below the cylinder's bottom.
+            s.occ_boolean(0, body, hole).map(|_| ())
+        },
+        "MM",
+    )
+}
+
 /// A STEP file with two separate boxes (two solid bodies).
 pub fn two_boxes_step() -> Result<Vec<u8>, MeshError> {
     export(

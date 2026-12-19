@@ -1215,6 +1215,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) -> bool {
     ui.label(RichText::new(format!("Study type: {}", panel.kind().title())).weak());
     ui.add_space(6.0);
     draw_body(&mut panel, project, ui, &check);
+    crate::ui_help::register(ui.ctx(), crate::ui_help::ids::SECTION_PANEL, ui.min_rect());
     match click {
         Click::None => app.section.panel = Some(panel),
         Click::Cancel => {

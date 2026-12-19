@@ -224,7 +224,10 @@ fn status_line(ui: &mut Ui, status: &AgentStatus, dark: bool, app: &SimpleSimApp
     let response = dot_label(ui, colour, &status.text(), 15.0);
     if status.is_connected() {
         let names: Vec<String> = app.agent.clients.iter().map(|c| c.name.clone()).collect();
-        response.on_hover_text(format!("Connected: {}", names.join(", ")));
+        let text = format!("Connected: {}", names.join(", "));
+        crate::ui_help::meta_text(ui, response, crate::ui_help::ids::AGENT_STATUS, Some(&text));
+    } else {
+        crate::ui_help::meta(ui, response, crate::ui_help::ids::AGENT_STATUS);
     }
 }
 

@@ -6,6 +6,28 @@ All notable user-visible changes. Newest first.
 - **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
 - The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
 - Project files are now format 5 (parts store their edges). Older files open as before.
+- **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
+  the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
+  the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
+  opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
+  default) turns the tooltips off. F1 still works then.
+- **Seven example projects**, ready to run, in the `examples` folder of the download: bracket,
+  plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
+  Compare), the plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study
+  (axisymmetric). Each has a material, supports, a load and a mesh already set: open it and
+  press Run. (The Start page that lists them comes next; the NAFEMS LE10 example follows once
+  SimpleSim can hold a part along a line.)
+- **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
+  22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
+  plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of
+  pages on the left, links between pages, a Back button and a search box that finds words in
+  the page text.
+- **Simple mode is simpler.** It now hides hinge, prescribed movement, elastic support, torque,
+  bearing and remote load (Fixture and Load menus, shortcut box, search) and the principal
+  stress, Tresca, strain and mesh-quality plots (Plot menu, Results tab and Compare). A small grey
+  line "More in Advanced mode" ends each menu that has hidden entries. Items already in a
+  project always show and can be edited and run, whatever the mode. Switching to Simple while
+  a hidden plot is on screen shows von Mises stress and says so in the status line.
 - Plans for M8 (examples and help) agreed with the owner: eight examples ready to run, a Start page, show-and-tell tours, tooltips with F1 help, a help window, and a simpler Simple mode; release 0.8.0.
 - The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
 

@@ -17,12 +17,12 @@
   },
   { "command": "new_study", "name": "Static 1", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
   { "command": "set_study_material", "study": 3, "material": 2 },
-  { "command": "add_fixture", "study": 3, "name": "Base", "target": { "type": "body" }, "kind": { "type": "fixed" } },
+  { "command": "add_fixture", "study": 3, "name": "Base", "target": { "type": "faces", "part": 1, "faces": [8] }, "kind": { "type": "fixed" } },
   {
     "command": "add_load",
     "study": 3,
     "name": "Push",
-    "target": { "type": "body" },
+    "target": { "type": "faces", "part": 1, "faces": [4] },
     "kind": {
       "type": "force",
       "direction": { "type": "vector", "force": { "x": 0, "y": 0, "z": -100 } },

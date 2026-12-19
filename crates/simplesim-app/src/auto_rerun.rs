@@ -370,26 +370,29 @@ impl SimpleSimApp {
 /// The small arrow next to Run: the Run ▾ menu. The switch is a personal setting
 /// (`UiSettings::auto_rerun`), not a project change, so it is not a command.
 pub fn run_menu(app: &mut SimpleSimApp, ui: &mut egui::Ui) {
-    ui.menu_button(
+    use crate::ui_help::{self, ids};
+    let menu = ui.menu_button(
         egui::RichText::new(egui_phosphor::regular::CARET_DOWN).size(12.0),
         |ui| {
-            if ui.button("Run active study    F5").clicked() {
+            let r = ui.button("Run active study    F5");
+            if ui_help::meta(ui, r, ids::RUN_ACTIVE).clicked() {
                 app.pending_action = Some(crate::actions::Action::Run);
                 ui.close();
             }
-            if ui
-                .button(crate::actions::Action::RunAllStale.label())
-                .clicked()
-            {
+            let r = ui.button(crate::actions::Action::RunAllStale.label());
+            let id = ui_help::action_id(crate::actions::Action::RunAllStale);
+            if ui_help::meta(ui, r, id).clicked() {
                 app.pending_action = Some(crate::actions::Action::RunAllStale);
                 ui.close();
             }
             ui.separator();
-            ui.checkbox(&mut app.settings.auto_rerun, SWITCH_LABEL);
+            let r = ui.checkbox(&mut app.settings.auto_rerun, SWITCH_LABEL);
+            ui_help::meta(ui, r, ids::RUN_AUTO);
             ui.separator();
             crate::layout::free_parts::menu(app, ui);
         },
     );
+    ui_help::meta(ui, menu.response, ids::RUN_MENU);
 }
 
 /// How a run ended, as far as this module cares.

@@ -14,6 +14,7 @@ use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
 use crate::layout::toolbar::{Entry, ToolButton, groups};
+use crate::settings::UiMode;
 
 /// Most search results shown at once.
 const MAX_ROWS: usize = 12;
@@ -76,6 +77,15 @@ pub fn commands() -> Vec<Command> {
     out
 }
 
+/// The commands `mode` shows: all of them in Advanced mode, without the advanced ones
+/// (`Action::is_advanced`) in Simple mode.
+pub fn commands_in(mode: UiMode) -> Vec<Command> {
+    commands()
+        .into_iter()
+        .filter(|c| c.action.is_none_or(|a| a.shown_in(mode)))
+        .collect()
+}
+
 /// The pins a new installation starts with, in order.
 pub fn default_pins() -> Vec<String> {
     [
@@ -93,12 +103,12 @@ pub fn default_pins() -> Vec<String> {
 
 /// Commands whose name contains `query` (ignoring case), in toolbar order. An empty
 /// query matches nothing.
-pub fn matches(query: &str) -> Vec<Command> {
+pub fn matches(query: &str, mode: UiMode) -> Vec<Command> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
-    commands()
+    commands_in(mode)
         .into_iter()
         .filter(|c| c.label.to_lowercase().contains(&q))
         .collect()
@@ -106,8 +116,8 @@ pub fn matches(query: &str) -> Vec<Command> {
 
 /// The pinned commands, in the order they were pinned. Names that no longer exist are
 /// skipped.
-pub fn pinned(pins: &[String]) -> Vec<Command> {
-    let all = commands();
+pub fn pinned(pins: &[String], mode: UiMode) -> Vec<Command> {
+    let all = commands_in(mode);
     pins.iter()
         .filter_map(|name| all.iter().find(|c| c.label == name.as_str()).copied())
         .collect()
@@ -193,6 +203,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     }
     let frame_nr = ctx.cumulative_frame_nr();
     let pins = app.settings.pinned_commands.clone();
+    let mode = app.settings.mode;
     let focus = app.shortcut_box.focus_next;
     app.shortcut_box.focus_next = false;
 
@@ -216,9 +227,9 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
                 }
                 let query = search.trim().to_string();
                 let rows = if query.is_empty() {
-                    pinned(&pins)
+                    pinned(&pins, mode)
                 } else {
-                    matches(&query)
+                    matches(&query, mode)
                 };
 
                 // Enter runs the first match.
@@ -338,24 +349,30 @@ mod tests {
 
     #[test]
     fn search_finds_commands_by_part_of_their_name_ignoring_case() {
-        let names: Vec<&str> = matches("FIX").iter().map(|c| c.label).collect();
+        let names: Vec<&str> = matches("FIX", UiMode::Advanced)
+            .iter()
+            .map(|c| c.label)
+            .collect();
         assert!(names.contains(&"Fixed"), "{names:?}");
         assert!(names.contains(&"Add fixture"), "{names:?}");
-        let mesh: Vec<&str> = matches("mesh").iter().map(|c| c.label).collect();
+        let mesh: Vec<&str> = matches("mesh", UiMode::Advanced)
+            .iter()
+            .map(|c| c.label)
+            .collect();
         // "Mesh" stays first, so Enter still runs it; the new Mesh quality plot also matches.
         assert_eq!(mesh, vec!["Mesh", "Mesh quality"]);
     }
 
     #[test]
     fn an_empty_search_matches_nothing_and_unknown_text_matches_nothing() {
-        assert!(matches("").is_empty());
-        assert!(matches("   ").is_empty());
-        assert!(matches("zzzz").is_empty());
+        assert!(matches("", UiMode::Advanced).is_empty());
+        assert!(matches("   ", UiMode::Advanced).is_empty());
+        assert!(matches("zzzz", UiMode::Advanced).is_empty());
     }
 
     #[test]
     fn measure_is_searchable_and_runs_the_toolbar_measure_action() {
-        let found = matches("measure");
+        let found = matches("measure", UiMode::Advanced);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].action, Some(Action::Measure));
     }
@@ -367,7 +384,10 @@ mod tests {
             "No such command".to_string(),
             "Measure".to_string(),
         ];
-        let labels: Vec<&str> = pinned(&pins).iter().map(|c| c.label).collect();
+        let labels: Vec<&str> = pinned(&pins, UiMode::Advanced)
+            .iter()
+            .map(|c| c.label)
+            .collect();
         assert_eq!(labels, vec!["Run", "Measure"]);
     }
 
@@ -391,5 +411,62 @@ mod tests {
         assert_eq!(section.and_then(|c| c.action), Some(Action::ToggleSection));
         assert!(greyed.contains(&"Probe"));
         assert!(!greyed.contains(&"Run"));
+    }
+
+    #[test]
+    fn simple_mode_search_and_pins_leave_out_the_advanced_commands() {
+        let hidden = [
+            "Hinge",
+            "Prescribed displacement",
+            "Elastic support",
+            "Torque",
+            "Bearing",
+            "Remote load",
+            "Principal stress P1",
+            "Principal stress P2",
+            "Principal stress P3",
+            "Mesh quality",
+        ];
+        let simple: Vec<&str> = commands_in(UiMode::Simple)
+            .iter()
+            .map(|c| c.label)
+            .collect();
+        let advanced: Vec<&str> = commands_in(UiMode::Advanced)
+            .iter()
+            .map(|c| c.label)
+            .collect();
+        for label in hidden {
+            assert!(!simple.contains(&label), "{label} shown in Simple mode");
+            assert!(
+                advanced.contains(&label),
+                "{label} missing in Advanced mode"
+            );
+        }
+        for label in [
+            "Fixed",
+            "Roller",
+            "Force",
+            "Pressure",
+            "Gravity",
+            "Von Mises stress",
+        ] {
+            assert!(simple.contains(&label), "{label} missing in Simple mode");
+        }
+        // Search: "mesh" finds only Mesh in Simple mode; "hinge" finds nothing.
+        let mesh: Vec<&str> = matches("mesh", UiMode::Simple)
+            .iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(mesh, vec!["Mesh"]);
+        assert!(matches("hinge", UiMode::Simple).is_empty());
+        assert_eq!(matches("hinge", UiMode::Advanced).len(), 1);
+        // A hinge pinned in Advanced mode stays pinned but is not listed in Simple mode.
+        let pins = vec!["Hinge".to_string(), "Run".to_string()];
+        let shown: Vec<&str> = pinned(&pins, UiMode::Simple)
+            .iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(shown, vec!["Run"]);
+        assert_eq!(pinned(&pins, UiMode::Advanced).len(), 2);
     }
 }

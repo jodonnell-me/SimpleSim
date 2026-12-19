@@ -216,6 +216,12 @@ called from one line in `viewport.rs`), `section_panel::contents` split out for 
 so a corner of the cube is not cut off. Pictures `docs/screenshots/m6-cube-*.png`.
 
 
+M7 clipboard fix: the workspace `eframe` dependency now has its `clipboard` feature (owner approved
+2026-12-19; arboard, clipboard-win, smithay-clipboard). Before, `ctx.copy_text` only filled egui's own
+clipboard, so every Copy button did nothing outside the window. Guard test
+`crates/simplesim-app/tests/clipboard_feature.rs`. The Ask AI "Copied" toast now also shows while the
+Agent tab is open (`AgentState::note_arrivals` keeps it; suggestion toasts still do not show there).
+
 Known follow-ups (not blocking):
 - M6: no 2D iso lines yet (core `iso_lines` exists; the 2D Iso panel has ≥ and ≤ only); the
   diagram and the iso slider compute on the UI thread (a short pause on very large meshes);

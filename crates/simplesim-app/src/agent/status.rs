@@ -72,17 +72,26 @@ impl AgentState {
         }
     }
 
-    /// Called once per frame. With the Agent tab open, everything is seen and no toast
-    /// shows. Otherwise a rise in the number of unseen suggestions sets a toast (it never
+    /// Called once per frame. With the Agent tab open, everything is seen and no suggestion
+    /// toast shows (the Ask AI "Copied" note still does). Otherwise a rise in the number of unseen suggestions sets a toast (it never
     /// changes the tab), and an old toast is removed. Returns true while a toast shows.
     pub fn note_arrivals(&mut self, tab_open: bool, now: Instant) -> bool {
-        if tab_open {
+        let unseen = if tab_open {
+            // Everything is seen; a suggestion toast goes, but the "Copied" note of Ask AI
+            // stays (it tells the user to paste the question into Claude).
             self.assistant.mark_seen();
             self.toasted = 0;
-            self.toast = None;
-            return false;
-        }
-        let unseen = self.assistant.unseen_count();
+            if self
+                .toast
+                .as_ref()
+                .is_some_and(|t| !t.text.starts_with(super::ask::TOAST_TITLE))
+            {
+                self.toast = None;
+            }
+            0
+        } else {
+            self.assistant.unseen_count()
+        };
         if unseen > self.toasted {
             self.toast = Some(Toast {
                 text: toast_text(unseen),

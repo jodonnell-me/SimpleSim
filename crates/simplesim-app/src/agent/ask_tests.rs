@@ -194,3 +194,25 @@ fn the_toast_shows_and_goes_away() {
     );
     assert!(app.agent.toast.is_none());
 }
+
+#[test]
+fn the_copied_toast_also_shows_with_the_agent_tab_open() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    frame(&ctx, |ctx| {
+        app.ask_ai(ctx, AskSubject::Part);
+    });
+    let now = std::time::Instant::now();
+    assert!(
+        app.agent.note_arrivals(true, now),
+        "the Copied note stays while the Agent tab is open"
+    );
+    assert!(
+        app.agent
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.text.starts_with(crate::agent::ask::TOAST_TITLE))
+    );
+    let later = now + std::time::Duration::from_secs(60);
+    assert!(!app.agent.note_arrivals(true, later), "and still goes away");
+}

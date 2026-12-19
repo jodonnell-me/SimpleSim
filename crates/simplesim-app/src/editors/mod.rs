@@ -20,6 +20,7 @@ pub mod load;
 pub mod load_kinds;
 pub mod mesh;
 pub mod orthotropic;
+pub mod part_edges;
 pub mod remote;
 pub mod section;
 
@@ -30,8 +31,8 @@ use std::time::Duration;
 use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, Load, LoadKind, PartId, Project,
-    Study,
+    Command, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, Load, LoadKind, PartEdgeId,
+    PartId, Project, Study,
 };
 
 use crate::actions::Action;
@@ -140,6 +141,34 @@ impl Editor {
         }
     }
 
+    /// The CAD edges picked in the viewport, for the editors that can hold a part along
+    /// a line (a Fixed support and a prescribed displacement); `None` for the others.
+    pub fn edge_picks(&self) -> Option<&BTreeSet<PartEdgeId>> {
+        match self {
+            Self::Fixture(e) => e.picks_edges().then_some(&e.edges),
+            Self::FixtureKind(e) => e.picks_edges().then_some(&e.edges),
+            _ => None,
+        }
+    }
+
+    fn edge_picks_mut(&mut self) -> Option<&mut BTreeSet<PartEdgeId>> {
+        match self {
+            Self::Fixture(e) => e.picks_edges().then_some(&mut e.edges),
+            Self::FixtureKind(e) => e.picks_edges().then_some(&mut e.edges),
+            _ => None,
+        }
+    }
+
+    /// Tells an editor that picks edges whether they are still being read (or could not
+    /// be read), for the line under its edge list.
+    fn set_edges_note(&mut self, note: Option<String>) {
+        match self {
+            Self::Fixture(e) => e.edges_note = note,
+            Self::FixtureKind(e) => e.edges_note = note,
+            _ => {}
+        }
+    }
+
     /// The part whose faces can be picked (the study's part when the editor opened).
     pub fn part(&self) -> Option<PartId> {
         match self {
@@ -243,6 +272,8 @@ pub struct Setup {
     pub rename: Option<face_group::RenameDialog>,
     /// The faces selected in the 3D view while no editor is open.
     pub idle_selection: BTreeSet<FaceId>,
+    /// The CAD edges of the part, read for the editors that pick edges.
+    pub part_edges: part_edges::EdgeReader,
 }
 
 impl Setup {
@@ -425,13 +456,30 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
 
     let study_part = app.doc.active_study().and_then(|s| s.part);
     for event in app.view.take_events() {
-        if let ViewEvent::MeasureClick { part, pick } = &event {
+        if let ViewEvent::MeasureClick { part, pick, hide } = &event {
             // The material direction editor picks edges and faces through the same overlay.
             if let Some(Editor::Direction(d)) = app.setup.editor.as_mut()
                 && d.part == Some(*part)
                 && let Some(pick) = pick
             {
                 d.picked(*pick);
+            }
+            // The Fixed and Prescribed displacement editors pick faces or edges; Alt-click
+            // hides a face, as without the edges.
+            if let Some(editor) = app.setup.editor.as_mut()
+                && editor.edge_picks().is_some()
+                && editor.part() == Some(*part)
+                && Some(*part) == study_part
+                && let Some(pick) = pick
+            {
+                match pick {
+                    simplesim_mesh::Pick::Face(face) if *hide => {
+                        app.view.hidden_faces.insert(*face);
+                    }
+                    _ => {
+                        part_edges::picked(editor, *pick);
+                    }
+                }
             }
             continue;
         }
@@ -470,6 +518,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     };
     face_group::rename_window(app, ctx);
     direction_frame(app, ctx);
+    part_edges::frame(app, ctx);
 }
 
 /// The material direction editor reads the part's edges and shows them for picking.

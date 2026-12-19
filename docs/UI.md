@@ -375,6 +375,20 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
 - **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and remote
   load (toolbar menus, right-click menus) and the principal, Tresca, strain and mesh-quality
   plots. Items already in a project always show and can be edited, whatever the mode.
+- **Supports on edges** (issue #227; owner decision 2026-12-19, so NAFEMS LE10 is held as in
+  the real test): the **Fixed support** and **Prescribed displacement** editors pick faces
+  **or** edges of a 3D part. While one is open, the part's CAD edges are drawn over the part
+  (read in the background, as in the Measure tool); click an edge to add it, click it again to
+  remove it; picked edges are highlighted. Under the faces list: "Click faces or edges",
+  "1 edge picked." and **Clear edges**. One fixture holds faces or edges, not both ("Pick faces
+  or edges, not both. Make a second fixture for the other."). A roller, hinge or elastic
+  support needs faces and offers no edges. Alt-click still hides a face. Symbols stand along
+  the edge (at both ends and the middle). The work tree says "Fixed on 1 edge". Both modes
+  (Prescribed displacement itself is Advanced only, as above). A part from a format 4 project
+  file stores no edge facts: its edges are still read from the stored STEP file and can be
+  picked, and the editor says that their symbols show after "Replace with a newer STEP
+  file…". Picture:
+  `docs/screenshots/m8-edge-support.png`.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

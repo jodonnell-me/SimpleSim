@@ -2,7 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
+## v0.6.0 — M6 Full static feature set (2026-12-19)
+Also in this release (owner decisions 2026-12-18): square corners everywhere, centred heads-up buttons, and a rotatable view cube in the corner and in the Space popup.
+
 - **Bearing loads and remote loads now run** (3D). A bearing load pushes a pin's force on the half of the hole (or shaft) that faces it, with the classic cosine shape, and always adds up to exactly the force you typed; a force along the hole is refused ("a bearing force must be across the hole, not along it."). A remote load acts at a point away from the part: **rigid** (the default) keeps the picked faces from deforming, **flexible** lets them deform while the load still adds up to the same force and moment. A remote mass adds its weight at the point when the study has gravity. A rigid remote load on faces that touch a support (they share points with it, for example a side face next to a fixed end) is refused with a plain message; a flexible one works there.
 - New nightly benchmarks: `torsion-remote` (a shaft twisted by a remote moment, gated), `remote-cantilever` and `bearing-plate` (tracked).
 - **Orthotropic materials now run**, in 3D and in 2D (plane stress, plane strain and axisymmetric), with draft and high-quality elements. The material directions set in the study's Material cell are used. A 2D study needs one material direction pointing straight out of the 2D shape (for a round part: round the axis); otherwise the run stops and says so. After an orthotropic run the solve checks (hover) and the command line say that von Mises, principal stresses and the factors of safety treat the material as if it were the same in every direction, so they are only a rough guide.

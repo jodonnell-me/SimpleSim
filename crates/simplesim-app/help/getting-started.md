@@ -23,12 +23,12 @@ The work tree on the left lists each step. A tick means the step is ready. A war
 
 ## Simple and Advanced
 
-**Simple** mode keeps the screen short. **Advanced** mode shows every command. Items already in your project always show, in both modes.
+**Simple** mode keeps the screen short. It hides the advanced supports and loads and the advanced plots. **Advanced** mode shows everything. Items already in your project always show, in both modes.
 
 ## Good to know
 
 - Every change is one step that you can undo. Press `Ctrl+Z`.
 - SimpleSim saves a recovery copy every 2 minutes while you have unsaved changes.
-- The first run uses a fast, rough mesh. Click **Re-run at high quality** to check it. See [How accurate SimpleSim is](accuracy).
+- The first run uses a fast, rough mesh. Check important results at high quality. See [How accurate SimpleSim is](accuracy).
 - The units are mm, N and MPa. See [Units](units).
 - Press `F1` at any time to open this help.

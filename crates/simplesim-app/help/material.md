@@ -5,7 +5,7 @@ The material tells SimpleSim how stiff and how strong the part is. Without a mat
 ## Choose a material
 
 - Click **Material** in the toolbar. The **Materials** tab opens on the right.
-- Search the list, or open a group. The groups are Metals, Plastics, 3D printing and My materials.
+- Search the list. It has three parts: **In this project**, **Starter materials** and **My materials**. Starter materials has the headings Metals, Plastics and 3D printing.
 - Click a material to see its values and their sources.
 - Click **Assign** to use it in the study.
 

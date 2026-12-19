@@ -18,7 +18,7 @@ all along the line from A to B.
 Use this to see one result along a line. Pick the **Result**, for example von Mises stress or displacement. Then choose the path:
 
 - **Straight line A to B**: SimpleSim reads the result at points along the line.
-- **Chain of edges**: pick edges that join end to end. The window lists the edge numbers of the shape.
+- **Chain of edges**: type the edge numbers in the **Edge numbers** box. The window lists the numbers of the edges of the shape. Choose edges that join end to end.
 
 ## Set points A and B
 

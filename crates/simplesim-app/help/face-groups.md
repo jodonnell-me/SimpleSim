@@ -29,7 +29,7 @@ In a 2D study, the same button reads **Edge group**. It works the same way, but 
 
 - Click a face to pick it. Inside an editor, a click adds the face and a second click removes it.
 - Ctrl-click does the same.
-- Alt-click hides a face that is in the way, so you can reach the face behind it.
+- While an editor is open, Alt-click hides a face that is in the way. You can then reach the face behind it.
 - Right-click a face to add a support or a load there, to measure, or to add it to a group.
 
 ## Good to know

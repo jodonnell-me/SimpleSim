@@ -14,7 +14,7 @@ A plot colours the part by one value. Open **Plot** in the toolbar to show one. 
 
 ## Factor of safety
 
-**Factor of safety** is the strength of the material divided by the stress. Values above 1 are below the limit. SimpleSim shows values of 10 and more as "10 or more". Choose the **Safety criterion** on the tab: max von Mises stress, max shear stress (Tresca), Mohr-Coulomb (brittle) or max normal stress (brittle). The material needs the strength that the criterion uses. If it does not, the tab says so.
+**Factor of safety** is the strength of the material divided by the stress. A value above 1 means the stress is below the limit. A value below 1 means the stress is above the limit. The colour bar shows values of 10 and more as "≥ 10". Choose the **Safety criterion** on the tab: max von Mises stress, max shear stress (Tresca), Mohr-Coulomb (brittle) or max normal stress (brittle). The material needs the strength that the criterion uses. If it does not, the tab says so.
 
 ## Strain
 
@@ -30,7 +30,7 @@ Round (axisymmetric) studies add hoop, radial and axial stress and strain. Plane
 
 ## Simple mode
 
-Simple mode can hide the advanced plots, such as principal stress, Tresca, strain and mesh quality. Switch to **Advanced** to see them all.
+Simple mode hides the principal stress plots, the Tresca plot, the strain plots and the mesh quality plot. Switch to **Advanced** to see them.
 
 ## Good to know
 

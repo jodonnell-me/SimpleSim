@@ -4,7 +4,7 @@ A 2D study works on a flat shape cut from the part. It is quick and gives a clea
 
 ## The three kinds
 
-- **Plane stress (thin plate)**: a thin plate that is loaded in its own plane. It has a **Thickness**. It starts as tall as the part.
+- **Plane stress (thin plate)**: a thin plate. Loads act in its own plane. It has a **Thickness**. The thickness starts as tall as the part.
 - **Plane strain (long body)**: a long body with the same shape all along. Forces are per 1 mm of thickness.
 - **Axisymmetric (round body)**: a round body that is loaded the same way all around. You pick the axis. Forces are totals around the full circle.
 

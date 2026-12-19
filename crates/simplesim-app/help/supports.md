@@ -18,7 +18,7 @@ You can also right-click a face and choose to add a fixture there. Each OK is on
 - **Prescribed displacement**: you set how far the faces move. Tick a direction to give it a value. An unticked direction stays free.
 - **Elastic support**: a spring. The faces push back in proportion to how far they move. Give the stiffness per area or in total.
 
-Simple mode can hide the advanced kinds. Switch to **Advanced** to see all of them. A support that is already in your project always shows.
+Simple mode hides **Hinge**, **Prescribed displacement** and **Elastic support**. Switch to **Advanced** to see them. A support that is already in your project always shows, and you can edit it, in both modes.
 
 ## Symbols
 
@@ -26,7 +26,9 @@ Symbols on the faces show the supports. The **Symbols** button in the 3D view hi
 
 ## Parts without enough supports
 
-If the part can still move freely, the run stops. The message says, for example, "The part can slide in X, add a fixture or roller." You can choose a different behaviour for the active study in the **Run** menu under **Parts without enough fixtures**: stop (the default), soft springs, or inertia relief. The status strip says so after every run that used one of them.
+If the part can still move freely, the run stops. The message says, for example, "The part can slide in X, add a fixture or roller."
+
+You can choose another behaviour for the active study. Open the **Run** menu. Look under **Parts without enough fixtures**. The choices are stop (the default), soft springs, and inertia relief. After a run that used one of them, the status strip says so.
 
 ## Check the supports
 

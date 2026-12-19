@@ -5,6 +5,7 @@
 //! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
 
 mod cells;
+mod examples;
 mod results;
 mod two_d;
 
@@ -44,6 +45,10 @@ Usage:
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
       [--criterion <name>]  (factor of safety criterion, as for solve)
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
+  simplesim-cli examples build <out-dir> [--source <examples-source-folder>]
+      makes the example projects (examples.json and one .ssim each) from the
+      scripts and STEP files in the source folder (default: the repository's
+      crates/simplesim-cli/examples)
   simplesim-cli gmsh
   simplesim-cli mcp
   simplesim-cli --version | help";
@@ -67,6 +72,11 @@ enum Step {
         /// File path, relative to the script's folder.
         path: String,
     },
+    /// Adds a material of the built-in library, by its exact name.
+    LibraryMaterial {
+        /// The library name, such as "Aluminium 6061-T6".
+        name: String,
+    },
     /// Cuts the 2D shape from a part and adds the section and a 2D study (one undo step).
     NewStudy2d(Box<two_d::NewStudy2dStep>),
     /// A cell step: link, copy, unlink or duplicate study.
@@ -87,6 +97,9 @@ enum CliStep {
     },
     #[serde(rename = "new_study_2d")]
     NewStudy2d(two_d::NewStudy2dStep),
+    AddLibraryMaterial {
+        name: String,
+    },
     Undo,
     Redo,
 }
@@ -122,6 +135,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "run" => cmd_run(rest, out),
         "import" => cmd_import(rest, out),
         "reimport" => cmd_reimport(rest, out),
+        "examples" => examples::cmd_examples(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "results" => cmd_results(rest, out),
@@ -1030,6 +1044,7 @@ fn parse_step(value: Value) -> Result<Step, String> {
         Ok(match step {
             CliStep::ImportStep { name, path } => Step::Import { name, path },
             CliStep::NewStudy2d(step) => Step::NewStudy2d(Box::new(step)),
+            CliStep::AddLibraryMaterial { name } => Step::LibraryMaterial { name },
             CliStep::Undo => Step::Undo,
             CliStep::Redo => Step::Redo,
         })
@@ -1069,6 +1084,17 @@ fn apply_step(
                 faces,
             };
             let outcome = session.apply(command).map_err(|e| e.to_string())?;
+            Ok((outcome.description, outcome.created))
+        }
+        Step::LibraryMaterial { name } => {
+            let material = simplesim_core::materials::builtin_materials()
+                .into_iter()
+                .map(|(_, material)| material)
+                .find(|material| material.name == name)
+                .ok_or_else(|| format!("The material library has no material called '{name}'."))?;
+            let outcome = session
+                .apply(Command::AddMaterial { material })
+                .map_err(|e| e.to_string())?;
             Ok((outcome.description, outcome.created))
         }
         Step::NewStudy2d(step) => {

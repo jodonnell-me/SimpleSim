@@ -37,9 +37,12 @@ Gmsh version: $GmshVersion. Its source code is attached to every SimpleSim relea
 gmsh-$GmshVersion-source.tgz, and is also at https://gmsh.info/src/gmsh-$GmshVersion-source.tgz
 "@
 
-# A sample part to try.
-New-Item -ItemType Directory -Force (Join-Path $out 'examples') | Out-Null
-Copy-Item crates\simplesim-mesh\tests\data\bracket.step (Join-Path $out 'examples')
+# The example projects (examples.json, one .ssim and one picture each; made by
+# `simplesim-cli examples build examples`), plus a sample part to try.
+$examplesOut = Join-Path $out 'examples'
+if (-not (Test-Path 'examples\examples.json')) { throw "examples\examples.json is missing" }
+Copy-Item -Recurse examples $examplesOut
+Copy-Item crates\simplesim-mesh\tests\data\bracket.step $examplesOut
 
 $zip = Join-Path $root 'dist\SimpleSim-windows-x64.zip'
 if (Test-Path $zip) { Remove-Item -Force $zip }

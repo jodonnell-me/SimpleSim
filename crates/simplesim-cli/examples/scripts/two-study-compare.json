@@ -1,0 +1,16 @@
+[
+  { "step": "import_step", "name": "Bracket", "path": "../bracket.step" },
+  { "step": "add_library_material", "name": "Steel, AISI 1020 hot rolled" },
+  { "step": "add_library_material", "name": "Aluminium 6061-T6" },
+  { "command": "new_study", "name": "Steel", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+  { "command": "set_study_material", "study": 4, "material": 2 },
+  { "command": "set_mesh_settings", "study": 4, "settings": { "element": "quadratic", "size": { "type": "value", "size": 3.2 }, "min_size": null, "curvature": null, "controls": [] } },
+  { "command": "add_fixture", "study": 4, "name": "Fixed base", "target": { "type": "faces", "part": 1, "faces": [8] }, "kind": { "type": "fixed" } },
+  {
+    "command": "add_load", "study": 4, "name": "Push down 5000 N",
+    "target": { "type": "faces", "part": 1, "faces": [4] },
+    "kind": { "type": "force", "direction": { "type": "vector", "force": { "x": 0, "y": 0, "z": -5000 } }, "distribution": "total" }
+  },
+  { "step": "duplicate_study", "study": "Steel", "name": "Aluminium" },
+  { "command": "set_study_material", "study": 11, "material": 3 }
+]

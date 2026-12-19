@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
+
 ## v0.7.0 — M7 AI assistant (2026-12-19)
 Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read
 your project and results and suggest changes; nothing changes until you click Apply.

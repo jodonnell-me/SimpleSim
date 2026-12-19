@@ -975,58 +975,6 @@ pub fn run_cases(cases: &[Case], level: Level, progress: &mut dyn FnMut(&str)) -
     }
 }
 
-/// Like [`run_cases`], but runs up to `threads` cases at the same time and gives the same
-/// records and gates in the same order.
-///
-/// Gmsh calls take turns (simplesim-mesh holds a process-wide lock), so one case meshes
-/// while others solve. Each mesh call sets every Gmsh option it depends on, so the order of
-/// the calls does not change any mesh. A record's mesh time then includes waiting for
-/// Gmsh, and its solve time shares the processor: use [`run_cases`] where times are
-/// reported (the command line, the scoreboard). The pull-request test uses this to stay
-/// inside its time budget.
-pub fn run_cases_parallel(cases: &[Case], level: Level, threads: usize) -> Report {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    type Done = (Vec<RunRecord>, Vec<MeasureGate>);
-    let next = AtomicUsize::new(0);
-    let done: Vec<Mutex<Option<Done>>> = cases.iter().map(|_| Mutex::new(None)).collect();
-    std::thread::scope(|scope| {
-        for _ in 0..threads.clamp(1, cases.len().max(1)) {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(case) = cases.get(i) else {
-                        break;
-                    };
-                    let records = run_case_at(case, level, &mut |_| {});
-                    let gates = gate::evaluate_at(case, &records, level);
-                    if let Some(slot) = done.get(i) {
-                        *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some((records, gates));
-                    }
-                }
-            });
-        }
-    });
-    let mut records = Vec::new();
-    let mut gates = Vec::new();
-    for slot in done {
-        if let Some((r, g)) = slot.into_inner().unwrap_or_else(|p| p.into_inner()) {
-            records.extend(r);
-            gates.extend(g);
-        }
-    }
-    Report {
-        schema_version: SCHEMA_VERSION,
-        level,
-        simplesim_version: env!("CARGO_PKG_VERSION").to_string(),
-        records,
-        gates,
-        info: None,
-        speed: Vec::new(),
-        draft_vs_high: Vec::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

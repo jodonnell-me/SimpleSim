@@ -68,5 +68,10 @@ Decisions still to make. Claude adds to this list; the owner answers.
    - **Ask AI about this** (right-click on an item, result or warning): the item and its
      details go into a "Questions for the AI" list in the Agent tab that the connected AI can
      read, **and** a ready-made question is copied to the clipboard.
+   - **3D view (added 2026-12-19):** the AI can **ask for a picture** of the current view
+     (read-only) and can **move the view**: turn the camera to a point, face or hot spot,
+     choose the plot, switch the section view, deformed shape or iso/clip. These change only
+     the view, not the project. Decided by Claude (owner may change): view moves happen
+     without asking; each is listed in the Agent tab with a **Back to my view** button.
    - **Release:** one release, **0.7.0**. The Agent tab shows in Simple and Advanced mode,
      with a short "How to connect Claude" panel when nothing is connected. No new dependency.

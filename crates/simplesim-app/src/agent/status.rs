@@ -17,6 +17,8 @@ pub enum AgentStatus {
     NotConnected,
     /// Another SimpleSim window holds the connection.
     OtherWindow,
+    /// The connection could not start (the plain-English reason).
+    Unavailable(String),
 }
 
 impl AgentStatus {
@@ -30,6 +32,7 @@ impl AgentStatus {
             Self::Connected(_) => "Claude connected".into(),
             Self::NotConnected => "No AI connected".into(),
             Self::OtherWindow => "Another SimpleSim window is connected to the AI".into(),
+            Self::Unavailable(reason) => reason.clone(),
         }
     }
 
@@ -54,14 +57,18 @@ pub fn toast_expired(since: Instant, now: Instant) -> bool {
 }
 
 impl AgentState {
-    /// Who is connected now (from `clients`, or the other window).
+    /// Who is connected now: the connected `clients`, else what the pipe says (another
+    /// window holds it, or it could not start).
     pub fn status(&self) -> AgentStatus {
         if !self.clients.is_empty() {
-            AgentStatus::Connected(self.clients.iter().map(|c| c.name.clone()).collect())
-        } else if self.other_window {
-            AgentStatus::OtherWindow
-        } else {
-            AgentStatus::NotConnected
+            return AgentStatus::Connected(self.clients.iter().map(|c| c.name.clone()).collect());
+        }
+        match &self.connection {
+            super::server::Connection::OtherWindow => AgentStatus::OtherWindow,
+            super::server::Connection::Failed(reason) => AgentStatus::Unavailable(reason.clone()),
+            super::server::Connection::Off | super::server::Connection::Listening(_) => {
+                AgentStatus::NotConnected
+            }
         }
     }
 

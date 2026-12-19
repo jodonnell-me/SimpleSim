@@ -16,6 +16,7 @@ name = "simplesim"
 path = "src/main.rs"
 
 [dependencies]
+simplesim-mcp = { path = "../simplesim-mcp" }
 eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true

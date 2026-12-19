@@ -162,6 +162,25 @@ impl Default for ViewState {
 }
 
 impl ViewState {
+    /// Everything about the view the user controls (camera, deformed shape and its scale,
+    /// display style, section, iso / clip) as text, to check that something left the view
+    /// alone (the AI may never move it).
+    pub fn fingerprint(&self) -> String {
+        format!(
+            "{:?}|{}|{}|{}|{:?}|{}|{:?}|{}|{:?}|{}",
+            self.camera,
+            self.show_symbols,
+            self.show_deformed,
+            self.deform_scale,
+            self.style,
+            self.section_on,
+            self.section,
+            self.iso_open,
+            self.iso,
+            self.flat,
+        )
+    }
+
     /// A view with the default camera (isometric), symbols on, results off.
     pub fn new() -> Self {
         Self {

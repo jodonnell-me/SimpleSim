@@ -14,6 +14,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 Copy-Item target\release\simplesim.exe $out
 Copy-Item target\release\simplesim-cli.exe $out
+Copy-Item target\release\simplesim-bridge.exe $out
 Copy-Item README.md, LICENSE, CHANGELOG.md $out
 
 # Gmsh (GPL-2.0-or-later): its library goes in gmsh\lib, where SimpleSim looks for it,

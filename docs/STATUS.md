@@ -118,6 +118,34 @@ the Results tab, hot-spot rows, the solve-checks line (when it has a warning), f
 are shown, so it asks about fixtures and loads only; result values stay in MPa / mm like
 the legend.
 
+M7 #191 (bridge + pipe + app server): `simplesim_mcp::pipe::{Listener::bind(name),
+Listener::accept(), connect(name), Stream (Read + Write, try_clone), default_name(),
+location(name), PIPE_ENV = "SIMPLESIM_PIPE", OWNED_ELSEWHERE}` — Unix socket
+`$XDG_RUNTIME_DIR/simplesim.sock` (else `/tmp/simplesim-<uid>/`, 0700; stale file replaced),
+Windows named pipe `\\.\pipe\simplesim-<user>` (`pipe/windows.rs`, `windows-sys` 0.61, DACL
+for the current user only, `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`;
+the only `unsafe` outside Gmsh). One request at a time per connection (both ends read and
+write in turn). `simplesim_mcp::live::{expects_reply, is_initialize, offline_reply,
+busy_reply, tool_error_reply, is_safe_to_resend, not_text_reply, NOT_OPEN, BUSY}`. A tool call
+that reached the window but got no answer is never resent: the bridge replies
+`simplesim_bridge::CLOSED_BEFORE_ANSWER` (only initialize / ping / tools/list are resent). New crate `simplesim-bridge` (binary
+`simplesim-bridge`, `--version`; `simplesim_bridge::run(input, output, pipe_name)`): forwards
+stdin lines to the pipe; with SimpleSim closed answers initialize / ping / tools/list itself
+and tool calls with "SimpleSim is not open…"; reconnects per message and replays
+`initialize`. App: `agent/server.rs` — `SimpleSimApp::{start_agent_server(ctx),
+start_agent_server_on(name, ctx, ui_timeout), agent_pump()}` (pump called in `ui` after
+`run_frame`; the window starts the server in `SimpleSimApp::new`, tests and screenshots do
+not), `server::{Connection::{Off, Listening, OtherWindow, Failed}, UI_TIMEOUT (30 s),
+PICTURE_TIMEOUT, PICTURE_NOT_AVAILABLE, PictureRequest}`, `AgentState::{connection,
+picture_requests}`; `AgentState::status()` (agent/status.rs, from #199) now reads
+`connection` (no separate `other_window` flag) and gained `AgentStatus::Unavailable(reason)`
+for a pipe that could not start. `agent_pump(Some(&ctx))` runs before `agent_frame` and asks
+for a repaint when a line changed the suggestions or questions. Pictures (for #195): the app's `LiveHost::view_picture`
+pushes a `PictureRequest` (`Sender<Result<Vec<u8>, String>>`) onto
+`AgentState::picture_requests` and returns `PictureReply::Later`; the connection thread waits
+(up to 30 s); `answer_picture_requests()` at the end of `agent_pump` answers each — today with
+`PICTURE_NOT_AVAILABLE`; #195 replaces that with the PNG of the view. `ViewState::fingerprint()`
+(camera, deformed, style, section, iso). Packaging copies and checks `simplesim-bridge.exe`.
 M7 #193 (ghost preview): `view3d/ghost.rs`: pure `ghost_diff(current, preview, study) ->
 GhostDiff` (added / changed / removed fixture and load ids, `load_labels` "500 N → 750 N" in the
 display units, `lines` for material, mesh and solver changes), `run_line`, `ghost_symbols`,

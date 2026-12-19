@@ -769,3 +769,83 @@ fn protocol_errors_and_panics_behave_like_the_headless_server() {
     assert!(!is_error);
     assert_eq!(host.assistant.pending()[0].client, "unnamed program");
 }
+
+#[test]
+fn bridge_helpers_follow_the_protocol_rules() {
+    assert!(expects_reply(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#));
+    assert!(!expects_reply(
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    ));
+    assert!(!expects_reply(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#));
+    assert!(expects_reply("junk"));
+    assert!(expects_reply("[1,2]"));
+    assert!(!expects_reply("   "));
+    // The same as what LiveSession does.
+    let mut host = MemoryHost::new(project());
+    let mut session = LiveSession::new();
+    for line in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"result":{}}"#,
+        r#"{"jsonrpc":"2.0","id":4}"#,
+        "junk",
+        "[1,2]",
+        "",
+    ] {
+        assert_eq!(
+            session.handle_line(&mut host, line).is_some(),
+            expects_reply(line),
+            "{line}"
+        );
+    }
+    assert!(is_initialize(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#
+    ));
+    assert!(!is_initialize(
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+    ));
+
+    // Offline: the usual answers, and every tool call says to open SimpleSim.
+    let init: Value = serde_json::from_str(
+        &offline_reply(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(init["result"]["instructions"], INSTRUCTIONS);
+    let list: Value = serde_json::from_str(
+        &offline_reply(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list["result"]["tools"], json!(definitions()));
+    let call: Value = serde_json::from_str(
+        &offline_reply(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"app_status"}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(call["id"], 3);
+    assert_eq!(call["result"]["isError"], true);
+    assert!(
+        call["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(NOT_OPEN)
+    );
+    assert!(offline_reply(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+
+    let busy: Value = serde_json::from_str(
+        &busy_reply(r#"{"jsonrpc":"2.0","id":"a","method":"tools/call"}"#).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(busy["id"], "a");
+    assert_eq!(busy["result"]["isError"], true);
+    assert!(
+        busy["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("busy")
+    );
+    assert!(busy_reply(r#"{"jsonrpc":"2.0","method":"x"}"#).is_none());
+    let junk: Value = serde_json::from_str(&not_text_reply()).unwrap();
+    assert_eq!(junk["error"]["code"], -32700);
+}

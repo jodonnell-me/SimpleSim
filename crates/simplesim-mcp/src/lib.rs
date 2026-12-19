@@ -11,6 +11,7 @@
 
 mod base64;
 pub mod live;
+pub mod pipe;
 mod protocol;
 mod query;
 mod tools;

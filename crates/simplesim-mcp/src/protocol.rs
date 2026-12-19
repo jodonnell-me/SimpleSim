@@ -11,7 +11,7 @@ use std::sync::mpsc::Receiver;
 /// the MCP specification.
 const SUPPORTED_VERSIONS: [&str; 3] = [PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
 
-const PARSE_ERROR: i64 = -32700;
+pub(crate) const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
@@ -179,7 +179,7 @@ fn outcome_value(outcome: CallOutcome) -> Value {
 }
 
 /// The `tools/call` result: one text item holding `{ok, message, data}`.
-fn tool_result(outcome: ToolResult) -> Value {
+pub(crate) fn tool_result(outcome: ToolResult) -> Value {
     let (ok, message, data) = match outcome {
         Ok((message, data)) => (true, message, data),
         Err(message) => (false, message, Value::Null),

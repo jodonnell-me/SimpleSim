@@ -131,8 +131,11 @@ A tool that fails:
 
 ## In the app
 While SimpleSim is open, a connected assistant gets this tool set (`simplesim_mcp::live`). The
-protocol, error codes and reply shape `{ok, message, data}` are the same as headless. The full
-setup text comes with the connection.
+protocol, error codes and reply shape `{ok, message, data}` are the same as headless. The
+assistant starts the helper program `simplesim-bridge` (no arguments), which talks to the open
+window through a private local pipe (Windows named pipe `\\.\pipe\simplesim-<user>`, a Unix
+socket on Linux; no network port). With SimpleSim closed the bridge answers tool calls with
+"SimpleSim is not open. Open SimpleSim and try again." The full setup text comes with the docs.
 
 | Tool | What it does |
 |---|---|

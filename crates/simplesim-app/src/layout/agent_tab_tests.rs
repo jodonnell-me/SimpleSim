@@ -183,10 +183,17 @@ fn status_follows_the_connected_clients() {
     app.agent.clients.push(client("claude-code"));
     assert_eq!(app.agent.status().text(), "Claude connected (2)");
     app.agent.clients.clear();
-    app.agent.other_window = true;
+    app.agent.connection = crate::agent::server::Connection::OtherWindow;
     assert_eq!(
         app.agent.status().text(),
         "Another SimpleSim window is connected to the AI"
+    );
+    assert!(!app.agent.status().is_connected());
+    app.agent.connection =
+        crate::agent::server::Connection::Failed("The AI connection could not start: x".into());
+    assert_eq!(
+        app.agent.status().text(),
+        "The AI connection could not start: x"
     );
     assert!(!app.agent.status().is_connected());
 }

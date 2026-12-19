@@ -149,6 +149,7 @@ impl SimpleSimApp {
         if let Some(path) = startup {
             app.open_path(&path);
         }
+        app.start_agent_server(Some(cc.egui_ctx.clone()));
         app
     }
 
@@ -569,6 +570,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        self.agent_pump(Some(&ctx));
         self.agent_frame(&ctx);
         self.poll_export();
         crate::measure::frame(self, &ctx);

@@ -2,6 +2,9 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- Plans for M8 (examples and help) agreed with the owner: eight examples ready to run, a Start page, show-and-tell tours, tooltips with F1 help, a help window, and a simpler Simple mode; release 0.8.0.
+
 ## v0.7.0 — M7 AI assistant (2026-12-19)
 Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read
 your project and results and suggest changes; nothing changes until you click Apply.

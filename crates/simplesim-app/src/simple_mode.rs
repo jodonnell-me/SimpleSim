@@ -35,6 +35,14 @@ pub fn follow_mode(app: &mut SimpleSimApp) {
     }
     app.last_mode = mode;
     if mode == UiMode::Simple {
+        let compared = app.compare.plot();
+        if compared.is_advanced() {
+            app.compare.set_plot(Plot::VonMises);
+            app.status_note = format!(
+                "Simple mode: Compare shows Von Mises stress ({} is in Advanced mode)",
+                compared.label()
+            );
+        }
         let shown = app.results.plots().current();
         if shown.is_advanced() {
             app.results.select(Plot::VonMises);
@@ -194,6 +202,21 @@ mod tests {
         app.settings.mode = UiMode::Advanced;
         follow_mode(&mut app);
         assert_eq!(app.results.plots().current(), Plot::Tresca);
+    }
+
+    #[test]
+    fn compare_plot_list_and_plot_follow_simple_mode() {
+        let mut app = SimpleSimApp::with_settings(UiSettings {
+            mode: UiMode::Advanced,
+            ..UiSettings::default()
+        });
+        app.compare.set_plot(Plot::Tresca);
+        app.settings.mode = UiMode::Simple;
+        follow_mode(&mut app);
+        assert_eq!(app.compare.plot(), Plot::VonMises);
+        assert!(app.status_note.contains("Compare"), "{}", app.status_note);
+        let model = crate::compare::view::bar_model(&app);
+        assert!(model.plots.iter().all(|p| !p.is_advanced()));
     }
 
     /// A steel tube, fixed at the bottom, with a hinge in the bore and a torque on the outside.

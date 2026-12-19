@@ -279,7 +279,7 @@ impl SimpleSimApp {
     }
 
     /// Carries out a discard. `ctx` is needed only to close the window.
-    fn perform(&mut self, what: Discard, ctx: Option<&egui::Context>) {
+    pub(crate) fn perform(&mut self, what: Discard, ctx: Option<&egui::Context>) {
         match what {
             Discard::New => self.new_project(),
             Discard::Start => self.run_pending_start_action(),

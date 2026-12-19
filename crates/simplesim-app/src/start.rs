@@ -109,14 +109,42 @@ impl SimpleSimApp {
 
     /// Carries out the action that waited for the answer.
     pub(crate) fn run_pending_start_action(&mut self) {
-        match self.start.pending.take() {
+        if let Some(action) = self.start.pending.take() {
+            self.run_start_action(action, crate::import::pick_cad_path);
+        }
+    }
+
+    /// Does `action`; `pick_cad` asks for the CAD file of "New from STEP…" (it returns
+    /// `None` when the dialog is cancelled).
+    pub(crate) fn run_start_action(
+        &mut self,
+        action: StartAction,
+        pick_cad: impl FnOnce() -> Option<PathBuf>,
+    ) {
+        match Some(action) {
             Some(StartAction::OpenRecent(path)) => self.open_recent(&path),
             Some(StartAction::OpenExample(id)) => self.open_example(&id),
             Some(StartAction::NewFromStep) => {
-                self.new_project();
-                self.pending_action = Some(crate::actions::Action::ImportPart);
+                // Ask for the file first: if the dialog is cancelled nothing is replaced
+                // and the Start page stays.
+                if let Some(path) = pick_cad() {
+                    self.new_from_step(&path);
+                }
             }
             None => {}
+        }
+    }
+
+    /// "New from STEP…" once a CAD file was chosen: a new project, then the file is read
+    /// like Import part would read it.
+    pub fn new_from_step(&mut self, path: &Path) {
+        self.new_project();
+        match crate::import::ImportJob::start(path) {
+            Ok(job) => {
+                self.status_note = format!("Importing {}…", job.file_name());
+                self.setup.import = Some(job);
+            }
+            Err(message) => self.error = Some(message),
         }
     }
 
@@ -190,7 +218,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::settings::UiSettings;
-    use simplesim_core::Command;
 
     fn repo_examples() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
@@ -200,14 +227,6 @@ mod tests {
         let mut app = SimpleSimApp::with_settings(UiSettings::default());
         app.start.examples_dir = Some(repo_examples());
         app
-    }
-
-    fn modify(app: &mut SimpleSimApp) {
-        app.doc
-            .apply(Command::SetProjectName {
-                name: "Changed".into(),
-            })
-            .unwrap();
     }
 
     fn frame(ctx: &egui::Context, app: &mut SimpleSimApp) {
@@ -339,31 +358,67 @@ mod tests {
     }
 
     #[test]
-    fn an_action_that_would_replace_changes_asks_first() {
+    fn an_action_on_a_clean_project_runs_at_once() {
         let mut app = app();
-        // Nothing to lose: it just happens.
+        assert!(!app.doc.is_modified());
         app.request_start_action(StartAction::OpenExample("bracket".into()));
         assert!(app.confirm.is_none());
-        assert!(app.doc.path().is_none() && app.doc.is_modified());
-        // An example copy counts as changed, so the next action asks.
-        app.start.open = true;
-        app.request_start_action(StartAction::OpenExample("plate-with-hole".into()));
-        assert_eq!(app.confirm, Some(Discard::Start));
-        assert_eq!(
-            app.start.pending,
-            Some(StartAction::OpenExample("plate-with-hole".into()))
-        );
-        assert!(app.start.open, "nothing was replaced yet");
-        modify(&mut app);
-        assert!(app.doc.project().name == "Changed");
+        assert_eq!(app.doc.display_name(), "Bracket (example)");
+        assert!(!app.start.open);
     }
 
     #[test]
-    fn new_from_step_starts_a_new_project_and_the_import() {
+    fn save_changes_answers_run_or_drop_the_pending_action() {
+        // An example copy counts as changed, so the next action asks first.
         let mut app = app();
-        app.request_start_action(StartAction::NewFromStep);
-        assert_eq!(app.pending_action, Some(crate::actions::Action::ImportPart));
+        app.open_example("bracket");
+        let before = app.doc.project().clone();
+        app.start.open = true;
+        app.request_start_action(StartAction::OpenExample("plate-with-hole".into()));
+        assert_eq!(app.confirm, Some(Discard::Start));
+        assert!(
+            app.start.open,
+            "nothing is replaced while the question is open"
+        );
+        assert_eq!(app.doc.project(), &before);
+
+        // Cancel: the question goes away and the project stays.
+        app.confirm = None;
+        assert_eq!(app.doc.project(), &before);
+        assert!(app.start.open);
+
+        // Don't save: the pending action runs.
+        app.request_start_action(StartAction::OpenExample("plate-with-hole".into()));
+        let what = app.confirm.take().unwrap();
+        app.perform(what, None);
+        assert_eq!(app.doc.display_name(), "Plate with a hole (example)");
+        assert_ne!(app.doc.project(), &before);
         assert!(!app.start.open);
+        assert!(app.start.pending.is_none());
+    }
+
+    #[test]
+    fn cancelling_the_file_dialog_of_new_from_step_changes_nothing() {
+        let mut app = app();
+        app.open_example("bracket");
+        let before = app.doc.project().clone();
+        app.start.open = true;
+        app.run_start_action(StartAction::NewFromStep, || None);
+        assert!(app.start.open, "the Start page stays");
+        assert_eq!(app.doc.project(), &before, "the old project is as it was");
+        assert_eq!(app.doc.display_name(), "Bracket (example)");
+        assert!(app.error.is_none());
+    }
+
+    #[test]
+    fn new_from_step_with_a_file_starts_a_new_project_and_closes_the_page() {
+        let mut app = app();
+        app.open_example("bracket");
+        app.start.open = true;
+        app.new_from_step(Path::new("/no/such/part.step"));
+        assert!(!app.start.open);
+        assert!(app.doc.project().parts.is_empty(), "a new project");
+        assert!(app.error.is_some(), "the unreadable file is reported");
     }
 
     #[test]

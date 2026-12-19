@@ -107,7 +107,7 @@ title)` is an unsaved copy named "Title (example)" (no path, counts as changed).
 `MAX_RECENT = 8`), noted on open and save. Card pictures are read by `crate::png_picture::decode`
 (ordinary 8-bit RGB/RGBA PNGs without interlacing; no new dependency). Hook for the tours issue: the one-line stub
 `SimpleSimApp::start_tour_for_example(&mut self, id)` in `start.rs`, called after an example
-opens. Open points: the 3D-view export is not blocked while the page is open; the page has no
+opens. Later clean-up: one shared inflater (core `test_png.rs`, app `png_picture.rs` and core `deflate` tests hold separate copies of the tables). "New from STEP…" asks for the file first, so a cancelled dialog leaves the page and project as they were. Open points: the 3D-view export is not blocked while the page is open; the page has no
 tooltips yet (#218).
 Picture: `docs/screenshots/m8-start-page.png`.
 

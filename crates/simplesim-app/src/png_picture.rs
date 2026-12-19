@@ -348,7 +348,9 @@ pub fn decode(bytes: &[u8]) -> Result<Picture, String> {
         pixels
     } else {
         pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect()
     };
@@ -409,16 +411,50 @@ mod tests {
         assert!(count >= 7, "found {count} pictures");
     }
 
+    /// Made once by `scripts/make_dynamic_png_fixture.py` with Python's zlib (level 9);
+    /// its deflate data starts with a dynamic-Huffman block (BTYPE 2).
+    const DYNAMIC: &[u8] = include_bytes!("../test_data/dynamic_64x48.png");
+
+    #[test]
+    fn a_zlib_made_png_with_dynamic_blocks_reads_with_exact_pixels() {
+        // The first deflate block really is a dynamic one: the file starts with the
+        // signature, IHDR (25 bytes), then IDAT length, "IDAT", 2 zlib bytes.
+        let at = DYNAMIC.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        assert_eq!((DYNAMIC[at + 2] >> 1) & 3, 2, "BTYPE of the first block");
+        let picture = decode(DYNAMIC).unwrap();
+        assert_eq!((picture.width, picture.height), (64, 48));
+        for y in 0..48usize {
+            for x in 0..64usize {
+                let i = (y * 64 + x) * 4;
+                let expected = [
+                    ((4 * x) % 256) as u8,
+                    ((5 * y) % 256) as u8,
+                    ((7 * x * y) % 251) as u8,
+                    255,
+                ];
+                assert_eq!(picture.rgba[i..i + 4], expected, "pixel ({x}, {y})");
+            }
+        }
+    }
+
     #[test]
     fn bad_bytes_give_a_message_and_never_a_panic() {
         assert!(decode(b"not a png").is_err());
-        let png = simplesim_core::export::png_bytes(8, 8, &sample(8, 8, true)).unwrap();
-        for cut in [9, 20, 33, png.len() - 20] {
-            assert!(decode(&png[..cut]).is_err(), "cut at {cut}");
+        assert!(decode(b"").is_err());
+        let writer = simplesim_core::export::png_bytes(8, 8, &sample(8, 8, true)).unwrap();
+        for png in [writer.as_slice(), DYNAMIC] {
+            // Every file cut inside the picture data (the last 16 bytes are the IDAT checksum and IEND, which the reader does not need) fails with a message.
+            for cut in 0..png.len() - 16 {
+                assert!(decode(&png[..cut]).is_err(), "cut at {cut}");
+            }
+            // Every single damaged byte gives a result or a message, never a panic or a hang.
+            for at in 0..png.len() {
+                for flip in [0xFF, 0x01, 0x80] {
+                    let mut broken = png.to_vec();
+                    broken[at] ^= flip;
+                    let _ = decode(&broken);
+                }
+            }
         }
-        let mut broken = png.clone();
-        let mid = broken.len() / 2;
-        broken[mid] ^= 0xFF;
-        let _ = decode(&broken); // may or may not fail, must not panic
     }
 }

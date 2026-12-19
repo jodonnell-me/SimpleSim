@@ -1,0 +1,9 @@
+[
+  { "step": "import_step", "name": "Tube", "path": "../tube.step" },
+  { "step": "add_library_material", "name": "Steel, AISI 1020 hot rolled" },
+  { "command": "new_study", "name": "Tube under pressure", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+  { "command": "set_study_material", "study": 3, "material": 2 },
+  { "command": "set_mesh_settings", "study": 3, "settings": { "element": "quadratic", "size": { "type": "value", "size": 6 }, "min_size": null, "curvature": null, "controls": [] } },
+  { "command": "add_fixture", "study": 3, "name": "Fixed base", "target": { "type": "faces", "part": 1, "faces": [3] }, "kind": { "type": "fixed" } },
+  { "command": "add_load", "study": 3, "name": "Bore pressure 50 MPa", "target": { "type": "faces", "part": 1, "faces": [4] }, "kind": { "type": "pressure", "value": 50 } }
+]

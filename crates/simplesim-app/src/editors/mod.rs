@@ -904,6 +904,9 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
         ui.close();
         apply_and_report(app, Command::Delete { id });
     }
+    if let Some(subject) = simplesim_core::assistant_ask::subject_of_item(app.doc.project(), id) {
+        app.ask_ai_entry(ui, subject);
+    }
 }
 
 /// Applies a command from a menu, reporting the result in the status line or as a message.

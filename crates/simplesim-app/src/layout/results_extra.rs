@@ -178,6 +178,7 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let rows_shown = app.results.hot().rows;
     let pinned = app.results.hot().pin;
     let mut click: Option<usize> = None;
+    let mut ask: Option<usize> = None;
     let mut more = false;
     let mut fewer = false;
     CollapsingHeader::new(format!("Hot spots ({})", short_name(plot)))
@@ -204,12 +205,16 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                 }
                 for row in rows {
                     let text = format!("{}  {}  {}", row.rank, row.value, row.place);
-                    if ui
-                        .selectable_label(pinned == Some(row.rank), text)
-                        .clicked()
-                    {
+                    let response = ui.selectable_label(pinned == Some(row.rank), text);
+                    if response.clicked() {
                         click = Some(row.rank);
                     }
+                    response.context_menu(|ui| {
+                        if ui.button(crate::agent::ask::ENTRY).clicked() {
+                            ui.close();
+                            ask = Some(row.rank);
+                        }
+                    });
                 }
                 ui.horizontal(|ui| {
                     if ui
@@ -234,6 +239,11 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                 });
             }
         });
+    if let Some(rank) = ask
+        && let Some(subject) = app.hot_spot_subject(rank)
+    {
+        app.ask_ai(ui.ctx(), subject);
+    }
     if more {
         app.results.hot_mut().more();
     }

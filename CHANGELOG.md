@@ -26,7 +26,8 @@ your project and results and suggest changes; nothing changes until you click Ap
   the open window through a private local pipe that only your Windows user can open. Nothing
   uses the network.
 - Fixes: Copy buttons now really copy to the clipboard (also in Measure and picked points);
-  PNG files (Export → PNG and Claude's pictures) are compressed and much smaller.
+  PNG files (Export → PNG and Claude's pictures) are compressed and much smaller; the status
+  line shows the arrow in suggestion texts instead of a box.
 
 ## v0.6.0 — M6 Full static feature set (2026-12-19)
 Also in this release (owner decisions 2026-12-18): square corners everywhere, centred heads-up buttons, and a rotatable view cube in the corner and in the Space popup.

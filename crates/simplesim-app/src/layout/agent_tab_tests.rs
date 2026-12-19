@@ -468,3 +468,57 @@ fn the_arrow_in_summaries_is_drawn_with_the_icon_font() {
     assert_eq!(glyphs("500 N → 750 N"), format!("500 N {ARROW} 750 N"));
     assert_eq!(glyphs("no arrow"), "no arrow");
 }
+
+/// Clicks once at `at` with real pointer events (press in one frame, release in the next), as
+/// a mouse does, while the tab is drawn.
+fn click_tab(app: &mut SimpleSimApp, c: &egui::Context, at: egui::Pos2) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 900.0));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for events in [
+        vec![egui::Event::PointerMoved(at)],
+        vec![button(true)],
+        vec![button(false)],
+        vec![],
+    ] {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut out = c.run_ui(input, |ui| super::show(app, ui));
+        out.textures_delta.clear();
+    }
+}
+
+#[test]
+fn a_real_click_on_a_card_selects_it() {
+    let (mut app, study) = app();
+    let a = suggest(&mut app, "Base", 1, study);
+    let b = suggest(&mut app, "Top", 2, study);
+    let c = egui::Context::default();
+    app.agent_frame(&c);
+    assert_eq!(app.agent.selected, Some(a));
+    // Click down the middle of the tab (away from Apply / Reject on the left and Apply all on
+    // the right)
+    // until a card is hit: the second card must become the chosen one.
+    let mut chosen = false;
+    for y in (0..900).step_by(8) {
+        click_tab(&mut app, &c, egui::pos2(250.0, y as f32));
+        if app.agent.selected == Some(b) {
+            chosen = true;
+            break;
+        }
+    }
+    assert!(chosen, "no click on the second card chose it");
+    assert_eq!(
+        app.agent.assistant.pending().len(),
+        2,
+        "a click on a card applies nothing"
+    );
+    assert_eq!(fixture_count(&app), 0);
+}

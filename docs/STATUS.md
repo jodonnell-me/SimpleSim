@@ -241,6 +241,8 @@ clipboard, so every Copy button did nothing outside the window. Guard test
 `crates/simplesim-app/tests/clipboard_feature.rs`. The Ask AI "Copied" toast now also shows while the
 Agent tab is open (`AgentState::note_arrivals` keeps it; suggestion toasts still do not show there).
 
+M7 fix: a real click on a suggestion card selects it (`agent_tab::suggestions` read `press_origin`, which egui clears on the frame of the release; now `interact_pos`). Test `a_real_click_on_a_card_selects_it` sends real press / release events.
+
 Known follow-ups (not blocking):
 - M6: no 2D iso lines yet (core `iso_lines` exists; the 2D Iso panel has ≥ and ≤ only); the
   diagram and the iso slider compute on the UI thread (a short pause on very large meshes);

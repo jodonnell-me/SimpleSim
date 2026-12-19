@@ -320,9 +320,11 @@ fn suggestions(app: &SimpleSimApp, ui: &mut Ui, dark: bool, actions: &mut Vec<Ta
         weak(ui, "Nothing waiting. Claude's suggestions appear here.");
         return;
     }
+    // Where a click ended this frame. (The press origin is already cleared on the frame of
+    // the release, so it cannot be used here.)
     let pointer = ui.input(|i| {
         i.pointer
-            .press_origin()
+            .interact_pos()
             .filter(|_| i.pointer.primary_clicked())
     });
     for s in pending {

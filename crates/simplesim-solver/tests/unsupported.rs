@@ -1,5 +1,6 @@
-//! Set-ups stored since file format 4 that this version cannot solve yet (issue #151):
-//! each is refused with a plain message, never ignored.
+//! Set-ups stored since file format 4 (issue #151) that were refused at first and are
+//! solved now: orthotropic materials (#158), parts without enough fixtures (#157) and
+//! flexible remote loads (#153). Each must run, not be refused or ignored.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -7,7 +8,7 @@ mod common;
 use common::*;
 use simplesim_core::run::RunControl;
 use simplesim_core::*;
-use simplesim_solver::{RunError, SolveError, SolveInput, run_study, solve};
+use simplesim_solver::{RunError, SolveError, run_study};
 
 /// A valid orthotropic example (a typical softwood; values to be checked, used only as
 /// valid input, not as a reference).
@@ -105,22 +106,6 @@ fn bar_study() -> (Session, StudyId, PartId) {
     (s, study, part)
 }
 
-/// Runs the study with a mesher that must not be called: every refusal comes before
-/// meshing.
-fn refusal(s: &Session, study: StudyId) -> String {
-    let err = run_study(
-        s.project(),
-        study,
-        |_, _, _| Err("the mesher must not be called".into()),
-        &RunControl::new(),
-    )
-    .unwrap_err();
-    match err {
-        RunError::Solve(SolveError::NotSupported(m)) => m,
-        other => panic!("expected a plain refusal, got {other:?}"),
-    }
-}
-
 #[test]
 fn the_plain_bar_still_runs() {
     let (s, study, _) = bar_study();
@@ -136,8 +121,11 @@ fn the_plain_bar_still_runs() {
     );
 }
 
+/// Orthotropic materials are solved since issue #158 (the refusal of #151 is lifted):
+/// the study runs and its results carry the note that the stress criteria are
+/// isotropic.
 #[test]
-fn orthotropic_material_is_refused() {
+fn orthotropic_material_runs_with_the_criteria_note() {
     let (mut s, study, _) = bar_study();
     let mat = s
         .project()
@@ -150,41 +138,50 @@ fn orthotropic_material_is_refused() {
         material: wood(),
     })
     .unwrap();
-    assert_eq!(
-        refusal(&s, study),
-        "Material 'Pine' is orthotropic. Orthotropic materials cannot be solved in this version."
+    let mesh = box_mesh([100.0, 10.0, 10.0], [4, 1, 1], false, 0.0);
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert!(
+        r.mesh
+            .notes
+            .iter()
+            .any(|n| n == simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE)
     );
-
-    // The same refusal when solve is called directly, for a 3D and a 2D study (the
-    // check comes before the 3D / 2D split).
-    let mesh = box_mesh([10.0, 10.0, 10.0], [1, 1, 1], false, 0.0);
-    let m = wood();
-    let fixtures = [fixture("Wall", PartId(1), &[X0])];
-    let loads = [force("Pull", PartId(1), &[X1], [1.0, 0.0, 0.0])];
-    for dimension in [
-        Dimension::Solid3d,
-        Dimension::PlaneStress { thickness: 1.0 },
-    ] {
-        let input = SolveInput {
-            mesh: &mesh,
-            material: &m,
-            fixtures: &fixtures,
-            loads: &loads,
-            face_groups: &[],
-            dimension,
-            edge_groups: &[],
-            part_faces: &[],
-        };
-        match solve(&input, &RunControl::new()) {
-            Err(SolveError::NotSupported(msg)) => {
-                assert!(
-                    msg.contains("Orthotropic materials cannot be solved"),
-                    "{msg}"
-                );
-            }
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
+    // Once only, even when the mesher hands back a mesh that already carries it.
+    let mut noted = mesh.clone();
+    noted
+        .notes
+        .push(simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE.to_string());
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(noted.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    let count = r
+        .mesh
+        .notes
+        .iter()
+        .filter(|n| *n == simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE)
+        .count();
+    assert_eq!(count, 1);
+    // An isotropic run has no such note.
+    let (s, study, _) = bar_study();
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert!(r.mesh.notes.is_empty());
 }
 
 /// Since #157 soft springs and inertia relief are solved (tests in `free_parts.rs`), so

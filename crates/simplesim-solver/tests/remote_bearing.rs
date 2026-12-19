@@ -51,6 +51,7 @@ fn run(
 ) -> Result<SolvedFields, SolveError> {
     solve(
         &SolveInput {
+            material_orientation: None,
             mesh,
             material,
             fixtures,
@@ -513,6 +514,7 @@ fn remote_loads_with_parts_without_enough_fixtures() {
         ),
     ];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &steel(),
         fixtures: &[],

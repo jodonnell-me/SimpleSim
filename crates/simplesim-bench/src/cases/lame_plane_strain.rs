@@ -51,6 +51,7 @@ pub fn lame_plane_strain() -> Case {
             .into(),
         geometry: Geometry::Built(ring),
         material: MaterialSpec {
+            orthotropic: None,
             youngs_modulus: e,
             poisson_ratio: nu,
             density: 7.85e-9,

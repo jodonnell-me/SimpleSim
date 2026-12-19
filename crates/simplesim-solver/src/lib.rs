@@ -16,6 +16,7 @@ mod hinge;
 mod loads;
 mod loads2d;
 pub mod ordering;
+mod orthotropic;
 mod reactions;
 mod solve;
 mod solve2d;
@@ -23,9 +24,9 @@ mod springs;
 mod study;
 #[cfg(test)]
 mod tests2d;
-mod unsupported;
 
 pub use free_parts::solve_with_settings;
+pub use orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study, run_study_2d};
 

@@ -26,8 +26,8 @@
 use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
-    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, elasticity_2d,
-    internal_force_2d, nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
+    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, internal_force_2d,
+    nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
 };
 use crate::free_parts::{self, FreePartsUsed};
 use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
@@ -149,12 +149,10 @@ pub(crate) fn solve_2d(
     set_stage(control, Stage::Assembling, 0.30);
 
     let m = input.material;
-    if !(m.youngs_modulus > 0.0 && m.poisson_ratio > -1.0 && m.poisson_ratio < 0.5) {
-        return Err(SolveError::Numerical(
-            "The material needs a positive Young's modulus and a Poisson's ratio below 0.5.".into(),
-        ));
-    }
-    let d: Mat4 = elasticity_2d(kind, m.youngs_modulus, m.poisson_ratio);
+    let d: Mat4 =
+        crate::orthotropic::elasticity_for_2d(m, input.material_orientation, kind, frame)?;
+    let nn_strain =
+        crate::orthotropic::plane_stress_nn_strain(m, input.material_orientation, kind, frame)?;
     let local: Vec<Pt2> = mesh.nodes.iter().map(|p| frame.to_local(*p)).collect();
 
     let mut conn = Vec::with_capacity(mesh.tris.len() * nn);
@@ -470,8 +468,14 @@ pub(crate) fn solve_2d(
         }
         // Strain once per node, stress from it (σ = D ε as `nodal_stress_2d`; the plane
         // stress ε_nn added by `nodal_strain_2d` meets D's zero nn column).
-        let eps = nodal_strain_2d(nn, kind, &x, m.poisson_ratio, &ue)
+        let mut eps = nodal_strain_2d(nn, kind, &x, m.poisson_ratio, &ue)
             .map_err(|err| elem_error(e, err))?;
+        if let Some(c) = nn_strain {
+            // Orthotropic plane stress: the ε_nn that makes σ_nn = 0 for this material.
+            for ei in eps.iter_mut() {
+                ei[2] = c[0] * ei[0] + c[1] * ei[1] + c[2] * ei[3];
+            }
+        }
         let s: Vec<[f64; 4]> = eps.iter().map(|ei| stress_from_strain_2d(&d, ei)).collect();
         for (i, (si, ei)) in s.iter().zip(&eps).enumerate() {
             let node = nodes[i];

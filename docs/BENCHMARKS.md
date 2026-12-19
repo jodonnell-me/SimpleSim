@@ -98,7 +98,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Off-centre load, inertia relief | Same bar (Tet10 40 × 8 × 8); 2D strip 100 × 10 × 2 mm (Tri6 80 × 16) | 500 N (3D) / 200 N (2D) across the bar at its end | α = M_c / J_c to 1e-9; bending moment within 3 % and shear within 2 % of their largest values (beam statics with the inertia loads); mid-span top fibre within 5 % of M c / I |
    | 2D and axisymmetric free strip / tube | Plane stress strip 100 × 10 × 2 mm; tube r 50–60 mm, 100 mm long | pull at one end (inertia relief) or both ends (soft springs) | σ = (F/A)(1 − x/L) or F/A within 0.5 % |
 
-8. **Remote and bearing loads** (M6, issue #153; `cases/remote.rs`), nightly.
+8. **Orthotropic materials** (M6, issue #158; `cases/orthotropic_hole.rs`), nightly,
+   **tracked, not gated** (the reference formula is from memory, to be checked). Exact
+   answers (uniaxial bars along each material direction, a turned problem equal to the
+   aligned one, isotropic values entered as orthotropic) are round-off tests in
+   `crates/simplesim-solver/tests/orthotropic.rs`.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `orthotropic-hole-2d` | The `kirsch-2d` plate (plane stress) with E1 = 40 000, E2 = 10 000, G12 = 5000 MPa, ν12 = 0.25, direction 1 along the pull | 100 MPa pull | σx at the hole edge = K σ, K = 1 + √(2(√(E1/E2) − ν12) + E1/G12) = 4.391 (Lekhnitskii, *Anisotropic Plates*, 1968 — to be checked); 3 for an isotropic plate |
+
+   When added: Tri6 at uniform sizes 0.4 / 0.2 / 0.1 mm read 6.9 / 3.6 / 0.6 % low, so
+   the solver converges to the formula; the automatic mesh is 9 % low.
+
+9. **Remote and bearing loads** (M6, issue #153; `cases/remote.rs`), nightly.
 
    | Case | Model | Load | Target |
    |---|---|---|---|

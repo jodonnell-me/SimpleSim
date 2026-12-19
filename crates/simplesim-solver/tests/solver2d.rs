@@ -142,6 +142,7 @@ fn run(
 ) -> Result<SolvedFields, SolveError> {
     solve(
         &SolveInput {
+            material_orientation: None,
             mesh,
             material: &steel(),
             fixtures,
@@ -641,6 +642,7 @@ fn run_study_2d_pipeline() {
     let st = p.study(study).unwrap();
     let direct = solve(
         &SolveInput {
+            material_orientation: None,
             mesh: &r.mesh,
             material: &steel(),
             fixtures: &p.fixture_cell(st.fixture_cell).unwrap().fixtures,

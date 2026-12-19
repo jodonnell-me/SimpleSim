@@ -124,9 +124,10 @@ fn run_with(
         .part
         .and_then(|p| project.part(p))
         .ok_or(RunError::NoPart)?;
-    let material = project
+    let material_cell = project
         .material_cell(s.material_cell)
-        .ok_or(RunError::NoStudy)?
+        .ok_or(RunError::NoStudy)?;
+    let material = material_cell
         .material
         .and_then(|m| project.material(m))
         .ok_or(RunError::NoMaterial)?;
@@ -152,9 +153,6 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
-    if let Some(message) = crate::unsupported::input_refusal(material, loads) {
-        return Err(RunError::Solve(SolveError::NotSupported(message)));
-    }
     let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
 
     control.update(|p| {
@@ -171,7 +169,7 @@ fn run_with(
     // The mesher gets plain face and edge lists, not groups.
     let mesh_settings = project.resolve_mesh_settings(&mesh_cell.settings);
     let t0 = Instant::now();
-    let mesh = mesher(part, &mesh_settings).map_err(|e| {
+    let mut mesh = mesher(part, &mesh_settings).map_err(|e| {
         if control.is_cancelled() {
             RunError::Cancelled
         } else {
@@ -205,6 +203,7 @@ fn run_with(
         &SolveInput {
             mesh: &mesh,
             material,
+            material_orientation: Some(&material_cell.orientation),
             fixtures,
             loads,
             face_groups: &project.face_groups,
@@ -216,6 +215,12 @@ fn run_with(
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();
+    let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
+    if material.orthotropic.is_some() && !mesh.notes.iter().any(|n| n == note) {
+        // Shown with the solve checks (and their hover) next to the mesh notes; once,
+        // even if the mesher hands back a mesh that already has it.
+        mesh.notes.push(note.to_string());
+    }
     let reactions = fixtures
         .iter()
         .zip(support_reactions.iter().zip(&support_moments))

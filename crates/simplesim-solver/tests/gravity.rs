@@ -58,6 +58,7 @@ fn run(mesh: &FeMesh, extra: Option<Load>, density: f64) -> Result<SolvedFields,
     let mut loads = vec![gravity("Gravity")];
     loads.extend(extra);
     let input = SolveInput {
+        material_orientation: None,
         mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -112,6 +113,7 @@ fn hanging_bar_matches_textbook() {
     ];
     let loads = [gravity("Gravity")];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,
@@ -178,6 +180,7 @@ fn suppressed_gravity_is_skipped() {
     g.suppressed = true;
     let loads = [g, force("Push", PART, &[X1], [0.0, 0.0, -1.0])];
     let input = SolveInput {
+        material_orientation: None,
         mesh: &mesh,
         material: &mat,
         fixtures: &fixtures,

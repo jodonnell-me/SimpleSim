@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 
 fn steel() -> MaterialSpec {
     MaterialSpec {
+        orthotropic: None,
         youngs_modulus: 200_000.0,
         poisson_ratio: 0.3,
         density: 7.85e-9,

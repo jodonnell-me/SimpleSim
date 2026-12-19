@@ -8,6 +8,7 @@
 
 use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
+use crate::coupling::RigidCoupling;
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
 use crate::free_parts::{self, FreePartsUsed};
 use crate::hinge::{self, HingeAxis};
@@ -76,6 +77,12 @@ pub struct SolvedFields {
     pub reaction_total: Point,
     /// Sum of the applied loads (N).
     pub applied_total: Point,
+    /// Moment of all the applied loads about the world origin (N·mm), remote forces and
+    /// moments included. 3D only (zero in 2D).
+    pub applied_moment: Point,
+    /// Moment of all the support reactions about the world origin (N·mm); balances
+    /// `applied_moment`. 3D only (zero in 2D).
+    pub reaction_moment: Point,
     /// The reaction of each entry of `SolveInput::fixtures` (N, global axes), in the same
     /// order; zero for suppressed ones. Where supports share a node, each constrained
     /// direction counts for the support that introduced it first. An elastic support's
@@ -131,13 +138,15 @@ struct SymCsc {
 }
 
 impl SymCsc {
-    /// Pattern for every pair of free equations whose nodes share an element.
+    /// Pattern for every pair of free equations whose nodes share an element, plus the
+    /// `extra` (row, column) pairs (either order; for the equations of rigid remote loads).
     fn pattern(
         conn: &[usize],
         nn: usize,
         n_nodes: usize,
         eq: &[Option<usize>],
         n_eq: usize,
+        extra: &[(usize, usize)],
     ) -> Self {
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
         for nodes in conn.chunks(nn) {
@@ -165,9 +174,17 @@ impl SymCsc {
                         }
                     }
                 }
-                col.sort_unstable();
-                col.dedup();
             }
+        }
+        for &(a, b) in extra {
+            let (r, c) = (a.max(b), a.min(b));
+            if c < n_eq && r < n_eq {
+                cols[c].push(r);
+            }
+        }
+        for col in cols.iter_mut() {
+            col.sort_unstable();
+            col.dedup();
         }
         let mut col_ptr = Vec::with_capacity(n_eq + 1);
         col_ptr.push(0);
@@ -306,9 +323,6 @@ pub(crate) fn solve_inner(
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
     check_cancel(control)?;
-    if let Some(message) = crate::unsupported::input_refusal(input.loads) {
-        return Err(SolveError::NotSupported(message));
-    }
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
     if let Some(frame) = &mesh.plane {
@@ -478,7 +492,103 @@ pub(crate) fn solve_inner(
 
     // Loads.
     let mut f = vec![0.0; n_dof];
+    // Gravity of the load list, for remote masses (m a at the remote point).
+    let mut gravity = [0.0; 3];
     for load in input.loads.iter().filter(|l| !l.suppressed) {
+        if let LoadKind::Gravity { acceleration } = &load.kind {
+            gravity[0] += acceleration.x;
+            gravity[1] += acceleration.y;
+            gravity[2] += acceleration.z;
+        }
+    }
+    let mut couplings: Vec<RigidCoupling> = Vec::new();
+    let mut coupling_names: Vec<String> = Vec::new();
+    for load in input.loads.iter().filter(|l| !l.suppressed) {
+        let face_tris = |load: &Load| -> Result<Vec<[usize; 3]>, SolveError> {
+            let faces: BTreeSet<FaceId> =
+                target_faces(&load.target, input.face_groups, &load.name)?
+                    .into_iter()
+                    .collect();
+            let tris: Vec<[usize; 3]> = faces
+                .iter()
+                .filter_map(|id| mesh.face_tris.get(id))
+                .flatten()
+                .copied()
+                .collect();
+            if tris.is_empty() {
+                return Err(SolveError::EmptyTarget(load.name.clone()));
+            }
+            Ok(tris)
+        };
+        match &load.kind {
+            LoadKind::Bearing { force } => {
+                let faces = target_faces(&load.target, input.face_groups, &load.name)?;
+                let (origin, axis) =
+                    crate::bearing::bearing_axis(&load.name, &faces, input.part_faces, part_size)?;
+                let fv = crate::bearing::across(&load.name, [force.x, force.y, force.z], axis)?;
+                let tris = face_tris(load)?;
+                crate::bearing::add_bearing(
+                    &load.name,
+                    &mesh.nodes,
+                    &tris,
+                    edges.as_ref(),
+                    origin,
+                    axis,
+                    fv,
+                    &mut f,
+                )?;
+                continue;
+            }
+            LoadKind::Remote {
+                point,
+                force,
+                moment,
+                mass,
+                connection,
+            } => {
+                let p = [point.x, point.y, point.z];
+                let mut fv = [force.x, force.y, force.z];
+                let mv = [moment.x, moment.y, moment.z];
+                if let Some(m_remote) = mass {
+                    if !(*m_remote >= 0.0 && m_remote.is_finite()) {
+                        return Err(SolveError::NotSupported(format!(
+                            "'{}': the remote mass must be zero or more.",
+                            load.name
+                        )));
+                    }
+                    for k in 0..3 {
+                        fv[k] += m_remote * gravity[k];
+                    }
+                }
+                if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': the remote load has a value that is not a number.",
+                        load.name
+                    )));
+                }
+                let tris = face_tris(load)?;
+                if connection.is_rigid() {
+                    let mut nodes = Vec::new();
+                    for tri in &tris {
+                        nodes.extend(loads::tri_nodes(tri, edges.as_ref())?);
+                    }
+                    nodes.sort_unstable();
+                    nodes.dedup();
+                    couplings.push(RigidCoupling {
+                        point: p,
+                        force: fv,
+                        moment: mv,
+                        nodes,
+                    });
+                    coupling_names.push(load.name.clone());
+                } else {
+                    let w = crate::coupling::nodal_weights(&mesh.nodes, &tris, edges.as_ref())?;
+                    crate::coupling::add_flexible(&load.name, &mesh.nodes, &w, p, fv, mv, &mut f)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
         if let LoadKind::Gravity { acceleration } = &load.kind {
             // Body force per unit volume b = rho a (t/mm^3 x mm/s^2 = N/mm^3).
             if !matches!(load.target, Target::Body) {
@@ -575,6 +685,12 @@ pub(crate) fn solve_inner(
             applied_total[k] += f[3 * n + k];
         }
     }
+    // Rigid remote loads act on their reference points, not on nodes.
+    for rc in &couplings {
+        for k in 0..3 {
+            applied_total[k] += rc.force[k];
+        }
+    }
 
     // Parts without enough fixtures (see `free_parts`): inertia loads and a 3-2-1 hold,
     // or soft springs in their own support slot after the fixtures'.
@@ -584,6 +700,14 @@ pub(crate) fn solve_inner(
     match free {
         FreeParts::Stop => {}
         FreeParts::InertiaRelief => {
+            if let Some(name) = coupling_names.first() {
+                // The relief balances the nodal loads; a rigid remote load acts on its
+                // point instead, so it would be left out: refuse rather than ignore it.
+                return Err(SolveError::NotSupported(format!(
+                    "'{name}': inertia relief cannot be used with a rigid remote load yet. \
+                     Make the remote load flexible, or add fixtures."
+                )));
+            }
             let r = free_parts::inertia_relief_3d(&mesh.nodes, &conn, nn, m.density, &f)?;
             for (v, add) in f.iter_mut().zip(&r.loads) {
                 *v += add;
@@ -604,6 +728,7 @@ pub(crate) fn solve_inner(
         }
     }
     let frames = cons.into_frames();
+    let slave_of = crate::coupling::slave_map(&couplings, &coupling_names, &frames, n_nodes)?;
 
     // Before any equations are built: do the supports hold the part against all six
     // rigid-body motions? (The check after solving below stays as a backstop.) Skipped
@@ -634,6 +759,8 @@ pub(crate) fn solve_inner(
             f: &f,
             element_count,
             springs: &springs,
+            couplings: &couplings,
+            slave_of: &slave_of,
         },
         |e, nodes, ke| {
             element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
@@ -702,7 +829,7 @@ pub(crate) fn solve_inner(
         .collect();
     let vm = stress.iter().map(von_mises).collect();
     let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings);
-    let (mut reaction_total, mut support_reactions, force_scale) =
+    let (mut reaction_total, mut support_reactions, mut force_scale) =
         reactions_with_springs(&frames, &springs, &u, &mut internal, &f, slots);
     let mut free_used = None;
     match (&relief, free) {
@@ -745,6 +872,18 @@ pub(crate) fn solve_inner(
         &mesh.nodes,
         input.fixtures.len(),
     );
+    for rc in &couplings {
+        force_scale += dot3(rc.force, rc.force).sqrt();
+    }
+    let (applied_moment, reaction_moment) = moments(
+        &mesh.nodes,
+        &frames,
+        &springs,
+        &u,
+        &internal,
+        &f,
+        &couplings,
+    );
     let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
     let mut checks = checks::make_checks(
         residual,
@@ -759,6 +898,8 @@ pub(crate) fn solve_inner(
         support_moments,
         reaction_total,
         applied_total,
+        applied_moment,
+        reaction_moment,
         support_reactions,
         checks,
     })
@@ -782,6 +923,10 @@ pub(crate) struct LinearSystem<'a> {
     /// Springs of elastic supports, added to K like element matrices (their nodes all
     /// belong to one element, so they fit the matrix pattern).
     pub springs: &'a [Spring],
+    /// Rigid remote loads (see `coupling`); empty for none.
+    pub couplings: &'a [RigidCoupling],
+    /// For every node, the rigid remote load it follows, if any (empty: none).
+    pub slave_of: &'a [Option<usize>],
 }
 
 /// Numbers the free equations, assembles K (element matrices from `element_matrix`,
@@ -804,9 +949,17 @@ pub(crate) fn solve_linear(
     // Equation numbering: the free local columns of every node's frame, node after node
     // in the fill-reducing elimination order (see `ordering`), so K is assembled in the
     // order it is factorised and is never copied into another order.
+    let slave = |node: usize| sys.slave_of.get(node).copied().flatten();
     let n_free: Vec<usize> = frames
         .iter()
-        .map(|fr| fr.as_ref().map_or(3, |fr| fr.n_free))
+        .enumerate()
+        .map(|(node, fr)| {
+            if slave(node).is_some() {
+                0
+            } else {
+                fr.as_ref().map_or(3, |fr| fr.n_free)
+            }
+        })
         .collect();
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
     let node_order = {
@@ -817,12 +970,50 @@ pub(crate) fn solve_linear(
         SolveError::Numerical("internal error: the equation order is incomplete".into())
     })?;
     drop(node_order);
+    // The six unknowns (u_P, θ_P) of each rigid remote load come last.
+    let n_own = n_eq;
+    let n_eq = n_own + 6 * sys.couplings.len();
+    let ref_eq = |c: usize| n_own + 6 * c;
     if n_eq == 0 {
         return Err(SolveError::Numerical("every node is fixed".into()));
     }
+    // The equations an element (or spring) touches, own and of the remote loads it
+    // follows: every pair with a remote-load equation goes into the pattern.
+    let mut extra: Vec<(usize, usize)> = Vec::new();
+    if !sys.couplings.is_empty() {
+        let mut add_group = |nodes: &[usize]| {
+            if !nodes.iter().any(|&n| slave(n).is_some()) {
+                return;
+            }
+            let mut own = Vec::new();
+            let mut refs = Vec::new();
+            for &n in nodes {
+                match slave(n) {
+                    Some(c) => refs.extend((0..6).map(|j| ref_eq(c) + j)),
+                    None => own.extend((0..3).filter_map(|kk| eq[3 * n + kk])),
+                }
+            }
+            refs.sort_unstable();
+            refs.dedup();
+            for &r in &refs {
+                for &o in own.iter().chain(&refs) {
+                    extra.push((r, o));
+                }
+            }
+        };
+        for nodes in conn.chunks(nn) {
+            add_group(nodes);
+        }
+        for s in sys.springs {
+            add_group(&s.nodes);
+        }
+        extra.sort_unstable();
+        extra.dedup();
+    }
 
     // Assembly.
-    let mut k = SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq);
+    let mut k = SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq, &extra);
+    drop(extra);
     let mut rhs = vec![0.0; n_eq];
     let mut kq = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let mut ke = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
@@ -839,28 +1030,49 @@ pub(crate) fn solve_linear(
             );
         }
         element_matrix(e, nodes, ke)?;
-        scatter(
-            nd,
-            nodes,
-            &ke[..],
-            frames,
-            &eq,
-            &mut k,
-            &mut rhs,
-            &mut kq[..],
-        )?;
+        if nodes.iter().any(|&n| slave(n).is_some()) {
+            scatter_coupled(nd, nodes, &ke[..], sys, &eq, n_own, &mut k, &mut rhs)?;
+        } else {
+            scatter(
+                nd,
+                nodes,
+                &ke[..],
+                frames,
+                &eq,
+                &mut k,
+                &mut rhs,
+                &mut kq[..],
+            )?;
+        }
     }
     for s in sys.springs {
         let snd = 3 * s.nodes.len();
-        let mut sq = vec![0.0; snd * snd];
-        scatter(snd, &s.nodes, &s.k, frames, &eq, &mut k, &mut rhs, &mut sq)?;
+        if s.nodes.iter().any(|&n| slave(n).is_some()) {
+            scatter_coupled(snd, &s.nodes, &s.k, sys, &eq, n_own, &mut k, &mut rhs)?;
+        } else {
+            let mut sq = vec![0.0; snd * snd];
+            scatter(snd, &s.nodes, &s.k, frames, &eq, &mut k, &mut rhs, &mut sq)?;
+        }
     }
 
     // Right-hand side and solve.
     check_cancel(control)?;
     set_stage(control, Stage::Solving, 0.50);
+    for (c, rc) in sys.couplings.iter().enumerate() {
+        for j in 0..3 {
+            rhs[ref_eq(c) + j] += rc.force[j];
+            rhs[ref_eq(c) + 3 + j] += rc.moment[j];
+        }
+    }
     for node in 0..n_nodes {
         let fnode = [f[3 * node], f[3 * node + 1], f[3 * node + 2]];
+        if let Some(c) = slave(node) {
+            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
+            for (j, col) in cols.iter().enumerate() {
+                rhs[ref_eq(c) + j] += dot3(*col, fnode);
+            }
+            continue;
+        }
         for kk in 0..3 {
             if let Some(e) = eq[3 * node + kk] {
                 rhs[e] += match &frames[node] {
@@ -889,6 +1101,13 @@ pub(crate) fn solve_linear(
     let residual = checks::relative_residual(r_norm, b_norm);
     let mut u = vec![0.0; n_dof];
     for node in 0..n_nodes {
+        if let Some(c) = slave(node) {
+            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
+            for kk in 0..3 {
+                u[3 * node + kk] = (0..6).map(|j| cols[j][kk] * x[ref_eq(c) + j]).sum();
+            }
+            continue;
+        }
         let mut q = [0.0; 3];
         for (kk, qk) in q.iter_mut().enumerate() {
             *qk = match (eq[3 * node + kk], &frames[node]) {
@@ -1028,6 +1247,129 @@ fn scatter(
                 let g = known(b);
                 if g != 0.0 {
                     rhs[r] -= kref[a * nd + b] * g;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The moments about the origin of the applied loads (nodal forces and the forces and
+/// moments of rigid remote loads at their points) and of the reactions (the constrained
+/// parts of K u − f, `internal` already holding the spring forces as
+/// [`reactions_with_springs`] leaves it, plus the forces of the springs on the part).
+fn moments(
+    positions: &[Point],
+    frames: &[Option<NodeFrame>],
+    springs: &[Spring],
+    u: &[f64],
+    internal: &[f64],
+    f: &[f64],
+    couplings: &[RigidCoupling],
+) -> (Point, Point) {
+    let cross = crate::coupling::cross;
+    let mut applied = [0.0; 3];
+    let mut reaction = [0.0; 3];
+    let add = |acc: &mut Point, x: Point, v: Point| {
+        let c = cross(x, v);
+        for k in 0..3 {
+            acc[k] += c[k];
+        }
+    };
+    for (node, x) in positions.iter().enumerate() {
+        add(
+            &mut applied,
+            *x,
+            [f[3 * node], f[3 * node + 1], f[3 * node + 2]],
+        );
+        let Some(fr) = &frames[node] else { continue };
+        let r = [
+            internal[3 * node] - f[3 * node],
+            internal[3 * node + 1] - f[3 * node + 1],
+            internal[3 * node + 2] - f[3 * node + 2],
+        ];
+        for kk in fr.n_free..3 {
+            let c = dot3(fr.t[kk], r);
+            add(&mut reaction, *x, fr.t[kk].map(|t| c * t));
+        }
+    }
+    for rc in couplings {
+        add(&mut applied, rc.point, rc.force);
+        for k in 0..3 {
+            applied[k] += rc.moment[k];
+        }
+    }
+    let (fs, _) = springs::spring_forces(springs, u, internal.len(), 0);
+    for (node, x) in positions.iter().enumerate() {
+        let v = [fs[3 * node], fs[3 * node + 1], fs[3 * node + 2]];
+        if v != [0.0; 3] {
+            add(&mut reaction, *x, v.map(|c| -c));
+        }
+    }
+    (applied, reaction)
+}
+
+/// [`scatter`] for an element (or spring) with nodes that follow a rigid remote load:
+/// every node's displacement is written as a sum of columns times unknowns — the frame
+/// columns of a supported node (free ones with their equation, constrained ones with
+/// their known value), the axes of a free node, or the six columns of A (see
+/// `coupling`) of a node that follows remote load c, with that load's six equations
+/// from `n_own + 6c` — and K' = colᵀ K col is added for every pair.
+#[allow(clippy::too_many_arguments)]
+fn scatter_coupled(
+    nd: usize,
+    nodes: &[usize],
+    ke: &[f64],
+    sys: &LinearSystem,
+    eq: &[Option<usize>],
+    n_own: usize,
+    k: &mut SymCsc,
+    rhs: &mut [f64],
+) -> Result<(), SolveError> {
+    // (equation, known value, column) for each unknown of each node.
+    type Col = (Option<usize>, f64, [f64; 3]);
+    let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let basis = |node: usize| -> Vec<Col> {
+        if let Some(c) = sys.slave_of.get(node).copied().flatten() {
+            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
+            return (0..6)
+                .map(|j| (Some(n_own + 6 * c + j), 0.0, cols[j]))
+                .collect();
+        }
+        match &sys.frames[node] {
+            Some(fr) => (0..3)
+                .map(|kk| {
+                    if kk < fr.n_free {
+                        (eq[3 * node + kk], 0.0, fr.t[kk])
+                    } else {
+                        (None, fr.g[kk], fr.t[kk])
+                    }
+                })
+                .collect(),
+            None => (0..3)
+                .map(|kk| (eq[3 * node + kk], 0.0, ident[kk]))
+                .collect(),
+        }
+    };
+    let bases: Vec<Vec<Col>> = nodes.iter().map(|&n| basis(n)).collect();
+    for (a, ba) in bases.iter().enumerate() {
+        for (b, bb) in bases.iter().enumerate() {
+            // K_ab times each column of b, then dotted with each column of a.
+            for &(rb, gb, cb) in bb {
+                let mut kc = [0.0; 3];
+                for (p, kcp) in kc.iter_mut().enumerate() {
+                    *kcp = (0..3)
+                        .map(|q| ke[(3 * a + p) * nd + 3 * b + q] * cb[q])
+                        .sum();
+                }
+                for &(ra, _, ca) in ba {
+                    let Some(r) = ra else { continue };
+                    let v = dot3(ca, kc);
+                    match rb {
+                        Some(c) => k.add(r, c, v)?,
+                        None if gb != 0.0 => rhs[r] -= v * gb,
+                        None => {}
+                    }
                 }
             }
         }
@@ -1215,7 +1557,7 @@ mod tests {
     /// each row (Gershgorin: positive definite). The values depend on the nodes only, not
     /// on the numbering.
     fn grid_matrix(conn: &[usize], n_nodes: usize, eq: &[Option<usize>]) -> SymCsc {
-        let mut k = SymCsc::pattern(conn, 8, n_nodes, eq, 3 * n_nodes);
+        let mut k = SymCsc::pattern(conn, 8, n_nodes, eq, 3 * n_nodes, &[]);
         let graph = NodeGraph::from_elements(conn, 8, n_nodes);
         for v in 0..n_nodes {
             let nbrs = &graph.adj[graph.xadj[v]..graph.xadj[v + 1]];
@@ -1285,7 +1627,7 @@ mod tests {
     fn upper_pattern_is_the_transpose() {
         let (conn, _) = grid(3);
         let eq: Vec<Option<usize>> = (0..81).map(Some).collect();
-        let k = SymCsc::pattern(&conn, 8, 27, &eq, 81);
+        let k = SymCsc::pattern(&conn, 8, 27, &eq, 81, &[]);
         let (ptr, idx) = k.upper_pattern();
         let mut lower = Vec::new();
         for c in 0..k.n {

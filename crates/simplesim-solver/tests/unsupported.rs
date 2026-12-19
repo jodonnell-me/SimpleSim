@@ -1,5 +1,6 @@
-//! Set-ups stored since file format 4 that this version cannot solve yet (issue #151):
-//! each is refused with a plain message, never ignored.
+//! Set-ups stored since file format 4 (issue #151) that were refused at first and are
+//! solved now: orthotropic materials (#158), parts without enough fixtures (#157) and
+//! flexible remote loads (#153). Each must run, not be refused or ignored.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -103,22 +104,6 @@ fn bar_study() -> (Session, StudyId, PartId) {
     })
     .unwrap();
     (s, study, part)
-}
-
-/// Runs the study with a mesher that must not be called: every refusal comes before
-/// meshing.
-fn refusal(s: &Session, study: StudyId) -> String {
-    let err = run_study(
-        s.project(),
-        study,
-        |_, _, _| Err("the mesher must not be called".into()),
-        &RunControl::new(),
-    )
-    .unwrap_err();
-    match err {
-        RunError::Solve(SolveError::NotSupported(m)) => m,
-        other => panic!("expected a plain refusal, got {other:?}"),
-    }
 }
 
 #[test]
@@ -252,8 +237,10 @@ fn soft_springs_run_and_inertia_relief_needs_a_part_without_fixtures() {
     }
 }
 
+/// Flexible remote loads are solved since issue #153 (the refusal of #151 is lifted):
+/// the run goes through and the reactions balance the remote force.
 #[test]
-fn flexible_remote_load_is_refused() {
+fn flexible_remote_load_runs() {
     let (mut s, study, part) = bar_study();
     s.apply(Command::AddLoad {
         study,
@@ -271,9 +258,18 @@ fn flexible_remote_load_is_refused() {
         },
     })
     .unwrap();
-    assert_eq!(
-        refusal(&s, study),
-        "'Handle': a remote load with a flexible connection cannot be solved in this \
-         version. Use a rigid connection."
+    let mesh = box_mesh([100.0, 10.0, 10.0], [4, 1, 1], false, 0.0);
+    let r = run_study(
+        s.project(),
+        study,
+        |_, _, _| Ok(mesh.clone()),
+        &RunControl::new(),
+    )
+    .unwrap();
+    assert!(
+        (r.applied_total[2] + 100.0).abs() < 1e-9,
+        "{:?}",
+        r.applied_total
     );
+    assert!(r.checks.all_ok(), "{:?}", r.checks);
 }

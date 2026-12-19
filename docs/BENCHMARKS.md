@@ -111,6 +111,16 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    When added: Tri6 at uniform sizes 0.4 / 0.2 / 0.1 mm read 6.9 / 3.6 / 0.6 % low, so
    the solver converges to the formula; the automatic mesh is 9 % low.
 
+9. **Remote and bearing loads** (M6, issue #153; `cases/remote.rs`), nightly.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `torsion-remote` (gated) | The `torsion` shaft, fixed at z = 0 | remote moment 100 000 N·mm about Z at (0, 0, 120), rigid, on the end face | same as `torsion`: rim UY 0.08276 mm, SYZ 63.66 MPa (a circular section stays plane) |
+   | `remote-cantilever` (tracked) | The `cantilever` beam | remote 1000 N down at 50 mm beyond the end, rigid | tip F L³/3EI + F d L²/2EI + F L/κGA = 1.3827 mm; σ at L/2 = 112.5 MPa |
+   | `bearing-plate` (tracked) | Plate 200 × 40 × 5 mm, hole r 5 at (20, 20), fixed at x = 200 | bearing 10 000 N along −X on the hole | net-section σx = F/(W t) = 50 MPa at (110, 20, 2.5) |
+
+   When added (Tet10): torsion-remote UY 0.0003 %, SYZ 2.2 / 0.10 / 0.40 %; remote-cantilever tip 0.85 / 0.72 / 0.68 % (the clamped-root plateau of `cantilever`), σ 0.10 %; bearing-plate 0.002 %. Exact statics (reaction moment F (L + d), bearing resultant, remote mass) are unit and solver tests.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

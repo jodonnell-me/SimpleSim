@@ -153,9 +153,6 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
-    if let Some(message) = crate::unsupported::input_refusal(loads) {
-        return Err(RunError::Solve(SolveError::NotSupported(message)));
-    }
     let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
 
     control.update(|p| {
@@ -201,6 +198,7 @@ fn run_with(
         support_reactions,
         support_moments,
         checks,
+        ..
     } = crate::free_parts::solve_with_settings(
         &SolveInput {
             mesh: &mesh,

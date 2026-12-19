@@ -90,6 +90,32 @@ pub struct Symbol {
     pub to: Option<Vec3>,
     /// A colour to use instead of the kind's usual one.
     pub color: Option<[f32; 3]>,
+    /// Set for the preview of a suggestion (see `view3d::ghost`): drawn light or faded.
+    pub ghost: Option<GhostKind>,
+}
+
+/// How a preview symbol is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhostKind {
+    /// What the change would add or change: the usual colours, washed out towards white.
+    New,
+    /// What the change would remove: grey.
+    Removed,
+}
+
+impl GhostKind {
+    /// The colour of a vertex drawn in this ghost style.
+    pub fn tint(self, color: [f32; 3]) -> [f32; 3] {
+        let (to, by) = match self {
+            Self::New => ([1.0, 1.0, 1.0], 0.62),
+            Self::Removed => ([0.62, 0.62, 0.62], 0.85),
+        };
+        [
+            color[0] + (to[0] - color[0]) * by,
+            color[1] + (to[1] - color[1]) * by,
+            color[2] + (to[2] - color[2]) * by,
+        ]
+    }
 }
 
 impl Symbol {
@@ -107,6 +133,7 @@ impl Symbol {
             label: None,
             to: None,
             color: None,
+            ghost: None,
         }
     }
 }
@@ -200,9 +227,26 @@ pub fn symbols_for(
     part: PartId,
     display: &PartDisplay,
 ) -> Vec<Symbol> {
+    symbols_for_only(project, study, part, display, &|_| true, &|_| true)
+}
+
+/// Like [`symbols_for`], but only for the fixtures and loads that `fixture` and `load`
+/// accept (by id). Used for the preview of a suggestion.
+pub fn symbols_for_only(
+    project: &Project,
+    study: &Study,
+    part: PartId,
+    display: &PartDisplay,
+    fixture_ok: &dyn Fn(simplesim_core::FixtureId) -> bool,
+    load_ok: &dyn Fn(simplesim_core::LoadId) -> bool,
+) -> Vec<Symbol> {
     let mut out = Vec::new();
     if let Some(cell) = project.fixture_cell(study.fixture_cell) {
-        for fixture in cell.fixtures.iter().filter(|f| !f.suppressed) {
+        for fixture in cell
+            .fixtures
+            .iter()
+            .filter(|f| !f.suppressed && fixture_ok(f.id))
+        {
             for face in target_faces(project, &fixture.target, part) {
                 let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
                     continue;
@@ -272,7 +316,7 @@ pub fn symbols_for(
         }
     }
     if let Some(cell) = project.load_cell(study.load_cell) {
-        for load in cell.loads.iter().filter(|l| !l.suppressed) {
+        for load in cell.loads.iter().filter(|l| !l.suppressed && load_ok(l.id)) {
             if let (Target::Body, LoadKind::Gravity { acceleration }) = (&load.target, &load.kind) {
                 let direction = Vec3::new(
                     acceleration.x as f32,
@@ -668,6 +712,7 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
     let length = size * 0.35;
     let mut out = Vec::new();
     for placed in symbols {
+        let start = out.len();
         let moved = placed_symbol(placed, length);
         let s = &moved;
         match s.kind {
@@ -733,6 +778,12 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
                     length * DIRECTION_LENGTH,
                     s.color.unwrap_or(LOAD_COLOR),
                 );
+            }
+        }
+        if let Some(ghost) = placed.ghost {
+            for v in &mut out[start..] {
+                let c = ghost.tint([v.tint[0], v.tint[1], v.tint[2]]);
+                v.tint = [c[0], c[1], c[2], v.tint[3]];
             }
         }
     }

@@ -398,6 +398,35 @@ pub fn draw_symbols(
     project: &Project,
     study: &Study,
 ) {
+    draw_symbols_only(
+        painter,
+        camera,
+        rect,
+        computed,
+        project,
+        study,
+        &|_| true,
+        &|_| true,
+        None,
+    );
+}
+
+/// Like [`draw_symbols`], but only for the fixtures and loads that `fixture_ok` and
+/// `load_ok` accept, in the ghost colours of `ghost` when given (the preview of a
+/// suggestion).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_symbols_only(
+    painter: &Painter,
+    camera: &Camera,
+    rect: Rect,
+    computed: &Computed,
+    project: &Project,
+    study: &Study,
+    fixture_ok: &dyn Fn(simplesim_core::FixtureId) -> bool,
+    load_ok: &dyn Fn(simplesim_core::LoadId) -> bool,
+    ghost: Option<crate::view3d::symbols::GhostKind>,
+) {
+    let color_of = |c: [f32; 3]| color_of(ghost.map_or(c, |g| g.tint(c)));
     use crate::view3d::symbols::{FIXTURE_COLOR, GRAVITY_COLOR, LOAD_COLOR, ROLLER_COLOR};
     let proj = Projector::new(camera, rect, aspect_of(rect));
     let screen = ScreenShape::new(&proj, computed);
@@ -416,7 +445,11 @@ pub fn draw_symbols(
             .unwrap_or_default()
     };
     if let Some(cell) = project.fixture_cell(study.fixture_cell) {
-        for fixture in cell.fixtures.iter().filter(|f| !f.suppressed) {
+        for fixture in cell
+            .fixtures
+            .iter()
+            .filter(|f| !f.suppressed && fixture_ok(f.id))
+        {
             let (color, spacing) = match fixture.kind {
                 FixtureKind::Roller => (color_of(ROLLER_COLOR), ROLLER_SPACING),
                 _ => (color_of(FIXTURE_COLOR), HATCH_SPACING),
@@ -436,7 +469,7 @@ pub fn draw_symbols(
     let Some(cell) = project.load_cell(study.load_cell) else {
         return;
     };
-    for load in cell.loads.iter().filter(|l| !l.suppressed) {
+    for load in cell.loads.iter().filter(|l| !l.suppressed && load_ok(l.id)) {
         // Gravity: one arrow in the middle of the shape.
         if let (LoadKind::Gravity { acceleration }, Target::Body) = (&load.kind, &load.target) {
             let a = Vec3::new(

@@ -21,6 +21,7 @@
 pub mod animation;
 pub mod camera;
 pub mod colormap;
+pub mod ghost;
 pub mod iso;
 pub mod parts;
 pub mod render;

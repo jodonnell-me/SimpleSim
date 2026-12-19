@@ -105,7 +105,9 @@ so Alt-click still hides a face while edges are drawn. Symbols along the edge (s
 end from `Part::edges`). Screenshot hook `SIMPLESIM_EDITOR=edge` (a set movement Z = 0 on the
 longest edge nearest mid-height, side view, edges drawn): `docs/screenshots/m8-edge-support.png`
 (LE10 from `simplesim-bench save --case nafems-le10`). App tests drive the same click event
-the 3D view sends (`editors::part_edges::tests`).
+the 3D view sends (`editors::part_edges::tests`). A part from a format 4 file (no
+`Part::edges`): edges are read from the stored STEP bytes and can be picked; the editor shows
+`part_edges::OLD_FILE_NOTE` (symbols appear after "Replace with a newer STEP file…").
 
 M8 #227 part 1 of 2 (supports on 3D edges, a line support; file format **5**): core, mesher,
 solver, file format, MCP and benchmark.

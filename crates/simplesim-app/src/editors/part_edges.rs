@@ -59,6 +59,24 @@ pub fn edges_of(target: &Target) -> BTreeSet<PartEdgeId> {
     }
 }
 
+/// The note for a part from a format 4 project file, which stores no edge facts. Its
+/// edges are still read from the stored STEP file for picking (see [`EdgeReader`]), and
+/// supports on them work; only their symbols need the stored facts.
+pub const OLD_FILE_NOTE: &str = "This part comes from an older project file, so supports on \
+its edges show no symbols yet. Replace the part with its STEP file (right-click Part \u{2192} \
+Replace with a newer STEP file\u{2026}) to show them.";
+
+/// The line under an editor's edge list: the reader's note while the edges are read (or
+/// why they cannot be), else [`OLD_FILE_NOTE`] when `part` has no stored edge facts.
+pub fn edges_note(project: &Project, part: PartId, reader: &EdgeReader) -> Option<String> {
+    reader.note().or_else(|| {
+        project
+            .part(part)
+            .filter(|p| p.edges.is_empty())
+            .map(|_| OLD_FILE_NOTE.to_owned())
+    })
+}
+
 /// Draws the hint and the picked edges line under the faces choice, with `note` (the
 /// edges are being read, or could not be read) when there is one.
 pub fn draw_picked(ui: &mut Ui, edges: &mut BTreeSet<PartEdgeId>, note: Option<&str>) {
@@ -207,7 +225,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             .collect();
     }
     app.view.measure = Some(overlay);
-    let note = app.setup.part_edges.note();
+    let note = edges_note(app.doc.project(), part, &app.setup.part_edges);
     if let Some(editor) = app.setup.editor.as_mut() {
         editor.set_edges_note(note);
     }
@@ -352,6 +370,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![edge]
         );
+        // The part has stored edge facts: no note under the edge list.
+        let Editor::Fixture(f) = editor else {
+            panic!("not the fixed editor");
+        };
+        assert_eq!(f.edges_note, None);
         // The picked edge is drawn as picked.
         assert!(
             app.view
@@ -443,6 +466,44 @@ mod tests {
         );
         app.doc.undo().unwrap();
         assert!(app.doc.project().fixture_cells[0].fixtures.is_empty());
+    }
+
+    #[test]
+    fn a_part_without_stored_edges_still_picks_edges_and_says_so() {
+        if !gmsh() {
+            return;
+        }
+        let _idle = crate::testing::WaitForGmsh;
+        // As a project from a format 4 file: the part has no stored edge facts.
+        let bytes = build_step(&Solid::cuboid([0.0; 3], [100.0, 20.0, 10.0])).unwrap();
+        let imported = import_cad("block.step", &bytes).unwrap();
+        let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+        let part =
+            crate::import::add_part(&mut app.doc, "block.step", bytes, imported.faces).unwrap();
+        assert!(app.doc.project().parts[0].edges.is_empty());
+        app.parts.insert_ready(
+            app.doc.project(),
+            part,
+            std::sync::Arc::new(imported.display),
+        );
+        let ctx = egui::Context::default();
+        assert!(crate::editors::handle_action(&mut app, Action::AddFixed));
+        until_edges_shown(&mut app, &ctx);
+        // The edges come from the stored STEP file, so they can be picked.
+        assert_eq!(app.view.measure.as_ref().unwrap().edges.len(), 12);
+        let edge = bottom_edge(&imported.edges);
+        click(&mut app, &ctx, part, Pick::Edge(edge.0), false);
+        let Some(Editor::Fixture(f)) = app.setup.editor.as_ref() else {
+            panic!("not the fixed editor");
+        };
+        assert_eq!(f.edges_note.as_deref(), Some(OLD_FILE_NOTE));
+        let study = app.doc.active_study().unwrap().clone();
+        let command = f.command(app.doc.project(), &study).unwrap().unwrap();
+        app.doc.apply(command).unwrap();
+        assert!(matches!(
+            &app.doc.project().fixture_cells[0].fixtures[0].target,
+            Target::PartEdges { edges, .. } if *edges == vec![edge]
+        ));
     }
 
     #[test]

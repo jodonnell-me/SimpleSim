@@ -159,7 +159,8 @@ impl Constraints {
 /// The mesh nodes on the CAD edges `ids` (`FeMesh::edge_lines`): the corners of every
 /// segment and, for Tet10 (`edges` given), the mid-edge node of each segment, which
 /// Gmsh places on the curve. Sorted, without repeats; empty when the mesh has no
-/// segments on those edges. A segment that is no element edge is an error.
+/// segments on those edges. A segment that is no element edge is an error. 3D only: a 2D
+/// mesh has no `edge_lines` (its edge supports use `FeMesh::edge_segs`).
 pub(crate) fn edge_nodes(
     mesh: &FeMesh,
     ids: &[PartEdgeId],

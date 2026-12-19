@@ -243,8 +243,10 @@ impl SimpleSimApp {
     }
 
     /// Once per frame: answers the lines the connected programs sent, keeps the list of
-    /// connected programs and answers picture requests.
-    pub fn agent_pump(&mut self) {
+    /// connected programs and answers picture requests. When a line changed the
+    /// suggestions or questions, asks `ctx` for another frame so the badge and toast show
+    /// at once.
+    pub fn agent_pump(&mut self, ctx: Option<&egui::Context>) {
         let Connection::Listening(server) = &mut self.agent.connection else {
             return;
         };
@@ -252,6 +254,7 @@ impl SimpleSimApp {
         if events.is_empty() {
             return;
         }
+        let generation = self.agent.assistant.generation();
         for event in events {
             match event {
                 Event::Connected(id) => {
@@ -295,6 +298,11 @@ impl SimpleSimApp {
         }
         self.refresh_clients();
         self.answer_picture_requests();
+        if self.agent.assistant.generation() != generation
+            && let Some(ctx) = ctx
+        {
+            ctx.request_repaint();
+        }
     }
 
     /// Rebuilds [`crate::agent::AgentState::clients`] from the connected sessions.

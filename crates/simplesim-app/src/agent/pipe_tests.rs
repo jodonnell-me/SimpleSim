@@ -14,8 +14,8 @@ use simplesim_core::{
 };
 use simplesim_mcp::pipe::{self, Stream};
 
-use super::AgentStatus;
 use super::server::{PICTURE_NOT_AVAILABLE, UI_TIMEOUT};
+use super::status::AgentStatus;
 use crate::app::SimpleSimApp;
 use crate::document::Document;
 use crate::settings::UiSettings;
@@ -67,7 +67,7 @@ fn app() -> (SimpleSimApp, String) {
     app.doc = Document::from_recovered(s.project().clone());
     let name = unique();
     app.start_agent_server_on(&name, None, UI_TIMEOUT);
-    assert_eq!(app.agent.status(), AgentStatus::NoAi);
+    assert_eq!(app.agent.status(), AgentStatus::NotConnected);
     (app, name)
 }
 
@@ -140,13 +140,13 @@ fn talk<T: Send + 'static>(
     let handle = std::thread::spawn(client);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !handle.is_finished() {
-        app.agent_pump();
+        app.agent_pump(None);
         std::thread::sleep(Duration::from_millis(2));
         assert!(Instant::now() < deadline, "the conversation took too long");
     }
     // Disconnects arrive a moment later.
     for _ in 0..20 {
-        app.agent_pump();
+        app.agent_pump(None);
         std::thread::sleep(Duration::from_millis(5));
     }
     handle.join().unwrap()
@@ -170,7 +170,10 @@ fn initialize_and_tools_list_over_the_pipe() {
     // Still connected: listed by name.
     assert_eq!(app.agent.clients.len(), 1);
     assert_eq!(app.agent.clients[0].name, "claude-code");
-    assert_eq!(app.agent.status(), AgentStatus::Connected(1));
+    assert_eq!(
+        app.agent.status(),
+        AgentStatus::Connected(vec!["claude-code".into()])
+    );
     assert_eq!(app.agent.status().text(), "Claude connected");
     drop(held);
     talk(&mut app, || ());
@@ -464,4 +467,41 @@ fn a_second_window_says_another_window_is_connected() {
         "Another SimpleSim window is connected to the AI"
     );
     drop(app);
+}
+
+#[test]
+fn a_suggestion_over_the_pipe_asks_for_a_frame_at_once() {
+    let (mut app, name) = app();
+    let ctx = egui::Context::default();
+    let handle = std::thread::spawn(move || {
+        let mut c = Client::connect(&name);
+        let (is_error, _, _) = c.tool(
+            "add_fixture",
+            json!({"study": "Bracket", "faces": [1], "kind": "fixed", "reason": "Hold it."}),
+        );
+        assert!(!is_error);
+        c
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut asked = false;
+    while !handle.is_finished() || app.agent.assistant.pending().is_empty() {
+        let before = app.agent.assistant.generation();
+        app.agent_pump(Some(&ctx));
+        if app.agent.assistant.generation() != before {
+            asked = ctx.has_requested_repaint();
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(Instant::now() < deadline);
+    }
+    let _client = handle.join().unwrap();
+    assert!(
+        asked,
+        "no repaint was asked for when the suggestion arrived"
+    );
+    // Shown on the next frame: the toast says so (the Agent tab is not open).
+    app.agent_frame(&ctx);
+    assert_eq!(
+        app.agent.toast.as_ref().unwrap().text,
+        "Claude suggests 1 change"
+    );
 }

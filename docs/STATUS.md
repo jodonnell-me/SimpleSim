@@ -67,6 +67,20 @@ starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run 
 New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
 `Document::{session(), session_mut()}`.
 
+M7 #192 (Agent tab): `layout/agent_tab.rs` (`show`, `TabAction` + `perform` (every button
+calls it), pure `connect_lines` / `connect_lines_for` / `bridge_path`, `badge_text`, `log_line`,
+`question_line`, `paint_badge`), `layout/agent_toast.rs` (`show`, `contents`),
+`agent/status.rs` (`AgentStatus` from `AgentState::status()`, `AgentState::note_arrivals`,
+`toast_text`, `toast_expired`, 6 s). New `AgentState` fields `other_window` (the pipe issue sets
+it) and `toasted`. `SimpleSimApp::agent_frame` runs every frame: Agent tab open marks suggestions
+seen; otherwise new ones set the toast (never switches the tab); the selection always points at a
+pending suggestion (first one by default; the ghost issue draws it). The tab scrolls and is
+drawn by `right_panel`. Screenshot hook `SIMPLESIM_AGENT=empty|suggestions|log simplesim
+--screenshot out.bmp file.ssim` (`screenshot_agent.rs`; real commands on the opened project:
+a fixture on the lowest flat face, the first force load x1.5, a run). Pictures:
+`AgentState::bridge_override` (screenshots only: shows `C:\SimpleSim\` as the example folder). Pictures: `docs/screenshots/m7-agent-not-connected.png`, `m7-agent-suggestions.png`, `m7-agent-log.png`.
+Open points: the log's "Withdrawn" and "Dropped" lines are worded here (`log_line`), not by
+`LogEntry::text`; the log is not capped, the tab scrolls.
 M7 #190 (in-app tool set, no transport yet): `simplesim_mcp::live`. `trait LiveHost {
 project(&self) -> &Project; can_undo_redo(&self) -> (bool, bool); assistant(&mut self) ->
 &mut Assistant; results(&self, StudyId) -> Option<(&RunResults, bool /*fresh*/)>;
@@ -100,8 +114,10 @@ start_agent_server_on(name, ctx, ui_timeout), agent_pump()}` (pump called in `ui
 `run_frame`; the window starts the server in `SimpleSimApp::new`, tests and screenshots do
 not), `server::{Connection::{Off, Listening, OtherWindow, Failed}, UI_TIMEOUT (30 s),
 PICTURE_TIMEOUT, PICTURE_NOT_AVAILABLE, PictureRequest}`, `AgentState::{connection,
-picture_requests, status() -> AgentStatus::{NoAi, Connected(n), OtherWindow,
-Unavailable(..)}}`, `AgentStatus::text()`. Pictures (for #195): the app's `LiveHost::view_picture`
+picture_requests}`; `AgentState::status()` (agent/status.rs, from #199) now reads
+`connection` (no separate `other_window` flag) and gained `AgentStatus::Unavailable(reason)`
+for a pipe that could not start. `agent_pump(Some(&ctx))` runs before `agent_frame` and asks
+for a repaint when a line changed the suggestions or questions. Pictures (for #195): the app's `LiveHost::view_picture`
 pushes a `PictureRequest` (`Sender<Result<Vec<u8>, String>>`) onto
 `AgentState::picture_requests` and returns `PictureReply::Later`; the connection thread waits
 (up to 30 s); `answer_picture_requests()` at the end of `agent_pump` answers each — today with

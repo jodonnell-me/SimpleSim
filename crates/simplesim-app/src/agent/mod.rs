@@ -11,6 +11,8 @@ use simplesim_core::{Applied, Assistant, StudyId, SuggestionId};
 
 use crate::app::SimpleSimApp;
 
+pub mod status;
+
 /// An AI program connected to this window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientInfo {
@@ -40,59 +42,25 @@ pub struct AgentState {
     pub clients: Vec<ClientInfo>,
     /// The note about a new suggestion, while it shows.
     pub toast: Option<Toast>,
-    /// The pipe the AI programs connect through.
+    /// The pipe the AI programs connect through (also tells whether another window
+    /// holds the connection, or why it could not start).
     pub connection: server::Connection,
     /// Requests for a picture of the 3D view, answered at the end of the frame's pump.
     pub picture_requests: Vec<server::PictureRequest>,
     /// Tests: the picture `view_picture` answers with.
     #[cfg(test)]
     pub(crate) test_picture: Option<Vec<u8>>,
-}
-
-/// What the Agent tab says about the connection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentStatus {
-    /// Listening, nobody connected.
-    NoAi,
-    /// This many programs are connected.
-    Connected(usize),
-    /// Another SimpleSim window owns the connection.
-    OtherWindow,
-    /// The connection is not running (with the reason, if it failed).
-    Unavailable(Option<String>),
-}
-
-impl AgentStatus {
-    /// Plain-English status line: "No AI connected", "Claude connected",
-    /// "Claude connected (2)", "Another SimpleSim window is connected to the AI".
-    pub fn text(&self) -> String {
-        match self {
-            Self::NoAi | Self::Unavailable(None) => "No AI connected".into(),
-            Self::Connected(1) => "Claude connected".into(),
-            Self::Connected(n) => format!("Claude connected ({n})"),
-            Self::OtherWindow => simplesim_mcp::pipe::OWNED_ELSEWHERE
-                .trim_end_matches('.')
-                .to_string(),
-            Self::Unavailable(Some(reason)) => reason.clone(),
-        }
-    }
+    /// How many unseen suggestions the toast has already told about.
+    pub toasted: usize,
+    /// Screenshots only: the bridge program's path to show in "How to connect" instead of
+    /// the real one.
+    pub bridge_override: Option<String>,
 }
 
 impl AgentState {
     /// Nothing pending, nobody connected.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// The connection status for the Agent tab.
-    pub fn status(&self) -> AgentStatus {
-        match &self.connection {
-            server::Connection::Listening(_) if self.clients.is_empty() => AgentStatus::NoAi,
-            server::Connection::Listening(_) => AgentStatus::Connected(self.clients.len()),
-            server::Connection::OtherWindow => AgentStatus::OtherWindow,
-            server::Connection::Off => AgentStatus::Unavailable(None),
-            server::Connection::Failed(reason) => AgentStatus::Unavailable(Some(reason.clone())),
-        }
     }
 }
 
@@ -178,6 +146,23 @@ impl SimpleSimApp {
             Err(why) => self.status_note = why.clone(),
         }
         result
+    }
+
+    /// Once per frame: the Agent tab being open marks suggestions as seen; new ones
+    /// otherwise raise the toast (never a tab change); the selection always points at a
+    /// pending suggestion (the first one when none was chosen).
+    pub(crate) fn agent_frame(&mut self, ctx: &egui::Context) {
+        let selected_ok = self
+            .agent
+            .selected
+            .is_some_and(|id| self.agent.assistant.get(id).is_some());
+        if !selected_ok {
+            self.agent.selected = self.agent.assistant.pending().first().map(|s| s.id);
+        }
+        let open = self.right_tab == crate::app::RightTab::Agent;
+        if self.agent.note_arrivals(open, Instant::now()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     /// Another project was opened, started or restored: the suggestions and questions were

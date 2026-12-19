@@ -6,7 +6,7 @@
 //! The clip keeps an element when any of its nodes meets the test, so a kept element may
 //! also hold values on the other side of the level; the text says so.
 
-use egui::{Align2, Area, Context, DragValue, Frame, Id, Order, Rect, Slider, Ui};
+use egui::{Align2, Area, Context, DragValue, Frame, Id, Rect, Slider, Ui};
 
 use crate::app::SimpleSimApp;
 use crate::results::plots::value_text;
@@ -168,7 +168,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
     let plot = app.results.plots().current();
     let two_d = app.results.dimension().is_some_and(|d| d.is_2d());
     Area::new(Id::unique("iso_panel"))
-        .order(Order::Foreground)
+        .order(super::VIEW_OVERLAY_ORDER)
         .pivot(Align2::RIGHT_TOP)
         .fixed_pos(super::top_right::iso_anchor(area, app.view.section_on))
         .show(ctx, |ui| {

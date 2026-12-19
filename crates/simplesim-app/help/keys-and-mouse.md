@@ -5,7 +5,7 @@
 - **Rotate**: drag with the middle button, or with the right button.
 - **Pan**: hold `Ctrl` and drag with the middle button.
 - **Zoom**: turn the wheel.
-- **Pick**: click a face. A second click on a picked face removes it. Outside an editor, `Ctrl`-click adds or removes a face.
+- **Pick**: click a face, or an edge in the Fixed and Prescribed displacement editors. A second click removes it. Outside an editor, `Ctrl`-click adds or removes a face.
 - **Hide a face while picking**: `Alt`-click, while an editor is open.
 - **Read a value** after a run: click the part. `Esc` clears the probe.
 - **Right-click** a face, a tree item, a plot or a warning for a menu. It has **Ask AI about this**.

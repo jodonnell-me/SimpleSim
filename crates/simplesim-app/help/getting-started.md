@@ -6,7 +6,7 @@ SimpleSim shows how a part bends and where it carries the most stress. You descr
 
 - Click **Import part** and pick a STEP or IGES file. See [Import part](import-part).
 - Choose a material. See [Material](material).
-- Add a support, so the part cannot move freely. See [Supports](supports).
+- Add a support, so the part cannot move freely. It can hold faces or edges. See [Supports](supports).
 - Add a load, such as a force or a pressure. See [Loads](loads).
 - Click **Run**. See [Run](run).
 - Read the colours and numbers on the **Results** tab. See [Results](results).

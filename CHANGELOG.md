@@ -9,6 +9,9 @@ All notable user-visible changes. Newest first.
   positive, a point that moves down has a negative UZ), in the world axes, and are the same
   numbers Claude reads with `sample_points`. The probe, colour bar, Min and Max pins, hot spots,
   Compare and the CSV / VTU export work as for the other plots.
+- **Fix:** the corner view cube and the Section and Iso / clip panels no longer cover the Help
+  and Settings windows. The help pages now say that Fixed and Prescribed displacement can hold
+  the edges of a 3D part.
 - **Guided tours:** each of the seven examples has a short tour. It starts when you open the
   example from the Start page. A small box with an arrow points at one button at a time and says
   what it is for (Next, Back, Close; Esc closes). A tour never waits for you, changes nothing in
@@ -30,12 +33,12 @@ All notable user-visible changes. Newest first.
   the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
   opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
   default) turns the tooltips off. F1 still works then.
-- **Seven example projects**, ready to run, in the `examples` folder of the download: bracket,
+- **Eight example projects**, ready to run, in the `examples` folder of the download: bracket,
   plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
-  Compare), the plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study
+  Compare), the NAFEMS LE10 thick plate (held along its line EE' as in the NAFEMS test), the
+  plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study
   (axisymmetric). Each has a material, supports, a load and a mesh already set: open it and
-  press Run. (The Start page that lists them comes next; the NAFEMS LE10 example follows once
-  SimpleSim can hold a part along a line.)
+  press Run.
 - **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
   22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
   plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of

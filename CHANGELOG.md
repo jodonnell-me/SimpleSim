@@ -2,20 +2,32 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
-- The status line shows the arrow in suggestion texts ("500 N → 750 N") instead of a box.
-- Clicking a suggestion in the Agent tab now really selects it and shows its ghost in the 3D view (before, only the first suggestion could be shown).
-- Copy buttons now really copy to the clipboard (Ask AI about this, the Agent tab's settings line, Measure, picked points). Before, they silently did nothing.
-- PNG files are now compressed: the picture of the 3D view that Claude asks for is about 60 KB instead of 1.4 MB, and **Export → PNG** files are much smaller too. The pictures look exactly the same.
-- Plans for M7 (AI assistant) agreed with the owner: a local helper program connects Claude to the open window (no network), the AI only suggests changes and asks before runs, "Ask AI about this" queues the item and copies a question; release 0.7.0.
-- Developer: the core of the AI assistant: suggestions the AI makes wait for Apply or Reject; Apply is one normal undo step; a suggested run starts only after Apply. Nothing shows in the window yet.
-- The **Agent tab** now works: a status line ("Claude connected" / "No AI connected"), a short "How to connect Claude" panel with the settings line to copy, the suggestions Claude makes (Apply, Reject, Apply all), questions for the AI, and a log of what you applied with Undo. A red badge on the tab counts new suggestions, and a small note at the bottom right tells you about them for 6 seconds; nothing opens by itself.
-- Developer: the tools an AI program will get while SimpleSim is open: it reads the project and results, suggests changes and runs (each waits for Apply), reads "Questions for the AI" and asks for a picture of the 3D view; it cannot move the view. Not connected to the window yet.
-- New helper program `simplesim-bridge` (in the download): an AI program such as Claude Desktop or Claude Code starts it and it connects to the open SimpleSim window through a private local pipe that only your user account can open (no network). With SimpleSim closed it answers that SimpleSim is not open. The Agent tab shows when Claude is connected.
-- **Ghost preview** of AI suggestions: while the Agent tab is open, the selected suggestion is drawn in the 3D view in light colours (a new fixture or load, a changed load with a label such as "1000 N → 1500 N", removed items in grey), also on flat 2D views. Changes with no picture (material, mesh, solver settings, a run) show as one line under the buttons at the top of the view. The ghost never changes the model or the view.
-- **Ask AI about this:** right-click a work tree item (part, material, fixtures, loads, mesh, results), the colour bar, the plot name, a hot spot, or a warning. The item and its details go into Questions for the AI, a ready-made plain-English question is copied to the clipboard, and a note says "Copied — paste it into Claude". Also in the face menu for the fixtures and loads on a face. Nothing in the project changes.
-- **The AI can see the 3D view:** the `view_picture` tool now returns a picture of the view exactly as you see it (plot, colour bar, symbols, section), at most 1024 pixels on its long side, with a line saying what it shows (study, plot and unit, deformed shape and scale, section). It cannot move the view or change anything. With Compare open, a minimised window or no answer in 10 seconds it says so in plain English.
-- AI suggestions now say what they change: "Add fixture 'Base': fixed, on 1 face", "Change load 'Push': 500 N → 750 N" (in your display units), a material, mesh or solver change with old → new, and "Run study 'Bracket' (about 4 s)". A summary the AI writes is shown with its reason.
+## v0.7.0 — M7 AI assistant (2026-12-19)
+Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read
+your project and results and suggest changes; nothing changes until you click Apply.
+- **Agent tab** (Simple and Advanced mode): "Claude connected" / "No AI connected", a short
+  "How to connect Claude" panel with the settings block and the Claude Code command to copy,
+  Claude's suggestions with Apply / Reject / Apply all, "Questions for the AI", and a log of
+  applied and rejected suggestions with Undo on the newest change (Ctrl+Z works too).
+- **Suggestions only:** every change Claude asks for waits as a suggestion with a one-line
+  summary that SimpleSim works out itself ("Change load 'Push': 500 N → 750 N"), Claude's
+  reason and a light-coloured **ghost preview** in the 3D view (click a suggestion to see its
+  ghost). Apply is one normal undo step. A run Claude asks for ("Run study 'Bracket' (about
+  4 s)") starts only after you apply it.
+- New suggestions show a red badge on the Agent tab and a small note at the bottom right for
+  6 seconds; nothing opens by itself.
+- **Ask AI about this:** right-click a work tree item, the colour bar, the plot name, a hot
+  spot, a warning or a face's fixture or load. The item and its details go into "Questions for
+  the AI" (you see when Claude has read it) and a ready-made question is copied for you to
+  paste into Claude ("Copied — paste it into Claude").
+- **Claude can see the 3D view:** it can ask for a picture of the view exactly as you see it.
+  It can never turn the camera or change the plot, section, deformed shape or iso/clip.
+- New helper program **`simplesim-bridge.exe`** in the download. Claude starts it; it talks to
+  the open window through a private local pipe that only your Windows user can open. Nothing
+  uses the network.
+- Fixes: Copy buttons now really copy to the clipboard (also in Measure and picked points);
+  PNG files (Export → PNG and Claude's pictures) are compressed and much smaller; the status
+  line shows the arrow in suggestion texts instead of a box.
 
 ## v0.6.0 — M6 Full static feature set (2026-12-19)
 Also in this release (owner decisions 2026-12-18): square corners everywhere, centred heads-up buttons, and a rotatable view cube in the corner and in the Space popup.

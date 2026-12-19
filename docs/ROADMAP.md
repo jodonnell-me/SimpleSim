@@ -86,8 +86,11 @@ remote load by default; all of M6 in one release).
       animation built early, 0.4.0)
 
 ## M7 — AI assistant
-- [ ] MCP server in the app: read the model, suggest changes (Apply / Reject)
-- [ ] Agent tab: status, suggestions, log with undo; "Ask AI about this"
+Done in 0.7.0 (owner decisions 2026-12-19: a bridge program and a private local pipe, no
+network port; the AI reads freely and every change, runs too, waits for Apply; the AI can see
+but not move the 3D view; Ask AI about this queues the item and copies a question).
+- [x] MCP server in the app: read the model, suggest changes (Apply / Reject)
+- [x] Agent tab: status, suggestions, log with undo; "Ask AI about this"
 - [x] Headless MCP with full access (for automated testing) (built early, 0.4.0)
 
 ## M8 — Examples and help

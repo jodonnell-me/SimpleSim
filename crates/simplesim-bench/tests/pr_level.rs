@@ -119,6 +119,16 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
     println!("{}", case_times(&report));
     println!("pr level took {elapsed:.1} s ({workers} processes at a time)");
 
+    // Every selected case gave results: a case that ran in no process (or wrote an empty
+    // report) must fail the test, never drop out of the gates silently.
+    for case in &selected {
+        assert!(
+            report.records.iter().any(|r| r.case == case.name),
+            "case {} gave no results",
+            case.name
+        );
+    }
+
     // Every run finished and every record has numbers.
     for r in &report.records {
         assert!(

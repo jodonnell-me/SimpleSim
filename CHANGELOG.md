@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- The status line shows the arrow in suggestion texts ("500 N → 750 N") instead of a box.
 - Clicking a suggestion in the Agent tab now really selects it and shows its ghost in the 3D view (before, only the first suggestion could be shown).
 - Copy buttons now really copy to the clipboard (Ask AI about this, the Agent tab's settings line, Measure, picked points). Before, they silently did nothing.
 - PNG files are now compressed: the picture of the 3D view that Claude asks for is about 60 KB instead of 1.4 MB, and **Export → PNG** files are much smaller too. The pictures look exactly the same.

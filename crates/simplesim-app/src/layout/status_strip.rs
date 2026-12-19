@@ -28,7 +28,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label("Run cancelled");
             }
             RunStatus::Idle | RunStatus::Running | RunStatus::Done => {
-                ui.label(&app.status_note);
+                // Suggestion summaries in the note use "→" ("500 N → 750 N").
+                ui.label(crate::layout::agent_tab::glyphs(&app.status_note));
             }
         }
         if let Some(text) = app.recovery.status_text(std::time::Instant::now()) {

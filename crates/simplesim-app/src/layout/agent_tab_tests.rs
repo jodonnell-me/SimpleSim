@@ -522,3 +522,10 @@ fn a_real_click_on_a_card_selects_it() {
     );
     assert_eq!(fixture_count(&app), 0);
 }
+
+#[test]
+fn the_status_line_draws_the_arrow_with_the_icon_font() {
+    let text = super::glyphs("Rejected: Mesh: high-quality elements → draft elements");
+    assert!(!text.contains('→'), "the text font has no arrow: {text}");
+    assert!(text.contains(egui_phosphor::regular::ARROW_RIGHT));
+}

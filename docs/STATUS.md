@@ -46,7 +46,8 @@ was copied into a process another test started); fake windows in the bridge test
 probe without counting it.
 
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
-verified, portable Windows zip, tag v1.0). GitHub milestone "M9 Release 1.0" (number 6). Owner
+verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
+comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner
 decisions 2026-12-19 (open question 12, `docs/UI.md` "M9"): polish = menus and hover texts,
 result extras (negative hot spots, 2D iso lines, moment balance check), 3D view details (pins
 under the section, mesh lines and cap on the cut face, 2D symmetry axis); citations wait.

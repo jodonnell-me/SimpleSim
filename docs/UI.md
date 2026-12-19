@@ -427,7 +427,7 @@ Owner decisions 2026-12-19 (open question 12). No mock-ups.
 - **About SimpleSim:** an entry in the Help window: version, build date, licence
   (GPL-2.0-or-later), Gmsh version and licence, where the source code is, and the third-party
   licences list (from `THIRD-PARTY-LICENSES.txt`).
-- **Title bar:** "SimpleSim 1.0.0 – project name" (the version after the program name).
+- **Title bar:** "SimpleSim 0.9.0 – project name" (the current version after the program name).
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

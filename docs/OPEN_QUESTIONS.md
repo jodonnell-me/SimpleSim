@@ -117,7 +117,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
    - **Portable Windows zip:** the program, the command-line tool, the AI bridge, the examples
      with a sample part, the Gmsh library with its licence, README, LICENSE, CHANGELOG, a short
      "Read me first.txt", the release notes, **the Gmsh source code inside the zip** (and still
-     attached to the release), `THIRD-PARTY-LICENSES.txt` and an **update script**.
+     attached to the release), `THIRD-PARTY-LICENSES.txt` and an **update script** (all of this already in the 0.9.0 zip).
    - **Update script in the zip:** it **asks each time** which build to download: the newest
      release or the rolling latest build. It asks before replacing and never runs by itself (the
      program itself never goes online, rule 7). The owner's own `Update SimpleSim.cmd` in
@@ -132,14 +132,14 @@ Decisions still to make. Claude adds to this list; the owner answers.
      copy behind the way a crash does, to test the restore offer.)
    - **Version text:** an **About SimpleSim** entry in the Help window (version, build date,
      licence GPL-2.0-or-later, Gmsh version and licence, where the source code is, the
-     third-party licences list) **and** the version in the title bar ("SimpleSim 1.0.0 – project
-     name").
+     third-party licences list) **and** the version in the title bar ("SimpleSim 0.9.0 – project
+     name"; it always shows the current version).
    - **Third-party licences:** a list made automatically from the project's library list (a
      small script, no new program dependency), shipped as `THIRD-PARTY-LICENSES.txt`; the About
      window shows it.
    - **README and release notes:** README rewritten for users first (what SimpleSim does,
      download, first steps, accuracy, the AI bridge, licence), developer notes lower down; plain
-     English 1.0 release notes with what SimpleSim does, what is not in 1.0 (the "After 1.0" list)
+     English release notes (for 0.9.0 now; the 1.0.0 notes wait for the owner) with what SimpleSim does, what is not in 1.0 (the "After 1.0" list)
      and known limits.
    - **Release:** a **0.9.0 test release** first (all the work above), the owner tries it. Then
      **stop**: the owner expects many things to work on after 0.9.0, so 1.0.0 is **not**

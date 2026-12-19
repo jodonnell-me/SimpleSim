@@ -7,6 +7,13 @@ _Last updated: 2026-12-19_
 GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with `simplesim-bridge.exe`).
 
+Bench time (#222): the pull-request test runs each case in its own `simplesim-bench run
+--level pr --case NAME --json FILE` process, 2–4 at a time (each process has its own Gmsh), and
+joins the reports; same records and gates as one run (tests
+`cases_side_by_side_give_the_same_records_as_one_run` and, by hand,
+`the_whole_pr_level_side_by_side_matches_one_run`). Here 64 s (loaded) / about 52 s (idle) →
+17.5 s (idle). The CLI and scoreboard keep one process (times stay comparable). No case moved
+to nightly; no band, reference or gate changed.
 Bridge fix (M8, after #213's flaky run): before a tool call on an older connection the bridge
 sends its own ping (`id: "simplesim-bridge-probe"`, answer not passed on); if that gets no
 answer it reconnects (replaying `initialize`) and sends the call there. The restart test was
@@ -43,6 +50,25 @@ Pictures: `docs/screenshots/m7-*.png`.
 **Next: M8 — Examples and help** (seven examples so far, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
+M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
+the 22 page ids, `help::page_exists(id)`, `help::page_source(id)`, `help::page_title(id)`,
+`help::search(query) -> Vec<Hit { id, title, line }>`, `help::FIRST_PAGE`), `help::render`
+(`parse`, `parse_inline`, `Block`, `Span`, `draw`: headings `#`/`##`, paragraphs, `-` lists,
+bold, code, `[text](page-id)` links; anything else stays plain text), `help::HelpState` as
+`SimpleSimApp::help`, and `SimpleSimApp::open_help(page_id)` (an unknown id opens
+`getting-started` and writes a note in the status line). The pages are Markdown files in
+`crates/simplesim-app/help/<id>.md` (`include_str!`). Help button (question mark, after
+Settings) in the quick-access row and F1 (opens `getting-started`; the tooltips issue #218
+calls `open_help` for "F1: learn more" on a hovered button). The window is resizable, keeps
+its size, and has the page list and search box on the left and Back above the page. Pictures
+without a window: `SIMPLESIM_HELP="supports|soft springs" simplesim --screenshot out.bmp
+file.ssim` (page id, then search words); picture `docs/screenshots/m8-help.png`. The accuracy
+page quotes the scoreboard of 2026-12-19 (docs/SCOREBOARD.md: 42 of 42 gated quantities in
+their bands; cantilever tip 0.86 % with high quality elements, 32.27 % draft at the automatic
+size). Open points: the help text must be updated when #216 (Simple mode) changes what Simple
+hides; the units page says the window has no switch for the display units (true today);
+Scale and Transparency buttons are greyed and left out of the pages.
+
 **Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): examples ready to
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
@@ -77,6 +103,16 @@ Nightly (not PR level): `cargo test --release -p simplesim-cli
 check is OK and prints the times. Packaging: `scripts/package.ps1` copies the whole `examples/`
 folder (and `bracket.step`); the latest and release workflows check `examples/examples.json` is
 in the package. `bracket_setup.json` now picks faces (the old follow-up, #68). NAFEMS LE10 is not shipped yet: it needs a line support (owner decision 2026-12-19: build the edge support first, separate issue). Adding it later is one script `scripts/nafems-le10.json` (geometry `verification/models/nafems_le10_split.step`, benchmark material and load) plus one `Recipe` row in `simplesim-cli/src/examples.rs`, then `examples build` and a picture.
+M8 #216 (Simple mode hides advanced supports, loads and plots): one place decides:
+`Action::is_advanced()` / `Action::shown_in(UiMode)` (`actions.rs`) and `Plot::is_advanced()`
+(`results/plots.rs`; principal P1-P3, Tresca, mesh quality, every strain plot). Used by
+`toolbar::visible_items(items, mode)` (Fixture ▾, Load ▾, Plot ▾), `shortcut_box::{commands_in,
+matches, pinned}` (now take a `UiMode`), `results_tab::{tick_list, shows_strain_group}` and the
+arrow-key / ◀ ▶ plot cycle. New module `simple_mode.rs`: `MORE_HINT`, `visible_plots`,
+`follow_mode` (when the mode changes to Simple while a hidden plot is shown, selects von Mises
+and sets the status note; a view change, not a command; `SimpleSimApp::last_mode`). Items
+already in a project show and edit as before. The face right-click menu only offers Fixed,
+Force and Measure, so it has nothing to hide. Picture: `docs/screenshots/m8-simple-menus.png`.
 
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,

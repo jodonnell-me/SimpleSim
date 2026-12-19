@@ -84,6 +84,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    pull-request level it is gated on the coarse, medium and automatic meshes, and the
    report shows "fine mesh runs nightly only". The `elastic-*` cases are exact on any mesh,
    so they use coarse meshes. No band or reference value changed.
+   The pull-request test (`tests/pr_level.rs`) runs up to four cases at a time, each in
+   its own `simplesim-bench run --level pr --case NAME --json FILE` process (each with its
+   own Gmsh, which is not thread-safe), and joins the reports in case order. The records and
+   gates are exactly those of one run of all cases (a test checks this); only the times
+   differ, so the command line and the scoreboard still run every case in one process
+   (issue #222).
 
 7. **Parts without enough fixtures** (M6, issue #157; `crates/simplesim-solver/tests/free_parts.rs`),
    every pull request, gated (Tet10 / Tri6; Tet4 / Tri3 printed). Answers from statics and

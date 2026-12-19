@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Start page.** Every time SimpleSim starts without a file, the 3D view area shows the Start
+  page: **New from STEP…**, **Open…**, **New empty project**, your **recent projects** (up to 8,
+  with "2 days ago"; a file that was moved shows "File not found" and a Remove button) and a card
+  for each example with a picture, a one-line summary and **Open**. An example opens as a new
+  unsaved copy ("Bracket (example)"): Save asks where to keep it and the shipped file is never
+  changed. The Home button (top left) shows the page again; Esc or Home closes it. Starting with
+  a file (double-click, or `simplesim file.ssim`) skips the page.
 - **Seven example projects**, ready to run, in the `examples` folder of the download: bracket,
   plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
   Compare), the plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study

@@ -48,6 +48,22 @@ help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): exa
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
 Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
+M8 #217 (Start page): the Start page fills the 3D view area (`layout::start_page::show`, drawn
+instead of `layout::viewport::show` while `app.start.open`). It is open at every start without a
+file (`SimpleSimApp::new` closes it when a file is given), the Home button toggles it
+(`toggle_start_page`), Esc closes it. State and button logic: `crate::start` (`StartState`,
+`ExamplesList::{Ready, NotFound, Broken}`, `load_examples`, `StartAction`,
+`request_start_action` (asks "Save changes?" through `Discard::Start` only when the project has
+changes), `open_recent`, `open_example(id)`, `install_document`). `Document::from_example(project,
+title)` is an unsaved copy named "Title (example)" (no path, counts as changed). Recent list:
+`UiSettings::recent_projects` (`RecentProject { path, when }`, `note_recent`, `remove_recent`,
+`MAX_RECENT = 8`), noted on open and save. Card pictures are read by `crate::png_picture::decode`
+(SimpleSim's own PNGs only; no new dependency). Hook for the tours issue: the one-line stub
+`SimpleSimApp::start_tour_for_example(&mut self, id)` in `start.rs`, called after an example
+opens. Open points: the 3D-view export is not blocked while the page is open; the page has no
+tooltips yet (#218).
+Picture: `docs/screenshots/m8-start-page.png`.
+
 M8 #214 (seven examples, ready to run; no Start page yet): `examples/` at the top of the
 repository holds `examples.json`, `<id>.ssim` and `<id>.png` (about 320 x 200, a run, made with
 `simplesim --screenshot --run`) for `bracket`, `plate-with-hole`, `shaft-torsion`,

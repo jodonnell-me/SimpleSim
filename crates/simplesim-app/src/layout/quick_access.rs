@@ -15,7 +15,9 @@ const RIGHT_GROUP_WIDTH: f32 = 430.0;
 /// Search, Dark and Simple/Advanced right-aligned.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        greyed(ui, icons::HOUSE, "Home");
+        if icon(ui, icons::HOUSE, "Home: the Start page", true) {
+            app.toggle_start_page();
+        }
         if icon(ui, icons::FILE_PLUS, "New project (Ctrl+N)", true) {
             app.request_new();
         }

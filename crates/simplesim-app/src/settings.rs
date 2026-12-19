@@ -44,6 +44,46 @@ pub enum TreeStyle {
     Panel,
 }
 
+/// How many recent projects the Start page lists.
+pub const MAX_RECENT: usize = 8;
+
+/// One project in the recent list: where it is and when it was last opened or saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentProject {
+    /// The project file.
+    pub path: String,
+    /// When it was last opened or saved, in seconds since 1 January 1970.
+    pub when: u64,
+}
+
+impl RecentProject {
+    /// The file name only, for the list.
+    pub fn name(&self) -> String {
+        std::path::Path::new(&self.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.path.clone())
+    }
+
+    /// The folder the file is in, for the list.
+    pub fn folder(&self) -> String {
+        std::path::Path::new(&self.path)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The time it was last opened or saved.
+    pub fn time(&self) -> std::time::SystemTime {
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(self.when)
+    }
+
+    /// True if the file is still there.
+    pub fn exists(&self) -> bool {
+        std::path::Path::new(&self.path).is_file()
+    }
+}
+
 /// Remembered window settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiSettings {
@@ -85,6 +125,10 @@ pub struct UiSettings {
     /// less (on by default). Personal, not part of the project.
     #[serde(default = "auto_rerun_on")]
     pub auto_rerun: bool,
+    /// The projects last opened or saved, newest first, at most [`MAX_RECENT`]. Personal,
+    /// not part of the project; the Start page lists them.
+    #[serde(default)]
+    pub recent_projects: Vec<RecentProject>,
 }
 
 impl Default for UiSettings {
@@ -104,6 +148,7 @@ impl Default for UiSettings {
             show_symbols: true,
             study_zoom: 1.0,
             auto_rerun: true,
+            recent_projects: Vec::new(),
         }
     }
 }
@@ -119,6 +164,24 @@ impl UiSettings {
             self.pinned_commands.push(name.to_string());
             true
         }
+    }
+
+    /// Puts `path` at the top of the recent list (moving it there if it is listed already)
+    /// and keeps the newest [`MAX_RECENT`].
+    pub fn note_recent(&mut self, path: &std::path::Path, now: std::time::SystemTime) {
+        let path = path.to_string_lossy().into_owned();
+        let when = now
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.recent_projects.retain(|r| r.path != path);
+        self.recent_projects.insert(0, RecentProject { path, when });
+        self.recent_projects.truncate(MAX_RECENT);
+    }
+
+    /// Takes `path` out of the recent list (the file is not touched).
+    pub fn remove_recent(&mut self, path: &str) {
+        self.recent_projects.retain(|r| r.path != path);
     }
 
     /// Keeps panel sizes inside sensible limits, so a bad saved value cannot hide a panel.
@@ -290,6 +353,60 @@ mod tests {
             .clamped();
             assert_eq!(s.study_zoom, wanted);
         }
+    }
+
+    fn at(secs: u64) -> std::time::SystemTime {
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn recent_projects_list_newest_first_without_duplicates() {
+        let mut s = UiSettings::default();
+        s.note_recent(std::path::Path::new("/a/one.ssim"), at(100));
+        s.note_recent(std::path::Path::new("/a/two.ssim"), at(200));
+        s.note_recent(std::path::Path::new("/a/one.ssim"), at(300));
+        let names: Vec<String> = s.recent_projects.iter().map(RecentProject::name).collect();
+        assert_eq!(names, ["one.ssim", "two.ssim"]);
+        assert_eq!(s.recent_projects[0].when, 300, "moved up with the new time");
+        assert_eq!(s.recent_projects[0].folder(), "/a");
+    }
+
+    #[test]
+    fn recent_projects_keep_only_the_newest_eight() {
+        let mut s = UiSettings::default();
+        for i in 0..12 {
+            s.note_recent(std::path::Path::new(&format!("/p/{i}.ssim")), at(i));
+        }
+        assert_eq!(s.recent_projects.len(), MAX_RECENT);
+        assert_eq!(s.recent_projects[0].path, "/p/11.ssim");
+        assert_eq!(s.recent_projects[7].path, "/p/4.ssim");
+    }
+
+    #[test]
+    fn a_recent_project_can_be_removed_and_missing_files_are_seen() {
+        let mut s = UiSettings::default();
+        s.note_recent(std::path::Path::new("/no/such/file.ssim"), at(5));
+        assert!(!s.recent_projects[0].exists());
+        s.remove_recent("/no/such/file.ssim");
+        assert!(s.recent_projects.is_empty());
+    }
+
+    #[test]
+    fn recent_projects_round_trip_and_old_settings_have_none() {
+        let mut s = UiSettings::default();
+        s.note_recent(std::path::Path::new("/a/one.ssim"), at(100));
+        let mut storage = MemoryStorage::default();
+        eframe::set_value(&mut storage, STORAGE_KEY, &s);
+        let back: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert_eq!(back.recent_projects, s.recent_projects);
+        storage.set_string(
+            STORAGE_KEY,
+            "(dark:false,mode:Simple,tree_style:Overlay,tree_open:true,tree_width:260.0,\
+             right_width:320.0,study_height:170.0)"
+                .to_string(),
+        );
+        let old: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(old.recent_projects.is_empty());
     }
 
     #[test]

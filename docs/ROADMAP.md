@@ -67,17 +67,20 @@ between them; Compare without a difference plot; automatic re-run on by default)
 - [x] Automatic re-run after changes (when the last run took ≤10 s)
 
 ## M6 — Full static feature set
-- [ ] Fixtures: hinge, prescribed displacement, elastic support
-- [ ] Loads: torque, bearing, remote load/mass
-- [ ] Mesh controls (size slider, local faces, sphere/box), mesh quality plot (mesh
+Done in 0.6.0 (owner decisions 2026-12-18: soft springs / inertia relief off by default;
+orthotropic direction from part axes or a picked edge or face; cosine bearing load; rigid
+remote load by default; all of M6 in one release).
+- [x] Fixtures: hinge, prescribed displacement, elastic support
+- [x] Loads: torque, bearing, remote load/mass
+- [x] Mesh controls (size slider, local faces, sphere/box), mesh quality plot (mesh
       quality plot built early, 0.4.0)
-- [ ] Strain, reactions, shear/moment diagrams, iso/clip, hot-spot list
+- [x] Strain, reactions, shear/moment diagrams, iso/clip, hot-spot list
 - [x] Export VTU (ParaView), CSV, PNG (built early, 0.4.0)
 - [x] STEP re-import keeping fixtures and loads (built early, 0.4.0)
 - [x] Principal stresses (P1, P2, P3) and Tresca (max shear) plots; factor of safety by
       max shear, Mohr-Coulomb or max normal stress for brittle materials (owner decision
       2026-12-18; built early, 0.4.0)
-- [ ] Results along a path (graph) and a list of values at picked points; deformation
+- [x] Results along a path (graph) and a list of values at picked points; deformation
       animation; soft springs / inertia relief for parts without full fixtures;
       orthotropic materials (wood, 3D printing) (owner decision 2026-12-18; deformation
       animation built early, 0.4.0)

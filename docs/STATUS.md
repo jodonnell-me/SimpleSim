@@ -1,41 +1,42 @@
 # Status
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-19_
 
 ## Now
-**M5 — Studies is done** (version 0.5.0). The owner makes the git tag `v0.5.0` on the
-GitHub Releases page (and `v0.4.0` / `v0.3.1` if still missing); the Release workflow then
-builds the Windows download.
+**M6 — Full static feature set is done** (version 0.6.0). The owner makes the git tag
+`v0.6.0` on the GitHub Releases page (and `v0.5.0` / `v0.4.0` / `v0.3.1` if still missing);
+the Release workflow then builds the Windows download.
 
-M5 was GitHub milestone "M5 Studies": issues #140–#144, PRs #139 and #145–#150. Owner
-decisions (open question 8, `docs/UI.md`, mock-ups `docs/ui/m5-*-mockup.png`): one study
-manager for 2D and 3D, only Material links between them; Compare 2–4 studies side by side,
-one shared scale, no difference plot; automatic re-run on by default, switch in Run ▾; no
-new dependency.
-- #141: `ResultsStore` (`results/store.rs`) keeps the latest results and run time of every study.
-- #140: `simplesim_core::cells` link / copy rules, `DuplicateStudy`, runs refuse fixtures or
-  loads on another part (`RunError::WrongPart`); CLI steps and MCP tools for link, copy,
-  unlink and duplicate.
-- #144: Run ▾ menu, "Run all studies that need a re-run", automatic re-run (`auto_rerun.rs`).
-- #143: Compare (`compare/`).
-- #142: study manager (`layout/study_manager.rs`, `layout/study_drag.rs`).
-Pictures: `docs/screenshots/m5-*.png`.
+M6 was GitHub milestone "M6 Full static feature set": issues #151–#164 and #174–#176, PRs
+#165–#183, #185 and #186. Owner decisions (open question 9, `docs/UI.md` "M6", mock-ups
+`docs/ui/m6-*-mockup.png`): soft springs / inertia relief off by default (Run stops and says
+what is missing); orthotropic direction per study from part axes or a picked edge or face;
+cosine bearing load; rigid remote load by default; one 0.6.0 release; no new dependency.
+Also from the owner (planning chat 2026-12-18): square corners (#174), centred heads-up row
+(#175), rotatable view cube (#176).
+- File format 4 (#151): orthotropic materials, material direction per material cell, remote
+  connection, `SolverSettings.free_parts`; commands `SetSolverSettings`, `SetMaterialOrientation`.
+- Solver: hinge + elastic support (#152), bearing + remote load/mass (#153), soft springs /
+  inertia relief (#157), orthotropic 3D and 2D (#158). No "cannot be solved in this version"
+  refusals remain.
+- Mesh: mesh controls in the mesher (#154), mesh editor with size slider and local sizes (#160).
+- Results: strain and per-fixture reactions (#155); path sampling, section forces, hot spots,
+  iso/clip in core with MCP tools and CLI `results` (#156); Diagram ▾ and Iso / clip (#162);
+  Results tab with strain, reactions, hot spots, picked points and run notes (#161).
+- UI: fixture and load editors (#159); remote load, "Parts without enough fixtures" (Run ▾),
+  orthotropic material editor and material direction (#163).
+- Follow-ups fixed (#164): export uses the chosen safety criterion; colour-bar ends never
+  read a non-zero value as "0"; wrong-part message says what to do.
+- Decisions taken by Claude during M6 (recorded here for the owner): equivalent strain is the
+  von Mises form √(2/3 e′:e′) (bar in tension: 2(1+ν)/3 · σ/E; other programs may scale it
+  differently); inertia relief is for parts with no fixtures at all; a rigid remote load on
+  faces that touch a support is refused (flexible works there); hinge-torsion's finest mesh
+  runs nightly only to keep the pull-request suite inside 60 s (bands unchanged).
+Pictures: `docs/screenshots/m6-*.png`, `heads-up-*.png`, `square-corners-*.png`.
 
-**Now: M6 — Full static feature set** (GitHub milestone "M6 Full static feature set",
-issues #151–#164; ships as 0.6.0). Owner decisions 2026-12-18 (open question 9, `docs/UI.md`
-"M6", mock-ups `docs/ui/m6-*-mockup.png`): soft springs / inertia relief off by default
-(Run stops and says what is missing); orthotropic direction per study from part axes or a
-picked edge or face; cosine bearing load; rigid remote load by default; one 0.6.0 release;
-no new dependency.
-- Foundation: #151 file format 4 (orthotropic, material direction, remote connection,
-  free-part setting).
-- Solver: #152 hinge + elastic support, #153 bearing + remote load/mass, #157 soft springs
-  / inertia relief, #158 orthotropic.
-- Mesh: #154 mesh controls in the mesher; #160 mesh editor.
-- Results: #155 strain + per-fixture reactions, #156 path / section forces / hot spots /
-  iso; #161 Results tab, #162 Diagram and iso/clip.
-- UI: #159 fixture and load editors, #163 remote load, free-part setting, orthotropic.
-- Follow-ups: #164 (export criterion, colour-bar low end, wrong-part message).
+**Next: M7 — AI assistant** (MCP server in the app with Apply / Reject suggestions; Agent
+tab with status, suggestions and a log with undo; "Ask AI about this"). Before building, ask
+the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md.
 
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
@@ -79,7 +80,19 @@ called from one line in `viewport.rs`), `section_panel::contents` split out for 
 `SIMPLESIM_CUBE=corner|popup|section` (`screenshot_cube.rs`). The popup cube area is now 200 points
 so a corner of the cube is not cut off. Pictures `docs/screenshots/m6-cube-*.png`.
 
+
 Known follow-ups (not blocking):
+- M6: no 2D iso lines yet (core `iso_lines` exists; the 2D Iso panel has ≥ and ≤ only); the
+  diagram and the iso slider compute on the UI thread (a short pause on very large meshes);
+  a 2D edge chain for a path is typed as edge numbers.
+- M6: the hot-spot list shows the largest positive values (a hint says to use P3/E3 for the
+  most negative); the reactions table shows solver round-off (e.g. 1.5e-25 N) as it is, with
+  a hover note; the "Studies" heading is slightly clipped at the top of the study manager.
+- M6: citations marked "to be checked": Jones and Lempriere (orthotropic), Bond and Ting
+  (rotation), Lekhnitskii (orthotropic hole, nightly case not gated), Hill / Chen & Han
+  (equivalent strain), RBE3 / coupling and bearing sources, SOLIDWORKS / Nastran (soft
+  springs).
+- M6: moment balance is not yet a solve check (forces only).
 - M5: the drag picture does not show the reason label by the pointer; Compare has no
   max/min pins and no section slider of its own.
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,
@@ -102,6 +115,7 @@ Known follow-ups (not blocking):
   neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Done
+- M5 — Studies (0.5.0): GitHub milestone "M5 Studies", issues #140–#144, PRs #139 and #145–#150 — `ResultsStore` (#141), cell link/copy rules and `DuplicateStudy` (#140), Run ▾ and automatic re-run (#144), Compare (#143), study manager (#142). Pictures `docs/screenshots/m5-*.png`.
 - M6: bearing and remote loads in the solver (#153). New modules `simplesim-solver/src/bearing.rs` (`bearing_axis`, `across` (refuses an axial part above `AXIAL_TOLERANCE` = 1e-6 of the force), `add_bearing`: traction −p₀ cos θ n_r on the half facing the force, consistent loads, p₀ from the discrete resultant, the rest shared ∝ |g_i| so Σ = F to round-off) and `coupling.rs` (`RigidCoupling`, `slave_map`, `columns`, `nodal_weights`, `add_flexible`). Rigid remote = kinematic coupling by elimination: face nodes get no equations of their own, six reference equations per remote load are numbered last, elements touching them go through `scatter_coupled` (K' = colᵀ K col), `SymCsc::pattern` takes extra pairs; `LinearSystem` gained `couplings`, `slave_of`. Flexible = distributing coupling (weights ∫ N_i dA). Remote mass adds m·Σ(gravity). `SolvedFields.applied_moment`, `reaction_moment` (about the origin, 3D; zero in 2D). The #151 flexible refusal is lifted; with #158 and #157 nothing is left in `unsupported.rs`, so the module is removed (`tests/unsupported.rs` now checks that those set-ups run). Tests: unit (bearing cosine profile pinned: column forces at 60° / 80° over 0° = 0.5 / 0.17365 to 1e-6 on a 180-column ring, a uniform or cos² shape fails it; bearing resultant 1e-9, far half empty, no twist, pushes into the material, hole and shaft; flexible Σf = F and moment about P; collinear refusal; rigid columns), `tests/remote_bearing.rs` (rigid remote cantilever tip 0.73 % / σ 0.14 % vs Timoshenko, reaction moment F(L+d) to 7e-11; rigid vs flexible same resultants and moments, end face rigid 1e-16 vs flexible warps; remote moment on a tube τ 0.36 %, twist 0.05 %, base takes −T; remote mass reaction (m_part + m) g; refusals; bearing on a bore). Bench (nightly): `torsion-remote` gated (UY 0.0003 %, SYZ 0.4 % fine), `remote-cantilever` and `bearing-plate` tracked. With #157: soft springs work with remote loads (springs on coupled nodes go through `scatter_coupled`); inertia relief with a rigid remote load is refused (its load is on the point). Citations (Cook et al. ch. 9, Abaqus / Nastran coupling definitions, the cosine bearing model) to be checked.
 - M6: orthotropic materials in the solver (#158). New module `simplesim-solver/src/orthotropic.rs`: `material_stiffness` (inverse of `core::orthotropic::compliance`, normal block by Gauss–Jordan; shears G12 → xy, G23 → yz, G13 → zx), `rotate` (fourth-order tensor rotation = Bond transformation; Voigt with engineering shear so D_IJ = C_ijkl), `elasticity_3d`, `elasticity_for_2d` (rotated into (u, v, n); plane strain / axisymmetric take the [uu, vv, nn, uv] rows and columns, plane stress the inverse of the in-plane compliance block; refused unless a material direction is within 1e-6 of the normal / hoop direction), `ORTHOTROPIC_CRITERIA_NOTE` (pub, added to `FeMesh.notes` of an orthotropic run). `SolveInput.material_orientation: Option<&MaterialOrientation>` (None = default; `run_with` passes the material cell's). The #151 orthotropic refusal is lifted (`unsupported::input_refusal(loads)`). Tests: unit (iso-as-ortho matrix in any orientation, uniaxial engineering strains along each tilted direction, rotation round trip, plane stress strains at 30°, 2D refusal), `tests/orthotropic.rs` (3D iso-as-ortho vs isotropic code 1e-9 Tet4/Tet10; uniaxial bar along directions 1, 2, 3 patch-grade; turned problem = aligned 1e-9; 2D plane stress at 30° in a tilted plane, iso-as-ortho for all three 2D kinds, axisymmetric rod; refusal; pure shear in the 1-2, 2-3 and 1-3 planes with three different G, aligned and tilted (non-symmetric R), γ = τ/G to 1e-13, a G13/G23 swap is caught; plane strain pull with in-plane axes at 30° against the hand result incl. σ_nn). The note is added once. With #155's strain: orthotropic plane stress takes its thickness strain from the section compliance (`plane_stress_nn_strain`, checked ε33 = −ν13σ11/E1 − ν23σ22/E2 to 1e-9). Bench: `MaterialSpec.orthotropic`, case `orthotropic-hole-2d` (nightly, tracked). Citations (Jones, Bond, Ting, Lekhnitskii) to be checked. Results tab itself has no note (the solve-checks hover, CLI `solve` and MCP `results_summary` show it).
 - M6: Results tab — strain plots, reactions table, hot spots, picked points (#161). `Plot` gains 15 strain variants (`EquivalentStrain`, `StrainX/Y/Z`, `ShearXY/YZ/ZX`, `PrincipalE1/E2/E3`, `StrainU/V`, `StrainRadial/Axial/Hoop`; `Plot::is_strain`, `Plot::ALL` has 28); values in new `results::strain` (`values`, `plots_for`, `has_strain`; 2D strain rotated into the section frame with the tensor shears γ/2). New modules `results::reactions` (`table`, `Table`, `Row`, `focus_shape`, `draw_focus`, `flash_alpha`, `arrow_on_screen`, `is_round_off`), `results::hot_spots` (`list`, `HotState`, `extreme_for`, `turn_to`, `draw_pin`), `results::picked` (`PickedPoints`, `rows`, `cells`, `csv`, `copy_text`) and UI in `layout::results_extra` (notes, Reactions, Hot spots, Picked points); `ResultsPanel` holds their state (`reactions()`, `hot()`, `picked()`, `refresh_hot_spots`, `keep_probe`, `keep_point`, `clear_picked`). The Results tab scrolls. Screenshot hook `SIMPLESIM_RESULTS_TAB` (`screenshot_results.rs`); `screenshot::draw_overlay` now takes an `FnMut` closure (egui runs a sizing pass for grids). Pictures `docs/screenshots/m6-results-*.png`. Not done: no MCP tool or CLI output for the tables (the numbers are in `results_sampling`, `hot_spots` and the run's `reactions` already); strain is not in `ResultField` (picked points read the shown plot's node values).

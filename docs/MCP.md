@@ -166,7 +166,7 @@ Each suggest tool takes the same arguments as its headless tool (see the table a
 `reason` (required: one line for the user) and `summary?`. The user always sees a one-line
 summary that SimpleSim works out itself from the change (`Add fixture 'Base': fixed, on 1 face`,
 `Change load 'Push': 500 N → 750 N`, `Run study 'Bracket' (about 4 s)`). A `summary` the AI
-gives never replaces it: it is shown with the reason (`Claude: <summary> — <reason>`). The reply
+gives never replaces it: it is shown with the reason (`Claude: "<summary> — <reason>"`). The reply
 is, for example: `Suggested (s3): Add fixture 'Base': fixed, on 1 face. Nothing changes until
 the user clicks Apply.` Every number carries its unit.
 
@@ -234,7 +234,9 @@ Other replies from the bridge:
   may have received a tool call that changes things (for example a suggestion) and did not
   answer. The bridge never sends such a call twice, so a suggestion never appears twice. Check
   `list_suggestions` before you try again.
-- "Another SimpleSim window is connected to the AI." Only one window can hold the pipe.
+
+Only one SimpleSim window can hold the pipe. A second window shows "Another SimpleSim window is
+connected to the AI." in its own Agent tab; the bridge talks to the first window.
 
 The picture tool waits up to 10 seconds for the window. Its plain-English errors are: the
 view is in Compare mode, the window is minimised, and "no answer in 10 seconds".
@@ -256,8 +258,8 @@ shows two boxes, each with a **Copy** button. The text below is what the tab sho
 real folder of your SimpleSim program (here the example folder `C:\SimpleSim\`; the tab shows
 the folder where `simplesim.exe` is).
 
-1. Open Claude Desktop → Settings → Developer → Edit config (Claude Code: run the command in
-   step 2 in a terminal).
+1. Open Claude Desktop → Settings → Developer → Edit config (Claude Code: run the command at
+   the end of step 2 in a terminal).
 2. Paste this inside `"mcpServers"` in that file (if the file is empty, paste the whole
    block). It starts SimpleSim's small helper program; nothing uses the network:
 
@@ -275,7 +277,7 @@ the folder where `simplesim.exe` is).
 claude mcp add simplesim -- "C:\SimpleSim\simplesim-bridge.exe"
 ```
 
-3. Restart Claude. The line **"Claude connected"** turns green in the Agent tab.
+3. Restart Claude. This line turns green in the Agent tab: **"Claude connected"**.
 
 The menu names in step 1 and the config file location are **to be checked** against the
 current Claude documentation.

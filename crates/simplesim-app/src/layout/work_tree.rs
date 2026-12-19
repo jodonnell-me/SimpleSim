@@ -118,7 +118,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 app.ask_ai_entry(ui, subject);
             }
         });
-        response.on_hover_text(&row.summary);
+        crate::ui_help::meta_text(ui, response, row_id(row.title), Some(&row.summary));
         return;
     }
     ui.horizontal(|ui| {
@@ -144,8 +144,13 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 app.ask_ai_entry(ui, subject);
             }
         });
-        header_response.on_hover_text(&row.summary);
+        crate::ui_help::meta_text(ui, header_response, row_id(row.title), Some(&row.summary));
     });
+}
+
+/// The [`crate::ui_help`] id of the row called `title`.
+fn row_id(title: &str) -> crate::ui_help::UiId {
+    crate::ui_help::tree_row_id(title).unwrap_or(crate::ui_help::ids::TREE_PART)
 }
 
 /// What "Ask AI about this" asks about on a tree row without items of its own.

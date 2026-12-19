@@ -85,6 +85,11 @@ pub struct UiSettings {
     /// less (on by default). Personal, not part of the project.
     #[serde(default = "auto_rerun_on")]
     pub auto_rerun: bool,
+    /// Show a short tooltip on every button (on by default). Personal, not part of the
+    /// project. Off hides the tooltips only; F1 still opens the help page of the button
+    /// under the pointer.
+    #[serde(default = "symbols_on")]
+    pub show_tooltips: bool,
 }
 
 impl Default for UiSettings {
@@ -104,6 +109,7 @@ impl Default for UiSettings {
             show_symbols: true,
             study_zoom: 1.0,
             auto_rerun: true,
+            show_tooltips: true,
         }
     }
 }

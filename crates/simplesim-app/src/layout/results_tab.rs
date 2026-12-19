@@ -66,6 +66,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         let name = ui.add(
             egui::Label::new(RichText::new(current.label()).strong()).sense(egui::Sense::click()),
         );
+        let name = crate::ui_help::meta(ui, name, crate::ui_help::ids::RESULTS_PLOT_NAME);
         name.context_menu(|ui| {
             if let Some(subject) = app.results_subject() {
                 app.ask_ai_entry(ui, subject);

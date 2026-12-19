@@ -10,6 +10,7 @@ use crate::editors;
 use crate::layout::{COMING_LATER, heads_up_row, top_right, work_tree};
 use crate::settings::TreeStyle;
 use crate::status::part_info;
+use crate::ui_help::{self, ids};
 use crate::view3d::section2d;
 use crate::view3d::widget::{self, ViewInput};
 use crate::view3d::{DisplayStyle, PartState, StandardView, shown_part, symbols_for};
@@ -341,84 +342,71 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         icons::EYE_SLASH
     };
     let hint = if app.settings.show_symbols {
-        "Symbols: hide the fixture and load symbols"
+        "Symbols: hide the fixture and load symbols. The project does not change."
     } else {
-        "Symbols: show the fixture and load symbols"
+        "Symbols: show the fixture and load symbols."
     };
-    if ui
-        .add(Button::new(RichText::new(symbols_icon).size(14.0)))
-        .on_hover_text(hint)
-        .clicked()
-    {
+    let response = ui.add(Button::new(RichText::new(symbols_icon).size(14.0)));
+    if ui_help::meta_text(ui, response, ids::HU_SYMBOLS, Some(hint)).clicked() {
         app.settings.show_symbols = !app.settings.show_symbols;
     }
     let has_results = app.view.showing_results();
-    let deformed = ui
-        .add_enabled(
-            has_results,
-            Button::new(RichText::new(icons::CUBE_TRANSPARENT).size(14.0))
-                .selected(app.view.show_deformed),
-        )
-        .on_hover_text("Deformed shape: show the part as it bends")
+    let deformed = ui.add_enabled(
+        has_results,
+        Button::new(RichText::new(icons::CUBE_TRANSPARENT).size(14.0))
+            .selected(app.view.show_deformed),
+    );
+    let deformed = ui_help::meta(ui, deformed, ids::HU_DEFORMED)
         .on_disabled_hover_text("Deformed shape: available once there are results");
     if deformed.clicked() {
         app.view.show_deformed = !app.view.show_deformed;
     }
-    let animate = ui
-        .add_enabled(
-            has_results,
-            Button::new(RichText::new(icons::PLAY).size(14.0)).selected(app.view.animate),
-        )
-        .on_hover_text(if app.view.animate {
-            "Animate: stop the moving deformed shape"
-        } else {
-            "Animate: move the part between rest and the deformed shape"
-        })
+    let animate = ui.add_enabled(
+        has_results,
+        Button::new(RichText::new(icons::PLAY).size(14.0)).selected(app.view.animate),
+    );
+    let animate_text = if app.view.animate {
+        "Animate: stop the moving deformed shape."
+    } else {
+        "Animate: move the part between rest and the deformed shape."
+    };
+    let animate = ui_help::meta_text(ui, animate, ids::HU_ANIMATE, Some(animate_text))
         .on_disabled_hover_text("Animate: available once there are results");
     if animate.clicked() {
         app.view.animate = !app.view.animate;
     }
     crate::layout::spin_button::show(app, ui);
-    if ui
-        .add(Button::new(
-            RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
-        ))
-        .on_hover_text("Fit: zoom to the whole part (F)")
-        .clicked()
-    {
+    let fit = ui.add(Button::new(
+        RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
+    ));
+    if ui_help::meta(ui, fit, ids::HU_FIT).clicked() {
         app.view.zoom_to_fit();
     }
     let pins_hint = if app.settings.max_min_pins {
-        "Max/min: hide the highest and lowest value pins"
+        "Max/min: hide the highest and lowest value pins."
     } else {
-        "Max/min: show pins on the highest and lowest value"
+        "Max/min: show pins on the highest and lowest value."
     };
-    let pins = ui
-        .add_enabled(
-            has_results,
-            Button::new(RichText::new(icons::CROSSHAIR).size(14.0))
-                .selected(app.settings.max_min_pins),
-        )
-        .on_hover_text(pins_hint)
+    let pins = ui.add_enabled(
+        has_results,
+        Button::new(RichText::new(icons::CROSSHAIR).size(14.0)).selected(app.settings.max_min_pins),
+    );
+    let pins = ui_help::meta_text(ui, pins, ids::HU_MAXMIN, Some(pins_hint))
         .on_disabled_hover_text("Max/min: available once there are results");
     if pins.clicked() {
         app.settings.max_min_pins = !app.settings.max_min_pins;
     }
-    let iso = ui
-        .add_enabled(
-            has_results,
-            Button::new(RichText::new(icons::FUNNEL).size(14.0)).selected(app.view.iso_open),
-        )
-        .on_hover_text("Iso / clip: show only where the value is above or below a level")
+    let iso = ui.add_enabled(
+        has_results,
+        Button::new(RichText::new(icons::FUNNEL).size(14.0)).selected(app.view.iso_open),
+    );
+    let iso = ui_help::meta(ui, iso, ids::HU_ISO)
         .on_disabled_hover_text("Iso / clip: available once there are results");
     if iso.clicked() {
         crate::layout::iso_panel::toggle(app);
     }
-    if ui
-        .add(Button::new(RichText::new(icons::CUBE).size(14.0)))
-        .on_hover_text("Isometric view (Ctrl+7)")
-        .clicked()
-    {
+    let isometric = ui.add(Button::new(RichText::new(icons::CUBE).size(14.0)));
+    if ui_help::meta(ui, isometric, ids::HU_ISOMETRIC).clicked() {
         app.view.show_view(StandardView::Isometric);
     }
     for (glyph, name) in LATER {
@@ -433,7 +421,13 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         if name == "Transparency" {
             view_cube_button(app, ui);
         }
-        ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)))
+        let later_id = if name == "Scale" {
+            ids::HU_SCALE
+        } else {
+            ids::HU_TRANSPARENCY
+        };
+        let later = ui.add_enabled(false, Button::new(RichText::new(glyph).size(14.0)));
+        ui_help::meta(ui, later, later_id)
             .on_disabled_hover_text(format!("{name}: {COMING_LATER}"));
     }
 }
@@ -441,20 +435,17 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
 /// The Section button: switches the section view (and its panel) on or off. The same
 /// action is the "Section view" command in the shortcut box.
 fn section_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
-    let clicked = ui
-        .add(Button::new(RichText::new(glyph).size(14.0)).selected(app.view.section_on))
-        .on_hover_text("Section: cut the part to see inside")
-        .clicked();
-    if clicked {
+    let response =
+        ui.add(Button::new(RichText::new(glyph).size(14.0)).selected(app.view.section_on));
+    if ui_help::meta(ui, response, ids::HU_SECTION).clicked() {
         app.pending_action = Some(Action::ToggleSection);
     }
 }
 
 /// The View cube button: opens the view cube popup under it (see [`crate::view_cube`]).
 fn view_cube_button(app: &mut SimpleSimApp, ui: &mut Ui) {
-    let cube = ui
-        .add(Button::new(RichText::new(icons::CUBE_FOCUS).size(14.0)))
-        .on_hover_text("View cube: pick a face, edge or corner to look at (Space)");
+    let cube = ui.add(Button::new(RichText::new(icons::CUBE_FOCUS).size(14.0)));
+    let cube = ui_help::meta(ui, cube, ids::HU_VIEW_CUBE);
     if cube.clicked() {
         let at = cube.rect.center_bottom() + vec2(0.0, 90.0);
         let ctx = ui.ctx().clone();
@@ -466,7 +457,7 @@ fn view_cube_button(app: &mut SimpleSimApp, ui: &mut Ui) {
 /// setting, remembered between runs.
 fn style_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
     let current = app.settings.display_style;
-    ui.menu_button(RichText::new(glyph).size(14.0), |ui| {
+    let menu = ui.menu_button(RichText::new(glyph).size(14.0), |ui| {
         for style in DisplayStyle::ALL {
             if ui
                 .selectable_label(current == style, style.name())
@@ -477,7 +468,7 @@ fn style_button(app: &mut SimpleSimApp, ui: &mut Ui, glyph: &str) {
                 ui.close();
             }
         }
-    })
-    .response
-    .on_hover_text(format!("Style: {} (click to change)", current.name()));
+    });
+    let text = format!("Style: {} (click to change).", current.name());
+    ui_help::meta_text(ui, menu.response, ids::HU_STYLE, Some(&text));
 }

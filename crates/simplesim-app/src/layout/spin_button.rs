@@ -8,6 +8,7 @@ use simplesim_core::Dimension;
 
 use crate::app::SimpleSimApp;
 use crate::results::Spin;
+use crate::ui_help::{self, ids};
 
 /// Draws the button that suits the shown results: Spin into 3D for axisymmetric results,
 /// Show thickness for plane stress, nothing otherwise (3D, plane strain, no results).
@@ -24,7 +25,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 fn spin_menu(app: &mut SimpleSimApp, ui: &mut Ui, enabled: bool) {
     let current = app.results.spin();
     ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button(RichText::new(icons::ARROWS_CLOCKWISE).size(14.0), |ui| {
+        let menu = ui.menu_button(RichText::new(icons::ARROWS_CLOCKWISE).size(14.0), |ui| {
             ui.label("Spin into 3D");
             for spin in Spin::ALL {
                 if ui.selectable_label(current == spin, spin.label()).clicked() {
@@ -33,29 +34,26 @@ fn spin_menu(app: &mut SimpleSimApp, ui: &mut Ui, enabled: bool) {
                 }
             }
             ui.label(RichText::new("View only: the numbers come from the 2D result.").weak());
-        })
-        .response
-        .on_hover_text(format!(
-            "Spin into 3D: {} (click to change)",
-            current.label()
-        ))
-        .on_disabled_hover_text("Spin into 3D: available once there are results");
+        });
+        let text = format!("Spin into 3D: {} (click to change).", current.label());
+        ui_help::meta_text(ui, menu.response, ids::HU_SPIN, Some(&text))
+            .on_disabled_hover_text("Spin into 3D: available once there are results");
     });
 }
 
 /// The Show thickness toggle.
 fn thickness_button(app: &mut SimpleSimApp, ui: &mut Ui, enabled: bool) {
     let on = app.results.show_thickness();
-    let clicked = ui
-        .add_enabled(
-            enabled,
-            Button::new(RichText::new(icons::STACK).size(14.0)).selected(on),
-        )
-        .on_hover_text(if on {
-            "Show thickness: draw the plate flat again"
-        } else {
-            "Show thickness: draw the plate as a slab of its thickness (view only)"
-        })
+    let response = ui.add_enabled(
+        enabled,
+        Button::new(RichText::new(icons::STACK).size(14.0)).selected(on),
+    );
+    let text = if on {
+        "Show thickness: draw the plate flat again."
+    } else {
+        "Show thickness: draw the plate as a slab of its thickness (view only)."
+    };
+    let clicked = ui_help::meta_text(ui, response, ids::HU_THICKNESS, Some(text))
         .on_disabled_hover_text("Show thickness: available once there are results")
         .clicked();
     if clicked {

@@ -159,6 +159,32 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.view.hidden_faces.insert(face);
         ui.close();
     }
+
+    // "Ask AI about this": the fixtures and loads that act on this face.
+    let choices = app.face_ask_choices(face);
+    match choices.len() {
+        0 => {}
+        1 => {
+            if let Some((_, subject)) = choices.into_iter().next() {
+                app.ask_ai_entry(ui, subject);
+            }
+        }
+        _ => {
+            let mut picked = None;
+            ui.menu_button(crate::agent::ask::ENTRY, |ui| {
+                for (label, subject) in &choices {
+                    if ui.button(label.as_str()).clicked() {
+                        picked = Some(subject.clone());
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(subject) = picked {
+                let ctx = ui.ctx().clone();
+                app.ask_ai(&ctx, subject);
+            }
+        }
+    }
 }
 
 /// One "here" button: enabled when `state` is Ok, otherwise greyed with its reason. True

@@ -17,12 +17,17 @@ pub fn contents(ui: &mut Ui, toast: &Toast) -> bool {
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(WIDTH - 20.0);
+            // A second line in the text replaces "Open the Agent tab" ("Ask AI about this").
+            let (head, note) = toast
+                .text
+                .split_once('\n')
+                .unwrap_or((toast.text.as_str(), "Open the Agent tab"));
             ui.label(
-                RichText::new(&toast.text)
+                RichText::new(head)
                     .strong()
                     .color(Color32::from_rgb(245, 245, 250)),
             );
-            ui.label(RichText::new("Open the Agent tab").color(Color32::from_rgb(170, 190, 255)));
+            ui.label(RichText::new(note).color(Color32::from_rgb(170, 190, 255)));
         })
         .response
         .interact(Sense::click());

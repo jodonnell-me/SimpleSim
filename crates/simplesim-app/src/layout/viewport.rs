@@ -120,6 +120,19 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
     crate::results::draw_overlays(app, ui, area);
+    if let Some(rect) = crate::results::legend_rect(app, ui, area) {
+        // Right-click the colour bar: "Ask AI about this".
+        let legend = ui.interact(
+            rect,
+            egui::Id::unique("legend_ask_ai"),
+            egui::Sense::click(),
+        );
+        legend.context_menu(|ui| {
+            if let Some(subject) = app.results_subject() {
+                app.ask_ai_entry(ui, subject);
+            }
+        });
+    }
     crate::layout::section_panel::show(app, &ctx, area);
     crate::layout::iso_panel::show(app, &ctx, area);
     crate::layout::corner_cube::show(app, &ctx, area);

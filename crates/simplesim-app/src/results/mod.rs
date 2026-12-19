@@ -633,6 +633,34 @@ pub fn out_of_date_text(app: &SimpleSimApp) -> &'static str {
     }
 }
 
+/// Where the colour bar's panel is drawn (the same place as `legend::draw`), when it is
+/// shown; the viewport makes it right-clickable ("Ask AI about this").
+pub fn legend_rect(app: &SimpleSimApp, ui: &Ui, area: Rect) -> Option<Rect> {
+    if crate::editors::is_open(app)
+        || app.measure.open
+        || app.results.freshness() != Freshness::Current
+        || app.results.results().is_none()
+    {
+        return None;
+    }
+    let plot = app.results.plots().current();
+    let title = plots::legend_title(plot, app.results.criterion());
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            title,
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x;
+    Some(legend::panel_rect(
+        area,
+        width,
+        app.view.shows_deformation(),
+    ))
+}
+
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
 pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {

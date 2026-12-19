@@ -38,8 +38,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui.label(RichText::new(text).color(attention_color(dark)).strong());
         }
         if let Some((checks, notes)) = current_checks(app) {
+            let warnings: Vec<String> = checks
+                .lines()
+                .iter()
+                .filter(|line| !line.ok)
+                .map(|line| line.text.trim_start_matches('\u{26a0}').trim().to_owned())
+                .collect();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                show_checks(&checks, &notes, ui, dark);
+                let response = show_checks(&checks, &notes, ui, dark);
+                response.context_menu(|ui| {
+                    if !warnings.is_empty() {
+                        app.ask_ai_entry(
+                            ui,
+                            simplesim_core::AskSubject::Warning {
+                                text: warnings.join(" "),
+                            },
+                        );
+                    }
+                });
             });
         }
     });
@@ -67,7 +83,7 @@ fn used_setting_text(app: &SimpleSimApp) -> Option<&'static str> {
 }
 
 /// The solve-checks line: one short line, with every check on hover.
-fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) {
+fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) -> egui::Response {
     let text = RichText::new(checks_text(checks));
     let text = if checks.all_ok() {
         text
@@ -79,7 +95,8 @@ fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) 
         hover.push('\n');
         hover.push_str(note);
     }
-    ui.label(text).on_hover_text(hover);
+    ui.add(egui::Label::new(text).sense(egui::Sense::click()))
+        .on_hover_text(hover)
 }
 
 /// The line shown after a run: "Checks: all OK", or "Checks: ⚠ 1 warning" (or "N warnings").

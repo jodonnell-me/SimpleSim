@@ -96,6 +96,27 @@ for tests. The JSON-RPC layer is shared with the headless `Server` (`protocol::D
 headless tools are split into "arguments → command" (`fixture_command`, `load_command`,
 `material_choice`, `orientation_command`, …) used by both. Base64 encoder in
 `simplesim-mcp/src/base64.rs`. Tool table: docs/MCP.md "In the app".
+M7 #194 ("Ask AI about this"): core `simplesim_core::assistant_ask` (re-exported:
+`AskSubject::{Part, Material, Fixtures, Fixture(id), Loads, Load(id), Mesh, Study,
+Results { field, unit, spot }, Warning { text }, HotSpot { field, unit, rank, spot }}`,
+`Spot { value, value_text, lowest, point, face, edge, on_boundary }`, `AskDetails { title,
+details, data, question, context }`, `ask_details(&Project, StudyId, &AskSubject) ->
+Option<AskDetails>` (None for a study without a part, a missing item, an empty warning),
+`question_text(&AskDetails, QuestionId)`; in the module: `ask(&mut Assistant, &Project,
+StudyId, &AskSubject) -> Option<(QuestionId, String)>`, `subject_of_item(&Project, id)`,
+`plain(f64)` (6 significant figures, scientific below 1e-4, never "0" for a non-zero value)).
+Numbers use the project's display units; `data` is JSON with `{ value, unit }` pairs.
+Result values arrive already formatted by the plot (`Spot::value_text`, in the plot's own
+unit, MPa / mm as on screen). App: `SimpleSimApp::{ask_ai(&Context, AskSubject) -> bool,
+can_ask_ai, ask_ai_entry(ui, subject), results_subject(), hot_spot_subject(rank),
+face_ask_choices(face)}` in `agent/ask.rs`; the toast is the Agent tab's (`layout/agent_toast.rs`): a
+two-line text ("Copied — paste it into Claude\nAlso added to Questions for the AI") shows the
+second line instead of "Open the Agent tab". Menus: tree items (`editors::tree_menu`), tree rows Part / Material /
+Fixtures / External loads / Mesh / Results, colour bar, plot name and draft-mesh line in
+the Results tab, hot-spot rows, the solve-checks line (when it has a warning), face menu
+(fixtures and loads on that face). Open points: the face menu exists only while no results
+are shown, so it asks about fixtures and loads only; result values stay in MPa / mm like
+the legend.
 
 M7 #193 (ghost preview): `view3d/ghost.rs`: pure `ghost_diff(current, preview, study) ->
 GhostDiff` (added / changed / removed fixture and load ids, `load_labels` "500 N → 750 N" in the

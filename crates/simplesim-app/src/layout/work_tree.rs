@@ -91,12 +91,11 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         let response = ui
             .horizontal(|ui| {
                 ui.colored_label(colour, mark);
-                ui.label(row.title);
+                ui.add(egui::Label::new(row.title).sense(Sense::click()))
             })
-            .response;
+            .inner;
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
-        let response = response.interact(Sense::click());
         response.context_menu(|ui| {
             if row.title == "Part" {
                 crate::reimport::part_menu(app, ui);

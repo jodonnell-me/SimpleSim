@@ -5,13 +5,17 @@
 //! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`], the max/min pins in [`maxmin`].
 //! [`ResultsPanel::sync`] decides what the 3D view draws each frame.
 
+pub mod hot_spots;
 pub mod legend;
 pub mod maxmin;
+pub mod picked;
 pub mod plane2d;
 pub mod plots;
 pub mod probe;
+pub mod reactions;
 pub mod spin;
 pub mod store;
+pub mod strain;
 #[cfg(test)]
 mod tests2d;
 #[cfg(test)]
@@ -183,6 +187,25 @@ pub struct ResultsPanel {
     /// Counts how many times the shown results were replaced or removed, so a window that
     /// was made from the old ones can tell.
     revision: u64,
+    /// The Reactions table's state (moments on or off, the clicked fixture).
+    reactions: reactions::ReactionState,
+    /// The Hot spots list's state (rows shown, the pinned row).
+    hot: hot_spots::HotState,
+    /// The hot spots of the shown plot, found again only when the plot, the criterion, the
+    /// row count or the results change.
+    hot_rows: Option<HotCache>,
+    /// The points kept with "Keep this point" (this session, not saved).
+    picked: picked::PickedPoints,
+}
+
+/// The hot spots found for one plot and row count.
+#[derive(Debug, Clone, PartialEq)]
+struct HotCache {
+    revision: u64,
+    plot: Plot,
+    criterion: FosCriterion,
+    count: usize,
+    rows: Result<Vec<hot_spots::Row>, String>,
 }
 
 impl ResultsPanel {
@@ -199,6 +222,86 @@ impl ResultsPanel {
     /// Forgets the results and the probe (another project was opened or started).
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// The Reactions table's state.
+    pub fn reactions(&self) -> &reactions::ReactionState {
+        &self.reactions
+    }
+
+    /// The Reactions table's state, to change.
+    pub fn reactions_mut(&mut self) -> &mut reactions::ReactionState {
+        &mut self.reactions
+    }
+
+    /// The Hot spots list's state.
+    pub fn hot(&self) -> &hot_spots::HotState {
+        &self.hot
+    }
+
+    /// The Hot spots list's state, to change.
+    pub fn hot_mut(&mut self) -> &mut hot_spots::HotState {
+        &mut self.hot
+    }
+
+    /// The hot spots of the shown plot as last found (see [`ResultsPanel::refresh_hot_spots`]),
+    /// or the plain-English reason there are none.
+    pub fn hot_rows(&self) -> Result<&[hot_spots::Row], &str> {
+        match &self.hot_rows {
+            Some(c) => c.rows.as_deref().map_err(String::as_str),
+            None => Err("No results."),
+        }
+    }
+
+    /// Finds the hot spots of the shown plot again when something they depend on changed.
+    pub fn refresh_hot_spots(&mut self) {
+        let Some(results) = &self.results else {
+            self.hot_rows = None;
+            return;
+        };
+        let key = (
+            self.revision,
+            self.plots.current(),
+            self.criterion,
+            self.hot.rows,
+        );
+        if self
+            .hot_rows
+            .as_ref()
+            .is_some_and(|c| (c.revision, c.plot, c.criterion, c.count) == key)
+        {
+            return;
+        }
+        self.hot_rows = Some(HotCache {
+            revision: key.0,
+            plot: key.1,
+            criterion: key.2,
+            count: key.3,
+            rows: hot_spots::list(results, key.1, key.2, key.3),
+        });
+    }
+
+    /// The points kept with "Keep this point".
+    pub fn picked(&self) -> &picked::PickedPoints {
+        &self.picked
+    }
+
+    /// Keeps the probe's node as a picked point. Returns its number, or `None` without a
+    /// probe or results.
+    pub fn keep_probe(&mut self) -> Option<usize> {
+        let node = self.probe.as_ref()?.node;
+        let point = *self.results.as_ref()?.mesh.nodes.get(node)?;
+        Some(self.picked.keep(point))
+    }
+
+    /// Keeps a point (mm) in the picked-points table. Returns its number.
+    pub fn keep_point(&mut self, point: [f64; 3]) -> usize {
+        self.picked.keep(point)
+    }
+
+    /// Forgets the kept points.
+    pub fn clear_picked(&mut self) {
+        self.picked.clear();
     }
 
     /// The latest results, if any (they may be out of date).
@@ -251,6 +354,9 @@ impl ResultsPanel {
     pub fn is_available(&self, plot: Plot) -> bool {
         match plot {
             Plot::FactorOfSafety => self.unavailable_reason(plot).is_none(),
+            p if p.is_strain() => {
+                self.applies(p) && self.results.as_deref().is_some_and(strain::has_strain)
+            }
             _ => self.applies(plot),
         }
     }
@@ -307,6 +413,20 @@ impl ResultsPanel {
             }
             (Plot::StressU | Plot::StressV, _) if !self.applies(plot) => {
                 Some("Only for plane stress and plane strain 2D studies.".into())
+            }
+            (Plot::StrainU | Plot::StrainV, _) if !self.applies(plot) => {
+                Some("Only for plane stress and plane strain 2D studies.".into())
+            }
+            (Plot::StrainRadial | Plot::StrainAxial | Plot::StrainHoop, _)
+                if !self.applies(plot) =>
+            {
+                Some("Only for axisymmetric 2D studies.".into())
+            }
+            (p, _) if p.is_strain() && !self.applies(p) => {
+                Some("Only for 3D studies (the 2D studies have their own strain plots).".into())
+            }
+            (p, Some(r)) if p.is_strain() && !strain::has_strain(r) => {
+                Some("This run holds no strain. Run the study again.".into())
             }
             _ => None,
         }
@@ -369,6 +489,8 @@ impl ResultsPanel {
         self.revision += 1;
         self.plots.reset_current();
         self.probe = None;
+        self.reactions.focus = None;
+        self.hot.pin = None;
         self.shown = None;
         // New results: point the camera at them again (2D results only).
         self.aimed = None;
@@ -385,6 +507,8 @@ impl ResultsPanel {
             (None, Some(_)) => {
                 self.results = None;
                 self.revision += 1;
+                self.reactions.focus = None;
+                self.hot.pin = None;
                 self.poor_elements = None;
                 self.plots.reset_current();
                 self.probe = None;
@@ -493,6 +617,9 @@ impl ResultsPanel {
             self.extremes = maxmin::find(&data.values, k.plot);
         }
         view.set_results(built);
+        // A new plot has other hot spots: a pin from the old list would point at the wrong
+        // place.
+        self.hot.pin = None;
     }
 }
 
@@ -548,6 +675,22 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                 && let Some(pins) = app.results.extremes()
             {
                 maxmin::draw(&painter, area, &app.view, pins, dark);
+            }
+            if let Some(focus) = &app.results.reactions().focus
+                && let Some(shape) = &focus.shape
+            {
+                let now = ui.ctx().input(|i| i.time);
+                let age = now - focus.since;
+                reactions::draw_focus(&painter, area, &app.view, shape, &focus.label, age, dark);
+                if age < reactions::FLASH_SECONDS {
+                    ui.ctx().request_repaint();
+                }
+            }
+            if let Some(rank) = app.results.hot().pin
+                && let Ok(rows) = app.results.hot_rows()
+                && let Some(row) = rows.iter().find(|r| r.rank == rank)
+            {
+                hot_spots::draw_pin(&painter, area, &app.view, row, dark);
             }
             if let Some(probe) = app.results.probe() {
                 probe::draw(&painter, area, &app.view, probe, dark);

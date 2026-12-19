@@ -9,6 +9,7 @@ use simplesim_core::Dimension;
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
 
+use super::strain;
 use crate::view3d::{ColorMap, ResultsView};
 
 /// Largest factor of safety shown. Higher values are drawn as this and labelled "≥ 10".
@@ -41,6 +42,36 @@ pub enum Plot {
     /// Plane stress and plane strain only: normal stress along the section's v direction
     /// (MPa).
     StressV,
+    /// Equivalent (von Mises) strain (no unit), from the strain tensor.
+    EquivalentStrain,
+    /// 3D only: normal strain in X, εx (no unit).
+    StrainX,
+    /// 3D only: normal strain in Y, εy (no unit).
+    StrainY,
+    /// 3D only: normal strain in Z, εz (no unit).
+    StrainZ,
+    /// 3D only: engineering shear strain γxy (no unit).
+    ShearXY,
+    /// 3D only: engineering shear strain γyz (no unit).
+    ShearYZ,
+    /// 3D only: engineering shear strain γzx (no unit).
+    ShearZX,
+    /// Largest principal strain E1 (no unit).
+    PrincipalE1,
+    /// Middle principal strain E2 (no unit).
+    PrincipalE2,
+    /// Smallest principal strain E3 (no unit).
+    PrincipalE3,
+    /// Plane stress and plane strain only: normal strain along the section's u direction.
+    StrainU,
+    /// Plane stress and plane strain only: normal strain along the section's v direction.
+    StrainV,
+    /// Axisymmetric only: radial strain εrr.
+    StrainRadial,
+    /// Axisymmetric only: axial strain εaa.
+    StrainAxial,
+    /// Axisymmetric only: hoop strain εθθ (u_r / r).
+    StrainHoop,
     /// Factor of safety (no unit) by the chosen [`FosCriterion`], clamped to
     /// [0, [`FOS_CAP`]].
     FactorOfSafety,
@@ -62,7 +93,7 @@ pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 13] = [
+    pub const ALL: [Plot; 28] = [
         Plot::VonMises,
         Plot::Displacement,
         Plot::PrincipalP1,
@@ -74,27 +105,28 @@ impl Plot {
         Plot::AxialStress,
         Plot::StressU,
         Plot::StressV,
+        Plot::EquivalentStrain,
+        Plot::StrainX,
+        Plot::StrainY,
+        Plot::StrainZ,
+        Plot::ShearXY,
+        Plot::ShearYZ,
+        Plot::ShearZX,
+        Plot::PrincipalE1,
+        Plot::PrincipalE2,
+        Plot::PrincipalE3,
+        Plot::StrainU,
+        Plot::StrainV,
+        Plot::StrainRadial,
+        Plot::StrainAxial,
+        Plot::StrainHoop,
         Plot::FactorOfSafety,
         Plot::MeshQuality,
     ];
 
     /// Position in [`Plot::ALL`].
     pub fn index(self) -> usize {
-        match self {
-            Plot::VonMises => 0,
-            Plot::Displacement => 1,
-            Plot::PrincipalP1 => 2,
-            Plot::PrincipalP2 => 3,
-            Plot::PrincipalP3 => 4,
-            Plot::Tresca => 5,
-            Plot::HoopStress => 6,
-            Plot::RadialStress => 7,
-            Plot::AxialStress => 8,
-            Plot::StressU => 9,
-            Plot::StressV => 10,
-            Plot::FactorOfSafety => 11,
-            Plot::MeshQuality => 12,
-        }
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
     /// Plain-English name.
@@ -111,9 +143,29 @@ impl Plot {
             Plot::AxialStress => "Axial stress",
             Plot::StressU => "Stress in the u direction",
             Plot::StressV => "Stress in the v direction",
+            Plot::EquivalentStrain => "Equivalent strain (von Mises)",
+            Plot::StrainX => "Strain in X (εx)",
+            Plot::StrainY => "Strain in Y (εy)",
+            Plot::StrainZ => "Strain in Z (εz)",
+            Plot::ShearXY => "Shear strain XY (γxy)",
+            Plot::ShearYZ => "Shear strain YZ (γyz)",
+            Plot::ShearZX => "Shear strain ZX (γzx)",
+            Plot::PrincipalE1 => "Principal strain E1 (largest)",
+            Plot::PrincipalE2 => "Principal strain E2 (middle)",
+            Plot::PrincipalE3 => "Principal strain E3 (smallest)",
+            Plot::StrainU => "Strain in the u direction (εu)",
+            Plot::StrainV => "Strain in the v direction (εv)",
+            Plot::StrainRadial => "Radial strain (εr)",
+            Plot::StrainAxial => "Axial strain (εa)",
+            Plot::StrainHoop => "Hoop strain (εθ)",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
         }
+    }
+
+    /// True for the strain plots (no unit; they need `RunResults::strain`).
+    pub fn is_strain(self) -> bool {
+        strain::is_strain(self)
     }
 
     /// True if the plot belongs to results of this kind of study: hoop, radial and axial
@@ -124,10 +176,19 @@ impl Plot {
             Plot::HoopStress | Plot::RadialStress | Plot::AxialStress => {
                 matches!(dimension, Dimension::Axisymmetric)
             }
-            Plot::StressU | Plot::StressV => matches!(
+            Plot::StressU | Plot::StressV | Plot::StrainU | Plot::StrainV => matches!(
                 dimension,
                 Dimension::PlaneStress { .. } | Dimension::PlaneStrain
             ),
+            Plot::StrainRadial | Plot::StrainAxial | Plot::StrainHoop => {
+                matches!(dimension, Dimension::Axisymmetric)
+            }
+            Plot::StrainX
+            | Plot::StrainY
+            | Plot::StrainZ
+            | Plot::ShearXY
+            | Plot::ShearYZ
+            | Plot::ShearZX => matches!(dimension, Dimension::Solid3d),
             _ => true,
         }
     }
@@ -137,6 +198,7 @@ impl Plot {
         match self {
             Plot::Displacement => "mm",
             Plot::FactorOfSafety | Plot::MeshQuality => "",
+            p if p.is_strain() => "",
             _ => "MPa",
         }
     }
@@ -156,6 +218,21 @@ impl Plot {
             Plot::AxialStress => "Axial stress (MPa)",
             Plot::StressU => "Stress in u (MPa)",
             Plot::StressV => "Stress in v (MPa)",
+            Plot::EquivalentStrain => "Equivalent strain (no unit)",
+            Plot::StrainX => "Strain in X, \u{3b5}x (no unit)",
+            Plot::StrainY => "Strain in Y, \u{3b5}y (no unit)",
+            Plot::StrainZ => "Strain in Z, \u{3b5}z (no unit)",
+            Plot::ShearXY => "Shear strain XY, \u{3b3}xy (no unit)",
+            Plot::ShearYZ => "Shear strain YZ, \u{3b3}yz (no unit)",
+            Plot::ShearZX => "Shear strain ZX, \u{3b3}zx (no unit)",
+            Plot::PrincipalE1 => "Principal strain E1 (no unit)",
+            Plot::PrincipalE2 => "Principal strain E2 (no unit)",
+            Plot::PrincipalE3 => "Principal strain E3 (no unit)",
+            Plot::StrainU => "Strain in u (no unit)",
+            Plot::StrainV => "Strain in v (no unit)",
+            Plot::StrainRadial => "Radial strain (no unit)",
+            Plot::StrainAxial => "Axial strain (no unit)",
+            Plot::StrainHoop => "Hoop strain (no unit)",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
         }
@@ -234,6 +311,8 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
             .map(clamp_fos)
             .collect(),
         Plot::MeshQuality => return None,
+        p if p.is_strain() => strain::values(results, p)?,
+        _ => return None,
     };
     let finite = values.iter().copied().filter(|v| v.is_finite());
     let min = finite.clone().fold(f64::INFINITY, f64::min);
@@ -521,6 +600,7 @@ pub fn value_text(plot: Plot, value: f64) -> String {
         Plot::FactorOfSafety => format_value(value),
         Plot::MeshQuality if value >= BROKEN_ELEMENT_VALUE => "flat or broken".into(),
         Plot::MeshQuality => format_value(value),
+        _ if plot.unit().is_empty() => format_value(value),
         _ => format!("{} {}", format_value(value), plot.unit()),
     }
 }
@@ -785,7 +865,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 13);
+        assert_eq!(Plot::ALL.len(), 28);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }

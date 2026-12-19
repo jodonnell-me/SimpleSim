@@ -34,6 +34,7 @@ pub mod screenshot_results;
 pub mod screenshot_studies;
 pub mod settings;
 pub mod shortcut_box;
+pub mod simple_mode;
 pub mod status;
 pub mod summary;
 pub mod user_materials;

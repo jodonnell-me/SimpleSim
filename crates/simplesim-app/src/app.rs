@@ -77,6 +77,8 @@ pub struct SimpleSimApp {
     pub pending_action: Option<Action>,
     /// The one-line note in the progress strip.
     pub status_note: String,
+    /// The mode of the previous frame (to notice a switch to Simple mode).
+    pub last_mode: crate::settings::UiMode,
     /// The tab chosen in the right panel.
     pub right_tab: RightTab,
     /// A change that waits for the "Save changes?" answer.
@@ -157,11 +159,13 @@ impl SimpleSimApp {
 
     /// An app with a new, empty project and the given settings (no window needed).
     pub fn with_settings(settings: UiSettings) -> Self {
+        let mode = settings.mode;
         Self {
             doc: Document::new(),
             settings: settings.clamped(),
             pending_action: None,
             status_note: "Ready".into(),
+            last_mode: mode,
             right_tab: RightTab::default(),
             confirm: None,
             error: None,
@@ -585,6 +589,7 @@ impl eframe::App for SimpleSimApp {
         crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
+        crate::simple_mode::follow_mode(self);
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(self, ui));
         let study = egui::Panel::bottom("study_manager")

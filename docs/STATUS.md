@@ -64,6 +64,17 @@ help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): exa
 run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
 Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
+M8 #216 (Simple mode hides advanced supports, loads and plots): one place decides:
+`Action::is_advanced()` / `Action::shown_in(UiMode)` (`actions.rs`) and `Plot::is_advanced()`
+(`results/plots.rs`; principal P1-P3, Tresca, mesh quality, every strain plot). Used by
+`toolbar::visible_items(items, mode)` (Fixture ▾, Load ▾, Plot ▾), `shortcut_box::{commands_in,
+matches, pinned}` (now take a `UiMode`), `results_tab::{tick_list, shows_strain_group}` and the
+arrow-key / ◀ ▶ plot cycle. New module `simple_mode.rs`: `MORE_HINT`, `visible_plots`,
+`follow_mode` (when the mode changes to Simple while a hidden plot is shown, selects von Mises
+and sets the status note; a view change, not a command; `SimpleSimApp::last_mode`). Items
+already in a project show and edit as before. The face right-click menu only offers Fixed,
+Force and Measure, so it has nothing to hide. Picture: `docs/screenshots/m8-simple-menus.png`.
+
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,
 SuggestedChange, String client) -> Result<SuggestionId, String>` (tries the commands on a copy

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The eight example projects of milestone 8 (issue #214): the committed `examples/`
+//! The seven example projects of milestone 8 (issue #214): the committed `examples/`
 //! folder, the `examples build` command, and (nightly only) a real run of every example.
 //! Tests that need Gmsh are skipped with a note when it is missing, but fail when
 //! `SIMPLESIM_REQUIRE_GMSH=1`.
@@ -45,19 +45,18 @@ fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
 
-const IDS: [&str; 8] = [
+const IDS: [&str; 7] = [
     "bracket",
     "plate-with-hole",
     "shaft-torsion",
     "pressure-tube",
     "two-study-compare",
-    "nafems-le10",
     "plate-2d",
     "vessel-axisymmetric",
 ];
 
 #[test]
-fn the_list_has_the_eight_examples_in_order_with_their_kinds() {
+fn the_list_has_the_seven_examples_in_order_with_their_kinds() {
     let list = load_manifest(&shipped()).unwrap();
     let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, IDS);
@@ -70,7 +69,6 @@ fn the_list_has_the_eight_examples_in_order_with_their_kinds() {
             ExampleKind::Solid3d,
             ExampleKind::Solid3d,
             ExampleKind::Compare,
-            ExampleKind::Solid3d,
             ExampleKind::PlaneStress,
             ExampleKind::Axisymmetric,
         ]

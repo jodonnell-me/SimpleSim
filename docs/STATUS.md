@@ -40,15 +40,15 @@ eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
   place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
 Pictures: `docs/screenshots/m7-*.png`.
 
-**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
+**Next: M8 — Examples and help** (seven examples so far, start page, guided tours, tooltips, offline
 help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
 (open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
 
-M8 #214 (eight examples, ready to run; no Start page yet): `examples/` at the top of the
+M8 #214 (seven examples, ready to run; no Start page yet): `examples/` at the top of the
 repository holds `examples.json`, `<id>.ssim` and `<id>.png` (about 320 x 200, a run, made with
 `simplesim --screenshot --run`) for `bracket`, `plate-with-hole`, `shaft-torsion`,
 `pressure-tube`, `two-study-compare` (bracket, studies "Steel" and "Aluminium", only the material
-differs), `nafems-le10`, `plate-2d` (plane stress) and `vessel-axisymmetric`. Manifest rows:
+differs), `plate-2d` (plane stress) and `vessel-axisymmetric`. Manifest rows:
 `{ id, title, summary, file, picture, kind }`, `kind` = `"3D"`, `"2D plane stress"`,
 `"2D axisymmetric"` or `"Compare"`. Core: `simplesim_core::examples::{Example, ExampleKind,
 load_manifest(dir) -> Result<Vec<Example>, String>, examples_dir() -> Option<PathBuf>,
@@ -62,21 +62,17 @@ steps, plus the new step `{"step": "add_library_material", "name": "<library nam
 new project named after the title; STEP files: `bracket.step`, `plate_with_hole.step`,
 `tube.step`, `shaft.step` and `vessel.step` (the last two are new, made with Gmsh's OCC kernel by
 `simplesim_mesh::testing::{cylinder_step, vessel_step}`; the ignored test
-`tests/make_example_step.rs` makes them again) and `verification/models/nafems_le10_split.step`.
+`tests/make_example_step.rs` makes them again).
 Building twice gives identical files (zip timestamps are fixed); a PR-level test also compares
 the build with the committed files, so `examples/` cannot go stale (after changing a script or
 STEP file run `simplesim-cli examples build examples`, then remake the pictures). Meshes:
 Tet10 / Tri6 at fixed sizes. Run times (release, a cloud PC; mesh + solve, CLI `solve`): bracket 2.4 s, plate with a hole 5.0 s,
-shaft 2.1 s, pressure tube 2.9 s, steel or aluminium 2.6 + 2.5 s, LE10 2.7 s, plate (2D) 0.3 s, vessel 0.2 s.
+shaft 2.1 s, pressure tube 2.9 s, steel or aluminium 2.6 + 2.5 s, plate (2D) 0.3 s, vessel 0.2 s.
 Nightly (not PR level): `cargo test --release -p simplesim-cli
 --test examples -- --ignored` (a step of `nightly.yml`) runs every study and checks every solve
 check is OK and prints the times. Packaging: `scripts/package.ps1` copies the whole `examples/`
 folder (and `bracket.step`); the latest and release workflows check `examples/examples.json` is
-in the package. `bracket_setup.json` now picks faces (the old follow-up, #68). Open points: LE10
-holds the whole outer wall in Z, because the app cannot hold a line yet, so its stress at D
-differs from the NAFEMS target (-5.18 MPa against -5.38 MPa at this mesh; the benchmark case
-keeps the line support and its own gate); the example says "outer wall held in Z" and shows no
-reference value.
+in the package. `bracket_setup.json` now picks faces (the old follow-up, #68). NAFEMS LE10 is not shipped yet: it needs a line support (owner decision 2026-12-19: build the edge support first, separate issue). Adding it later is one script `scripts/nafems-le10.json` (geometry `verification/models/nafems_le10_split.step`, benchmark material and load) plus one `Recipe` row in `simplesim-cli/src/examples.rs`, then `examples build` and a picture.
 
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,

@@ -40,14 +40,6 @@
     "kind": "Compare"
   },
   {
-    "id": "nafems-le10",
-    "title": "NAFEMS LE10 thick plate",
-    "summary": "The thick elliptic plate of the NAFEMS benchmark LE10, pressed down by 1 MPa (outer wall held in Z).",
-    "file": "nafems-le10.ssim",
-    "picture": "nafems-le10.png",
-    "kind": "3D"
-  },
-  {
     "id": "plate-2d",
     "title": "Plate with a hole (flat)",
     "summary": "The same plate as a flat 2D study (plane stress): fast, with the same stress peak.",

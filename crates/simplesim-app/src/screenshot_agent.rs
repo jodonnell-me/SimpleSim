@@ -17,7 +17,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, Frame, UiBuilder};
 use simplesim_core::{
@@ -74,7 +74,7 @@ fn examples(project: &Project) -> Result<Vec<(Option<String>, String, SuggestedC
         })
         .ok_or("The part has no flat face.")?;
     let mut out = vec![(
-        Some("Add fixture 'Base': fixed, on 1 face (the bottom)".to_string()),
+        None,
         "the part can slide in X; add a fixture".to_string(),
         SuggestedChange::Commands(vec![Command::AddFixture {
             study: study.id,
@@ -97,12 +97,7 @@ fn examples(project: &Project) -> Result<Vec<(Option<String>, String, SuggestedC
     {
         let bigger = Vec3::new(force.x * 1.5, force.y * 1.5, force.z * 1.5);
         out.push((
-            Some(format!(
-                "Change load '{}': {:.0} N to {:.0} N",
-                load.name,
-                force.length(),
-                bigger.length()
-            )),
+            None,
             "your note says the load is 50% higher".to_string(),
             SuggestedChange::Commands(vec![Command::UpdateLoad {
                 id: load.id,
@@ -153,12 +148,15 @@ pub fn fill(app: &mut SimpleSimApp, mode: Mode) -> Result<(), String> {
         )];
     }
     for (summary, reason, change) in list {
-        ids.push(app.agent.assistant.propose(
+        // A run says how long the last one took (an example here).
+        let took = matches!(change, SuggestedChange::Run { .. }).then(|| Duration::from_secs(4));
+        ids.push(app.agent.assistant.propose_timed(
             &project,
             summary,
             reason,
             change,
             "claude-ai".into(),
+            took,
         )?);
     }
     match mode {
@@ -182,7 +180,7 @@ pub fn fill(app: &mut SimpleSimApp, mode: Mode) -> Result<(), String> {
             let project = app.doc.project().clone();
             let extra = app.agent.assistant.propose(
                 &project,
-                Some("Rename the project to 'Bracket (refined)'".into()),
+                None,
                 "the name should say the model was refined".into(),
                 SuggestedChange::Commands(vec![Command::SetProjectName {
                     name: "Bracket (refined)".into(),

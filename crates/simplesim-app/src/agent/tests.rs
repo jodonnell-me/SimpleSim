@@ -89,12 +89,12 @@ fn apply_is_one_undo_step_that_ctrl_z_reverses() {
     assert!(matches!(applied, Applied::Changed { .. }));
     assert_eq!(
         app.status_note,
-        "Applied: Add fixture 'Base'; Add fixture 'Top'"
+        "Applied: Add fixture 'Base': fixed, on 1 face; Add fixture 'Top': fixed, on 1 face"
     );
     assert_eq!(app.doc.session().undo_len(), 1);
     assert_eq!(
         app.doc.undo_description(),
-        Some("Add fixture 'Base'; Add fixture 'Top'")
+        Some("Add fixture 'Base': fixed, on 1 face; Add fixture 'Top': fixed, on 1 face")
     );
     let after = app.doc.project().clone();
     assert_ne!(after, before);
@@ -120,7 +120,10 @@ fn reject_changes_nothing() {
     assert_eq!(app.doc.session().undo_len(), 0);
     assert_eq!(app.agent.selected, None);
     assert_eq!(app.agent.assistant.log()[0].kind, LogKind::Rejected);
-    assert_eq!(app.status_note, "Rejected: Add fixture 'Base'");
+    assert_eq!(
+        app.status_note,
+        "Rejected: Add fixture 'Base': fixed, on 1 face"
+    );
     assert!(!app.reject_suggestion(id));
 }
 
@@ -194,7 +197,7 @@ fn a_stale_suggestion_leaves_the_project_and_reports_why() {
     assert!(app.agent.assistant.pending().is_empty());
     assert!(
         app.status_note
-            .starts_with("Could not apply: Add fixture 'Base'."),
+            .starts_with("Could not apply: Add fixture 'Base': fixed, on 1 face."),
         "{}",
         app.status_note
     );
@@ -251,9 +254,15 @@ fn log_undo_works_only_while_the_change_is_the_newest_step() {
     // Once the user's change is undone, the log's Undo reverses the suggestion.
     app.undo();
     assert_eq!(app.doc.project(), &applied);
-    assert_eq!(app.undo_log_entry(0).unwrap(), "Add fixture 'Base'");
+    assert_eq!(
+        app.undo_log_entry(0).unwrap(),
+        "Add fixture 'Base': fixed, on 1 face"
+    );
     assert_eq!(app.doc.project(), &before);
-    assert_eq!(app.status_note, "Undid: Add fixture 'Base'");
+    assert_eq!(
+        app.status_note,
+        "Undid: Add fixture 'Base': fixed, on 1 face"
+    );
     // Not twice.
     assert!(app.undo_log_entry(0).is_err());
     assert_eq!(app.doc.project(), &before);

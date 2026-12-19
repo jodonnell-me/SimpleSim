@@ -134,8 +134,14 @@ fn log_lines_say_what_happened() {
     app.apply_suggestion(a).unwrap();
     app.reject_suggestion(b);
     let log = app.agent.assistant.log();
-    assert_eq!(log_line(&log[0]), "Applied: Add fixture 'Base'");
-    assert_eq!(log_line(&log[1]), "Rejected: Add fixture 'Top'");
+    assert_eq!(
+        log_line(&log[0]),
+        "Applied: Add fixture 'Base': fixed, on 1 face"
+    );
+    assert_eq!(
+        log_line(&log[1]),
+        "Rejected: Add fixture 'Top': fixed, on 1 face"
+    );
     let mut entry = log[0].clone();
     entry.summary = "Run study 'Bracket'".into();
     entry.kind = LogKind::RunStarted;
@@ -437,7 +443,10 @@ fn the_tab_draws_in_every_state_and_tab_bar_shows_the_badge() {
         "one suggestion: no Apply all: {text}"
     );
     assert!(text.contains("Log (1)"), "{text}");
-    assert!(text.contains("Applied: Add fixture 'Base'"), "{text}");
+    assert!(
+        text.contains("Applied: Add fixture 'Base': fixed, on 1 face"),
+        "{text}"
+    );
     // With another tab open the badge shows the unseen number on the tab bar.
     app.right_tab = RightTab::Results;
     app.agent.assistant.mark_seen();
@@ -452,4 +461,10 @@ fn the_tab_draws_in_every_state_and_tab_bar_shows_the_badge() {
     suggest(&mut app, "Side", 3, study);
     let badge = frame(&mut app);
     assert_eq!(circles(&badge), 1, "one unseen suggestion: a badge");
+}
+
+#[test]
+fn the_arrow_in_summaries_is_drawn_with_the_icon_font() {
+    assert_eq!(glyphs("500 N → 750 N"), format!("500 N {ARROW} 750 N"));
+    assert_eq!(glyphs("no arrow"), "no arrow");
 }

@@ -79,6 +79,8 @@ pub struct SimpleSimApp {
     pub pending_action: Option<Action>,
     /// The one-line note in the progress strip.
     pub status_note: String,
+    /// The mode of the previous frame (to notice a switch to Simple mode).
+    pub last_mode: crate::settings::UiMode,
     /// The tab chosen in the right panel.
     pub right_tab: RightTab,
     /// A change that waits for the "Save changes?" answer.
@@ -127,6 +129,8 @@ pub struct SimpleSimApp {
     pub agent: crate::agent::AgentState,
     /// The Start page: shown at start without a file, and by the Home button.
     pub start: crate::start::StartState,
+    /// The help window and the page it shows.
+    pub help: crate::help::HelpState,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -159,11 +163,13 @@ impl SimpleSimApp {
 
     /// An app with a new, empty project and the given settings (no window needed).
     pub fn with_settings(settings: UiSettings) -> Self {
+        let mode = settings.mode;
         Self {
             doc: Document::new(),
             settings: settings.clamped(),
             pending_action: None,
             status_note: "Ready".into(),
+            last_mode: mode,
             right_tab: RightTab::default(),
             confirm: None,
             error: None,
@@ -187,6 +193,7 @@ impl SimpleSimApp {
             recovered: Vec::new(),
             agent: crate::agent::AgentState::new(),
             start: crate::start::StartState::new(),
+            help: Default::default(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -367,7 +374,7 @@ impl SimpleSimApp {
     }
 
     /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y, and the view cube (Space) and shortcut box (S).
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         // While a question or message is on screen, the shortcuts must not act behind it.
         if self.confirm.is_some() || self.error.is_some() {
             return;
@@ -391,6 +398,9 @@ impl SimpleSimApp {
             self.redo();
         }
         self.start_page_keys(ctx);
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
+            self.open_help(crate::help::FIRST_PAGE);
+        }
         crate::view_cube::handle_keys(self, ctx);
         crate::shortcut_box::handle_keys(self, ctx);
         crate::compare::view::handle_keys(self, ctx);
@@ -588,6 +598,7 @@ impl eframe::App for SimpleSimApp {
         crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
+        crate::simple_mode::follow_mode(self);
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(self, ui));
         let study = egui::Panel::bottom("study_manager")
@@ -623,6 +634,7 @@ impl eframe::App for SimpleSimApp {
         });
         crate::view_cube::show(self, &ctx);
         crate::shortcut_box::show(self, &ctx);
+        crate::help::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();

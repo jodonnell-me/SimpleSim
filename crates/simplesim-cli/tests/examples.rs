@@ -190,6 +190,41 @@ fn build_into(dir: &Path) {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
 }
 
+/// Compares two JSON values: same structure, names, ids, text and counts; numbers equal
+/// to a relative tolerance. Returns the path of the first difference.
+fn json_difference(a: &serde_json::Value, b: &serde_json::Value, path: &str) -> Option<String> {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            let scale = x.abs().max(y.abs()).max(1.0);
+            ((x - y).abs() > 1e-6 * scale).then(|| format!("{path}: {x} against {y}"))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                return Some(format!("{path}: {} items against {}", x.len(), y.len()));
+            }
+            x.iter()
+                .zip(y)
+                .enumerate()
+                .find_map(|(i, (p, q))| json_difference(p, q, &format!("{path}[{i}]")))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            if x.keys().ne(y.keys()) {
+                return Some(format!("{path}: different fields"));
+            }
+            x.iter()
+                .find_map(|(k, p)| json_difference(p, &y[k], &format!("{path}.{k}")))
+        }
+        _ => (a != b).then(|| format!("{path}: {a} against {b}")),
+    }
+}
+
+/// Two builds on one computer are byte-identical. Against the committed files (built on
+/// Linux): byte-identical on Linux; on other systems Gmsh's OpenCASCADE kernel can differ
+/// in the last digits of a 2D section's edge points, so the project must be the same up to
+/// a relative tolerance of 1e-6 on numbers, with the same structure, ids, names, settings
+/// and counts, and the same STEP files.
 #[test]
 fn building_twice_gives_identical_files_and_matches_the_committed_ones() {
     if !gmsh_ready() {
@@ -207,10 +242,24 @@ fn building_twice_gives_identical_files_and_matches_the_committed_ones() {
         let b = fs::read(second.path().join(&name)).unwrap();
         assert!(a == b, "{name} differs between two builds");
         let c = fs::read(committed.join(&name)).unwrap();
-        assert!(
-            a == c,
-            "{name} in examples/ is out of date: run `simplesim-cli examples build examples`"
-        );
+        let hint = "run `simplesim-cli examples build examples`";
+        if cfg!(target_os = "linux") || name == "examples.json" {
+            assert!(a == c, "{name} in examples/ is out of date: {hint}");
+        } else {
+            let built = simplesim_core::file::open(&first.path().join(&name)).unwrap();
+            let kept = simplesim_core::file::open(&committed.join(&name)).unwrap();
+            for (x, y) in built.parts.iter().zip(&kept.parts) {
+                assert!(
+                    x.step.bytes == y.step.bytes,
+                    "{name}: a STEP file changed: {hint}"
+                );
+            }
+            let built = serde_json::to_value(&built).unwrap();
+            let kept = serde_json::to_value(&kept).unwrap();
+            if let Some(difference) = json_difference(&built, &kept, "project") {
+                panic!("{name} in examples/ is out of date ({difference}): {hint}");
+            }
+        }
     }
 }
 
@@ -361,4 +410,21 @@ fn the_bracket_setup_script_picks_faces_not_the_whole_body() {
         }
     }
     assert!(saved.fixture_cells.iter().any(|c| !c.fixtures.is_empty()));
+}
+
+#[test]
+fn the_tolerant_comparison_accepts_round_off_and_nothing_else() {
+    use serde_json::json;
+    let base = json!({"name": "A", "ids": [1, 2], "x": 12.5});
+    let round_off = json!({"name": "A", "ids": [1, 2], "x": 12.500_000_000_01});
+    assert_eq!(json_difference(&base, &round_off, "p"), None);
+    for changed in [
+        json!({"name": "B", "ids": [1, 2], "x": 12.5}),
+        json!({"name": "A", "ids": [1, 3], "x": 12.5}),
+        json!({"name": "A", "ids": [1], "x": 12.5}),
+        json!({"name": "A", "ids": [1, 2], "x": 12.6}),
+        json!({"name": "A", "ids": [1, 2]}),
+    ] {
+        assert!(json_difference(&base, &changed, "p").is_some(), "{changed}");
+    }
 }

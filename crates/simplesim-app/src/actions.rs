@@ -122,6 +122,49 @@ impl Action {
         }
     }
 
+    /// The plot this action shows, for the plot actions.
+    pub fn plot(self) -> Option<crate::results::Plot> {
+        use crate::results::Plot;
+        match self {
+            Self::PlotVonMises => Some(Plot::VonMises),
+            Self::PlotDisplacement => Some(Plot::Displacement),
+            Self::PlotFactorOfSafety => Some(Plot::FactorOfSafety),
+            Self::PlotMeshQuality => Some(Plot::MeshQuality),
+            Self::PlotPrincipalP1 => Some(Plot::PrincipalP1),
+            Self::PlotPrincipalP2 => Some(Plot::PrincipalP2),
+            Self::PlotPrincipalP3 => Some(Plot::PrincipalP3),
+            Self::PlotTresca => Some(Plot::Tresca),
+            Self::Plot2d(plot) => Some(plot),
+            _ => None,
+        }
+    }
+
+    /// True for the actions that Simple mode hides: hinge, prescribed displacement, elastic
+    /// support, torque, bearing, remote load, and the advanced plots (see
+    /// [`Plot::is_advanced`](crate::results::Plot::is_advanced)). Advanced mode shows
+    /// everything. Every menu (toolbar, shortcut box, command search) asks this one
+    /// function, so a new entry cannot be forgotten in one place.
+    pub fn is_advanced(self) -> bool {
+        match self.plot() {
+            Some(plot) => plot.is_advanced(),
+            None => matches!(
+                self,
+                Self::AddHinge
+                    | Self::AddDisplacement
+                    | Self::AddElastic
+                    | Self::AddTorque
+                    | Self::AddBearing
+                    | Self::AddRemote
+            ),
+        }
+    }
+
+    /// Whether the action is shown in `mode`: everything in Advanced, all but the advanced
+    /// ones in Simple.
+    pub fn shown_in(self, mode: crate::settings::UiMode) -> bool {
+        mode == crate::settings::UiMode::Advanced || !self.is_advanced()
+    }
+
     /// The note shown in the status strip until the action is connected.
     pub fn not_connected_note(self) -> String {
         format!("{} is not connected yet", self.label())
@@ -131,6 +174,107 @@ impl Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simple_mode_hides_exactly_the_advanced_supports_loads_and_plots() {
+        use crate::results::Plot;
+        let hidden = [
+            Action::AddHinge,
+            Action::AddDisplacement,
+            Action::AddElastic,
+            Action::AddTorque,
+            Action::AddBearing,
+            Action::AddRemote,
+            Action::PlotMeshQuality,
+            Action::PlotPrincipalP1,
+            Action::PlotPrincipalP2,
+            Action::PlotPrincipalP3,
+            Action::PlotTresca,
+        ];
+        let kept = [
+            Action::ImportPart,
+            Action::Material,
+            Action::AddFixed,
+            Action::AddRoller,
+            Action::AddForce,
+            Action::AddPressure,
+            Action::AddGravity,
+            Action::Mesh,
+            Action::FaceGroup,
+            Action::NewStudy3d,
+            Action::NewStudyPlaneStress,
+            Action::NewStudyPlaneStrain,
+            Action::NewStudyAxisymmetric,
+            Action::Measure,
+            Action::Run,
+            Action::Stop,
+            Action::RunAllStale,
+            Action::PlotVonMises,
+            Action::PlotDisplacement,
+            Action::PlotFactorOfSafety,
+            Action::ToggleSection,
+            Action::DiagramShearMoment,
+            Action::DiagramPath,
+            Action::Compare,
+        ];
+        for a in hidden {
+            assert!(a.is_advanced(), "{a:?} should be advanced");
+        }
+        for a in kept {
+            assert!(!a.is_advanced(), "{a:?} should stay in Simple mode");
+        }
+        // Plots: exactly the principal stresses, Tresca, mesh quality and every strain plot.
+        let advanced: Vec<Plot> = Plot::ALL.into_iter().filter(|p| p.is_advanced()).collect();
+        for p in Plot::ALL {
+            let expect = matches!(
+                p,
+                Plot::PrincipalP1
+                    | Plot::PrincipalP2
+                    | Plot::PrincipalP3
+                    | Plot::Tresca
+                    | Plot::MeshQuality
+                    | Plot::EquivalentStrain
+                    | Plot::StrainX
+                    | Plot::StrainY
+                    | Plot::StrainZ
+                    | Plot::ShearXY
+                    | Plot::ShearYZ
+                    | Plot::ShearZX
+                    | Plot::PrincipalE1
+                    | Plot::PrincipalE2
+                    | Plot::PrincipalE3
+                    | Plot::StrainU
+                    | Plot::StrainV
+                    | Plot::StrainRadial
+                    | Plot::StrainAxial
+                    | Plot::StrainHoop
+            );
+            assert_eq!(p.is_advanced(), expect, "{p:?}");
+            assert_eq!(Action::Plot2d(p).is_advanced(), expect, "{p:?}");
+        }
+        assert_eq!(advanced.len(), 20);
+        // Kept plots.
+        for p in [
+            Plot::VonMises,
+            Plot::Displacement,
+            Plot::FactorOfSafety,
+            Plot::HoopStress,
+            Plot::RadialStress,
+            Plot::AxialStress,
+            Plot::StressU,
+            Plot::StressV,
+        ] {
+            assert!(!p.is_advanced(), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn shown_in_follows_the_mode() {
+        use crate::settings::UiMode;
+        assert!(Action::AddHinge.shown_in(UiMode::Advanced));
+        assert!(!Action::AddHinge.shown_in(UiMode::Simple));
+        assert!(Action::AddFixed.shown_in(UiMode::Simple));
+    }
 
     #[test]
     fn note_names_the_action_in_plain_english() {

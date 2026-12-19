@@ -60,8 +60,9 @@ hides; the units page says the window has no switch for the display units (true 
 Scale and Transparency buttons are greyed and left out of the pages.
 
 **Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
-help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
-(open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
+help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): examples ready to
+run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
+Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
 M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
 (re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,

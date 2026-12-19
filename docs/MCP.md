@@ -7,7 +7,8 @@ can set up and run studies. MCP is a standard way for an assistant to call tools
   Used for scripts, automated testing and benchmarks.
 - **In the app** (not built yet): an assistant connects to the running SimpleSim, can
   **read** everything and **suggest** changes. Suggestions appear as pending changes in the
-  Agent tab with a ghost preview; the user clicks Apply or Reject.
+  Agent tab with a ghost preview; the user clicks Apply or Reject. A run is a suggestion
+  too: the assistant asks, and the run starts only after Apply (owner decision 2026-12-19).
 
 Nothing listens on the network. The headless server talks over the program's standard input
 and output only (CLAUDE.md rule 7).

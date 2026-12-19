@@ -159,7 +159,7 @@ SolidWorks defaults, all rebindable in Settings:
   Command line: `simplesim-cli reimport <file.ssim> [--part <name>] <new.step>` prints the
   same report and saves.
 - On a tree item: edit, rename, suppress, delete, copy to another study.
-- Anywhere: **Ask AI about this** (sends the item to the Agent tab).
+- Anywhere: **Ask AI about this** (adds the item to "Questions for the AI" in the Agent tab and copies a ready-made question).
 
 ## 2D studies
 Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:

@@ -8,11 +8,11 @@ SimpleSim is checked against known answers: textbook formulas and published benc
 
 | Level | Day (UTC) | Commit | Machine | SimpleSim |
 |---|---|---|---|---|
-| nightly | 2026-12-19 | b5b5a60778e1 | linux x86_64, 4 processors | 0.7.0 |
+| nightly | 2026-12-19 | 82f207f17d5a | linux x86_64, 4 processors | 0.7.0 |
 
 ## Summary
 
-Gated quantities that pass their bands: 42 of 42.
+Gated quantities that pass their bands: 40 of 42. The others are marked ✗ below. 16 runs did not finish; see below.
 
 ## Accuracy
 
@@ -45,10 +45,8 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | mh-straight-in-plane | tip deflection, in-plane (UY) | 10.810000 mm | MacNeal & Harder (1985), FEAD 1, 3-20, straight cantilever, unit tip load (value from memory, to be checked against the source); agrees with beam theory with shear deformation (Timoshenko & Goodier, Theory of Elasticity, for the bending term) | 0.23 % | 0.19 % | 0.18 % | 0.18 % | ✓ |
 | mh-straight-out-of-plane | tip deflection, out-of-plane (UZ) | 43.210000 mm | MacNeal & Harder (1985), FEAD 1, 3-20, straight cantilever, unit tip load (value from memory, to be checked against the source); agrees with beam theory with shear deformation (Timoshenko & Goodier, Theory of Elasticity, for the bending term) | 0.34 % | 0.28 % | 0.26 % | 0.26 % | ✓ |
 | mh-straight-twist | tip edge movement from twist (UZ) | 0.341085 mm | Saint-Venant torsion of a rectangular bar, theta = T L / (G J), Timoshenko & Goodier, Theory of Elasticity, 3rd ed. (series for J from memory, to be checked); the remembered MacNeal & Harder (1985) value 0.03208 differs from this by about 6 % and is not used | 7.51 % | 2.20 % | 0.65 % | 0.65 % | ✓ |
-| mh-twisted-in-plane | tip deflection, in-plane (UZ) | 0.542400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.12 % | 0.07 % | 0.01 % | 0.17 % | ✓ |
-| mh-twisted-out-of-plane | tip deflection, out-of-plane (UY) | 0.175400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.11 % | 0.07 % | 0.04 % | 0.12 % | ✓ |
 | nafems-le1 | stress in Y at D (SY) | 92.700000 MPa | NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target 92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct verification OS-V 0010 (section numbers from secondary listings) | 9.20 % | 0.53 % | 0.15 % | 0.39 % | ✓ |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.53 % | 0.59 % | 0.48 % | 0.29 % | ✓ |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.57 % | 0.59 % | 0.48 % | 0.29 % | ✓ |
 | nafems-le3 | displacement in X at A (UX) | 185.000000 mm | NAFEMS LE3 (The Standard NAFEMS Benchmarks), target ux = 0.185 m = 185 mm at the loaded point A, as listed for the Abaqus Benchmarks Manual (4.2.3), the ESRD NAFEMS Benchmarks guide and Altair OS-V 0030; secondary listing, unverified (documents not read); 18 degree polar hole unconfirmed | 5.81 % | 1.08 % | 0.87 % | 47.02 % | tracked |
 | nafems-le5 | stress in X at A (SX), lower flange tip | -108.000000 MPa | NAFEMS LE5 (The Standard NAFEMS Benchmarks), target -108 MPa for sigma_xx at A, as listed for the Abaqus Benchmarks Manual (4.2.5), Ansys Verification Manual (VMFEBSTA-LE5) and Altair OS-V 0040; secondary listing, unverified (manuals not read); position of A unconfirmed | 1.05 % | 1.11 % | 1.48 % | 0.56 % | tracked |
 | remote-cantilever | bending stress at L/2 (SX) | 112.500000 MPa | Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula (eq. 5-13), sigma = F (L/2 + d) c / I = 112.5 MPa | 0.44 % | 0.10 % | 0.10 % | 0.09 % | tracked |
@@ -107,8 +105,6 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 | mh-straight-in-plane | tip deflection, in-plane (UY) | 45.17 % | 19.19 % | 9.29 % | 9.29 % |
 | mh-straight-out-of-plane | tip deflection, out-of-plane (UZ) | 69.36 % | 47.17 % | 38.16 % | 38.16 % |
 | mh-straight-twist | tip edge movement from twist (UZ) | 78.63 % | 51.33 % | 45.17 % | 45.17 % |
-| mh-twisted-in-plane | tip deflection, in-plane (UZ) | 69.91 % | 68.88 % | 33.20 % | 77.12 % |
-| mh-twisted-out-of-plane | tip deflection, out-of-plane (UY) | 59.09 % | 53.79 % | 26.57 % | 63.69 % |
 | nafems-le1 | stress in Y at D (SY) | 33.45 % | 5.40 % | 3.94 % | 6.00 % |
 | nafems-le10 | stress in Y at D (SY) | 57.28 % | 15.71 % | 10.07 % | 31.14 % |
 | nafems-le3 | displacement in X at A (UX) | 99.84 % | 98.47 % | 89.65 % | 99.96 % |
@@ -148,11 +144,11 @@ A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory ye
 
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|
-| bracket | Tet10 | coarse | 51456 | 1.22 | 0.68 | 230 MB | -26 % |
-| bracket | Tet10 | medium | 475155 | 31.07 | 17.82 | 3775 MB | -22 % |
-| bracket | Tet10 | fine | 879156 | 75.04 | 53.98 | 8948 MB | -16 % |
-| nafems-le10 | Tet10 | coarse | 48684 | 2.03 | 0.95 | 335 MB | -21 % |
-| nafems-le10 | Tet10 | medium | 480372 | 37.53 | 39.19 | 6091 MB | -14 % |
+| bracket | Tet10 | coarse | 51456 | 1.28 | 0.69 | 232 MB | +2 % |
+| bracket | Tet10 | medium | 475155 | 31.68 | 18.63 | 3775 MB | +5 % |
+| bracket | Tet10 | fine | 879156 | 74.76 | 52.32 | 8948 MB | -3 % |
+| nafems-le10 | Tet10 | coarse | 48684 | 1.93 | 0.92 | 334 MB | -4 % |
+| nafems-le10 | Tet10 | medium | 480372 | 36.31 | 37.99 | 6059 MB | -3 % |
 
 ## Draft mesh against high quality
 
@@ -169,11 +165,11 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 | Model | Quantity | Reference | Error target | SimpleSim | FieldCraft | FieldCraft / SimpleSim |
 |---|---|---|---|---|---|---|
 | cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.05 s | at most 0.18 s | - |
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.06 s | 0.71 s | 11.8 x |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.21 s | at most 1.68 s | - |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.21 s | not reached | - |
-| bracket | top corner displacement (UX) | 0.144665 mm | 5 % | at most 0.49 s | at most 9.72 s | - |
-| bracket | top corner displacement (UX) | 0.144665 mm | 1 % | 0.54 s | at most 9.72 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.06 s | 0.71 s | 11.6 x |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.18 s | at most 1.67 s | - |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.18 s | not reached | - |
+| bracket | top corner displacement (UX) | 0.144665 mm | 5 % | at most 0.48 s | at most 9.66 s | - |
+| bracket | top corner displacement (UX) | 0.144665 mm | 1 % | 0.53 s | at most 9.66 s | - |
 
 ### How each model was run
 
@@ -185,34 +181,55 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Program | Element size (mm) | Unknowns | Mesh (s) | Solve (s) | Value | Error |
 |---|---|---|---|---|---|---|---|
-| cantilever | SimpleSim | 14 | 2166 | 0.04 | 0.01 | -0.996303 | 1.13 % |
+| cantilever | SimpleSim | 14 | 2166 | 0.04 | 0.02 | -0.996303 | 1.13 % |
 | cantilever | SimpleSim | 10 | 2994 | 0.05 | 0.02 | -0.998254 | 0.93 % |
 | cantilever | SimpleSim | 7 | 9606 | 0.16 | 0.09 | -0.999134 | 0.85 % |
 | cantilever | SimpleSim | 5 | 19794 | 0.40 | 0.24 | -0.999804 | 0.78 % |
-| cantilever | SimpleSim | 3.5 | 50172 | 1.55 | 0.83 | -1.000340 | 0.73 % |
+| cantilever | SimpleSim | 3.5 | 50172 | 1.51 | 0.85 | -1.000340 | 0.73 % |
 | cantilever | FieldCraft | 14 | 1668 | 0.47 | 0.02 | -0.993719 | 1.38 % |
 | cantilever | FieldCraft | 10 | 3177 | 0.14 | 0.03 | -0.996664 | 1.09 % |
-| cantilever | FieldCraft | 7 | 8517 | 0.74 | 0.13 | -0.999190 | 0.84 % |
-| cantilever | FieldCraft | 5 | 19329 | 1.00 | 0.39 | -0.999729 | 0.79 % |
-| cantilever | FieldCraft | 3.5 | 54363 | 1.61 | 2.20 | -1.000415 | 0.72 % |
-| nafems-le10 | SimpleSim | 700 | 2235 | 0.20 | 0.01 | -5.423898 | 0.82 % |
-| nafems-le10 | SimpleSim | 500 | 2844 | 0.28 | 0.02 | -5.427003 | 0.87 % |
+| cantilever | FieldCraft | 7 | 8517 | 0.74 | 0.14 | -0.999190 | 0.84 % |
+| cantilever | FieldCraft | 5 | 19329 | 1.00 | 0.38 | -0.999729 | 0.79 % |
+| cantilever | FieldCraft | 3.5 | 54363 | 1.60 | 2.18 | -1.000415 | 0.72 % |
+| nafems-le10 | SimpleSim | 700 | 2235 | 0.17 | 0.01 | -5.423898 | 0.82 % |
+| nafems-le10 | SimpleSim | 500 | 2844 | 0.29 | 0.02 | -5.427003 | 0.87 % |
 | nafems-le10 | SimpleSim | 280 | 6798 | 0.20 | 0.06 | -5.343763 | 0.67 % |
-| nafems-le10 | SimpleSim | 200 | 14391 | 0.41 | 0.17 | -5.432687 | 0.98 % |
-| nafems-le10 | SimpleSim | 140 | 33585 | 1.14 | 0.53 | -5.334375 | 0.85 % |
-| nafems-le10 | FieldCraft | 700 | 4737 | 1.62 | 0.06 | -5.569959 | 3.53 % |
-| nafems-le10 | FieldCraft | 500 | 4743 | 1.93 | 0.08 | -5.540445 | 2.98 % |
-| nafems-le10 | FieldCraft | 280 | 9675 | 2.72 | 0.19 | -5.679923 | 5.57 % |
-| nafems-le10 | FieldCraft | 200 | 15846 | 1.34 | 0.39 | -5.444335 | 1.20 % |
-| nafems-le10 | FieldCraft | 140 | 37032 | 1.48 | 1.55 | -5.607020 | 4.22 % |
+| nafems-le10 | SimpleSim | 200 | 14391 | 0.40 | 0.17 | -5.432687 | 0.98 % |
+| nafems-le10 | SimpleSim | 140 | 33585 | 1.07 | 0.52 | -5.334375 | 0.85 % |
+| nafems-le10 | FieldCraft | 700 | 4737 | 1.60 | 0.07 | -5.569959 | 3.53 % |
+| nafems-le10 | FieldCraft | 500 | 4743 | 1.92 | 0.07 | -5.540445 | 2.98 % |
+| nafems-le10 | FieldCraft | 280 | 9675 | 2.72 | 0.18 | -5.679923 | 5.57 % |
+| nafems-le10 | FieldCraft | 200 | 15846 | 1.34 | 0.38 | -5.444335 | 1.20 % |
+| nafems-le10 | FieldCraft | 140 | 37032 | 1.47 | 1.50 | -5.607020 | 4.22 % |
 | bracket | SimpleSim | 12 | 17706 | 0.31 | 0.18 | 0.142926 | 1.20 % |
-| bracket | SimpleSim | 8 | 20115 | 0.36 | 0.21 | 0.143348 | 0.91 % |
-| bracket | SimpleSim | 5.7 | 27384 | 0.53 | 0.31 | 0.143637 | 0.71 % |
-| bracket | SimpleSim | 4 | 37629 | 0.77 | 0.44 | 0.143886 | 0.54 % |
-| bracket | SimpleSim | 2.8 | 68358 | 1.85 | 1.00 | 0.144270 | 0.27 % |
-| bracket | FieldCraft | 12 | 38025 | 9.00 | 0.86 | 0.144177 | 0.34 % |
-| bracket | FieldCraft | 8 | 38367 | 11.65 | 0.81 | 0.144186 | 0.33 % |
-| bracket | FieldCraft | 5.7 | 40401 | 13.21 | 0.99 | 0.144273 | 0.27 % |
-| bracket | FieldCraft | 4 | 44886 | 9.69 | 1.10 | 0.144366 | 0.21 % |
-| bracket | FieldCraft | 2.8 | 76029 | 6.89 | 2.83 | 0.144507 | 0.11 % |
+| bracket | SimpleSim | 8 | 20115 | 0.35 | 0.20 | 0.143348 | 0.91 % |
+| bracket | SimpleSim | 5.7 | 27384 | 0.52 | 0.30 | 0.143637 | 0.71 % |
+| bracket | SimpleSim | 4 | 37629 | 0.76 | 0.43 | 0.143886 | 0.54 % |
+| bracket | SimpleSim | 2.8 | 68358 | 1.78 | 0.97 | 0.144270 | 0.27 % |
+| bracket | FieldCraft | 12 | 38025 | 8.94 | 0.84 | 0.144177 | 0.34 % |
+| bracket | FieldCraft | 8 | 38367 | 11.66 | 0.81 | 0.144186 | 0.33 % |
+| bracket | FieldCraft | 5.7 | 40401 | 13.19 | 0.98 | 0.144273 | 0.27 % |
+| bracket | FieldCraft | 4 | 44886 | 9.66 | 1.09 | 0.144366 | 0.21 % |
+| bracket | FieldCraft | 2.8 | 76029 | 6.88 | 2.78 | 0.144507 | 0.11 % |
+
+## Runs that did not finish
+
+These runs gave no result, so the values they should have shown are missing ("-").
+
+- mh-twisted-in-plane (Tet10, automatic mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet10, coarse mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet10, fine mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet10, medium mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet4, automatic mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet4, coarse mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet4, fine mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-in-plane (Tet4, medium mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet10, automatic mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet10, coarse mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet10, fine mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet10, medium mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet4, automatic mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet4, coarse mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet4, fine mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
+- mh-twisted-out-of-plane (Tet4, medium mesh): The part could not be meshed: The CAD reader reported a problem: an edge uses node 9, which no element has
 

@@ -40,6 +40,33 @@ the owner multiple-choice questions and record them in docs/OPEN_QUESTIONS.md. A
 2026-12-19 (open question 10): bridge program, suggest-only with Apply/Reject (runs too),
 "Ask AI about this" queues + copies, one 0.7.0 release, Agent tab in both modes.
 
+M7 #189 (suggestion and questions model, no UI yet): `simplesim_core::assistant`
+(re-exported): `Assistant` with `propose(&Project, Option<String> summary, String reason,
+SuggestedChange, String client) -> Result<SuggestionId, String>` (tries the commands on a copy
+like `apply_group`; refused with the command's message), `pending()`, `get(id)`,
+`preview(id, &Project) -> Result<Project, String>`, `apply(id, &mut Session) -> Result<Applied,
+String>` (one undo step labelled with the summary; `Applied::{Changed { description },
+RunRequested { study }}`), `apply_all(&mut Session)`, `reject(id) -> bool`,
+`withdraw(id, client) -> Result<(), String>`, `log() -> &[LogEntry]` (`LogEntry::{text(),
+outcome()}`, `LogKind::{Applied { undo_len, step }, RunStarted, Rejected, Failed(String),
+Withdrawn, Dropped(String)}`), `Assistant::can_undo(&LogEntry, &Session)`,
+`undo_entry(index, &mut Session)`, `clear_for_new_project(&str)`, questions `ask(title,
+details, serde_json::Value) -> QuestionId`, `questions()`, `question(id)`, `mark_read(id)`,
+`remove(id)`, `generation()`, `unseen_count()`, `mark_seen()`. `SuggestionId(u64)` shows as
+"s1", `QuestionId(u32)` as "q1"; both parse "s1"/"1" with `FromStr`. `SuggestedChange::{Commands(Vec<Command>),
+Run { study }}`; `Suggestion { id, summary, reason, change, client, created }`; text is cut to
+`assistant::MAX_TEXT_CHARS` (300). `ago_text(then, now)` ("just now", "2 min ago", "1 h ago",
+"3 days ago"). `Session::undo_len()` and `Session::last_step()` (a serial number per undo
+step, unique in the program and kept through undo/redo, so the log's Undo can never reverse
+someone else's step). A suggestion of several commands that create objects is refused at Apply
+if the new ids would come out differently (the project changed meanwhile). App:
+`crate::agent::{AgentState { assistant, selected, clients, toast }, ClientInfo, Toast}` as
+`SimpleSimApp::agent`; `SimpleSimApp::{apply_suggestion(id), reject_suggestion(id),
+apply_all_suggestions(), undo_log_entry(index)}`; a run suggestion makes its study active and
+starts like Run, or waits in the "Run all" queue (`RunQueue::push`) while a run is going.
+New / Open / restoring a recovery copy drop suggestions and questions (logged "Dropped").
+`Document::{session(), session_mut()}`.
+
 M6 #159 (fixture and load editors): `editors/fixture_kinds.rs` (`FixtureKindEditor`,
 `EdgeFixtureKindEditor`, `FixtureChoice`, `SpringBasis`), `editors/load_kinds.rs`
 (`LoadKindEditor`, `LoadKindChoice`, `TorqueAxis`), new `Action`s `AddHinge`,

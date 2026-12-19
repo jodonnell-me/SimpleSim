@@ -120,6 +120,9 @@ pub struct SimpleSimApp {
     pub recovery: crate::recovery::Recovery,
     /// Recovery copies from an earlier crash that the user has not answered yet.
     pub recovered: Vec<crate::recovery::Found>,
+    /// The AI assistant: suggestions, their log, questions and connected programs (not
+    /// saved in the project).
+    pub agent: crate::agent::AgentState,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -177,6 +180,7 @@ impl SimpleSimApp {
             studies: Default::default(),
             recovery: crate::recovery::Recovery::disabled(),
             recovered: Vec::new(),
+            agent: crate::agent::AgentState::new(),
             allow_close: false,
             last_title: String::new(),
         }
@@ -195,6 +199,7 @@ impl SimpleSimApp {
                 self.measure.reset();
                 self.diagram.reset();
                 self.section.reset();
+                self.agent_new_project("another project was opened");
                 self.status_note = format!("Opened {}", self.doc.display_name());
             }
             Err(e) => {
@@ -274,6 +279,7 @@ impl SimpleSimApp {
                 self.measure.reset();
                 self.diagram.reset();
                 self.section.reset();
+                self.agent_new_project("a new project was started");
                 self.status_note = "Started a new project".into();
             }
             Discard::Open => {
@@ -417,6 +423,7 @@ impl SimpleSimApp {
                 self.setup.reset();
                 self.measure.reset();
                 self.diagram.reset();
+                self.agent_new_project("a recovered project was restored");
                 self.recovery.adopt(found.path);
                 self.status_note = format!("Restored \"{}\". Save it to keep it", found.name);
             }

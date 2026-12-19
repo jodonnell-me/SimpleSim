@@ -198,6 +198,21 @@ impl RunQueue {
         self.total
     }
 
+    /// Adds one study at the end of the queue (a run the user accepted while another run
+    /// was going). Nothing changes if it is already waiting.
+    pub fn push(&mut self, study: StudyId) {
+        if self.waiting.contains(&study) {
+            return;
+        }
+        self.waiting.push_back(study);
+        self.total += 1;
+    }
+
+    /// True if `study` waits in the queue.
+    pub fn contains(&self, study: StudyId) -> bool {
+        self.waiting.contains(&study)
+    }
+
     /// Takes the next study to run.
     pub fn take_next(&mut self) -> Option<StudyId> {
         let study = self.waiting.pop_front()?;
@@ -285,7 +300,7 @@ impl SimpleSimApp {
     }
 
     /// Starts the next queued study, if the worker is free.
-    fn start_next_queued(&mut self) {
+    pub(crate) fn start_next_queued(&mut self) {
         if self.run.is_running() {
             return;
         }

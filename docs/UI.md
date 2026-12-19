@@ -12,8 +12,8 @@
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
 ├──────────────┬────────────────────────────────────────────┬──────────────────────────────┤
-│ Work tree    │ Part info     [scale][section][style][sym] │ [Results][Agent][Props][Mat] │
-│ ▸ Part       │ [deformed][fit][max/min]      [iso] [cube] │                              │
+│ Work tree    │ Part info [sym][deformed]…[iso] [cube]     │ [Results][Agent][Props][Mat] │
+│ ▸ Part       │ (left)   (buttons centred)    (top right)  │                              │
 │ ▸ Material   │                                            │  tab content                 │
 │ ▸ Fixtures   │              3D viewport                   │                              │
 │ ▸ Loads      │                                            │                              │
@@ -53,9 +53,22 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 
 ## Centre: 3D viewport
 - **Part info** (top left): part name, material, study status.
-- **Heads-up buttons** (top): scale readout/options, section view, display style (shaded /
+- **Heads-up buttons** (top, **centred** on the width of the view): scale readout/options, section view, display style (shaded /
   with edges / wireframe / mesh), show/hide load and fixture symbols, deformed shape on/off
-  with scale, zoom to fit, max/min markers, isometric view, view cube (top right).
+  with scale, zoom to fit, max/min markers, isometric view. The row is centred whatever the
+  number of buttons. On a narrow window it moves right so it never covers the part info
+  (kept a small gap from it); if it still does not fit it goes on a line of its own below the
+  part info, centred (and still clear of the top right). The top right stays free for the
+  Section panel, the Iso / clip panel and the corner view cube; the row keeps clear of
+  whichever panel is open. The work tree overlay starts below the part info and does not
+  move with the row, except that when the row wraps onto its own line the overlay moves down
+  by the row's height.
+- **Corner cube** (top right of the 3D view, always shown): a small view cube that turns
+  with the model. Click a face, edge or corner to look at it; drag it with the left mouse
+  button to turn the model live (left/right about Z, up/down to tilt; Z stays up, the same
+  feel as middle-drag). The Section panel and the Iso / clip panel, which open in the
+  same corner, take priority: while one is open the corner cube is hidden. It is not
+  shown in the flat view of a 2D study.
 - **Triad** (bottom left), Z up.
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
@@ -127,7 +140,10 @@ SolidWorks defaults, all rebindable in Settings:
 - Ctrl+1…7 standard views. Ctrl+N/O/S new/open/save. Ctrl+Z/Y undo/redo.
 - **S** — shortcut box at the cursor: command search plus pinned tools. Defaults:
   Measure, Add fixture, Add load, Section view, Probe, Run. The user can pin more.
-- **Space** — orientation popup with a clickable view cube (faces, edges, corners).
+- **Space** — orientation popup with a clickable view cube (faces, edges, corners). Drag
+  the cube (here or in the corner) with the left button to rotate the model; a click
+  without movement picks the place. A drag does not close the popup; a click on a place
+  does, and so does Esc or a click outside.
 - While an editor is open, clicking a face adds it, and clicking a picked face again removes it (like SolidWorks); Ctrl-click does the same. Outside an editor a plain click selects just that face and Ctrl-click adds or removes. Alt-click hides a face while picking.
 
 ## Right-click menus
@@ -282,6 +298,12 @@ default; the orthotropic direction can also come from a picked edge or face).
 - **Study settings → Parts without enough fixtures:** Stop and say what is missing
   (default) · Soft springs · Inertia relief. When on, the status strip says so after
   every run.
+- **Where the choices live (built in #163):** *Parts without enough fixtures* is in the
+  **Run ▾** menu and applies to the active study (one undo step per change; the status strip
+  adds "Soft springs were used…" or "Inertia relief was used…" while the results are
+  current). The orthotropic direction opens from the Materials tab: when the study's material
+  is orthotropic the tab shows "Material direction: …" and **Set direction…**. In the editor
+  click an edge or a face in the 3D view; arrows 1, 2 and 3 are drawn on the part.
 - **Materials tab → New → Orthotropic:** E1, E2, E3, G12, G13, G23, ν12, ν13, ν23 (plus
   density and strengths). The direction is set per study in its Material cell: along part
   X, Y or Z (with "layers stacked in Z" for 3D printing), or from a picked straight edge

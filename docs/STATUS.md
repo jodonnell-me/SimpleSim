@@ -3,9 +3,33 @@
 _Last updated: 2026-12-19_
 
 ## Now
-**M7 — AI assistant is done** (version 0.7.0). The owner makes the git tag `v0.7.0` on the
-GitHub Releases page (and `v0.6.0` … `v0.3.1` if still missing); the Release workflow then
-builds the Windows download (now with `simplesim-bridge.exe`).
+**M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
+the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
+builds the Windows download (now with the `examples` folder).
+
+M8 was GitHub milestone "M8 Examples and help": issues #214–#220, #222, #227, #235; PRs #213,
+#221, #223–#226, #228–#234, #236, #237 (and the release PR). Owner decisions (open question 11,
+`docs/UI.md` "M8"): examples ready to run; show-and-tell tours; Start page at every start
+without a file; help window inside SimpleSim; tooltips with F1; Simple mode hides advanced
+supports, loads and plots; the owner reviews tour and help texts in the program; one 0.8.0
+release. Asked during M8: build a real line support first so the NAFEMS LE10 example matches
+the test (#227).
+- Examples (`examples/`, `simplesim_core::examples`, `simplesim-cli examples build`, #214/#233),
+  Start page (#217), help window and 22 pages (#215), tooltips + Settings window + anchors
+  (#218), tours (#219), Simple mode (#216), supports on 3D edges with file format 5 (#227),
+  stress-component and displacement X/Y/Z plots (#235), cube below windows (#236), faster
+  PR-level benchmark run (#222), bridge connection check (#221).
+- Checked by hand in the real window under Xvfb: the Start page at start, an example opening as
+  an unsaved copy with its tour, tour Next with the arrow on Material, a tooltip with "F1: learn
+  more", F1 opening the Supports page, Simple-mode Fixture menu, a run of the bracket example,
+  the Help window above the corner cube and the cube still turning the view.
+- Decisions taken by Claude during M8 (recorded here for the owner): "New from STEP…" asks for
+  the file first and keeps the Start page if cancelled; the stress-component plots are Advanced
+  only (displacement X/Y/Z show in Simple mode); the example pictures are read by a small PNG
+  reader in the app; the PR-level benchmark test runs cases side by side in separate processes
+  (same gates); the LE10 example uses the benchmark's steel (E 210 GPa, ν 0.3), not a library
+  material.
+Pictures: `docs/screenshots/m8-*.png`.
 
 Bench time (#222): the pull-request test runs each case in its own `simplesim-bench run
 --level pr --case NAME --json FILE` process, 2–4 at a time (each process has its own Gmsh), and
@@ -21,44 +45,13 @@ racy because a socket can still take a write after the window closed it (e.g. it
 was copied into a process another test started); fake windows in the bridge tests answer the
 probe without counting it.
 
-M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
-#206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
-`docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads
-freely, every change and every run is a suggestion that waits for Apply; it can see but never
-move the 3D view; Ask AI about this queues the item and copies a question; badge + toast, nothing
-pops open; one 0.7.0 release; Agent tab in both modes. Clipboard: the owner approved turning on
-eframe's `clipboard` feature (2026-12-19; the only new dependency of M7).
-- Core: suggestions and questions (`simplesim_core::assistant`, #189), summaries that say what
-  changes (`assistant_summary`, #205), Ask AI details and question text (`assistant_ask`, #194),
-  compressed PNG (`deflate`, #204).
-- MCP: the in-app tool set (`simplesim_mcp::live`, #190), the pipe (`simplesim_mcp::pipe`) and
-  the bridge program (`simplesim-bridge`, #191).
-- App: Agent tab (#192), ghost preview (#193), Ask AI menus (#194), view picture (#195),
-  clipboard (#208), card selection fix (#210), arrow glyph in the status line (#211).
-- Checked by hand in the real window under Xvfb with the real bridge: connect, suggestions with
-  badge and toast, ghost, Apply / Reject, log Undo, Ctrl+Y, a run only after Apply, Ask AI
-  (clipboard text read back), Claude reads the question ("Claude has read it"), a 64 KB picture.
-- Decisions taken by Claude during M7 (recorded here for the owner): times show as "2 min ago"
-  (no clock-time dependency); suggestions, questions and the log belong to the open window and
-  are not saved in the project; several AI programs may connect at once; the log's Undo works
-  only while that change is the newest undo step; a suggestion of several commands is refused
-  at Apply if the project changed so that its new items would get other ids; an AI's own
-  summary is shown with its reason and never replaces SimpleSim's; Windows pipe code is the one
-  place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`).
-Pictures: `docs/screenshots/m7-*.png`.
+**Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
+verified, portable Windows zip, tag v1.0). Before building, ask the owner multiple-choice
+questions and record them in docs/OPEN_QUESTIONS.md. Performance note from the owner's question
+(2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
+the equations and stress recovery use one core — candidates for the M9 performance pass.
 
-**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
-help pages, Simple / Advanced mode). Before building, ask the owner multiple-choice questions
-(open question 5: tour wording and steps) and record them in docs/OPEN_QUESTIONS.md.
-M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
-(`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
-from `Plot::result_field()` -> `ResultField::values`, the same nodal numbers MCP `sample_points`
-reads (no second recovery). Stress components: 3D only, advanced (`is_advanced`); displacement
-X/Y/Z: 3D and plane studies (not axisymmetric), Simple mode. Compare shows "Max · Min" for these
-(`Plot::is_signed_component`). Hook values for `SIMPLESIM_PLOT`: `ux uy uz stress-x|y|z sxy syz szx`.
-CSV/VTU already held all components. Tests: `results/tests_components.rs`. Open: hot spots list
-only the largest positive values (a hint points to the Min pin); displacement X/Y/Z for
-axisymmetric studies not offered.
+
 
 M8 #215 (help window and offline help pages): `crate::help` (`help::PAGES: &[(id, title)]` with
 the 22 page ids, `help::page_exists(id)`, `help::page_source(id)`, `help::page_title(id)`,
@@ -116,11 +109,6 @@ Settings: the gear in the quick-access row now opens a small Settings window
 "why it is grey" hover text. Not yet in the table (they keep their own hover texts): the
 set-up editors, Measure, Compare bar, Materials tab, Diagram window, the small buttons inside
 the Results tab. Picture `docs/screenshots/m8-tooltip.png`.
-
-**Next: M8 — Examples and help** (eight examples, start page, guided tours, tooltips, offline
-help pages, Simple / Advanced mode). Answered 2026-12-19 (open question 11): examples ready to
-run, show-and-tell tours, Start page at every start, help inside SimpleSim, tooltips with F1,
-Simple mode hides advanced supports, loads and plots, one 0.8.0 release.
 
 M8 #227 part 2 of 2 (the editor): the Fixed support and Prescribed displacement editors pick
 faces or CAD edges (`editors::part_edges`: `EdgeReader` in `Setup::part_edges` reads
@@ -477,6 +465,7 @@ Known follow-ups (not blocking):
   neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
 
 ## Done
+- M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203, #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads freely, every change and every run is a suggestion that waits for Apply; it can see but never move the 3D view; Ask AI about this queues the item and copies a question; badge + toast, nothing pops open; one 0.7.0 release; Agent tab in both modes. Clipboard: the owner approved turning on eframe's `clipboard` feature (2026-12-19; the only new dependency of M7). - Core: suggestions and questions (`simplesim_core::assistant`, #189), summaries that say what changes (`assistant_summary`, #205), Ask AI details and question text (`assistant_ask`, #194), compressed PNG (`deflate`, #204). - MCP: the in-app tool set (`simplesim_mcp::live`, #190), the pipe (`simplesim_mcp::pipe`) and the bridge program (`simplesim-bridge`, #191). - App: Agent tab (#192), ghost preview (#193), Ask AI menus (#194), view picture (#195), clipboard (#208), card selection fix (#210), arrow glyph in the status line (#211). - Checked by hand in the real window under Xvfb with the real bridge: connect, suggestions with badge and toast, ghost, Apply / Reject, log Undo, Ctrl+Y, a run only after Apply, Ask AI (clipboard text read back), Claude reads the question ("Claude has read it"), a 64 KB picture. - Decisions taken by Claude during M7 (recorded here for the owner): times show as "2 min ago" (no clock-time dependency); suggestions, questions and the log belong to the open window and are not saved in the project; several AI programs may connect at once; the log's Undo works only while that change is the newest undo step; a suggestion of several commands is refused at Apply if the project changed so that its new items would get other ids; an AI's own summary is shown with its reason and never replaces SimpleSim's; Windows pipe code is the one place besides the Gmsh wrapper with `unsafe` (raw Win32 through the existing `windows-sys`). Pictures: `docs/screenshots/m7-*.png`.
 - M6 — Full static feature set (0.6.0): GitHub milestone "M6 Full static feature set", issues #151–#164 and #174–#176, PRs #165–#183, #185–#187 — file format 4, hinge / elastic support / bearing / remote load / soft springs / inertia relief / orthotropic in the solver, mesh controls and editor, strain, reactions, path sampling, section forces, hot spots, iso/clip, Diagram ▾, the Results tab, square corners, centred heads-up row, rotatable view cube. Pictures `docs/screenshots/m6-*.png`.
 - M5 — Studies (0.5.0): GitHub milestone "M5 Studies", issues #140–#144, PRs #139 and #145–#150 — `ResultsStore` (#141), cell link/copy rules and `DuplicateStudy` (#140), Run ▾ and automatic re-run (#144), Compare (#143), study manager (#142). Pictures `docs/screenshots/m5-*.png`.
 - M6: bearing and remote loads in the solver (#153). New modules `simplesim-solver/src/bearing.rs` (`bearing_axis`, `across` (refuses an axial part above `AXIAL_TOLERANCE` = 1e-6 of the force), `add_bearing`: traction −p₀ cos θ n_r on the half facing the force, consistent loads, p₀ from the discrete resultant, the rest shared ∝ |g_i| so Σ = F to round-off) and `coupling.rs` (`RigidCoupling`, `slave_map`, `columns`, `nodal_weights`, `add_flexible`). Rigid remote = kinematic coupling by elimination: face nodes get no equations of their own, six reference equations per remote load are numbered last, elements touching them go through `scatter_coupled` (K' = colᵀ K col), `SymCsc::pattern` takes extra pairs; `LinearSystem` gained `couplings`, `slave_of`. Flexible = distributing coupling (weights ∫ N_i dA). Remote mass adds m·Σ(gravity). `SolvedFields.applied_moment`, `reaction_moment` (about the origin, 3D; zero in 2D). The #151 flexible refusal is lifted; with #158 and #157 nothing is left in `unsupported.rs`, so the module is removed (`tests/unsupported.rs` now checks that those set-ups run). Tests: unit (bearing cosine profile pinned: column forces at 60° / 80° over 0° = 0.5 / 0.17365 to 1e-6 on a 180-column ring, a uniform or cos² shape fails it; bearing resultant 1e-9, far half empty, no twist, pushes into the material, hole and shaft; flexible Σf = F and moment about P; collinear refusal; rigid columns), `tests/remote_bearing.rs` (rigid remote cantilever tip 0.73 % / σ 0.14 % vs Timoshenko, reaction moment F(L+d) to 7e-11; rigid vs flexible same resultants and moments, end face rigid 1e-16 vs flexible warps; remote moment on a tube τ 0.36 %, twist 0.05 %, base takes −T; remote mass reaction (m_part + m) g; refusals; bearing on a bore). Bench (nightly): `torsion-remote` gated (UY 0.0003 %, SYZ 0.4 % fine), `remote-cantilever` and `bearing-plate` tracked. With #157: soft springs work with remote loads (springs on coupled nodes go through `scatter_coupled`); inertia relief with a rigid remote load is refused (its load is on the point). Citations (Cook et al. ch. 9, Abaqus / Nastran coupling definitions, the cosine bearing model) to be checked.

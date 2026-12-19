@@ -2,56 +2,36 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
-- **Stress components and displacement in X, Y and Z:** **Plot** now has *Stress in X, Y, Z
-  (σx, σy, σz)* and *Shear stress XY, YZ, ZX (τxy, τyz, τzx)* (3D studies, Advanced mode) and
-  *Displacement in X, Y, Z (UX, UY, UZ)* (also in Simple mode). Values are signed (tension
-  positive, a point that moves down has a negative UZ), in the world axes, and are the same
-  numbers Claude reads with `sample_points`. The probe, colour bar, Min and Max pins, hot spots,
-  Compare and the CSV / VTU export work as for the other plots.
-- **Fix:** the corner view cube and the Section and Iso / clip panels no longer cover the Help
-  and Settings windows. The help pages now say that Fixed and Prescribed displacement can hold
-  the edges of a 3D part.
-- **Guided tours:** each of the seven examples has a short tour. It starts when you open the
-  example from the Start page. A small box with an arrow points at one button at a time and says
-  what it is for (Next, Back, Close; Esc closes). A tour never waits for you, changes nothing in
-  your project and does not move the view. **Help > Tours** lists the tours; **Show me** opens
-  that example (asking "Save changes?" first) and starts its tour.
-- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces. In the Fixed support and Prescribed displacement editors, click faces or edges; the part's edges are drawn for picking and the symbols stand along the edge. The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
-- **Start page.** Every time SimpleSim starts without a file, the 3D view area shows the Start
-  page: **New from STEP…**, **Open…**, **New empty project**, your **recent projects** (up to 8,
-  with "2 days ago"; a file that was moved shows "File not found" and a Remove button) and a card
-  for each example with a picture, a one-line summary and **Open**. An example opens as a new
-  unsaved copy ("Bracket (example)"): Save asks where to keep it and the shipped file is never
-  changed. The Home button (top left) shows the page again; Esc or Home closes it. Starting with
-  a file (double-click, or `simplesim file.ssim`) skips the page.
-- **Supports along a line:** a fixed support or a set movement (any of X, Y, Z) can now hold edges of a 3D part, not only faces (the editor to pick edges follows). The work tree shows "on 1 edge". Claude can add one too (`add_fixture` with `edges`; `project_info` lists the part's edges).
-- The NAFEMS LE10 benchmark now holds its line EE' with this real support; its result is unchanged.
-- Project files are now format 5 (parts store their edges). Older files open as before.
-- **Tooltips with a link to help:** every button in the toolbar, the top row, the buttons over
-  the 3D view and the tabs now has a short plain-English tooltip. When a help page explains
-  the button, the tooltip ends with "F1: learn more", and F1 with the pointer over the button
-  opens that page. The gear button now opens **Settings**, where **Show tooltips** (on by
-  default) turns the tooltips off. F1 still works then.
-- **Eight example projects**, ready to run, in the `examples` folder of the download: bracket,
-  plate with a hole, shaft in torsion, pressure tube, steel-or-aluminium (two studies, ready for
-  Compare), the NAFEMS LE10 thick plate (held along its line EE' as in the NAFEMS test), the
-  plate as a flat 2D study (plane stress) and a pressure vessel as a spun 2D study
-  (axisymmetric). Each has a material, supports, a load and a mesh already set: open it and
-  press Run.
-- **Help window inside SimpleSim:** click the **?** button in the top row, or press F1. It has
-  22 offline help pages (getting started, each toolbar command, supports, loads, mesh, results,
-  plots, studies, 2D studies, the AI assistant, units, accuracy, keys and mouse), a list of
-  pages on the left, links between pages, a Back button and a search box that finds words in
-  the page text.
-- **Simple mode is simpler.** It now hides hinge, prescribed movement, elastic support, torque,
-  bearing and remote load (Fixture and Load menus, shortcut box, search) and the principal
-  stress, Tresca, strain and mesh-quality plots (Plot menu, Results tab and Compare). A small grey
-  line "More in Advanced mode" ends each menu that has hidden entries. Items already in a
-  project always show and can be edited and run, whatever the mode. Switching to Simple while
-  a hidden plot is on screen shows von Mises stress and says so in the status line.
-- Plans for M8 (examples and help) agreed with the owner: eight examples ready to run, a Start page, show-and-tell tours, tooltips with F1 help, a help window, and a simpler Simple mode; release 0.8.0.
-- The bridge checks that an older connection to SimpleSim still answers (a quick ping) before it passes on a change Claude asks for, so the first request after restarting SimpleSim reaches the new window instead of failing.
+## v0.8.0 — M8 Examples and help (2026-12-19)
+A Start page, eight ready-to-run examples with guided tours, a help window, tooltips, a simpler
+Simple mode, supports along a line, and more plots.
+- **Start page.** Every time SimpleSim starts without a file it shows **New from STEP…**,
+  **Open…**, **New empty project**, your **recent projects** (up to 8; a moved file shows "File
+  not found" and Remove) and a card for each example. The Home button shows it again; Esc
+  closes it. An example opens as a new unsaved copy ("Bracket (example)"); the shipped file is
+  never changed.
+- **Eight example projects**, ready to run: bracket, plate with a hole, shaft in torsion,
+  pressure tube, steel or aluminium (two studies for Compare), the NAFEMS LE10 thick plate (held
+  as in the NAFEMS test), a flat 2D plate (plane stress) and a spun pressure vessel
+  (axisymmetric). Open one and press Run.
+- **Guided tours:** each example has a short show-and-tell tour. A small box points at one
+  button at a time (Next, Back, Close). It starts when you open the example from the Start
+  page; **Help > Tours** lists them. A tour changes nothing and never moves the view.
+- **Help window:** the **?** button or F1 opens 22 offline help pages with links, Back and a
+  search box.
+- **Tooltips:** every button has a short plain-English tooltip; "F1: learn more" opens its help
+  page. **Settings** (the gear) has **Show tooltips**.
+- **Simple mode is simpler:** it hides hinge, prescribed movement, elastic support, torque,
+  bearing and remote load, and the principal, Tresca, strain, stress-component and mesh-quality
+  plots ("More in Advanced mode" ends each such menu). Items already in a project always show.
+- **Supports along a line:** a fixed support or a set movement can hold edges of a 3D part, not
+  only faces. Click edges in the editor. The NAFEMS LE10 benchmark now uses this real support
+  (results unchanged). Project files are now format 5; older files open as before.
+- **New plots:** stress in X, Y, Z and shear stress XY, YZ, ZX (Advanced mode), and displacement
+  in X, Y, Z (also in Simple mode), signed, in world axes.
+- Fixes: the Help and Settings windows stay above the corner view cube; the AI helper program
+  checks the connection before it passes on a change, so the first request after restarting
+  SimpleSim works.
 
 ## v0.7.0 — M7 AI assistant (2026-12-19)
 Connect Claude (Claude Desktop or Claude Code) to the open SimpleSim window. Claude can read

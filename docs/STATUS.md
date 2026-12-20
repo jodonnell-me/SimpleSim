@@ -82,6 +82,11 @@ plus the version in the title bar. User-first README and plain-English release n
 1.0.0 is not prepared now; it follows the owner's list of fixes. Performance note
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
 the equations and stress recovery use one core and stay so for 1.0 (owner decision).
+Curved-element smoothing (owner decision 2026-12-20, #247 part 3, `simplesim_mesh` `volume.rs`
+and `section.rs`): Gmsh smooths only the bad curved (Tet10/Tri6) elements
+(`Mesh.HighOrderOptimize` 1, was 2). Meshing a 475 000-unknown bracket goes from about 41 s to
+4.6 s. The mesh changes, so results move a little (33 of 198 PR-level benchmark numbers, up to
+0.8 %), all inside their bands. Owner condition: the full nightly run must pass every band.
 
 M9 #247 (performance, part 1: measuring). `simplesim_core::timing`: stage timings, off unless
 `timing::start()` is called on the run's thread (`timing::Stage::begin(name)` / `.end()`,
@@ -142,7 +147,8 @@ CSV export (every node, every field) byte-identical. Not done (would change roun
 mesh): adding elements in equation order for memory locality, a different ordering, the Gmsh
 elastic-analogy option. Measured with `HighOrderOptimize` 1 instead of 2 (not committed): bracket
 medium meshing 41 s → 4.6 s, but 33 of 198 PR benchmark values move, by up to 0.8 % (sphere
-coarse hoop stress, error 3.56 % → 4.34 %; others improve); an owner decision.
+coarse hoop stress, error 3.56 % → 4.34 %; others improve); the owner chose it on 2026-12-20
+(part 3, above), on condition that the full nightly run passes every band.
 
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come

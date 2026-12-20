@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **High quality meshing about 9 times faster.** Gmsh now smooths only the badly shaped curved
+  elements, not all of them. A 475 000-unknown bracket meshes in about 5 s instead of 41 s.
+  Because the mesh is a little different, results with high quality elements can move slightly
+  (in the benchmarks by up to 0.8 %; every benchmark stays inside its accuracy band). Draft
+  meshes are not changed.
 - **Slightly faster runs, same results.** SimpleSim's own one-core steps of a run (ordering,
   building and adding up the equations, stresses) of a 475 000-unknown model take about 4.6 s
   instead of 5.9 s: the matrix layout is built about 4 times faster, the element matrices are

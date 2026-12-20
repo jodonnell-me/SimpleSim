@@ -4,10 +4,7 @@
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
 use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
-use crate::model::{
-    Dimension, Fixture, FixtureKind, ForceDirection, Load, LoadKind, Magnitude, Project, Section,
-    Target,
-};
+use crate::model::{Dimension, Fixture, FixtureKind, Load, LoadKind, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -1096,8 +1093,8 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
 }
 
 /// The first unsuppressed fixture or load that uses a part of file format 7 the solver
-/// cannot solve yet, as a plain-English message (issue #301 adds them; equation
-/// pressures, force per area and centrifugal loads are solved since issue #300). The
+/// cannot solve yet, as a plain-English message (every kind is solved since issues #300
+/// and #301; the exhaustive matches make a new kind decide here). The
 /// solver refuses such a run with this message, so a study never runs with a load or
 /// fixture silently left out or changed. `None` when everything can be solved.
 pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
@@ -1120,8 +1117,17 @@ pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
         }
     }
     for l in loads.iter().filter(|l| !l.suppressed) {
-        let why = match &l.kind {
-            _ => None,
+        // Every load kind is solved (equations, force per area and centrifugal loads since
+        // issue #300; forces along a local coordinate system since issue #301).
+        let why: Option<&str> = match &l.kind {
+            LoadKind::Force { .. }
+            | LoadKind::Pressure { .. }
+            | LoadKind::Gravity { .. }
+            | LoadKind::Torque { .. }
+            | LoadKind::Bearing { .. }
+            | LoadKind::Remote { .. }
+            | LoadKind::ForcePerArea { .. }
+            | LoadKind::Centrifugal { .. } => None,
         };
         if let Some(why) = why {
             return Some(format!(

@@ -77,7 +77,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
      applied and rejected suggestions, with Undo. New suggestions: a badge on the Agent tab
      and a small toast; nothing pops open. The questions list shows read / not read.
    - **Release:** one release, **0.7.0**. The Agent tab shows in Simple and Advanced mode,
-     with a short "How to connect Claude" panel when nothing is connected. No new dependency. A built-in chat stays after 1.0. (Owner decision 2026-12-20: no built-in chat at all.)
+     with a short "How to connect Claude" panel when nothing is connected. No new dependency. No built-in chat is planned (owner decision 2026-12-20; earlier it was kept for after 1.0).
    - **Clipboard (asked 2026-12-19):** the Copy buttons did nothing because the window library
      was built without its clipboard part. Owner decision: turn on the window library's clipboard
      (adds arboard, clipboard-win and smithay-clipboard; MIT / Apache-2.0 / BSL-1.0 licences).
@@ -139,7 +139,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
      window shows it.
    - **README and release notes:** README rewritten for users first (what SimpleSim does,
      download, first steps, accuracy, the AI bridge, licence), developer notes lower down; plain
-     English release notes (for 0.9.0 now; the 1.0.0 notes wait for the owner) with what SimpleSim does, what is not in 1.0 (the "After 1.0" list)
+     English release notes (for 0.9.0 now; the 1.0.0 notes wait for the owner) with what SimpleSim does, what is not in yet (the ROADMAP sections "After 0.9.0" and "Later")
      and known limits.
    - **Release:** a **0.9.0 test release** first (all the work above), the owner tries it. Then
      **stop**: the owner expects many things to work on after 0.9.0, so 1.0.0 is **not**

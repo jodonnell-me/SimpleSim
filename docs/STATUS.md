@@ -15,14 +15,11 @@ hint in both modes over 10 %); design study (one load/fixture value, material or
 table, graph, Compare; only the table saved); a real PDF report with the new library krilla
 (MIT OR Apache-2.0, owner OK) with an optional logo. GitHub milestone "0.9.2".
 
-
 **0.9.1 — the owner's fix list from trying 0.9.0 is done** (version 0.9.1). All decisions were
 taken by the owner on 2026-12-20 (`docs/UI.md`, "0.9.1 — owner decisions 2026-12-20"). GitHub
 milestone "0.9.1" (number 9): issues #268–#282; PRs #283 (docs), #284–#296 and this release PR.
 No git release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest"
-build. **Next: 0.9.2** (docs/ROADMAP.md): load by equation, centrifugal load, local coordinate
-systems, cylindrical fixtures, error estimate plot, design study, PDF report. Before building,
-ask the owner multiple-choice questions; wait for the owner's comments on 0.9.1 first.
+build. Next was 0.9.2 (now in progress, see above).
 - Project files are now format 6 (link direction and colour, #295); 0.9.0 files open with a
   stable rule for old links (docs/DATA_MODEL.md).
 - Decisions taken by Claude during 0.9.1 (recorded for the owner): link arrows run nearly

@@ -769,6 +769,14 @@ from the older text above, this section wins.
 ### Small cleanup riding along
 - The unused settings `tree_open` and `tree_width` are removed (old settings files still load).
 
+### Details chosen by Claude (not asked; change on request)
+- The formula box's list of functions, and that sin/cos/tan take radians.
+- The cylindrical fixture is 3D only (like the hinge; in 2D the existing roller and
+  displacement fixtures already act along the axes).
+- The "over 10 %" Simple-mode threshold, the default ticked report plots, the design-study
+  table columns (incl. pass/fail) and its CSV export were written in the answer options the
+  owner chose; they are recorded as answered.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

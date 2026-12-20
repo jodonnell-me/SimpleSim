@@ -468,6 +468,7 @@ pub fn plot_from_text(text: Option<&str>) -> Result<Plot, String> {
         "tresca" => Ok(Plot::Tresca),
         "fos" => Ok(Plot::FactorOfSafety),
         "mesh-quality" | "quality" => Ok(Plot::MeshQuality),
+        "error-estimate" | "error" => Ok(Plot::ErrorEstimate),
         "strain" | "equivalent-strain" => Ok(Plot::EquivalentStrain),
         "strain-x" | "ex" => Ok(Plot::StrainX),
         "strain-y" | "ey" => Ok(Plot::StrainY),
@@ -1199,5 +1200,9 @@ mod tests {
     fn the_plot_hook_knows_mesh_quality() {
         assert_eq!(plot_from_text(Some("mesh-quality")), Ok(Plot::MeshQuality));
         assert_eq!(plot_from_text(Some("Quality")), Ok(Plot::MeshQuality));
+        assert_eq!(
+            plot_from_text(Some("error-estimate")),
+            Ok(Plot::ErrorEstimate)
+        );
     }
 }

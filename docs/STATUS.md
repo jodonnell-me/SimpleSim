@@ -133,6 +133,49 @@ plus the version in the title bar. User-first README and plain-English release n
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
 the equations and stress recovery use one core and stay so for 1.0 (owner decision).
 
+M9 #247 (performance, part 1: measuring). `simplesim_core::timing`: stage timings, off unless
+`timing::start()` is called on the run's thread (`timing::Stage::begin(name)` / `.end()`,
+`timing::time(name, f)`, `timing::add(name, seconds)`, `timing::is_on()`, `timing::finish() ->
+Vec<(&str, f64)>`); stages in `simplesim_mesh::mesh_part` / `mesh_section` (and Gmsh's own
+step times read from its log, `volume::gmsh_log_stages`), `simplesim_solver` (assembly, order,
+pattern, factorisation, recovery) and the app's first picture (`SIMPLESIM_TIMINGS=1 simplesim
+--screenshot out.bmp --run file.ssim` writes the table to the error output).
+`simplesim-bench stages [--model NAME --index N | --case NAME --size S [--draft]] [--repeat N]`
+prints one run's stages (best of N) as a Markdown table (`simplesim_bench::stages`);
+`simplesim-bench compare before.json after.json [--max-relative X]` compares two reports
+(`simplesim_bench::compare::compare`, `Comparison::passes`): runs, counts, failures, force
+balance, every measure's value, error, reference, source and component, every gate (gated,
+passed, each check's band name, result and detail), and the draft-against-high-quality rows;
+runs or gates missing or twice are reported. Not compared: `info` and `speed` (date, machine,
+times). Exit 1 on any problem, or when a number differs (beyond X if given; default bit for
+bit). The PR benchmark run before and after this change: 530 numbers, all equal to the bit.
+
+Measured here (4 cores shared with two other builds, best of 2), bracket Tet10 medium (475 155
+unknowns) and the 2D Kirsch plate Tri6 fine (60 300 unknowns):
+
+| Stage | bracket 3D | Kirsch 2D |
+|---|---:|---:|
+| read the part and its faces (set-up) | 0.22 s | 0.11 s |
+| Gmsh generate (all) | 41.2 s | 0.25 s |
+| — of which 3D volume / 2D surfaces / 1D | 1.91 / 0.31 / 0.01 s | |
+| — second-order (mid-edge) nodes | 1.41 s | |
+| — **curved nodes, elastic analogy (`Mesh.HighOrderOptimize` 2)** | **36.7 s** | |
+| — optimisation of tetrahedra / curved nodes | 0.22 / 0.34 s | |
+| read nodes and elements from Gmsh, convert, edge lines | 0.07 + 0.11 + 0.05 s | 0.01 s |
+| equation order (nested dissection) | 2.47 s | 0.13 s |
+| matrix pattern | 0.81 s | 0.04 s |
+| element matrices | 0.33 s | 0.02 s |
+| add element matrices into K | 1.96 s | 0.04 s |
+| symbolic factorisation (faer) | 0.94 s | 0.02 s |
+| numeric factorisation (faer, all cores) | 13.3 s | 0.21 s |
+| forward and back substitution (faer) | 0.57 s | 0.01 s |
+| stress recovery and reactions | 0.34 s | 0.01 s |
+| app: plot values, results surface, vertices, buffers, first picture | 0.19 s in all | |
+
+Our own one-core steps add up to about 6.5 s of the bracket's ~62 s; Gmsh's elastic analogy for
+the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option would change the
+mesh (not allowed in #247); it is a question for the owner.
+
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
 from `Plot::result_field()` -> `ResultField::values`, the same nodal numbers MCP `sample_points`

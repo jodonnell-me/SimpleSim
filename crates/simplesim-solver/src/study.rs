@@ -153,7 +153,10 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
-    let inputs_hash = study_inputs_hash(project, study).ok_or(RunError::NoStudy)?;
+    let inputs_hash = simplesim_core::timing::time("run: fingerprint of the inputs", || {
+        study_inputs_hash(project, study)
+    })
+    .ok_or(RunError::NoStudy)?;
 
     control.update(|p| {
         p.stage = Stage::Meshing;
@@ -177,6 +180,7 @@ fn run_with(
         }
     })?;
     let mesh_seconds = t0.elapsed().as_secs_f64();
+    simplesim_core::timing::add("total: meshing", mesh_seconds);
     if control.is_cancelled() {
         return Err(RunError::Cancelled);
     }
@@ -215,6 +219,7 @@ fn run_with(
         control,
     )?;
     let solve_seconds = t1.elapsed().as_secs_f64();
+    simplesim_core::timing::add("total: solve and stresses", solve_seconds);
     let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
     if material.orthotropic.is_some() && !mesh.notes.iter().any(|n| n == note) {
         // Shown with the solve checks (and their hover) next to the mesh notes; once,

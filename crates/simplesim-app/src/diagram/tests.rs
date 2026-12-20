@@ -168,6 +168,7 @@ fn flat_results(dimension: simplesim_core::Dimension) -> RunResults {
         .map(|_| frame.stress_to_world([100.0, 0.0, 0.0, 0.0]))
         .collect();
     RunResults {
+        error_estimate: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension,

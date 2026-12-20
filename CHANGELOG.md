@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Error estimate, behind the scenes (#302).** Every run now also works out how far the
+  stresses are from a smoothed stress field (the Zienkiewicz–Zhu method), element by element,
+  with one overall figure ("Estimated overall error: 4 %"). It is a guide to where the mesh
+  is too coarse and changes no result. The plot, the "refine here" hint and its button come
+  in the next step (#305); for now the field can be read through MCP and the command line as
+  `error_estimate` ("Error estimate (%)"), and the line chart along a path lists it too.
 
 ## v0.9.1 — fixes from trying 0.9.0 (2026-12-20)
 The owner's fix list from trying 0.9.0 (owner decisions 2026-12-20). Projects saved by 0.9.1

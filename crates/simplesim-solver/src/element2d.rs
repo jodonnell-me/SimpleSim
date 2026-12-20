@@ -133,7 +133,7 @@ pub(crate) fn elasticity_2d(kind: Kind2d, e: f64, nu: f64) -> Mat4 {
 }
 
 /// One quadrature point in area coordinates (L0, L1, L2) with its weight.
-type TriPoint = ([f64; 3], f64);
+pub(crate) type TriPoint = ([f64; 3], f64);
 
 /// Dunavant (1985) degree-4, 6-point rule; weights sum to 1/2.
 const TRI_RULE_6: [TriPoint; 6] = {
@@ -173,6 +173,16 @@ pub(crate) fn quadrature_2d(nn: usize, kind: Kind2d) -> &'static [TriPoint] {
         (3, true) => &TRI_RULE_3,
         _ => &TRI_RULE_6,
     }
+}
+
+/// The degree-2, 3-point interior rule (weights sum to 1/2), whatever the element.
+pub(crate) fn tri_rule_degree2() -> &'static [TriPoint] {
+    &TRI_RULE_3
+}
+
+/// The Dunavant degree-4, 6-point rule (weights sum to 1/2), whatever the element.
+pub(crate) fn tri_rule_degree4() -> &'static [TriPoint] {
+    &TRI_RULE_6
 }
 
 /// Area coordinates of the element's nodes (corners, then mid-edges).

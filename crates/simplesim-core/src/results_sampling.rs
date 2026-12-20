@@ -601,11 +601,14 @@ pub enum ResultField {
     /// Factor of safety, yield strength / von Mises stress (no unit). At a point between
     /// nodes it is the yield strength over the von Mises stress read at that point.
     FactorOfSafety,
+    /// Zienkiewicz–Zhu error estimate (%), a guide to where the mesh is too coarse (see
+    /// [`crate::error_estimate`]). Per node: the mean of the element values around it.
+    ErrorEstimate,
 }
 
 impl ResultField {
     /// Every field, in menu order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::VonMises,
         Self::Displacement,
         Self::DisplacementX,
@@ -623,6 +626,7 @@ impl ResultField {
         Self::Tresca,
         Self::Hoop,
         Self::FactorOfSafety,
+        Self::ErrorEstimate,
     ];
 
     /// The short name used by MCP and the command line ("von_mises", "ux", ...).
@@ -645,6 +649,7 @@ impl ResultField {
             Self::Tresca => "tresca",
             Self::Hoop => "hoop",
             Self::FactorOfSafety => "factor_of_safety",
+            Self::ErrorEstimate => "error_estimate",
         }
     }
 
@@ -673,17 +678,19 @@ impl ResultField {
             Self::Tresca => "Tresca stress (P1 \u{2212} P3)",
             Self::Hoop => "Hoop stress",
             Self::FactorOfSafety => "Factor of safety",
+            Self::ErrorEstimate => "Error estimate (%)",
         }
     }
 
-    /// The kind of number, for unit conversion; `None` for the factor of safety (no unit).
+    /// The kind of number, for unit conversion; `None` for the factor of safety (no unit)
+    /// and the error estimate (a percentage).
     pub fn quantity(self) -> Option<Quantity> {
         match self {
             Self::Displacement
             | Self::DisplacementX
             | Self::DisplacementY
             | Self::DisplacementZ => Some(Quantity::Length),
-            Self::FactorOfSafety => None,
+            Self::FactorOfSafety | Self::ErrorEstimate => None,
             _ => Some(Quantity::Stress),
         }
     }
@@ -717,6 +724,15 @@ impl ResultField {
                 "The factor of safety needs a yield strength, and the material has none."
                     .to_string()
             })?,
+            Self::ErrorEstimate => r
+                .error_estimate
+                .as_ref()
+                .map(|e| e.nodal_percent(&r.mesh))
+                .ok_or_else(|| {
+                    "The error estimate is not available for these results. Run the study \
+                     again."
+                        .to_string()
+                })?,
         })
     }
 }
@@ -1210,6 +1226,7 @@ pub(crate) mod test_meshes {
         use crate::run::{SolveChecks, von_mises};
         let n = mesh.nodes.len();
         RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: crate::ids::StudyId(1),

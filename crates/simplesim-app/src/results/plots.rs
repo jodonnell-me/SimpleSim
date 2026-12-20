@@ -732,6 +732,7 @@ mod tests {
 
     fn results(von_mises: Vec<f64>, yield_strength: Option<f64>) -> RunResults {
         RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: simplesim_core::Dimension::Solid3d,

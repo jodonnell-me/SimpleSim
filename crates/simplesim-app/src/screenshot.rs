@@ -967,6 +967,7 @@ mod tests {
         let doc = Document::new();
         let study = doc.active_study().unwrap().id;
         let results = RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: simplesim_core::Dimension::Solid3d,

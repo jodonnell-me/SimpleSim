@@ -8,6 +8,7 @@ pub mod assistant_summary;
 pub mod cells;
 pub mod command;
 pub mod deflate;
+pub mod error_estimate;
 pub mod examples;
 pub mod export;
 pub mod file;

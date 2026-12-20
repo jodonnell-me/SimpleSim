@@ -96,6 +96,7 @@ mod tests {
     fn run(dimension: Dimension, plane: Option<PlaneFrame>, strain: Vec<[f64; 6]>) -> RunResults {
         let n = strain.len();
         RunResults {
+            error_estimate: None,
             study: simplesim_core::StudyId(1),
             dimension,
             inputs_hash: String::new(),

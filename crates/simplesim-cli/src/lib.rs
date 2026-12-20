@@ -1236,6 +1236,7 @@ mod tests {
     fn results(yield_strength: Option<f64>, compressive: Option<f64>) -> RunResults {
         let s = [80.0, -40.0, 0.0, 25.0, 0.0, 0.0];
         RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: StudyId(1),

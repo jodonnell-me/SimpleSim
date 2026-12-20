@@ -99,6 +99,7 @@ mod tests {
     /// strength (MPa); no mesh is needed for the numbers.
     fn results(von_mises: Vec<f64>, ux: Vec<f64>, yield_strength: f64) -> RunResults {
         RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

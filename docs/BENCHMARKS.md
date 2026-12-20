@@ -127,6 +127,45 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    When added (Tet10): torsion-remote UY 0.0003 %, SYZ 2.2 / 0.10 / 0.40 %; remote-cantilever tip 0.85 / 0.72 / 0.68 % (the clamped-root plateau of `cantilever`), σ 0.10 %; bearing-plate 0.002 %. Exact statics (reaction moment F (L + d), bearing resultant, remote mass) are unit and solver tests.
 
+10. **Error estimate** (0.9.2, issue #302; `crates/simplesim-solver/tests/error_estimate.rs`),
+   every pull request, gated. The Zienkiewicz–Zhu estimate (O. C. Zienkiewicz, J. Z. Zhu,
+   "A simple error estimator and adaptive procedure for practical engineering analysis",
+   IJNME 24 (1987) 337–357) is a guide to where the mesh is too coarse; it changes no
+   result. Recovery: averaged nodal stress for Tet4 / Tri3, superconvergent patch recovery
+   (Zienkiewicz & Zhu, IJNME 33 (1992) 1331–1364) for Tet10 / Tri6. The effectivity index
+   θ = estimated / true energy-norm error, the true error integrated against the exact
+   stress. **Band: 0.8 ≤ θ ≤ 1.25** (within a factor 1.25 of 1 either way). Source of the
+   idea: Zienkiewicz & Zhu, Part 2, IJNME 33 (1992) 1365–1382, show θ tends to 1 as the mesh
+   is refined when the recovered stress converges faster than the element stress; the width
+   is SimpleSim's choice for meshes that resolve the stress field (the paper's own tables
+   are to be checked). Lamé reference: the formulas of section 4 (Timoshenko & Goodier, §28 —
+   to be checked).
+
+   | Case | Model | Check |
+   |---|---|---|
+   | Patch tests | Distorted box pulled on rollers (Tet4, Tet10); plane stress rectangle (Tri3, Tri6); axisymmetric solid cylinder under end pressure | estimate < 1e-8 (measured ~1e-15 to 3e-14) |
+   | Lamé plane strain | Quarter ring r 50–100 mm, 10 MPa on the bore, rollers on the cuts | estimate falls over 3 meshes; θ in band |
+   | Lamé axisymmetric | Wall strip r 50–100 mm, 6 mm long, rollers on both ends | same |
+   | Lamé 3D | Quarter tube r 50–100 mm, 10 mm long, rollers on the cuts and ends (ε_z = 0); Tet10 with curved faces | same |
+
+   When added (estimate / θ per mesh):
+
+   | Case | Mesh 1 | Mesh 2 | Mesh 3 |
+   |---|---|---|---|
+   | Plane strain Tri3 (48 / 192 / 768) | 19.81 % / 0.961 | 10.55 % / 0.993 | 5.38 % / 1.001 |
+   | Plane strain Tri6 (192 / 768 / 3072) | 0.263 % / 1.149 | 0.060 % / 1.030 | 0.015 % / 1.022 |
+   | Axisymmetric Tri3 (8 / 32 / 128) | 10.47 % / 1.086 | 5.52 % / 1.109 | 2.70 % / 1.071 |
+   | Axisymmetric Tri6 (32 / 128 / 512) | 0.184 % / 0.960 | 0.049 % / 0.992 | 0.013 % / 1.010 |
+   | 3D Tet4 (48 / 384 / 3072) | 30.38 % / 0.864 | 18.34 % / 0.968 | 9.80 % / 1.000 |
+   | 3D Tet10 (384 / 1296 / 3072) | 0.924 % / 1.138 | 0.377 % / 0.994 | 0.210 % / 0.961 |
+
+   Outside the band, and why the quadratic meshes start finer: very coarse quadratic meshes
+   over-estimate (θ about 1.8 at 48 Tri6, 2.1 at 48 Tet10 on the Lamé cases), and a strip
+   one element thick, where no patch can be fitted, keeps the averaged stress and
+   under-estimates (θ 0.41 at 8 Tri6). With plain averaging the quadratic elements gave θ
+   falling from 0.61 to 0.43 (Tri6) and 0.74 to 0.47 (Tet10) as the mesh was refined, which
+   is why they use patch recovery.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

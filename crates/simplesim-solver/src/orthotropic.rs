@@ -64,7 +64,7 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 
 
 /// Inverse of a small square matrix by Gauss–Jordan elimination with partial pivoting.
 /// `None` when a pivot is not above 1e-14 × the largest entry (singular).
-fn invert<const N: usize>(a: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
+pub(crate) fn invert<const N: usize>(a: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
     let mut m = *a;
     let mut inv = [[0.0; N]; N];
     for (i, row) in inv.iter_mut().enumerate() {

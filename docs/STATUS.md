@@ -38,6 +38,34 @@ build. Next was 0.9.2 (now in progress, see above).
   folder of parallel agents needs `touch crates/simplesim-app/build.rs` after another worktree
   built it.
 
+**0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
+guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
+the solved fields). Core module `simplesim_core::error_estimate`: `ErrorEstimate {
+element_error_energy, element_energy, element_percent, overall_percent }` (element order =
+`tets` / `tris`), `ErrorEstimate::from_energies`, `overall_line()` ("Estimated overall error:
+4 %"), `nodal_percent(&FeMesh)` (mean of the element values at each node, for a smooth plot),
+`refine_hint(&FeMesh, count, target_percent) -> RefineHint { overall_percent, target_percent,
+elements_above_target, worst: Vec<WorstElement { element, percent, centre, size,
+suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
+`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % = ‖e‖_K / √((‖u‖² + ‖e‖²)/N) (ZZ's
+refinement measure; RMS over the elements = overall %); suggested size h / (η_K/η̄)^(1/p).
+`RunResults::error_estimate: Option<ErrorEstimate>`; new `ResultField::ErrorEstimate` (key
+`error_estimate`, label "Error estimate (%)", no unit, nodal values) for MCP, the CLI and the
+path diagram list; not in the app's Plot menu yet (the plot, hint and one-click mesh control
+are #305 — for a flat per-element plot like Mesh quality use `element_percent`). Solver:
+`simplesim_solver::error_estimate(&SolveInput, &SolvedFields)` and, for verification,
+`energy_error_against(&SolveInput, &SolvedFields, &dyn Fn(Point) -> [f64; 6])`. Recovery:
+Tet4/Tri3 the averaged nodal stress (what the plots show); Tet10/Tri6 superconvergent patch
+recovery (ZZ 1992), because averaging under-estimates more and more on quadratic elements
+(effectivity 0.6 falling to 0.4 on the Lamé cylinder). Straight Tet4/Tet10 are integrated
+exactly through nodal values and the reference mass matrix; curved Tet10 with a 36-point
+collapsed Gauss rule (checked on all monomials to degree 4). Tests
+`crates/simplesim-solver/tests/error_estimate.rs` (patch tests ~1e-15; Lamé plane strain,
+axisymmetric and 3D: estimate falls over three meshes, effectivity in [0.8, 1.25]);
+docs/BENCHMARKS.md section 10. Open: very coarse quadratic meshes over-estimate (effectivity
+about 2 at 48 Tet10 on the Lamé tube), and a strip one element thick, where no patch can be
+fitted, falls back to averaging and under-estimates (0.4).
+
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in
 `Project::links`; `COLOUR_COUNT` (8); `reconcile(&mut Project)` (drops links whose studies no

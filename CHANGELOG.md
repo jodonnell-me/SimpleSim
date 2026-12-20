@@ -7,6 +7,13 @@ All notable user-visible changes. Newest first.
   (it follows the tree's width, also when folded or when an editor is open) instead of hiding
   behind it. Two small ◀ ▶ buttons under the colour scale step the plot, the same as the Results
   tab and the arrow keys; in Compare one pair under the shared scale steps every pane together.
+- **Work tree clicks and icons.** Fixtures and loads in the tree show the same icon as in the
+  toolbar menus. A click on an item flashes it for a second: fixtures, loads and face groups
+  flash their faces in the 3D view, and their study manager cell (Fixtures, Loads, or Geometry for face groups); Part,
+  Material, Mesh and Results flash only their cell. Double-click opens the counterpart: Mesh
+  opens the mesh editor, Material the Materials tab with the assigned material highlighted and
+  its details open, Results the Results tab, Part the Properties tab. Double-click on a folder
+  heading (Fixtures, External loads, Face groups) folds or unfolds it.
 - **Top row and work tree.** The title in the top row shows the file name only (with * for
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to

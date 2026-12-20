@@ -68,6 +68,8 @@ Picking and camera code unchanged. Screenshot hook `SIMPLESIM_CUBE=stickers` (dr
 pixels per point through the new `screenshot::draw_overlay_scaled`); picture
 `docs/screenshots/0.9.1-cube-stickers.png`.
 
+**0.9.1 Tree clicks and icons (#270).** New `layout::kind_icons` (one icon per fixture and load kind; the toolbar menus and the tree both read it; `TreeChild::icon`). New `layout::tree_clicks`: `click_item` / `click_row` start a `Flash` (about 1 s, `FLASH_SECONDS`) kept in `ManagerState::flash`; `tick` (called from the editors frame) adds the flashing faces to `view.selected_faces`, ends the flash and publishes the cell flash that `study_manager::draw_cell` reads through `cell_flash`. `open_row` does the double-click targets (Mesh editor, Materials tab via `Setup::material_focus` / `material_scroll`, Results, Properties). Double-click on a folder heading toggles once more, so the two clicks net one fold or unfold. Picture `docs/screenshots/0.9.1-tree-icons.png` (hook `SIMPLESIM_TREE=icons`). Face groups and 2D edge groups flash the Geometry cell (they belong to the part); 2D edge groups flash no faces (only face targets do).
+
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
 M9 stays open.

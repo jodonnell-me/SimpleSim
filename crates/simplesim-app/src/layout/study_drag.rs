@@ -464,6 +464,8 @@ pub struct ManagerState {
     pub rename: Option<(StudyId, String)>,
     /// A study waiting for the "Delete study?" answer.
     pub delete: Option<StudyId>,
+    /// The flash a work tree click started (faces in the 3D view and a cell here).
+    pub flash: Option<crate::layout::tree_clicks::Flash>,
 }
 
 #[cfg(test)]

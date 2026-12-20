@@ -111,6 +111,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let library_is_empty = app.setup.user_library.materials().is_empty();
 
     let mut pick = None;
+    let focus = app.setup.material_focus.clone();
+    let mut scroll = app.setup.material_scroll;
     ScrollArea::vertical()
         .id_salt("materials_list")
         .auto_shrink([false, false])
@@ -125,6 +127,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         current.as_deref(),
                         study.is_some(),
                         None,
+                        Focus {
+                            name: focus.as_deref(),
+                            scroll: Some(&mut scroll),
+                        },
                     );
                     if row.is_some() {
                         pick = row;
@@ -157,6 +163,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                             current.as_deref(),
                             study.is_some(),
                             Some(Extra::CopyAndEdit),
+                            Focus::none(),
                         );
                         if row.is_some() {
                             pick = row;
@@ -184,15 +191,18 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     current.as_deref(),
                     study.is_some(),
                     Some(Extra::Edit),
+                    Focus::none(),
                 );
                 if row.is_some() {
                     pick = row;
                 }
             }
         });
+    app.setup.material_scroll = scroll;
 
     match pick {
         Some(Pick::Assign(material)) => {
+            app.setup.material_focus = None;
             if let Some(study) = study {
                 match assign_material(&mut app.doc, study, &material) {
                     Ok(assigned) if assigned.renamed => {
@@ -213,6 +223,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.setup.material_editor = Some(MaterialEditor::edit(&material, units));
         }
         None => {}
+    }
+}
+
+/// Which row the tree's double-click asked the list to show.
+struct Focus<'a> {
+    /// Name of the material to highlight.
+    name: Option<&'a str>,
+    /// Scroll to it once (cleared when done).
+    scroll: Option<&'a mut bool>,
+}
+
+impl Focus<'_> {
+    /// No row is asked for.
+    fn none() -> Self {
+        Focus {
+            name: None,
+            scroll: None,
+        }
     }
 }
 
@@ -270,8 +298,12 @@ fn material_row(
     current: Option<&str>,
     has_study: bool,
     extra: Option<Extra>,
+    focus: Focus<'_>,
 ) -> Option<Pick> {
     let mut pick = None;
+    let highlighted = focus.name == Some(material.name.as_str());
+    let background = ui.painter().add(egui::Shape::Noop);
+    let top = ui.cursor().min;
     ui.horizontal(|ui| {
         ui.label(RichText::new(&material.name).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -299,15 +331,34 @@ fn material_row(
         });
     });
     let values = ui.label(RichText::new(property_line(units, material)).weak());
-    match &material.source {
-        simplesim_core::MaterialSource::BuiltIn { reference } => {
-            values.on_hover_text(format!("Source: {reference}"));
-        }
+    let source = match &material.source {
+        simplesim_core::MaterialSource::BuiltIn { reference } => format!("Source: {reference}"),
         simplesim_core::MaterialSource::User => {
-            values.on_hover_text("Your own material, saved in My materials");
+            "Your own material, saved in My materials".to_owned()
         }
+    };
+    if highlighted {
+        // Details open: the source is written out instead of waiting in the tooltip.
+        ui.label(RichText::new(source).weak());
+    } else {
+        values.on_hover_text(source);
     }
     ui.add_space(4.0);
+    if highlighted {
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(ui.max_rect().left(), top.y),
+            egui::pos2(ui.max_rect().right(), ui.cursor().min.y),
+        );
+        let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
+        ui.painter()
+            .set(background, egui::Shape::rect_filled(rect, 0.0, fill));
+        if let Some(scroll) = focus.scroll
+            && *scroll
+        {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            *scroll = false;
+        }
+    }
     pick
 }
 

@@ -7,6 +7,7 @@ use egui_phosphor::regular as icons;
 
 use crate::app::SimpleSimApp;
 use crate::editors;
+use crate::layout::tree_clicks;
 use crate::status::{TreeRow, tree_rows};
 
 /// Height kept free under the study manager for the status bar (points).
@@ -146,6 +147,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 ui.label(row.title);
             })
             .response;
+        let now = ui.input(|i| i.time);
         // The whole row is the right-click target (its own id: the row's scope id is taken).
         let row_rect = egui::Rect::from_min_max(
             response.rect.min,
@@ -156,6 +158,12 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             egui::Id::unique(format!("tree_row_{}", row.title)),
             Sense::click(),
         );
+        if response.clicked() {
+            tree_clicks::click_row(app, row.title, now);
+        }
+        if response.double_clicked() {
+            tree_clicks::open_row(app, row.title);
+        }
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
         response.context_menu(|ui| {
@@ -180,9 +188,20 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             .default_open(true)
             .show(ui, |ui| {
                 for child in &row.children {
-                    let label = egui::Label::new(&child.name).sense(Sense::click());
-                    let response = ui.add(label).on_hover_text(&child.summary);
+                    let now = ui.input(|i| i.time);
+                    let response = ui
+                        .horizontal(|ui| {
+                            if let Some(icon) = child.icon {
+                                ui.label(icon);
+                            }
+                            ui.add(egui::Label::new(&child.name).sense(Sense::click()))
+                        })
+                        .inner
+                        .on_hover_text(&child.summary);
                     if let Some(id) = child.id {
+                        if response.clicked() {
+                            tree_clicks::click_item(app, id, now);
+                        }
                         if response.double_clicked() {
                             editors::edit_item(app, id);
                         }
@@ -191,6 +210,18 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 }
             });
         let header_response = header.header_response.interact(Sense::click());
+        if header_response.double_clicked() {
+            // The two clicks of a double-click fold and unfold; one more makes it a single
+            // fold or unfold.
+            let id = ui.make_persistent_id(row.title);
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                true,
+            );
+            state.toggle(ui);
+            state.store(ui.ctx());
+        }
         header_response.context_menu(|ui| {
             if let Some(subject) = row_subject(row.title) {
                 app.ask_ai_entry(ui, subject);

@@ -97,6 +97,10 @@ pub fn mark_look(mark: Mark, dark: bool) -> (&'static str, Color32) {
 /// Draws the manager: a title row with the zoom slider, then the columns in an area that
 /// scrolls sideways. Also shows the rename box and the delete question.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    if app.study_manager_folded {
+        super::study_fold::folded_bar(app, ui);
+        return;
+    }
     let panel = ui.max_rect();
     // Ctrl + wheel over the manager changes the zoom.
     if ui.rect_contains_pointer(panel) {
@@ -109,6 +113,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     // panel's edge.
     ui.add_space(4.0);
     ui.horizontal(|ui| {
+        super::study_fold::fold_button(app, ui);
         let title = ui.add(
             egui::Label::new(egui::RichText::new("Studies").strong()).sense(egui::Sense::hover()),
         );

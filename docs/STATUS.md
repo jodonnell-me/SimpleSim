@@ -50,6 +50,8 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Shift+S no longer opens the S box; Ctrl+right-drag no
 longer rotates).
 
+**0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
+
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
 M9 stays open.

@@ -10,6 +10,7 @@ All notable user-visible changes. Newest first.
   menus show each command's key at the right, and tooltips name the current key. Keys must now
   be pressed exactly: Shift+S no longer opens the shortcut box. Ctrl+right-drag no longer turns
   the view (right-drag and middle-drag still do).
+- **Materials tab: alternating category backgrounds (#277).** Each starter-material category (Steel, Aluminium, ...) now sits on its own grey band, alternating light and dark grey, so it is clear where a category starts and ends. Text stays easy to read in light and dark mode.
 
 ## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim

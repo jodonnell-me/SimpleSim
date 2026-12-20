@@ -6,9 +6,11 @@
 # Switches for tests:
 #   -DryRun         ask the question and say what would happen; download and change nothing
 #   -FromFile <zip> use this zip file instead of downloading
+#   -TestFail       force a failure after the new files are copied (proves the old ones come back)
 param(
     [switch]$DryRun,
-    [string]$FromFile = ''
+    [string]$FromFile = '',
+    [switch]$TestFail
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -33,7 +35,7 @@ switch ($choice.Trim()) {
 $running = Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.ProcessName -in 'simplesim', 'simplesim-bridge', 'simplesim-cli' }
 if ($running) {
-    Write-Error "SimpleSim is running. Close it, then run the update again."
+    Write-Host "SimpleSim is running. Close it, then run the update again."
     exit 1
 }
 
@@ -56,7 +58,7 @@ try {
         try {
             Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
         } catch {
-            Write-Error "Could not download $what. Check the internet connection. ($url)"
+            Write-Host "Could not download $what. Check the internet connection. ($url)"
             exit 1
         }
     }
@@ -64,21 +66,48 @@ try {
     Expand-Archive -LiteralPath $zip -DestinationPath $new
     $src = Join-Path $new 'SimpleSim'
     if (-not (Test-Path (Join-Path $src 'simplesim.exe'))) {
-        Write-Error "The downloaded file is not a SimpleSim package. Nothing was changed."
+        Write-Host "The downloaded file is not a SimpleSim package. Nothing was changed."
         exit 1
     }
 
     $answer = Read-Host "Replace the program files in this folder with $what now? Type y for yes"
     if ($answer.Trim().ToLower() -ne 'y') { Write-Host "Nothing was changed."; exit 0 }
 
-    # Folders are replaced as a whole, so old files do not stay behind.
-    foreach ($dir in 'gmsh', 'examples') {
-        $old = Join-Path $here $dir
-        if (Test-Path $old) { Remove-Item -Recurse -Force $old }
-    }
+    # The old files are moved to a backup folder first. If anything fails, they are moved
+    # back, so the folder is never left half old and half new.
     # "Update SimpleSim.cmd" is not replaced: it is running now.
-    Get-ChildItem -LiteralPath $src | Where-Object { $_.Name -ne 'Update SimpleSim.cmd' } |
-        Copy-Item -Destination $here -Recurse -Force
+    $names = @(Get-ChildItem -LiteralPath $src | Where-Object { $_.Name -ne 'Update SimpleSim.cmd' } | ForEach-Object { $_.Name })
+    $backup = Join-Path $here '.update-backup'
+    if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
+    New-Item -ItemType Directory -Force $backup | Out-Null
+    try {
+        foreach ($n in $names) {
+            $old = Join-Path $here $n
+            if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination (Join-Path $backup $n) }
+        }
+        foreach ($n in $names) {
+            Copy-Item -LiteralPath (Join-Path $src $n) -Destination $here -Recurse -Force
+        }
+        if ($TestFail) { throw "forced failure for the test" }
+    } catch {
+        Write-Host ""
+        Write-Host "The update failed ($($_.Exception.Message)). Putting the old files back."
+        try {
+            foreach ($n in $names) {
+                $cur = Join-Path $here $n
+                if (Test-Path -LiteralPath $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
+                $saved = Join-Path $backup $n
+                if (Test-Path -LiteralPath $saved) { Move-Item -LiteralPath $saved -Destination $cur }
+            }
+            Remove-Item -Recurse -Force $backup
+            Write-Host "The old files are back. Nothing was changed. Close other programs that use this folder and try again."
+        } catch {
+            Write-Host "The old files could not all be put back: $($_.Exception.Message)"
+            Write-Host "They are safe in the folder $backup. Move them back by hand, or unzip a new download."
+        }
+        exit 1
+    }
+    Remove-Item -Recurse -Force $backup
     Write-Host ""
     Write-Host "Done. Start SimpleSim with: $(Join-Path $here 'simplesim.exe')"
 } finally {

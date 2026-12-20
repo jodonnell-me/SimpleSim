@@ -31,6 +31,9 @@ WHERE YOUR DATA IS
   folder. They are in your user folder: type %APPDATA%\SimpleSim in the address bar of
   File Explorer. If SimpleSim stops by accident, it offers to restore the last recovery copy
   the next time you start it.
+  Do not keep your own files in this folder, and above all not in the examples folder.
+  The update replaces the examples folder and the gmsh folder as a whole. Save your own
+  projects somewhere else, for example in Documents.
   Because of this, you can delete this folder, or replace it with a newer one, and keep
   all your settings.
 

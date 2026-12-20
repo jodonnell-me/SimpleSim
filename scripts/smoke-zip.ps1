@@ -78,7 +78,16 @@ Remove-Item -Recurse -Force (Join-Path $d 'examples')
 Set-Content (Join-Path $d 'mine.txt') 'keep'
 $r = Update "1`nn" @('-FromFile', (Resolve-Path $Zip).Path)
 if (Test-Path (Join-Path $d 'examples')) { Fail "update.ps1 changed files after the answer n" }
+# A forced failure after the copy: the old files must come back exactly.
+$r = Update "1`ny" @('-FromFile', (Resolve-Path $Zip).Path, '-TestFail')
+if ($r.Code -eq 0) { Fail "update.ps1 -TestFail did not fail" }
+if ($r.Text -notmatch 'old files are back') { Fail "update.ps1 did not say the old files are back" }
+if (-not (Test-Path (Join-Path $d 'gmsh\stale.txt'))) { Fail "the failed update did not restore the old gmsh folder" }
+if (Test-Path (Join-Path $d 'examples')) { Fail "the failed update left new files behind" }
+if (-not (Test-Path (Join-Path $d 'simplesim.exe')) -or -not (Test-Path (Join-Path $d 'mine.txt'))) { Fail "the failed update lost a file" }
+if (Test-Path (Join-Path $d '.update-backup')) { Fail "the failed update left its backup folder" }
 $r = Update "1`ny" @('-FromFile', (Resolve-Path $Zip).Path)
+if (Test-Path (Join-Path $d '.update-backup')) { Fail "the update left its backup folder" }
 if ($r.Code -ne 0) { Fail "update.ps1 from file failed" }
 if (Test-Path (Join-Path $d 'gmsh\stale.txt')) { Fail "update.ps1 left a stale file in gmsh" }
 if (-not (Test-Path (Join-Path $d 'examples\examples.json'))) { Fail "update.ps1 did not restore examples" }

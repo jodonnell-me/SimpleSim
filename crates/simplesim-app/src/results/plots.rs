@@ -97,6 +97,9 @@ pub enum Plot {
     /// Aspect ratio of each element (1 = regular, larger = worse), flat per element. Not a
     /// result of the run but of the mesh; it is not in the plot cycle until ticked.
     MeshQuality,
+    /// Estimated error of each element in % (Zienkiewicz-Zhu), flat per element. A guide
+    /// for where the mesh is too coarse; it changes no result. Advanced mode only.
+    ErrorEstimate,
 }
 
 /// Elements with an aspect ratio above this are counted as poor ("worse than 10:1").
@@ -112,7 +115,7 @@ pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 37] = [
+    pub const ALL: [Plot; 38] = [
         Plot::VonMises,
         Plot::Displacement,
         Plot::DisplacementX,
@@ -150,6 +153,7 @@ impl Plot {
         Plot::StrainHoop,
         Plot::FactorOfSafety,
         Plot::MeshQuality,
+        Plot::ErrorEstimate,
     ];
 
     /// Position in [`Plot::ALL`].
@@ -197,6 +201,7 @@ impl Plot {
             Plot::StrainHoop => "Hoop strain (εθ)",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
+            Plot::ErrorEstimate => "Error estimate (%)",
         }
     }
 
@@ -216,6 +221,7 @@ impl Plot {
                 | Plot::StressXY
                 | Plot::StressYZ
                 | Plot::StressZX
+                | Plot::ErrorEstimate
         ) || self.is_strain()
     }
 
@@ -292,6 +298,7 @@ impl Plot {
             | Plot::DisplacementY
             | Plot::DisplacementZ => "mm",
             Plot::FactorOfSafety | Plot::MeshQuality => "",
+            Plot::ErrorEstimate => "%",
             p if p.is_strain() => "",
             _ => "MPa",
         }
@@ -338,6 +345,7 @@ impl Plot {
             Plot::StrainHoop => "Hoop strain (no unit)",
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
+            Plot::ErrorEstimate => "Error estimate (%)",
         }
     }
 }
@@ -389,6 +397,9 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
     if plot == Plot::MeshQuality {
         return quality_plot_data(results);
     }
+    if plot == Plot::ErrorEstimate {
+        return error_plot_data(results);
+    }
     let principal = |k: usize| results.principal_stresses().iter().map(|p| p[k]).collect();
     // (σuu or σrr, σvv or σaa, σnn or σθθ, τuv) of a 2D result.
     let section = |k: usize| -> Option<Vec<f64>> {
@@ -413,7 +424,7 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
             .into_iter()
             .map(clamp_fos)
             .collect(),
-        Plot::MeshQuality => return None,
+        Plot::MeshQuality | Plot::ErrorEstimate => return None,
         p if p.result_field().is_some() => p
             .applies_to(results.dimension)
             .then(|| p.result_field())
@@ -488,6 +499,33 @@ fn quality_plot_data(results: &RunResults) -> Option<PlotData> {
     Some(PlotData {
         values: nodes,
         range: [1.0, max.clamp(2.0, QUALITY_CAP)],
+        min,
+        max,
+        element_values: Some(elements),
+    })
+}
+
+/// The error estimate plot: the estimated error of each element in % (flat per element).
+/// `values` holds, per node, the mean of the elements that use the node
+/// ([`simplesim_core::error_estimate::ErrorEstimate::nodal_percent`]), for the probe and the
+/// pins. `None` for results without an estimate (runs from before 0.9.2).
+fn error_plot_data(results: &RunResults) -> Option<PlotData> {
+    let estimate = results.error_estimate.as_ref()?;
+    let elements = estimate.element_percent.clone();
+    if elements.is_empty() {
+        return None;
+    }
+    let finite = elements.iter().copied().filter(|v| v.is_finite());
+    let min = finite.clone().fold(f64::INFINITY, f64::min);
+    let max = finite.fold(f64::NEG_INFINITY, f64::max);
+    let (min, max) = if min.is_finite() && max.is_finite() {
+        (min, max)
+    } else {
+        (0.0, 0.0)
+    };
+    Some(PlotData {
+        values: estimate.nodal_percent(&results.mesh),
+        range: [0.0, max],
         min,
         max,
         element_values: Some(elements),
@@ -709,6 +747,7 @@ pub fn value_text(plot: Plot, value: f64) -> String {
         Plot::FactorOfSafety => format_value(value),
         Plot::MeshQuality if value >= BROKEN_ELEMENT_VALUE => "flat or broken".into(),
         Plot::MeshQuality => format_value(value),
+        Plot::ErrorEstimate => format!("{} %", simplesim_core::error_estimate::percent_text(value)),
         _ if plot.unit().is_empty() => format_value(value),
         _ => format!("{} {}", format_value(value), plot.unit()),
     }
@@ -975,7 +1014,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 37);
+        assert_eq!(Plot::ALL.len(), 38);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }
@@ -1002,5 +1041,31 @@ mod tests {
         for (lo, hi) in [(1e-9, 50.0), (-1e-9, 50.0), (0.3, 4000.0), (0.0004, 9.0)] {
             assert_ne!(ends(lo, hi)[0], "0", "{lo}");
         }
+    }
+
+    #[test]
+    fn the_error_estimate_plot_is_per_element_and_advanced() {
+        use simplesim_core::error_estimate::ErrorEstimate;
+        let mut r = results(vec![0.0; 5], Some(250.0));
+        r.mesh = Arc::new(quality_mesh());
+        assert!(plot_data(&r, Plot::ErrorEstimate, FosCriterion::VonMises).is_none());
+        assert!(Plot::ErrorEstimate.is_advanced());
+        let n = r.mesh.tets.len();
+        r.error_estimate = Some(ErrorEstimate {
+            element_error_energy: vec![0.0; n],
+            element_energy: vec![0.0; n],
+            element_percent: (0..n).map(|i| 1.0 + i as f64).collect(),
+            overall_percent: 4.0,
+        });
+        let data = plot_data(&r, Plot::ErrorEstimate, FosCriterion::VonMises).unwrap();
+        assert_eq!(data.element_values.as_ref().unwrap().len(), n);
+        assert_eq!(data.values.len(), r.mesh.nodes.len());
+        assert_eq!(
+            (data.min, data.max, data.range),
+            (1.0, n as f64, [0.0, n as f64])
+        );
+        assert_eq!(Plot::ErrorEstimate.label(), "Error estimate (%)");
+        assert_eq!(value_text(Plot::ErrorEstimate, 12.0), "12 %");
+        assert_eq!(value_text(Plot::ErrorEstimate, 0.4), "0.4 %");
     }
 }

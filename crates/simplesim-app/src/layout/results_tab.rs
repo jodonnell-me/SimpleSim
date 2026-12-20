@@ -81,12 +81,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if let Some(data) = &data {
         ui.label(plots::summary(current, data));
     }
+    crate::layout::error_estimate::overall_line(app, ui);
     if let Some(note) = crate::results::plane2d::results_note(dimension) {
         ui.label(RichText::new(note).weak());
     }
     if current == Plot::FactorOfSafety {
         ui.label(RichText::new(format!("Criterion: {}", criterion.label())).weak());
     }
+    crate::layout::error_estimate::hint(app, ui);
     ui.separator();
 
     ui.label("Plots in the cycle");
@@ -224,6 +226,17 @@ fn top_four(
     plot_tick(app, ui, Plot::MeshQuality);
     if let Some(count) = app.results.poor_elements() {
         ui.label(plots::quality_line(count));
+    }
+    if app.settings.mode == UiMode::Advanced {
+        for plot in crate::results::groups::EXTRA {
+            plot_tick(app, ui, plot);
+            // A run from before the estimate existed: say what to do, in plain words.
+            if let Some(reason) = app.results.unavailable_reason(plot)
+                && reason == crate::results::refine::NO_ESTIMATE
+            {
+                ui.label(RichText::new(reason).weak());
+            }
+        }
     }
 }
 

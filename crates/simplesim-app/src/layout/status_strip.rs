@@ -85,7 +85,7 @@ fn used_setting_text(app: &SimpleSimApp) -> Option<&'static str> {
 
 /// The solve-checks line: one short line, with every check on hover.
 fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) -> egui::Response {
-    let text = RichText::new(checks_text(checks));
+    let text = RichText::new(crate::glyphs::glyphs(&checks_text(checks)));
     let text = if checks.all_ok() {
         text
     } else {
@@ -96,6 +96,7 @@ fn show_checks(checks: &SolveChecks, notes: &[String], ui: &mut Ui, dark: bool) 
         hover.push('\n');
         hover.push_str(note);
     }
+    let hover = crate::glyphs::glyphs(&hover);
     ui.add(egui::Label::new(text).sense(egui::Sense::click()))
         .on_hover_text(hover)
 }

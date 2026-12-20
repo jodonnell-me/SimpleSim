@@ -3,6 +3,15 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **New text font.** SimpleSim now draws its text with Roboto (Apache-2.0) and numbers and code
+  with Hack (MIT). The old font (Ubuntu) has a licence that does not fit the GPL, so it is no
+  longer in the program. The text looks a little wider; all labels still fit.
+- **About SimpleSim, and the version in the title bar.** The Help window has a new entry,
+  **About SimpleSim** (under Tours). It shows the version, the build date, the licence
+  (GPL-2.0-or-later, with the text one click away), the Gmsh version, where the source code is,
+  and a searchable list of the third-party parts SimpleSim uses with their licences. The same
+  list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
+  "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
 - **High quality meshing about 9 times faster.** Gmsh now smooths only the badly shaped curved
   elements, not all of them. A 475 000-unknown bracket meshes in about 5 s instead of 41 s.
   Because the mesh is a little different, results with high quality elements can move slightly

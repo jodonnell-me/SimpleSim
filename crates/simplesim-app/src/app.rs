@@ -154,9 +154,7 @@ impl SimpleSimApp {
     /// Builds the app, applies the font set-up and the saved settings, and opens
     /// `startup` if one was given on the command line.
     pub fn new(cc: &eframe::CreationContext<'_>, startup: Option<PathBuf>) -> Self {
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(crate::fonts::definitions());
 
         let settings = cc
             .storage

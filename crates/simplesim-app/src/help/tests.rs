@@ -274,3 +274,126 @@ fn a_long_matching_line_is_cut_so_the_match_stays_in_view() {
     assert!(cut.len() < line.len());
     assert_eq!(snippet("short needle", "needle"), "short needle");
 }
+
+/// One frame of the help window with the given events. Returns every piece of text drawn,
+/// with its place.
+fn help_frame(
+    app: &mut SimpleSimApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1500.0, 900.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| show(app, ui.ctx()));
+    out.textures_delta.clear();
+    let mut found = Vec::new();
+    fn walk(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                found.push((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                ));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+            _ => {}
+        }
+    }
+    for clipped in &out.shapes {
+        walk(&clipped.shape, &mut found);
+    }
+    found
+}
+
+fn click_text(app: &mut SimpleSimApp, ctx: &egui::Context, label: &str) {
+    let frame = help_frame(app, ctx, Vec::new());
+    let at = frame
+        .iter()
+        .find(|(text, _)| text == label)
+        .unwrap_or_else(|| panic!("\"{label}\" is not drawn"))
+        .1
+        .center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    help_frame(app, ctx, vec![egui::Event::PointerMoved(at)]);
+    help_frame(app, ctx, vec![press(true)]);
+    help_frame(app, ctx, vec![press(false)]);
+}
+
+fn all_text(frame: &[(String, egui::Rect)]) -> String {
+    frame
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_click_on_about_simplesim_shows_the_version_and_the_licence_list() {
+    let mut app = SimpleSimApp::with_settings(UiSettings::default());
+    let ctx = egui::Context::default();
+    app.open_help("supports");
+    for _ in 0..3 {
+        help_frame(&mut app, &ctx, Vec::new());
+    }
+    assert!(!app.help.shows_about());
+    let before = all_text(&help_frame(&mut app, &ctx, Vec::new()));
+    assert!(!before.contains("Third-party licences"), "{before}");
+    click_text(&mut app, &ctx, "About SimpleSim");
+    assert!(app.help.shows_about());
+    let mut text = String::new();
+    for _ in 0..3 {
+        text = all_text(&help_frame(&mut app, &ctx, Vec::new()));
+    }
+    assert!(
+        text.contains(&format!("Version {}", env!("CARGO_PKG_VERSION"))),
+        "{text}"
+    );
+    assert!(text.contains("Built on 20"), "{text}");
+    assert!(text.contains("GNU General Public License"), "{text}");
+    assert!(text.contains(crate::about::SOURCE_URL), "{text}");
+    assert!(text.contains("Gmsh"), "{text}");
+    // A crate that is in the list because the window needs it.
+    assert!(text.contains("\negui 0."), "{text}");
+    assert!(text.contains("Licence: MIT"), "{text}");
+}
+
+#[test]
+fn a_page_in_the_list_leaves_the_about_entry() {
+    let mut app = SimpleSimApp::with_settings(UiSettings::default());
+    let ctx = egui::Context::default();
+    app.open_help("supports");
+    for _ in 0..3 {
+        help_frame(&mut app, &ctx, Vec::new());
+    }
+    click_text(&mut app, &ctx, "About SimpleSim");
+    assert!(app.help.shows_about());
+    click_text(&mut app, &ctx, "Loads");
+    assert!(!app.help.shows_about());
+    assert_eq!(app.help.page(), "loads");
+}
+
+#[test]
+fn the_about_search_box_narrows_the_list() {
+    let mut app = SimpleSimApp::with_settings(UiSettings::default());
+    let ctx = egui::Context::default();
+    app.help.open_about();
+    for _ in 0..3 {
+        help_frame(&mut app, &ctx, Vec::new());
+    }
+    app.help.about_state_mut().set_filter("faer");
+    let text = all_text(&help_frame(&mut app, &ctx, Vec::new()));
+    assert!(text.contains("faer "), "{text}");
+    assert!(!text.contains("\negui 0."), "{text}");
+    assert!(!text.contains("\nserde 1."), "{text}");
+}

@@ -24,7 +24,7 @@ function Run($exe, [string[]]$a) {
 $files = @(
     'simplesim.exe', 'simplesim-cli.exe', 'simplesim-bridge.exe',
     'README.md', 'LICENSE', 'CHANGELOG.md', 'Read me first.txt', 'RELEASE-NOTES.md',
-    'Update SimpleSim.cmd', 'update.ps1',
+    'Update SimpleSim.cmd', 'update.ps1', 'THIRD-PARTY-LICENSES.txt',
     'gmsh\LICENSE.txt', 'gmsh\SOURCE.txt', "gmsh\gmsh-$GmshVersion-source.tgz",
     'examples\examples.json', 'examples\bracket.step', 'examples\plate-2d.ssim',
     'examples\plate-with-hole.ssim'
@@ -32,9 +32,6 @@ $files = @(
 foreach ($f in $files) { if (-not (Test-Path (Join-Path $d $f))) { Fail "the zip has no $f" } }
 if (-not (Get-ChildItem (Join-Path $d 'gmsh\lib') -Filter 'gmsh-*.dll')) { Fail "the zip has no Gmsh library" }
 if ((Get-Item (Join-Path $d "gmsh\gmsh-$GmshVersion-source.tgz")).Length -lt 1MB) { Fail "the Gmsh source file is too small" }
-if (-not (Test-Path (Join-Path $d 'THIRD-PARTY-LICENSES.txt'))) {
-    Write-Warning "THIRD-PARTY-LICENSES.txt is not in the zip yet (required once issue #250 has merged)."
-}
 
 # 2. The programs start, find Gmsh and solve an example.
 Run 'simplesim-cli.exe' @('--version') | Out-Null

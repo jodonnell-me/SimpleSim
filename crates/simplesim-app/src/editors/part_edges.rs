@@ -95,7 +95,7 @@ pub fn draw_picked(ui: &mut Ui, edges: &mut BTreeSet<PartEdgeId>, note: Option<&
         }
     });
     if let Some(note) = note {
-        ui.label(RichText::new(note).weak());
+        ui.label(RichText::new(crate::glyphs::glyphs(note)).weak());
     }
 }
 

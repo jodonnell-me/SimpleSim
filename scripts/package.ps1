@@ -31,12 +31,7 @@ if (Test-Path RELEASE-NOTES.md) {
 } else {
     Write-Warning "RELEASE-NOTES.md is missing; the package has no release notes."
 }
-# Becomes a required file once issue #250 has merged.
-if (Test-Path THIRD-PARTY-LICENSES.txt) {
-    Copy-Item THIRD-PARTY-LICENSES.txt $out
-} else {
-    Write-Warning "THIRD-PARTY-LICENSES.txt is missing; the package has no list of third-party licences."
-}
+Copy-Item THIRD-PARTY-LICENSES.txt $out
 
 # Gmsh (GPL-2.0-or-later): its library goes in gmsh\lib, where SimpleSim looks for it,
 # with its licence and a note on where its source code is.
@@ -78,7 +73,7 @@ Copy-Item crates\simplesim-mesh\tests\data\bracket.step $examplesOut
 $required = @(
     'simplesim.exe', 'simplesim-cli.exe', 'simplesim-bridge.exe',
     'README.md', 'LICENSE', 'CHANGELOG.md', 'Read me first.txt',
-    'RELEASE-NOTES.md', 'Update SimpleSim.cmd', 'update.ps1',
+    'RELEASE-NOTES.md', 'Update SimpleSim.cmd', 'update.ps1', 'THIRD-PARTY-LICENSES.txt',
     'gmsh\LICENSE.txt', 'gmsh\SOURCE.txt', "gmsh\$srcName",
     'examples\examples.json', 'examples\bracket.step'
 )

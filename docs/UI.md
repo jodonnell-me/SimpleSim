@@ -673,6 +673,110 @@ SolidWorks itself has Ctrl+letter keys for its common commands. SolidWorks Simul
 default keys for fixtures, loads or meshing as far as we know (to be checked), so the new ones
 follow the same Ctrl / Ctrl+Shift pattern and keep the plain letters free.
 
+## 0.9.2 — owner decisions 2026-12-20
+Extra loads and fixtures, design study and PDF report, decided in a question session on
+2026-12-20 (six rounds of multiple-choice questions). No mock-ups. Where this section differs
+from the older text above, this section wins.
+
+### 0. Scope and 0.9.1 feedback
+- **All seven items are in 0.9.2** (no split into 0.9.3). Build order: loads and fixtures
+  first, then the error estimate, the design study, and the PDF report last.
+- **No fixes from 0.9.1 come first.** The owner has not looked closely at the study-manager
+  link arrows yet: they **stay nearly straight** in the gaps between columns (as built in
+  0.9.1). Ask again only if the owner raises it.
+
+### 1. Load by equation
+- **Which loads:** **pressure** and **force per area** (a force spread over the picked faces
+  whose size changes with position). 3D faces and 2D edges. Displacement by equation is not
+  in 0.9.2.
+- **Variables:** `x`, `y`, `z` (mm) in the global axes, or in a local coordinate system
+  (item 3) if one is picked; `r` = distance (mm) from that system's Z axis (global Z when no
+  system is picked). No angle variable.
+- **Entry:** a **formula box** (e.g. `0.1 + 0.02*z`). Typing errors show at once as a plain
+  message under the box ("Unknown name 'q'. Use x, y, z or r."). Operators `+ - * / ^`,
+  brackets, `pi` and common functions (sin, cos, tan, sqrt, abs, exp, ln, min, max); sin, cos
+  and tan take radians (the help text says so).
+- **Preview:** the picked faces show the load as **colours in the 3D view** while the editor
+  is open, with the min and max value and units (MPa for pressure, MPa = N/mm² for force per
+  area) under the box.
+- A plain number in the box is the same as today's fixed value.
+
+### 2. Centrifugal load
+- **Speed in rpm** (rad/s shown beside it, read-only).
+- **Axis:** pick a **round face or round edge** (its axis), or choose **global X, Y or Z**.
+- **Angular acceleration** (rad/s², speeding up or slowing down): **Advanced mode only**.
+- The load itself is in **Simple mode**. Uses each part's density, like gravity.
+
+### 3. Local coordinate systems
+- **Made by:** (a) **3 points** (origin, a point on X, a point in the XY plane); (b) a **face
+  plus an edge** (Z = the face normal, or a round face's axis; X along the edge); (c) **typed**
+  origin (mm) and three angles (degrees).
+- **Used in:** **loads** (force direction, the equation's x/y/z/r, the centrifugal axis),
+  **fixtures** (prescribed movement directions), **results** (displacement and stress
+  components along its axes, and in cylindrical form: radial, hoop, axial). Not in probes and
+  path graphs (they stay in global axes).
+- **Shown:** a new **"Coordinate systems" folder in the work tree**; each system shows as a
+  small labelled X/Y/Z triad in the 3D view while it is selected or used by the open editor.
+  **Advanced mode only**, so Simple mode stays uncluttered.
+
+### 4. Cylindrical fixture
+- On a **round face**. Three directions: **radial**, **round the axis**, **along the axis**;
+  each one **Free**, **Fixed**, or a **given movement** (mm; round the axis in degrees).
+- **Axis from the picked round face** (as the hinge does today); a local coordinate system is
+  not needed. **Advanced mode.** 3D only.
+
+### 5. Error estimate plot (accuracy topic; a guide only, it changes no result)
+- **Method: Zienkiewicz–Zhu (ZZ)** smoothing: compares each element's raw stress with a
+  smoothed stress. Explained to the owner: standard in most FEA programs, good at finding
+  coarse areas, tends to under-guess the true error a little on very coarse meshes; it is
+  also the base for 0.9.3 adaptive meshing.
+- **Shown as a colour plot in %** (error per element as a percentage of the stress level)
+  plus **one line "Estimated overall error: 4 %"**.
+- **"Refine here" hint** in plain text ("The mesh may be too coarse near the picked faces
+  (error 12 %)") with a **one-click button** that adds an (undoable) local mesh control on
+  those faces. The user runs again themselves.
+- **Mode:** the plot is **Advanced**; the short hint also shows in **Simple mode** when the
+  overall error is **over 10 %**.
+
+### 6. Design study (run one setting over a range and compare)
+- **What can vary:** a **load or fixture value** (force, pressure, torque, speed, prescribed
+  movement, …), the **material** (a list), the **mesh size**. One setting per design study
+  (no grids of two settings).
+- **Values:** **from / to / steps** or a **typed list** ("100, 200, 450"). Materials are
+  always a list.
+- **Compared:** a **table** (one row per run: varied value, max von Mises, max displacement,
+  min factor of safety, pass/fail), a **graph** of any column against the varied value, click
+  a row to see that run's 3D plot, **open runs side by side in the Compare view**, export the
+  table to CSV.
+- **Runs one after another** (each run already uses all cores), with progress and Cancel.
+- **Saved:** the design study set-up and its **table** are saved in the project; the full
+  results of each run are **not** saved (they stay in memory during the session; after
+  reopening, clicking a row or comparing re-runs that row).
+
+### 7. PDF report
+- **A real PDF file**, written directly by SimpleSim with the new library **krilla**
+  (MIT OR Apache-2.0, GPL-compatible; owner OK 2026-12-20). Its helper libraries must also
+  have GPL-compatible licences (listed in `THIRD-PARTY-LICENSES.txt`).
+- **Content:** set-up (part picture, material, fixtures and loads with a picture each, study
+  type, units); mesh (element type and count, picture, quality and error-estimate summary);
+  results and checks (chosen plots with min/max, solve checks with pass/warning); the design
+  study table and graph if there is one; a **notes** box the user types in.
+- **Title page:** report title, author, company, date and an **optional logo** (PNG/JPG)
+  picked once and remembered in Settings.
+- **Pictures:** the user ticks the plots wanted (von Mises, displacement and factor of safety
+  ticked by default); each is drawn from the **current camera view**.
+
+### Small cleanup riding along
+- The unused settings `tree_open` and `tree_width` are removed (old settings files still load).
+
+### Details chosen by Claude (not asked; change on request)
+- The formula box's list of functions, and that sin/cos/tan take radians.
+- The cylindrical fixture is 3D only (like the hinge; in 2D the existing roller and
+  displacement fixtures already act along the axes).
+- The "over 10 %" Simple-mode threshold, the default ticked report plots, the design-study
+  table columns (incl. pass/fail) and its CSV export were written in the answer options the
+  owner chose; they are recorded as answered.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

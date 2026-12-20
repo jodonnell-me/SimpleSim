@@ -3,6 +3,7 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Materials tab: alternating category backgrounds (#277).** Each starter-material category (Steel, Aluminium, ...) now sits on its own grey band, alternating light and dark grey, so it is clear where a category starts and ends. Text stays easy to read in light and dark mode.
 - **View cube names are printed on the faces like stickers** (issue #272). On the corner cube
   and the Space popup cube, "Front", "Top" and the other names now lie on their faces: they
   tilt, turn and shrink with the face as the cube turns, instead of floating flat on top. A

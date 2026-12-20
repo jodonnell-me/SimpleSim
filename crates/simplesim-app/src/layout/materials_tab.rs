@@ -136,6 +136,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             if starters.is_empty() && in_project.is_empty() && mine.is_empty() {
                 ui.label(RichText::new("No material matches the search.").weak());
             }
+            let mut band = 0usize;
             for group in MaterialGroup::ALL {
                 let in_group: Vec<&Material> = starters
                     .iter()
@@ -146,20 +147,23 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     continue;
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new(group.label()).italics());
-                for material in in_group {
-                    let row = material_row(
-                        ui,
-                        material,
-                        units,
-                        current.as_deref(),
-                        study.is_some(),
-                        Some(Extra::CopyAndEdit),
-                    );
-                    if row.is_some() {
-                        pick = row;
+                crate::layout::material_bands::banded(ui, band, |ui| {
+                    ui.label(RichText::new(group.label()).italics());
+                    for material in in_group {
+                        let row = material_row(
+                            ui,
+                            material,
+                            units,
+                            current.as_deref(),
+                            study.is_some(),
+                            Some(Extra::CopyAndEdit),
+                        );
+                        if row.is_some() {
+                            pick = row;
+                        }
                     }
-                }
+                });
+                band += 1;
             }
 
             ui.add_space(8.0);

@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **About SimpleSim, and the version in the title bar.** The Help window has a new entry,
+  **About SimpleSim** (under Tours). It shows the version, the build date, the licence
+  (GPL-2.0-or-later, with the text one click away), the Gmsh version, where the source code is,
+  and a searchable list of the third-party parts SimpleSim uses with their licences. The same
+  list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
+  "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
 - **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the
   level**: lines of equal value are drawn over the flat 2D result, at the level of the slider.
   The colours stay. If no place has the level, the panel says "No line at this level". The

@@ -3,6 +3,21 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**M9 — About window and version in the title (issue #250).** New `simplesim_app::about`
+(`VERSION`, `BUILD_DATE` from `build.rs` / `SOURCE_DATE_EPOCH`, `SOURCE_URL`, `LICENSE_TEXT`,
+`THIRD_PARTY_LICENSES`, `AboutState`, `filter_list`, `draw`). `HelpState::open_about`,
+`shows_about`, `about_state_mut`; the Help list has an "About SimpleSim" entry under Tours
+(`SIMPLESIM_HELP="about|words"` makes the picture `docs/screenshots/m9-about.png`).
+`document::window_title` now gives "SimpleSim <version> – <file>[*]" (`title_with_version` for
+tests). `THIRD-PARTY-LICENSES.txt` (repo root) is made from `cargo metadata` by
+`crates/simplesim-app/tests/licences.rs`; to write it again run
+`SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences`. Tests fail when it is
+out of date or a licence is not on the GPL-2.0-or-later allow-list. Open points: (1) the egui
+fonts crate `epaint_default_fonts` carries the Ubuntu Font Licence (free, but the FSF lists it
+as GPL-incompatible); it is accepted by name in `CHECKED_BY_A_PERSON` until the owner decides.
+(2) A project is always open, so the title always shows "Untitled" or a file name.
+(3) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
+
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with the `examples` folder).

@@ -7,7 +7,7 @@
 ## Layout
 
 ```
-┌ ⌂ 🗋 📂 💾 ↶ ↷ ⚙            SimpleSim – Bracket.ssim        [Search (S)]  Dark  Simple ┐
+┌ ⌂ 🗋 📂 💾 ↶ ↷ ⚙            SimpleSim 0.9.0 – Bracket.ssim  [Search (S)]  Dark  Simple ┐
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
@@ -373,7 +373,9 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   The box shows the tour name and "step 2 of 7", a short text, **Back**, **Next** and **Close**. The tour does not
   wait for you to do the step. A tour changes nothing in the project and does not move the camera.
   An example's tour starts when the example opens. The **Tours** entry at the top of the
-  help window lists every tour, with a **Show me** button for each.
+  help window lists every tour, with a **Show me** button for each. The **About SimpleSim**
+  entry below it shows the version, build date, licence, Gmsh version, the source address and
+  the third-party licence list (searchable).
 - **Tour keys:** Esc closes the tour, the right arrow or Enter goes to the next step, and the
   left arrow goes back. The keys work only while the mouse pointer is over the tour box.
 - **Tooltips:** most buttons and menus have one short plain-English text. Where a help page

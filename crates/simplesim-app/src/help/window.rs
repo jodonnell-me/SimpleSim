@@ -21,6 +21,10 @@ pub struct HelpState {
     scroll_top: bool,
     /// True while the "Tours" entry is shown in place of a page.
     tours: bool,
+    /// True while the "About SimpleSim" entry is shown in place of a page.
+    about: bool,
+    /// What the About entry remembers (search words, Gmsh version).
+    about_state: crate::about::AboutState,
     /// The tour the user asked for in the Tours list (the window handles it after drawing).
     start_tour: Option<String>,
 }
@@ -63,6 +67,23 @@ impl HelpState {
         self.open = true;
     }
 
+    /// Opens the window on the "About SimpleSim" entry.
+    pub fn open_about(&mut self) {
+        self.tours = false;
+        self.about = true;
+        self.open = true;
+    }
+
+    /// True while the "About SimpleSim" entry is shown in place of a page.
+    pub fn shows_about(&self) -> bool {
+        self.about
+    }
+
+    /// What the About entry remembers.
+    pub fn about_state_mut(&mut self) -> &mut crate::about::AboutState {
+        &mut self.about_state
+    }
+
     /// True while the list of tours is shown in place of a page.
     pub fn shows_tours(&self) -> bool {
         self.tours
@@ -81,6 +102,7 @@ impl HelpState {
         self.page = id.to_owned();
         self.scroll_top = true;
         self.tours = false;
+        self.about = false;
     }
 
     /// Goes back to the page before this one. Returns false when there is none.
@@ -134,9 +156,18 @@ pub(crate) fn body(state: &mut HelpState, ui: &mut Ui) {
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(4.0);
-            if state.query.trim().is_empty() && ui.selectable_label(state.tours, "Tours").clicked()
-            {
-                state.tours = true;
+            if state.query.trim().is_empty() {
+                if ui.selectable_label(state.tours, "Tours").clicked() {
+                    state.tours = true;
+                    state.about = false;
+                }
+                if ui
+                    .selectable_label(state.about, "About SimpleSim")
+                    .clicked()
+                {
+                    state.about = true;
+                    state.tours = false;
+                }
             }
             ScrollArea::vertical()
                 .id_salt("help_list")
@@ -146,13 +177,21 @@ pub(crate) fn body(state: &mut HelpState, ui: &mut Ui) {
                         ui.label(RichText::new("No page has these words.").weak());
                     }
                     for hit in &hits {
-                        if page_row(ui, hit, !state.tours && state.page() == hit.id) {
+                        if page_row(
+                            ui,
+                            hit,
+                            !state.tours && !state.about && state.page() == hit.id,
+                        ) {
                             chosen = Some(hit.id.to_owned());
                         }
                     }
                 });
         });
     egui::CentralPanel::default().show(ui, |ui| {
+        if state.about {
+            crate::about::draw(&mut state.about_state, ui);
+            return;
+        }
         if state.tours {
             tours_list(state, ui);
             return;

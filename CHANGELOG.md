@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the
+  level**: lines of equal value are drawn over the flat 2D result, at the level of the slider.
+  The colours stay. If no place has the level, the panel says "No line at this level". The
+  lines are drawn on the original shape (not the deformed one) and not on the spun or thick
+  view; the panel says so. The Help page "Iso and clip" has the new choice.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

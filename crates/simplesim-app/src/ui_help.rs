@@ -615,7 +615,7 @@ pub const TABLE: &[UiInfo] = &[
     ),
     e(
         HU_ISO,
-        "Iso / clip: show only where the value is above or below a level.",
+        "Iso / clip: show only where the value is above or below a level, or draw the surface or lines at the level.",
         Some("iso-clip"),
     ),
     e(

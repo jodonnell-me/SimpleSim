@@ -382,7 +382,9 @@ mod tests {
             std::env::temp_dir().join(format!("simplesim-report-test-{}.pdf", std::process::id()));
         app.save_report(path.clone(), &Context::default());
         assert_eq!(app.report.message.as_deref(), Some("Making the report…"));
-        for _ in 0..400 {
+        // Generous: a debug build on a slow CI runner can take many seconds (font subsetting).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while std::time::Instant::now() < deadline {
             app.poll_report();
             if app.report.pending.is_none() {
                 break;

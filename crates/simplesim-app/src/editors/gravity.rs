@@ -14,7 +14,7 @@ use simplesim_core::{
     Target, Vec3,
 };
 
-use super::{Click, Verdict, face_box, header, input_text, value_of};
+use super::{Click, HelpArea, Verdict, face_box, header, input_text, value_of};
 use crate::summary::fmt_number;
 
 /// One g in mm/s²: the core's standard gravity (9.80665 m/s²).
@@ -307,7 +307,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Gravity", verdict);
+    let click = header(ui, "Gravity", verdict, HelpArea::Loads);
     ui.add_space(4.0);
     if editor.name_is_auto {
         editor.name = auto_name(editor.choice, &editor.multiple);

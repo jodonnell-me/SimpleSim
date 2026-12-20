@@ -408,19 +408,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut done = false;
     ui.label(RichText::new("Measure").strong().size(15.0));
     ui.horizontal(|ui| {
-        if ui
-            .button(format!("{} Done", icons::CHECK))
-            .on_hover_text("Close the measure tool")
-            .clicked()
+        let done_button = ui.button(format!("{} Done", icons::CHECK));
+        if crate::ui_help::meta(ui, done_button, crate::ui_help::more::ids::MEASURE_DONE).clicked()
         {
             done = true;
         }
         let any = !app.measure.picks.is_empty();
-        if ui
-            .add_enabled(any, egui::Button::new(format!("{} Clear", icons::X)))
-            .on_hover_text("Un-pick everything")
-            .clicked()
-        {
+        let clear = ui.add_enabled(any, egui::Button::new(format!("{} Clear", icons::X)));
+        if crate::ui_help::meta(ui, clear, crate::ui_help::more::ids::MEASURE_CLEAR).clicked() {
             app.measure.picks.clear();
         }
     });
@@ -471,10 +466,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     for (i, title) in titles.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(title);
-            if ui
-                .small_button("×")
-                .on_hover_text("Remove this pick")
-                .clicked()
+            let cross = ui.small_button("×");
+            if crate::ui_help::meta(ui, cross, crate::ui_help::more::ids::MEASURE_REMOVE).clicked()
             {
                 remove = Some(i);
             }
@@ -513,10 +506,13 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             for (index, section) in sections.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&section.heading).strong());
-                    if ui
-                        .small_button(icons::COPY)
-                        .on_hover_text("Copy these values")
-                        .clicked()
+                    let copy = ui.small_button(icons::COPY);
+                    if crate::ui_help::meta(
+                        ui,
+                        copy,
+                        crate::ui_help::more::ids::MEASURE_COPY_SECTION,
+                    )
+                    .clicked()
                     {
                         ui.ctx().copy_text(section_text(section));
                     }
@@ -527,10 +523,14 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     .show(ui, |ui| {
                         for row in &section.rows {
                             ui.label(&row.label);
-                            if ui
-                                .add(egui::Label::new(&row.value).sense(egui::Sense::click()))
-                                .on_hover_text("Click to copy this value")
-                                .clicked()
+                            let value =
+                                ui.add(egui::Label::new(&row.value).sense(egui::Sense::click()));
+                            if crate::ui_help::meta(
+                                ui,
+                                value,
+                                crate::ui_help::more::ids::MEASURE_COPY_VALUE,
+                            )
+                            .clicked()
                             {
                                 ui.ctx().copy_text(row.value.clone());
                             }
@@ -539,12 +539,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     });
                 ui.add_space(6.0);
             }
-            if !sections.is_empty()
-                && ui
-                    .button(format!("{} Copy all values", icons::COPY))
-                    .on_hover_text("Copy everything shown here")
-                    .clicked()
-            {
+            let copy_all = (!sections.is_empty())
+                .then(|| ui.button(format!("{} Copy all values", icons::COPY)))
+                .map(|b| crate::ui_help::meta(ui, b, crate::ui_help::more::ids::MEASURE_COPY_ALL));
+            if copy_all.is_some_and(|b| b.clicked()) {
                 ui.ctx().copy_text(all_text(&sections));
             }
         });

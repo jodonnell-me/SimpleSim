@@ -16,7 +16,7 @@ use simplesim_core::{
 
 use super::face_group;
 use super::fixture_kinds::tidy;
-use super::{Click, Verdict, header, load_names, next_name, value_of};
+use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 
 /// The note under the connection choice.
 pub const CONNECTION_NOTE: &str = "Rigid: the picked faces move together with the point and \
@@ -196,7 +196,7 @@ impl RemoteEditor {
 
 /// Draws the editor: OK / Cancel, the name, the values, the connection, the faces.
 pub fn draw(editor: &mut RemoteEditor, project: &Project, ui: &mut Ui, verdict: &Verdict) -> Click {
-    let click = header(ui, "Remote load / mass", verdict);
+    let click = header(ui, "Remote load / mass", verdict, HelpArea::Loads);
     let u = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {

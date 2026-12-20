@@ -241,9 +241,8 @@ fn point_row(ui: &mut Ui, label: &str, text: &mut [String; 3], units: DisplayUni
             ui.add(egui::TextEdit::singleline(t).desired_width(70.0));
         }
         ui.label(units.unit_label(Quantity::Length));
-        pick = ui
-            .button("Pick on part")
-            .on_hover_text("Then click the part in the 3D view")
+        let pick_button = ui.button("Pick on part");
+        pick = crate::ui_help::meta(ui, pick_button, crate::ui_help::more::ids::DIAGRAM_PICK)
             .clicked();
     });
     pick

@@ -8,6 +8,15 @@ All notable user-visible changes. Newest first.
   has a choice above it: **Largest values** or **Most negative values**. Before, the list held
   only the largest values and sent you to the Min pin. The choice is not saved. The factor of
   safety and the plots that are never negative keep their list as before.
+- **Plot menu fits the study.** The Plot menu, the shortcut box (S) and its search now list only
+  the plots that fit the study: no hoop, radial, axial or u / v stress in a 3D study, and no
+  stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already
+  did this.)
+- The "Studies" heading at the bottom is no longer cut at the top.
+- **Tooltips in more places.** The set-up editors (OK, Cancel, remove, the 2D shape and mesh
+  choices), the face menu, Measure, the Compare bar, the Materials tab, the Diagram window and
+  the small buttons in the Results tab now follow the Tooltips switch in Settings and show
+  "F1: learn more" with their help page. A greyed button still says why it is greyed.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

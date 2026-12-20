@@ -76,7 +76,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if here_button(
         ui,
         "Add fixture here",
-        "Open the fixed support with this face picked",
+        crate::ui_help::more::ids::FACE_ADD_FIXTURE,
         &fixture,
     ) {
         ui.close();
@@ -88,7 +88,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if here_button(
         ui,
         "Add load here",
-        "Open the force editor with this face picked",
+        crate::ui_help::more::ids::FACE_ADD_LOAD,
         &load,
     ) {
         ui.close();
@@ -104,7 +104,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if here_button(
         ui,
         "Measure",
-        "Open the Measure tool and click faces, edges or corners",
+        crate::ui_help::more::ids::FACE_MEASURE,
         &measure,
     ) {
         ui.close();
@@ -133,7 +133,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if here_button(
         ui,
         "New face group with this face",
-        "Open the face group editor with this face picked",
+        crate::ui_help::more::ids::FACE_NEW_GROUP,
         &group,
     ) {
         ui.close();
@@ -148,11 +148,9 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
 
     ui.separator();
     let editing = app.setup.editor.is_some();
-    if ui
-        .add_enabled(editing, Button::new("Hide"))
-        .on_hover_text(
-            "Hide this face while you pick. Hidden faces come back when the editor closes.",
-        )
+    let hide = ui.add_enabled(editing, Button::new("Hide"));
+    let hide = crate::ui_help::meta(ui, hide, crate::ui_help::more::ids::FACE_HIDE);
+    if hide
         .on_disabled_hover_text("Hiding works while a fixture, load or face group is being set up")
         .clicked()
     {
@@ -189,9 +187,17 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
 
 /// One "here" button: enabled when `state` is Ok, otherwise greyed with its reason. True
 /// when clicked.
-fn here_button(ui: &mut Ui, label: &str, hint: &str, state: &Result<(), String>) -> bool {
+fn here_button(
+    ui: &mut Ui,
+    label: &str,
+    id: crate::ui_help::UiId,
+    state: &Result<(), String>,
+) -> bool {
     match state {
-        Ok(()) => ui.button(label).on_hover_text(hint).clicked(),
+        Ok(()) => {
+            let button = ui.button(label);
+            crate::ui_help::meta(ui, button, id).clicked()
+        }
         Err(reason) => {
             ui.add_enabled(false, Button::new(label))
                 .on_disabled_hover_text(reason.as_str());

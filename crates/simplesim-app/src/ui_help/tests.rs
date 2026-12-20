@@ -51,7 +51,8 @@ fn frame(
 #[test]
 fn every_id_has_a_tooltip_and_every_help_page_exists() {
     assert!(TABLE.len() > 100);
-    for entry in TABLE {
+    assert!(more::TABLE.len() > 40);
+    for entry in all() {
         assert!(!entry.id.is_empty());
         assert!(
             !entry.tooltip.trim().is_empty(),
@@ -68,7 +69,7 @@ fn every_id_has_a_tooltip_and_every_help_page_exists() {
             );
         }
     }
-    let mut ids: Vec<&str> = TABLE.iter().map(|e| e.id).collect();
+    let mut ids: Vec<&str> = all().map(|e| e.id).collect();
     ids.sort_unstable();
     let before = ids.len();
     ids.dedup();
@@ -156,7 +157,7 @@ fn a_tooltip_ends_with_learn_more_only_when_there_is_a_page() {
 
 #[test]
 fn with_tooltips_off_there_is_no_tooltip() {
-    for entry in TABLE {
+    for entry in all() {
         assert_eq!(tooltip_text(entry.id, None, false), None, "{}", entry.id);
         assert!(tooltip_text(entry.id, None, true).is_some(), "{}", entry.id);
     }

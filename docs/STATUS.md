@@ -46,6 +46,26 @@ was copied into a process another test started); fake windows in the bridge test
 probe without counting it.
 
 M9 #243 (hot spots, largest or most negative): `results::hot_spots::{offers_choice, effective_extreme}` and `HotState::chosen: Option<Extreme>` (view setting, not saved, not a command); `hot_spots::list` takes the `Extreme`; `signed_hint` is gone (the choice replaces it); `ResultsPanel::hot_extreme`. The list cache key holds the end. Choosing the other end clears the pin (its row number would point at another place). Plots that never go negative and the factor of safety ignore the choice. P3 and E3 now offer it too (their default end is still the most negative). The AI subject (`agent::ask`) follows the end shown. MCP `hot_spots` (`smallest`) and the CLI already had the choice; their defaults are unchanged. UI ids `results.hot-largest`, `results.hot-negative`; hook word `negative` for `SIMPLESIM_RESULTS_TAB`. Picture `docs/screenshots/m9-hot-spots-negative.png`. Tests: `layout::results_extra` (real clicks through the registered button anchors) and `results::hot_spots`.
+M9 #241 (Plot menu fits the study): `SimpleSimApp::plot_dimension()` (kind of the latest results,
+else of the active study) feeds `toolbar::items_for(items, mode, dimension)` / `toolbar::fits_study`
+and `shortcut_box::{commands_in, matches, pinned}(.., dimension)`; the rule is `Plot::applies_to`
+(no new list). Simple-mode hiding and the "More in Advanced mode" note are unchanged. The Studies
+heading has 4 points of room above it (`study_manager::show`). Tests: `layout/toolbar/plot_menu_tests.rs`
+(real pointer click on Plot, drawn text read back), `results_tab` tick-list test. Pictures:
+`docs/screenshots/m9-plot-menu-3d.png`, `m9-studies-heading.png`. Open: the heading test checks
+a margin (the cut shows only with the real window's layout), not the cut itself.
+
+M9 #242 (tooltips everywhere): the table entries for the set-up editors, face menu, Measure, Compare
+bar, Materials tab, Diagram window and Results-tab small buttons are in `ui_help/more.rs`
+(`more::TABLE`, ids in `more::ids`); `ui_help::info` and the new `ui_help::all()` look in both
+tables. `editors::header(ui, title, verdict, HelpArea)` takes the help area (OK opens that
+page with F1; `HelpArea::ok_id`). State-dependent texts use `meta_text` (2D mesh elements,
+2D "Re-run at high quality"). Tests: `ui_help/tooltip_tests.rs` (real hover + F1 over the Force
+editor's OK, a Compare-bar button and the Results-tab "More" button; tooltips off; a scan
+that fails if an `on_hover_text` call returns in those files, with an allow-list of 7 data texts:
+property hints, graph note and read-out, a material's source, the safety-criterion hints).
+Picture: `docs/screenshots/m9-editor-tooltip.png`. Open: buttons that never had a hover text
+(for example Fewer in the hot spots, most editor radio buttons) are not in the table yet.
 
 M9 #246 (section view details): pins: `results::maxmin::is_cut_away(results, node, deform,
 section)` and `maxmin::visible_pins(pins, results, deform, section)`; `maxmin::draw` and

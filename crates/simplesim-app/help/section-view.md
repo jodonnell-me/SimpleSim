@@ -15,11 +15,15 @@ Click **Section** in the row of buttons at the top of the 3D view. A small panel
 
 ## Without results
 
-A part without results is cut by the display. The cut face has a flat blue-grey colour.
+A part without results is cut by the display. The cut face has a flat blue-grey colour. In the **Wireframe** style the part stays see-through, and the cut face is still drawn.
 
 ## With results
 
 The finite element mesh is cut. The cut face shows the colours of the plot. Click the cut face to read the value at the exact point you clicked. Moving the slider only redraws the cut face, so it stays smooth on big models.
+
+In the **Mesh** style, the cut face also shows the mesh lines, where the plane cuts the elements.
+
+A **Max/min** pin or a **Hot spots** pin is hidden while the section cuts away its point. It comes back when you turn the section off. The Results tab still lists the value.
 
 ## Picking while the cut is on
 

@@ -41,6 +41,8 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
 first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and
 an error estimate plot. Before building, ask the owner multiple-choice questions.
 
+**0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
+
 **README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
 download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the
 end. `RELEASE-NOTES.md` is the plain-English 0.9.0 test-release note (what it does, what is new, the

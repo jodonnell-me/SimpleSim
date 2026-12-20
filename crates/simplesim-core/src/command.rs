@@ -480,8 +480,8 @@ impl Command {
             } => format!(
                 "Link the {} of {} to {}",
                 cell.noun(),
-                l(to_study.0),
-                l(from_study.0)
+                l(from_study.0),
+                l(to_study.0)
             ),
             Self::CopyCell {
                 from_study,

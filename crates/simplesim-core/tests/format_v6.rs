@@ -84,7 +84,12 @@ fn linking_records_the_direction_given_and_undo_redo_keep_it() {
     let (mut s, ids) = world();
     let before = s.project().links.clone();
     // Dragged from C, dropped on A: the arrow points C -> A, not by study order.
-    s.apply(link(ids[2], ids[0], CellKind::Material)).unwrap();
+    let outcome = s.apply(link(ids[2], ids[0], CellKind::Material)).unwrap();
+    // The undo label reads in the arrow's direction.
+    assert_eq!(
+        outcome.description,
+        "Link the material of study 'C' to study 'A'"
+    );
     let after = s.project().links.clone();
     assert_eq!(
         links_of(s.project(), CellKind::Material),

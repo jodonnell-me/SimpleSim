@@ -14,9 +14,9 @@ use simplesim_core::{CellKind, CellLink, Project, StudyId};
 
 /// The link colours as (light mode, dark mode) pairs, `COLOUR_COUNT` of them.
 ///
-/// The hues follow the colour-blind-safe set of Okabe and Ito ("Color Universal Design",
-/// 2008: orange, sky blue, bluish green, yellow, blue, vermillion, reddish purple, and
-/// black, here grey) — source to be checked. Each hue has a darker shade for light mode
+/// The hues follow the colour-blind-safe set of Okabe & Ito, "Color Universal Design",
+/// 2008 (orange, sky blue, bluish green, yellow, blue, vermillion, reddish purple, and
+/// black, here grey). Each hue has a darker shade for light mode
 /// and a lighter one for dark mode, so every colour keeps a contrast of at least 3:1 (the
 /// WCAG figure for lines and shapes) on the panel and on an active study's green fill in
 /// both modes; the test below checks that, and that the eight shades of one mode stay

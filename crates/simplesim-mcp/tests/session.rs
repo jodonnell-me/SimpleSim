@@ -604,8 +604,8 @@ fn inches_and_pounds_are_converted_at_the_edge() {
     let loads = &project.load_cell(study.load_cell).unwrap().loads;
     let pressure = loads
         .iter()
-        .find_map(|l| match l.kind {
-            simplesim_core::LoadKind::Pressure { value } => Some(value),
+        .find_map(|l| match &l.kind {
+            simplesim_core::LoadKind::Pressure { value } => value.constant(),
             _ => None,
         })
         .unwrap();

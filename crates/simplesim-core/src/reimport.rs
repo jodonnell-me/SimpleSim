@@ -34,8 +34,9 @@
 //! `ReplacePartGeometry` applies the same match.
 
 use crate::command::{CommandError, SectionEdges};
-use crate::geom::Vec3;
-use crate::ids::{FaceId, PartEdgeId, PartId, SectionId, StudyId};
+use crate::coords::CsDefinition;
+use crate::geom::{Axis, Vec3};
+use crate::ids::{FaceId, LoadId, PartEdgeId, PartId, SectionId, StudyId};
 use crate::model::*;
 use crate::units::Quantity;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -438,6 +439,10 @@ pub struct ReimportReport {
     /// `simplesim_mesh::reimport_sections`). When not empty, these lines replace the
     /// generic "keeps the 2D shape" lines.
     pub kept_reasons: Vec<String>,
+    /// Coordinate systems made from a face and an edge, and centrifugal loads spinning
+    /// about a face or edge, whose face or edge is gone: plain-English lines. They keep
+    /// their axes (as three points, or as a typed line).
+    pub picks_kept: Vec<String>,
 }
 
 impl ReimportReport {
@@ -447,6 +452,7 @@ impl ReimportReport {
             && self.edges_changed.is_empty()
             && self.sections_to_plane.is_empty()
             && self.orientations_kept.is_empty()
+            && self.picks_kept.is_empty()
     }
 
     /// The report as plain-English lines, for the app dialog and the command line.
@@ -515,6 +521,7 @@ impl ReimportReport {
                  It keeps the same direction; pick a face again to change it."
             ));
         }
+        out.extend(self.picks_kept.iter().cloned());
         out.extend(self.kept_reasons.iter().cloned());
         for s in self
             .sections_kept
@@ -617,7 +624,8 @@ pub fn plan(
     let old = project.part(part)?;
     let matching = match_faces(&old.faces, new_faces);
     let lists = edge_lists(project, part);
-    let used: Vec<PartEdgeId> = lists.iter().flat_map(|(_, e)| e.iter().copied()).collect();
+    let mut used: Vec<PartEdgeId> = lists.iter().flat_map(|(_, e)| e.iter().copied()).collect();
+    used.extend(picked_edges(project, part));
     let edge_matching = edge_match_for(old, new_step, new_edges, &used);
     let edges_changed = lists
         .into_iter()
@@ -676,6 +684,7 @@ pub fn plan(
         })
         .map(|c| c.name.clone())
         .collect();
+    let picks_kept = picks_kept(project, part, &matching, &edge_matching);
     Some(ReimportReport {
         orientations_kept,
         part_name: old.name.clone(),
@@ -687,6 +696,7 @@ pub fn plan(
         sections_to_plane,
         sections_kept,
         kept_reasons: Vec::new(),
+        picks_kept,
     })
 }
 
@@ -811,10 +821,11 @@ pub(crate) fn replace_part_geometry(
         || old.faces.as_slice() != faces
         || old.edges.as_slice() != edges;
     let m = match_faces(&old.faces, faces);
-    let used: Vec<PartEdgeId> = edge_lists(p, part)
+    let mut used: Vec<PartEdgeId> = edge_lists(p, part)
         .into_iter()
         .flat_map(|(_, e)| e)
         .collect();
+    used.extend(picked_edges(p, part));
     let em = edge_match_for(&old, step, edges, &used);
 
     // Face lists: keep the faces found, under their new ids.
@@ -867,10 +878,77 @@ pub(crate) fn replace_part_geometry(
         }
     }
 
+    // Spin axes picked on the part, as they are before the change (a lost face or edge
+    // keeps this axis as a typed line).
+    let old_spin: Vec<(LoadId, Option<Axis>)> = spin_loads(p, part)
+        .into_iter()
+        .map(|(id, axis)| (id, crate::coords::spin_axis(p, &axis).ok()))
+        .collect();
+
     if let Some(target) = p.part_mut(part) {
         target.step = step.clone();
         target.faces = Arc::new(faces.to_vec());
         target.edges = Arc::new(edges.to_vec());
+    }
+
+    let mut moved_systems = Vec::new();
+    for i in 0..p.coordinate_systems.len() {
+        let CsDefinition::FaceEdge {
+            part: on,
+            face,
+            edge,
+        } = p.coordinate_systems[i].definition
+        else {
+            continue;
+        };
+        if on != part {
+            continue;
+        }
+        let before = p.coordinate_systems[i].frame;
+        let followed = match (m.new_id(face), em.new_id(edge)) {
+            (Some(face), Some(edge)) => {
+                let def = CsDefinition::FaceEdge { part, face, edge };
+                crate::coords::resolve(p, &def).ok().map(|f| (def, f))
+            }
+            _ => None,
+        };
+        let (definition, frame) = followed.unwrap_or_else(|| (three_points(&before), before));
+        if frame != before {
+            moved_systems.push(p.coordinate_systems[i].id);
+        }
+        p.coordinate_systems[i].definition = definition;
+        p.coordinate_systems[i].frame = frame;
+    }
+    let mut moved_loads = Vec::new();
+    for (id, old_axis) in &old_spin {
+        let mut now = None;
+        if let Some(load) = p
+            .load_cells
+            .iter_mut()
+            .flat_map(|c| c.loads.iter_mut())
+            .find(|l| l.id == *id)
+            && let LoadKind::Centrifugal { axis, .. } = &mut load.kind
+        {
+            let mapped = match axis {
+                SpinAxis::Face { face, .. } => {
+                    m.new_id(*face).map(|face| SpinAxis::Face { part, face })
+                }
+                SpinAxis::Edge { edge, .. } => {
+                    em.new_id(*edge).map(|edge| SpinAxis::Edge { part, edge })
+                }
+                _ => None,
+            };
+            match (mapped, old_axis) {
+                (Some(a), _) => *axis = a,
+                (None, Some(line)) => *axis = SpinAxis::Line { axis: *line },
+                (None, None) => {}
+            }
+            now = Some(axis.clone());
+        }
+        let resolved = now.and_then(|a| crate::coords::spin_axis(p, &a).ok());
+        if resolved != *old_axis {
+            moved_loads.push(*id);
+        }
     }
 
     // Material directions picked on a face follow the face; if it is gone they keep
@@ -930,9 +1008,98 @@ pub(crate) fn replace_part_geometry(
             s.part == Some(part)
                 || s.section.is_some_and(|x| part_sections.contains(&x))
                 || direction_cells.contains(&s.material_cell)
+                || moved_systems
+                    .iter()
+                    .any(|cs| crate::command::studies_using_system(p, *cs).contains(&s.id))
+                || p.load_cell(s.load_cell)
+                    .is_some_and(|c| c.loads.iter().any(|l| moved_loads.contains(&l.id)))
         })
         .map(|s| s.id)
         .collect())
+}
+
+/// CAD edges of `part` picked by coordinate systems (face + edge) and centrifugal spin
+/// axes, so the edge match covers them.
+fn picked_edges(p: &Project, part: PartId) -> Vec<PartEdgeId> {
+    let mut out: Vec<PartEdgeId> = p
+        .coordinate_systems
+        .iter()
+        .filter_map(|c| match c.definition {
+            CsDefinition::FaceEdge { part: on, edge, .. } if on == part => Some(edge),
+            _ => None,
+        })
+        .collect();
+    out.extend(
+        spin_loads(p, part)
+            .into_iter()
+            .filter_map(|(_, a)| match a {
+                SpinAxis::Edge { edge, .. } => Some(edge),
+                _ => None,
+            }),
+    );
+    out
+}
+
+/// Centrifugal loads whose spin axis is a face or edge of `part`, with that axis.
+fn spin_loads(p: &Project, part: PartId) -> Vec<(LoadId, SpinAxis)> {
+    let mut out = Vec::new();
+    for c in &p.load_cells {
+        for l in &c.loads {
+            if let LoadKind::Centrifugal { axis, .. } = &l.kind
+                && let SpinAxis::Face { part: on, .. } | SpinAxis::Edge { part: on, .. } = axis
+                && *on == part
+            {
+                out.push((l.id, axis.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A three-point definition that gives exactly `frame` (origin, origin + x, origin + y).
+fn three_points(frame: &crate::coords::Frame) -> CsDefinition {
+    let plus = |a: Vec3, b: Vec3| Vec3::new(a.x + b.x, a.y + b.y, a.z + b.z);
+    CsDefinition::ThreePoints {
+        origin: frame.origin,
+        x_point: plus(frame.origin, frame.x),
+        xy_point: plus(frame.origin, frame.y),
+    }
+}
+
+/// The lines of [`ReimportReport::picks_kept`].
+fn picks_kept(p: &Project, part: PartId, m: &FaceMatch, em: &EdgeMatch) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in &p.coordinate_systems {
+        if let CsDefinition::FaceEdge {
+            part: on,
+            face,
+            edge,
+        } = c.definition
+            && on == part
+            && (m.new_id(face).is_none() || em.new_id(edge).is_none())
+        {
+            out.push(format!(
+                "Coordinate system '{}' was made from a face or edge that is gone. It keeps \
+                 its axes, now as three typed points.",
+                c.name
+            ));
+        }
+    }
+    for (id, axis) in spin_loads(p, part) {
+        let lost = match axis {
+            SpinAxis::Face { face, .. } => m.new_id(face).is_none(),
+            SpinAxis::Edge { edge, .. } => em.new_id(edge).is_none(),
+            _ => false,
+        };
+        if lost {
+            let name = p.name_of(id.0).unwrap_or("?");
+            out.push(format!(
+                "Load '{name}' spins about a face or edge that is gone. It keeps the same \
+                 axis, now as a typed line."
+            ));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

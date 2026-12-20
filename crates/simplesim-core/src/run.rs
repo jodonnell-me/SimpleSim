@@ -4,7 +4,10 @@
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
 use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
-use crate::model::{Dimension, Project, Section, Target};
+use crate::model::{
+    Dimension, Fixture, FixtureKind, ForceDirection, Load, LoadKind, Magnitude, Project, Section,
+    Target,
+};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -974,6 +977,10 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         mesh: &'a crate::model::MeshSettings,
         fixtures: Vec<(TargetKey<'a>, &'a crate::model::FixtureKind)>,
         loads: Vec<(TargetKey<'a>, &'a crate::model::LoadKind)>,
+        // The frames of the coordinate systems the fixtures and loads name (format
+        // version 7), so changing a system changes the hash. Left out when none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        systems: Vec<(u64, crate::coords::Frame)>,
     }
     let s = project.study(study)?;
     let material_cell = project.material_cell(s.material_cell);
@@ -1004,7 +1011,28 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         sec.name.clear();
         sec
     });
+    let mut used: Vec<crate::ids::CsId> = Vec::new();
+    if let Some(c) = project.fixture_cell(s.fixture_cell) {
+        used.extend(
+            c.fixtures
+                .iter()
+                .filter(|f| !f.suppressed)
+                .filter_map(|f| crate::command::fixture_system(&f.kind)),
+        );
+    }
+    if let Some(c) = project.load_cell(s.load_cell) {
+        for l in c.loads.iter().filter(|l| !l.suppressed) {
+            used.extend(crate::command::load_systems(&l.kind));
+        }
+    }
+    used.sort();
+    used.dedup();
+    let systems = used
+        .into_iter()
+        .filter_map(|id| project.coordinate_system(id).map(|c| (id.0, c.frame)))
+        .collect();
     let inputs = Inputs {
+        systems,
         dimension: &s.dimension,
         section: section.as_ref(),
         solver: &s.solver_settings,
@@ -1033,6 +1061,52 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     };
     let json = serde_json::to_vec(&inputs).ok()?;
     Some(format!("{:x}", Sha256::digest(&json)))
+}
+
+/// The first unsuppressed fixture or load that uses a part of file format 7 the solver
+/// cannot solve yet, as a plain-English message (issues #300 and #301 add them). The
+/// solver refuses such a run with this message, so a study never runs with a load or
+/// fixture silently left out or changed. `None` when everything can be solved.
+pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
+    for f in fixtures.iter().filter(|f| !f.suppressed) {
+        let why = match &f.kind {
+            FixtureKind::Cylindrical { .. } => Some("cylindrical fixtures are not solved yet"),
+            FixtureKind::Displacement {
+                system: Some(_), ..
+            } => Some("a set movement along a local coordinate system is not solved yet"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            return Some(format!(
+                "Fixture '{}': {why}. Suppress it to run the study.",
+                f.name
+            ));
+        }
+    }
+    for l in loads.iter().filter(|l| !l.suppressed) {
+        let why = match &l.kind {
+            LoadKind::Centrifugal { .. } => Some("centrifugal loads are not solved yet"),
+            LoadKind::ForcePerArea { .. } => Some("force per area loads are not solved yet"),
+            LoadKind::Pressure {
+                value: Magnitude::Equation { .. },
+            } => Some("a pressure given by an equation is not solved yet"),
+            LoadKind::Force {
+                direction:
+                    ForceDirection::Vector {
+                        system: Some(_), ..
+                    },
+                ..
+            } => Some("a force along a local coordinate system is not solved yet"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            return Some(format!(
+                "Load '{}': {why}. Suppress it to run the study.",
+                l.name
+            ));
+        }
+    }
+    None
 }
 
 /// Stage of a run, for the progress strip.

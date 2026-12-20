@@ -186,7 +186,9 @@ fn set_up_edges(
         study: study_id,
         name: "Pressure 1".into(),
         target: on(right),
-        kind: LoadKind::Pressure { value: 10.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(10.0),
+        },
     })?;
     Ok(top.into_iter().collect())
 }

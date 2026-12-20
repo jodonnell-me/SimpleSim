@@ -112,7 +112,9 @@ fn setup() -> Setup {
             study,
             name: "Pressure 1".into(),
             target: Target::Faces { part, faces: holes },
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         })
         .unwrap()
         .created[0],
@@ -427,7 +429,9 @@ fn a_section_whose_used_edge_is_lost_keeps_its_old_shape_with_a_reason() {
             section: sec,
             edges: vec![edge_at_x(&old_edges, 42.0)],
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     let bytes = plate_step(Some(55.0));

@@ -56,6 +56,7 @@ impl Project {
         for s in &self.studies {
             self.check_study(s, &mut out);
         }
+        self.check_format7(&mut out);
         out.into_iter().map(|message| Problem { message }).collect()
     }
 
@@ -100,6 +101,25 @@ impl Project {
                 }
             }
         }
+        for c in &self.fixture_cells {
+            for f in c.fixtures.iter().filter(|f| !f.suppressed) {
+                if let FixtureKind::Cylindrical {
+                    radial: Movement::Free,
+                    tangential: Movement::Free,
+                    axial: Movement::Free,
+                } = f.kind
+                {
+                    out.push(format!(
+                        "Fixture '{}' holds nothing: every direction is free. Set at least one \
+                         direction to Fixed or a movement, or delete it.",
+                        f.name
+                    ));
+                }
+            }
+        }
+        for d in &self.design_studies {
+            out.extend(crate::design::warnings(self, d));
+        }
         for c in &self.material_cells {
             if let OrientationSource::Face { face: None, .. } = c.orientation.source {
                 out.push(format!(
@@ -130,7 +150,9 @@ impl Project {
             load_cells,
             sections,
             edge_groups,
-            studies
+            studies,
+            coordinate_systems,
+            design_studies
         );
         for c in &self.fixture_cells {
             all.extend(c.fixtures.iter().map(|f| (f.id.0, f.name.as_str())));
@@ -506,6 +528,12 @@ impl Project {
                         f.name
                     ));
                 }
+                if two_d && matches!(f.kind, FixtureKind::Cylindrical { .. }) {
+                    out.push(format!(
+                        "Fixture '{}' is a cylindrical fixture, which only works in 3D, but study '{name}' is 2D.",
+                        f.name
+                    ));
+                }
             }
         }
         if let Some(c) = loads {
@@ -513,7 +541,7 @@ impl Project {
                 self.check_dimension(&l.target, &l.name, "Load", name, two_d, kind, out);
                 self.check_target_section(&l.target, &l.name, "Load", name, study_section, out);
                 if let Some(sec) = study_section {
-                    check_2d_load(l, sec, name, s.dimension, out);
+                    check_2d_load(self, l, sec, name, s.dimension, out);
                 }
                 if two_d
                     && matches!(
@@ -607,6 +635,9 @@ pub fn edge_kind_problem(kind: &FixtureKind) -> Option<&'static str> {
         FixtureKind::Elastic { .. } => Some(
             "an elastic support has a stiffness per area, so it needs faces. On edges use Fixed or Set movement.",
         ),
+        FixtureKind::Cylindrical { .. } => Some(
+            "a cylindrical fixture holds a round face about its axis, so it needs faces. On edges use Fixed or Set movement.",
+        ),
     }
 }
 
@@ -631,15 +662,29 @@ fn unknown_edges(sec: &Section, edges: &[EdgeId]) -> Vec<u32> {
 
 /// 2D load rules: a force vector lies in the section plane; in axisymmetric studies
 /// gravity acts along the symmetry axis (`axes.v`).
-fn check_2d_load(l: &Load, sec: &Section, study: &str, dim: Dimension, out: &mut Vec<String>) {
+fn check_2d_load(
+    p: &Project,
+    l: &Load,
+    sec: &Section,
+    study: &str,
+    dim: Dimension,
+    out: &mut Vec<String>,
+) {
     let Some(n) = sec.axes.u.cross(sec.axes.v).normalized() else {
         return;
     };
+    // A force given along a local system's axes, in global components (an unknown
+    // system is reported elsewhere).
+    let global_force = |force: &Vec3, system: &Option<crate::ids::CsId>| {
+        crate::coords::frame_of(p, *system).map(|f| f.vector_to_global(*force))
+    };
     match &l.kind {
         LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector { force, system },
             ..
-        } if force.dot(n).abs() > DIRECTION_TOLERANCE * force.length() => {
+        } if global_force(force, system)
+            .is_some_and(|g| g.dot(n).abs() > DIRECTION_TOLERANCE * g.length()) =>
+        {
             out.push(format!(
                 "Load '{}' points out of the section plane. In 2D study '{study}' a force must lie in the section plane.",
                 l.name
@@ -663,4 +708,234 @@ fn check_2d_load(l: &Load, sec: &Section, study: &str, dim: Dimension, out: &mut
 /// True for a finite number above zero (rejects NaN and infinity too).
 fn positive(x: f64) -> bool {
     x.is_finite() && x > 0.0
+}
+
+impl Project {
+    /// Checks of the parts added in file format version 7: coordinate systems, the
+    /// equations and coordinate systems named by loads and fixtures, centrifugal loads,
+    /// cylindrical fixtures, design studies and the report's plots.
+    fn check_format7(&self, out: &mut Vec<String>) {
+        for c in &self.coordinate_systems {
+            for why in c.frame.problems() {
+                out.push(format!("Coordinate system '{}': {why}.", c.name));
+            }
+            if let crate::coords::CsDefinition::FaceEdge { part, face, edge } = &c.definition {
+                match self.part(*part) {
+                    None => out.push(format!(
+                        "Coordinate system '{}' uses part {part}, which does not exist.",
+                        c.name
+                    )),
+                    Some(p) => {
+                        if !p.faces.is_empty() && !p.faces.iter().any(|f| f.id == *face) {
+                            out.push(format!(
+                                "Coordinate system '{}' uses face {}, which is not on part '{}'.",
+                                c.name, face.0, p.name
+                            ));
+                        }
+                        if !p.edges.is_empty() && p.edge(*edge).is_none() {
+                            out.push(format!(
+                                "Coordinate system '{}' uses edge {}, which is not on part '{}'.",
+                                c.name, edge.0, p.name
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let system_missing = |who: &str, cs: crate::ids::CsId, out: &mut Vec<String>| {
+            if self.coordinate_system(cs).is_none() {
+                out.push(format!(
+                    "{who} uses coordinate system {cs}, which does not exist."
+                ));
+            }
+        };
+        for c in &self.load_cells {
+            for l in &c.loads {
+                let who = format!("Load '{}'", l.name);
+                for cs in crate::command::load_systems(&l.kind) {
+                    system_missing(&who, cs, out);
+                }
+                self.check_load_kind(l, &who, out);
+            }
+        }
+        for c in &self.fixture_cells {
+            for f in &c.fixtures {
+                let who = format!("Fixture '{}'", f.name);
+                if let Some(cs) = crate::command::fixture_system(&f.kind) {
+                    system_missing(&who, cs, out);
+                }
+                if let FixtureKind::Cylindrical {
+                    radial,
+                    tangential,
+                    axial,
+                } = &f.kind
+                {
+                    self.check_cylindrical(f, &who, [radial, tangential, axial], out);
+                }
+            }
+        }
+        for d in &self.design_studies {
+            let who = format!("Design study '{}'", d.name);
+            if self.study(d.study).is_none() {
+                out.push(format!(
+                    "{who} uses study {}, which does not exist.",
+                    d.study
+                ));
+            }
+            if let Some(why) = crate::design::values_problem(&d.parameter, &d.values) {
+                out.push(format!("{who}: {why}."));
+            } else {
+                let values = crate::design::expand(&d.values);
+                let same = d.table.len() == values.len()
+                    && d.table.iter().zip(&values).all(|(r, v)| r.value == *v);
+                if !same {
+                    out.push(format!(
+                        "{who}: its table does not match its values (one row per value, in order)."
+                    ));
+                }
+            }
+        }
+        for plot in &self.report.plots {
+            if let crate::report::ReportPlot::Component { component } = plot {
+                if let Some(why) = component.problem() {
+                    out.push(format!("A plot of the report is not possible: {why}."));
+                }
+                if let Some(cs) = component.system {
+                    system_missing("A plot of the report", cs, out);
+                }
+            }
+        }
+    }
+
+    /// Checks the values of a load kind added in format version 7 (and a pressure's
+    /// equation).
+    fn check_load_kind(&self, l: &Load, who: &str, out: &mut Vec<String>) {
+        match &l.kind {
+            LoadKind::Pressure { value } => {
+                if let Err(why) = value.check() {
+                    out.push(format!("{who}: {}", sentence(&why)));
+                }
+            }
+            LoadKind::ForcePerArea { value, direction } => {
+                if let Err(why) = value.check() {
+                    out.push(format!("{who}: {}", sentence(&why)));
+                }
+                if let AreaDirection::Vector { direction, .. } = direction
+                    && direction.normalized().is_none()
+                {
+                    out.push(format!("{who} needs a direction (it is zero)."));
+                }
+                if matches!(l.target, Target::Body) {
+                    out.push(format!(
+                        "{who} is a force per area, so it needs faces (3D) or edges (2D)."
+                    ));
+                }
+            }
+            LoadKind::Centrifugal {
+                rpm,
+                axis,
+                angular_acceleration,
+            } => {
+                if !rpm.is_finite() || !angular_acceleration.is_finite() {
+                    out.push(format!(
+                        "{who}: the speed and the angular acceleration must be numbers."
+                    ));
+                }
+                if !matches!(l.target, Target::Body) {
+                    out.push(format!(
+                        "{who} is a centrifugal load, which acts on the whole part."
+                    ));
+                }
+                // A face or edge axis is checked when the part's faces or edges are
+                // known (an older file may not know its edges).
+                let known = match axis {
+                    SpinAxis::Face { part, .. } => {
+                        self.part(*part).is_none_or(|p| !p.faces.is_empty())
+                    }
+                    SpinAxis::Edge { part, .. } => {
+                        self.part(*part).is_none_or(|p| !p.edges.is_empty())
+                    }
+                    SpinAxis::System { .. } => false, // reported as a missing system
+                    SpinAxis::Global { .. } | SpinAxis::Line { .. } => true,
+                };
+                if known && let Err(why) = crate::coords::spin_axis(self, axis) {
+                    out.push(format!("{who}: the spin axis is not right. {why}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A cylindrical fixture is on round faces (cylinders) sharing one axis, and its
+    /// given movements are numbers.
+    fn check_cylindrical(
+        &self,
+        f: &Fixture,
+        who: &str,
+        moves: [&Movement; 3],
+        out: &mut Vec<String>,
+    ) {
+        if moves
+            .iter()
+            .any(|m| matches!(m, Movement::Given { value } if !value.is_finite()))
+        {
+            out.push(format!("{who}: a given movement must be a number."));
+        }
+        let (part, ids) = match &f.target {
+            Target::Faces { part, faces } => (*part, faces.clone()),
+            Target::FaceGroup { group } => match self.face_group(*group) {
+                Some(g) => (g.part, g.faces.clone()),
+                None => return, // reported as a missing group
+            },
+            Target::PartEdges { .. } => return, // reported by edge_kind_problem
+            _ => {
+                out.push(format!(
+                    "{who} is a cylindrical fixture, so it needs round faces."
+                ));
+                return;
+            }
+        };
+        let Some(p) = self.part(part) else { return };
+        if p.faces.is_empty() || ids.is_empty() {
+            return; // faces not known, or "needs faces" (a warning)
+        }
+        let faces: Vec<&Face> = ids
+            .iter()
+            .filter_map(|id| p.faces.iter().find(|x| x.id == *id))
+            .collect();
+        if faces.len() != ids.len() {
+            return; // an unknown face is reported elsewhere
+        }
+        let size = part_size(&p.faces);
+        if let Err(why) = crate::coords::round_faces_axis(&faces, size) {
+            out.push(format!("{who} is a cylindrical fixture. {why}"));
+        }
+    }
+}
+
+/// The size of a part (mm) from its faces' centres: the largest side of the box around
+/// them, at least 1.
+fn part_size(faces: &[Face]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for f in faces {
+        for (k, c) in f.centroid.to_array().into_iter().enumerate() {
+            lo[k] = lo[k].min(c);
+            hi[k] = hi[k].max(c);
+        }
+    }
+    (0..3).map(|k| hi[k] - lo[k]).fold(1.0_f64, f64::max)
+}
+
+/// `why` as a sentence: a capital first letter and a full stop.
+fn sentence(why: &str) -> String {
+    let mut c = why.chars();
+    let mut out = match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    };
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
 }

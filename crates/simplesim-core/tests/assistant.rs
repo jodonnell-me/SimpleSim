@@ -65,6 +65,7 @@ fn force(study: StudyId, name: &str, f: u32, z: f64) -> Command {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(0.0, 0.0, z),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -532,7 +533,7 @@ fn a_suggestion_stores_the_exact_command_in_newtons() {
     let Command::AddLoad {
         kind:
             LoadKind::Force {
-                direction: ForceDirection::Vector { force },
+                direction: ForceDirection::Vector { force, .. },
                 ..
             },
         ..

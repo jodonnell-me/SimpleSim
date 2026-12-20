@@ -123,7 +123,8 @@ fn le10_saves_with_its_line_support_on_the_edge() {
         FixtureKind::Displacement {
             x: None,
             y: None,
-            z: Some(0.0)
+            z: Some(0.0),
+            system: None
         }
     );
 }

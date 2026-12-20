@@ -2,6 +2,8 @@
 //!
 //! Units: mm, N, MPa, t, s; Z is up. Every numeric field documents its unit.
 
+use crate::coords::CoordinateSystem;
+use crate::design::DesignStudy;
 use crate::geom::{Axis, STANDARD_GRAVITY, Vec3};
 use crate::ids::*;
 use crate::units::DisplayUnits;
@@ -10,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +49,15 @@ pub struct Project {
     /// version 6). Kept in step with the sharing of cells by [`crate::links::reconcile`].
     #[serde(default)]
     pub links: Vec<crate::links::CellLink>,
+    /// Local coordinate systems (file format version 7).
+    #[serde(default)]
+    pub coordinate_systems: Vec<crate::coords::CoordinateSystem>,
+    /// Design studies: one setting of a study run over a range (file format version 7).
+    #[serde(default)]
+    pub design_studies: Vec<crate::design::DesignStudy>,
+    /// Settings of the PDF report (file format version 7).
+    #[serde(default)]
+    pub report: crate::report::ReportSettings,
 }
 
 /// An embedded STEP file. The bytes are stored in `parts/<id>.step`, not in JSON.
@@ -122,6 +133,23 @@ pub struct PartEdge {
     /// Text built from the facts above, used to find "the same edge" when the CAD file
     /// is replaced.
     pub fingerprint: String,
+    /// The circle of a round edge (an arc or a full circle), from the CAD reader. Added
+    /// in file format version 7; `None` for other edges and for edges read before
+    /// (they are filled in when the part's CAD file is next imported or replaced).
+    /// Left out of the file when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle: Option<EdgeCircle>,
+}
+
+/// The circle a round CAD edge lies on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EdgeCircle {
+    /// Centre (mm).
+    pub centre: Vec3,
+    /// Unit normal of the circle's plane (its sign is arbitrary): the edge's axis.
+    pub normal: Vec3,
+    /// Radius (mm).
+    pub radius: f64,
 }
 
 /// The geometric type of a face.
@@ -540,11 +568,42 @@ pub enum FixtureKind {
         y: Option<f64>,
         /// Z displacement (mm), 3D only.
         z: Option<f64>,
+        /// The coordinate system whose x, y and z axes the movements are along; `None`
+        /// = the global axes (2D: as before). Added in file format version 7; left out
+        /// of the file when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system: Option<CsId>,
     },
     /// A spring support.
     Elastic {
         /// Stiffness per unit area (N/mm³).
         stiffness_per_area: f64,
+    },
+    /// Holds a round face (a cylinder) in its own directions about the face's axis:
+    /// radial, round the axis (tangential) and along the axis. 3D only. Added in file
+    /// format version 7.
+    Cylindrical {
+        /// Radial movement (mm when given).
+        radial: Movement,
+        /// Movement round the axis (degrees when given: the face turns about the axis).
+        tangential: Movement,
+        /// Movement along the axis (mm when given).
+        axial: Movement,
+    },
+}
+
+/// What a cylindrical fixture does in one direction.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Movement {
+    /// The face may move freely this way.
+    Free,
+    /// The face cannot move this way.
+    Fixed,
+    /// The face moves by this amount (mm, or degrees round the axis).
+    Given {
+        /// The movement (mm; degrees for round the axis).
+        value: f64,
     },
 }
 
@@ -590,8 +649,12 @@ pub enum ForceDistribution {
 pub enum ForceDirection {
     /// A fixed vector.
     Vector {
-        /// Force (N).
+        /// Force (N), in global components, or along the axes of `system` when given.
         force: Vec3,
+        /// The coordinate system whose axes the components are along; `None` = global.
+        /// Added in file format version 7; left out of the file when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system: Option<CsId>,
     },
     /// Along the face normal.
     Normal {
@@ -613,8 +676,9 @@ pub enum LoadKind {
     },
     /// Pressure.
     Pressure {
-        /// Pressure (MPa); positive pushes into the face.
-        value: f64,
+        /// Pressure (MPa), a number or an equation of position; positive pushes into the
+        /// face. A number is stored as a plain JSON number, as before format version 7.
+        value: Magnitude,
     },
     /// Gravity (body load).
     Gravity {
@@ -648,6 +712,179 @@ pub enum LoadKind {
         /// load from a version 3 file keeps its inputs hash.
         #[serde(default, skip_serializing_if = "RemoteConnection::is_rigid")]
         connection: RemoteConnection,
+    },
+    /// A force spread over the faces whose size per area may change with position
+    /// (file format version 7). Faces (3D) or edges (2D).
+    ForcePerArea {
+        /// Force per area (MPa = N/mm²), a number or an equation of position.
+        value: Magnitude,
+        /// Which way it pushes.
+        direction: AreaDirection,
+    },
+    /// A spinning part: the body force of rotation about an axis, from each part's
+    /// density, like gravity (file format version 7). Target: the whole part
+    /// ([`Target::Body`]).
+    Centrifugal {
+        /// Speed (revolutions per minute); ω = rpm · 2π / 60 rad/s.
+        rpm: f64,
+        /// The axis it spins about.
+        axis: SpinAxis,
+        /// Angular acceleration (rad/s²), positive speeding up in the turning direction
+        /// (right-handed about the axis direction). Default 0.
+        #[serde(default)]
+        angular_acceleration: f64,
+    },
+}
+
+/// The size of a pressure or force per area: one number, or an equation of position
+/// (see [`crate::expr`]). Saved untagged: a number is a plain JSON number (so files from
+/// before format version 7 read unchanged), an equation an object with its text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Magnitude {
+    /// The same value everywhere.
+    Value(f64),
+    /// An equation of x, y, z and r (mm) giving the value at each point.
+    Equation {
+        /// The equation as typed, e.g. `0.1 + 0.02*z`.
+        text: String,
+        /// The coordinate system the equation's x, y, z and r are in; `None` = global
+        /// (r is then the distance from the global Z axis).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system: Option<CsId>,
+    },
+}
+
+impl From<f64> for Magnitude {
+    fn from(v: f64) -> Self {
+        Self::Value(v)
+    }
+}
+
+impl Magnitude {
+    /// The value when it is one number, `None` for an equation.
+    pub fn constant(&self) -> Option<f64> {
+        match self {
+            Self::Value(v) => Some(*v),
+            Self::Equation { .. } => None,
+        }
+    }
+
+    /// The coordinate system of an equation, if it names one.
+    pub fn system(&self) -> Option<CsId> {
+        match self {
+            Self::Value(_) => None,
+            Self::Equation { system, .. } => *system,
+        }
+    }
+
+    /// Checks the value: a finite number, or an equation that parses. Plain message on
+    /// error (the equation's message, see [`crate::expr::ExprError`]).
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            Self::Value(v) if v.is_finite() => Ok(()),
+            Self::Value(_) => Err("the value must be a number".into()),
+            Self::Equation { text, .. } => crate::expr::Expr::parse(text)
+                .map(|_| ())
+                .map_err(|e| e.message),
+        }
+    }
+
+    /// Parses the value into something that can be evaluated at points, with the frame
+    /// its variables are in. Refused when the equation does not parse or its coordinate
+    /// system does not exist.
+    pub fn compile(&self, project: &Project) -> Result<CompiledMagnitude, String> {
+        match self {
+            Self::Value(v) => Ok(CompiledMagnitude::Value(*v)),
+            Self::Equation { text, system } => {
+                let expr = crate::expr::Expr::parse(text).map_err(|e| e.message)?;
+                let frame = crate::coords::frame_of(project, *system).ok_or_else(|| {
+                    format!(
+                        "The equation uses coordinate system {}, which does not exist.",
+                        system.map_or(0, |s| s.0)
+                    )
+                })?;
+                Ok(CompiledMagnitude::Equation { expr, frame })
+            }
+        }
+    }
+}
+
+/// A [`Magnitude`] ready to evaluate at points (see [`Magnitude::compile`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompiledMagnitude {
+    /// The same value everywhere.
+    Value(f64),
+    /// A parsed equation and the frame its x, y, z, r are in.
+    Equation {
+        /// The parsed equation.
+        expr: crate::expr::Expr,
+        /// The frame of its variables.
+        frame: crate::coords::Frame,
+    },
+}
+
+impl CompiledMagnitude {
+    /// The value at the global point `p` (mm). May be NaN for an equation (see
+    /// [`crate::expr::Expr::eval`]).
+    pub fn at(&self, p: Vec3) -> f64 {
+        match self {
+            Self::Value(v) => *v,
+            Self::Equation { expr, frame } => expr.eval(&frame.vars_at(p)),
+        }
+    }
+}
+
+/// Which way a force per area pushes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AreaDirection {
+    /// Along the face normal; a positive value pushes into the face (like a pressure).
+    Normal,
+    /// Along a fixed direction (made unit length): in global components, or along the
+    /// axes of `system` when given.
+    Vector {
+        /// The direction (not zero; its length does not matter).
+        direction: Vec3,
+        /// The coordinate system of the components; `None` = global.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system: Option<CsId>,
+    },
+}
+
+/// The axis a centrifugal load spins about.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SpinAxis {
+    /// The axis of a round face (cylinder or cone).
+    Face {
+        /// The part.
+        part: PartId,
+        /// The face.
+        face: FaceId,
+    },
+    /// The axis of a round CAD edge (arc or circle).
+    Edge {
+        /// The part.
+        part: PartId,
+        /// The edge.
+        edge: PartEdgeId,
+    },
+    /// A global axis through the origin.
+    Global {
+        /// Which axis.
+        axis: PartAxis,
+    },
+    /// The Z axis of a local coordinate system.
+    System {
+        /// The coordinate system.
+        system: CsId,
+    },
+    /// A typed line. A face or edge axis becomes this when a replaced CAD file loses
+    /// the picked face or edge (the axis is kept where it was).
+    Line {
+        /// The line (its direction need not be unit length).
+        axis: Axis,
     },
 }
 
@@ -946,6 +1183,8 @@ lookups! {
     sections, Section, SectionId, section, section_mut;
     edge_groups, EdgeGroup, EdgeGroupId, edge_group, edge_group_mut;
     studies, Study, StudyId, study, study_mut;
+    coordinate_systems, CoordinateSystem, CsId, coordinate_system, coordinate_system_mut;
+    design_studies, DesignStudy, DesignStudyId, design_study, design_study_mut;
 }
 
 impl Project {
@@ -967,6 +1206,9 @@ impl Project {
             edge_groups: Vec::new(),
             studies: Vec::new(),
             links: Vec::new(),
+            coordinate_systems: Vec::new(),
+            design_studies: Vec::new(),
+            report: crate::report::ReportSettings::default(),
         }
     }
 
@@ -994,7 +1236,9 @@ impl Project {
             load_cells,
             sections,
             edge_groups,
-            studies
+            studies,
+            coordinate_systems,
+            design_studies
         );
         for c in &self.fixture_cells {
             if let Some(f) = c.fixtures.iter().find(|f| f.id.0 == id) {

@@ -452,7 +452,8 @@ fn the_le10_example_holds_the_line_ee_in_z_only() {
         simplesim_core::FixtureKind::Displacement {
             x: None,
             y: None,
-            z: Some(0.0)
+            z: Some(0.0),
+            system: None
         }
     );
     let simplesim_core::Target::PartEdges { part, edges } = &line.target else {

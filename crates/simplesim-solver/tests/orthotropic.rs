@@ -379,7 +379,10 @@ fn pull(f: Point) -> Load {
             edges: vec![S1],
         },
         kind: LoadKind::Force {
-            direction: ForceDirection::Vector { force: vec3(f) },
+            direction: ForceDirection::Vector {
+                force: vec3(f),
+                system: None,
+            },
             distribution: ForceDistribution::Total,
         },
     }

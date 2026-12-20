@@ -412,6 +412,70 @@ pub enum Command {
         /// Which cell.
         cell: CellKind,
     },
+    /// Adds a local coordinate system. Its frame is worked out from `definition` (see
+    /// `crate::coords::resolve`); refused in plain English when it cannot be (points on
+    /// one line, a face that is neither flat nor round, ...). Renamed with `Rename`;
+    /// deleted with `Delete` (refused while a load, fixture or report plot uses it).
+    AddCoordinateSystem {
+        /// Name.
+        name: String,
+        /// How it is made.
+        definition: crate::coords::CsDefinition,
+    },
+    /// Changes how a coordinate system is made; its frame is worked out again. Studies
+    /// whose loads or fixtures use it need a re-run.
+    UpdateCoordinateSystem {
+        /// The coordinate system.
+        id: CsId,
+        /// How it is made now.
+        definition: crate::coords::CsDefinition,
+    },
+    /// Adds a design study of `study`. Its table gets one row per value, not run.
+    /// Renamed with `Rename`; deleted with `Delete`.
+    AddDesignStudy {
+        /// Name.
+        name: String,
+        /// The study whose setting is varied.
+        study: StudyId,
+        /// The setting.
+        parameter: crate::design::DesignParameter,
+        /// The values.
+        values: crate::design::DesignValues,
+    },
+    /// Replaces a design study's set-up. The table starts again (every row not run),
+    /// as its numbers belonged to the old set-up.
+    UpdateDesignStudy {
+        /// The design study.
+        id: DesignStudyId,
+        /// The study whose setting is varied.
+        study: StudyId,
+        /// The setting.
+        parameter: crate::design::DesignParameter,
+        /// The values.
+        values: crate::design::DesignValues,
+    },
+    /// Records the outcome of one run of a design study in its table (row `index`, in
+    /// the order of `crate::design::expand`). Undoable like every change to the project;
+    /// a runner that records several rows can apply them as one group
+    /// (`Session::apply_group`) so one undo step removes the whole run.
+    RecordDesignRow {
+        /// The design study.
+        id: DesignStudyId,
+        /// Which row (0 = first value).
+        index: usize,
+        /// The outcome. Its `value` must be the row's value.
+        row: crate::design::DesignRow,
+    },
+    /// Sets every row of a design study's table back to "not run".
+    ClearDesignTable {
+        /// The design study.
+        id: DesignStudyId,
+    },
+    /// Replaces the report settings (title page texts, notes, plots).
+    SetReportSettings {
+        /// The new settings.
+        settings: crate::report::ReportSettings,
+    },
 }
 
 impl Command {
@@ -499,6 +563,17 @@ impl Command {
             Self::UnlinkCell { study, cell } => {
                 format!("Unlink the {} of {}", cell.noun(), l(study.0))
             }
+            Self::AddCoordinateSystem { name, .. } => {
+                format!("Add coordinate system '{name}'")
+            }
+            Self::UpdateCoordinateSystem { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddDesignStudy { name, .. } => format!("Add design study '{name}'"),
+            Self::UpdateDesignStudy { id, .. } => format!("Change {}", l(id.0)),
+            Self::RecordDesignRow { id, index, .. } => {
+                format!("Record run {} of {}", index + 1, l(id.0))
+            }
+            Self::ClearDesignTable { id } => format!("Clear the table of {}", l(id.0)),
+            Self::SetReportSettings { .. } => "Change the report settings".to_string(),
         }
     }
 }
@@ -520,6 +595,8 @@ enum Kind {
     Study,
     Fixture,
     Load,
+    CoordinateSystem,
+    DesignStudy,
 }
 
 impl Kind {
@@ -537,6 +614,8 @@ impl Kind {
             Self::Study => "study",
             Self::Fixture => "fixture",
             Self::Load => "load",
+            Self::CoordinateSystem => "coordinate system",
+            Self::DesignStudy => "design study",
         }
     }
 }
@@ -559,6 +638,8 @@ fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
     find!(sections, Kind::Section);
     find!(edge_groups, Kind::EdgeGroup);
     find!(studies, Kind::Study);
+    find!(coordinate_systems, Kind::CoordinateSystem);
+    find!(design_studies, Kind::DesignStudy);
     for c in &p.fixture_cells {
         if let Some(f) = c.fixtures.iter().find(|f| f.id.0 == id) {
             return Some((Kind::Fixture, f.name.clone()));
@@ -1072,8 +1153,114 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             assign_cell(p, *sid, *cell, Some(new))?;
             fx.touched.push(*sid);
         }
+        Command::AddCoordinateSystem { name, definition } => {
+            let frame = crate::coords::resolve(p, definition).map_err(CommandError::Rejected)?;
+            let id = CsId(p.allocate_id());
+            p.coordinate_systems.push(crate::coords::CoordinateSystem {
+                id,
+                name: name.clone(),
+                definition: definition.clone(),
+                frame,
+            });
+            fx.created.push(id.0);
+        }
+        Command::UpdateCoordinateSystem { id, definition } => {
+            if p.coordinate_system(*id).is_none() {
+                return Err(not_found("coordinate system", id.0));
+            }
+            let frame = crate::coords::resolve(p, definition).map_err(CommandError::Rejected)?;
+            if let Some(c) = p.coordinate_system_mut(*id) {
+                c.definition = definition.clone();
+                c.frame = frame;
+            }
+            fx.touched = studies_using_system(p, *id);
+        }
+        Command::AddDesignStudy {
+            name,
+            study: sid,
+            parameter,
+            values,
+        } => {
+            study(p, *sid)?;
+            check_design(name, parameter, values)?;
+            let id = DesignStudyId(p.allocate_id());
+            p.design_studies.push(crate::design::DesignStudy {
+                id,
+                name: name.clone(),
+                study: *sid,
+                parameter: parameter.clone(),
+                values: values.clone(),
+                table: crate::design::empty_table(values),
+            });
+            fx.created.push(id.0);
+        }
+        Command::UpdateDesignStudy {
+            id,
+            study: sid,
+            parameter,
+            values,
+        } => {
+            study(p, *sid)?;
+            let name = p
+                .design_study(*id)
+                .ok_or_else(|| not_found("design study", id.0))?
+                .name
+                .clone();
+            check_design(&name, parameter, values)?;
+            if let Some(d) = p.design_study_mut(*id) {
+                d.study = *sid;
+                d.parameter = parameter.clone();
+                d.values = values.clone();
+                d.table = crate::design::empty_table(values);
+            }
+        }
+        Command::RecordDesignRow { id, index, row } => {
+            let d = p
+                .design_study_mut(*id)
+                .ok_or_else(|| not_found("design study", id.0))?;
+            let (name, rows) = (d.name.clone(), d.table.len());
+            let slot = d.table.get_mut(*index).ok_or_else(|| {
+                CommandError::Rejected(format!(
+                    "Design study '{name}' has no run {} (it has {rows}).",
+                    index + 1
+                ))
+            })?;
+            if slot.value != row.value {
+                return Err(CommandError::Rejected(format!(
+                    "Run {} of design study '{name}' is for another value.",
+                    index + 1
+                )));
+            }
+            *slot = row.clone();
+        }
+        Command::ClearDesignTable { id } => {
+            let d = p
+                .design_study_mut(*id)
+                .ok_or_else(|| not_found("design study", id.0))?;
+            d.table = crate::design::empty_table(&d.values);
+        }
+        Command::SetReportSettings { settings } => p.report = settings.clone(),
     }
     Ok(())
+}
+
+/// Refuses a design study set-up whose values do not suit its setting.
+fn check_design(
+    name: &str,
+    parameter: &crate::design::DesignParameter,
+    values: &crate::design::DesignValues,
+) -> Result<(), CommandError> {
+    if name.trim().is_empty() {
+        return Err(CommandError::Rejected(
+            "Give the design study a name.".into(),
+        ));
+    }
+    match crate::design::values_problem(parameter, values) {
+        Some(why) => Err(CommandError::Rejected(format!(
+            "Design study '{name}': {why}."
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// True when the material chosen in material cell `cell` is orthotropic.
@@ -1365,7 +1552,9 @@ fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
         load_cells,
         sections,
         edge_groups,
-        studies
+        studies,
+        coordinate_systems,
+        design_studies
     );
     for c in &mut p.fixture_cells {
         if let Some(f) = c.fixtures.iter_mut().find(|f| f.id.0 == id) {
@@ -1449,15 +1638,43 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     })
                     .map(|c| format!("the material direction of material cell '{}'", c.name)),
             );
+            v.extend(
+                p.coordinate_systems
+                    .iter()
+                    .filter(|c| {
+                        matches!(c.definition,
+                            crate::coords::CsDefinition::FaceEdge { part, .. } if part.0 == id)
+                    })
+                    .map(|c| format!("coordinate system '{}'", c.name)),
+            );
+            for c in &p.load_cells {
+                for l in &c.loads {
+                    if let LoadKind::Centrifugal {
+                        axis: SpinAxis::Face { part, .. } | SpinAxis::Edge { part, .. },
+                        ..
+                    } = &l.kind
+                        && part.0 == id
+                    {
+                        v.push(format!("the spin axis of load '{}'", l.name));
+                    }
+                }
+            }
             v
         }
         Kind::FaceGroup => targets(&|t| matches!(t, Target::FaceGroup { group } if group.0 == id)),
-        Kind::Material => p
-            .material_cells
-            .iter()
-            .filter(|c| c.material == Some(MaterialId(id)))
-            .map(|c| format!("material cell '{}'", c.name))
-            .collect(),
+        Kind::Material => {
+            let mut v: Vec<String> = p
+                .material_cells
+                .iter()
+                .filter(|c| c.material == Some(MaterialId(id)))
+                .map(|c| format!("material cell '{}'", c.name))
+                .collect();
+            v.extend(design_users(p, |d| {
+                matches!(&d.values, crate::design::DesignValues::Materials { materials }
+                    if materials.contains(&MaterialId(id)))
+            }));
+            v
+        }
         Kind::MaterialCell => studies(&|s| s.material_cell.0 == id),
         Kind::MeshCell => studies(&|s| s.mesh_cell.0 == id),
         Kind::FixtureCell => studies(&|s| s.fixture_cell.0 == id),
@@ -1476,8 +1693,103 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
             v
         }
         Kind::EdgeGroup => targets(&|t| matches!(t, Target::EdgeGroup { group } if group.0 == id)),
-        Kind::Study | Kind::Fixture | Kind::Load => Vec::new(),
+        Kind::Study => design_users(p, |d| d.study.0 == id),
+        Kind::Fixture => design_users(p, |d| {
+            matches!(d.parameter, crate::design::DesignParameter::Fixture { fixture, .. }
+                if fixture.0 == id)
+        }),
+        Kind::Load => design_users(p, |d| {
+            matches!(d.parameter, crate::design::DesignParameter::Load { load, .. }
+                if load.0 == id)
+        }),
+        Kind::CoordinateSystem => system_users(p, CsId(id)),
+        Kind::DesignStudy => Vec::new(),
     }
+}
+
+/// "design study 'D'" for every design study that `f` picks.
+fn design_users(p: &Project, f: impl Fn(&crate::design::DesignStudy) -> bool) -> Vec<String> {
+    p.design_studies
+        .iter()
+        .filter(|d| f(d))
+        .map(|d| format!("design study '{}'", d.name))
+        .collect()
+}
+
+/// The coordinate systems a load uses (its equation's, its force direction's, its spin
+/// axis').
+pub(crate) fn load_systems(kind: &LoadKind) -> Vec<CsId> {
+    let mut out = Vec::new();
+    match kind {
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                system: Some(s), ..
+            },
+            ..
+        } => out.push(*s),
+        LoadKind::Pressure { value } => out.extend(value.system()),
+        LoadKind::ForcePerArea { value, direction } => {
+            out.extend(value.system());
+            if let AreaDirection::Vector {
+                system: Some(s), ..
+            } = direction
+            {
+                out.push(*s);
+            }
+        }
+        LoadKind::Centrifugal {
+            axis: SpinAxis::System { system },
+            ..
+        } => out.push(*system),
+        _ => {}
+    }
+    out
+}
+
+/// The coordinate system a fixture uses, if any.
+pub(crate) fn fixture_system(kind: &FixtureKind) -> Option<CsId> {
+    match kind {
+        FixtureKind::Displacement { system, .. } => *system,
+        _ => None,
+    }
+}
+
+/// Who uses coordinate system `cs`: loads, fixtures and report plots.
+fn system_users(p: &Project, cs: CsId) -> Vec<String> {
+    let mut v = Vec::new();
+    for c in &p.load_cells {
+        for l in &c.loads {
+            if load_systems(&l.kind).contains(&cs) {
+                v.push(format!("load '{}'", l.name));
+            }
+        }
+    }
+    for c in &p.fixture_cells {
+        for f in &c.fixtures {
+            if fixture_system(&f.kind) == Some(cs) {
+                v.push(format!("fixture '{}'", f.name));
+            }
+        }
+    }
+    if p.report.plots.iter().any(|r| r.system() == Some(cs)) {
+        v.push("a plot of the report".into());
+    }
+    v
+}
+
+/// Studies whose (unsuppressed or not) loads or fixtures use coordinate system `cs`.
+pub(crate) fn studies_using_system(p: &Project, cs: CsId) -> Vec<StudyId> {
+    studies_with(p, |s| {
+        let loads = p
+            .load_cell(s.load_cell)
+            .is_some_and(|c| c.loads.iter().any(|l| load_systems(&l.kind).contains(&cs)));
+        let fixtures = p.fixture_cell(s.fixture_cell).is_some_and(|c| {
+            c.fixtures
+                .iter()
+                .any(|f| fixture_system(&f.kind) == Some(cs))
+        });
+        loads || fixtures
+    })
 }
 
 fn join_and(items: &[String]) -> String {
@@ -1525,6 +1837,8 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
         Kind::LoadCell => p.load_cells.retain(|o| o.id.0 != id),
         Kind::Section => p.sections.retain(|o| o.id.0 != id),
         Kind::EdgeGroup => p.edge_groups.retain(|o| o.id.0 != id),
+        Kind::CoordinateSystem => p.coordinate_systems.retain(|o| o.id.0 != id),
+        Kind::DesignStudy => p.design_studies.retain(|o| o.id.0 != id),
         Kind::Study => {
             let Some(s) = p.studies.iter().find(|s| s.id.0 == id).cloned() else {
                 return Err(not_found("study", id));

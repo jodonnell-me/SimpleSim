@@ -20,7 +20,8 @@ Project { format_version, name, display_units }
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 │                     PartEdge { id, kind (line | arc | other), length,
-│                                start, end, midpoint, fingerprint }   (file version 5)
+│                                start, end, midpoint, fingerprint,   (file version 5)
+│                                circle? { centre, normal, radius } }  (file version 7)
 ├─ face_groups[]     FaceGroup { id, name, part, faces[] }
 ├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source,
 │                               orthotropic? }
@@ -34,7 +35,10 @@ Project { format_version, name, display_units }
 ├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
 ├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status }
-└─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
+├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
+├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
+├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7)
+└─ report            ReportSettings { title, author, company, notes, plots[] } (file version 7)
 ```
 
 ### Parts and faces
@@ -254,7 +258,9 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
 ```
 Fixture { id, name, suppressed, target, kind }
 kind = fixed | roller (slides in the face plane) | hinge (rotates about a cylinder axis)
-     | displacement { x?, y?, z? } | elastic { stiffness per area }
+     | displacement { x?, y?, z?, system? } | elastic { stiffness per area }
+     | cylindrical { radial, tangential, axial }                 (file version 7)
+       each Movement = free | fixed | given { value }  (mm; tangential in degrees)
 target = faces / face group (3D), edges of the 3D part (3D, file version 5)
          or edges / edge group (2D)
 ```
@@ -264,13 +270,50 @@ conditions as the nodes of a face. Only `fixed` and `displacement` (any of X, Y,
 hold edges; a roller, hinge or elastic support needs faces and is refused in plain words.
 Loads and mesh controls go on faces. One fixture holds faces or edges, not both.
 
+**Cylindrical fixture** (file version 7, 3D only, Advanced mode): on round faces
+(cylinders) that share one axis (the face's own axis, as for the hinge;
+`coords::round_faces_axis`); each of radial, round the axis and along the axis is free,
+fixed or a given movement (mm; degrees round the axis). Refused on edges, on flat faces and
+in 2D studies; every direction free is a warning ("holds nothing"). A **displacement**'s
+optional `system` (file version 7) names a local coordinate system whose x, y, z axes the
+movements are along; left out of the file while global, so a version 6 fixture reads and
+hashes the same.
+
 ### Loads
 ```
 Load { id, name, suppressed, target, kind }
-kind = force { vector or normal, total | per face } | pressure { value }
+kind = force { vector { force, system? } or normal, total | per face }
+     | pressure { value: Magnitude }
      | gravity { acceleration } | torque { value, axis } | bearing { force }
      | remote { point, force, moment, mass?, connection: rigid (default) | flexible }
+     | force_per_area { value: Magnitude, direction: normal | vector { direction, system? } }
+     | centrifugal { rpm, axis: SpinAxis, angular_acceleration (rad/s², default 0) }
+Magnitude = a number (MPa) | { text: "0.1 + 0.02*z", system? }        (file version 7)
+SpinAxis = face { part, face } | edge { part, edge } | global { axis: x | y | z }
+         | system { system } (its Z axis) | line { axis }
 ```
+**File version 7 (0.9.2).** A pressure or force per area is a `Magnitude`: one number, or
+an **equation** of x, y, z and r (mm) stored as its text (`simplesim_core::expr`: numbers,
+`+ - * / ^`, brackets, `pi`, `sin cos tan` in radians, `sqrt abs exp ln`, `min max`; names
+are not case sensitive; `^` binds tighter than a leading minus and groups from the right).
+x, y, z are in the global axes or in the equation's `system`; r is the distance from that
+system's Z axis. The number is saved as a plain JSON number (untagged), so a version 6
+pressure reads unchanged. A bad equation is refused with the parser's plain message and
+position (`ExprError`); `Magnitude::compile(project)` gives a `CompiledMagnitude` whose
+`at(point)` evaluates it. **Force per area** (N/mm² = MPa) pushes along the face normal
+(positive into the face, like a pressure) or a fixed direction (global or along a local
+system's axes); faces (3D) or edges (2D), not the body. A force's vector may name a
+`system` (components along its axes). A **centrifugal** load acts on the whole part
+(`Target::Body`), uses each part's density like gravity, and spins at `rpm` (ω = rpm·2π/60
+rad/s) about the axis of a round face or round CAD edge, a global axis through the origin,
+a local system's Z axis, or a typed line (`coords::spin_axis` resolves it to a point and a
+unit direction; a round edge uses `PartEdge::circle`, read by the CAD reader from file
+version 7, or the circle through its start, middle and end for an older arc). When a
+replaced CAD file loses the picked face or edge, the axis is kept as a typed line. Until the
+solver issues #300 and #301 land, a run refuses an unsuppressed equation pressure, force per
+area, centrifugal load, cylindrical fixture or a force/movement along a local system with a
+plain message (`run::not_solved_yet`), so nothing is solved silently differently.
+
 A remote load's `connection` (file version 4) says how the point is joined to its faces:
 `rigid` (default; the faces move as one rigid body with the point) or `flexible` (the
 faces may deform). Solver (issue #153, `simplesim-solver/src/coupling.rs`): rigid =
@@ -287,6 +330,59 @@ is the force exactly; an axial part is refused (`bearing.rs`). A rigid connectio
 left out when saved (like `free_parts: stop`), so version 3 remote loads keep their
 inputs hash.
 Every item has a user-editable **name** and a **suppress** switch (temporarily off).
+
+### Local coordinate systems (file version 7)
+```
+CoordinateSystem { id, name, definition, frame: Frame { origin, x, y, z } }
+definition = three_points { origin, x_point, xy_point }
+           | face_edge { part, face, edge }
+           | typed { origin, angles_deg: [a, b, c] }
+```
+Code: `simplesim_core::coords`. The `frame` is the resolved origin and unit axes (global,
+at right angles, right-handed), worked out by `coords::resolve` when a command adds or
+changes the system, so the solver needs no geometry. Three points: X towards `x_point`, Y
+in the plane towards `xy_point` (Gram–Schmidt). Face + edge: Z = the flat face's normal or
+the round face's axis, X along the edge made square to Z, origin at the edge's start (flat)
+or on the round face's axis nearest the edge's start. Typed: R = Rz(c)·Ry(b)·Rx(a) (turn
+about global X, then Y, then Z, degrees). Points on one line, an edge along Z, a face that
+is neither flat nor round give plain messages. Cylindrical form about the frame's Z axis:
+radial, hoop = Z × radial, axial. Used by loads (force direction, equation variables, spin
+axis), fixtures (set movement directions) and results (`report::ResultComponent { quantity,
+component, system? }`, components X/Y/Z, shears and radial/hoop/axial); not by probes and
+path graphs. Deleting a system is refused while a load, fixture or report plot uses it.
+Changing it re-runs the studies whose loads or fixtures use it (the frames are in
+`study_inputs_hash`). A replaced CAD file that loses its face or edge turns a face + edge
+system into three points giving the same frame.
+
+### Design studies (file version 7)
+```
+DesignStudy { id, name, study, parameter, values, table[] }
+parameter = load { load, field: size | angular_acceleration }
+          | fixture { fixture, field: x | y | z | stiffness | radial | tangential | axial }
+          | material | mesh_size
+values = range { from, to, steps (number of runs, 2–50) } | list { values[] (1–50) }
+       | materials { materials[] }   (only for parameter material)
+DesignRow { value: number { value } | material { material },
+            state: not_run | done | failed { message } | cancelled,
+            max_von_mises?, max_displacement?, min_factor_of_safety?, pass? }
+```
+Code: `simplesim_core::design`. Only the set-up and the table are saved; each run's full
+results stay in memory. `design::expand` gives the values (a range ends exactly at `to`);
+the table has one row per value, in that order. `design::apply(scratch, ds, value)` sets a
+value on a scratch copy of the project for a run (never the user's project). Values are in
+internal units (N, MPa, N·mm, rpm, multiples of g, rad/s², mm, degrees, N/mm³). The load,
+fixture or materials must still be in the base study (`Project::warnings` says when not);
+deleting the base study, the load, fixture or a listed material is refused while a design
+study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
+`RecordDesignRow { id, index, row }` (undoable; a runner may group a whole run of rows),
+`ClearDesignTable`; `Rename`/`Delete` as for any object.
+
+### Report settings (file version 7)
+`ReportSettings { title, author, company, notes, plots[] }` (`simplesim_core::report`),
+changed with `SetReportSettings`. Default plots: von Mises, displacement, factor of safety.
+`ReportPlot` = von_mises | displacement | factor_of_safety | tresca | principal1–3 |
+equivalent_strain | error_estimate | component { ResultComponent }. The logo path is an app
+setting, not stored in the project.
 
 ### Mesh settings
 ```
@@ -359,6 +455,9 @@ that would leave the project invalid is refused and changes nothing.
 | Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetSolverSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
 | Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
+| Coordinate systems (v7) | `AddCoordinateSystem`, `UpdateCoordinateSystem` |
+| Design studies (v7) | `AddDesignStudy`, `UpdateDesignStudy`, `RecordDesignRow`, `ClearDesignTable` |
+| Report (v7) | `SetReportSettings` |
 
 Any command that changes something a study uses sets that study to "needs re-run"; renames do not.
 
@@ -383,5 +482,11 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   `part_edges`; opening a version 4 file gives every part an empty edge list (not known).
   Version 6 (0.9.1) adds `Project.links` (link directions and colours); opening a version 5
   file fills them by the stable rule above. Which cells are shared does not change.
+  Version 7 (0.9.2) adds `Project.coordinate_systems`, `Project.design_studies`,
+  `Project.report`, the kinds force per area, centrifugal and cylindrical, equations
+  (`Magnitude`), `system` on force vectors and set movements, and `PartEdge.circle`;
+  opening a version 6 file gives empty lists and the default report, and every load and
+  fixture of it is written exactly as before (same JSON, same inputs hash). Frozen sample
+  `crates/simplesim-core/tests/data/format_v6_sample.ssim`, tests `tests/format_v7.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

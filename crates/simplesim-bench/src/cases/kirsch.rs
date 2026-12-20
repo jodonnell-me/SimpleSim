@@ -90,8 +90,7 @@ pub fn kirsch() -> Case {
             faces: vec![FacePick::plane([1.0, 0.0, 0.0], half)],
             kind: LoadKind::Force {
                 direction: ForceDirection::Vector {
-                    force: Vec3::new(sigma * half * t, 0.0, 0.0),
-                },
+                    force: Vec3::new(sigma * half * t, 0.0, 0.0), system: None },
                 distribution: ForceDistribution::Total,
             },
         }],

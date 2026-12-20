@@ -36,6 +36,7 @@ fn line(id: u32, a: Vec3, b: Vec3, fp: &str) -> PartEdge {
         end: b,
         midpoint: v((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0),
         fingerprint: fp.into(),
+        circle: None,
     }
 }
 
@@ -102,6 +103,7 @@ fn no_z() -> FixtureKind {
         x: None,
         y: None,
         z: Some(0.0),
+        system: None,
     }
 }
 
@@ -204,7 +206,9 @@ fn an_unknown_edge_another_part_a_load_or_a_mesh_control_on_edges_is_refused() {
                 part: t.part,
                 edges: vec![PartEdgeId(1)],
             },
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         })
         .unwrap_err()
         .to_string();

@@ -195,7 +195,9 @@ pub fn hinge_lame() -> Case {
         loads: vec![LoadSpec {
             name: "Squeeze".into(),
             faces: vec![FacePick::cylinder(B)],
-            kind: LoadKind::Pressure { value: p },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(p),
+            },
         }],
         measures: vec![
             Measure {

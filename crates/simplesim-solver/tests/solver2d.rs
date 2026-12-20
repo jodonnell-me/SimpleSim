@@ -141,7 +141,13 @@ fn load(name: &str, target: Target, kind: LoadKind) -> Load {
 }
 
 fn pressure(e: &[EdgeId], p: f64) -> Load {
-    load("Pressure", edges(e), LoadKind::Pressure { value: p })
+    load(
+        "Pressure",
+        edges(e),
+        LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(p),
+        },
+    )
 }
 
 fn run(
@@ -212,6 +218,7 @@ fn cantilever_in_a_tilted_plane() {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(force[0], force[1], force[2]),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -526,6 +533,7 @@ fn refusals_in_2d() {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(0.0, 5.0, 1.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -645,7 +653,9 @@ fn run_study_2d_pipeline() {
         study,
         name: "Bore pressure".into(),
         target: on(&[S0]),
-        kind: LoadKind::Pressure { value: P },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(P),
+        },
     })
     .unwrap();
     let mut mesh = mesh2d([8, 2], true, axi_frame(), |a, t| {
@@ -804,6 +814,7 @@ fn pull_u(f: f64, frame: &PlaneFrame) -> Load {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(w[0], w[1], w[2]),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -894,6 +905,7 @@ fn elastic_support_axisymmetric() {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(0.0, 0.0, f),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -948,7 +960,12 @@ fn prescribed_displacement_in_2d() {
         fixture(
             "Moved end",
             &[S1],
-            FixtureKind::Displacement { x, y: None, z },
+            FixtureKind::Displacement {
+                x,
+                y: None,
+                z,
+                system: None,
+            },
         )
     };
     for quadratic in [false, true] {
@@ -981,6 +998,7 @@ fn prescribed_displacement_in_2d() {
                 x: None,
                 y: None,
                 z: Some(delta),
+                system: None,
             },
         );
         let fixtures = [fixture("Floor", &[T0], FixtureKind::Roller), top];
@@ -1117,6 +1135,7 @@ fn uniaxial_strain_in_2d() {
             LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: v3(0.0, 0.0, sigma * PI * rad * rad),
+                    system: None,
                 },
                 distribution: ForceDistribution::Total,
             },
@@ -1151,6 +1170,7 @@ fn reaction_moments_in_2d() {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(0.0, -p, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -1186,6 +1206,7 @@ fn reaction_moments_in_2d() {
         LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v3(0.0, 0.0, f),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

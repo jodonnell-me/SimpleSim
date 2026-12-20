@@ -179,6 +179,7 @@ pub fn nafems_le3() -> Case {
                 kind: LoadKind::Force {
                     direction: ForceDirection::Vector {
                         force: Vec3::new(PATCH_FORCE, 0.0, 0.0),
+                        system: None,
                     },
                     distribution: ForceDistribution::Total,
                 },
@@ -189,6 +190,7 @@ pub fn nafems_le3() -> Case {
                 kind: LoadKind::Force {
                     direction: ForceDirection::Vector {
                         force: Vec3::new(0.0, -PATCH_FORCE, 0.0),
+                        system: None,
                     },
                     distribution: ForceDistribution::Total,
                 },
@@ -267,7 +269,7 @@ mod tests {
         let c = nafems_le3();
         let force = |i: usize| match &c.loads[i].kind {
             LoadKind::Force {
-                direction: ForceDirection::Vector { force },
+                direction: ForceDirection::Vector { force, .. },
                 ..
             } => (force.x, force.y, force.z),
             _ => (0.0, 0.0, 0.0),

@@ -59,14 +59,20 @@ fn size_text(project: &Project, kind: &LoadKind) -> Option<String> {
     let units = project.display_units;
     let (q, value) = match kind {
         LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector { force, .. },
             ..
         } => (Quantity::Force, force.length()),
         LoadKind::Force {
             direction: ForceDirection::Normal { magnitude },
             ..
         } => (Quantity::Force, *magnitude),
-        LoadKind::Pressure { value } => (Quantity::Stress, *value),
+        LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(value),
+        }
+        | LoadKind::ForcePerArea {
+            value: simplesim_core::Magnitude::Value(value),
+            ..
+        } => (Quantity::Stress, *value),
         _ => return None,
     };
     Some(format!(

@@ -303,7 +303,9 @@ fn hinge_holds_the_bore_radially() {
             part: PART,
             faces: vec![FaceId(2)],
         },
-        kind: LoadKind::Pressure { value: p },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(p),
+        },
     }];
     let r = run(&mesh, &faces, &fixtures, &loads).unwrap();
     let outside = nearest(&mesh, [b, 0.0, h / 2.0]);

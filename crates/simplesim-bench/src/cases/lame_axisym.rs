@@ -109,7 +109,7 @@ pub fn lame_axisym() -> Case {
                     normal: [1.0, 0.0, 0.0],
                     offset: a,
                 }],
-                kind: LoadKind::Pressure { value: p },
+                kind: LoadKind::Pressure { value: simplesim_core::Magnitude::Value(p) },
             }],
         }),
     }

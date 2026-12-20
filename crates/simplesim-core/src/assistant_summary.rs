@@ -8,6 +8,7 @@ use crate::command::{CellKind, Command, Outcome};
 use crate::model::{
     FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind, MeshSize, Project, Target,
 };
+use crate::model::{Magnitude, Movement};
 use crate::units::Quantity;
 use crate::{ElementOrder, StudyId, Vec3};
 
@@ -117,7 +118,7 @@ fn fixture_kind_text(p: &Project, k: &FixtureKind) -> String {
         FixtureKind::Fixed => "fixed".into(),
         FixtureKind::Roller => "roller".into(),
         FixtureKind::Hinge => "hinge".into(),
-        FixtureKind::Displacement { x, y, z } => {
+        FixtureKind::Displacement { x, y, z, .. } => {
             let set: Vec<String> = [("X", x), ("Y", y), ("Z", z)]
                 .into_iter()
                 .filter_map(|(n, v)| v.map(|v| format!("{n} {}", value(p, Quantity::Length, v))))
@@ -135,6 +136,24 @@ fn fixture_kind_text(p: &Project, k: &FixtureKind) -> String {
                 u.unit_label(Quantity::Length)
             )
         }
+        FixtureKind::Cylindrical {
+            radial,
+            tangential,
+            axial,
+        } => {
+            let m = |name: &str, mv: &Movement, q: Option<Quantity>| match (mv, q) {
+                (Movement::Free, _) => format!("{name} free"),
+                (Movement::Fixed, _) => format!("{name} fixed"),
+                (Movement::Given { value: v }, Some(q)) => format!("{name} {}", value(p, q, *v)),
+                (Movement::Given { value: v }, None) => format!("{name} {} degrees", number(*v)),
+            };
+            format!(
+                "cylindrical fixture: {}, {}, {}",
+                m("radial", radial, Some(Quantity::Length)),
+                m("round the axis", tangential, None),
+                m("axial", axial, Some(Quantity::Length))
+            )
+        }
     }
 }
 
@@ -142,14 +161,27 @@ fn fixture_kind_text(p: &Project, k: &FixtureKind) -> String {
 fn load_size(p: &Project, k: &LoadKind) -> Option<String> {
     match k {
         LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector { force, .. },
             ..
         } => Some(value(p, Quantity::Force, force.length())),
         LoadKind::Force {
             direction: ForceDirection::Normal { magnitude },
             ..
         } => Some(value(p, Quantity::Force, *magnitude)),
-        LoadKind::Pressure { value: v } => Some(value(p, Quantity::Stress, *v)),
+        LoadKind::Pressure {
+            value: Magnitude::Value(v),
+        }
+        | LoadKind::ForcePerArea {
+            value: Magnitude::Value(v),
+            ..
+        } => Some(value(p, Quantity::Stress, *v)),
+        LoadKind::Pressure {
+            value: Magnitude::Equation { text, .. },
+        }
+        | LoadKind::ForcePerArea {
+            value: Magnitude::Equation { text, .. },
+            ..
+        } => Some(format!("by the equation {text}")),
         _ => None,
     }
 }
@@ -158,7 +190,7 @@ fn load_size(p: &Project, k: &LoadKind) -> Option<String> {
 fn load_direction(k: &LoadKind) -> Option<String> {
     match k {
         LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector { force, .. },
             distribution,
         } => Some(format!(
             "along {}{}",
@@ -193,6 +225,24 @@ fn load_kind_text(p: &Project, k: &LoadKind) -> String {
             load_direction(k).unwrap_or_default()
         ),
         LoadKind::Pressure { .. } => format!("pressure {}", load_size(p, k).unwrap_or_default()),
+        LoadKind::ForcePerArea { .. } => {
+            format!("force per area {}", load_size(p, k).unwrap_or_default())
+        }
+        LoadKind::Centrifugal {
+            rpm,
+            angular_acceleration,
+            ..
+        } => {
+            if *angular_acceleration == 0.0 {
+                format!("spinning at {} rpm", number(*rpm))
+            } else {
+                format!(
+                    "spinning at {} rpm, speeding up by {} rad/s²",
+                    number(*rpm),
+                    number(*angular_acceleration)
+                )
+            }
+        }
         LoadKind::Gravity { acceleration } => format!(
             "gravity {} along {}",
             value(p, Quantity::Acceleration, acceleration.length()),

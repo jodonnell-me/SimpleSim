@@ -526,7 +526,8 @@ pub fn draw_symbols_only(
         }
         // The sign of "pushes into the edge" for pressure and normal forces.
         let push = match &load.kind {
-            LoadKind::Pressure { value } => Some(value.signum() as f32),
+            // An equation's sign is not known here: drawn as pushing in.
+            LoadKind::Pressure { value } => Some(value.constant().unwrap_or(1.0).signum() as f32),
             LoadKind::Force {
                 direction: ForceDirection::Normal { magnitude },
                 ..
@@ -535,7 +536,7 @@ pub fn draw_symbols_only(
         };
         let vector = match &load.kind {
             LoadKind::Force {
-                direction: ForceDirection::Vector { force },
+                direction: ForceDirection::Vector { force, .. },
                 ..
             } => {
                 let f = Vec3::new(force.x as f32, force.y as f32, force.z as f32);

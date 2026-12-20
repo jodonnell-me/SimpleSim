@@ -74,6 +74,7 @@ pub fn bracket() -> Model {
         load: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(0.0, 0.0, -100.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -94,7 +95,9 @@ pub fn nafems_le10() -> Model {
         density: 7.85e-9,
         fixed: FacePick::plane([-1.0, 0.0, 0.0], 0.0),
         loaded: FacePick::plane([0.0, 0.0, 1.0], 300.0),
-        load: LoadKind::Pressure { value: 1.0 },
+        load: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
         sizes: SIZES_LE10,
     }
 }

@@ -301,16 +301,30 @@ pub fn draw_overlay(
     image: &mut Image,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    paint: impl FnMut(&mut egui::Ui, egui::Rect),
+) -> Result<(), String> {
+    draw_overlay_scaled(image, device, queue, 1.0, paint)
+}
+
+/// [`draw_overlay`] at `pixels_per_point` (2 draws like a high-DPI screen: the picture is
+/// `image.width / 2` points wide and every point is two pixels).
+pub fn draw_overlay_scaled(
+    image: &mut Image,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pixels_per_point: f32,
     mut paint: impl FnMut(&mut egui::Ui, egui::Rect),
 ) -> Result<(), String> {
     let (width, height) = (image.width, image.height);
     let ctx = egui::Context::default();
-    ctx.set_pixels_per_point(1.0);
+    ctx.set_pixels_per_point(pixels_per_point);
     ctx.set_theme(egui::Theme::Light);
     crate::layout::square_corners(&ctx);
     ctx.set_fonts(crate::fonts::definitions());
-    let screen =
-        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+    let screen = egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(width as f32, height as f32) / pixels_per_point,
+    );
     let raw = || egui::RawInput {
         screen_rect: Some(screen),
         ..Default::default()
@@ -552,6 +566,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
     if let Ok(text) = std::env::var("SIMPLESIM_SECTION2D") {
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
+    }
+    if let Ok(text) = std::env::var("SIMPLESIM_TREE") {
+        // For checks: the work tree over the 3D view, folded or open (see `screenshot_tree`).
+        return crate::screenshot_tree::run(out, loaded, &text);
     }
     if let Ok(text) = std::env::var("SIMPLESIM_CUBE") {
         // For checks: the view cubes and the Section panel (see `screenshot_cube`).

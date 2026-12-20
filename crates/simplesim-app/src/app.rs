@@ -15,7 +15,7 @@ use crate::editors;
 use crate::layout;
 use crate::results::{ResultsPanel, ResultsStore};
 use crate::run::RunWorker;
-use crate::settings::{STORAGE_KEY, TreeStyle, UiSettings};
+use crate::settings::{STORAGE_KEY, UiSettings};
 use crate::view3d::{PartDisplays, ViewState};
 
 /// Name of the file-type filter in the open and save dialogs.
@@ -615,11 +615,20 @@ impl eframe::App for SimpleSimApp {
         crate::simple_mode::follow_mode(self);
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(self, ui));
-        let study = egui::Panel::bottom("study_manager")
-            .resizable(true)
-            .default_size(self.settings.study_height)
-            .show(ui, |ui| layout::study_manager::show(self, ui));
-        self.settings.study_height = study.response.rect.height();
+        // Folded, the manager is a thin bar in a panel of its own, so the saved height of
+        // the open manager is not disturbed.
+        if self.study_manager_folded {
+            egui::Panel::bottom("study_manager_folded")
+                .resizable(false)
+                .exact_size(layout::study_fold::BAR_HEIGHT)
+                .show(ui, |ui| layout::study_manager::show(self, ui));
+        } else {
+            let study = egui::Panel::bottom("study_manager")
+                .resizable(true)
+                .default_size(self.settings.study_height)
+                .show(ui, |ui| layout::study_manager::show(self, ui));
+            self.settings.study_height = study.response.rect.height();
+        }
         let right = egui::Panel::right("right_panel")
             .resizable(true)
             .default_size(self.settings.right_width)
@@ -627,18 +636,6 @@ impl eframe::App for SimpleSimApp {
         self.settings.right_width = right.response.rect.width();
         crate::ui_help::register(&ctx, crate::tour::RIGHT_PANEL, right.response.rect);
         layout::agent_toast::show(self, &ctx, right.response.rect);
-
-        if self.settings.tree_style == TreeStyle::Panel {
-            let mut open = self.settings.tree_open;
-            let tree = egui::Panel::left("work_tree")
-                .resizable(true)
-                .default_size(self.settings.tree_width)
-                .show_collapsible(ui, &mut open, |ui| layout::work_tree::panel(self, ui));
-            self.settings.tree_open = open;
-            if let Some(tree) = tree {
-                self.settings.tree_width = tree.response.rect.width();
-            }
-        }
 
         let view = egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.start.open {

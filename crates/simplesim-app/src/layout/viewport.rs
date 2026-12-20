@@ -8,7 +8,6 @@ use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::editors;
 use crate::layout::{COMING_LATER, heads_up_row, top_right, work_tree};
-use crate::settings::TreeStyle;
 use crate::status::part_info;
 use crate::ui_help::{self, ids};
 use crate::view3d::section2d;
@@ -212,10 +211,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         }
     }
 
-    if app.settings.tree_style == TreeStyle::Overlay {
-        let anchor = heads_up_row::overlay_anchor(area, info, placed, row_rect.height());
-        work_tree::overlay(app, &ctx, anchor);
-    }
+    let anchor = heads_up_row::overlay_anchor(area, info, placed, row_rect.height());
+    work_tree::overlay(app, &ctx, anchor);
 }
 
 /// The face-on view of a 2D study: edge hover and clicks, then the shape, its marked

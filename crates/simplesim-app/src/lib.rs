@@ -38,6 +38,7 @@ pub mod screenshot_materials;
 pub mod screenshot_mesh;
 pub mod screenshot_results;
 pub mod screenshot_studies;
+pub mod screenshot_tree;
 pub mod settings;
 pub mod shortcut_box;
 pub mod simple_mode;
@@ -49,6 +50,7 @@ pub mod ui_help;
 pub mod user_materials;
 pub mod view3d;
 pub mod view_cube;
+pub mod view_cube_sticker;
 
 #[cfg(test)]
 mod testing;

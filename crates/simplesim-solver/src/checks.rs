@@ -2,8 +2,10 @@
 //! the answer and the forces right (after solving).
 
 use crate::constraints::NodeFrame;
+use crate::coupling::RigidCoupling;
 use crate::hinge::HingeAxis;
-use simplesim_core::run::{PlaneFrame, Point, SolveChecks, bounds_of};
+use crate::springs::{self, Spring};
+use simplesim_core::run::{MomentBalance, PlaneFrame, Point, SolveChecks, bounds_of};
 
 /// A rigid motion counts as free when its eigenvalue of the 6 x 6 "restraint" matrix is
 /// below this fraction of the largest one, i.e. its singular value is below 1e-6 of the
@@ -339,13 +341,126 @@ pub(crate) fn force_balance(applied: Point, reaction: Point, force_scale: f64) -
     if scale > 0.0 { norm(sum) / scale } else { 0.0 }
 }
 
-/// Bundles the two numbers.
+/// Bundles the numbers (the moment balance and the method for parts without enough
+/// fixtures are set by the caller).
 pub(crate) fn make_checks(residual: f64, force_balance: f64) -> SolveChecks {
     SolveChecks {
         residual,
         force_balance,
+        moment_balance: None,
         free_parts: None,
     }
+}
+
+/// Everything the moment balance sums, after a solve; 3 entries per node (x, y, z in 3D;
+/// u, v, n in section axes in 2D) where it says so.
+pub(crate) struct MomentTerms<'a> {
+    /// Node positions (mm; 2D: section coordinates (u, v, 0)).
+    pub positions: &'a [Point],
+    /// Each node's support frame (fixtures, hinges, rollers, prescribed movements,
+    /// supports on edges, the hold points of inertia relief, and in 2D the out-of-plane
+    /// direction at every node).
+    pub frames: &'a [Option<NodeFrame>],
+    /// Elastic support and soft springs.
+    pub springs: &'a [Spring],
+    /// The displacements (3 per node).
+    pub u: &'a [f64],
+    /// K u with the spring forces included, as `solve::reactions_with_springs` leaves it
+    /// (3 per node).
+    pub internal: &'a [f64],
+    /// The right-hand side that was solved: applied loads plus inertia loads (3 per
+    /// node).
+    pub f: &'a [f64],
+    /// The applied nodal loads alone (3 per node); `f − applied` is the inertia load of
+    /// inertia relief (zero otherwise).
+    pub applied: &'a [f64],
+    /// Rigid remote loads (their force and moment act at their point, not on nodes).
+    pub couplings: &'a [RigidCoupling],
+}
+
+/// The moment balance about `reference` (see `simplesim_core::run::MomentBalance` for
+/// what is summed, why this point and the scale). The moment of a point force f at x
+/// about c is (x − c) × f, and a body is in moment equilibrium when the moments of all
+/// the forces and couples on it sum to zero (e.g. Beer & Johnston, *Vector Mechanics for
+/// Engineers: Statics*, ch. 3 and 4 — chapter numbers from memory, to be checked).
+///
+/// Why the sums balance after a correct solve: every element's internal force K_e u_e is
+/// blind to rigid turns (K_e is symmetric and a rigid turn is in its null space), so
+/// Σ x × (K_e u_e) = 0 over its nodes; at a free unknown K u = f, at a constrained one
+/// K u − f is the reaction; a rigid remote load's six equations make the face's K u carry
+/// its force and moment. What is left is the moment of the part of the equations the
+/// solver did not meet, and of any term left out of the sums.
+///
+/// `plane`: keep only the moment about the third axis (2D section normal); the other two
+/// components and their scale are set to zero.
+pub(crate) fn moment_balance(t: &MomentTerms, reference: Point, plane: bool) -> MomentBalance {
+    let mut applied = [0.0; 3];
+    let mut reaction = [0.0; 3];
+    let mut scale = 0.0;
+    let keep = |m: Point| -> Point { if plane { [0.0, 0.0, m[2]] } else { m } };
+    let size = |m: Point| (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    let add = |acc: &mut Point, scale: &mut f64, x: Point, v: Point| {
+        if v == [0.0; 3] {
+            return;
+        }
+        let r = [
+            x[0] - reference[0],
+            x[1] - reference[1],
+            x[2] - reference[2],
+        ];
+        let m = keep(cross(r, v));
+        for k in 0..3 {
+            acc[k] += m[k];
+        }
+        *scale += size(m);
+    };
+    let (spring_force, _) = springs::spring_forces(t.springs, t.u, t.internal.len(), 0);
+    for (node, x) in t.positions.iter().enumerate() {
+        let at = |v: &[f64]| -> Point { [v[3 * node], v[3 * node + 1], v[3 * node + 2]] };
+        let load = at(t.applied);
+        add(&mut applied, &mut scale, *x, load);
+        // The force of the supports on the part at this node: the reaction of each
+        // constrained direction plus the springs' push, −K_s u.
+        let mut support = at(&spring_force).map(|c| -c);
+        if let Some(fr) = &t.frames[node] {
+            let r = [
+                t.internal[3 * node] - t.f[3 * node],
+                t.internal[3 * node + 1] - t.f[3 * node + 1],
+                t.internal[3 * node + 2] - t.f[3 * node + 2],
+            ];
+            for kk in fr.n_free..3 {
+                let c = r[0] * fr.t[kk][0] + r[1] * fr.t[kk][1] + r[2] * fr.t[kk][2];
+                for i in 0..3 {
+                    support[i] += c * fr.t[kk][i];
+                }
+            }
+        }
+        add(&mut reaction, &mut scale, *x, support);
+        let solved = at(t.f);
+        let inertia = std::array::from_fn(|k| solved[k] - load[k]);
+        add(&mut reaction, &mut scale, *x, inertia);
+    }
+    for rc in t.couplings {
+        add(&mut applied, &mut scale, rc.point, rc.force);
+        let m = keep(rc.moment);
+        for k in 0..3 {
+            applied[k] += m[k];
+        }
+        scale += size(m);
+    }
+    MomentBalance {
+        reference,
+        applied,
+        reaction,
+        scale,
+    }
+}
+
+/// The centre of the bounding box of `positions` (the origin for none).
+pub(crate) fn box_centre(positions: &[Point]) -> Point {
+    bounds_of(positions).map_or([0.0; 3], |(lo, hi)| {
+        std::array::from_fn(|k| 0.5 * (lo[k] + hi[k]))
+    })
 }
 
 #[cfg(test)]
@@ -411,6 +526,143 @@ mod tests {
             }
         });
         assert_eq!(free_motion_message(&nodes, &frames, &[], &[]), None);
+    }
+
+    /// A bracket in statics, worked by hand: nodes 0 = (0, 0, h) and 1 = (0, 0, −h) are
+    /// fixed, node 2 = (L, 0, 0) carries f = (0, 0, −F). A self-equilibrated internal
+    /// force (as every element's K u is: Σ = 0 and Σ x × = 0) with K u = f at node 2:
+    /// node 0 (−F L / 2h, 0, F/2), node 1 (F L / 2h, 0, F/2). Reactions K u − f at the
+    /// fixed nodes are those values. About the box centre c = (L/2, 0, 0): the load's
+    /// moment is (L/2, 0, 0) × (0, 0, −F) = (0, F L / 2, 0), each reaction's is
+    /// (0, −F L / 4, 0), so the scale is F L and the sums cancel.
+    fn bracket(drop_x_at_0: bool) -> (Vec<Point>, Vec<Option<NodeFrame>>, Vec<f64>, Vec<f64>) {
+        let (l, h, f) = (200.0, 10.0, 1000.0);
+        let nodes = vec![[0.0, 0.0, h], [0.0, 0.0, -h], [l, 0.0, 0.0]];
+        let mut c = Constraints::new(3);
+        for (node, dirs) in [(0, if drop_x_at_0 { 1 } else { 0 }), (1, 0)] {
+            for k in dirs..3 {
+                let mut e = [0.0; 3];
+                e[k] = 1.0;
+                c.add(node, e, 0.0, Some(node)).unwrap();
+            }
+        }
+        let a = f * l / (2.0 * h);
+        let internal = vec![-a, 0.0, f / 2.0, a, 0.0, f / 2.0, 0.0, 0.0, -f];
+        let load = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -f];
+        (nodes, c.into_frames(), internal, load)
+    }
+
+    fn terms<'a>(
+        nodes: &'a [Point],
+        frames: &'a [Option<NodeFrame>],
+        internal: &'a [f64],
+        f: &'a [f64],
+        applied: &'a [f64],
+        couplings: &'a [RigidCoupling],
+    ) -> MomentTerms<'a> {
+        MomentTerms {
+            positions: nodes,
+            frames,
+            springs: &[],
+            u: &[0.0; 9],
+            internal,
+            f,
+            applied,
+            couplings,
+        }
+    }
+
+    #[test]
+    fn the_moment_sums_of_a_bracket_match_statics() {
+        let (nodes, frames, internal, load) = bracket(false);
+        let c = box_centre(&nodes);
+        assert_eq!(c, [100.0, 0.0, 0.0]);
+        let m = moment_balance(
+            &terms(&nodes, &frames, &internal, &load, &load, &[]),
+            c,
+            false,
+        );
+        let fl = 1000.0 * 200.0;
+        assert_eq!(m.reference, c);
+        assert!((m.applied[1] - fl / 2.0).abs() < 1e-9 * fl, "{m:?}");
+        assert!((m.reaction[1] + fl / 2.0).abs() < 1e-9 * fl, "{m:?}");
+        assert!((m.scale - fl).abs() < 1e-9 * fl, "{m:?}");
+        assert!(m.imbalance() < 1e-12, "{m:?}");
+        // The same load as an inertia load (in f, not in the applied loads) counts with
+        // the reactions: nothing applied, and still balanced.
+        let none = vec![0.0; 9];
+        let m = moment_balance(
+            &terms(&nodes, &frames, &internal, &load, &none, &[]),
+            c,
+            false,
+        );
+        assert_eq!(m.applied, [0.0; 3]);
+        assert!(m.imbalance() < 1e-12, "{m:?}");
+    }
+
+    /// A deliberately broken sum: node 0's X reaction left out (its direction is not
+    /// constrained). That reaction's moment about c, (−L/2, 0, h) × (−F L / 2h, 0, 0) =
+    /// (0, −F L / 2, 0), is then missing: half the scale, far above the 0.1 % limit.
+    #[test]
+    fn a_missing_reaction_is_flagged() {
+        let (nodes, frames, internal, load) = bracket(true);
+        let c = box_centre(&nodes);
+        let m = moment_balance(
+            &terms(&nodes, &frames, &internal, &load, &load, &[]),
+            c,
+            false,
+        );
+        assert!((m.imbalance() - 0.5).abs() < 1e-12, "{m:?}");
+        let checks = SolveChecks {
+            moment_balance: Some(m),
+            ..Default::default()
+        };
+        assert!(!checks.moment_ok());
+    }
+
+    /// A rigid remote load acts at its point: (p − c) × F + M joins the applied moment
+    /// (and |(p − c) × F| + |M| the scale). Here F = (0, 0, −1000) at p = (300, 0, 0) and
+    /// M = (0, 0, 5000), about c = (100, 0, 0): (0, 200 000, 0) + (0, 0, 5000).
+    #[test]
+    fn a_rigid_remote_load_counts_at_its_point() {
+        let rc = RigidCoupling {
+            point: [300.0, 0.0, 0.0],
+            force: [0.0, 0.0, -1000.0],
+            moment: [0.0, 0.0, 5000.0],
+            nodes: vec![],
+        };
+        let nodes = vec![[0.0; 3], [200.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
+        let frames = vec![None, None, None];
+        let zero = vec![0.0; 9];
+        let m = moment_balance(
+            &terms(
+                &nodes,
+                &frames,
+                &zero,
+                &zero,
+                &zero,
+                std::slice::from_ref(&rc),
+            ),
+            box_centre(&nodes),
+            false,
+        );
+        assert_eq!(m.applied, [0.0, 200_000.0, 5000.0]);
+        assert_eq!(m.scale, 205_000.0);
+        // 2D: only the moment about the third axis is kept.
+        let m = moment_balance(
+            &terms(
+                &nodes,
+                &frames,
+                &zero,
+                &zero,
+                &zero,
+                std::slice::from_ref(&rc),
+            ),
+            box_centre(&nodes),
+            true,
+        );
+        assert_eq!(m.applied, [0.0, 0.0, 5000.0]);
+        assert_eq!(m.scale, 5000.0);
     }
 
     /// Two fixed nodes on the X axis still let the bar spin about X.

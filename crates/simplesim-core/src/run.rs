@@ -379,6 +379,15 @@ pub const RESIDUAL_LIMIT: f64 = 1e-6;
 /// Largest force imbalance (fraction of the load) that counts as balanced.
 pub const FORCE_BALANCE_LIMIT: f64 = 1e-3;
 
+/// Largest moment imbalance (fraction of the moment scale, see
+/// [`MomentBalance::imbalance`]) that counts as balanced: 1e-3 (0.1 %), the same as
+/// [`FORCE_BALANCE_LIMIT`]. Both imbalances come from the same place: the part of the
+/// equations the solver did not meet (the residual at the free unknowns, which the
+/// accuracy check holds to 1e-6) and any load or reaction left out of the sums. So a
+/// sound run is far below the limit, and a load or support term that is missing from the
+/// sums shows up at about its own share of the moment.
+pub const MOMENT_BALANCE_LIMIT: f64 = 1e-3;
+
 /// Largest share of the load the soft springs may carry before the checks warn: 1e-3
 /// (0.1 %), the same as [`FORCE_BALANCE_LIMIT`]. The spring forces are an extra load on
 /// the part that the user did not apply; when they are at most 0.1 % of the applied load
@@ -523,6 +532,61 @@ pub struct CheckLine {
     pub text: String,
 }
 
+/// The moment balance of a solve: the moments of the applied loads and of the reactions
+/// about one reference point. Not saved with the project.
+///
+/// The reference point is the centre of the mesh's bounding box (2D: of the 2D mesh, in
+/// its own plane). So every moment arm is at most half the part's diagonal (or the real
+/// distance to a remote load's point), wherever the part sits: moments about the world
+/// origin of a part far from it would be large terms that cancel and lose digits.
+///
+/// - **Applied**: Σ (x − c) × f over the nodal loads (forces, pressures, torques, gravity,
+///   bearing loads, flexible remote loads), plus, for each rigid remote load,
+///   (p − c) × F + M at its point p.
+/// - **Reaction**: Σ (x − c) × r over everything that holds the part: the reaction of every
+///   constrained direction (fixtures, prescribed movements, hinges, rollers, supports on
+///   edges, the three hold points of inertia relief), the force of every spring on the
+///   part (elastic supports and soft springs), and the inertia loads of inertia relief (as
+///   in the force balance, the inertia counts with the reactions).
+///
+/// The two balance: applied + reaction = 0. N·mm, world axes. Plane stress: totals over
+/// the thickness; plane strain: per 1 mm of depth (as [`FixtureReaction`]); in 2D only the
+/// moment about the section normal is summed (the in-plane moments of a 2D model are not
+/// unknowns of the solve), so both vectors lie along the normal. Axisymmetric studies have
+/// no moment balance check: every load and reaction is a ring round the axis, whose
+/// moment about any point on the axis is zero by symmetry, so there is nothing to check
+/// ([`SolveChecks::moment_balance`] is `None`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MomentBalance {
+    /// The point the moments are taken about (mm, world).
+    pub reference: Point,
+    /// Moment of the applied loads about `reference` (N·mm, world axes).
+    pub applied: Point,
+    /// Moment of the reactions (and inertia loads) about `reference` (N·mm, world axes).
+    pub reaction: Point,
+    /// The moment scale the imbalance is judged against: Σ |(x − c) × f| over every term
+    /// of both sums (each node's applied load, its support force, its spring force and its
+    /// inertia load, each rigid remote load's force at its point) plus |M| of each rigid
+    /// remote moment (N·mm). In 2D, the sum of the normal parts' sizes. Like the force
+    /// scale, it is the moment the loads and supports really apply, so a pure torque
+    /// (whose forces cancel) is judged against its own size.
+    pub scale: f64,
+}
+
+impl MomentBalance {
+    /// The moment imbalance |applied + reaction| / scale, as a fraction (0 when the scale
+    /// is 0: then there is no load and no reaction, and every term is 0).
+    pub fn imbalance(&self) -> f64 {
+        let s: Point = std::array::from_fn(|k| self.applied[k] + self.reaction[k]);
+        let norm = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+        if self.scale > 0.0 {
+            norm / self.scale
+        } else {
+            norm
+        }
+    }
+}
+
 /// What was checked after solving. Not saved with the project.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SolveChecks {
@@ -534,6 +598,10 @@ pub struct SolveChecks {
     /// cancel, is judged against the forces it really applies), as a fraction (not a
     /// percentage); OK up to [`FORCE_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %).
     pub force_balance: f64,
+    /// The moment balance ([`MomentBalance`]); OK while its imbalance is at most
+    /// [`MOMENT_BALANCE_LIMIT`] (1e-3, i.e. 0.1 %). `None` when the moments were not
+    /// checked: axisymmetric studies (see [`MomentBalance`]).
+    pub moment_balance: Option<MomentBalance>,
     /// Soft springs or inertia relief, when the study used one ("Parts without enough
     /// fixtures"); `None` for a part held by its fixtures only.
     pub free_parts: Option<FreePartsUsed>,
@@ -545,6 +613,13 @@ impl SolveChecks {
         self.force_balance <= FORCE_BALANCE_LIMIT
     }
 
+    /// True if the moments balance, or were not checked (axisymmetric). (A value that is
+    /// not a number is not OK.)
+    pub fn moment_ok(&self) -> bool {
+        self.moment_balance
+            .is_none_or(|m| m.imbalance() <= MOMENT_BALANCE_LIMIT)
+    }
+
     /// True if the solver answer is accurate.
     pub fn residual_ok(&self) -> bool {
         self.residual <= RESIDUAL_LIMIT
@@ -552,10 +627,14 @@ impl SolveChecks {
 
     /// True if every check passed.
     pub fn all_ok(&self) -> bool {
-        self.balance_ok() && self.residual_ok() && self.free_parts.is_none_or(|f| f.ok())
+        self.balance_ok()
+            && self.moment_ok()
+            && self.residual_ok()
+            && self.free_parts.is_none_or(|f| f.ok())
     }
 
-    /// One plain-English line per check: force balance first, then solver accuracy.
+    /// One plain-English line per check: force balance first, then moment balance (when
+    /// it was checked), solver accuracy and the method for parts without enough fixtures.
     pub fn lines(&self) -> Vec<CheckLine> {
         let balance = if self.balance_ok() {
             CheckLine {
@@ -591,7 +670,27 @@ impl SolveChecks {
                 ),
             }
         };
-        let mut lines = vec![balance, accuracy];
+        let moments = self.moment_balance.map(|m| {
+            let share = m.imbalance() * 100.0;
+            if self.moment_ok() {
+                CheckLine {
+                    ok: true,
+                    text: format!("\u{2713} Moments balance ({share:.3} %)"),
+                }
+            } else {
+                CheckLine {
+                    ok: false,
+                    text: format!(
+                        "\u{26a0} Moments do not balance ({share:.3} % off). Check the loads \
+                         that turn the part (torques, remote loads, bearing loads) and the \
+                         supports."
+                    ),
+                }
+            }
+        });
+        let mut lines = vec![balance];
+        lines.extend(moments);
+        lines.push(accuracy);
         lines.extend(self.free_parts.map(|f| f.line()));
         lines
     }
@@ -1260,6 +1359,72 @@ mod tests {
             ..Default::default()
         };
         assert!(!nan.all_ok());
+    }
+
+    /// The moment line: after the force line, a tick with the imbalance in per cent while
+    /// it is at most 0.1 %, a warning naming what to check above it, none when the
+    /// moments were not checked (axisymmetric), and a value that is not a number is a
+    /// warning.
+    #[test]
+    fn moment_balance_wording() {
+        let with = |applied: Point, reaction: Point, scale: f64| SolveChecks {
+            residual: 1e-12,
+            force_balance: 0.0,
+            moment_balance: Some(MomentBalance {
+                reference: [1.0, 2.0, 3.0],
+                applied,
+                reaction,
+                scale,
+            }),
+            ..Default::default()
+        };
+        // 2e-5 off: 0.002 %.
+        let ok = with([0.0, 1000.0, 0.0], [0.0, -999.98, 0.0], 1000.0);
+        let imbalance = ok.moment_balance.map_or(f64::NAN, |m| m.imbalance());
+        assert!((imbalance - 2e-5).abs() < 1e-12, "{imbalance}");
+        assert!(ok.moment_ok() && ok.all_ok());
+        let lines = ok.lines();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].text, "\u{2713} Forces balance (0.000 %)");
+        assert_eq!(lines[1].text, "\u{2713} Moments balance (0.002 %)");
+        assert!(
+            lines[2]
+                .text
+                .starts_with("\u{2713} Solver answer is accurate")
+        );
+        // 1 % off: a warning that names what to check; the other lines are unchanged.
+        let bad = with([0.0, 0.0, 500.0], [0.0, 0.0, -490.0], 1000.0);
+        assert!(!bad.moment_ok() && !bad.all_ok() && bad.balance_ok());
+        let lines = bad.lines();
+        assert!(!lines[1].ok);
+        assert_eq!(
+            lines[1].text,
+            "\u{26a0} Moments do not balance (1.000 % off). Check the loads that turn the \
+             part (torques, remote loads, bearing loads) and the supports."
+        );
+        assert!(lines[0].ok && lines[2].ok);
+        // Just at the limit is OK; just above is not.
+        let at = with([0.0; 3], [MOMENT_BALANCE_LIMIT, 0.0, 0.0], 1.0);
+        assert!(at.moment_ok());
+        let above = with([0.0; 3], [MOMENT_BALANCE_LIMIT * 1.01, 0.0, 0.0], 1.0);
+        assert!(!above.moment_ok());
+        // Not a number: not OK.
+        let nan = with([f64::NAN, 0.0, 0.0], [0.0; 3], 1.0);
+        assert!(!nan.moment_ok() && !nan.all_ok());
+        // Not checked (axisymmetric): no line, and it does not count against all OK.
+        let none = SolveChecks {
+            residual: 1e-12,
+            ..Default::default()
+        };
+        assert!(none.moment_ok() && none.all_ok());
+        assert!(none.lines().iter().all(|l| !l.text.contains("Moments")));
+        // No load and no reaction: nothing to balance.
+        assert_eq!(
+            with([0.0; 3], [0.0; 3], 0.0)
+                .moment_balance
+                .map(|m| m.imbalance()),
+            Some(0.0)
+        );
     }
 
     #[test]

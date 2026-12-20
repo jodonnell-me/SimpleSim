@@ -197,6 +197,31 @@ mod tests {
         assert_eq!(checks_text(&two), "Checks: \u{26a0} 2 warnings");
     }
 
+    /// A moment imbalance above 0.1 % is one warning, and the hover lists the moment line
+    /// right after the force line.
+    #[test]
+    fn a_moment_imbalance_is_a_warning_in_the_line_and_the_hover() {
+        let checks = SolveChecks {
+            residual: 0.0,
+            force_balance: 0.0,
+            moment_balance: Some(simplesim_core::run::MomentBalance {
+                reference: [0.0; 3],
+                applied: [0.0, 0.0, 100.0],
+                reaction: [0.0, 0.0, -98.0],
+                scale: 100.0,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(checks_text(&checks), "Checks: \u{26a0} 1 warning");
+        let hover = checks_hover(&checks);
+        let lines: Vec<&str> = hover.lines().collect();
+        assert!(lines[0].contains("Forces balance"));
+        assert!(
+            lines[1].starts_with("\u{26a0} Moments do not balance (2.000 % off)"),
+            "{hover}"
+        );
+    }
+
     #[test]
     fn hover_lists_every_check_line() {
         let checks = SolveChecks {

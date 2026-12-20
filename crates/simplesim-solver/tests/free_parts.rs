@@ -129,7 +129,10 @@ fn self_balanced_bar_matches_the_fixed_model() {
                 }
             }
             assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
-            let line = &r.checks.lines()[2].text;
+            moments_balance(&r.checks);
+            // The method line comes last (after forces, moments and accuracy).
+            let lines = r.checks.lines();
+            let line = &lines.last().unwrap().text;
             assert!(
                 line.contains(
                     "Soft springs on \u{2014} results assume the part is held only by weak springs"
@@ -331,6 +334,7 @@ fn inertia_relief_off_centre_load_3d_matches_beam_statics() {
     println!("3D mid-span top fibre: sigma = {got:.4} MPa (flexure {want:.4})");
     assert!((got - want).abs() < 0.05 * want.abs(), "{got} vs {want}");
     assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
+    moments_balance(&r.checks);
 }
 
 /// Soft springs with a tiny unbalance (one end pulled 1e-6 harder): the springs take
@@ -353,7 +357,8 @@ fn soft_spring_drift_is_reported_and_warned() {
     else {
         panic!("reported");
     };
-    let line = r.checks.lines()[2].clone();
+    // The method line comes last (after forces, moments and accuracy).
+    let line = r.checks.lines().last().unwrap().clone();
     println!(
         "drift: share {spring_share:.1e}, rigid {rigid_motion:.4} mm, elastic {elastic_motion:.4} mm\n{}",
         line.text
@@ -414,7 +419,8 @@ fn stop_keeps_the_old_behaviour() {
     .unwrap();
     assert_eq!(a, b);
     assert!(a.checks.free_parts.is_none());
-    assert_eq!(a.checks.lines().len(), 2);
+    // Forces, moments and solver accuracy; no free-parts line.
+    assert_eq!(a.checks.lines().len(), 3);
     // Soft springs with a fixture: the fixture holds the load, the springs take ~nothing.
     let s = run_free(&mesh, &fixtures, &loads, FreeParts::SoftSprings).unwrap();
     assert_eq!(s.support_reactions.len(), 1);
@@ -627,6 +633,7 @@ fn plane_stress_strip_soft_springs_and_inertia_relief() {
             );
             assert!(worst < 0.005, "{free:?} {worst}");
             assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
+            moments_balance(&r.checks);
             if let Some(FreePartsUsed::SoftSprings { spring_share, .. }) = r.checks.free_parts {
                 assert!(spring_share < 1e-3);
             }
@@ -714,6 +721,7 @@ fn axisymmetric_tube_axial_only() {
     );
     assert!(worst < 0.005, "{worst}");
     assert!(s.checks.all_ok(), "{:?}", s.checks.lines());
+    assert_eq!(s.checks.moment_balance, None, "axisymmetric: not checked");
 }
 
 /// 2D plane stress free strip 100 × 10 mm, t = 2 mm (Tri6, 80 × 16 cells), force P = 200 N across the
@@ -796,4 +804,5 @@ fn inertia_relief_off_centre_load_2d_turns_the_strip() {
     assert!(worst_m < 0.03, "moment {worst_m}");
     assert!(worst_v < 0.02, "shear {worst_v}");
     assert!(r.checks.all_ok(), "{:?}", r.checks.lines());
+    moments_balance(&r.checks);
 }

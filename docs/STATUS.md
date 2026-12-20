@@ -19,9 +19,9 @@ GPL-compatible) are off in the shipped program (`eframe` without `default_fonts`
 (MIT) from `crates/simplesim-app/fonts/` (sources and licence files in its README). The
 licence test now reads `cargo tree` (normal dependencies, so test-only features do not count)
 and has no exception list. No OFL font is in the binary (egui's Noto Emoji and emoji-icon-font
-need `monochrome_emoji_fonts`, which is off). Picture: `docs/screenshots/m9-font.png` (top before,
+need `monochrome_emoji_fonts`, which is off). Picture: `docs/screenshots/m9-font.png` (top: before, no run; bottom: after, with a finished run and the checks hover open;
 bottom after). Open points: (1) A project is always open, so the title always shows "Untitled" or a file name.
-(2) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
+(2) Characters the text fonts lack (check mark, warning sign, cross, arrow) are drawn as Phosphor icons through `crate::glyphs::glyphs` wherever core texts are shown; the test `every_character_in_a_window_text_is_in_the_font_chain_or_swapped_for_an_icon` scans the sources. (3) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
 **Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
 starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
 cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close

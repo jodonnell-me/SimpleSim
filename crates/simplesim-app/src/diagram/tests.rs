@@ -9,7 +9,7 @@ use simplesim_core::{
     Command, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Target, Vec3,
 };
 
-fn gmsh_ready() -> bool {
+pub(crate) fn gmsh_ready() -> bool {
     if simplesim_mesh::is_available() {
         return true;
     }
@@ -22,7 +22,7 @@ fn gmsh_ready() -> bool {
 }
 
 /// A 100 x 10 x 10 mm bar along X, fixed at x = 0 with 1000 N pulling down (-Z) at x = 100.
-fn cantilever() -> (Document, RunResults) {
+pub(crate) fn cantilever() -> (Document, RunResults) {
     let solid = simplesim_mesh::Solid::cuboid([0.0; 3], [100.0, 10.0, 10.0]);
     let bytes = simplesim_mesh::build_step(&solid).unwrap();
     let imported = simplesim_mesh::import_cad("bar.step", &bytes).unwrap();

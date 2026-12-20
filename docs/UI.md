@@ -193,13 +193,13 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
     plain-English problem (for example "The 2D shape crosses the axis. Pick another axis or
     cut plane."). OK is greyed with the same text as its hover while it is not ready.
   - **Live preview** over the 3D part while the panel is open: the cut face tinted orange,
-    its outline, and the dashed axis. It follows the entries (the cut runs on a background
+    its outline, and the dash-dot axis. It follows the entries (the cut runs on a background
     thread).
   - OK is one undo step: `NewStudy2d` (the study and its 2D shape together). Cancel changes
     nothing. The new study becomes the active one.
 - The viewport then shows the 2D shape flat, face-on (the camera looks along the section's
   normal; orbit and the standard views are off, pan, zoom and F still work). The filled
-  shape and one line per edge are drawn; an axisymmetric shape also shows the dashed axis.
+  shape and one line per edge are drawn; an axisymmetric shape also shows the symmetry axis as a dash-dot line.
 - **2D shape** is a row in the work tree of a 2D study. Double-click it (or right-click →
   Change the 2D shape) to open the same panel with the stored choices; OK applies
   `UpdateSection` (and the thickness, in the same undo step). If a fixture, load or edge
@@ -425,6 +425,11 @@ Section settings are per session (display settings, not saved with the project).
 - With results, the finite element mesh is cut: the cut face uses the colour bar, and
   clicking it with the probe shows the value at the exact point clicked (not the nearest
   node). Moving the slider only redraws the cut face, so it stays smooth on big models.
+- Mesh style with results also draws the mesh lines on the cut face (where the plane cuts
+  the element faces). Wireframe of a part with a section keeps the part see-through but
+  still draws the flat blue-grey cut face.
+- A Max/min pin or Hot spots pin whose node is on the cut-away side is hidden while the
+  section is on and returns when it is off; the Results tab keeps the number.
 - While the section is on, hovering or clicking the cut face of a part does not pick the
   far wall behind it; faces seen from behind cannot be picked.
 - Checking it without a window: `SIMPLESIM_SECTION=z simplesim --screenshot out.bmp file`

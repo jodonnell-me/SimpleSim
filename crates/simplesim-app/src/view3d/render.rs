@@ -126,6 +126,7 @@ pub struct Renderer {
     front_pipeline: wgpu::RenderPipeline,
     back_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    cut_line_pipeline: wgpu::RenderPipeline,
     bg_pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
@@ -135,6 +136,8 @@ pub struct Renderer {
     /// only uploads this.
     cap_buf: Option<(wgpu::Buffer, u32)>,
     line_buf: Option<(wgpu::Buffer, u32)>,
+    /// The mesh lines on the cut face (Mesh style with a section view).
+    cut_line_buf: Option<(wgpu::Buffer, u32)>,
     texture_id: Option<egui::TextureId>,
 }
 
@@ -291,6 +294,22 @@ impl Renderer {
             None,
             depth(false, wgpu::CompareFunction::LessEqual, Default::default()),
         );
+        // Lines on the cut face lie in the plane of the cut face (which is pulled towards the
+        // viewer when seen from behind, see `back_bias`): their vertex shader pulls them a
+        // little further. (A depth bias is not allowed for lines.)
+        let cut_line_pipeline = pipeline(
+            "cut face lines",
+            "vs_cut_line",
+            "fs_line",
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<LineVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &line_attrs,
+            })],
+            wgpu::PrimitiveTopology::LineList,
+            None,
+            depth(false, wgpu::CompareFunction::LessEqual, Default::default()),
+        );
         let bg_pipeline = pipeline(
             "background",
             "vs_bg",
@@ -305,6 +324,7 @@ impl Renderer {
             front_pipeline,
             back_pipeline,
             line_pipeline,
+            cut_line_pipeline,
             bg_pipeline,
             uniform_buf,
             bind_group,
@@ -312,6 +332,7 @@ impl Renderer {
             tri_buf: None,
             cap_buf: None,
             line_buf: None,
+            cut_line_buf: None,
             texture_id: None,
         }
     }
@@ -330,10 +351,25 @@ impl Renderer {
         });
     }
 
-    /// Replaces the drawn triangles and edge lines (and removes the cut face; set it again
-    /// with [`Renderer::set_cap`]).
+    /// Replaces the mesh lines drawn on the cut face (empty for none).
+    pub fn set_cut_lines(&mut self, device: &wgpu::Device, lines: &[LineVertex]) {
+        self.cut_line_buf = (!lines.is_empty()).then(|| {
+            (
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("cut face lines"),
+                    contents: bytemuck::cast_slice(lines),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                lines.len() as u32,
+            )
+        });
+    }
+
+    /// Replaces the drawn triangles and edge lines (and removes the cut face and its lines;
+    /// set them again with [`Renderer::set_cap`] and [`Renderer::set_cut_lines`]).
     pub fn set_geometry(&mut self, device: &wgpu::Device, tris: &[Vertex], lines: &[LineVertex]) {
         self.cap_buf = None;
+        self.cut_line_buf = None;
         let make = |label: &str, bytes: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -471,6 +507,11 @@ impl Renderer {
             }
             if let Some((buf, n)) = &self.line_buf {
                 pass.set_pipeline(&self.line_pipeline);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
+            }
+            if let Some((buf, n)) = &self.cut_line_buf {
+                pass.set_pipeline(&self.cut_line_pipeline);
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*n, 0..1);
             }

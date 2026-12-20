@@ -427,4 +427,4 @@ fn export_csv(note: &mut String, name: &str, text: &str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

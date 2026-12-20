@@ -21,6 +21,8 @@ mod tests2d;
 #[cfg(test)]
 mod tests_components;
 #[cfg(test)]
+mod tests_section_pins;
+#[cfg(test)]
 mod tests_store;
 
 use std::sync::Arc;

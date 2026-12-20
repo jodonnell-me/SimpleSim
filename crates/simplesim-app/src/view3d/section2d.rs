@@ -146,7 +146,7 @@ fn fill(painter: &Painter, proj: &Projector, computed: &Computed, color: Color32
 }
 
 /// Draws the flat, face-on view of the shape: the filled shape, its edges (hovered and
-/// selected ones heavier) and, for an axisymmetric shape, the dashed axis.
+/// selected ones heavier) and, for an axisymmetric shape, the dash-dot axis.
 pub fn draw_flat(
     painter: &Painter,
     camera: &Camera,
@@ -182,22 +182,51 @@ pub fn draw_flat(
     }
 }
 
-/// The dashed symmetry axis, a little longer than the shape.
-fn draw_axis(painter: &Painter, proj: &Projector, computed: &Computed) {
+/// The two ends of the symmetry axis (mm, in the section plane), a little longer than the
+/// shape. `None` for a plane study (no axis) or a shape without points.
+pub fn axis_segment(computed: &Computed) -> Option<[Vec3; 2]> {
+    computed.axis.as_ref()?;
     let frame = &computed.shape.frame;
     let (o, v) = (to_vec3(frame.origin), to_vec3(frame.v));
-    let Some((lo, hi)) = axis_range(computed) else {
+    let (lo, hi) = axis_range(computed)?;
+    let margin = 0.08 * (hi - lo).max(1e-3);
+    Some([o + v * (lo - margin), o + v * (hi + margin)])
+}
+
+/// A dash-dot pattern on the screen from `a` to `b`: long dash, gap, dot, gap (in points),
+/// the usual line for an axis of symmetry. Returns the drawn pieces; the line starts and
+/// ends with a long dash where it fits.
+pub fn dash_dot(a: Pos2, b: Pos2) -> Vec<[Pos2; 2]> {
+    const PATTERN: [(f32, bool); 4] = [(12.0, true), (4.0, false), (2.0, true), (4.0, false)];
+    let total = (b - a).length();
+    if total < 1e-3 {
+        return Vec::new();
+    }
+    let dir = (b - a) / total;
+    let mut pieces = Vec::new();
+    let mut at = 0.0;
+    let mut step = 0;
+    while at < total {
+        let (length, drawn) = PATTERN[step % PATTERN.len()];
+        let end = (at + length).min(total);
+        if drawn {
+            pieces.push([a + dir * at, a + dir * end]);
+        }
+        at += length;
+        step += 1;
+    }
+    pieces
+}
+
+/// The symmetry axis as a dash-dot line, a little longer than the shape.
+fn draw_axis(painter: &Painter, proj: &Projector, computed: &Computed) {
+    let Some([a, b]) = axis_segment(computed) else {
         return;
     };
-    let margin = 0.08 * (hi - lo).max(1e-3);
-    let (a, b) = (o + v * (lo - margin), o + v * (hi + margin));
     if let (Some((a, _)), Some((b, _))) = (proj.project(a), proj.project(b)) {
-        painter.extend(Shape::dashed_line(
-            &[a, b],
-            Stroke::new(1.5, AXIS),
-            8.0,
-            5.0,
-        ));
+        for [from, to] in dash_dot(a, b) {
+            painter.line_segment([from, to], Stroke::new(1.5, AXIS));
+        }
     }
 }
 
@@ -648,6 +677,93 @@ mod tests {
         c.shape.frame.origin = [-30.0, 0.0, 1.0];
         let with = bounds(&c).unwrap().1;
         assert!(with > without, "{with} should be larger than {without}");
+    }
+
+    /// The segments the painter was asked to draw in the axis colour.
+    fn axis_pieces(c: &Computed, view: &ViewState) -> Vec<[Pos2; 2]> {
+        let ctx = egui::Context::default();
+        let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            draw_flat(&painter, &view.camera, rect(), c, Marks::default(), false);
+        });
+        let pieces = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::LineSegment { points, stroke } if stroke.color == AXIS => Some(*points),
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        pieces
+    }
+
+    #[test]
+    fn an_axisymmetric_view_draws_the_axis_as_dash_dot_and_a_plane_study_has_none() {
+        let mut c = rectangle();
+        let mut view = ViewState::new();
+        face_on(&mut view.camera, &c.shape.frame);
+        apply_fit(&mut view, rect(), &c);
+        assert!(
+            axis_pieces(&c, &view).is_empty(),
+            "a plane study has no axis"
+        );
+        assert!(axis_segment(&c).is_none());
+
+        // The axis is the line x = -3 along Y, in the section plane; the frame's v runs along it.
+        c.axis = Some(simplesim_core::Axis {
+            origin: CoreVec3::new(-3.0, 0.0, 1.0),
+            direction: CoreVec3::new(0.0, 1.0, 0.0),
+        });
+        c.shape.frame.origin = [-3.0, 0.0, 1.0];
+        view.zoom_to_fit();
+        apply_fit(&mut view, rect(), &c);
+        let [a, b] = axis_segment(&c).unwrap();
+        assert!(
+            (a.x + 3.0).abs() < 1e-5 && (b.x + 3.0).abs() < 1e-5,
+            "{a:?} {b:?}"
+        );
+        assert!((a.z - 1.0).abs() < 1e-5 && (b.z - 1.0).abs() < 1e-5);
+        // A little longer than the shape (y from 0 to 4).
+        assert!(a.y < 0.0 && b.y > 4.0, "{a:?} {b:?}");
+
+        let pieces = axis_pieces(&c, &view);
+        assert!(pieces.len() >= 4, "{} pieces", pieces.len());
+        let screen_a = project_point(&view.camera, rect(), a).unwrap();
+        let screen_b = project_point(&view.camera, rect(), b).unwrap();
+        // Every piece lies on the screen line from one end of the axis to the other.
+        for [p, q] in &pieces {
+            for e in [p, q] {
+                assert!(
+                    segment_distance(*e, screen_a, screen_b).0 < 0.01,
+                    "{e:?} is off the axis line"
+                );
+            }
+        }
+        // Dash-dot: long dashes and short dots alternate, with gaps between.
+        let lengths: Vec<f32> = pieces.iter().map(|[p, q]| (*q - *p).length()).collect();
+        assert!(
+            (lengths[0] - 12.0).abs() < 0.01 && (lengths[1] - 2.0).abs() < 0.01,
+            "{lengths:?}"
+        );
+        assert!((lengths[2] - 12.0).abs() < 0.01, "{lengths:?}");
+        let gap = (pieces[1][0] - pieces[0][1]).length();
+        assert!((gap - 4.0).abs() < 0.01, "gap {gap}");
+        // Not one solid line: the pieces together are shorter than the axis on the screen.
+        let drawn: f32 = lengths.iter().sum();
+        assert!(drawn < 0.8 * (screen_b - screen_a).length());
+    }
+
+    #[test]
+    fn dash_dot_pieces_follow_the_pattern_and_stop_at_the_end() {
+        let pieces = dash_dot(Pos2::new(0.0, 0.0), Pos2::new(40.0, 0.0));
+        // 0-12 dash, 16-18 dot, 22-34 dash, 38-40 dot (cut at the end).
+        let xs: Vec<(f32, f32)> = pieces.iter().map(|[p, q]| (p.x, q.x)).collect();
+        assert_eq!(
+            xs,
+            vec![(0.0, 12.0), (16.0, 18.0), (22.0, 34.0), (38.0, 40.0)]
+        );
+        assert!(dash_dot(Pos2::new(1.0, 1.0), Pos2::new(1.0, 1.0)).is_empty());
     }
 
     #[test]

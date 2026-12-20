@@ -9,6 +9,8 @@ use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, pos2, vec2};
 use glam::{Mat4, Vec4};
 
 use crate::results::plots::{self, Plot};
+use crate::view3d::scene::CLIP_TOLERANCE;
+use crate::view3d::slice::SectionPlane;
 use crate::view3d::{ResultsView, ViewState};
 
 /// Which end of the plot a pin marks.
@@ -98,6 +100,36 @@ pub fn node_point(results: &ResultsView, node: usize, deform: Option<f64>) -> Op
     })
 }
 
+/// True when the node is cut away by the section view, that is on the removed side of the
+/// plane, as drawn (deformed when the deformed shape is shown). Such a pin is not drawn
+/// while the section is on; the value stays in the Results tab. A node on the plane
+/// counts as kept, like the picking of the cut face.
+pub fn is_cut_away(
+    results: &ResultsView,
+    node: usize,
+    deform: Option<f64>,
+    section: Option<SectionPlane>,
+) -> bool {
+    let (Some(plane), Some(p)) = (section, node_point(results, node, deform)) else {
+        return false;
+    };
+    let p = glam::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+    !plane.keeps(p, CLIP_TOLERANCE)
+}
+
+/// The pins to draw: both pins, less those whose node the section view cuts away.
+pub fn visible_pins<'a>(
+    pins: &'a Extremes,
+    results: &ResultsView,
+    deform: Option<f64>,
+    section: Option<SectionPlane>,
+) -> Vec<&'a Pin> {
+    [&pins.max, &pins.min]
+        .into_iter()
+        .filter(|pin| !is_cut_away(results, pin.node, deform, section))
+        .collect()
+}
+
 /// Projects a point (mm) to the screen inside `area`. `None` if it is behind the camera.
 fn to_screen(view_proj: Mat4, area: Rect, point: [f64; 3]) -> Option<Pos2> {
     let [x, y, z] = point.map(|c| c as f32);
@@ -114,7 +146,7 @@ fn to_screen(view_proj: Mat4, area: Rect, point: [f64; 3]) -> Option<Pos2> {
 }
 
 /// Draws both pins and their labels over the 3D view. A pin is not drawn when its node is
-/// behind the camera or outside the view. The max pin is a round dot, the min pin a square,
+/// behind the camera, outside the view, or cut away by the section view. The max pin is a round dot, the min pin a square,
 /// and the two colours differ, so the pins stay apart without colour alone.
 pub fn draw(painter: &Painter, area: Rect, view: &ViewState, pins: &Extremes, dark: bool) {
     let Some(results) = view.results() else {
@@ -123,7 +155,7 @@ pub fn draw(painter: &Painter, area: Rect, view: &ViewState, pins: &Extremes, da
     let deform = view.drawn_scale();
     let aspect = (area.width() / area.height().max(1.0)).max(1e-3);
     let view_proj = view.camera.view_proj(aspect);
-    for pin in [&pins.max, &pins.min] {
+    for pin in visible_pins(pins, results, deform, view.section_plane()) {
         let Some(point) = node_point(results, pin.node, deform) else {
             continue;
         };

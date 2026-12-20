@@ -769,6 +769,137 @@ mod tests {
         );
     }
 
+    /// Pixels of the neutral cut colour.
+    fn cap_pixels(image: &crate::screenshot::Image) -> usize {
+        let cap = render::CAP_COLOR.map(|c| (c * 255.0).round() as i32);
+        image
+            .rgba
+            .chunks(4)
+            .filter(|p| (0..3).all(|k| (i32::from(p[k]) - cap[k]).abs() <= 2))
+            .count()
+    }
+
+    #[test]
+    fn wireframe_with_a_section_draws_the_neutral_cut_face_and_stays_see_through() {
+        use crate::screenshot::{headless_device, render_image};
+        use crate::view3d::scene::test_data::box_display;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        let part = PartDisplay::new(std::sync::Arc::new(box_display()));
+        let shown = ViewInput {
+            part: Some((PartId(1), &part)),
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let draw = |style: DisplayStyle, section: bool| {
+            let mut v = ViewState::new();
+            v.style = style;
+            if section {
+                v.set_section_from_text("z", part.bounding_box()).unwrap();
+            }
+            render_image(&mut v, &shown, &device, &queue, [320, 240]).unwrap()
+        };
+        let wire = draw(DisplayStyle::Wireframe, false);
+        let wire_cut = draw(DisplayStyle::Wireframe, true);
+        let shaded_cut = draw(DisplayStyle::Shaded, true);
+        assert_eq!(cap_pixels(&wire), 0, "no section: no cut face");
+        let cap = cap_pixels(&wire_cut);
+        assert!(cap > 500, "the neutral cut face is drawn: {cap} pixels");
+        // The same cut face as the shaded part has (within the edge lines drawn over it).
+        let shaded = cap_pixels(&shaded_cut);
+        assert!(
+            cap * 10 >= shaded * 8,
+            "wireframe cut face {cap} against shaded {shaded}"
+        );
+        // Seen from the front the wireframe is still see-through: the outer walls that stay
+        // are not filled (only the neutral cut face and the edge lines are drawn).
+        let empty = render_image(
+            &mut ViewState::new(),
+            &ViewInput {
+                part: None,
+                symbols: &[],
+                dark: false,
+                message: None,
+            },
+            &device,
+            &queue,
+            [320, 240],
+        )
+        .unwrap();
+        let walls = |image: &crate::screenshot::Image| {
+            covered_pixels(image, &empty) - cap_pixels(image) - dark_pixels(image)
+        };
+        assert!(
+            walls(&wire_cut) * 10 < walls(&shaded_cut),
+            "{} against {}",
+            walls(&wire_cut),
+            walls(&shaded_cut)
+        );
+    }
+
+    #[test]
+    fn mesh_style_with_a_section_draws_mesh_lines_on_the_cut_face() {
+        use crate::screenshot::headless_device;
+        use crate::view3d::scene::test_data::two_tets;
+        use crate::view3d::widget::ViewInput;
+        let Ok((device, queue)) = headless_device() else {
+            assert!(
+                !std::env::var("SIMPLESIM_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+                "a graphics device is required (SIMPLESIM_REQUIRE_GPU=1)"
+            );
+            return;
+        };
+        let mesh = std::sync::Arc::new(two_tets());
+        let input = ViewInput {
+            part: None,
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let mut v = ViewState::new();
+        v.style = DisplayStyle::Mesh;
+        v.set_results(Some(ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: mesh.nodes.iter().map(|p| p[2]).collect(),
+            mesh: std::sync::Arc::clone(&mesh),
+            range: [0.0, 10.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+            element_values: None,
+        }));
+        // Cut at z = 2 and look straight down at the cut face.
+        v.set_section_from_text("z=2", None).unwrap();
+        v.section.flip = false;
+        let mut renderer = render::Renderer::new(&device);
+        v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+        v.show_view(StandardView::Top);
+        let uniforms = v.prepare(&device, &mut renderer, &input, 4.0 / 3.0);
+        let picture = |renderer: &mut render::Renderer| {
+            renderer.draw(&device, &queue, [320, 240], &uniforms);
+            let (rgba, width, height) = renderer.read_pixels(&device, &queue).unwrap();
+            crate::screenshot::Image {
+                width,
+                height,
+                rgba,
+            }
+        };
+        let with_lines = dark_pixels(&picture(&mut renderer));
+        renderer.set_cut_lines(&device, &[]);
+        let without = dark_pixels(&picture(&mut renderer));
+        assert!(
+            with_lines > without + 30,
+            "lines on the cut face: {with_lines} dark pixels against {without}"
+        );
+    }
+
     #[test]
     fn the_drawn_scale_follows_the_deformed_shape_and_the_animation() {
         use super::animation::scale_factor;

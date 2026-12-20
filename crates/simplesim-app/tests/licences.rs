@@ -63,7 +63,10 @@ struct Entry {
 fn shipped_packages() -> Vec<Entry> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut command = Command::new(cargo);
-    command.args(["tree", "--locked", "-e", "normal", "--target", "all"]);
+    command.args(["tree", "--locked", "--color", "never", "-e", "normal"]);
+    command.args(["--target", "all"]);
+    // CI sets CARGO_TERM_COLOR=always; colour codes would end up in the list.
+    command.env_remove("CARGO_TERM_COLOR");
     command.args(["--prefix", "none", "--format", "{p}|{l}|{r}"]);
     for name in SHIPPED {
         command.args(["-p", name]);

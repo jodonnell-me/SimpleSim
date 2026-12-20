@@ -22,6 +22,16 @@ and has no exception list. No OFL font is in the binary (egui's Noto Emoji and e
 need `monochrome_emoji_fonts`, which is off). Picture: `docs/screenshots/m9-font.png` (top before,
 bottom after). Open points: (1) A project is always open, so the title always shows "Untitled" or a file name.
 (2) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
+**Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
+starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
+cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close
+(`eframe::App::on_exit`), save, no changes. Runs on Windows and Linux in CI; the real window is
+covered only by the hand-check list `docs/RECOVERY_CHECKS.md` (walked on Linux under Xvfb). New
+API: `SimpleSimApp::start_recovery`, `SimpleSimApp::autosave` (now `pub`),
+`recovery::configured_interval`; test-only env `SIMPLESIM_SETTINGS_DIR` (moves the settings
+folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the project name.
+Autosave never writes over a copy it did not write itself (numbered name `…-<hash>-2.ssim`).
+Open: a restored project shows as "Untitled*" in the title.
 
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
@@ -152,6 +162,67 @@ plus the version in the title bar. User-first README and plain-English release n
 1.0.0 is not prepared now; it follows the owner's list of fixes. Performance note
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
 the equations and stress recovery use one core and stay so for 1.0 (owner decision).
+
+M9 #247 (performance, part 1: measuring). `simplesim_core::timing`: stage timings, off unless
+`timing::start()` is called on the run's thread (`timing::Stage::begin(name)` / `.end()`,
+`timing::time(name, f)`, `timing::add(name, seconds)`, `timing::is_on()`, `timing::finish() ->
+Vec<(&str, f64)>`); stages in `simplesim_mesh::mesh_part` / `mesh_section` (and Gmsh's own
+step times read from its log, `volume::gmsh_log_stages`), `simplesim_solver` (assembly, order,
+pattern, factorisation, recovery) and the app's first picture (`SIMPLESIM_TIMINGS=1 simplesim
+--screenshot out.bmp --run file.ssim` writes the table to the error output).
+`simplesim-bench stages [--model NAME --index N | --case NAME --size S [--draft]] [--repeat N]`
+prints one run's stages (best of N) as a Markdown table (`simplesim_bench::stages`);
+`simplesim-bench compare before.json after.json [--max-relative X]` compares two reports
+(`simplesim_bench::compare::compare`, `Comparison::passes`): runs, counts, failures, force
+balance, every measure's value, error, reference, source and component, every gate (gated,
+passed, each check's band name, result and detail), and the draft-against-high-quality rows;
+runs or gates missing or twice are reported. Not compared: `info` and `speed` (date, machine,
+times). Exit 1 on any problem, or when a number differs (beyond X if given; default bit for
+bit). The PR benchmark run before and after this change: 530 numbers, all equal to the bit.
+
+Measured here (4 cores shared with two other builds, best of 2), bracket Tet10 medium (475 155
+unknowns) and the 2D Kirsch plate Tri6 fine (60 300 unknowns):
+
+| Stage | bracket 3D | Kirsch 2D |
+|---|---:|---:|
+| read the part and its faces (set-up) | 0.22 s | 0.11 s |
+| Gmsh generate (all) | 41.2 s | 0.25 s |
+| — of which 3D volume / 2D surfaces / 1D | 1.91 / 0.31 / 0.01 s | |
+| — second-order (mid-edge) nodes | 1.41 s | |
+| — **curved nodes, elastic analogy (`Mesh.HighOrderOptimize` 2)** | **36.7 s** | |
+| — optimisation of tetrahedra / curved nodes | 0.22 / 0.34 s | |
+| read nodes and elements from Gmsh, convert, edge lines | 0.07 + 0.11 + 0.05 s | 0.01 s |
+| equation order (nested dissection) | 2.47 s | 0.13 s |
+| matrix pattern | 0.81 s | 0.04 s |
+| element matrices | 0.33 s | 0.02 s |
+| add element matrices into K | 1.96 s | 0.04 s |
+| symbolic factorisation (faer) | 0.94 s | 0.02 s |
+| numeric factorisation (faer, all cores) | 13.3 s | 0.21 s |
+| forward and back substitution (faer) | 0.57 s | 0.01 s |
+| stress recovery and reactions | 0.34 s | 0.01 s |
+| app: plot values, results surface, vertices, buffers, first picture | 0.19 s in all | |
+
+Our own one-core steps add up to about 6.5 s of the bracket's ~62 s; Gmsh's elastic analogy for
+the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option would change the
+mesh (not allowed in #247); it is a question for the owner.
+
+M9 #247 (performance, part 2: one-core speed-ups, results identical to the bit). `SymCsc::pattern`
+now takes the node graph that the ordering already made (`pattern(&graph, &eq, n_eq, &extra)`) and
+writes each column straight into the compressed arrays (each column of a node is a tail of one
+sorted list); `scatter` finds each node's rows of a column with one search (the next rows follow;
+the next column of the same node reuses the index, checked); `ordering::nested_dissection` builds
+each piece's own graph once (`Piece`, positions within the piece) for its components and all
+27 trial cuts, and sorts on per-axis coordinate arrays. The old routines stay as test references
+(`SymCsc::pattern_reference`, `scatter_reference`, `ordering::reference`); tests compare them
+on random meshes and frames: same pattern, same K and right-hand side bits, same node order.
+Bracket Tet10 medium, best of 2 back to back (loaded machine): nested dissection 2.37 → 2.10 s,
+pattern 0.79 → 0.20 s, adding element matrices 1.92 → 1.40 s; our one-core steps about
+5.9 → 4.6 s. Same results: PR benchmarks 530 of 530 numbers equal to the bit (`compare`); the bracket medium
+CSV export (every node, every field) byte-identical. Not done (would change round-off or the
+mesh): adding elements in equation order for memory locality, a different ordering, the Gmsh
+elastic-analogy option. Measured with `HighOrderOptimize` 1 instead of 2 (not committed): bracket
+medium meshing 41 s → 4.6 s, but 33 of 198 PR benchmark values move, by up to 0.8 % (sphere
+coarse hoop stress, error 3.56 % → 4.34 %; others improve); an owner decision.
 
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
@@ -583,6 +654,17 @@ Known follow-ups (not blocking):
   are done, see "M9 #246" below.)
 
 ## Done
+- **Portable zip (#249).** `scripts/package.ps1` (params `-GmshVersion`, `-GmshSource`) now adds
+  `Read me first.txt`, `Update SimpleSim.cmd` and `update.ps1` (from `packaging/`),
+  `RELEASE-NOTES.md` (stub until #251), `THIRD-PARTY-LICENSES.txt` (only a warning while the file
+  is missing; make it required once #250 has merged: add it to `$required` in `package.ps1` and
+  `$files` in `scripts/smoke-zip.ps1`) and `gmsh\gmsh-<ver>-source.tgz` (downloaded from
+  gmsh.info into `dist\`, also attached to the release). It fails on a missing required file.
+  `scripts/smoke-zip.ps1` unzips into a new folder and checks files, `--version` of all three
+  programs, `simplesim-cli gmsh`, a solve of `plate-2d.ssim`, STEP import, a `--screenshot --run`
+  picture, `update.ps1` parse, the choice prompt (piped input, `-DryRun`) and a real replace with
+  `-FromFile`. Run by `.github/workflows/package.yml` (pull requests touching packaging) and by
+  `latest.yml` and `release.yml` (same script). The repo-root `Update SimpleSim.cmd` is unchanged.
 - M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
   #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
   `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads

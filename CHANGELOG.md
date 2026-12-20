@@ -12,6 +12,34 @@ All notable user-visible changes. Newest first.
   and a searchable list of the third-party parts SimpleSim uses with their licences. The same
   list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
   "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
+- **Portable Windows zip, more complete.** The zip now holds "Read me first.txt" (how to start,
+  where your settings and recovery copies are, how to update), the release notes, the Gmsh source
+  code (`gmsh\gmsh-4.13.1-source.tgz`) and an update file for zip users. Double-click **Update
+  SimpleSim.cmd** in the unzipped folder: it asks "1 = newest release, 2 = latest build (less
+  tested)" each time, then asks once more before it replaces the program files. It runs only when
+  you start it; SimpleSim itself never goes online. Your settings stay in `%APPDATA%\SimpleSim`.
+  Every pull request that changes the packaging now unzips the zip into a new folder and tests it.
+- **Autosave and crash recovery checked.** New tests stop the program by force and check that
+  the spare copy is written, offered at the next start, restored, discarded or removed as
+  expected, and that your own file is never written by autosave. A written check list for
+  Windows is in `docs/RECOVERY_CHECKS.md`.
+- **Crashed work is never overwritten.** If a recovery copy is still waiting for your answer
+  (you chose Later) and you open and change the same project again, the new autosave uses a new
+  file name. The old copy stays and is offered at the next start.
+- The restore question now shows the project name as you typed it, for example
+  "Plate with a hole (flat)" instead of "Plate with a hole _flat_".
+- **Slightly faster runs, same results.** SimpleSim's own one-core steps of a run (ordering,
+  building and adding up the equations, stresses) of a 475 000-unknown model take about 4.6 s
+  instead of 5.9 s: the matrix layout is built about 4 times faster, the element matrices are
+  added in 27 % less time and the equation order is found 11 % faster. Every result is the same
+  to the last digit (all pull-request benchmarks, and the full result file of the bracket at
+  475 000 unknowns). Most of the time of a big high-quality run is still Gmsh's smoothing of
+  the curved element edges and the solve itself.
+- **Where the time goes (for checking speed work):** `simplesim-bench stages --model bracket
+  --index 1` (or `--case NAME --size coarse|medium|fine|auto`) lists the time of every step of
+  one run: reading the part, each Gmsh meshing step, building and solving the equations and the
+  stresses. `simplesim-bench compare before.json after.json` puts every result, reference value and
+  accuracy band of two benchmark runs side by side, to show that a change leaves the results the same. No result changes.
 - **Moment balance check.** After a run, the checks also say whether the moments balance:
   "✓ Moments balance (0.000 %)", or a warning such as "⚠ Moments do not balance (1.000 % off).
   Check the loads that turn the part (torques, remote loads, bearing loads) and the supports."

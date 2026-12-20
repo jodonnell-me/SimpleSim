@@ -639,7 +639,7 @@ impl Parser<'_> {
         match (f1, args.len()) {
             (Some(f), 1) => {
                 let mut args = args;
-                let a = args.pop().map_or(Expr::Num(f64::NAN), |a| a);
+                let a = args.pop().unwrap_or(Expr::Num(f64::NAN));
                 Ok(Expr::Call1(f, Box::new(a)))
             }
             (Some(_), _) => Err(err(

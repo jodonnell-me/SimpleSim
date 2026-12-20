@@ -1072,6 +1072,7 @@ mod tests {
     #[test]
     fn the_piece_graph_gives_the_same_order() {
         // The cut on the piece's own graph (#247) against the cut on the whole graph.
+        let mut most_pieces = 0;
         for (seed, (nx, ny, nz)) in [
             (1, (9, 7, 5)),
             (2, (12, 12, 12)),
@@ -1082,7 +1083,20 @@ mod tests {
             let now = nested_dissection(&graph, &coords, &active);
             let before = reference::nested_dissection(&graph, &coords, &active);
             assert_eq!(now, before, "seed {seed}");
+            // How many pieces the whole mesh is in (holes and inactive nodes split it).
+            let all: Vec<usize> = (0..graph.len()).filter(|&v| active[v]).collect();
+            let mut label = vec![usize::MAX; graph.len()];
+            for &v in &all {
+                label[v] = 0;
+            }
+            let mut scratch = Scratch::new(graph.len());
+            let pieces = Piece::new(&graph, &all, 0, &label, &mut scratch)
+                .components()
+                .len();
+            most_pieces = most_pieces.max(pieces);
         }
+        // The meshes test the path for a piece that has fallen apart too.
+        assert!(most_pieces > 1, "no random mesh falls apart");
         // And on the regular grid, where most coordinates tie.
         let (graph, coords) = grid(13, 11, 9);
         let active = vec![true; graph.len()];

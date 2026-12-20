@@ -1377,6 +1377,8 @@ pub(crate) fn reactions_with_springs(
 /// search, the rest follow. Every entry gets the same single addition as when each entry
 /// is searched alone (`scatter_reference`, test
 /// `scatter_adds_the_same_numbers_as_one_search_per_entry`), so K is the same to the bit.
+/// The nodes of one element are distinct (as every mesh and spring gives them), so each
+/// entry of K gets at most one number from an element.
 #[allow(clippy::too_many_arguments)]
 fn scatter(
     nd: usize,

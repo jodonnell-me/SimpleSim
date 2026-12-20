@@ -137,7 +137,7 @@ each piece's own graph once (`Piece`, positions within the piece) for its compon
 on random meshes and frames: same pattern, same K and right-hand side bits, same node order.
 Bracket Tet10 medium, best of 2 back to back (loaded machine): nested dissection 2.37 → 2.10 s,
 pattern 0.79 → 0.20 s, adding element matrices 1.92 → 1.40 s; our one-core steps about
-5.9 → 4.6 s. Same results: PR benchmarks 332 of 332 numbers equal to the bit; the bracket medium
+5.9 → 4.6 s. Same results: PR benchmarks 530 of 530 numbers equal to the bit (`compare`); the bracket medium
 CSV export (every node, every field) byte-identical. Not done (would change round-off or the
 mesh): adding elements in equation order for memory locality, a different ordering, the Gmsh
 elastic-analogy option. Measured with `HighOrderOptimize` 1 instead of 2 (not committed): bracket

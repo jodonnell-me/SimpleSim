@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
+use simplesim_core::timing;
 use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdgeId};
 
 use crate::MeshError;
@@ -186,7 +187,12 @@ pub fn mesh_part(
     s.logger_start()?;
     let result = mesh_in_session(&mut s, file.path(), part.id, settings, control);
     let log = s.logger_take();
-    let _ = s.clear();
+    if timing::is_on() {
+        for (stage, seconds) in gmsh_log_stages(&log) {
+            timing::add(stage, seconds);
+        }
+    }
+    let _ = timing::time("mesh: clear Gmsh", || s.clear());
     if matches!(result, Err(MeshError::Gmsh(_))) {
         // A failed read can leave the STEP parser unusable for later files.
         let _ = s.reset();
@@ -207,7 +213,7 @@ pub fn mesh_part(
         other => other,
     })?;
     check_cancel(control)?;
-    mesh.validate().map_err(MeshError::Gmsh)?;
+    timing::time("mesh: check the mesh", || mesh.validate()).map_err(MeshError::Gmsh)?;
     control.update(|p| {
         p.stage = Stage::Meshing;
         p.fraction = MESHING_SHARE;
@@ -226,10 +232,12 @@ fn mesh_in_session(
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
     let mut notes: Vec<String> = Vec::new();
+    let read = timing::Stage::begin("mesh: read the STEP file");
     let mut volumes = open_solid(s, path, false)?;
     if volumes.is_empty() {
         volumes = open_solid(s, path, true)?;
     }
+    read.end();
     check_cancel(control)?;
     set_progress(control, 0.1);
     let volume = match volumes.as_slice() {
@@ -252,7 +260,9 @@ fn mesh_in_session(
         return Err(MeshError::Input("The part has no size.".into()));
     }
     let size = match settings.size {
-        MeshSize::Auto => automatic_size_in(s, volume, diag, &mut notes)?,
+        MeshSize::Auto => timing::time("mesh: automatic size (wall thickness)", || {
+            automatic_size_in(s, volume, diag, &mut notes)
+        })?,
         MeshSize::Value { size } => size,
     };
     let min_size = controls::effective_min_size(settings, size);
@@ -279,10 +289,11 @@ fn mesh_in_session(
     s.set_number("Mesh.Optimize", 1.0)?;
     s.set_number("Mesh.SaveAll", 0.0)?;
     check_cancel(control)?;
-    s.generate(3)?;
+    timing::time("mesh: Gmsh generate", || s.generate(3))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 
+    let fetch = timing::Stage::begin("mesh: read nodes and elements from Gmsh");
     let (tags, coords) = s.nodes()?;
     let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
     let (tet_type, tet_n) = if quadratic {
@@ -312,11 +323,68 @@ fn mesh_in_session(
     for tag in crate::import::solid_curves(s, volume)? {
         raw_lines.push((tag, s.element_nodes(line_type, tag)?));
     }
+    fetch.end();
     check_cancel(control)?;
+    let convert = timing::Stage::begin("mesh: convert to our mesh");
     let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
-    mesh.edge_lines = edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets));
+    convert.end();
+    mesh.edge_lines = timing::time("mesh: edge lines", || {
+        edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))
+    });
     mesh.notes = notes;
     Ok(mesh)
+}
+
+/// The steps inside Gmsh's `generate`, from the wall times Gmsh writes in its log
+/// ("Info: Done meshing 3D (Wall 2.18s, CPU 2.13s)"), as stage timings: 1D, 2D and 3D
+/// meshing, the second-order nodes, and each optimisation pass (named by the "Optimizing
+/// mesh (Method)..." line before it). For measuring only.
+pub(crate) fn gmsh_log_stages(log: &[String]) -> Vec<(&'static str, f64)> {
+    let mut out = Vec::new();
+    let mut method: &'static str = "Gmsh: optimise the tetrahedra";
+    for line in log {
+        let Some(text) = line.strip_prefix("Info: ") else {
+            continue;
+        };
+        if let Some(rest) = text.strip_prefix("Optimizing mesh (") {
+            method = match rest.split(')').next() {
+                Some("HighOrderElastic") => {
+                    "Gmsh: curved nodes, elastic analogy (HighOrderElastic)"
+                }
+                Some("HighOrder") => "Gmsh: curved nodes, optimisation (HighOrder)",
+                Some("Netgen") => "Gmsh: optimise the tetrahedra (Netgen)",
+                _ => "Gmsh: optimise (other)",
+            };
+            continue;
+        }
+        let Some(done) = text.strip_prefix("Done ") else {
+            continue;
+        };
+        let Some((what, rest)) = done.split_once(" (Wall ") else {
+            continue;
+        };
+        let Some(seconds) = rest
+            .split('s')
+            .next()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+        else {
+            continue;
+        };
+        let stage = match what {
+            "meshing 1D" => "Gmsh: 1D (curves)",
+            "meshing 2D" => "Gmsh: 2D (surfaces)",
+            "meshing 3D" => "Gmsh: 3D (volume)",
+            "meshing order 2" => "Gmsh: second-order (mid-edge) nodes",
+            "optimizing mesh" => {
+                let m = method;
+                method = "Gmsh: optimise the tetrahedra";
+                m
+            }
+            _ => continue,
+        };
+        out.push((stage, seconds));
+    }
+    out
 }
 
 /// The automatic element size (mm) of the solid `volume` with bounding-box diagonal
@@ -538,6 +606,46 @@ mod tests {
             ..FeMesh::default()
         };
         (mesh, index)
+    }
+
+    #[test]
+    fn gmsh_log_steps_become_stages() {
+        let log: Vec<String> = [
+            "Info: Meshing 1D...",
+            "Info: Done meshing 1D (Wall 0.0126682s, CPU 0.012672s)",
+            "Info: Done meshing 2D (Wall 0.308816s, CPU 0.308796s)",
+            "Info: Done tetrahedrizing 10711 nodes (Wall 0.118708s, CPU 0.118482s)",
+            "Info: Done meshing 3D (Wall 2.18067s, CPU 2.1319s)",
+            "Info: Optimizing mesh...",
+            "Info: Done optimizing mesh (Wall 0.35751s, CPU 0.341099s)",
+            "Info: Done meshing order 2 (Wall 1.70487s, CPU 1.7009s)",
+            "Info: Optimizing mesh (HighOrderElastic)...",
+            "Info: Done applying elastic analogy to high-order mesh (33.3551 s)",
+            "Info: Done optimizing mesh (Wall 38.9783s, CPU 33.3856s)",
+            "Info: Optimizing mesh (HighOrder)...",
+            "Info: Done optimizing mesh (0.298203 s)",
+            "Info: Done optimizing mesh (Wall 0.332132s, CPU 0.331539s)",
+            "Progress: Meshing order 2 (curvilinear on)...",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let stages = gmsh_log_stages(&log);
+        assert_eq!(
+            stages,
+            vec![
+                ("Gmsh: 1D (curves)", 0.0126682),
+                ("Gmsh: 2D (surfaces)", 0.308816),
+                ("Gmsh: 3D (volume)", 2.18067),
+                ("Gmsh: optimise the tetrahedra", 0.35751),
+                ("Gmsh: second-order (mid-edge) nodes", 1.70487),
+                (
+                    "Gmsh: curved nodes, elastic analogy (HighOrderElastic)",
+                    38.9783
+                ),
+                ("Gmsh: curved nodes, optimisation (HighOrder)", 0.332132),
+            ]
+        );
     }
 
     #[test]

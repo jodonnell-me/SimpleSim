@@ -621,6 +621,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             .ok_or("The project has no study.")?
             .id;
         let control = simplesim_core::run::RunControl::new();
+        if std::env::var_os("SIMPLESIM_TIMINGS").is_some() {
+            // For measuring: the stage timings of the run and the first picture go to
+            // the error output at the end.
+            simplesim_core::timing::start();
+        }
         let results = crate::run::solve_study(loaded.doc.project(), study, &control)
             .map_err(|e| e.to_string())?;
         let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
@@ -638,10 +643,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             std::env::var("SIMPLESIM_THICKNESS").ok().as_deref(),
         )?;
         crate::results::plane2d::aim_camera(&results, shape, &mut view);
-        view.set_results(
+        view.set_results(simplesim_core::timing::time("results: plot values", || {
             plots::build_view(&results, plot, criterion, ColorMap::Viridis)
-                .map(|flat| crate::results::plane2d::shaped_view(flat, shape).view),
-        );
+                .map(|flat| crate::results::plane2d::shaped_view(flat, shape).view)
+        }));
         // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
         let phase = crate::view3d::animation::phase_from_env(
             std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
@@ -664,7 +669,14 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         }
     }
     let (device, queue) = headless_device()?;
+    let draw = simplesim_core::timing::Stage::begin("draw: first picture (all)");
     let mut image = render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+    draw.end();
+    if simplesim_core::timing::is_on() {
+        for (stage, seconds) in simplesim_core::timing::finish() {
+            eprintln!("| {stage} | {seconds:.3} s |");
+        }
+    }
     if let Some(spec) = &legend_spec {
         draw_legend(&mut image, &device, &queue, spec)?;
     }

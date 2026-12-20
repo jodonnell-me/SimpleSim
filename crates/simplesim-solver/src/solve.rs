@@ -22,11 +22,13 @@ use faer::sparse::linalg::cholesky::{SymmetricOrdering, factorize_symbolic_chole
 use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
+use simplesim_core::timing;
 use simplesim_core::{
     Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture, FixtureKind, ForceDirection,
     ForceDistribution, FreeParts, Load, LoadKind, Material, MaterialOrientation, Target,
 };
 use std::collections::BTreeSet;
+use std::time::Instant;
 use thiserror::Error;
 
 /// Everything [`solve`] needs.
@@ -370,6 +372,7 @@ pub(crate) fn solve_inner(
     let m = input.material;
     let d: Mat6 = crate::orthotropic::elasticity_3d(m, input.material_orientation)?;
 
+    let setup = timing::Stage::begin("solve: connectivity and edge map");
     // Element connectivity (corners, then mid-edge nodes) and the edge -> mid-node map.
     let mut conn = Vec::with_capacity(mesh.tets.len() * nn);
     let mut edges: Option<EdgeMap> = None;
@@ -389,7 +392,9 @@ pub(crate) fn solve_inner(
         }
         edges = Some(map);
     }
+    setup.end();
 
+    let supports_and_loads = timing::Stage::begin("solve: supports and loads");
     // Supports, as constraints n . u = g per node (see `constraints`), springs of
     // elastic supports (see `springs`) and hinge axes (see `hinge`).
     let mut cons = Constraints::new(n_nodes);
@@ -761,11 +766,13 @@ pub(crate) fn solve_inner(
     }
     let frames = cons.into_frames();
     let slave_of = crate::coupling::slave_map(&couplings, &coupling_names, &frames, n_nodes)?;
+    supports_and_loads.end();
 
     // Before any equations are built: do the supports hold the part against all six
     // rigid-body motions? (The check after solving below stays as a backstop.) Skipped
     // when soft springs or inertia relief hold the part.
     if free.is_stop() {
+        let _check = timing::Stage::begin("solve: rigid-body motion check");
         let spring_blocks = springs::restraint_blocks(&springs, n_nodes);
         if let Some(message) =
             checks::free_motion_message(&mesh.nodes, &frames, &spring_blocks, &hinges)
@@ -809,6 +816,7 @@ pub(crate) fn solve_inner(
     set_stage(control, Stage::Stresses, 0.85);
 
     // Stresses at nodes (averaged over the elements around each node) and reactions.
+    let recover = timing::Stage::begin("recover: element stresses and internal forces");
     let mut sum = vec![[0.0; 6]; n_nodes];
     let mut strain_sum = vec![[0.0; 6]; n_nodes];
     let mut count = vec![0u32; n_nodes];
@@ -843,6 +851,8 @@ pub(crate) fn solve_inner(
             internal[3 * nodes[a / 3] + a % 3] += fe[a];
         }
     }
+    recover.end();
+    let averaging = timing::Stage::begin("recover: nodal averaging and von Mises");
     let stress: Vec<[f64; 6]> = sum
         .iter()
         .zip(&count)
@@ -860,6 +870,8 @@ pub(crate) fn solve_inner(
         })
         .collect();
     let vm = stress.iter().map(von_mises).collect();
+    averaging.end();
+    let _reactions = timing::Stage::begin("recover: reactions, moments and checks");
     let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings);
     let (mut reaction_total, mut support_reactions, mut force_scale) =
         reactions_with_springs(&frames, &springs, &u, &mut internal, &f, slots);
@@ -1008,6 +1020,7 @@ pub(crate) fn solve_linear(
         })
         .collect();
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
+    let order_stage = timing::Stage::begin("solve: equation order (nested dissection)");
     let node_order = {
         let graph = NodeGraph::from_elements(conn, nn, n_nodes);
         ordering::nested_dissection(&graph, sys.positions, &active)
@@ -1016,6 +1029,7 @@ pub(crate) fn solve_linear(
         SolveError::Numerical("internal error: the equation order is incomplete".into())
     })?;
     drop(node_order);
+    order_stage.end();
     // The six unknowns (u_P, θ_P) of each rigid remote load come last.
     let n_own = n_eq;
     let n_eq = n_own + 6 * sys.couplings.len();
@@ -1058,8 +1072,13 @@ pub(crate) fn solve_linear(
     }
 
     // Assembly.
-    let mut k = SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq, &extra);
+    let mut k = timing::time("solve: matrix pattern", || {
+        SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq, &extra)
+    });
     drop(extra);
+    // Element matrices and adding them in, timed apart only while measuring.
+    let timed = timing::is_on();
+    let (mut t_element, mut t_scatter) = (0.0, 0.0);
     let mut rhs = vec![0.0; n_eq];
     let mut kq = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
     let mut ke = vec![0.0; MAX_ND * MAX_ND].into_boxed_slice();
@@ -1075,7 +1094,9 @@ pub(crate) fn solve_linear(
                 0.30 + 0.20 * e as f64 / sys.element_count as f64,
             );
         }
+        let t0 = timed.then(Instant::now);
         element_matrix(e, nodes, ke)?;
+        let t1 = timed.then(Instant::now);
         if nodes.iter().any(|&n| slave(n).is_some()) {
             scatter_coupled(nd, nodes, &ke[..], sys, &eq, n_own, &mut k, &mut rhs)?;
         } else {
@@ -1090,7 +1111,14 @@ pub(crate) fn solve_linear(
                 &mut kq[..],
             )?;
         }
+        if let (Some(t0), Some(t1)) = (t0, t1) {
+            t_element += (t1 - t0).as_secs_f64();
+            t_scatter += t1.elapsed().as_secs_f64();
+        }
     }
+    timing::add("solve: element matrices", t_element);
+    timing::add("solve: add element matrices into K", t_scatter);
+    let springs_stage = timing::Stage::begin("solve: springs and right-hand side");
     for s in sys.springs {
         let snd = 3 * s.nodes.len();
         if s.nodes.iter().any(|&n| slave(n).is_some()) {
@@ -1128,6 +1156,7 @@ pub(crate) fn solve_linear(
             }
         }
     }
+    springs_stage.end();
     let x = solve_cholesky(&k, &rhs).map_err(|e| {
         factor_error(e, |row| {
             // The equation of a failed pivot -> its node, to say where.
@@ -1136,6 +1165,7 @@ pub(crate) fn solve_linear(
         })
     })?;
     // Solver accuracy: |K x - b| / |b| on the free equations.
+    let residual_stage = timing::Stage::begin("solve: residual check and displacements");
     let kx = k.mul_vec(&x);
     let r_norm = kx
         .iter()
@@ -1171,6 +1201,7 @@ pub(crate) fn solve_linear(
             None => u[3 * node..3 * node + 3].copy_from_slice(&q),
         }
     }
+    residual_stage.end();
     // A part that can move freely gives a (nearly) singular matrix; rounding may let the
     // factorisation through, so also reject absurd movements (1000 x the part size).
     let size = simplesim_core::run::bounds_of(sys.positions)
@@ -1524,6 +1555,7 @@ fn factor_error(e: FactorError, location: impl Fn(usize) -> Option<Point>) -> So
 /// pattern, indices only, which is dropped before the factor is allocated.
 fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
     let n = k.n;
+    let symbolic_stage = timing::Stage::begin("solve: symbolic factorisation");
     let symbolic = {
         let (col_ptr, row_idx) = k.upper_pattern();
         let upper = SymbolicSparseColMatRef::new_checked(n, n, &col_ptr, None, &row_idx);
@@ -1534,6 +1566,8 @@ fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
             Default::default(),
         )?
     };
+    symbolic_stage.end();
+    let numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
     let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
     let mat = SparseColMatRef::new(lower, &k.val);
     let mut l_values: Vec<f64> = Vec::new();
@@ -1557,6 +1591,8 @@ fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
             Default::default(),
         )?
     };
+    numeric_stage.end();
+    let _solve_stage = timing::Stage::begin("solve: forward and back substitution");
     let mut x = b.to_vec();
     let mut mem = MemBuffer::try_new(symbolic.solve_in_place_scratch::<f64>(1, par))
         .map_err(|_| FactorError::OutOfMemory)?;

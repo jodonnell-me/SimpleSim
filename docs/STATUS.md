@@ -11,6 +11,7 @@ covered only by the hand-check list `docs/RECOVERY_CHECKS.md` (walked on Linux u
 API: `SimpleSimApp::start_recovery`, `SimpleSimApp::autosave` (now `pub`),
 `recovery::configured_interval`; test-only env `SIMPLESIM_SETTINGS_DIR` (moves the settings
 folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the project name.
+Autosave never writes over a copy it did not write itself (numbered name `…-<hash>-2.ssim`).
 Open: a restored project shows as "Untitled*" in the title.
 
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on

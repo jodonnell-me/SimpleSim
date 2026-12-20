@@ -7,6 +7,9 @@ All notable user-visible changes. Newest first.
   the spare copy is written, offered at the next start, restored, discarded or removed as
   expected, and that your own file is never written by autosave. A written check list for
   Windows is in `docs/RECOVERY_CHECKS.md`.
+- **Crashed work is never overwritten.** If a recovery copy is still waiting for your answer
+  (you chose Later) and you open and change the same project again, the new autosave uses a new
+  file name. The old copy stays and is offered at the next start.
 - The restore question now shows the project name as you typed it, for example
   "Plate with a hole (flat)" instead of "Plate with a hole _flat_".
 - **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the

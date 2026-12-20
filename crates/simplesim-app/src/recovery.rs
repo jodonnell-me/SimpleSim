@@ -86,6 +86,12 @@ pub fn recovery_file_name(project_name: &str, key: &str) -> String {
     format!("{safe}-{:016x}.ssim", hash64(key))
 }
 
+/// `Name-<hash>.ssim` as `Name-<hash>-<number>.ssim`.
+fn numbered(base: &str, number: u32) -> String {
+    let stem = base.strip_suffix(".ssim").unwrap_or(base);
+    format!("{stem}-{number}.ssim")
+}
+
 /// The project name part of a recovery file name (the name without the hash).
 fn name_from_file(path: &Path) -> String {
     let stem = path
@@ -226,7 +232,15 @@ impl Recovery {
             Some(path) => path.to_string_lossy().into_owned(),
             None => self.token.clone(),
         };
-        let path = dir.join(recovery_file_name(&doc.project().name, &key));
+        let base = recovery_file_name(&doc.project().name, &key);
+        // A copy this session did not write is still waiting for an answer from a crash
+        // (Restore, Discard or Later). Never write over it: use a numbered name.
+        let mut path = dir.join(&base);
+        let mut number = 2;
+        while path.exists() && self.written.as_deref() != Some(path.as_path()) {
+            path = dir.join(numbered(&base, number));
+            number += 1;
+        }
         fs::create_dir_all(&dir).map_err(|e| {
             format!(
                 "Could not autosave: the folder '{}' could not be made ({e}).",
@@ -529,6 +543,58 @@ mod tests {
         assert_eq!(interval_from(Some("NaN")), AUTOSAVE_INTERVAL);
         assert_eq!(interval_from(Some("0.5")), Duration::from_millis(500));
         assert_eq!(interval_from(Some(" 2 ")), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_new_copy_never_overwrites_a_copy_that_waits_for_an_answer() {
+        let dir = test_dir("no-overwrite");
+        fs::create_dir_all(&dir).unwrap();
+        // The same saved project (same file) in two sessions has the same copy name.
+        let file = dir.join("My part.ssim");
+        // Same project name (so the same copy name), different content.
+        let edited = |study: &str| {
+            let mut doc = Document::new();
+            doc.save_to(&file).unwrap();
+            doc.apply(Command::NewStudy {
+                name: study.into(),
+                dimension: simplesim_core::Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+            doc
+        };
+        let copies = dir.join("copies");
+        // A crash leaves a copy.
+        {
+            let mut rec = Recovery::new(Some(copies.clone()), Duration::from_secs(1));
+            rec.request_write();
+            assert!(rec.check(&edited("Crashed study"), Instant::now()).unwrap());
+        }
+        let old = find(&copies);
+        assert_eq!(old.len(), 1);
+        let old_bytes = fs::read(&old[0].path).unwrap();
+        // The next session opens the same file and edits it; the old copy is unanswered.
+        let mut rec = Recovery::new(Some(copies.clone()), Duration::from_secs(1));
+        let doc = edited("New study");
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        assert_eq!(
+            fs::read(&old[0].path).unwrap(),
+            old_bytes,
+            "old copy intact"
+        );
+        assert_eq!(find(&copies).len(), 2);
+        // Further autosaves replace only the new copy.
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        assert_eq!(find(&copies).len(), 2);
+        // Discarding the old copy leaves the new one; a clean close removes the new one.
+        discard(&old[0].path).unwrap();
+        assert_eq!(find(&copies).len(), 1);
+        rec.close();
+        assert_eq!(find(&copies).len(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

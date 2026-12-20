@@ -8,6 +8,20 @@ All notable user-visible changes. Newest first.
   settings; developer notes are at the end. `RELEASE-NOTES.md` has the plain-English notes
   for the 0.9.0 test release: what it can do, what is new, what is not in it yet, known limits,
   and how to report a problem.
+- **New text font.** SimpleSim now draws its text with Roboto (Apache-2.0) and numbers and code
+  with Hack (MIT). The old font (Ubuntu) has a licence that does not fit the GPL, so it is no
+  longer in the program. The text looks a little wider; all labels still fit.
+- **About SimpleSim, and the version in the title bar.** The Help window has a new entry,
+  **About SimpleSim** (under Tours). It shows the version, the build date, the licence
+  (GPL-2.0-or-later, with the text one click away), the Gmsh version, where the source code is,
+  and a searchable list of the third-party parts SimpleSim uses with their licences. The same
+  list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
+  "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
+- **High quality meshing about 9 times faster.** Gmsh now smooths only the badly shaped curved
+  elements, not all of them. A 475 000-unknown bracket meshes in about 5 s instead of 41 s.
+  Because the mesh is a little different, results with high quality elements can move slightly
+  (in the benchmarks by up to 0.8 %; every benchmark stays inside its accuracy band). Draft
+  meshes are not changed.
 - **Portable Windows zip, more complete.** The zip now holds "Read me first.txt" (how to start,
   where your settings and recovery copies are, how to update), the release notes, the Gmsh source
   code (`gmsh\gmsh-4.13.1-source.tgz`) and an update file for zip users. Double-click **Update

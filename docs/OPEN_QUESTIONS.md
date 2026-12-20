@@ -114,6 +114,11 @@ Decisions still to make. Claude adds to this list; the owner answers.
      (meshing, building the equations and stress recovery stay on one core; the solve already
      uses all cores). **No change for very big models** (memory use as it is; no approximate
      solver).
+     - **Curved-element smoothing (asked 2026-12-20):** Gmsh smooths only the bad curved
+       (Tet10/Tri6) elements (`Mesh.HighOrderOptimize` 1, was 2). Meshing a 475 000-unknown
+       bracket goes from about 41 s to 4.6 s. The mesh changes, so results move a little (33
+       of 198 PR-level benchmark numbers, up to 0.8 %), all inside their bands. Owner
+       condition: the full nightly run must pass every band.
    - **Portable Windows zip:** the program, the command-line tool, the AI bridge, the examples
      with a sample part, the Gmsh library with its licence, README, LICENSE, CHANGELOG, a short
      "Read me first.txt", the release notes, **the Gmsh source code inside the zip** (and still

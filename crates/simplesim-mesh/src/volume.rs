@@ -284,8 +284,12 @@ fn mesh_in_session(
     s.set_number("Mesh.ElementOrder", if quadratic { 2.0 } else { 1.0 })?;
     // Mid nodes follow the CAD geometry, not the straight chords.
     s.set_number("Mesh.SecondOrderLinear", 0.0)?;
-    // Untangle curved elements with negative Jacobians (only touches bad ones).
-    s.set_number("Mesh.HighOrderOptimize", if quadratic { 2.0 } else { 0.0 })?;
+    // Smooth only the bad curved elements (1: optimisation of elements with poor or negative
+    // Jacobians), not every curved node by the elastic analogy (2, used up to 0.8.x). Owner
+    // decision 2026-12-20 (docs/OPEN_QUESTIONS.md item 12): about 9 times faster Tet10
+    // meshing (475 000-unknown bracket: 41 s to 4.6 s); the mesh changes, so results move a
+    // little, all inside their benchmark bands.
+    s.set_number("Mesh.HighOrderOptimize", if quadratic { 1.0 } else { 0.0 })?;
     s.set_number("Mesh.Optimize", 1.0)?;
     s.set_number("Mesh.SaveAll", 0.0)?;
     check_cancel(control)?;

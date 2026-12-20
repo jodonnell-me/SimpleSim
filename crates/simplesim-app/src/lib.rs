@@ -5,6 +5,7 @@
 //! the parts that do not need a window (titles, statuses, summaries, file handling,
 //! the toolbar contents) are plain functions and are unit-tested.
 
+pub mod about;
 pub mod actions;
 pub mod agent;
 pub mod app;
@@ -15,6 +16,8 @@ pub mod diagram;
 pub mod document;
 pub mod editors;
 pub mod export;
+pub mod fonts;
+pub mod glyphs;
 pub mod help;
 pub mod import;
 pub mod layout;

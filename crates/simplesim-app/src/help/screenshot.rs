@@ -17,8 +17,13 @@ use crate::view3d::{PartDisplay, ViewState};
 pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> {
     let (page, query) = text.split_once('|').unwrap_or((text, ""));
     let mut help = HelpState::default();
-    help.open_on(page.trim());
-    help.set_query(query.trim());
+    if page.trim() == "about" {
+        help.open_about();
+        help.about_state_mut().set_filter(query.trim());
+    } else {
+        help.open_on(page.trim());
+        help.set_query(query.trim());
+    }
     let display = loaded
         .part
         .as_ref()

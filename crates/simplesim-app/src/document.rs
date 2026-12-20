@@ -6,11 +6,17 @@ use std::path::{Path, PathBuf};
 use simplesim_core::file::{self, FileError};
 use simplesim_core::{Command, CommandError, Dimension, Outcome, Project, Session, Study, StudyId};
 
-/// The file-name part of a title: "Untitled" for a new project, with `*` when modified.
+/// The window title: "SimpleSim 0.9.0 – Bracket.ssim", with "Untitled" for a new project and
+/// `*` when modified. The version is the one of the package.
 pub fn window_title(file_name: Option<&str>, modified: bool) -> String {
+    title_with_version(crate::about::VERSION, file_name, modified)
+}
+
+/// [`window_title`] for a given version text.
+pub fn title_with_version(version: &str, file_name: Option<&str>, modified: bool) -> String {
     let name = file_name.unwrap_or("Untitled");
     let star = if modified { "*" } else { "" };
-    format!("SimpleSim – {name}{star}")
+    format!("SimpleSim {version} – {name}{star}")
 }
 
 /// An open project and where it is saved.
@@ -281,27 +287,43 @@ mod tests {
 
     #[test]
     fn title_shows_untitled_file_name_and_star() {
-        assert_eq!(window_title(None, false), "SimpleSim – Untitled");
+        let v = "0.9.0";
         assert_eq!(
-            window_title(Some("Bracket.ssim"), false),
-            "SimpleSim – Bracket.ssim"
+            title_with_version(v, None, false),
+            "SimpleSim 0.9.0 – Untitled"
         );
         assert_eq!(
-            window_title(Some("Bracket.ssim"), true),
-            "SimpleSim – Bracket.ssim*"
+            title_with_version(v, Some("Bracket.ssim"), false),
+            "SimpleSim 0.9.0 – Bracket.ssim"
         );
-        assert_eq!(window_title(None, true), "SimpleSim – Untitled*");
+        assert_eq!(
+            title_with_version(v, Some("Bracket.ssim"), true),
+            "SimpleSim 0.9.0 – Bracket.ssim*"
+        );
+        assert_eq!(
+            title_with_version(v, None, true),
+            "SimpleSim 0.9.0 – Untitled*"
+        );
+    }
+
+    #[test]
+    fn the_title_uses_the_package_version() {
+        let title = window_title(Some("A.ssim"), false);
+        assert_eq!(
+            title,
+            format!("SimpleSim {} – A.ssim", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn document_title_follows_changes() {
         let mut doc = Document::new();
-        assert_eq!(doc.title(), "SimpleSim – Untitled");
+        assert_eq!(doc.title(), window_title(None, false));
         doc.apply(Command::SetProjectName {
             name: "Changed".into(),
         })
         .unwrap();
-        assert_eq!(doc.title(), "SimpleSim – Untitled*");
+        assert_eq!(doc.title(), window_title(None, true));
     }
 
     #[test]
@@ -326,7 +348,7 @@ mod tests {
         let source = sample();
         let mut doc = Document::from_recovered(source.project().clone());
         assert!(doc.is_modified());
-        assert_eq!(doc.title(), "SimpleSim – Untitled*");
+        assert_eq!(doc.title(), window_title(None, true));
         assert_eq!(doc.project(), source.project());
         let path = temp_file("recovered");
         doc.save_to(&path).unwrap();
@@ -342,7 +364,7 @@ mod tests {
         assert!(doc.path().is_none());
         assert!(doc.is_modified());
         assert_eq!(doc.display_name(), "Bracket (example)");
-        assert_eq!(doc.title(), "SimpleSim – Bracket (example)*");
+        assert_eq!(doc.title(), window_title(Some("Bracket (example)"), true));
         assert!(!doc.save().unwrap(), "no file to save to yet");
         let path = temp_file("example-copy");
         doc.save_to(&path).unwrap();

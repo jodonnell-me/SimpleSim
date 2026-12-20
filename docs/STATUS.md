@@ -10,6 +10,25 @@ plan after 0.9.0, known limits, how to report). Docs only, no code. Open: the zi
 but not `docs/`, so the README's links to `docs/` do not open inside the zip; the licence list link
 (`THIRD-PARTY-LICENSES.txt`) is true only once #250 has merged.
 
+**M9 — About window and version in the title (issue #250).** New `simplesim_app::about`
+(`VERSION`, `BUILD_DATE` from `build.rs` / `SOURCE_DATE_EPOCH`, `SOURCE_URL`, `LICENSE_TEXT`,
+`THIRD_PARTY_LICENSES`, `AboutState`, `filter_list`, `draw`). `HelpState::open_about`,
+`shows_about`, `about_state_mut`; the Help list has an "About SimpleSim" entry under Tours
+(`SIMPLESIM_HELP="about|words"` makes the picture `docs/screenshots/m9-about.png`).
+`document::window_title` now gives "SimpleSim <version> – <file>[*]" (`title_with_version` for
+tests). `THIRD-PARTY-LICENSES.txt` (repo root) is made from `cargo tree` by
+`crates/simplesim-app/tests/licences.rs`; to write it again run
+`SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences`. Tests fail when it is
+out of date or a licence is not on the GPL-2.0-or-later allow-list. Font change (owner decision 2026-12-20): egui's default fonts (Ubuntu Font Licence, not
+GPL-compatible) are off in the shipped program (`eframe` without `default_fonts`; `egui`'s
+`default_fonts` is a dev-dependency only, so tests that use `Context::default()` still work).
+`crate::fonts::definitions()` installs Roboto Regular 2.138 (Apache-2.0) and Hack Regular 3.003
+(MIT) from `crates/simplesim-app/fonts/` (sources and licence files in its README). The
+licence test now reads `cargo tree` (normal dependencies, so test-only features do not count)
+and has no exception list. No OFL font is in the binary (egui's Noto Emoji and emoji-icon-font
+need `monochrome_emoji_fonts`, which is off). Picture: `docs/screenshots/m9-font.png` (top: before, no run; bottom: after, with a finished run and the checks hover open;
+bottom after). Open points: (1) A project is always open, so the title always shows "Untitled" or a file name.
+(2) Characters the text fonts lack (check mark, warning sign, cross, arrow) are drawn as Phosphor icons through `crate::glyphs::glyphs` wherever core texts are shown; the test `every_character_in_a_window_text_is_in_the_font_chain_or_swapped_for_an_icon` scans the sources. (3) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
 **Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
 starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
 cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close
@@ -151,6 +170,12 @@ plus the version in the title bar. User-first README and plain-English release n
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
 the equations and stress recovery use one core and stay so for 1.0 (owner decision).
 
+Curved-element smoothing (owner decision 2026-12-20, #247 part 3, `simplesim_mesh` `volume.rs`
+and `section.rs`): Gmsh smooths only the bad curved (Tet10/Tri6) elements
+(`Mesh.HighOrderOptimize` 1, was 2). Meshing a 475 000-unknown bracket goes from about 41 s to
+4.6 s. The mesh changes, so results move a little (33 of 198 PR-level benchmark numbers, up to
+0.8 %), all inside their bands. Owner condition: the full nightly run must pass every band.
+
 M9 #247 (performance, part 1: measuring). `simplesim_core::timing`: stage timings, off unless
 `timing::start()` is called on the run's thread (`timing::Stage::begin(name)` / `.end()`,
 `timing::time(name, f)`, `timing::add(name, seconds)`, `timing::is_on()`, `timing::finish() ->
@@ -191,8 +216,8 @@ unknowns) and the 2D Kirsch plate Tri6 fine (60 300 unknowns):
 | app: plot values, results surface, vertices, buffers, first picture | 0.19 s in all | |
 
 Our own one-core steps add up to about 6.5 s of the bracket's ~62 s; Gmsh's elastic analogy for
-the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option would change the
-mesh (not allowed in #247); it is a question for the owner.
+the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option changes the mesh;
+the owner chose it on 2026-12-20 (curved-element smoothing, above).
 
 M9 #247 (performance, part 2: one-core speed-ups, results identical to the bit). `SymCsc::pattern`
 now takes the node graph that the ordering already made (`pattern(&graph, &eq, n_eq, &extra)`) and

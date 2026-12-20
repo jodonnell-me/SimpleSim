@@ -74,7 +74,7 @@ pub fn fixture_summary(project: &Project, fixture: &Fixture) -> String {
         FixtureKind::Fixed => "Fixed".to_owned(),
         FixtureKind::Roller => "Roller".to_owned(),
         FixtureKind::Hinge => "Hinge".to_owned(),
-        FixtureKind::Displacement { x, y, z } => {
+        FixtureKind::Displacement { x, y, z, .. } => {
             let length = |v: f64| {
                 format!(
                     "{} {}",
@@ -93,6 +93,7 @@ pub fn fixture_summary(project: &Project, fixture: &Fixture) -> String {
             fmt_number(stiffness_per_area / per_area_factor(units)),
             per_area_label(units)
         ),
+        FixtureKind::Cylindrical { .. } => "Cylindrical fixture".to_owned(),
     };
     format!("{what} {}", target_text(project, &fixture.target))
 }
@@ -107,7 +108,7 @@ pub fn load_summary(project: &Project, load: &Load) -> String {
         } => {
             let newton = match direction {
                 ForceDirection::Normal { magnitude } => magnitude.abs(),
-                ForceDirection::Vector { force } => {
+                ForceDirection::Vector { force, .. } => {
                     (force.x * force.x + force.y * force.y + force.z * force.z).sqrt()
                 }
             };
@@ -118,7 +119,23 @@ pub fn load_summary(project: &Project, load: &Load) -> String {
                 }
             }
         }
-        LoadKind::Pressure { value } => format!("Pressure {} MPa {target}", fmt_number(*value)),
+        LoadKind::Pressure { value } => match value {
+            simplesim_core::Magnitude::Value(v) => {
+                format!("Pressure {} MPa {target}", fmt_number(*v))
+            }
+            simplesim_core::Magnitude::Equation { text, .. } => {
+                format!("Pressure {text} MPa {target}")
+            }
+        },
+        LoadKind::ForcePerArea { value, .. } => match value {
+            simplesim_core::Magnitude::Value(v) => {
+                format!("Force per area {} MPa {target}", fmt_number(*v))
+            }
+            simplesim_core::Magnitude::Equation { text, .. } => {
+                format!("Force per area {text} MPa {target}")
+            }
+        },
+        LoadKind::Centrifugal { rpm, .. } => format!("Spinning at {} rpm", fmt_number(*rpm)),
         LoadKind::Gravity { acceleration } => gravity_text(*acceleration),
         LoadKind::Torque { value, .. } => {
             let units = project.display_units;
@@ -188,7 +205,12 @@ mod tests {
     #[test]
     fn pressure_on_two_faces() {
         let project = Project::new("p");
-        let l = load(LoadKind::Pressure { value: 1.0 }, faces(2));
+        let l = load(
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
+            faces(2),
+        );
         assert_eq!(load_summary(&project, &l), "Pressure 1 MPa on 2 faces");
     }
 
@@ -212,6 +234,7 @@ mod tests {
             LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: Vec3::new(3.0, 4.0, 0.0),
+                    system: None,
                 },
                 distribution: ForceDistribution::Total,
             },

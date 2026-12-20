@@ -590,7 +590,8 @@ mod tests {
             FixtureKind::Displacement {
                 x: None,
                 y: None,
-                z: Some(0.0)
+                z: Some(0.0),
+                system: None
             }
         );
         assert!(matches!(&fixture.target, Target::PartEdges { edges: e, .. } if *e == vec![edge]));

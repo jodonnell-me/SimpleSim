@@ -94,7 +94,9 @@ pub fn nafems_le1_2d() -> Case {
                     centre: [0.0, 0.0, 0.0],
                     farthest: true,
                 }],
-                kind: LoadKind::Pressure { value: -10.0 },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(-10.0),
+                },
             }],
         }),
     }

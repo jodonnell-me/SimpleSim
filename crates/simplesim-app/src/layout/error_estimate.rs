@@ -98,7 +98,8 @@ mod tests {
         mesh.face_tris.insert(FaceId(1), vec![[0, 1, 2]]);
         let share = percent.map(|p| (p / 100.0) * (p / 100.0));
         RunResults {
-            error_estimate: share.map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s])),
+            error_estimate: share
+                .map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s], vec![1.0])),
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: simplesim_core::Dimension::Solid3d,

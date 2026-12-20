@@ -62,6 +62,7 @@ fn app() -> SimpleSimApp {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(0.0, 0.0, -750.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

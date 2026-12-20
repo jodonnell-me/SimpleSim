@@ -38,17 +38,93 @@ build. Next was 0.9.2 (now in progress, see above).
   folder of parallel agents needs `touch crates/simplesim-app/build.rs` after another worktree
   built it.
 
+**0.9.2 format 7 (#299).** One file-format change for all of 0.9.2 (`FORMAT_VERSION` = 7,
+`file::migrate_v6_to_v7`: empty lists and the default report; every v6 load and fixture is
+written with the same JSON, so it means and hashes the same). Frozen sample
+`crates/simplesim-core/tests/data/format_v6_sample.ssim`; tests `tests/format_v7.rs` (core)
+and `crates/simplesim-mcp/tests/format_v7.rs`. Spec: `docs/UI.md` "0.9.2 — owner decisions
+2026-12-20"; data: `docs/DATA_MODEL.md`. New ids `CsId`, `DesignStudyId`. New core modules:
+- `expr`: `Expr::parse(text) -> Result<Expr, ExprError { message, position }>`,
+  `Expr::eval(&Vars)`, `eval_checked`, `is_constant`, `uses(Var)`; `Vars::at(x, y, z)`
+  (r = sqrt(x² + y²)); `MAX_LENGTH` 500. Names not case sensitive; `^` right-assoc, above a
+  leading minus. Never panics (10 000 random strings test).
+- `coords`: `CoordinateSystem { id, name, definition: CsDefinition, frame: Frame }`,
+  `CsDefinition::{ThreePoints { origin, x_point, xy_point }, FaceEdge { part, face, edge },
+  Typed { origin, angles_deg }}`, `Frame { origin, x, y, z }` (`GLOBAL`, `from_directions`,
+  `to_local`, `to_global`, `vector_to_global`, `vector_to_local`, `vars_at`,
+  `cylindrical_at` -> [radial, hoop, axial], `z_axis`, `problems`), `resolve(project, def)`,
+  `face_edge_frame`, `axes_from_angles` (R = Rz·Ry·Rx), `frame_of(project, Option<CsId>)`,
+  `face_axis`, `edge_axis` (uses `PartEdge::circle`, else `circle_through`),
+  `round_faces_axis(faces, size)` (same rule as the hinge, `SAME_AXIS` 1e-6), `same_line`,
+  `spin_axis(project, &SpinAxis) -> Axis` (unit direction), `rpm_to_rad_per_s`.
+- `design`: `DesignStudy { id, name, study, parameter, values, table }`,
+  `DesignParameter::{Load { load, field: LoadField::{Size, AngularAcceleration} }, Fixture
+  { fixture, field: FixtureField::{X, Y, Z, Stiffness, Radial, Tangential, Axial} },
+  Material, MeshSize}`, `DesignValues::{Range { from, to, steps }, List { values },
+  Materials { materials }}` (steps = number of runs, 2–`MAX_RUNS` 50), `DesignValue::{Number
+  { value }, Material { material }}`, `DesignRow { value, state: RowState::{NotRun, Done,
+  Failed { message }, Cancelled}, max_von_mises, max_displacement, min_factor_of_safety,
+  pass }`; `expand`, `empty_table`, `values_problem`, `warnings`, `apply(scratch, ds,
+  value)` (for the runner, never the user's project), `set_load_field`, `set_fixture_field`.
+- `report`: `ReportSettings { title, author, company, notes, plots: Vec<ReportPlot> }`
+  (default plots von Mises, displacement, FOS), `ReportPlot::{VonMises, Displacement,
+  FactorOfSafety, Tresca, Principal1..3, EquivalentStrain, ErrorEstimate, Component {
+  component: ResultComponent { quantity: ComponentQuantity::{Displacement, Stress},
+  component: Component::{X, Y, Z, Xy, Yz, Zx, Radial, Hoop, Axial}, system: Option<CsId> }
+  }}`.
+Model: `Project::{coordinate_systems, design_studies, report}` (+ lookups
+`coordinate_system(_mut)`, `design_study(_mut)`); `LoadKind::Pressure { value: Magnitude }`;
+`Magnitude::{Value(f64), Equation { text, system }}` (untagged; `constant`, `system`,
+`check`, `compile(project) -> CompiledMagnitude` with `at(point)`); `LoadKind::ForcePerArea
+{ value: Magnitude, direction: AreaDirection::{Normal, Vector { direction, system }} }`;
+`LoadKind::Centrifugal { rpm, axis: SpinAxis, angular_acceleration }`, `SpinAxis::{Face {
+part, face }, Edge { part, edge }, Global { axis: PartAxis }, System { system }, Line { axis
+}}`; `FixtureKind::Cylindrical { radial, tangential, axial }` with `Movement::{Free, Fixed,
+Given { value }}`; `ForceDirection::Vector { force, system }` and `FixtureKind::Displacement
+{ x, y, z, system }` (`system: Option<CsId>`, skipped in JSON while `None`);
+`PartEdge::circle: Option<EdgeCircle { centre, normal, radius }>` (filled by
+`simplesim-mesh` import from the Measure circle fit). Commands: `AddCoordinateSystem { name,
+definition }`, `UpdateCoordinateSystem { id, definition }`, `AddDesignStudy { name, study,
+parameter, values }`, `UpdateDesignStudy { id, study, parameter, values }` (table restarts),
+`RecordDesignRow { id, index, row }` (undoable; a runner may group rows),
+`ClearDesignTable { id }`, `SetReportSettings { settings }`; `Rename`/`Delete` cover
+coordinate systems and design studies (delete refused while used: loads, fixtures, report
+plots for a system; design studies for their study, load, fixture, materials). Validation
+messages for all new kinds (`validate.rs` `check_format7`; warnings for a cylindrical
+fixture with every direction free and for design-study references not in the base study).
+`study_inputs_hash` includes the frames of the systems a study uses. Re-import: a face +
+edge system whose face or edge is gone becomes `ThreePoints` with the same frame; a lost
+spin face or edge becomes `SpinAxis::Line` (`ReimportReport::picks_kept` says so). Solver:
+`run::not_solved_yet(fixtures, loads)` refuses equation pressures, force per area,
+centrifugal loads, cylindrical fixtures and forces/movements along a local system with a
+plain message ("Load 'Spin': centrifugal loads are not solved yet. Suppress it to run the
+study."), checked first in `solve_inner`; issues #300/#301 remove those lines. MCP: new
+tools `add_coordinate_system`, `add_design_study`, `set_report_settings` (also suggested by
+the live server); `add_load` kinds `force_per_area`, `centrifugal`, `equation` and
+`coordinate_system` args; `add_fixture` kind `cylindrical` and displacement
+`coordinate_system` (`crates/simplesim-mcp/src/format7.rs`). CLI: every command through
+`run` scripts; `info` lists coordinate systems, design studies (with their table) and the
+report. App: only placeholders (icons reuse hinge/pressure/torque; summaries; no editor
+opens for the new kinds, an equation pressure, or a force/movement along a local system, so
+the existing editors never save them back as something else); editors are #303/#304.
+
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
 the solved fields). Core module `simplesim_core::error_estimate`: `ErrorEstimate {
-element_error_energy, element_energy, element_percent, overall_percent }` (element order =
-`tets` / `tris`), `ErrorEstimate::from_energies`, `overall_line()` ("Estimated overall error:
+element_error_energy, element_energy, element_volume, element_percent, overall_percent }` (element order =
+`tets` / `tris`), `ErrorEstimate::from_energies(error, energy, volume)`, `share_percent(e)`, `overall_line()` ("Estimated overall error:
 4 %"), `nodal_percent(&FeMesh)` (mean of the element values at each node, for a smooth plot),
 `refine_hint(&FeMesh, count, target_percent) -> RefineHint { overall_percent, target_percent,
-elements_above_target, worst: Vec<WorstElement { element, percent, centre, size,
-suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
-`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % = ‖e‖_K / √((‖u‖² + ‖e‖²)/N) (ZZ's
-refinement measure; RMS over the elements = overall %); suggested size h / (η_K/η̄)^(1/p).
+elements_above_target, worst: Vec<WorstElement { element, percent, share_percent, centre,
+size, suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
+`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % (plotted) = √(‖e‖²_K/V_K) /
+√((‖u‖² + ‖e‖²)/V) × 100: the element's error as a share of the part's stress level, V_K the
+element volume (2D: t·A, 1 mm·A or 2πr·A), V = Σ V_K; independent of element count and
+grading; its volume-weighted RMS = overall % (fix after #311: it was ZZ's count-based share,
+which read up to 116 % on graded meshes). ZZ's count-based η_K = ‖e‖_K / √((‖u‖² + ‖e‖²)/N)
+stays as `share_percent` and gives the suggested size h / (η_K/η̄)^(1/p); the worst elements
+and `elements_above_target` use the plotted %, so the hint points where the plot is red.
+Bracket example (Tet10, 9664 elements): overall 3.9 %, largest element 50 %.
 `RunResults::error_estimate: Option<ErrorEstimate>`; new `ResultField::ErrorEstimate` (key
 `error_estimate`, label "Error estimate (%)", no unit, nodal values) for MCP, the CLI and the
 path diagram list; the app plot, hint and one-click mesh control are #305 (below). Solver:

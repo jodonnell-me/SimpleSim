@@ -132,6 +132,7 @@ fn full() -> Project {
             LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: v(0.0, 0.0, 100.0),
+                    system: None,
                 },
                 distribution: ForceDistribution::Total,
             },
@@ -142,7 +143,9 @@ fn full() -> Project {
                 part,
                 faces: vec![FaceId(2)],
             },
-            LoadKind::Pressure { value: 1.5 },
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.5),
+            },
         ),
         ("Gravity", Target::Body, LoadKind::standard_gravity()),
     ] {
@@ -186,7 +189,9 @@ fn full() -> Project {
                 section: sec,
                 edges: vec![EdgeId(1)],
             },
-            kind: LoadKind::Pressure { value: 2.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.0),
+            },
         }],
     });
     for (name, dim, fc, lc, section) in [
@@ -456,7 +461,10 @@ fn rule10_target_on_the_study_section() {
 #[test]
 fn rule11_force_in_section_plane() {
     let force = |f: Vec3| LoadKind::Force {
-        direction: ForceDirection::Vector { force: f },
+        direction: ForceDirection::Vector {
+            force: f,
+            system: None,
+        },
         distribution: ForceDistribution::Total,
     };
     let mut p = full();

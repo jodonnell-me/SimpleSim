@@ -91,7 +91,7 @@ fn examples(project: &Project) -> Result<Vec<(Option<String>, String, SuggestedC
         .and_then(|c| c.loads.first());
     if let Some(load) = load
         && let LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector { force, .. },
             distribution,
         } = &load.kind
     {
@@ -104,7 +104,10 @@ fn examples(project: &Project) -> Result<Vec<(Option<String>, String, SuggestedC
                 name: load.name.clone(),
                 target: load.target.clone(),
                 kind: LoadKind::Force {
-                    direction: ForceDirection::Vector { force: bigger },
+                    direction: ForceDirection::Vector {
+                        force: bigger,
+                        system: None,
+                    },
                     distribution: *distribution,
                 },
             }]),

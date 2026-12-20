@@ -44,6 +44,10 @@ global_id! {
     FixtureId,
     /// Id of a load.
     LoadId,
+    /// Id of a local coordinate system (file format 7).
+    CsId,
+    /// Id of a design study (file format 7).
+    DesignStudyId,
 }
 
 /// Id of a CAD face, local to its part.

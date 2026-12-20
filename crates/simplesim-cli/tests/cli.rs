@@ -520,6 +520,7 @@ fn box_project(dir: &Path, quadratic: bool) -> PathBuf {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(1000.0, 0.0, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

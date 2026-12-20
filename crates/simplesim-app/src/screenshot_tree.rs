@@ -78,6 +78,7 @@ fn add_one_of_each(app: &mut crate::app::SimpleSimApp) -> Result<(), String> {
                 x: Some(0.1),
                 y: None,
                 z: None,
+                system: None,
             },
         ),
         (
@@ -98,7 +99,12 @@ fn add_one_of_each(app: &mut crate::app::SimpleSimApp) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let loads = [
-        ("Pressure", LoadKind::Pressure { value: 1.0 }),
+        (
+            "Pressure",
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
+        ),
         (
             "Gravity",
             LoadKind::Gravity {

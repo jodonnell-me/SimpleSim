@@ -320,6 +320,7 @@ fn a_plate_with_a_hole_runs_in_plane_stress_and_is_drawn_flat_or_as_a_slab() {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v(10_000.0, 0.0, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -407,7 +408,9 @@ fn a_tube_runs_axisymmetric_and_spins_into_3d() {
         study,
         name: "Bore pressure".into(),
         target: on(bore),
-        kind: LoadKind::Pressure { value: 10.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(10.0),
+        },
     })
     .unwrap();
     doc.apply(Command::SetMeshSettings {
@@ -505,6 +508,7 @@ fn a_real_run_fills_the_store_with_its_time_and_the_next_run_replaces_it() {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: v(1_000.0, 0.0, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

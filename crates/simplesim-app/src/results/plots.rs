@@ -1054,6 +1054,7 @@ mod tests {
         r.error_estimate = Some(ErrorEstimate {
             element_error_energy: vec![0.0; n],
             element_energy: vec![0.0; n],
+            element_volume: vec![1.0; n],
             element_percent: (0..n).map(|i| 1.0 + i as f64).collect(),
             overall_percent: 4.0,
         });

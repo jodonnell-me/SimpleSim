@@ -283,6 +283,11 @@ pub(crate) fn part_edge_facts(
             end: v3(*end),
             midpoint: v3(*midpoint),
             fingerprint,
+            circle: cad.circle.map(|c| simplesim_core::EdgeCircle {
+                centre: v3(c.centre),
+                normal: v3(c.normal),
+                radius: c.radius,
+            }),
         });
     }
     Ok(out)

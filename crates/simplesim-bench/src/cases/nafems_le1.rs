@@ -72,7 +72,9 @@ pub fn nafems_le1() -> Case {
         loads: vec![LoadSpec {
             name: "Outward pull on the outer edge".into(),
             faces: vec![outer_face(50.0)],
-            kind: LoadKind::Pressure { value: -10.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(-10.0),
+            },
         }],
         measures: vec![Measure {
             name: "stress in Y at D (SY)".into(),

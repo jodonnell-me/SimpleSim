@@ -105,6 +105,15 @@ impl LoadEditor {
             group,
         };
         match &load.kind {
+            // A force along a local coordinate system has no editor yet (issue #303):
+            // opening it here would save it back along the global axes.
+            LoadKind::Force {
+                direction:
+                    ForceDirection::Vector {
+                        system: Some(_), ..
+                    },
+                ..
+            } => return None,
             LoadKind::Force {
                 direction,
                 distribution,
@@ -116,7 +125,7 @@ impl LoadEditor {
                         editor.direction = Direction::Normal;
                         editor.value = input_text(units.to_display(Quantity::Force, *magnitude));
                     }
-                    ForceDirection::Vector { force } => {
+                    ForceDirection::Vector { force, .. } => {
                         editor.direction = Direction::Components;
                         editor.components = [
                             input_text(units.to_display(Quantity::Force, force.x)),
@@ -126,7 +135,10 @@ impl LoadEditor {
                     }
                 }
             }
-            LoadKind::Pressure { value } => {
+            // A pressure by equation has no editor yet (issue #304).
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(value),
+            } => {
                 editor.choice = LoadChoice::Pressure;
                 editor.value = input_text(units.to_display(Quantity::Stress, *value));
             }
@@ -153,7 +165,9 @@ impl LoadEditor {
                     )
                 })?;
                 LoadKind::Pressure {
-                    value: units.from_display(Quantity::Stress, shown),
+                    value: simplesim_core::Magnitude::Value(
+                        units.from_display(Quantity::Stress, shown),
+                    ),
                 }
             }
             LoadChoice::Force => {
@@ -192,6 +206,7 @@ impl LoadEditor {
                                 units.from_display(Quantity::Force, shown[1]),
                                 units.from_display(Quantity::Force, shown[2]),
                             ),
+                            system: None,
                         }
                     }
                 };
@@ -422,6 +437,7 @@ mod tests {
             LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: Vec3::new(10.0, 0.0, -5.5),
+                    system: None
                 },
                 distribution: ForceDistribution::Total,
             }
@@ -442,7 +458,12 @@ mod tests {
         let Command::AddLoad { kind, .. } = command else {
             panic!("expected AddLoad");
         };
-        assert_eq!(kind, LoadKind::Pressure { value: 2.5 });
+        assert_eq!(
+            kind,
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.5)
+            }
+        );
     }
 
     #[test]
@@ -461,7 +482,12 @@ mod tests {
         let Command::AddLoad { kind, .. } = command else {
             panic!("expected AddLoad");
         };
-        assert_eq!(kind, LoadKind::Pressure { value: 1.0 });
+        assert_eq!(
+            kind,
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0)
+            }
+        );
     }
 
     #[test]

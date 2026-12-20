@@ -269,6 +269,7 @@ pub fn force(name: &str, part: PartId, faces: &[FaceId], f: [f64; 3]) -> Load {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(f[0], f[1], f[2]),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

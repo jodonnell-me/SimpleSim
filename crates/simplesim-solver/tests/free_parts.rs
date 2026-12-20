@@ -577,7 +577,10 @@ fn edge_force(name: &str, e: EdgeId, f: Vec3) -> Load {
             edges: vec![e],
         },
         kind: LoadKind::Force {
-            direction: ForceDirection::Vector { force: f },
+            direction: ForceDirection::Vector {
+                force: f,
+                system: None,
+            },
             distribution: ForceDistribution::Total,
         },
     }

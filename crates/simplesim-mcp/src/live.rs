@@ -91,7 +91,7 @@ pub struct LiveSession {
 const UNNAMED: &str = "unnamed program";
 
 /// Suggest tools built from the headless tool of the same name.
-const SUGGEST_TOOLS: [&str; 12] = [
+const SUGGEST_TOOLS: [&str; 15] = [
     "add_fixture",
     "add_load",
     "set_material",
@@ -104,6 +104,9 @@ const SUGGEST_TOOLS: [&str; 12] = [
     "unlink_cell",
     "duplicate_study",
     "apply_command",
+    "add_coordinate_system",
+    "add_design_study",
+    "set_report_settings",
 ];
 
 impl LiveSession {
@@ -400,6 +403,9 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
         "unlink_cell" => one(tools::unlink_cell_command(project, args)?),
         "duplicate_study" => one(tools::duplicate_study_command(project, args)?),
         "apply_command" => one(tools::parse_command(args)?),
+        "add_coordinate_system" => one(crate::format7::coordinate_system_command(project, args)?),
+        "add_design_study" => one(crate::format7::design_study_command(project, args)?),
+        "set_report_settings" => one(crate::format7::report_command(project, args)?),
         "run_study" => SuggestedChange::Run {
             study: tools::study_id(project, args)?,
         },

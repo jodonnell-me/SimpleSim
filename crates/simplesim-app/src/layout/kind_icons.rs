@@ -35,6 +35,8 @@ pub fn fixture_icon(kind: &FixtureKind) -> &'static str {
         FixtureKind::Hinge => HINGE,
         FixtureKind::Displacement { .. } => DISPLACEMENT,
         FixtureKind::Elastic { .. } => ELASTIC,
+        // Placeholder until the cylindrical fixture's own icon (issue #304).
+        FixtureKind::Cylindrical { .. } => HINGE,
     }
 }
 
@@ -47,5 +49,8 @@ pub fn load_icon(kind: &LoadKind) -> &'static str {
         LoadKind::Torque { .. } => TORQUE,
         LoadKind::Bearing { .. } => BEARING,
         LoadKind::Remote { .. } => REMOTE,
+        // Placeholders until their own icons (issue #304).
+        LoadKind::ForcePerArea { .. } => PRESSURE,
+        LoadKind::Centrifugal { .. } => TORQUE,
     }
 }

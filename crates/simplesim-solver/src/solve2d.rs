@@ -226,7 +226,7 @@ pub(crate) fn solve_2d(
                     }
                 }
             }
-            FixtureKind::Displacement { x, y, z } => {
+            FixtureKind::Displacement { x, y, z, .. } => {
                 // A world component prescribed: e_k · (u U + v V) = g.
                 for (k, v) in [x, y, z].into_iter().enumerate() {
                     let Some(g) = v else { continue };
@@ -250,6 +250,12 @@ pub(crate) fn solve_2d(
             FixtureKind::Hinge => {
                 return Err(SolveError::NotSupported(format!(
                     "'{}' is a hinge, which works in 3D studies only.",
+                    fx.name
+                )));
+            }
+            FixtureKind::Cylindrical { .. } => {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}' is a cylindrical fixture, which works in 3D studies only.",
                     fx.name
                 )));
             }
@@ -332,7 +338,7 @@ pub(crate) fn solve_2d(
                 distribution,
             } => {
                 let l = match direction {
-                    ForceDirection::Vector { force } => {
+                    ForceDirection::Vector { force, .. } => {
                         EdgeLoad::Vector(in_plane(force.to_array(), frame, false, || {
                             format!(
                                 "'{}': the force must lie in the plane of the 2D shape.",
@@ -344,7 +350,16 @@ pub(crate) fn solve_2d(
                 };
                 (l, *distribution == ForceDistribution::PerFace)
             }
-            LoadKind::Pressure { value } => (EdgeLoad::Pressure(*value), false),
+            LoadKind::Pressure { value } => match value.constant() {
+                Some(v) => (EdgeLoad::Pressure(v), false),
+                // Refused before (not_solved_yet); kept so nothing is solved wrongly.
+                None => {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': a pressure given by an equation is not solved yet.",
+                        load.name
+                    )));
+                }
+            },
             _ => {
                 return Err(SolveError::NotSupported(format!(
                     "'{}': this kind of load cannot be used in a 2D study.",

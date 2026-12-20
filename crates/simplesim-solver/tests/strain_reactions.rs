@@ -164,7 +164,9 @@ fn two_fixtures_share_a_load() {
             part: PART,
             faces: vec![FaceId(6)],
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     }];
     let r = solve(&input(&mesh, &mat, &fixtures, &loads), &RunControl::new()).unwrap();
     let sum: Point = std::array::from_fn(|k| r.support_reactions.iter().map(|f| f[k]).sum());

@@ -200,6 +200,7 @@ mod tests {
         WorstElement {
             element: 0,
             percent,
+            share_percent: percent,
             centre: [0.0; 3],
             size: 4.0,
             suggested_size: suggested,

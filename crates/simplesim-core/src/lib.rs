@@ -7,10 +7,13 @@ pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod cells;
 pub mod command;
+pub mod coords;
 pub mod deflate;
+pub mod design;
 pub mod error_estimate;
 pub mod examples;
 pub mod export;
+pub mod expr;
 pub mod file;
 pub mod geom;
 pub mod hot_spots;
@@ -22,6 +25,7 @@ pub mod mesh_controls;
 pub mod model;
 pub mod orthotropic;
 pub mod reimport;
+pub mod report;
 pub mod results_sampling;
 pub mod run;
 pub mod section_forces;
@@ -40,11 +44,17 @@ pub use assistant::{
 };
 pub use assistant_ask::{AskDetails, AskSubject, Spot, ask_details, question_text};
 pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
+pub use coords::{CoordinateSystem, CsDefinition};
+pub use design::{
+    DesignParameter, DesignRow, DesignStudy, DesignValue, DesignValues, FixtureField, LoadField,
+    RowState,
+};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use links::CellLink;
 pub use mesh_controls::mesh_control_problems;
 pub use model::*;
+pub use report::{ReportPlot, ReportSettings, ResultComponent};
 pub use session::{Group, Session};
 pub use units::{DisplayUnits, Quantity};
 pub use validate::Problem;

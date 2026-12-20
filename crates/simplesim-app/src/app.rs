@@ -402,6 +402,8 @@ impl SimpleSimApp {
     /// Keyboard shortcuts, from the binding table (`crate::keys`): the popups first (with
     /// their Esc), then every key action, then Esc for the results probe.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        // A key button of Settings > Keys and mouse waiting for a key takes it first.
+        crate::keys::capture::run(self, ctx);
         // While a question or message is on screen, the shortcuts must not act behind it.
         if self.confirm.is_some() || self.error.is_some() {
             return;

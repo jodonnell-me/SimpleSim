@@ -3,6 +3,16 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Settings: Keys and mouse tab (#279).** The Settings window (gear) has a new tab. A search
+  box finds a command or a key; every command is listed in a fixed order (mouse first, then the
+  most used keys) with a main and a second key. Click a key button and press the new key (Esc
+  cancels); a key that another command uses is refused with a plain message and the old key
+  stays. Advanced-only commands carry a grey "Advanced" tag. Each row has Reset, and there is
+  "Reset all to SimpleSim defaults". Rotate, pan, zoom and add-to-selection pick their mouse
+  button (with optional Ctrl or Shift) from a list; Reverse wheel zoom, Zoom at cursor and
+  half-to-double speed sliders for rotate, pan and zoom are below. "Print key list" opens a
+  plain page of all current keys in your browser (nothing is sent anywhere). Picture:
+  `docs/screenshots/0.9.1-keys-tab.png`.
 - **Top row and work tree.** The title in the top row shows the file name only (with * for
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to

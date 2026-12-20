@@ -11,6 +11,16 @@ All notable user-visible changes. Newest first.
   now also "Linked from ..." or "Linked to ...". Right-click a cell to unlink, as before.
   Projects are saved in file version 6; older projects open with arrows in study order
   (from the lower study number to the higher).
+- **Settings: Keys and mouse tab (#279).** The Settings window (gear) has a new tab. A search
+  box finds a command or a key; every command is listed in a fixed order (mouse first, then the
+  most used keys) with a main and a second key. Click a key button and press the new key (Esc
+  cancels); a key that another command uses is refused with a plain message and the old key
+  stays. Advanced-only commands carry a grey "Advanced" tag. Each row has Reset, and there is
+  "Reset all to SimpleSim defaults". Rotate, pan, zoom and add-to-selection pick their mouse
+  button (with optional Ctrl or Shift) from a list; Reverse wheel zoom, Zoom at cursor and
+  half-to-double speed sliders for rotate, pan and zoom are below. "Print key list" opens a
+  plain page of all current keys in your browser (nothing is sent anywhere). Picture:
+  `docs/screenshots/0.9.1-keys-tab.png`.
 - **Axis triad and plot buttons.** The X, Y, Z triad now sits just right of the work tree
   (it follows the tree's width, also when folded or when an editor is open) instead of hiding
   behind it. Two small ◀ ▶ buttons under the colour scale step the plot, the same as the Results

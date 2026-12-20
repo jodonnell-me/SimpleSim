@@ -11,6 +11,8 @@ All notable user-visible changes. Newest first.
   "Studies" heading folds the manager to a thin bar such as "Studies (3) - Active: 2 Bracket
   heavy load" with the active study's status mark, plus an amber mark when any study needs a
   re-run. Click the bar (or press M) to bring it back. The fold is not saved.
+
+- **S box: Recent commands and keys**: before you type, the S box shows your pinned commands, then "Recent" with the last five commands you used (from the toolbar, a key or the S box; a pinned one is not repeated). Recent starts empty at each start. Every row shows its current key on the right.
 - **One table for every key and mouse control.** All keys now come from one list (the Settings
   tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
   manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**

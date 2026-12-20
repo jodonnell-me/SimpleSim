@@ -377,7 +377,7 @@ fn the_work_tree_rows_and_the_heads_up_buttons_register_their_anchors() {
     let ctx = Context::default();
     for _ in 0..3 {
         frame(&ctx, None, Vec::new(), |ui| {
-            crate::layout::work_tree::panel(&mut app, ui);
+            crate::layout::work_tree::overlay(&mut app, ui.ctx(), egui::pos2(10.0, 10.0));
         });
     }
     for id in [

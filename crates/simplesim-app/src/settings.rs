@@ -34,16 +34,6 @@ pub enum UiMode {
     Advanced,
 }
 
-/// How the work tree is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum TreeStyle {
-    /// Translucent overlay on the viewport (the default).
-    #[default]
-    Overlay,
-    /// Solid side panel.
-    Panel,
-}
-
 /// How many recent projects the Start page lists.
 pub const MAX_RECENT: usize = 8;
 
@@ -91,8 +81,6 @@ pub struct UiSettings {
     pub dark: bool,
     /// Simple or Advanced.
     pub mode: UiMode,
-    /// Overlay or solid panel for the work tree.
-    pub tree_style: TreeStyle,
     /// Whether the solid work tree panel is open.
     pub tree_open: bool,
     /// Width of the solid work tree panel (points).
@@ -145,7 +133,6 @@ impl Default for UiSettings {
         Self {
             dark: false,
             mode: UiMode::Simple,
-            tree_style: TreeStyle::Overlay,
             tree_open: true,
             tree_width: 260.0,
             right_width: 320.0,
@@ -221,8 +208,17 @@ mod tests {
         let s = UiSettings::default();
         assert!(!s.dark);
         assert_eq!(s.mode, UiMode::Simple);
-        assert_eq!(s.tree_style, TreeStyle::Overlay);
         assert!(!s.max_min_pins, "pins start off");
+    }
+
+    #[test]
+    fn an_old_panel_choice_is_ignored_and_not_written_again() {
+        let old = r#"{"dark":true,"mode":"Simple","tree_style":"Panel","tree_open":true,
+            "tree_width":260.0,"right_width":320.0,"study_height":240.0}"#;
+        let s: UiSettings = serde_json::from_str(old).unwrap();
+        assert!(s.dark);
+        let text = serde_json::to_string(&UiSettings::default()).unwrap();
+        assert!(!text.contains("tree_style"));
     }
 
     /// A memory stand-in for the file eframe saves settings in.

@@ -1,18 +1,25 @@
 //! The work tree: Part, Material, Fixtures, External loads, Mesh, Results, Face groups and
-//! Diagrams. Shown as a translucent overlay on the viewport (default) or as a solid
-//! side panel.
+//! Diagrams. Always a translucent overlay on the viewport; the arrow at the top folds it
+//! to a narrow strip at the left edge.
 
 use egui::{Area, Color32, Context, Frame, Id, Order, Pos2, ScrollArea, Sense, Ui};
+use egui_phosphor::regular as icons;
 
 use crate::app::SimpleSimApp;
 use crate::editors;
-use crate::settings::TreeStyle;
 use crate::status::{TreeRow, tree_rows};
 
 /// Height kept free under the study manager for the status bar (points).
 const STATUS_BAR: f32 = 30.0;
 /// Width of the overlay (points).
 const OVERLAY_WIDTH: f32 = 230.0;
+/// Width of the overlay when folded to a strip (points).
+pub const FOLDED_WIDTH: f32 = 18.0;
+
+/// Width of the overlay's content for the fold state.
+pub fn overlay_width(folded: bool) -> f32 {
+    if folded { FOLDED_WIDTH } else { OVERLAY_WIDTH }
+}
 
 /// Draws the work tree as an overlay whose top-left corner is at `anchor`.
 pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
@@ -21,6 +28,8 @@ pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
     let max_height =
         (ctx.content_rect().bottom() - app.settings.study_height - STATUS_BAR - anchor.y)
             .max(120.0);
+    // A folded tree is a strip, unless an editor or the measure box needs the room.
+    let folded = app.work_tree_folded && !crate::measure::is_open(app) && !editors::is_open(app);
     // `Id::unique` hashes its text, so this id is the same every frame.
     Area::new(Id::unique("work_tree_overlay"))
         .fixed_pos(anchor)
@@ -29,21 +38,45 @@ pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
             Frame::NONE
                 .fill(fill)
                 .corner_radius(0)
-                .inner_margin(8)
+                .inner_margin(if folded { 1 } else { 8 })
                 .show(ui, |ui| {
-                    ui.set_width(OVERLAY_WIDTH);
+                    ui.set_width(overlay_width(folded));
                     ui.set_max_height(max_height);
-                    contents(app, ui);
+                    if folded {
+                        let r = ui
+                            .add_sized(
+                                egui::vec2(FOLDED_WIDTH, 24.0),
+                                egui::Button::new(icons::CARET_RIGHT).frame(false),
+                            )
+                            .on_hover_text(fold_hint(app, true));
+                        if r.clicked() {
+                            app.toggle_work_tree();
+                        }
+                    } else {
+                        contents(app, ui);
+                    }
                 });
         });
 }
 
-/// Draws the work tree as a solid, collapsible side panel (the left panel).
-pub fn panel(app: &mut SimpleSimApp, ui: &mut Ui) {
-    contents(app, ui);
+/// Hover text of the fold arrow, with the current key.
+fn fold_hint(app: &SimpleSimApp, folded: bool) -> String {
+    let what = if folded {
+        "Show the tree"
+    } else {
+        "Fold the tree"
+    };
+    match app
+        .settings
+        .bindings
+        .label_for(crate::keys::ActionId::FoldWorkTree)
+    {
+        Some(key) => format!("{what} ({key})"),
+        None => what.to_owned(),
+    }
 }
 
-/// The tree itself: style switch, then one entry per row. While a set-up editor is open it
+/// The tree itself: title and fold arrow, then one entry per row. While a set-up editor is open it
 /// replaces the tree (`docs/UI.md`, "Editing an item swaps the tree for its editor").
 fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if crate::measure::is_open(app) {
@@ -60,11 +93,14 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.strong("Work tree");
-        let style = &mut app.settings.tree_style;
-        ui.selectable_value(style, TreeStyle::Overlay, "Overlay")
-            .on_hover_text("Show the tree over the 3D view");
-        ui.selectable_value(style, TreeStyle::Panel, "Panel")
-            .on_hover_text("Show the tree as a solid panel");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = ui
+                .add(egui::Button::new(icons::CARET_LEFT).frame(false))
+                .on_hover_text(fold_hint(app, false));
+            if r.clicked() {
+                app.toggle_work_tree();
+            }
+        });
     });
     ui.separator();
     let dark = app.settings.dark;
@@ -175,6 +211,12 @@ fn translucent(c: Color32) -> Color32 {
 mod tests {
     use super::*;
     use simplesim_core::AskSubject;
+
+    #[test]
+    fn folding_shrinks_the_overlay_to_the_strip() {
+        assert_eq!(overlay_width(false), OVERLAY_WIDTH);
+        assert_eq!(overlay_width(true), FOLDED_WIDTH);
+    }
 
     #[test]
     fn rows_map_to_what_ask_ai_asks_about() {

@@ -68,7 +68,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             egui::vec2(middle, ui.available_height().max(24.0)),
             Layout::centered_and_justified(egui::Direction::LeftToRight),
             |ui| {
-                ui.label(RichText::new(app.doc.title()).strong());
+                ui.label(RichText::new(title_text(app)).strong());
             },
         );
 
@@ -128,5 +128,31 @@ fn export_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
     let response = ui_help::meta_text(ui, response.inner, ids::QA_EXPORT, Some(hint));
     if !can {
         response.on_disabled_hover_text("Export results: run the study first");
+    }
+}
+
+/// The text in the middle of the row: the file name only, with `*` when there are unsaved
+/// changes. The version stays in the window title.
+pub fn title_text(app: &SimpleSimApp) -> String {
+    row_title(&app.doc.display_name(), app.doc.is_modified())
+}
+
+fn row_title(name: &str, modified: bool) -> String {
+    if modified {
+        format!("{name}*")
+    } else {
+        name.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn the_row_shows_the_file_name_and_star_only() {
+        assert_eq!(row_title("Bracket.ssim", false), "Bracket.ssim");
+        assert_eq!(row_title("Bracket.ssim", true), "Bracket.ssim*");
+        assert!(!row_title("Untitled", false).contains(crate::about::VERSION));
     }
 }

@@ -8,12 +8,15 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
   1. accuracy trade-offs (anything that could make results less accurate),
   2. GUI layout or look changes that differ from [docs/UI.md](docs/UI.md),
   3. new dependencies or licences.
-- Team (owner decision 2026-12-18): **Opus builder** for complex numerical/geometric work,
-  file formats and accuracy root-causes; **Sonnet builders** (main builders, in parallel);
-  **Haiku scribe** for docs and pictures (no code); **Sonnet reviewers** for every PR
-  (Opus-built PRs are also reviewed by the orchestrator). A Sonnet task that fails review
-  twice moves to the Opus builder. Roles and the build → review → merge loop:
-  [docs/WORKFLOW.md](docs/WORKFLOW.md).
+- Team (owner decision 2026-12-18, made leaner 2026-12-20 to save plan usage): **Opus
+  builder** only for real accuracy work (solver maths, stress recovery, file formats and
+  migrations, accuracy root-causes); **Sonnet builders** for everything else, **at most two
+  builders at once**, on pieces that don't touch the same code; **Haiku scribe** for docs and
+  pictures (no code). **Reviews scale with risk:** solver and file-format PRs get a Sonnet
+  reviewer **and** the orchestrator; other code PRs get a Sonnet reviewer; docs-only and very
+  small PRs get only the orchestrator's quick check. A Sonnet task that fails review twice
+  moves to the Opus builder. Every issue carries the fixed checklist in
+  [docs/WORKFLOW.md](docs/WORKFLOW.md), which also has the build → review → merge loop.
 
 ## Working with the owner
 - **Ask before assuming.** The owner prefers many clear, multiple-choice questions when

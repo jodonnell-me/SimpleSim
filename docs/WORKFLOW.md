@@ -1,15 +1,17 @@
 # How the AI agents work
 
 ## Roles
-Team for M4 onwards (owner decision 2026-12-18).
+Team for M4 onwards (owner decision 2026-12-18), made leaner on 2026-12-20 (owner decision, to
+save plan usage): Opus builders only for accuracy work, at most two builders at once, and
+reviews that scale with risk.
 
 | Role | Model | Does |
 |---|---|---|
 | Orchestrator | Opus (the main session) | Plans; breaks the roadmap into GitHub issues with acceptance tests; assigns work; reviews solver, data-model and file-format changes; does all merges; keeps `docs/STATUS.md` current; talks to the owner. |
-| Opus builder | Opus (`.claude/agents/opus-builder.md`) | Complex work: anything numerical or geometric that can pass tests while being wrong (element maths and stress recovery, cutting sections from parts, curved elements, spinning results into 3D), file-format changes and migrations, root-cause work on accuracy failures. Started with the Agent tool, model "opus". |
-| Sonnet builders | Sonnet (`.claude/agents/builder.md`) | The main builders, two or more in parallel: UI, editors, picking, benchmarks with clear specs, CLI. At most 2–3 agents run on one machine at a time; extra parallel work goes to separate cloud sessions. |
+| Opus builder | Opus (`.claude/agents/opus-builder.md`) | Only real accuracy work: anything numerical or geometric that can pass tests while being wrong (element maths and stress recovery, cutting sections from parts, curved elements, spinning results into 3D), file-format changes and migrations, root-cause work on accuracy failures. Started with the Agent tool, model "opus". |
+| Sonnet builders | Sonnet (`.claude/agents/builder.md`) | The main builders for everything that is not accuracy work: UI, editors, picking, benchmarks with clear specs, CLI. **At most two builders at once** (Opus and Sonnet together), on pieces that don't touch the same code; the orchestrator's brief names the exact files to read. |
 | Haiku scribe | Haiku (`.claude/agents/scribe.md`) | Docs, CHANGELOG/STATUS, issue text, PR bodies, screenshots and pictures for the owner. No code changes. |
-| Sonnet reviewers | Sonnet (`.claude/agents/reviewer.md`) | Review every pull request against the issue, `CLAUDE.md` and the tests. Opus-built pull requests get a Sonnet review **and** the orchestrator's review. |
+| Sonnet reviewers | Sonnet (`.claude/agents/reviewer.md`) | Review code pull requests against the issue, `CLAUDE.md` and the tests. Solver and file-format pull requests get a Sonnet review **and** the orchestrator's review. Docs-only and very small pull requests (a few lines, no behaviour change) get only the orchestrator's quick check. |
 
 An agent never reviews its own work.
 
@@ -27,13 +29,22 @@ makes milestone tags on the GitHub Releases page.
 
 ## The loop
 1. **Issue.** Opus writes a GitHub issue: what, why, acceptance tests, files likely touched,
-   who builds it (Sonnet builder, Opus builder for complex work, Haiku scribe for docs).
+   who builds it (Sonnet builder, Opus builder for accuracy work, Haiku scribe for docs), and
+   this fixed checklist (most review rounds in 0.9.2 were about these):
+   - values shown and typed in the project's display units (internal mm, N, MPa);
+   - results from before a change are marked out of date, never shown as current;
+   - Simple / Advanced mode as `docs/UI.md` says; Simple mode stays uncluttered;
+   - 2D (plane stress, plane strain, axisymmetric) too, where the feature applies;
+   - every user action is an undoable Command, also reachable from MCP and the CLI;
+   - a screenshot of every changed screen in `docs/screenshots/` through a `SIMPLESIM_*` hook;
+   - a file-format change bumps `format_version`, with a migration and an old-file test.
 2. **Build.** The builder works on a branch (`feat/…`), writes code and tests, runs
    `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`, opens a pull request.
 3. **CI.** GitHub Actions runs the same checks on Windows and Linux, plus benchmarks and
    GUI screenshot comparisons as they come online.
 4. **Review.** A Sonnet reviewer reads the diff and the issue; asks for changes or approves.
-   The orchestrator also reviews Opus-built work and solver, data-model and file-format changes.
+   The orchestrator also reviews solver, data-model and file-format changes. Docs-only and
+   very small pull requests get only the orchestrator's quick check.
 5. **Merge.** Opus merges when CI is green and review approved, then syncs
    `c:\dev\SimpleSim` and updates `docs/STATUS.md`.
 6. **Build for the owner.** Every merge to `main` updates the "latest" Windows build on

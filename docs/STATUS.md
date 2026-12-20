@@ -4,12 +4,29 @@ _Last updated: 2026-12-20_
 
 ## Now
 
-**0.9.1 — the owner's fix list from trying 0.9.0 (in progress).** All decisions were taken by
-the owner on 2026-12-20 and are recorded in `docs/UI.md` ("0.9.1 — owner decisions
-2026-12-20"); do not ask them again. GitHub milestone "0.9.1" (number 9): issues #268–#282, one per piece.
-`docs/ROADMAP.md`: 0.9.1 is these fixes only; load by equation, centrifugal load, local
-coordinate systems, cylindrical fixtures and the error estimate plot moved to 0.9.2. No git
-release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest" build.
+**0.9.1 — the owner's fix list from trying 0.9.0 is done** (version 0.9.1). All decisions were
+taken by the owner on 2026-12-20 (`docs/UI.md`, "0.9.1 — owner decisions 2026-12-20"). GitHub
+milestone "0.9.1" (number 9): issues #268–#282; PRs #283 (docs), #284–#296 and this release PR.
+No git release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest"
+build. **Next: 0.9.2** (docs/ROADMAP.md): load by equation, centrifugal load, local coordinate
+systems, cylindrical fixtures, error estimate plot, design study, PDF report. Before building,
+ask the owner multiple-choice questions; wait for the owner's comments on 0.9.1 first.
+- Project files are now format 6 (link direction and colour, #295); 0.9.0 files open with a
+  stable rule for old links (docs/DATA_MODEL.md).
+- Decisions taken by Claude during 0.9.1 (recorded for the owner): link arrows run nearly
+  straight in the gaps between study columns (drawn behind the columns) so they never cover
+  cell text, and the column gap grew from 6 to 28 pt; "Home view" for the glide is the
+  heads-up Isometric button (there is no separate Home view); the wheel and pinch also stop a
+  glide; the Stress group (incl. 2D hoop/radial/axial stress) is Advanced only in the Results
+  tab, as the spec says, but those plots stay in the Plot menu; Fusion-like keeps SimpleSim's
+  fit and view keys (no verified Fusion defaults); profile key lists come from search summaries
+  of the vendor pages (those hosts were not reachable from the cloud session), with a trust
+  level per row in docs/UI.md.
+- Open points: the quick-access search bar is still disabled ("coming later"), so "keys in the
+  search bar results" applies once it exists (it must set `pending_action` so Recent counts it);
+  unused settings `tree_open` / `tree_width` can be removed in a cleanup; the shared build
+  folder of parallel agents needs `touch crates/simplesim-app/build.rs` after another worktree
+  built it.
 
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in

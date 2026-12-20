@@ -119,18 +119,18 @@ Owner decisions 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays
 "Ideas" list joins the plan; work goes simplest first, in the releases below. Size: S =
 small, M = medium, L = large, XL = very large. Each release ends in a build the owner can use.
 
-### 0.9.1 — Fixes from trying 0.9.0
+### 0.9.1 — Fixes from trying 0.9.0 (done, version 0.9.1)
 The owner's fix list only (owner decisions 2026-12-20; details in `docs/UI.md`, "0.9.1 — owner
 decisions 2026-12-20"; GitHub milestone "0.9.1"):
-1. [S] Top row shows the file name only
-2. [M] Work tree: always the overlay, fold arrow, icons, double-click and single-click flash
-3. [S] 3D view: triad beside the work tree, ◀ ▶ plot buttons under the colour scale
-4. [M] View cube: names printed on the faces, click zooms to fit, smooth view changes
-5. [M] Study manager: foldable, coloured link arrows
-6. [M] Results tab: fixed top four plots, folding groups
-7. [S] Materials tab: alternating category backgrounds
-8. [S] S box: Recent commands, keys shown
-9. [L] Keys and mouse: one binding table, a Settings tab, profiles
+- [x] 1. [S] Top row shows the file name only
+- [x] 2. [M] Work tree: always the overlay, fold arrow, icons, double-click and single-click flash
+- [x] 3. [S] 3D view: triad beside the work tree, ◀ ▶ plot buttons under the colour scale
+- [x] 4. [M] View cube: names printed on the faces, click zooms to fit, smooth view changes
+- [x] 5. [M] Study manager: foldable, coloured link arrows
+- [x] 6. [M] Results tab: fixed top four plots, folding groups
+- [x] 7. [S] Materials tab: alternating category backgrounds
+- [x] 8. [S] S box: Recent commands, keys shown
+- [x] 9. [L] Keys and mouse: one binding table, a Settings tab, profiles
 
 ### 0.9.2 — Extra loads and fixtures, design study and report
 Moved here from 0.9.1 (owner decision 2026-12-20).

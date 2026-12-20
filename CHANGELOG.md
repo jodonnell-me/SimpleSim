@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+
+## v0.9.1 — fixes from trying 0.9.0 (2026-12-20)
+The owner's fix list from trying 0.9.0 (owner decisions 2026-12-20). Projects saved by 0.9.1
+use file format 6 (studies remember which way a link goes); 0.9.0 files open as before.
 - **Study manager: coloured link arrows (#275).** Linked cells are now joined by a coloured
   arrow that points from the study the cell was dragged from to the study it was dropped on,
   and both cells get an edge in the same colour. Arrows run in the gaps between the studies

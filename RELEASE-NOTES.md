@@ -1,4 +1,4 @@
-# SimpleSim 0.9.0 (test release)
+# SimpleSim 0.9.1 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -79,6 +79,39 @@ is at the end of these notes.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
 
+## What is new in 0.9.1
+
+These are the fixes from your list after trying 0.9.0.
+
+- **Top row:** shows only the file name. The window title still shows the version.
+- **Work tree:** always the see-through panel over the view. Click the small arrow (or press
+  **T**) to fold it to a strip at the left edge. Fixtures and loads show the same icon as in
+  the toolbar menus. A single click flashes the item (its faces and its study manager cell).
+  A double-click opens it: Mesh opens the mesh editor, Material opens the Materials tab at the
+  assigned material, Results opens the Results tab, Part opens Properties.
+- **3D view:** the X, Y, Z axes sit just right of the work tree. New ◀ ▶ buttons under the
+  colour scale step through the plots (one pair for all panes in Compare).
+- **View cube:** the face names are printed on the faces and turn with them; they fade as a
+  face turns away. A click on the cube (or Ctrl+1 to Ctrl+7) turns the view and fits the
+  whole part. Every view change now glides in about 0.3 s; any click stops it. Switch it off
+  in Settings: **Smooth view changes**.
+- **Study manager:** fold it to a thin bar with the small arrow or **M**. Linked cells are
+  joined by a coloured arrow from the study you dragged from to the study you dropped on, and
+  get a matching coloured edge.
+- **Results tab:** von Mises stress, total displacement, factor of safety and mesh quality are
+  always first and ticked, in Simple and Advanced mode. Other plots are in folding groups
+  (Stress, Displacement, Strain). Less-used sections start folded.
+- **Materials tab:** each category has its own grey band.
+- **S box:** shows your pinned commands, then your last five commands, each with its key.
+- **Keys and mouse:** a new tab in Settings. Change any key or mouse button, search, reset,
+  set the wheel direction and the rotate, pan and zoom speeds, and print a key list. Choose a
+  profile: SimpleSim, SolidWorks-like, Fusion-like or Ansys-like. On the first start you are
+  asked which program you are used to.
+- **New keys:** T folds the work tree, M folds the study manager, Ctrl+M Measure,
+  Ctrl+Shift+F adds a fixed support, Ctrl+Shift+L adds a force, Ctrl+Shift+M makes the mesh.
+- **Project files:** projects saved by 0.9.1 use a new file version (it remembers which way a
+  link goes). 0.9.0 projects open as before. 0.9.0 cannot open a project saved by 0.9.1.
+
 ## What is new in 0.9.0
 
 - **Windows zip, more complete.** The zip has a "Read me first" text file, the release
@@ -116,12 +149,11 @@ is at the end of these notes.
 
 ## Not in this release
 
-The plan after 0.9.0 is below. The order can change after your comments.
+The plan after 0.9.1 is below. The order can change after your comments.
 
-- **0.9.1:** your list of fixes from testing 0.9.0 (first). Load by equation. Centrifugal
-  load (a spinning part). Local coordinate systems. Cylindrical fixtures. An error estimate
-  plot, which shows where the mesh is too coarse.
-- **0.9.2:** a design study, which runs one setting over a range of values. A PDF report.
+- **0.9.2:** load by equation. Centrifugal load (a spinning part). Local coordinate systems.
+  Cylindrical fixtures. An error estimate plot, which shows where the mesh is too coarse. A
+  design study, which runs one setting over a range of values. A PDF report.
 - **0.9.3:** adaptive meshing, with a convergence graph. Split lines, for a load or a
   fixture on part of a face.
 - **0.9.4:** assemblies. Parts bonded together. Connectors: bolts, pins, springs, welds and
@@ -161,6 +193,6 @@ The plan after 0.9.0 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.0.
+4. Write the version: 0.9.1.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

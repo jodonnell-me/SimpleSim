@@ -11,6 +11,7 @@ pub mod corner_cube;
 pub mod free_parts;
 pub mod heads_up_row;
 pub mod iso_panel;
+pub mod kind_icons;
 pub mod material_bands;
 pub mod materials_tab;
 pub mod quick_access;
@@ -26,6 +27,7 @@ pub mod study_drag;
 pub mod study_manager;
 pub mod toolbar;
 pub mod top_right;
+pub mod tree_clicks;
 pub mod viewport;
 pub mod work_tree;
 

@@ -293,7 +293,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "layout/materials_tab.rs",
-        2,
+        1,
         "where a material's numbers come from (its own reference), not a button",
     ),
     (
@@ -353,5 +353,5 @@ fn no_hover_text_is_left_in_the_files_the_table_took_over() {
              entry in ui_help/more.rs, or add the file to ALLOWED with a reason."
         );
     }
-    assert_eq!(seen_allowed, 7);
+    assert_eq!(seen_allowed, 6);
 }

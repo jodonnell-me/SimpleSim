@@ -33,6 +33,8 @@ impl Health {
 pub struct TreeChild {
     /// Global id of the fixture, load or face group, if the item can be edited from the tree.
     pub id: Option<u64>,
+    /// The toolbar icon of the item's kind (fixtures and loads only).
+    pub icon: Option<&'static str>,
     /// The item's name.
     pub name: String,
     /// One-line summary, shown on hover.
@@ -229,6 +231,7 @@ pub fn tree_rows(
                 .iter()
                 .map(|f| TreeChild {
                     id: Some(f.id.0),
+                    icon: Some(crate::layout::kind_icons::fixture_icon(&f.kind)),
                     name: f.name.clone(),
                     summary: fixture_summary(project, f),
                 })
@@ -242,6 +245,7 @@ pub fn tree_rows(
                 .iter()
                 .map(|l| TreeChild {
                     id: Some(l.id.0),
+                    icon: Some(crate::layout::kind_icons::load_icon(&l.kind)),
                     name: l.name.clone(),
                     summary: load_summary(project, l),
                 })
@@ -267,6 +271,7 @@ pub fn tree_rows(
         .iter()
         .map(|g| TreeChild {
             id: Some(g.id.0),
+            icon: None,
             name: g.name.clone(),
             summary: if g.faces.is_empty() {
                 "No faces (needs faces: pick them again)".to_owned()
@@ -283,6 +288,7 @@ pub fn tree_rows(
         .filter(|g| two_d_section.is_some_and(|s| s == Some(g.section)))
         .map(|g| TreeChild {
             id: Some(g.id.0),
+            icon: None,
             name: g.name.clone(),
             summary: format!("{} edges", g.edges.len()),
         })
@@ -379,6 +385,7 @@ fn shape_row(project: &Project, study: Option<&Study>) -> Option<TreeRow> {
     let children: Vec<TreeChild> = section
         .map(|s| TreeChild {
             id: Some(s.id.0),
+            icon: None,
             name: s.name.clone(),
             summary: shape_summary(s),
         })

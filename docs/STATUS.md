@@ -46,6 +46,26 @@ was copied into a process another test started); fake windows in the bridge test
 probe without counting it.
 
 M9 #244 (iso lines in 2D studies): `view3d::iso::IsoMode::Lines` (hook `SIMPLESIM_ISO=lines:LEVEL`), `IsoOverlay::lines` (segments in mm) and `iso_line_vertices`; `iso::apply` calls `simplesim_core::iso::iso_lines` (no second contouring routine), keeps the plot whole and returns the overlay; a non-2D mesh (the spun and the thick view) gives the plain error "Lines are drawn on the flat 2D view only…" (lines are NOT drawn on the spun view, by decision). Lines are on the original shape: `ViewState::drawn_scale` returns `None` for Lines as for the surface. Drawn with the outline line pipeline (thin, dark) over the surface; `widget.rs` adds them to the line buffer. Panel: fourth choice "Lines at the level" (enabled for 2D only; the iso surface stays 3D only), `Model::lines` for the note "No line at this level". Tri6 elements: `iso_lines` splits each into 4 straight-sided pieces through the mid-edge nodes and takes linear crossings on their edges, so the lines are exact for the piecewise-linear field of those pieces and differ from the full quadratic interpolation by a small share of the range (the test bounds it at 5 % of the range on the plate with a hole; the lines get finer with the mesh). Runs on the UI thread (no new threads). Not saved, not a command. Help page iso-clip, tooltips, picture `docs/screenshots/m9-iso-lines-2d.png`. Tests: `view3d::iso` (linear field exact, empty outside the range, 3D mesh refused, original shape) and `layout::iso_panel` (real egui click on the Lines choice; note texts; a real Gmsh run of `examples/plate-2d.ssim` with the line points read back through the sub-triangles to 1e-9 of the range, and through the Tri6 shape functions within 5 %). Used the plate-with-a-hole example (not kirsch-2d or LE1-2D).
+M9 #241 (Plot menu fits the study): `SimpleSimApp::plot_dimension()` (kind of the latest results,
+else of the active study) feeds `toolbar::items_for(items, mode, dimension)` / `toolbar::fits_study`
+and `shortcut_box::{commands_in, matches, pinned}(.., dimension)`; the rule is `Plot::applies_to`
+(no new list). Simple-mode hiding and the "More in Advanced mode" note are unchanged. The Studies
+heading has 4 points of room above it (`study_manager::show`). Tests: `layout/toolbar/plot_menu_tests.rs`
+(real pointer click on Plot, drawn text read back), `results_tab` tick-list test. Pictures:
+`docs/screenshots/m9-plot-menu-3d.png`, `m9-studies-heading.png`. Open: the heading test checks
+a margin (the cut shows only with the real window's layout), not the cut itself.
+
+M9 #242 (tooltips everywhere): the table entries for the set-up editors, face menu, Measure, Compare
+bar, Materials tab, Diagram window and Results-tab small buttons are in `ui_help/more.rs`
+(`more::TABLE`, ids in `more::ids`); `ui_help::info` and the new `ui_help::all()` look in both
+tables. `editors::header(ui, title, verdict, HelpArea)` takes the help area (OK opens that
+page with F1; `HelpArea::ok_id`). State-dependent texts use `meta_text` (2D mesh elements,
+2D "Re-run at high quality"). Tests: `ui_help/tooltip_tests.rs` (real hover + F1 over the Force
+editor's OK, a Compare-bar button and the Results-tab "More" button; tooltips off; a scan
+that fails if an `on_hover_text` call returns in those files, with an allow-list of 7 data texts:
+property hints, graph note and read-out, a material's source, the safety-criterion hints).
+Picture: `docs/screenshots/m9-editor-tooltip.png`. Open: buttons that never had a hover text
+(for example Fewer in the hot spots, most editor radio buttons) are not in the table yet.
 
 M9 #246 (section view details): pins: `results::maxmin::is_cut_away(results, node, deform,
 section)` and `maxmin::visible_pins(pins, results, deform, section)`; `maxmin::draw` and

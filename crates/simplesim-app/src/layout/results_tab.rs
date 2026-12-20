@@ -56,10 +56,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
 
     ui.horizontal(|ui| {
         let can_step = available.len() > 1;
-        if ui
-            .add_enabled(can_step, Button::new(icons::CARET_LEFT))
-            .on_hover_text("Previous plot (Left arrow)")
-            .clicked()
+        let previous = ui.add_enabled(can_step, Button::new(icons::CARET_LEFT));
+        if crate::ui_help::meta(ui, previous, crate::ui_help::more::ids::RESULTS_PREVIOUS).clicked()
         {
             app.results.step(false, &available);
         }
@@ -72,11 +70,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 app.ask_ai_entry(ui, subject);
             }
         });
-        if ui
-            .add_enabled(can_step, Button::new(icons::CARET_RIGHT))
-            .on_hover_text("Next plot (Right arrow)")
-            .clicked()
-        {
+        let next = ui.add_enabled(can_step, Button::new(icons::CARET_RIGHT));
+        if crate::ui_help::meta(ui, next, crate::ui_help::more::ids::RESULTS_NEXT).clicked() {
             app.results.step(true, &available);
         }
     });
@@ -125,10 +120,13 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if app.view.show_deformed {
         ui.horizontal(|ui| {
             ui.label(plots::deform_label(app.view.deform_scale));
-            if ui
-                .button("True scale")
-                .on_hover_text("Show the deformed shape at its real size")
-                .clicked()
+            let true_scale = ui.button("True scale");
+            if crate::ui_help::meta(
+                ui,
+                true_scale,
+                crate::ui_help::more::ids::RESULTS_TRUE_SCALE,
+            )
+            .clicked()
             {
                 app.view.deform_scale = 1.0;
             }
@@ -155,15 +153,15 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 },
             );
         });
-        if ui
-            .button("Re-run at high quality")
-            .on_hover_text(if is_2d {
-                "Switch the mesh to Tri6 (high quality) and run again"
-            } else {
-                "Switch the mesh to Tet10 (high quality) and run again"
-            })
-            .clicked()
-        {
+        let rerun = ui.button("Re-run at high quality");
+        // The table holds the 3D text; a 2D study has Tri6 triangles.
+        let rerun = crate::ui_help::meta_text(
+            ui,
+            rerun,
+            crate::ui_help::more::ids::RESULTS_RERUN_HQ,
+            is_2d.then_some("Switch the mesh to Tri6 (high quality) and run again."),
+        );
+        if rerun.clicked() {
             app.rerun_high_quality();
         }
         ui.separator();
@@ -210,16 +208,17 @@ fn criterion_choice(
     let mut chosen = criterion;
     ui.horizontal(|ui| {
         ui.label("Safety criterion:");
-        ComboBox::from_id_salt("fos_criterion")
+        let combo = ComboBox::from_id_salt("fos_criterion")
             .selected_text(chosen.label())
             .show_ui(ui, |ui| {
                 for c in FosCriterion::ALL {
+                    // The hint of each criterion comes from the criterion itself.
                     ui.selectable_value(&mut chosen, c, c.label())
                         .on_hover_text(c.hint());
                 }
             })
-            .response
-            .on_hover_text("How the factor of safety is worked out from the stress");
+            .response;
+        crate::ui_help::meta(ui, combo, crate::ui_help::more::ids::RESULTS_CRITERION);
     });
     if chosen != criterion {
         app.results.set_criterion(chosen);
@@ -296,5 +295,30 @@ mod tests {
         }
         assert!(shows_strain_group(UiMode::Advanced));
         assert!(!shows_strain_group(UiMode::Simple));
+    }
+
+    /// The Results tab list is exactly the plots `Plot::applies_to` allows for the kind of
+    /// study (strain plots and von Mises have their own place), for every kind and mode.
+    #[test]
+    fn the_tick_list_is_the_plots_that_fit_the_study() {
+        for dimension in [
+            Dimension::Solid3d,
+            Dimension::PlaneStress { thickness: 1.0 },
+            Dimension::PlaneStrain,
+            Dimension::Axisymmetric,
+        ] {
+            for mode in [UiMode::Simple, UiMode::Advanced] {
+                let list = tick_list(dimension, mode);
+                for plot in Plot::ALL {
+                    let expected = plot != Plot::VonMises
+                        && plot.applies_to(dimension)
+                        && !plot.is_strain()
+                        && (mode == UiMode::Advanced || !plot.is_advanced());
+                    assert_eq!(list.contains(&plot), expected, "{plot:?} {dimension:?}");
+                }
+            }
+        }
+        assert!(!tick_list(Dimension::Solid3d, UiMode::Advanced).contains(&Plot::HoopStress));
+        assert!(!tick_list(Dimension::PlaneStrain, UiMode::Advanced).contains(&Plot::StressX));
     }
 }

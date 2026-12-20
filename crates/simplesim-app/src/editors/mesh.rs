@@ -20,7 +20,7 @@ use simplesim_core::{
 };
 
 use super::section::BgJob;
-use super::{Click, Verdict, header};
+use super::{Click, HelpArea, Verdict, header};
 use crate::settings::UiMode;
 use crate::summary::fmt_number;
 
@@ -670,7 +670,7 @@ pub fn draw(
     mode: UiMode,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Mesh", verdict);
+    let click = header(ui, "Mesh", verdict, HelpArea::Mesh);
     if editor.poll_auto() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
@@ -684,18 +684,26 @@ pub fn draw(
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Element:");
-        ui.radio_value(&mut editor.element, ElementOrder::Linear, "Draft (fast)")
-            .on_hover_text(if editor.two_d {
-                "Tri3 elements: quick to make and solve, approximate results"
-            } else {
-                "Tet4 elements: quick to make and solve, approximate results"
-            });
-        ui.radio_value(&mut editor.element, ElementOrder::Quadratic, "High quality")
-            .on_hover_text(if editor.two_d {
-                "Tri6 elements: slower, more accurate results"
-            } else {
-                "Tet10 elements: slower, more accurate results"
-            });
+        use crate::ui_help::{meta_text, more::ids};
+        // The table holds the 3D texts; a 2D study has triangles instead of tetrahedra.
+        let draft = ui.radio_value(&mut editor.element, ElementOrder::Linear, "Draft (fast)");
+        meta_text(
+            ui,
+            draft,
+            ids::EDITOR_MESH_DRAFT,
+            editor
+                .two_d
+                .then_some("Tri3 elements: quick to make and solve, approximate results."),
+        );
+        let high = ui.radio_value(&mut editor.element, ElementOrder::Quadratic, "High quality");
+        meta_text(
+            ui,
+            high,
+            ids::EDITOR_MESH_QUALITY,
+            editor
+                .two_d
+                .then_some("Tri6 elements: slower, more accurate results."),
+        );
     });
     ui.add_space(6.0);
     ui.label(RichText::new("Overall size").strong());

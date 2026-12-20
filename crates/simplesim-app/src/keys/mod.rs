@@ -15,7 +15,9 @@
 //!   [`CameraControls`] is what the 3D view reads for its mouse controls.
 
 mod action;
+pub mod capture;
 pub mod dispatch;
+pub mod print;
 mod table;
 
 pub use action::{ActionId, ActionKind, FIXED_CONTROLS};
@@ -331,6 +333,11 @@ pub enum Slot {
 }
 
 impl Slot {
+    /// 0 for the main slot, 1 for the second (for widget ids).
+    pub fn index_for_id(self) -> usize {
+        self.index()
+    }
+
     fn index(self) -> usize {
         match self {
             Self::Main => 0,
@@ -341,5 +348,7 @@ impl Slot {
 
 #[cfg(test)]
 mod source_scan_tests;
+#[cfg(test)]
+mod tab_tests;
 #[cfg(test)]
 mod tests;

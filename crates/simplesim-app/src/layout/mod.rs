@@ -11,6 +11,7 @@ pub mod corner_cube;
 pub mod free_parts;
 pub mod heads_up_row;
 pub mod iso_panel;
+pub mod keys_tab;
 pub mod kind_icons;
 pub mod material_bands;
 pub mod materials_tab;

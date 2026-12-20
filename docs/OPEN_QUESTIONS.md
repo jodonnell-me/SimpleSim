@@ -77,7 +77,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
      applied and rejected suggestions, with Undo. New suggestions: a badge on the Agent tab
      and a small toast; nothing pops open. The questions list shows read / not read.
    - **Release:** one release, **0.7.0**. The Agent tab shows in Simple and Advanced mode,
-     with a short "How to connect Claude" panel when nothing is connected. No new dependency. A built-in chat stays after 1.0.
+     with a short "How to connect Claude" panel when nothing is connected. No new dependency. A built-in chat stays after 1.0. (Owner decision 2026-12-20: no built-in chat at all.)
    - **Clipboard (asked 2026-12-19):** the Copy buttons did nothing because the window library
      was built without its clipboard part. Owner decision: turn on the window library's clipboard
      (adds arboard, clipboard-win and smithay-clipboard; MIT / Apache-2.0 / BSL-1.0 licences).

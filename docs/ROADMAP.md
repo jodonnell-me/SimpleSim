@@ -111,14 +111,25 @@ supports, loads and plots; a real line support first so NAFEMS LE10 matches the 
 - [ ] Portable Windows zip, tagged v1.0
 
 ## After 1.0
-PDF report · multibody (bonded) · connectors (bolts, pins, springs, welds, rigid links) ·
-built-in AI chat · thermal (and thermal stress, NAFEMS LE11) · frequency · buckling ·
-shells and beams · nonlinear and contact · CFD. (Owner decision 2026-12-18: assemblies,
-connectors and thermal stress stay after 1.0.)
+Owner decision 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays). The
+"Ideas" list joins the plan, and the work goes in order, simplest first. Size: S = small,
+M = medium, L = large, XL = very large. The order is a draft; the owner may change it.
 
-## Ideas (not planned yet)
-SolidWorks linear-static features we do not have, kept for later (owner decision
-2026-12-18): split lines (load or fixture on part of a face) · load by equation ·
-centrifugal load · cylindrical fixtures (radial / round the axis / along the axis) ·
-local coordinate systems · adaptive meshing with a convergence graph · error estimate
-plot · design study (parameter sweep) · submodelling.
+1. [S] Load by equation (the load value changes with position, e.g. p = 2·x)
+2. [S] Centrifugal load (a spinning part; uses density, like gravity)
+3. [S] Local coordinate systems (enter loads, fixtures and results along your own axes)
+4. [M] Cylindrical fixtures: radial, round the axis, along the axis (uses item 3)
+5. [M] Error estimate plot (shows where the mesh is too coarse)
+6. [M] Design study: run one setting over a range of values and compare the results
+7. [M] PDF report (may need a new dependency: owner OK first)
+8. [M] Adaptive meshing with a convergence graph (uses item 5)
+9. [M] Split lines: a load or fixture on part of a face
+10. [L] Frequency (natural vibration modes)
+11. [L] Buckling (uses the eigenvalue solver from item 10)
+12. [L] Thermal, then thermal stress (NAFEMS LE11)
+13. [L] Multibody parts, bonded together
+14. [L] Connectors: bolts, pins, springs, welds, rigid links (uses item 13)
+15. [L] Submodelling (a fine model of one area, driven by a coarse run)
+16. [XL] Shells and beams
+17. [XL] Nonlinear and contact
+18. [XL] CFD (fluid flow)

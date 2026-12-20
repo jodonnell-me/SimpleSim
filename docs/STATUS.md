@@ -635,6 +635,17 @@ Known follow-ups (not blocking):
   are done, see "M9 #246" below.)
 
 ## Done
+- **Portable zip (#249).** `scripts/package.ps1` (params `-GmshVersion`, `-GmshSource`) now adds
+  `Read me first.txt`, `Update SimpleSim.cmd` and `update.ps1` (from `packaging/`),
+  `RELEASE-NOTES.md` (stub until #251), `THIRD-PARTY-LICENSES.txt` (only a warning while the file
+  is missing; make it required once #250 has merged: add it to `$required` in `package.ps1` and
+  `$files` in `scripts/smoke-zip.ps1`) and `gmsh\gmsh-<ver>-source.tgz` (downloaded from
+  gmsh.info into `dist\`, also attached to the release). It fails on a missing required file.
+  `scripts/smoke-zip.ps1` unzips into a new folder and checks files, `--version` of all three
+  programs, `simplesim-cli gmsh`, a solve of `plate-2d.ssim`, STEP import, a `--screenshot --run`
+  picture, `update.ps1` parse, the choice prompt (piped input, `-DryRun`) and a real replace with
+  `-FromFile`. Run by `.github/workflows/package.yml` (pull requests touching packaging) and by
+  `latest.yml` and `release.yml` (same script). The repo-root `Update SimpleSim.cmd` is unchanged.
 - M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
   #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
   `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads

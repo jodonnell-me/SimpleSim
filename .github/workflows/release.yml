@@ -31,23 +31,10 @@ jobs:
       - name: Build the package
         shell: pwsh
         run: ./scripts/package.ps1 -GmshVersion $env:GMSH_VERSION
-      - name: Check the packaged programs start, find Gmsh and open a STEP file
+      - name: Unzip into a new folder and test it
         shell: pwsh
-        run: |
-          $d = "./dist/SimpleSim"
-          & "$d/simplesim-cli.exe" --version; if ($LASTEXITCODE -ne 0) { throw "cli failed" }
-          & "$d/simplesim-bridge.exe" --version; if ($LASTEXITCODE -ne 0) { throw "bridge failed" }
-          & "$d/simplesim-cli.exe" gmsh; if ($LASTEXITCODE -ne 0) { throw "Gmsh not found in the package" }
-          & "$d/simplesim-cli.exe" import "$d/examples/bracket.step" bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "STEP import failed" }
-          & "$d/simplesim-cli.exe" info bracket.ssim; if ($LASTEXITCODE -ne 0) { throw "info failed" }
-          if (-not (Test-Path "$d/examples/examples.json")) { throw "examples/examples.json is missing from the package" }
-          # The app is a windowed program: wait for it and read its exit code.
-          $p = Start-Process -FilePath "$d/simplesim.exe" -ArgumentList "--version" -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "app failed to start (exit code $($p.ExitCode))" }
-      # Gmsh is GPL: its source goes alongside the binaries we redistribute.
-      - name: Fetch the matching Gmsh source
-        shell: pwsh
-        run: Invoke-WebRequest "https://gmsh.info/src/gmsh-$env:GMSH_VERSION-source.tgz" -OutFile "dist/gmsh-$env:GMSH_VERSION-source.tgz"
+        run: ./scripts/smoke-zip.ps1 -Zip dist/SimpleSim-windows-x64.zip -GmshVersion $env:GMSH_VERSION
+      # The Gmsh source (GPL) was downloaded by package.ps1 into dist\ and is also in the zip.
       - name: Publish the release
         shell: pwsh
         env:

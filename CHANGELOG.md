@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Portable Windows zip, more complete.** The zip now holds "Read me first.txt" (how to start,
+  where your settings and recovery copies are, how to update), the release notes, the Gmsh source
+  code (`gmsh\gmsh-4.13.1-source.tgz`) and an update file for zip users. Double-click **Update
+  SimpleSim.cmd** in the unzipped folder: it asks "1 = newest release, 2 = latest build (less
+  tested)" each time, then asks once more before it replaces the program files. It runs only when
+  you start it; SimpleSim itself never goes online. Your settings stay in `%APPDATA%\SimpleSim`.
+  Every pull request that changes the packaging now unzips the zip into a new folder and tests it.
 - **Autosave and crash recovery checked.** New tests stop the program by force and check that
   the spare copy is written, offered at the next start, restored, discarded or removed as
   expected, and that your own file is never written by autosave. A written check list for

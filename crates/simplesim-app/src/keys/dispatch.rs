@@ -144,13 +144,7 @@ pub fn run(app: &mut SimpleSimApp, ctx: &Context, action: ActionId) {
         ActionId::ViewCube => crate::view_cube::toggle_at_pointer(app, ctx),
         ActionId::ShortcutBox => crate::shortcut_box::toggle_at_pointer(app, ctx),
         ActionId::NextPlot | ActionId::PreviousPlot => {
-            if app.results.is_showing() {
-                let available = crate::simple_mode::visible_plots(
-                    app.settings.mode,
-                    &app.results.available_plots(),
-                );
-                app.results.step(action == ActionId::NextPlot, &available);
-            }
+            crate::results::plot_buttons::step_plot(app, action == ActionId::NextPlot);
         }
         ActionId::FoldWorkTree => app.toggle_work_tree(),
         ActionId::FoldStudyManager => app.toggle_study_manager(),

@@ -10,6 +10,17 @@ All notable user-visible changes. Newest first.
   move together) glides there in about 0.3 s, keeping Z up. Any click or drag in the view or
   on the cube stops it at once. New setting "Smooth view changes" in Settings (on by default;
   off jumps at once; older settings load with it on).
+- **Axis triad and plot buttons.** The X, Y, Z triad now sits just right of the work tree
+  (it follows the tree's width, also when folded or when an editor is open) instead of hiding
+  behind it. Two small ◀ ▶ buttons under the colour scale step the plot, the same as the Results
+  tab and the arrow keys; in Compare one pair under the shared scale steps every pane together.
+- **Work tree clicks and icons.** Fixtures and loads in the tree show the same icon as in the
+  toolbar menus. A click on an item flashes it for a second: fixtures, loads and face groups
+  flash their faces in the 3D view, and their study manager cell (Fixtures, Loads, or Geometry for face groups); Part,
+  Material, Mesh and Results flash only their cell. Double-click opens the counterpart: Mesh
+  opens the mesh editor, Material the Materials tab with the assigned material highlighted and
+  its details open, Results the Results tab, Part the Properties tab. Double-click on a folder
+  heading (Fixtures, External loads, Face groups) folds or unfolds it.
 - **Top row and work tree.** The title in the top row shows the file name only (with * for
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to
@@ -18,6 +29,8 @@ All notable user-visible changes. Newest first.
   "Studies" heading folds the manager to a thin bar such as "Studies (3) - Active: 2 Bracket
   heavy load" with the active study's status mark, plus an amber mark when any study needs a
   re-run. Click the bar (or press M) to bring it back. The fold is not saved.
+
+- **S box: Recent commands and keys**: before you type, the S box shows your pinned commands, then "Recent" with the last five commands you used (from the toolbar, a key or the S box; a pinned one is not repeated). Recent starts empty at each start. Every row shows its current key on the right.
 - **One table for every key and mouse control.** All keys now come from one list (the Settings
   tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
   manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**

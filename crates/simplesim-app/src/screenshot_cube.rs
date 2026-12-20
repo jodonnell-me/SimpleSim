@@ -1,8 +1,9 @@
-//! The `SIMPLESIM_CUBE` screenshot hook: `SIMPLESIM_CUBE=corner|popup|section simplesim
+//! The `SIMPLESIM_CUBE` screenshot hook: `SIMPLESIM_CUBE=corner|popup|section|sbox simplesim
 //! --screenshot out.bmp file` draws the 3D view with
 //!
 //! * `corner`: the corner cube at the top right,
 //! * `popup`: the Space popup cube,
+//! * `sbox`: the S shortcut box with Pinned and Recent commands and their keys,
 //! * `section`: the Section panel open at the top right; the corner cube is hidden,
 //! * `stickers`: three corner cubes in a row, turned to three angles, to show the face
 //!   names printed on the faces (issue #272). This picture is a 680 × 240 pixel strip at
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use egui::{Frame, UiBuilder, Vec2};
 
+use crate::actions::Action;
 use crate::layout::corner_cube;
 use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
 use crate::view_cube::{self, interact};
@@ -24,9 +26,9 @@ use crate::view3d::{PartDisplay, ViewState};
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> {
     let mode = text.trim();
-    if !matches!(mode, "corner" | "popup" | "section" | "stickers") {
+    if !matches!(mode, "corner" | "popup" | "section" | "sbox" | "stickers") {
         return Err(format!(
-            "'{mode}' is not understood. Use corner, popup, section or stickers."
+            "'{mode}' is not understood. Use corner, popup, section, sbox or stickers."
         ));
     }
     let display = loaded
@@ -67,6 +69,43 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         pixels_per_point,
         |ui, screen| {
             match mode {
+                "sbox" => {
+                    let rect = egui::Rect::from_min_size(
+                        screen.center() - egui::vec2(125.0, 150.0),
+                        egui::vec2(260.0, 400.0),
+                    );
+                    let used = [
+                        Action::Compare,
+                        Action::Material,
+                        Action::PlotVonMises,
+                        Action::AddForce,
+                        Action::Run,
+                        Action::Measure,
+                    ];
+                    let mut recent = crate::shortcut_box::RecentCommands::default();
+                    for a in used.iter().rev() {
+                        recent.record(*a);
+                    }
+                    let pins = crate::shortcut_box::default_pins();
+                    let bindings = crate::keys::Bindings::default();
+                    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                        Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.set_width(250.0);
+                            crate::shortcut_box::contents(
+                                ui,
+                                &mut String::new(),
+                                false,
+                                (
+                                    &pins,
+                                    recent.actions(),
+                                    crate::settings::UiMode::Advanced,
+                                    simplesim_core::Dimension::Solid3d,
+                                ),
+                                &bindings,
+                            );
+                        });
+                    });
+                }
                 "popup" => {
                     let rect = egui::Rect::from_center_size(
                         screen.center() + egui::vec2(260.0, -60.0),

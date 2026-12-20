@@ -463,10 +463,21 @@ pub fn show(
     response
 }
 
+/// Where the triad's origin is: 48 points in from the bottom left corner, or 50 points
+/// right of the work tree overlay when that reaches further (`inset` from the left edge).
+pub fn triad_origin(rect: Rect, inset: f32) -> Pos2 {
+    let x = if inset > 0.0 {
+        (inset + 50.0).max(48.0)
+    } else {
+        48.0
+    };
+    rect.left_bottom() + egui::vec2(x, -48.0)
+}
+
 /// The X, Y, Z triad at the bottom left. It follows the camera rotation: X red, Y green,
 /// Z blue.
-fn draw_triad(painter: &egui::Painter, rect: Rect, view: &ViewState) {
-    let origin = rect.left_bottom() + egui::vec2(48.0, -48.0);
+pub(crate) fn draw_triad(painter: &egui::Painter, rect: Rect, view: &ViewState) {
+    let origin = triad_origin(rect, view.triad_inset);
     let length = 30.0;
     let cam = &view.camera;
     let mut axes = [

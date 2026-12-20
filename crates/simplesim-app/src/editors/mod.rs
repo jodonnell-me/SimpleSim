@@ -264,6 +264,11 @@ pub struct Setup {
     pub editor: Option<Editor>,
     /// The search text of the Materials tab.
     pub material_filter: String,
+    /// The material the Materials tab highlights with its details open (set by a
+    /// double-click on the tree's Material row).
+    pub material_focus: Option<String>,
+    /// The Materials tab scrolls to the focused material once.
+    pub material_scroll: bool,
     /// The personal library ("My materials"), loaded when the app starts.
     pub user_library: crate::user_materials::UserLibrary,
     /// The material editor open in the Materials tab, if any.
@@ -546,6 +551,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         Some(editor) => editor.picks().cloned().unwrap_or_default(),
         None => app.setup.idle_selection.clone(),
     };
+    crate::layout::tree_clicks::tick(app, ctx);
     face_group::rename_window(app, ctx);
     direction_frame(app, ctx);
     part_edges::frame(app, ctx);

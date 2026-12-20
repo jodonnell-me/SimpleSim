@@ -7,6 +7,7 @@ use egui_phosphor::regular as icons;
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
+use crate::layout::kind_icons;
 use crate::results::Plot;
 use crate::ui_help::{self, ids};
 use simplesim_core::Dimension;
@@ -101,37 +102,33 @@ pub fn groups() -> Vec<Group> {
                 vec![
                     Entry::Menu {
                         label: "Fixture",
-                        icon: icons::ANCHOR,
+                        icon: kind_icons::FIXED,
                         items: vec![
-                            button("Fixed", icons::ANCHOR, Some(Action::AddFixed)),
-                            button("Roller", icons::ARROWS_HORIZONTAL, Some(Action::AddRoller)),
-                            button("Hinge", icons::CIRCLE_HALF, Some(Action::AddHinge)),
+                            button("Fixed", kind_icons::FIXED, Some(Action::AddFixed)),
+                            button("Roller", kind_icons::ROLLER, Some(Action::AddRoller)),
+                            button("Hinge", kind_icons::HINGE, Some(Action::AddHinge)),
                             button(
                                 "Prescribed displacement",
-                                icons::ARROWS_OUT_CARDINAL,
+                                kind_icons::DISPLACEMENT,
                                 Some(Action::AddDisplacement),
                             ),
                             button(
                                 "Elastic support",
-                                icons::WAVE_SINE,
+                                kind_icons::ELASTIC,
                                 Some(Action::AddElastic),
                             ),
                         ],
                     },
                     Entry::Menu {
                         label: "Load",
-                        icon: icons::ARROW_LINE_DOWN,
+                        icon: kind_icons::FORCE,
                         items: vec![
-                            button("Force", icons::ARROW_LINE_DOWN, Some(Action::AddForce)),
-                            button("Pressure", icons::GAUGE, Some(Action::AddPressure)),
-                            button(
-                                "Gravity",
-                                icons::ARROW_FAT_LINE_DOWN,
-                                Some(Action::AddGravity),
-                            ),
-                            button("Torque", icons::ARROW_CLOCKWISE, Some(Action::AddTorque)),
-                            button("Bearing", icons::CIRCLE, Some(Action::AddBearing)),
-                            button("Remote load", icons::CROSSHAIR, Some(Action::AddRemote)),
+                            button("Force", kind_icons::FORCE, Some(Action::AddForce)),
+                            button("Pressure", kind_icons::PRESSURE, Some(Action::AddPressure)),
+                            button("Gravity", kind_icons::GRAVITY, Some(Action::AddGravity)),
+                            button("Torque", kind_icons::TORQUE, Some(Action::AddTorque)),
+                            button("Bearing", kind_icons::BEARING, Some(Action::AddBearing)),
+                            button("Remote load", kind_icons::REMOTE, Some(Action::AddRemote)),
                         ],
                     },
                 ],

@@ -48,6 +48,8 @@ pub struct Spec {
     pub advanced: bool,
     /// Open the folded sections.
     pub open: bool,
+    /// Also draw the work tree, the axis triad beside it and the ◀ ▶ plot buttons.
+    pub buttons: bool,
 }
 
 /// Reads the hook text.
@@ -68,6 +70,8 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.negative = true;
         } else if word == "open" {
             spec.open = true;
+        } else if word == "buttons" {
+            spec.buttons = true;
         } else if word == "advanced" {
             spec.advanced = true;
         } else if word == "moments" {
@@ -84,7 +88,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.keep = number(word, v)?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, open or scroll=N."
+                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, buttons, open or scroll=N."
             ));
         }
     }
@@ -178,12 +182,25 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
         let n = view_size[0] as usize * 4;
         image.rgba[to..to + n].copy_from_slice(&left.rgba[from..from + n]);
     }
+    let mut first_pass = true;
     screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
         let view_rect = egui::Rect::from_min_max(
             screen.min,
             egui::pos2(screen.max.x - TAB_WIDTH as f32, screen.max.y),
         );
         crate::results::draw_overlays(&app, ui, view_rect);
+        if spec.buttons {
+            // A new egui area is hidden on its first pass: ask for a second one.
+            ui.ctx().all_styles_mut(|s| s.animation_time = 0.0);
+            if std::mem::take(&mut first_pass) {
+                ui.ctx().request_discard("size the tree");
+            }
+            let anchor = view_rect.min + egui::vec2(8.0, 48.0);
+            crate::layout::work_tree::overlay(&mut app, ui.ctx(), anchor);
+            crate::results::plot_buttons::show(&mut app, ui, view_rect);
+            app.view.triad_inset = crate::layout::work_tree::right_inset(&app);
+            crate::view3d::widget::draw_triad(&ui.painter_at(view_rect), view_rect, &app.view);
+        }
         let rect = egui::Rect::from_min_max(
             egui::pos2(screen.max.x - TAB_WIDTH as f32, screen.min.y),
             screen.max,

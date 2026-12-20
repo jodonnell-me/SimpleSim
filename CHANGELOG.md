@@ -4,8 +4,9 @@ All notable user-visible changes. Newest first.
 
 ## Unreleased
 - **Study manager: coloured link arrows (#275).** Linked cells are now joined by a coloured
-  curved arrow that points from the study the cell was dragged from to the study it was
-  dropped on, and both cells get an edge in the same colour. Each link keeps its colour (one
+  arrow that points from the study the cell was dragged from to the study it was dropped on,
+  and both cells get an edge in the same colour. Arrows run in the gaps between the studies
+  and never cover a cell's text (the studies sit a little further apart for this). Each link keeps its colour (one
   of eight colours that are easy to tell apart, also with colour blindness) while it exists.
   The old "linked" mark is gone; hovering a linked cell still says who it is shared with, and
   now also "Linked from ..." or "Linked to ...". Right-click a cell to unlink, as before.

@@ -3,6 +3,9 @@
 //! the editor panel at the left, drawn by the same code as the window.
 //!
 //! The value is one of `hinge`, `displacement`, `elastic`, `torque`, `bearing`, `remote`,
+//! `pressure-equation` (a pressure `0.1 + 0.02*z` on the side faces, coloured by the formula),
+//! `centrifugal-2d` (the flat view of a 2D example with a 3000 rpm spin), `centrifugal` (3000 rpm about the first round face's axis), `cylindrical` (the first round
+//! face held radially and turned 5 degrees),
 //! `edge` (a set movement "no movement in Z" on an edge of the part, with the part's
 //! edges drawn for picking and that edge picked), `direction` (the material direction
 //! editor, with its arrows), `coordsystem` (the coordinate system editor on the part's first round
@@ -22,8 +25,9 @@ use simplesim_core::{Face, FaceId, FaceKind, Project};
 
 use crate::editors::fixture_kinds::SpringBasis;
 use crate::editors::{
-    CoordSystemEditor, DirectionEditor, Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice,
-    LoadKindEditor, RemoteEditor, fixture_kinds,
+    CentrifugalEditor, CoordSystemEditor, CylindricalEditor, DirectionEditor, Editor,
+    FixtureChoice, FixtureKindEditor, LoadChoice, LoadEditor, LoadKindChoice, LoadKindEditor,
+    RemoteEditor, cylindrical::MoveChoice, fixture_kinds,
 };
 use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
 use crate::view3d::widget::ViewInput;
@@ -130,6 +134,23 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
         first_face(project, part, fixture_kinds::is_round)
             .ok_or_else(|| "The part has no round face for this editor.".to_string())
     };
+    // The smallest round face: a hole, whose symbols stand clear of the part.
+    let hole = || {
+        project
+            .part(part)
+            .and_then(|p| {
+                p.faces
+                    .iter()
+                    .filter(|f| fixture_kinds::is_round(f))
+                    .min_by(|a, b| {
+                        a.radius
+                            .unwrap_or(f64::MAX)
+                            .total_cmp(&b.radius.unwrap_or(f64::MAX))
+                    })
+                    .map(|f| f.id)
+            })
+            .ok_or_else(|| "The part has no round face for this editor.".to_string())
+    };
     // The flat face that points most upwards (the top), so its symbol is seen.
     let flat = || {
         project
@@ -177,6 +198,39 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
             e.faces.insert(round()?);
             e.force = ["100".into(), String::new(), String::new()];
             Ok(Editor::LoadKind(e))
+        }
+        "pressure-equation" => {
+            let mut e = LoadEditor::new(project, study, LoadChoice::Pressure);
+            e.value = "0.1 + 0.02*z".into();
+            // The side faces (their normals are level), so the colours change up the part.
+            let sides: Vec<FaceId> = project
+                .part(part)
+                .map(|p| {
+                    p.faces
+                        .iter()
+                        .filter(|f| f.normal.is_some_and(|n| n.z.abs() < 0.5))
+                        .map(|f| f.id)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if sides.is_empty() {
+                e.faces.insert(flat()?);
+            }
+            e.faces.extend(sides);
+            Ok(Editor::Load(e))
+        }
+        "centrifugal" => {
+            let mut e = CentrifugalEditor::new(project, study);
+            e.faces.insert(hole()?);
+            e.rpm = "3000".into();
+            Ok(Editor::Centrifugal(e))
+        }
+        "cylindrical" => {
+            let mut e = CylindricalEditor::new(project, study);
+            e.faces.insert(hole()?);
+            e.rows[1].choice = MoveChoice::Given;
+            e.rows[1].text = "5".into();
+            Ok(Editor::Cylindrical(e))
         }
         "remote" => {
             let mut e = RemoteEditor::new(project, study);
@@ -233,7 +287,8 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
         }
         other => Err(format!(
             "'{other}' is not understood. Use hinge, displacement, elastic, torque, bearing, \
-             remote, edge, direction, coordsystem, orthotropic or freeparts."
+             remote, pressure-equation, centrifugal, cylindrical, edge, direction, coordsystem, \
+             orthotropic or freeparts."
         )),
     }
 }
@@ -358,6 +413,11 @@ fn run_panel(out: &Path, loaded: Loaded, which: &str) -> Result<(), String> {
 
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), String> {
+    // A spinning 2D study: the flat view with the centrifugal load's symbol (axisymmetric:
+    // the symmetry axis; plane: a curved arrow). Needs a project whose study is 2D.
+    if text.trim() == "centrifugal-2d" {
+        return crate::screenshot2d::run(out, loaded, "spin");
+    }
     if matches!(text.trim(), "orthotropic" | "freeparts") {
         return run_panel(out, loaded, text.trim());
     }
@@ -381,6 +441,29 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
             .last()
             .and_then(|f| FixtureKindEditor::edit(project, f))
             .map(Editor::FixtureKind),
+        Editor::Cylindrical(_) => project
+            .fixture_cells
+            .iter()
+            .flat_map(|c| c.fixtures.iter())
+            .last()
+            .and_then(|f| CylindricalEditor::edit(project, f))
+            .map(Editor::Cylindrical),
+        Editor::Centrifugal(_) => project
+            .load_cells
+            .iter()
+            .flat_map(|c| c.loads.iter())
+            .last()
+            .zip(study_of(project))
+            .and_then(|(l, s)| CentrifugalEditor::edit(project, s, l))
+            .map(Editor::Centrifugal),
+        Editor::Load(_) => project
+            .load_cells
+            .iter()
+            .flat_map(|c| c.loads.iter())
+            .last()
+            .zip(study_of(project))
+            .and_then(|(l, s)| LoadEditor::edit(project, s, l))
+            .map(Editor::Load),
         Editor::Direction(_) => {
             study_of(project).map(|s| Editor::Direction(Box::new(DirectionEditor::new(project, s))))
         }
@@ -461,8 +544,21 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
         }
         _ => None,
     };
+    // A formula in a Pressure editor colours the picked faces; its range is read under the box.
+    let preview = match (&mut editor, &part) {
+        (Editor::Load(e), Some((_, d))) => {
+            crate::editors::preview::for_load_editor(e, loaded.doc.project(), d).map(
+                |(preview, range)| {
+                    e.range = Some(range);
+                    preview
+                },
+            )
+        }
+        _ => None,
+    };
     let (device, queue) = screenshot::headless_device()?;
     let mut view = ViewState::new();
+    view.preview = preview;
     if edge_overlay.is_some() {
         // Look at the outside of the part from low down, so a line on its side is seen.
         view.request_view(glam::Vec3::new(1.0, 0.45, 0.5), glam::Vec3::Z);

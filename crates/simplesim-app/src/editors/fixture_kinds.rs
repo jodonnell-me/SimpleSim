@@ -405,7 +405,7 @@ impl FixtureKindEditor {
 }
 
 /// `UpdateFixture` for an existing fixture, `AddFixture` for a new one.
-fn fixture_command(
+pub fn fixture_command(
     edit: Option<FixtureId>,
     study: &Study,
     name: String,

@@ -96,23 +96,32 @@ mod tests {
                 "Roller",
                 "Hinge",
                 "Prescribed displacement",
-                "Elastic support"
+                "Elastic support",
+                "Cylindrical fixture"
             ]
         );
     }
 
     #[test]
-    fn the_load_menu_in_simple_mode_has_only_force_pressure_and_gravity() {
+    fn the_load_menu_in_simple_mode_has_the_everyday_loads() {
         let items = menu("Load");
         assert_eq!(
             labels(&visible_items(&items, UiMode::Simple)),
-            vec!["Force", "Pressure", "Gravity"]
+            vec![
+                "Force",
+                "Pressure",
+                "Force per area",
+                "Centrifugal load",
+                "Gravity"
+            ]
         );
         assert_eq!(
             labels(&visible_items(&items, UiMode::Advanced)),
             vec![
                 "Force",
                 "Pressure",
+                "Force per area",
+                "Centrifugal load",
                 "Gravity",
                 "Torque",
                 "Bearing",

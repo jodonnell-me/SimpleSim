@@ -105,6 +105,8 @@ pub struct Marks<'a> {
     pub selected: Option<&'a BTreeSet<EdgeId>>,
     /// Leave the inside of the shape unpainted (result colours are drawn there).
     pub clear: bool,
+    /// A load by equation being set up: its edges are coloured by the formula.
+    pub preview: Option<&'a super::preview::LoadPreview>,
 }
 
 const SELECTED: Color32 = Color32::from_rgb(235, 120, 20);
@@ -179,9 +181,42 @@ pub fn draw_flat(
             Stroke::new(1.5, line)
         };
         painter.add(Shape::line(screen, stroke));
+        if let Some(preview) = marks.preview.filter(|p| p.edges.contains(&edge.id)) {
+            draw_preview_edge(painter, &proj, points, preview);
+        }
     }
     if computed.axis.is_some() {
         draw_axis(painter, &proj, computed);
+    }
+}
+
+/// An edge of a load by equation, drawn heavy in the colours of the formula, piece by
+/// piece along the edge.
+fn draw_preview_edge(
+    painter: &Painter,
+    proj: &Projector,
+    points: &[[f64; 3]],
+    preview: &super::preview::LoadPreview,
+) {
+    for pair in points.windows(2) {
+        let (Some((a, _)), Some((b, _))) = (
+            proj.project(to_vec3(pair[0])),
+            proj.project(to_vec3(pair[1])),
+        ) else {
+            continue;
+        };
+        let mid = [
+            ((pair[0][0] + pair[1][0]) * 0.5) as f32,
+            ((pair[0][1] + pair[1][1]) * 0.5) as f32,
+            ((pair[0][2] + pair[1][2]) * 0.5) as f32,
+        ];
+        let [r, g, b_] = preview.rgb_at(mid);
+        let color = Color32::from_rgb(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b_ * 255.0).round() as u8,
+        );
+        painter.line_segment([a, b], Stroke::new(5.0, color));
     }
 }
 
@@ -524,6 +559,26 @@ pub fn draw_symbols_only(
             }
             continue;
         }
+        // Centrifugal load: the spin axis, in the colour of the other body load.
+        if let (
+            LoadKind::Centrifugal {
+                rpm,
+                axis,
+                angular_acceleration,
+            },
+            Target::Body,
+        ) = (&load.kind, &load.target)
+        {
+            draw_spin(
+                painter,
+                &proj,
+                computed,
+                project,
+                (axis, *rpm, *angular_acceleration),
+                color_of(GRAVITY_COLOR),
+            );
+            continue;
+        }
         // The sign of "pushes into the edge" for pressure and normal forces.
         let push = match &load.kind {
             // An equation's sign is not known here: drawn as pushing in.
@@ -568,6 +623,90 @@ pub fn draw_symbols_only(
             }
         }
     }
+}
+
+/// The symbol of a centrifugal load on the flat view. Axisymmetric: the symmetry axis
+/// drawn heavy, with the speed. Plane studies: a curved arrow round the point where the
+/// axis meets the plane, turning the way the speed (or, from rest, the acceleration)
+/// turns, with the speed.
+fn draw_spin(
+    painter: &Painter,
+    proj: &Projector,
+    computed: &Computed,
+    project: &Project,
+    (axis, rpm, accel): (&simplesim_core::SpinAxis, f64, f64),
+    color: Color32,
+) {
+    let label = if rpm != 0.0 {
+        format!("{} rpm", crate::summary::fmt_number(rpm))
+    } else {
+        String::new()
+    };
+    if computed.axis.is_some() {
+        let Some([a, b]) = axis_segment(computed) else {
+            return;
+        };
+        let (Some((a, _)), Some((b, _))) = (proj.project(a), proj.project(b)) else {
+            return;
+        };
+        painter.line_segment([a, b], Stroke::new(3.0, color));
+        painter.text(
+            a + (b - a) * 0.5 + Vec2::new(30.0, 0.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(13.0),
+            color,
+        );
+        return;
+    }
+    let Ok(line) = simplesim_core::coords::spin_axis(project, axis) else {
+        return;
+    };
+    let frame = &computed.shape.frame;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (u, v) = (frame.u, frame.v);
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let (o, d) = (line.origin.to_array(), line.direction.to_array());
+    let dn = dot(d, n);
+    if dn.abs() < 1e-6 {
+        return;
+    }
+    let t = dot(std::array::from_fn(|k| frame.origin[k] - o[k]), n) / dn;
+    let on_axis: [f64; 3] = std::array::from_fn(|k| o[k] + t * d[k]);
+    let rel: [f64; 3] = std::array::from_fn(|k| on_axis[k] - frame.origin[k]);
+    let world: [f64; 3] =
+        std::array::from_fn(|k| frame.origin[k] + u[k] * dot(rel, u) + v[k] * dot(rel, v));
+    let Some((c, _)) = proj.project(to_vec3(world)) else {
+        return;
+    };
+    let turning = if rpm != 0.0 { rpm } else { accel };
+    let way = (dn.signum() * turning.signum()) as f32;
+    if way == 0.0 {
+        return;
+    }
+    let radius = 22.0;
+    let at = |angle: f32| c + Vec2::new(radius * angle.cos(), -radius * angle.sin() * way);
+    let steps = 24;
+    let sweep = std::f32::consts::TAU * 0.75;
+    let points: Vec<Pos2> = (0..=steps)
+        .map(|i| at(sweep * i as f32 / steps as f32))
+        .collect();
+    painter.add(Shape::line(points.clone(), Stroke::new(2.5, color)));
+    if let [.., before, last] = points.as_slice() {
+        arrow(painter, *before, *last, color);
+    }
+    painter.circle_filled(c, 3.0, color);
+    painter.text(
+        c + Vec2::new(0.0, radius + 12.0),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(13.0),
+        color,
+    );
 }
 
 /// A convenience for the screen: where a world point lands, ignoring depth.

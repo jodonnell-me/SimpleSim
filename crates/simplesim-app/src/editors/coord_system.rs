@@ -578,12 +578,24 @@ pub fn triad(frame: &Frame) -> Vec<Symbol> {
         .collect()
 }
 
-/// The coordinate system the open load or fixture editor uses, if any.
-pub fn editor_system(editor: &Editor) -> Option<CsId> {
+/// The coordinate systems the open load or fixture editor uses now: the formula's, the force
+/// per area direction's, the force components', the movement's, the centrifugal axis'.
+pub fn editor_systems(editor: &Editor) -> Vec<CsId> {
+    use super::load::{Direction, LoadChoice};
     match editor {
-        Editor::Load(e) => e.system,
-        Editor::FixtureKind(e) => e.displacement.system,
-        _ => None,
+        Editor::Load(e) => match e.choice {
+            LoadChoice::Force if e.direction == Direction::Components => {
+                e.force_system.into_iter().collect()
+            }
+            LoadChoice::Force => Vec::new(),
+            LoadChoice::Pressure => e.system.into_iter().collect(),
+            LoadChoice::ForcePerArea => e.system.into_iter().chain(e.direction_system).collect(),
+        },
+        Editor::FixtureKind(e) => e.displacement.system.into_iter().collect(),
+        Editor::Centrifugal(e) if e.axis == super::centrifugal::SpinChoice::System => {
+            e.system.into_iter().collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -620,7 +632,7 @@ pub fn triad_frames(
     if let Some(id) = selected {
         push_system(id, &mut frames);
     }
-    if let Some(id) = editor.and_then(editor_system) {
+    for id in editor.map(editor_systems).unwrap_or_default() {
         push_system(id, &mut frames);
     }
     frames

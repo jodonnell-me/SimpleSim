@@ -81,8 +81,18 @@ pub fn edges_note(project: &Project, part: PartId, reader: &EdgeReader) -> Optio
 /// Draws the hint and the picked edges line under the faces choice, with `note` (the
 /// edges are being read, or could not be read) when there is one.
 pub fn draw_picked(ui: &mut Ui, edges: &mut BTreeSet<PartEdgeId>, note: Option<&str>) {
+    draw_picked_titled(ui, edges, note, HINT);
+}
+
+/// [`draw_picked`] with its own heading above the picked edges line.
+pub fn draw_picked_titled(
+    ui: &mut Ui,
+    edges: &mut BTreeSet<PartEdgeId>,
+    note: Option<&str>,
+    heading: &str,
+) {
     ui.add_space(4.0);
-    ui.label(RichText::new(HINT).strong());
+    ui.label(RichText::new(heading).strong());
     let summary = match edges.len() {
         0 => "No edges picked.".to_owned(),
         1 => "1 edge picked.".to_owned(),

@@ -9,7 +9,9 @@
 //! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod centrifugal;
 pub mod coord_system;
+pub mod cylindrical;
 pub mod direction;
 pub mod edges;
 pub mod face_group;
@@ -19,9 +21,11 @@ pub mod fixture_kinds;
 pub mod gravity;
 pub mod load;
 pub mod load_kinds;
+pub mod magnitude;
 pub mod mesh;
 pub mod orthotropic;
 pub mod part_edges;
+pub mod preview;
 pub mod remote;
 pub mod section;
 
@@ -41,7 +45,9 @@ use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
+pub use centrifugal::CentrifugalEditor;
 pub use coord_system::CoordSystemEditor;
+pub use cylindrical::CylindricalEditor;
 pub use direction::DirectionEditor;
 pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
@@ -77,6 +83,10 @@ pub enum Editor {
     FixtureKind(FixtureKindEditor),
     /// Torque or bearing load on faces.
     LoadKind(LoadKindEditor),
+    /// A centrifugal load: the whole part spinning about an axis.
+    Centrifugal(CentrifugalEditor),
+    /// A cylindrical fixture on round faces.
+    Cylindrical(CylindricalEditor),
     /// A remote load / mass joined to faces.
     Remote(RemoteEditor),
     /// The directions of an orthotropic material.
@@ -98,12 +108,11 @@ impl Editor {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Fixture(e) => e.support.title(),
-            Self::Load(e) => match e.choice {
-                LoadChoice::Force => "Force",
-                LoadChoice::Pressure => "Pressure",
-            },
+            Self::Load(e) => e.choice.title(),
             Self::FixtureKind(e) => e.choice.title(),
             Self::LoadKind(e) => e.choice.title(),
+            Self::Centrifugal(_) => "Centrifugal load",
+            Self::Cylindrical(_) => "Cylindrical fixture",
             Self::Remote(_) => "Remote load / mass",
             Self::Direction(_) => "Material direction",
             Self::Gravity(_) => "Gravity",
@@ -122,6 +131,8 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&e.faces),
             Self::FixtureKind(e) => e.group.is_none().then_some(&e.faces),
             Self::LoadKind(e) => e.group.is_none().then_some(&e.faces),
+            Self::Centrifugal(e) => e.picks(),
+            Self::Cylindrical(e) => e.group.is_none().then_some(&e.faces),
             Self::Remote(e) => e.group.is_none().then_some(&e.faces),
             Self::Direction(_) => None,
             Self::FaceGroup(e) => Some(&e.faces),
@@ -137,6 +148,8 @@ impl Editor {
             Self::Load(e) => e.group.is_none().then_some(&mut e.faces),
             Self::FixtureKind(e) => e.group.is_none().then_some(&mut e.faces),
             Self::LoadKind(e) => e.group.is_none().then_some(&mut e.faces),
+            Self::Centrifugal(e) => e.picks_mut(),
+            Self::Cylindrical(e) => e.group.is_none().then_some(&mut e.faces),
             Self::Remote(e) => e.group.is_none().then_some(&mut e.faces),
             Self::Direction(_) => None,
             Self::FaceGroup(e) => Some(&mut e.faces),
@@ -152,6 +165,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.picks_edges().then_some(&e.edges),
             Self::FixtureKind(e) => e.picks_edges().then_some(&e.edges),
+            Self::Centrifugal(e) => e.picks_edges().then_some(&e.edges),
             _ => None,
         }
     }
@@ -160,6 +174,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.picks_edges().then_some(&mut e.edges),
             Self::FixtureKind(e) => e.picks_edges().then_some(&mut e.edges),
+            Self::Centrifugal(e) => e.picks_edges().then_some(&mut e.edges),
             _ => None,
         }
     }
@@ -170,6 +185,7 @@ impl Editor {
         match self {
             Self::Fixture(e) => e.edges_note = note,
             Self::FixtureKind(e) => e.edges_note = note,
+            Self::Centrifugal(e) => e.edges_note = note,
             _ => {}
         }
     }
@@ -181,6 +197,8 @@ impl Editor {
             Self::Load(e) => e.part,
             Self::FixtureKind(e) => e.part,
             Self::LoadKind(e) => e.part,
+            Self::Centrifugal(e) => e.part,
+            Self::Cylindrical(e) => e.part,
             Self::Remote(e) => e.part,
             Self::Direction(e) => e.part,
             Self::Gravity(e) => e.part,
@@ -198,6 +216,8 @@ impl Editor {
             Self::Load(e) => e.command(project, study),
             Self::FixtureKind(e) => e.command(project, study),
             Self::LoadKind(e) => e.command(project, study),
+            Self::Centrifugal(e) => e.command(project, study),
+            Self::Cylindrical(e) => e.command(project, study),
             Self::Remote(e) => e.command(project, study),
             Self::Direction(e) => e.command(project, study),
             Self::Gravity(e) => e.command(project, study),
@@ -251,11 +271,13 @@ impl Editor {
         verdict: &Verdict,
     ) -> Click {
         match self {
-            Self::Edge(e) => e.draw(project, study, ui, verdict),
+            Self::Edge(e) => e.draw(project, study, ui, mode, verdict),
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
             Self::Load(e) => load::draw(e, project, ui, mode, verdict),
             Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, mode, verdict),
             Self::LoadKind(e) => load_kinds::draw(e, project, ui, verdict),
+            Self::Centrifugal(e) => centrifugal::draw(e, project, ui, mode, verdict),
+            Self::Cylindrical(e) => cylindrical::draw(e, project, ui, verdict),
             Self::Remote(e) => remote::draw(e, project, ui, verdict),
             Self::Direction(e) => direction::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
@@ -294,6 +316,8 @@ pub struct Setup {
     pub selected_cs: Option<simplesim_core::CsId>,
     /// The CAD edges of the part, read for the editors that pick edges.
     pub part_edges: part_edges::EdgeReader,
+    /// The colour preview of the formula in an open Pressure or Force per area editor.
+    pub preview: Option<preview::Cache>,
 }
 
 impl Setup {
@@ -306,6 +330,7 @@ impl Setup {
         self.rename = None;
         self.idle_selection.clear();
         self.selected_cs = None;
+        self.preview = None;
     }
 
     /// Discards the open editor (its picked faces are cleared on the next frame). Used
@@ -588,6 +613,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     direction_frame(app, ctx);
     coord_system_frame(app, ctx);
     part_edges::frame(app, ctx);
+    preview::update(app);
 }
 
 /// The material direction editor reads the part's edges and shows them for picking.
@@ -654,6 +680,15 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         }),
         Action::AddPressure => open(app, |p, s| {
             Editor::Load(LoadEditor::new(p, s, LoadChoice::Pressure))
+        }),
+        Action::AddForcePerArea => open(app, |p, s| {
+            Editor::Load(LoadEditor::new(p, s, LoadChoice::ForcePerArea))
+        }),
+        Action::AddCentrifugal => open(app, |p, s| {
+            Editor::Centrifugal(CentrifugalEditor::new(p, s))
+        }),
+        Action::AddCylindrical => open(app, |p, s| {
+            Editor::Cylindrical(CylindricalEditor::new(p, s))
         }),
         Action::AddHinge => open_kind(app, FixtureChoice::Hinge),
         Action::AddDisplacement => open_kind(app, FixtureChoice::Displacement),
@@ -979,6 +1014,9 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
             FixtureKind::Hinge | FixtureKind::Displacement { .. } | FixtureKind::Elastic { .. } => {
                 FixtureKindEditor::edit(project, f).map(Editor::FixtureKind)
             }
+            FixtureKind::Cylindrical { .. } => {
+                CylindricalEditor::edit(project, f).map(Editor::Cylindrical)
+            }
             _ => FixtureEditor::edit(project, study, f).map(Editor::Fixture),
         }
     } else if let Some(l) = find_load(project, id) {
@@ -988,6 +1026,9 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
                 LoadKindEditor::edit(project, l).map(Editor::LoadKind)
             }
             LoadKind::Remote { .. } => RemoteEditor::edit(project, l).map(Editor::Remote),
+            LoadKind::Centrifugal { .. } => {
+                CentrifugalEditor::edit(project, study, l).map(Editor::Centrifugal)
+            }
             _ => LoadEditor::edit(project, study, l).map(Editor::Load),
         }
     } else {

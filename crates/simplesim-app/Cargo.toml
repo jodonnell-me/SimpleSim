@@ -29,6 +29,7 @@ serde_json.workspace = true
 simplesim-core.workspace = true
 simplesim-mesh.workspace = true
 simplesim-solver.workspace = true
+simplesim-report = { path = "../simplesim-report" }
 
 [lints]
 workspace = true

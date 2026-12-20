@@ -52,6 +52,7 @@ fn balance(r: &SolvedFields, scale: f64) {
         );
     }
     assert!(r.checks.force_balance < 1e-8, "{:?}", r.checks);
+    moments_balance(&r.checks);
 }
 
 fn elastic(name: &str, faces: &[FaceId], k: f64) -> Fixture {

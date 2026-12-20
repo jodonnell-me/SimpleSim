@@ -154,6 +154,7 @@ fn orthotropic_material_runs_with_the_criteria_note() {
             .any(|n| n == simplesim_solver::ORTHOTROPIC_CRITERIA_NOTE)
     );
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    moments_balance(&r.checks);
     // Once only, even when the mesher hands back a mesh that already carries it.
     let mut noted = mesh.clone();
     noted
@@ -273,4 +274,5 @@ fn flexible_remote_load_runs() {
         r.applied_total
     );
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    moments_balance(&r.checks);
 }

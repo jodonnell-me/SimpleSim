@@ -127,6 +127,7 @@ fn rigid_remote_force_on_a_cantilever() {
         assert!((r.reaction_total[k] + r.applied_total[k]).abs() < 1e-6 * f);
     }
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    moments_balance(&r.checks);
     // Statics: the wall at x = 0 takes the moment F (L + d) about Y (the origin is on
     // the wall), and the moments balance.
     println!(
@@ -232,6 +233,7 @@ fn flexible_and_rigid_give_the_same_resultants() {
             );
         }
         assert!(r.checks.all_ok(), "{c:?} {:?}", r.checks);
+        moments_balance(&r.checks);
         // Same moment about the origin: M + P × F, balanced by the wall.
         let pf = [
             p[1] * force[2] - p[2] * force[1],
@@ -301,6 +303,7 @@ fn remote_moment_twists_a_tube_like_a_torque() {
             &tube_faces(a, b),
         )
         .unwrap();
+        moments_balance(&r.checks);
         // Shear τ_θz at (b, 0, h/2): σ_yz there.
         let probe = nearest(&mesh, [b, 0.0, h / 2.0]);
         let got = r.stress[probe][4];
@@ -366,6 +369,7 @@ fn remote_mass_under_gravity_adds_its_weight() {
         );
         assert!((r.applied_total[2] - want).abs() < 1e-9 * want.abs());
         assert!((r.reaction_total[2] + want).abs() < 1e-6 * want.abs());
+        moments_balance(&r.checks);
         // Without the gravity load the mass weighs nothing.
         let r = run(
             &mesh,
@@ -440,6 +444,7 @@ fn bearing_load_on_a_bore() {
             &faces,
         )
         .unwrap();
+        moments_balance(&r.checks);
         for k in 0..3 {
             assert!(
                 (r.applied_total[k] - force[k]).abs() < 1e-9 * 500.0,

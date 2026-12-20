@@ -11,6 +11,7 @@ pub mod legend;
 pub mod maxmin;
 pub mod picked;
 pub mod plane2d;
+pub mod plot_buttons;
 pub mod plots;
 pub mod probe;
 pub mod reactions;
@@ -684,7 +685,7 @@ pub fn legend_rect(app: &SimpleSimApp, ui: &Ui, area: Rect) -> Option<Rect> {
         .size()
         .x;
     Some(legend::panel_rect(
-        area,
+        legend::bar_area(area),
         width,
         app.view.shows_deformation(),
     ))
@@ -719,7 +720,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                     .then(|| plots::deform_label(app.view.deform_scale));
                 legend::draw(
                     &painter,
-                    area,
+                    legend::bar_area(area),
                     plot,
                     &plots::legend_title(plot, app.results.criterion()),
                     app.results.legend_range(),

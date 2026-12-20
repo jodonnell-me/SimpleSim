@@ -127,6 +127,9 @@ pub struct ViewState {
     pub section: SectionPlane,
     /// Faces drawn as selected (a stronger blue). The editors set this.
     pub selected_faces: BTreeSet<FaceId>,
+    /// How far from the view's left edge the work tree overlay reaches (points); the axis
+    /// triad is drawn right of it. 0 when nothing covers the left edge.
+    pub triad_inset: f32,
     /// The face under the cursor in the last frame.
     pub hover_face: Option<FaceId>,
     /// The face a right click landed on (while no results are shown), for the face menu.
@@ -206,6 +209,7 @@ impl ViewState {
                 flip: false,
             },
             selected_faces: BTreeSet::new(),
+            triad_inset: 0.0,
             hover_face: None,
             menu_face: None,
             hidden_faces: BTreeSet::new(),

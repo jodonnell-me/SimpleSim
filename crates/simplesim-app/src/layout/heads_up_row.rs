@@ -62,7 +62,10 @@ pub fn overlay_anchor(area: Rect, info: Rect, placed: Placement, row_height: f32
     } else {
         info.bottom()
     };
-    Pos2::new(area.left() + 8.0, below.max(info.bottom()) + 8.0)
+    Pos2::new(
+        area.left() + super::work_tree::LEFT_GAP,
+        below.max(info.bottom()) + 8.0,
+    )
 }
 
 /// Memory id under which the viewport keeps the row's measured size.

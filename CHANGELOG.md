@@ -10,6 +10,15 @@ All notable user-visible changes. Newest first.
   move together) glides there in about 0.3 s, keeping Z up. Any click or drag in the view or
   on the cube stops it at once. New setting "Smooth view changes" in Settings (on by default;
   off jumps at once; older settings load with it on).
+- **Key profiles and the first-start question (#280).** Settings, Keys and mouse now starts
+  with a Profile drop-down: SimpleSim, SolidWorks-like, Fusion-like and Ansys-like (their mouse
+  style and their keys for the things SimpleSim also has). Built-in profiles cannot be changed:
+  editing one makes "... (my copy)". Save your own sets under any name, rename or delete them;
+  switching with unsaved changes asks "Switching replaces your changes. Save them as 'My keys'
+  first?". The first time SimpleSim starts (and once after updating from 0.9.0) it asks "Which
+  program are you used to?". If you put rotate on the plain left mouse button, a click that
+  barely moves still picks a face and a drag turns the view. The keys of each profile and
+  where they come from are in `docs/UI.md`. Picture: `docs/screenshots/0.9.1-first-start-question.png`.
 - **Settings: Keys and mouse tab (#279).** The Settings window (gear) has a new tab. A search
   box finds a command or a key; every command is listed in a fixed order (mouse first, then the
   most used keys) with a main and a second key. Click a key button and press the new key (Esc

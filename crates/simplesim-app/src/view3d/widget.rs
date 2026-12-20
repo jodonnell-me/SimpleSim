@@ -268,10 +268,45 @@ pub fn show(
     let delta = response.drag_delta();
     let delta = Vec2::new(delta.x, delta.y);
     let modifiers = ui.input(|i| i.modifiers);
-    let drag = crate::keys::MouseButton::ALL
-        .into_iter()
-        .find(|b| response.dragged_by(b.egui()))
-        .and_then(|b| controls.drag_action(b, modifiers));
+    // The left button also picks faces: a press that stays inside the dead zone is a click,
+    // a press that leaves it is a drag (egui alone would wait for 6 points).
+    let (pressed_now, left_down, origin, latest) = ui.input(|i| {
+        (
+            i.pointer.button_pressed(PointerButton::Primary),
+            i.pointer.button_down(PointerButton::Primary),
+            i.pointer.press_origin(),
+            i.pointer.latest_pos(),
+        )
+    });
+    let left_pressed_here = response.is_pointer_button_down_on() || response.dragged();
+    let left_bound = controls
+        .drag_action(crate::keys::MouseButton::Left, modifiers)
+        .is_some();
+    let left_dragging = if left_bound {
+        view.left_drag
+            .update(pressed_now, left_down && left_pressed_here, origin, latest)
+    } else {
+        view.left_drag = Default::default();
+        false
+    };
+    let left_action = if left_dragging {
+        controls.drag_action(crate::keys::MouseButton::Left, modifiers)
+    } else {
+        None
+    };
+    let delta = if left_action.is_some() {
+        let d = ui.input(|i| i.pointer.delta());
+        Vec2::new(d.x, d.y)
+    } else {
+        delta
+    };
+    let drag = left_action.or_else(|| {
+        crate::keys::MouseButton::ALL
+            .into_iter()
+            .filter(|b| *b != crate::keys::MouseButton::Left)
+            .find(|b| response.dragged_by(b.egui()))
+            .and_then(|b| controls.drag_action(b, modifiers))
+    });
     let cursor = response.hover_pos().map(ndc).unwrap_or(Vec2::ZERO);
     match drag {
         Some(DragAction::Pan) => view.camera.pan(controls.pan_delta(delta), rect.height()),
@@ -346,7 +381,8 @@ pub fn show(
         };
         ui.ctx().request_repaint();
     }
-    if response.clicked_by(PointerButton::Primary) {
+    // A left press that became a drag (more than the dead zone) never picks.
+    if response.clicked_by(PointerButton::Primary) && !view.left_drag.was_drag() {
         let add = view.controls.adds_to_selection(modifiers);
         let hide = modifiers.alt;
         if view.results.is_some() {

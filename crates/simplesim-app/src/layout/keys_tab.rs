@@ -7,10 +7,12 @@ use egui::{RichText, Ui};
 
 use crate::glyphs::glyphs;
 use crate::keys::capture::{self, KeysTabState};
+use crate::keys::profiles::{self, Profiles, SwitchAnswer};
 use crate::keys::{
     ActionId, ActionKind, Bindings, Combo, FIXED_CONTROLS, Mods, MouseButton, MouseCombo,
     SPEED_RANGE, Slot, print,
 };
+use crate::settings::UiSettings;
 
 /// Text of the reset-everything button.
 pub const RESET_ALL: &str = "Reset all to SimpleSim defaults";
@@ -19,11 +21,14 @@ pub const PRINT: &str = "Print key list";
 /// What a waiting key button says.
 pub const PRESS_A_KEY: &str = "Press a key...";
 
-/// Draws the tab. `bindings` is `app.settings.bindings`.
-pub fn show(ui: &mut Ui, bindings: &mut Bindings) {
+/// Draws the tab: the profile row, then the bindings of `settings.bindings`.
+pub fn show(ui: &mut Ui, settings: &mut UiSettings) {
     let ctx = ui.ctx().clone();
     let mut state = capture::state(&ctx);
-    // Room for the profiles drop-down (#280): it goes in this row, before the search box.
+    let UiSettings {
+        bindings, profiles, ..
+    } = settings;
+    profile_row(ui, profiles, bindings, &mut state);
     ui.horizontal(|ui| {
         ui.label("Search");
         ui.text_edit_singleline(&mut state.search);
@@ -32,6 +37,7 @@ pub fn show(ui: &mut Ui, bindings: &mut Bindings) {
         }
         if ui.button(RESET_ALL).clicked() {
             bindings.reset_all();
+            profiles.active = profiles::SIMPLESIM.to_owned();
             state.capturing = None;
             state.message = None;
         }
@@ -44,7 +50,118 @@ pub fn show(ui: &mut Ui, bindings: &mut Bindings) {
         .max_height(ui.available_height())
         .auto_shrink([false, false])
         .show(ui, |ui| list(ui, bindings, &mut state));
+    // Editing a built-in profile makes a copy of it.
+    profiles.note_edit(bindings);
     capture::set_state(&ctx, state);
+}
+
+/// The profile drop-down with Save, Save as, Rename, Delete and the switch question.
+fn profile_row(
+    ui: &mut Ui,
+    profiles: &mut Profiles,
+    bindings: &mut Bindings,
+    state: &mut KeysTabState,
+) {
+    let modified = profiles.is_modified(bindings);
+    let active = profiles.active.clone();
+    let shown = if modified && !profiles::is_built_in(&active) {
+        format!("{active} (changed)")
+    } else {
+        active.clone()
+    };
+    ui.horizontal(|ui| {
+        ui.label("Profile");
+        egui::ComboBox::from_id_salt("keys_profile")
+            .selected_text(glyphs(&shown))
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for name in profiles.names() {
+                    if ui.selectable_label(name == active, glyphs(&name)).clicked()
+                        && name != active
+                    {
+                        state.capturing = None;
+                        state.message = None;
+                        if modified {
+                            state.pending_switch = Some(name);
+                        } else {
+                            state.message = profiles.switch_to(&name, bindings).err();
+                        }
+                    }
+                }
+            });
+        let own = profiles.is_user(&active);
+        let can_save = modified && !profiles::is_built_in(&active);
+        if ui
+            .add_enabled(can_save, egui::Button::new("Save"))
+            .on_hover_text("Keep these keys under this profile name")
+            .clicked()
+        {
+            state.message = profiles.save(bindings).err();
+        }
+        if ui
+            .add_enabled(own, egui::Button::new("Rename"))
+            .on_hover_text("Only your own profiles can be renamed")
+            .clicked()
+        {
+            state.renaming = Some(active.clone());
+        }
+        if ui
+            .add_enabled(own, egui::Button::new("Delete"))
+            .on_hover_text("Only your own profiles can be deleted")
+            .clicked()
+        {
+            state.message = profiles.delete(&active).err();
+        }
+    });
+    if let Some(name) = state.pending_switch.clone() {
+        ui.horizontal(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, profiles::PROMPT);
+        });
+        ui.horizontal(|ui| {
+            for (text, answer) in [
+                ("Save and switch", SwitchAnswer::SaveAndSwitch),
+                ("Switch", SwitchAnswer::Switch),
+                ("Cancel", SwitchAnswer::Cancel),
+            ] {
+                if ui.button(text).clicked() {
+                    state.message = profiles.switch_with_answer(&name, bindings, answer).err();
+                    state.pending_switch = None;
+                }
+            }
+        });
+    }
+    if let Some(new_name) = state.renaming.clone() {
+        let mut text = new_name;
+        let mut done = false;
+        ui.horizontal(|ui| {
+            ui.label("New name");
+            ui.text_edit_singleline(&mut text);
+            if ui.button("OK").clicked() {
+                state.message = profiles.rename(&active, &text).err();
+                done = state.message.is_none();
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+        state.renaming = (!done).then_some(text);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Save these keys as");
+        ui.text_edit_singleline(&mut state.save_name);
+        if ui
+            .add_enabled(
+                !state.save_name.trim().is_empty(),
+                egui::Button::new("Save as"),
+            )
+            .clicked()
+        {
+            state.message = profiles.save_as(&state.save_name, bindings).err();
+            if state.message.is_none() {
+                state.save_name.clear();
+            }
+        }
+    });
 }
 
 fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {

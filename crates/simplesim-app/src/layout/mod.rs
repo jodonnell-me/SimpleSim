@@ -15,6 +15,7 @@ pub mod keys_tab;
 pub mod kind_icons;
 pub mod material_bands;
 pub mod materials_tab;
+pub mod profile_question;
 pub mod quick_access;
 pub mod results_extra;
 pub mod results_tab;

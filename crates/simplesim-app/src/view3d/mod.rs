@@ -21,6 +21,7 @@
 pub mod animation;
 pub mod camera;
 pub mod colormap;
+pub mod dead_zone;
 pub mod ghost;
 pub mod glide;
 #[cfg(test)]
@@ -148,6 +149,9 @@ pub struct ViewState {
     /// The mouse controls (rotate, pan, zoom, add to the selection, wheel and speeds),
     /// copied from the binding table (`crate::keys`) each frame by the app.
     pub controls: crate::keys::CameraControls,
+    /// Follows a left-button press so that a click still picks and a drag turns the view
+    /// when a profile puts rotate on the left button (`dead_zone`).
+    pub left_drag: dead_zone::LeftDrag,
     /// The Iso / clip panel is open.
     pub iso_open: bool,
     /// While iso / clip is on: the whole result that `results` was cut from.
@@ -228,6 +232,7 @@ impl ViewState {
             results: None,
             results_rev: 0,
             controls: crate::keys::CameraControls::default(),
+            left_drag: dead_zone::LeftDrag::default(),
             iso_open: false,
             iso_source: None,
             iso: iso::IsoState::default(),

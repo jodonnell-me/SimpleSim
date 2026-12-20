@@ -213,6 +213,14 @@ impl Bindings {
         Ok(())
     }
 
+    /// Puts both slots of `action` in one go, without the conflict check. Only the profile
+    /// builder uses it, and it removes the clashes it causes itself.
+    pub(super) fn set_slots(&mut self, action: ActionId, slots: [Option<Combo>; 2]) {
+        if let Some(entry) = Self::index(action).and_then(|i| self.slots.get_mut(i)) {
+            *entry = slots;
+        }
+    }
+
     /// Takes the binding in `slot` off `action`.
     pub fn clear(&mut self, action: ActionId, slot: Slot) {
         if let Some(slots) = Self::index(action).and_then(|i| self.slots.get_mut(i)) {

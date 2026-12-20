@@ -139,6 +139,10 @@ pub struct SimpleSimApp {
     pub work_tree_folded: bool,
     /// The study manager is folded (M; not saved).
     pub study_manager_folded: bool,
+    /// The first-start question "Which program are you used to?" is open (not saved).
+    /// Only the real start sets it, never `with_settings`, so tests and screenshots are
+    /// not asked.
+    pub ask_profile: bool,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -172,6 +176,8 @@ impl SimpleSimApp {
             app.open_path(&path);
         }
         crate::tour::start_from_env(&mut app);
+        // Ask once which program the user is used to (not when a tour starts by itself).
+        app.ask_profile = !app.settings.profiles.asked && !app.tour.is_running();
         app.start_agent_server(Some(cc.egui_ctx.clone()));
         app
     }
@@ -220,6 +226,7 @@ impl SimpleSimApp {
             settings_open: false,
             work_tree_folded: false,
             study_manager_folded: false,
+            ask_profile: false,
             allow_close: false,
             last_title: String::new(),
         }
@@ -656,6 +663,7 @@ impl eframe::App for SimpleSimApp {
         crate::help::show(self, &ctx);
         crate::tour::frame(self, &ctx);
         layout::settings_window::show(self, &ctx);
+        layout::profile_question::show(self, &ctx);
 
         self.dialogs(&ctx);
         self.handle_pending_action();

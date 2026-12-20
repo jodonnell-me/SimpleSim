@@ -20,6 +20,13 @@ pub struct KeysTabState {
     pub capturing: Option<(ActionId, Slot)>,
     /// The last refusal, in plain English, shown above the list.
     pub message: Option<String>,
+    /// The profile the user picked while own changes are unsaved: waiting for the answer to
+    /// "Switching replaces your changes…" (#280).
+    pub pending_switch: Option<String>,
+    /// The new name being typed while renaming one's own profile.
+    pub renaming: Option<String>,
+    /// The name typed in the "Save as" box.
+    pub save_name: String,
 }
 
 fn state_id() -> Id {

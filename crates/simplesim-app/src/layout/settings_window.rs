@@ -59,7 +59,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
             ui.separator();
             match tab {
                 Tab::General => general(app, ui),
-                Tab::Keys => crate::layout::keys_tab::show(ui, &mut app.settings.bindings),
+                Tab::Keys => crate::layout::keys_tab::show(ui, &mut app.settings),
             }
         });
     ctx.data_mut(|d| d.insert_temp(tab_id, tab));

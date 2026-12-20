@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

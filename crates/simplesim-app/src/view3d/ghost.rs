@@ -391,6 +391,11 @@ impl SimpleSimApp {
                         .push(run_line(&s.name, self.store.last_took(run)));
                 }
             }
+            Some(SuggestedChange::RunDesign { design }) => {
+                if let Some(d) = project.design_study(design) {
+                    state.lines.push(format!("Run design study '{}'", d.name));
+                }
+            }
             Some(SuggestedChange::Commands(_)) => match self.agent.assistant.preview(id, project) {
                 Ok(preview) => {
                     state.diff = ghost_diff(project, &preview, study);

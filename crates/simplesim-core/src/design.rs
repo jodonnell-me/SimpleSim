@@ -154,6 +154,12 @@ pub struct DesignRow {
     /// Whether the run passed (the runner decides, e.g. factor of safety at least 1).
     #[serde(default)]
     pub pass: Option<bool>,
+    /// Fingerprint (`run::study_inputs_hash`) of the BASE study's inputs, hashed on the
+    /// user's project before the varied value was applied to the scratch copy. A table
+    /// whose rows differ from the study's current fingerprint, or have none (file format
+    /// 7), is out of date. File format 8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs_hash: Option<String>,
 }
 
 impl DesignRow {
@@ -166,6 +172,7 @@ impl DesignRow {
             max_displacement: None,
             min_factor_of_safety: None,
             pass: None,
+            inputs_hash: None,
         }
     }
 }

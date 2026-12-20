@@ -15,6 +15,10 @@ use crate::run::{RunStatus, elapsed_text};
 /// Draws the strip.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let dark = app.settings.dark;
+    if app.design.is_running() {
+        show_design_running(app, ui);
+        return;
+    }
     if app.run.is_running() {
         show_running(app, ui);
         return;
@@ -152,6 +156,35 @@ fn show_running(app: &mut SimpleSimApp, ui: &mut Ui) {
         if ui
             .add(Button::new("Cancel"))
             .on_hover_text("Stop the run. Results from before are kept.")
+            .clicked()
+        {
+            app.pending_action = Some(Action::Stop);
+        }
+    });
+}
+
+/// The strip while a design study goes: "Run 3 of 7", the stage of that run and Cancel.
+fn show_design_running(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let text = app.design.progress_text().unwrap_or_default();
+    let progress = app
+        .design
+        .worker
+        .as_ref()
+        .map(|w| (w.progress(), w.elapsed_secs()));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Design study \u{b7} {text}")).strong());
+        if let Some((p, secs)) = progress {
+            ui.label(p.stage.label());
+            ui.add(
+                ProgressBar::new(p.fraction as f32)
+                    .desired_width(180.0)
+                    .show_percentage(),
+            );
+            ui.label(format!("Elapsed {secs} s"));
+        }
+        if ui
+            .add(Button::new("Cancel"))
+            .on_hover_text("Stop the design study. Runs that are finished are kept in the table.")
             .clicked()
         {
             app.pending_action = Some(Action::Stop);

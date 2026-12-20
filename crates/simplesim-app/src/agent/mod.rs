@@ -107,6 +107,7 @@ impl SimpleSimApp {
                 self.status_note = format!("Applied: {description}");
             }
             Ok(Applied::RunRequested { study }) => self.run_requested(*study, &summary),
+            Ok(Applied::DesignRunRequested { design }) => self.start_design_run(*design),
             Err(why) if summary.is_empty() => self.status_note = why.clone(),
             Err(why) => self.status_note = format!("Could not apply: {summary}. {why}"),
         }

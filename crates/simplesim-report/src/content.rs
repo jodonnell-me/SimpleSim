@@ -569,6 +569,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
             d.table.len()
         )),
     ];
+    // Rule 6: a table from before a change is marked, never shown as current.
+    let stale = simplesim_core::design_table::is_out_of_date(project, d);
+    if stale {
+        blocks.push(Block::Text(
+            simplesim_core::design_table::OUT_OF_DATE.to_owned(),
+        ));
+    }
     let value_text = |row: &DesignRow| match row.value {
         DesignValue::Number { value } => number(convert_value(value)),
         DesignValue::Material { material } => project
@@ -591,6 +598,11 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
                     Some(false) => "fail".into(),
                     None => "done".into(),
                 },
+            };
+            let result = if stale && row.state == RowState::Done {
+                format!("{result} (out of date)")
+            } else {
+                result
             };
             vec![
                 value_text(row),
@@ -615,8 +627,8 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
             Column::text(value_title.clone(), 2.0),
             Column::number(format!("Max von Mises ({su})"), 2.0),
             Column::number(format!("Max displacement ({lu})"), 2.0),
-            Column::number("Min factor of safety", 2.0),
-            Column::text("Result", 2.0),
+            Column::number("Min factor of safety (von Mises)", 2.0),
+            Column::text("Result (pass = von Mises factor of safety at least 1)", 2.0),
         ],
         rows,
     });
@@ -634,7 +646,10 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
         .collect();
     if points.len() >= 2 {
         blocks.push(Block::Chart {
-            title: format!("Largest von Mises stress ({su}) for each value"),
+            title: format!(
+                "Largest von Mises stress ({su}) for each value{}",
+                if stale { " (out of date)" } else { "" }
+            ),
             x_label: value_title,
             y_label: format!("Von Mises ({su})"),
             points,

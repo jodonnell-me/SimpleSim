@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 29] = [
+const ALLOWED: [&str; 30] = [
     "project_info",
     "app_status",
     "results_summary",
@@ -42,6 +42,7 @@ const ALLOWED: [&str; 29] = [
     "add_design_study",
     "set_report_settings",
     "run_study",
+    "run_design_study",
     "withdraw_suggestion",
 ];
 
@@ -504,6 +505,51 @@ fn run_study_queues_a_run_suggestion_and_runs_nothing() {
     );
     assert_eq!(host.session.project(), &base);
     assert!(host.results.is_empty(), "nothing ran");
+}
+
+// 5b. A design study run is a suggestion too.
+#[test]
+fn run_design_study_queues_a_suggestion_and_runs_nothing() {
+    let mut base = project();
+    let study = study_a(&base);
+    let mut s = Session::new(base.clone());
+    s.apply(Command::AddDesignStudy {
+        name: "Sweep".into(),
+        study,
+        parameter: simplesim_core::design::DesignParameter::MeshSize,
+        values: simplesim_core::design::DesignValues::List {
+            values: vec![4.0, 2.0],
+        },
+    })
+    .unwrap();
+    base = s.project().clone();
+    let design = base.design_studies[0].id;
+    let mut host = MemoryHost::new(base.clone());
+    let mut session = connected(&mut host, "x");
+    let (is_error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "run_design_study",
+        json!({"design_study": "Sweep", "reason": "Compare mesh sizes."}),
+    );
+    assert!(!is_error, "{reply}");
+    assert_eq!(
+        reply["data"]["summary"],
+        "Run design study 'Sweep' (2 runs)"
+    );
+    assert_eq!(
+        host.assistant.pending()[0].change,
+        SuggestedChange::RunDesign { design }
+    );
+    assert_eq!(host.session.project(), &base);
+    assert!(host.results.is_empty(), "nothing ran");
+    // Applying asks the app to start it; nothing changes in the project.
+    let id = host.assistant.pending()[0].id;
+    let applied = host.assistant.apply(id, &mut host.session).unwrap();
+    assert_eq!(
+        applied,
+        simplesim_core::Applied::DesignRunRequested { design }
+    );
 }
 
 // 6. Questions.

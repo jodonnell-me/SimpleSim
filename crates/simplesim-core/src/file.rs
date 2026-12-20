@@ -301,6 +301,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         4 => migrate_v4_to_v5(value),
         5 => migrate_v5_to_v6(value),
         6 => migrate_v6_to_v7(value),
+        7 => migrate_v7_to_v8(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -446,5 +447,18 @@ fn migrate_v6_to_v7(mut value: Value) -> Result<Value, FileError> {
         .or_insert_with(|| Value::Array(Vec::new()));
     obj.entry("report").or_insert(report);
     obj.insert("format_version".into(), Value::from(7u32));
+    Ok(value)
+}
+
+/// Version 8 (SimpleSim 0.9.2) stores with each design study table row the fingerprint of
+/// the base study's inputs the run was made from (`DesignRow::inputs_hash`), so a table
+/// whose study changed afterwards can be shown as out of date. A version 7 row has none:
+/// without a fingerprint a finished row reads as out of date until it is run again. Nothing
+/// else changes.
+fn migrate_v7_to_v8(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.insert("format_version".into(), Value::from(8u32));
     Ok(value)
 }

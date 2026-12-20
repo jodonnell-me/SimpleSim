@@ -108,6 +108,42 @@ report. App: only placeholders (icons reuse hinge/pressure/torque; summaries; no
 opens for the new kinds, an equation pressure, or a force/movement along a local system, so
 the existing editors never save them back as something else); editors are #303/#304.
 
+**0.9.2 design study runner and GUI (#306).** Runner: `simplesim_solver::design_run`
+(`run_design(project, id, solve, control, on_event)` -> `DesignEvent::{Started{index,total},
+Row{index,row,results}}`, `run_design_row`); each value is applied to a scratch clone with
+`design::apply`, the base study solved by the caller's `solve` function (the app, CLI and MCP
+pass the Run button's mesh + solve), a failing run gives `RowState::Failed{message}` and the
+rest go on, Cancel gives the running and later rows `Cancelled`. Row numbers and the pass rule
+are in core `design_table` (`done_row`, `failed_row`, `cancelled_row`, `DesignColumn`,
+`to_csv`, `value_text`, `parameter_label/unit`): **Pass = min von Mises factor of safety >= 1** with the
+factor of safety = yield strength / von Mises (`RunResults::factor_of_safety`, the same as the
+MCP results summary); a material without a yield strength gives no factor of safety and no
+pass/fail; no stress at all passes with no number. Core types are unchanged. Headless:
+`simplesim_mcp::design_run` (`solve_study` 2D/3D, `run_table`, `find_design_study`);
+`simplesim-cli design <file> <name> [--csv f]` (prints the table, the file is not changed);
+MCP tool `run_design_study` (headless: runs and records the rows as one undo step; live:
+`SuggestedChange::RunDesign` / `Applied::DesignRunRequested`, runs after Apply). App:
+`crates/simplesim-app/src/design/` (`DesignState`, `worker` = one thread, one run after
+another, same `RunControl`/`solve_study` as Run; the status strip shows "Run 3 of 7" and
+Cancel; `form` = set-up boxes -> `AddDesignStudy`/`UpdateDesignStudy`; `window`; `graph` =
+egui painter line graph; `screenshot` = `SIMPLESIM_DESIGN=1`, picture
+`docs/screenshots/0.9.2-design-study.png`). Entry point: toolbar button "Design study"
+(`Action::DesignStudy`), **Advanced mode only** (docs/UI.md does not say; Simple mode stays
+as it was). Each finished row is recorded with `RecordDesignRow` (one undo step per run;
+`ClearDesignTable` first when Run starts). Results of runs are kept in memory only (last 12,
+`design::MAX_KEPT`); clicking a row shows it in the 3D view (`ResultsPanel::show_design_run`:
+counts as current although its inputs differ, only while the base study is active) and a row
+not in memory is run again; "Open in Compare" feeds in-memory results to Compare
+(`CompareState::enter_design`, `DesignRun`, synthetic pane ids counted down from
+`u64::MAX`; the study tick boxes do nothing in that mode). Values and results are typed and shown in
+the project's display units (`design_table::{to_display, from_display, kind_unit, ParamKind}`; CLI/MCP say mm, N, MPa).
+**Format 8 (#306 review):** `DesignRow::inputs_hash` = `study_inputs_hash` of the BASE study on the user's
+project before the value is applied (set by the runner); `design_table::is_out_of_date` (a finished row
+without or with another hash); `migrate_v7_to_v8`; frozen `tests/data/format_v7_sample.ssim`, test
+`tests/format_v8.rs`. Out of date tables show a banner, greyed rows, cannot be shown or compared, and
+the CSV/CLI/MCP mark them. This changes the shape of `DesignRow` (one new optional field). Not done: the work tree has no design study folder.
+
+
 **0.9.2 load and fixture editors (#304).** App only (no core change; no file-format change).
 - `editors/magnitude.rs`: the formula box shared by pressure and force per area, 3D and 2D.
   `read(text) -> Result<Typed::{Number, Equation}, String>` (plain message plus

@@ -9,6 +9,7 @@ mod bearing;
 mod checks;
 mod constraints;
 mod coupling;
+pub mod design_run;
 mod element;
 mod element2d;
 pub mod error_estimate;

@@ -556,6 +556,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: Compare, the studies side by side (see `compare::screenshot`).
         return crate::compare::screenshot::run(out, loaded, solve, &mode);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_DESIGN") {
+        // For checks: the Design study window with its table and graph (see
+        // `design::screenshot`).
+        return crate::design::screenshot::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_HELP") {
         // For checks: the help window on a page (see `help::screenshot`).
         return crate::help::screenshot::run(out, loaded, &text);

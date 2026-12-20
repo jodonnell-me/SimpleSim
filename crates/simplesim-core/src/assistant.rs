@@ -84,6 +84,12 @@ pub enum SuggestedChange {
         /// The study to run.
         study: StudyId,
     },
+    /// Run a design study: its base study once per value (starts only after Apply; the
+    /// set-up is not changed, the table is filled in by the runs).
+    RunDesign {
+        /// The design study to run.
+        design: crate::ids::DesignStudyId,
+    },
 }
 
 /// A change the AI asks for, waiting for Apply or Reject.
@@ -110,7 +116,10 @@ pub struct Suggestion {
 impl Suggestion {
     /// True for a suggested run.
     pub fn is_run(&self) -> bool {
-        matches!(self.change, SuggestedChange::Run { .. })
+        matches!(
+            self.change,
+            SuggestedChange::Run { .. } | SuggestedChange::RunDesign { .. }
+        )
     }
 }
 
@@ -126,6 +135,11 @@ pub enum Applied {
     RunRequested {
         /// The study to run.
         study: StudyId,
+    },
+    /// The user accepted a design study run: the caller starts it. Nothing changed.
+    DesignRunRequested {
+        /// The design study to run.
+        design: crate::ids::DesignStudyId,
     },
 }
 
@@ -310,6 +324,20 @@ impl Assistant {
                     Vec::new(),
                 )
             }
+            SuggestedChange::RunDesign { design } => {
+                let Some(d) = project.design_study(*design) else {
+                    return Err(CommandError::NotFound {
+                        kind: "design study",
+                        id: design.0,
+                    }
+                    .to_string());
+                };
+                let n = crate::design::expand(&d.values).len();
+                (
+                    format!("Run design study '{}' ({n} runs)", d.name),
+                    Vec::new(),
+                )
+            }
         };
         let own = summary.map(|s| one_line(&s)).filter(|s| !s.is_empty());
         let reason = match own {
@@ -350,7 +378,7 @@ impl Assistant {
             SuggestedChange::Commands(commands) => {
                 try_commands(project, commands).map(|(p, _, _)| p)
             }
-            SuggestedChange::Run { .. } => Ok(project.clone()),
+            SuggestedChange::Run { .. } | SuggestedChange::RunDesign { .. } => Ok(project.clone()),
         }
     }
 
@@ -380,6 +408,17 @@ impl Assistant {
                     .to_string())
                 }
             }
+            SuggestedChange::RunDesign { design } => {
+                if session.project().design_study(*design).is_some() {
+                    Ok(Applied::DesignRunRequested { design: *design })
+                } else {
+                    Err(CommandError::NotFound {
+                        kind: "design study",
+                        id: design.0,
+                    }
+                    .to_string())
+                }
+            }
             SuggestedChange::Commands(commands) => apply_commands(&s, commands, session),
         };
         let kind = match &result {
@@ -387,7 +426,9 @@ impl Assistant {
                 undo_len: session.undo_len(),
                 step: session.last_step().unwrap_or(0),
             },
-            Ok(Applied::RunRequested { .. }) => LogKind::RunStarted,
+            Ok(Applied::RunRequested { .. } | Applied::DesignRunRequested { .. }) => {
+                LogKind::RunStarted
+            }
             Err(why) => LogKind::Failed(why.clone()),
         };
         self.log_entry(&s, kind);

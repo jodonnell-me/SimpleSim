@@ -83,6 +83,8 @@ pub enum Action {
     DiagramPath,
     /// Open or leave Compare (studies side by side). A view mode, not a command.
     Compare,
+    /// Open or close the Design study window (Advanced mode). Not a command itself.
+    DesignStudy,
 }
 
 impl Action {
@@ -128,6 +130,7 @@ impl Action {
             Self::DiagramShearMoment => "Shear and moment between two points",
             Self::DiagramPath => "Graph along a path",
             Self::Compare => "Compare",
+            Self::DesignStudy => "Design study",
         }
     }
 
@@ -165,6 +168,7 @@ impl Action {
                     | Self::AddTorque
                     | Self::AddBearing
                     | Self::AddRemote
+                    | Self::DesignStudy
             ),
         }
     }
@@ -200,6 +204,7 @@ mod tests {
             Action::PlotPrincipalP2,
             Action::PlotPrincipalP3,
             Action::PlotTresca,
+            Action::DesignStudy,
         ];
         let kept = [
             Action::ImportPart,

@@ -8,9 +8,9 @@ itself does not use the internet. Only the update file does, and only when you r
 > **Version 0.9.0 (test release).** Please try it and tell us what goes wrong. See
 > [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.
 
-![The Start page: recent projects and eight examples](docs/screenshots/m8-start-page.png)
+![The Start page with its eight ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m9-start-page.png)
 
-![A stress result on a thick plate, with a colour bar](docs/screenshots/m8-stress-y-le10.png)
+![A stress result on a thick plate, with a colour bar](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m8-stress-y-le10.png)
 
 ## Download
 
@@ -38,9 +38,9 @@ button. The **?** button opens the help window, with a search box.
 ## How accurate
 
 SimpleSim is checked against known answers. The answers come from textbooks and published
-benchmark tests. Each check names its source. The [accuracy scoreboard](docs/SCOREBOARD.md)
-shows every check. On the latest nightly run, 42 of 42 checks that must pass do pass. Some
-sources are still marked "to be checked". See [BENCHMARKS](docs/BENCHMARKS.md) for how the checks work.
+benchmark tests. Each check names its source. The [accuracy scoreboard](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/SCOREBOARD.md)
+shows every check. On the nightly run of 2026-12-20, 42 of 42 checks that must pass do pass. Some
+sources are still marked "to be checked". See [BENCHMARKS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/BENCHMARKS.md) for how the checks work.
 
 ## The AI assistant (optional)
 
@@ -54,7 +54,7 @@ Claude Code.
 - The Agent tab shows the text to copy into your AI program's settings.
 
 The connection uses a private pipe on your own computer. Nothing uses the network. See
-[MCP](docs/MCP.md) for the full list of what the AI may do.
+[MCP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/MCP.md) for the full list of what the AI may do.
 
 ## Updating
 
@@ -114,16 +114,16 @@ or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library
 
 | Document | What it covers |
 |---|---|
-| [VISION](docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.0 |
-| [STATUS](docs/STATUS.md) | What is done, in progress and next |
-| [DATA_MODEL](docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
-| [UI](docs/UI.md) | Window layout, toolbar, keys, panels |
-| [BENCHMARKS](docs/BENCHMARKS.md) | How accuracy and speed are proven |
-| [SCOREBOARD](docs/SCOREBOARD.md) | The latest accuracy and speed results |
-| [WORKFLOW](docs/WORKFLOW.md) | How the AI agents build, review and merge |
-| [MCP](docs/MCP.md) | The AI assistant's tools |
-| [OPEN_QUESTIONS](docs/OPEN_QUESTIONS.md) | Decisions still to make |
+| [VISION](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
+| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.0 |
+| [STATUS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/STATUS.md) | What is done, in progress and next |
+| [DATA_MODEL](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
+| [UI](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/UI.md) | Window layout, toolbar, keys, panels |
+| [BENCHMARKS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/BENCHMARKS.md) | How accuracy and speed are proven |
+| [SCOREBOARD](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/SCOREBOARD.md) | The latest accuracy and speed results |
+| [WORKFLOW](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/WORKFLOW.md) | How the AI agents build, review and merge |
+| [MCP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/MCP.md) | The AI assistant's tools |
+| [OPEN_QUESTIONS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/OPEN_QUESTIONS.md) | Decisions still to make |
 | [CHANGELOG](CHANGELOG.md) | Every change, version by version |
 
 ### Command line

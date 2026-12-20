@@ -91,7 +91,20 @@ is at the end of these notes.
 - **Crashed work is never overwritten.** If a recovery copy is still waiting for your
   answer, the next recovery copy gets a new name. The old copy stays.
 - **Restore question shows the project name** as you typed it.
+- **High quality meshing about 9 times faster.** Gmsh smooths only the badly shaped curved
+  elements now. A bracket with 475 000 unknowns meshes in about 5 s, not 41 s. The mesh is a
+  little different, so results with high quality elements can move slightly. In the
+  benchmarks they move by up to 0.8 %. Every benchmark stays inside its accuracy band. Draft
+  meshes do not change.
 - **Some steps of a run are faster.** The results do not change.
+- **New text font.** SimpleSim draws its text in Roboto, a font whose licence fits the GPL.
+  The old built-in font did not. The text looks a little wider. All labels still fit.
+- **About SimpleSim.** The Help window has an **About SimpleSim** page. It shows the version,
+  the build date, the licence, the Gmsh version and the licences of the other libraries.
+- **Version in the title bar.** The window title shows the version and the file name, for
+  example "SimpleSim 0.9.0 – Bracket.ssim".
+- **Third-party licences list.** The zip holds `THIRD-PARTY-LICENSES.txt`, the licences of
+  the libraries SimpleSim uses.
 - **Moment balance check.** The checks after a run say whether the moments balance.
 - **Iso lines in 2D studies.** The Iso / clip panel of a 2D study has **Lines at the level**.
 - **Hot spots: largest or most negative.** For plots that can be negative, you can choose
@@ -125,7 +138,7 @@ The plan after 0.9.0 is below. The order can change after your comments.
 - **Only one processor core** does the meshing, the building of the equations, and the
   stress calculation after the solve. The solve uses all cores.
 - **Draft 2D results are less exact.** At the default size, the draft 2D mesh gives results
-  about 13 to 14 % off in two tests: NAFEMS LE1 and the plate with a hole.
+  about 14 % off in two tests: NAFEMS LE1 and the plate with a hole.
 - **Some reference sources are not yet checked.** Some book references are still marked
   "to be checked". Some material values are typical values, marked "to be checked" in
   each material's source note. Check a material value against its source before you rely

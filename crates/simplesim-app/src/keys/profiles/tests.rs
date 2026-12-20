@@ -228,3 +228,22 @@ fn the_first_start_question_is_asked_once() {
     let text = serde_json::to_string(&p).unwrap();
     assert!(serde_json::from_str::<Profiles>(&text).unwrap().asked);
 }
+
+#[test]
+fn a_row_reset_goes_back_to_the_active_profile() {
+    let mut b = built_in(FUSION).unwrap();
+    let reference = built_in(FUSION).unwrap();
+    assert_eq!(b.slots(ActionId::Rotate), reference.slots(ActionId::Rotate));
+    b.assign(
+        ActionId::Rotate,
+        Slot::Main,
+        Combo::Mouse(MouseCombo::plain(MouseButton::Right)),
+    )
+    .unwrap();
+    assert_ne!(b.slots(ActionId::Rotate), reference.slots(ActionId::Rotate));
+    b.reset_to(ActionId::Rotate, &reference).unwrap();
+    assert_eq!(
+        b.label_for(ActionId::Rotate).as_deref(),
+        Some("Shift+Middle drag")
+    );
+}

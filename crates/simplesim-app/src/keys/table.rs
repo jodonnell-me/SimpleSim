@@ -241,6 +241,17 @@ impl Bindings {
         Ok(())
     }
 
+    /// Gives `action` the bindings it has in `reference` (the active profile). Refused
+    /// (nothing changes) when another action now uses one of them.
+    pub fn reset_to(&mut self, action: ActionId, reference: &Bindings) -> Result<(), String> {
+        let wanted = reference.slots(action);
+        for combo in wanted.into_iter().flatten() {
+            self.check(action, combo)?;
+        }
+        self.set_slots(action, wanted);
+        Ok(())
+    }
+
     /// "Reset all to SimpleSim defaults": every binding and the mouse extras.
     pub fn reset_all(&mut self) {
         *self = Self::default();

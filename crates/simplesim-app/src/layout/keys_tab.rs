@@ -29,6 +29,9 @@ pub fn show(ui: &mut Ui, settings: &mut UiSettings) {
         bindings, profiles, ..
     } = settings;
     profile_row(ui, profiles, bindings, &mut state);
+    // "Reset" on a row goes back to the active profile (SimpleSim defaults for a copy that
+    // is not saved).
+    let reference = profiles.saved(&profiles.active).unwrap_or_default();
     ui.horizontal(|ui| {
         ui.label("Search");
         ui.text_edit_singleline(&mut state.search);
@@ -49,7 +52,7 @@ pub fn show(ui: &mut Ui, settings: &mut UiSettings) {
     egui::ScrollArea::vertical()
         .max_height(ui.available_height())
         .auto_shrink([false, false])
-        .show(ui, |ui| list(ui, bindings, &mut state));
+        .show(ui, |ui| list(ui, bindings, &reference, &mut state));
     // Editing a built-in profile makes a copy of it.
     profiles.note_edit(bindings);
     capture::set_state(&ctx, state);
@@ -111,6 +114,9 @@ fn profile_row(
             .clicked()
         {
             state.message = profiles.delete(&active).err();
+            if state.message.is_none() && active == profiles.active {
+                state.message = profiles.switch_to(profiles::SIMPLESIM, bindings).err();
+            }
         }
     });
     if let Some(name) = state.pending_switch.clone() {
@@ -164,7 +170,7 @@ fn profile_row(
     });
 }
 
-fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {
+fn list(ui: &mut Ui, bindings: &mut Bindings, reference: &Bindings, state: &mut KeysTabState) {
     let query = state.search.clone();
     let (mouse, keys): (Vec<ActionId>, Vec<ActionId>) = capture::rows(bindings, &query)
         .into_iter()
@@ -172,7 +178,7 @@ fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {
     let searching = !query.trim().is_empty();
     if !mouse.is_empty() {
         ui.label(RichText::new("Mouse").strong());
-        action_grid(ui, "keys_grid_mouse", bindings, state, &mouse);
+        action_grid(ui, "keys_grid_mouse", bindings, reference, state, &mouse);
     }
     if !searching {
         ui.add_space(4.0);
@@ -181,7 +187,7 @@ fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {
     }
     if !keys.is_empty() {
         ui.label(RichText::new("Keyboard").strong());
-        action_grid(ui, "keys_grid_keys", bindings, state, &keys);
+        action_grid(ui, "keys_grid_keys", bindings, reference, state, &keys);
     }
     if searching && mouse.is_empty() && keys.is_empty() {
         ui.label("No command or key matches that.");
@@ -203,6 +209,7 @@ fn action_grid(
     ui: &mut Ui,
     id: &str,
     bindings: &mut Bindings,
+    reference: &Bindings,
     state: &mut KeysTabState,
     actions: &[ActionId],
 ) {
@@ -212,13 +219,19 @@ fn action_grid(
         .spacing([12.0, 4.0])
         .show(ui, |ui| {
             for &action in actions {
-                row(ui, bindings, state, action);
+                row(ui, bindings, reference, state, action);
                 ui.end_row();
             }
         });
 }
 
-fn row(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState, action: ActionId) {
+fn row(
+    ui: &mut Ui,
+    bindings: &mut Bindings,
+    reference: &Bindings,
+    state: &mut KeysTabState,
+    action: ActionId,
+) {
     ui.horizontal(|ui| {
         ui.label(glyphs(&action.label()));
         if action.is_advanced() {
@@ -232,13 +245,13 @@ fn row(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState, action: A
             mouse_cell(ui, bindings, state, action, slot);
         }
     }
-    let default = bindings.slots(action) == action.default_slots();
+    let default = bindings.slots(action) == reference.slots(action);
     if ui
         .add_enabled(!default, egui::Button::new("Reset"))
         .clicked()
     {
         state.capturing = None;
-        state.message = bindings.reset(action).err();
+        state.message = bindings.reset_to(action, reference).err();
     }
 }
 

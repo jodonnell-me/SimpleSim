@@ -7,7 +7,7 @@
 ## Layout
 
 ```
-┌ ⌂ 🗋 📂 💾 ↶ ↷ ⚙            SimpleSim 0.9.0 – Bracket.ssim  [Search (S)]  Dark  Simple ┐
+┌ ⌂ 🗋 📂 💾 ↶ ↷ ⚙            Bracket.ssim                [Search (S)]  Dark  Simple ┐
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▣ Import part │ ◈ Material   ⚓ Fixture ▾ │ ▦ Mesh       │ ▤ Plot ▾   │ ↔ Measure       │
 │ ▢ New study   │ ⬡ Face group ↓ Load ▾    │ ▶ Run  ■ Stop│ ≡ Diagram  │ ⇔ Compare       │
@@ -29,7 +29,7 @@
 ```
 
 **Resizable:** drag the right panel's edge left/right, the study manager's edge up/down,
-and the left tree's edge when it is a solid panel. Sizes are remembered per user.
+Sizes are remembered per user.
 
 ## Top
 - **Quick-access row:** home (start page), new, open, save, undo, redo, settings, help; the file
@@ -50,8 +50,8 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   Diagrams/Probes folders.
 - Each item shows a status (✓ ready, ⚠ needs attention). Its one-line summary
   ("500 N on 2 faces") appears only when the mouse hovers over it.
-- Default: **translucent overlay** on the viewport to save room. Setting: solid,
-  collapsible panel.
+- Always a **translucent overlay** on the viewport, foldable to a strip at the left edge
+  (0.9.1; the old solid-panel setting is gone).
 - **Editing** an item swaps the tree for its editor, exactly like the SolidWorks
   PropertyManager: ✓ OK / ✗ Cancel at the top, a selection box that fills as faces are
   clicked in the viewport, and a live preview of arrows and symbols.
@@ -74,7 +74,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
   feel as middle-drag). The Section panel and the Iso / clip panel, which open in the
   same corner, take priority: while one is open the corner cube is hidden. It is not
   shown in the flat view of a 2D study.
-- **Triad** (bottom left), Z up.
+- **Triad** (bottom left, just right of the work tree overlay; 0.9.1), Z up.
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
   "Checks: ⚠ 1 warning"), in Simple and Advanced mode alike (one short line); hovering
@@ -101,7 +101,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 ## Bottom
 - **Study manager**, like Ansys Workbench: each study is a column of cells
   (Geometry, Material, Mesh, Fixtures, Loads, Results). Drag a cell to another study to
-  **link** it, Ctrl+drag to **copy**. Linked cells are marked; right-click to unlink.
+  **link** it, Ctrl+drag to **copy**. Linked cells are joined by a coloured arrow (0.9.1); right-click to unlink.
   New study menu: Static (3D), Static 2D — plane stress, plane strain, axisymmetric;
   future study types greyed "coming soon".
 - The study manager **scrolls left/right** and **zooms in/out** (Ctrl+wheel, or a small
@@ -138,7 +138,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Progress strip:** stage and percent, time estimate, mesh/equation counts, Cancel.
 
 ## Keys and mouse
-SolidWorks defaults, all rebindable in Settings:
+SolidWorks defaults, all rebindable in Settings → Keys and mouse (0.9.1, see below):
 - Middle-drag rotate, Ctrl+middle-drag pan, wheel zoom, F zoom to fit.
 - **Animate** (heads-up, next to Deformed shape): moves the part between rest and the shown deformed size, 1 s per cycle; click to stop. **Mesh quality** (Plot ▾): aspect ratio per element, flat colours; the Results tab says "N elements worse than 10:1".
 - **Autosave:** a recovery copy is written every 2 minutes while there are unsaved changes (status bar "Autosaved … ago"); after a crash the next start offers Restore / Discard / Later for each copy.
@@ -430,6 +430,132 @@ Owner decisions 2026-12-19 (open question 12). No mock-ups.
   (GPL-2.0-or-later), Gmsh version and licence, where the source code is, and the third-party
   licences list (from `THIRD-PARTY-LICENSES.txt`).
 - **Title bar:** "SimpleSim 0.9.0 – project name" (the current version after the program name).
+
+## 0.9.1 — owner decisions 2026-12-20
+The owner's fix list from trying 0.9.0, decided in a question session on 2026-12-20. No
+mock-ups. Where this section differs from the older text above, this section wins.
+**Fold states are not remembered:** every start uses the defaults below (work tree, study
+manager and Results tab folds).
+
+### 1. Top row
+- The quick-access row shows the **file name only** (with `*` for unsaved changes), not
+  "SimpleSim <version>". The operating-system window title keeps "SimpleSim <version> – file".
+
+### 2. Work tree (left)
+- The **Overlay / Panel choice is removed**: the tree is always the translucent overlay. An
+  old saved "Panel" setting is read safely and ignored.
+- A small **◂ fold arrow** on the overlay folds it to a narrow strip at the left edge; click the
+  strip to bring it back. Key **T** (not while typing in a box).
+- Each **fixture and load row** shows the same Phosphor icon its kind has in the toolbar's
+  Fixture ▾ / Load ▾ menus (tree only; not the study-manager cells or editor titles).
+- **Double-click** opens the counterpart: Mesh → mesh editor; Material → Materials tab, scrolled
+  to the part's material, highlighted with its details open; Results → Results tab; Part →
+  Properties tab; fixtures, loads, face groups and diagrams → their editors (as before).
+  Double-click on a folder heading (Fixtures, External loads, Face groups…) only folds or
+  unfolds it.
+- **Single click** = a brief flash (about 1 s, like clicking a reaction row): fixtures, loads
+  and face groups flash their faces in the 3D view **and** their study-manager cell; items
+  without faces (Mesh, Material, Part, Results) flash only their study-manager cell.
+
+### 3. 3D view
+- The **XYZ triad** sits just right of the work tree overlay (no longer hidden behind it) and
+  follows the overlay's width (editor open, tree folded).
+- **◀ ▶ plot buttons**, side by side, no text, directly under the colour scale (bottom right).
+  They step the same plot cycle as the Results tab and the arrow keys. In Compare mode one
+  pair sits under the shared legend and steps every pane together.
+
+### 4. View cube (corner cube and Space popup)
+- Face names are printed **on the face like a sticker**: perspective-mapped with the face, so
+  they tilt, turn and shrink with it and never slide.
+- Names **fade out** as their face turns edge-on, and vanish when it is nearly edge-on.
+- Clicking a face, edge or corner (corner cube and Space popup), and Ctrl+1–7, turns to that
+  view **and zooms to fit** the whole part (same as F).
+- Every camera change **glides in about 0.3 s**: cube, Ctrl+1–7, F, Home view, hot-spot
+  "fly to". Any click or drag stops the glide at once. Personal setting **"Smooth view
+  changes"**, on by default.
+
+### 5. Study manager (bottom)
+- **Fully foldable:** a ▾ button on its heading folds it to a thin bar, e.g.
+  "Studies (3) · Active: 2 Bracket heavy load ✓", with an amber mark if any study needs a
+  re-run. Click the bar to unfold. Key **M** (not while typing in a box).
+- **Linked cells are joined by a coloured curved arrow.** One colour per link, from a fixed
+  colour-blind-safe set of about 8 colours that read on light and dark backgrounds; a link
+  keeps its colour while it exists. The arrowhead points from the study the cell was dragged
+  from to the study it was dropped on. The linked cells get a coloured edge matching their
+  arrow. The ⇄ "linked" mark is **removed**. Arrows are only a picture (no hover or click);
+  Unlink stays on right-clicking the cell.
+
+### 6. Results tab
+- Top line: **[◀][▶] side by side, then the plot name** (the arrows never move).
+- Always visible, always first, ticked by default, in **both** Simple and Advanced mode:
+  1. Von Mises stress (locked on, "always")
+  2. Total displacement
+  3. Factor of safety, with the Safety criterion choice directly under it
+  4. Mesh quality, with "N elements worse than 10:1" directly under it
+
+  Mesh quality is now shown in Simple mode too. Default cycle: von Mises → total
+  displacement → factor of safety → mesh quality, then any extra ticked plots.
+- Below them, **folding groups, all folded at start**: Stress (P1, P2, P3, Tresca and the stress
+  components), Displacement (X, Y, Z), Strain (the strain list). Simple mode shows the top 4
+  and the Displacement group only; Stress and Strain are Advanced only, ending with a grey
+  "More in Advanced mode".
+- **Folded at start:** Notes about this run, Reactions, Hot spots, Deformed shape and the
+  colour-scale settings. Picked points stays open.
+
+### 7. Materials tab
+- Alternating material categories get **two different grey backgrounds**, so it is clear where
+  each category starts and ends. Text contrast is checked in light and dark mode. Materials
+  tab only.
+
+### 8. S box
+- Before typing: **Pinned** first, then **Recent** with the last five commands used. A recent
+  command that is already pinned is not shown in Recent.
+- A command counts as used however it was run (toolbar, key, search bar, S box).
+- Recent is not remembered between sessions (empty at each start).
+- Each row shows its current key on the right.
+
+### 9. Keys and mouse (new tab in Settings ⚙)
+One central binding table, used everywhere. Bindings are personal app settings (like the pins),
+not project data, so they are not undoable Commands.
+- Covers **every command** (the toolbar and menu commands the search bar and S box use; most
+  start with no key) and the **mouse controls**: rotate, pan and zoom drags, wheel, and click
+  modifiers (Ctrl-click add, Alt-click hide while picking).
+- Fixed most-used-first order chosen by us (not a usage count). Mouse first, then keyboard.
+  Search box at the top.
+- Advanced-only commands carry a small grey "Advanced" tag; their keys work only in Advanced
+  mode.
+- A key binding is any key alone or with Ctrl, Shift or Ctrl+Shift (no Alt). Each command can
+  have a main key and a second key.
+- Mouse bindings: rotate, pan and zoom can each be on left, middle or right drag, with optional
+  Ctrl/Shift.
+- **Strict conflicts:** each key or mouse combination is used by one action in the whole
+  program. Pressing a taken combination is refused with a plain message, e.g. "Ctrl+M is
+  already used by 'Measure'. Change that one first." The old key stays.
+- Fixed and not bindable: Esc, Enter, Tab.
+- Reset one action, and "Reset all to SimpleSim defaults".
+- New default keys: **T** = fold/unfold the work tree, **M** = fold/unfold the study manager
+  (neither works while typing in a box), and a few SolidWorks-like keys for common commands.
+- Current keys show everywhere: tooltips, toolbar menus, search bar results and the S box, and
+  they update when changed.
+- Mouse extras: Reverse wheel zoom; Zoom at cursor (on by default; off = zoom to the view
+  centre); speed sliders for rotate, pan and zoom from half to double speed (today's speed in
+  the middle), each with Reset.
+- **Print key list:** writes a simple HTML page of the current keys and opens it in the browser
+  for printing (no new dependency, no network).
+- **Profiles:** a drop-down at the top of the tab. Built-in: **SimpleSim** (today's keys plus
+  the new ones), **SolidWorks-like** (follows SolidWorks more closely where it differs, even if
+  it drops some of our extras), **Fusion-like** and **Ansys-like** (their mouse style plus their
+  keys for things SimpleSim also has: fit, views, undo, measure…; our own commands keep
+  SimpleSim keys unless they would clash). Each is built from that program's published default
+  shortcut and mouse lists; the sources are listed below. Built-in profiles are read-only
+  (editing one makes a copy). Users can save any number of named profiles, and rename or
+  delete their own. Switching while the user has their own changes asks: "Switching replaces
+  your changes. Save them as 'My keys' first?" [Save and switch] [Switch] [Cancel].
+- A profile may put rotate on plain left-drag. Then a click (with a small movement dead zone)
+  still picks faces, and a drag rotates.
+- First start (and once for anyone updating from 0.9.0): a one-time question "Which program
+  are you used to?" with the four profiles.
+- **Profile sources:** _(filled in by the profiles issue)_.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

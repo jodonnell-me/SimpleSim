@@ -3,12 +3,17 @@
 _Last updated: 2026-12-20_
 
 ## Now
-**M9 — 0.9.0 test release is ready** (version 0.9.0). The owner makes the git tag `v0.9.0` on
-the GitHub Releases page (and `v0.8.0` … `v0.3.1` if still missing); the Release workflow then
-builds the Windows zip (with Read me first.txt, the release notes, the Gmsh source, the update
-script and THIRD-PARTY-LICENSES.txt). Then **stop**: the owner tries 0.9.0 and sends a list of
-fixes. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in
-`docs/ROADMAP.md` M9 stays open.
+
+**0.9.1 — the owner's fix list from trying 0.9.0 (in progress).** All decisions were taken by
+the owner on 2026-12-20 and are recorded in `docs/UI.md` ("0.9.1 — owner decisions
+2026-12-20"); do not ask them again. GitHub milestone "0.9.1" (number 9): issues #268–#282, one per piece.
+`docs/ROADMAP.md`: 0.9.1 is these fixes only; load by equation, centrifugal load, local
+coordinate systems, cylindrical fixtures and the error estimate plot moved to 0.9.2. No git
+release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest" build.
+
+**M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
+list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
+M9 stays open.
 
 M9 was GitHub milestone "M9 Release 1.0" (number 6): issues #241–#252; PRs #240, #253 (in #255),
 #254–#259, #261–#266 (and this release PR). Owner decisions: open question 12 (2026-12-19), plus
@@ -36,10 +41,6 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
   restored project shows "Untitled*" in the title; the Recent list does not follow
   `SIMPLESIM_SETTINGS_DIR` (test-only setting); pins behind material on the kept side of a
   section are still drawn.
-
-**Next: 0.9.1** (docs/ROADMAP.md "After 0.9.0"): the owner's fix list from trying 0.9.0 comes
-first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and
-an error estimate plot. Before building, ask the owner multiple-choice questions.
 
 **README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
 download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the

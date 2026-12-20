@@ -40,6 +40,9 @@ Usage:
       default 11) or the hot spots (--count, default 5). Points in mm.
       Fields: von_mises (default), displacement, ux, uy, uz, sxx, syy, szz,
       sxy, syz, szx, p1, p2, p3, tresca, hoop, factor_of_safety
+      component:<displacement|stress>:<x|y|z|xy|yz|zx|radial|hoop|axial>[:<system id>]
+      prints the smallest and largest value of that component along a coordinate
+      system's axes (radial, hoop, axial: about its Z axis; default global axes)
   simplesim-cli section <file.ssim> <section name or number>
       lists the edges of a 2D shape (numbers for scripts)
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
@@ -510,7 +513,8 @@ fn cmd_results(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let solved = solve_study(&project, study)?;
     let mut text = format!("Study: {}\n", study.name);
     for q in &queries {
-        text += &results::query_text(&solved, field, count, q).map_err(CliError::Failed)?;
+        text +=
+            &results::query_text(&project, &solved, field, count, q).map_err(CliError::Failed)?;
     }
     out.write_all(text.as_bytes()).map_err(output_error)
 }
@@ -609,6 +613,28 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
                 "  {}: force ({fx:.6}, {fy:.6}, {fz:.6}), moment ({mx:.6}, {my:.6}, {mz:.6})",
                 x.name
             );
+            // In the fixture's own directions (issue #301).
+            match x.own {
+                Some(simplesim_core::run::OwnReaction::Axes { system, force }) => {
+                    let [a, b, c] = force;
+                    let _ = writeln!(
+                        text,
+                        "    along the axes of coordinate system {}: ({a:.6}, {b:.6}, {c:.6}) N",
+                        system.0
+                    );
+                }
+                Some(simplesim_core::run::OwnReaction::Cylindrical {
+                    radial,
+                    torque,
+                    axial,
+                }) => {
+                    let _ = writeln!(
+                        text,
+                        "    about its axis: radial {radial:.6} N, torque {torque:.6} N\u{b7}mm, axial {axial:.6} N"
+                    );
+                }
+                None => {}
+            }
         }
     }
     for line in results.checks.lines() {

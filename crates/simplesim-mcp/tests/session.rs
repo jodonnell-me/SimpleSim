@@ -508,6 +508,41 @@ fn a_cantilever_from_import_to_results() {
         c.fails("hot_spots", json!({"field": "nonsense"}))
             .contains("Unknown result")
     );
+    // Result components in a coordinate system (issue #301): with local x = world Y and
+    // local y = world -X (90 degrees about Z), the normal stress along local y is the
+    // world sxx at every node, so its smallest and largest values are the world x
+    // component's, to round-off.
+    let cs = c.ok(
+        "add_coordinate_system",
+        json!({"name": "Turned", "origin": {"x": 0, "y": 0, "z": 0, "unit": "mm"},
+               "angles": {"z": 90}}),
+    )["created"][0]
+        .as_u64()
+        .unwrap();
+    let world = c.ok("result_component", json!({"component": "x"}));
+    let turned = c.ok(
+        "result_component",
+        json!({"component": "y", "coordinate_system": cs}),
+    );
+    assert_eq!(turned["label"], "Normal stress along Y (in 'Turned')");
+    for key in ["min", "max"] {
+        let w = world[key]["value"]["value"].as_f64().unwrap();
+        let t = turned[key]["value"]["value"].as_f64().unwrap();
+        assert!(
+            (w - t).abs() <= 1e-9 * w.abs().max(1.0),
+            "{key}: {w} vs {t}"
+        );
+        assert_eq!(world[key]["value"]["unit"], "MPa");
+    }
+    assert!(
+        c.fails(
+            "result_component",
+            json!({"component": "xy", "quantity": "displacement"})
+        )
+        .contains("no shear")
+    );
+    // Take the coordinate system away again, so the undo steps below are unchanged.
+    c.ok("undo", json!({}));
 
     // The same numbers as the solver gives for the saved project (what `simplesim-cli
     // solve` prints).

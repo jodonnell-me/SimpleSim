@@ -163,6 +163,34 @@ the existing editors never save them back as something else); editors are #303/#
   `run::not_solved_yet`. A formula
   in a non-metric project is MPa; if the owner wants the formula in display units that needs a
   decision (it would change what the stored text means).
+**0.9.2 cylindrical fixture and local coordinate systems in the solver (#301).** The
+solver now solves `FixtureKind::Cylindrical { radial, tangential, axial }` (3D; refused in 2D
+as before) and forces / set movements along a local system (`ForceDirection::Vector { force,
+system }`, `FixtureKind::Displacement { .., system }`, 3D and 2D); their lines are gone from
+`run::not_solved_yet`. New solver module `local_axes` (private): `system_frame`, `to_world`,
+`cylinder_axis` (axis by `coords::round_faces_axis`, the first face's direction sets the
+signs), `add_cylindrical` (per node r̂·u, t̂·u = θ_rad·r, â·u through the nodal coordinate
+transformation of `constraints`: exact in skewed directions; the turn is the
+small-displacement linear rotation u = θ â × d, stated in the doc comment),
+`cylindrical_reaction`. API: `SolveInput::coordinate_systems: &[CoordinateSystem]` (new
+field; every literal sets it, `run_study` passes `&project.coordinate_systems`);
+`SolvedFields::support_own: Vec<Option<Point>>` (cylindrical [radial N, torque about the
+axis N·mm, axial N]; set movement along a system: force in its axes);
+`run::FixtureReaction::own: Option<run::OwnReaction>` with `OwnReaction::{Axes { system,
+force }, Cylindrical { radial, torque, axial }}`. Results: new core module
+`simplesim_core::result_components`: `component_in(&RunResults, &ResultComponent, &Frame) ->
+Result<Vec<f64>, String>` (per node; displacement u·a, stress aᵀσb; radial/hoop/axial about
+the frame's Z; on the axis the frame's X/Y stand in), `component_values(&Project,
+&RunResults, &ResultComponent)` (looks the frame up), `component_quantity`,
+`component_label(&ResultComponent, Option<&str>)` ("Hoop stress (in 'Bore')"),
+`tensor_component(&[f64; 6], a, b)`. Works on 3D and 2D results (they store world
+tensors). MCP: new tool `result_component` (quantity, component, coordinate_system, points;
+min/max over the nodes; points refused in axisymmetric studies) and `results_summary`
+reactions carry `own_directions`. CLI: `results … component:stress:hoop[:ID]` (smallest and
+largest) and `solve` prints reactions in their own directions. Benchmarks: docs/BENCHMARKS.md
+section 11 (`tests/cylindrical_lcs.rs`, bench case `cylindrical-lame`). Open: the app still
+has no editor or plot menu entry for these (#303/#304 and the results GUI builder use
+`component_values` / `component_label`); probes and path graphs stay in global axes (UI.md).
 **0.9.2 load by equation and centrifugal load, solver (#300).** The solver now solves
 pressures given by an equation, force per area (`LoadKind::ForcePerArea`, along the normal or
 a fixed direction, global or along a coordinate system's axes) and the centrifugal load

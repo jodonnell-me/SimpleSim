@@ -246,6 +246,7 @@ fn results() -> RunResults {
             name: "Wall".into(),
             force: [0.0, 0.0, 500.0],
             moment: [0.0; 3],
+            own: None,
         }],
         von_mises: vec![0.0, 10.0, 20.0, 30.0],
         yield_strength: Some(250.0),

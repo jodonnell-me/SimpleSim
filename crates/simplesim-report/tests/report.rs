@@ -9,7 +9,8 @@ use simplesim_core::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, DesignValues, LoadField, RowState,
 };
 use simplesim_core::report::ReportPlot;
-use simplesim_core::{DesignStudyId, Project};
+use simplesim_core::stress::FosCriterion;
+use simplesim_core::{DesignStudyId, DisplayUnits, MeshSize, Project};
 use simplesim_report::layout::{Page, layout};
 use simplesim_report::model::Picture;
 use simplesim_report::{Pictures, ReportInput, build, headless, pdf};
@@ -81,6 +82,8 @@ fn a_report_for_the_bracket_is_a_valid_pdf_with_the_expected_pages_and_text() {
         pictures,
         logo: None,
         date: "2026-12-20".into(),
+        criterion: FosCriterion::default(),
+        results_stale: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -158,6 +161,8 @@ fn the_report_without_results_or_pictures_still_has_the_set_up() {
         pictures: Pictures::default(),
         logo: None,
         date: "2026-12-20".into(),
+        criterion: FosCriterion::default(),
+        results_stale: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -207,6 +212,8 @@ fn a_design_study_table_and_graph_are_in_the_report() {
         pictures: Pictures::default(),
         logo: None,
         date: String::new(),
+        criterion: FosCriterion::default(),
+        results_stale: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -218,4 +225,112 @@ fn a_design_study_table_and_graph_are_in_the_report() {
         "the graph's title"
     );
     pdf::write_pdf(&document).unwrap();
+}
+
+fn gmsh_ready() -> bool {
+    if simplesim_mesh::is_available() {
+        return true;
+    }
+    if std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1") {
+        panic!("Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded");
+    }
+    eprintln!("SKIPPED: the Gmsh library is not available");
+    false
+}
+
+fn text_of(
+    project: &Project,
+    results: Option<&simplesim_core::run::RunResults>,
+    criterion: FosCriterion,
+    stale: bool,
+) -> String {
+    let document = build(&ReportInput {
+        project,
+        study: project.studies[0].id,
+        results,
+        pictures: Pictures::default(),
+        logo: None,
+        date: String::new(),
+        criterion,
+        results_stale: stale,
+    })
+    .unwrap();
+    all_text(&layout(&document))
+}
+
+#[test]
+fn the_factor_of_safety_names_and_uses_the_criterion_of_the_plots() {
+    if !gmsh_ready() {
+        return;
+    }
+    let project = bracket();
+    let results = headless::solve(&project, project.studies[0].id).unwrap();
+    let vm = text_of(&project, Some(&results), FosCriterion::VonMises, false);
+    let tresca = text_of(&project, Some(&results), FosCriterion::Tresca, false);
+    assert!(vm.contains("Factor of safety (von Mises)"), "{vm}");
+    assert!(tresca.contains("Factor of safety (Tresca)"), "{tresca}");
+    assert!(!tresca.contains("Factor of safety (von Mises)"));
+    // Tresca is the more cautious criterion: its smallest value differs.
+    let by = |c| {
+        simplesim_report::plot_stats(&project, &results, &ReportPlot::FactorOfSafety, c)
+            .unwrap()
+            .min
+    };
+    assert_ne!(by(FosCriterion::VonMises), by(FosCriterion::Tresca));
+}
+
+#[test]
+fn a_non_si_project_is_reported_in_its_display_units() {
+    let mut project = bracket();
+    project.display_units = DisplayUnits::Ips;
+    project.mesh_cells[0].settings.size = MeshSize::Value { size: 25.4 };
+    let study = project.studies[0].id;
+    let load = project.load_cells[0].loads[0].id;
+    project.design_studies.push(DesignStudy {
+        id: DesignStudyId(901),
+        name: "Sweep".into(),
+        study,
+        parameter: DesignParameter::Load {
+            load,
+            field: LoadField::Size,
+        },
+        values: DesignValues::List {
+            values: vec![4448.2215],
+        },
+        table: vec![DesignRow {
+            value: DesignValue::Number { value: 4448.2215 },
+            state: RowState::Done,
+            max_von_mises: Some(6.894757),
+            max_displacement: Some(2.54),
+            min_factor_of_safety: Some(2.0),
+            pass: Some(true),
+        }],
+    });
+    // The design table needs no results: 4448.2215 N is 1000 lbf.
+    let text = text_of(&project, None, FosCriterion::default(), false);
+    assert!(text.contains("Value (lbf)"), "{text}");
+    assert!(text.contains("1000"), "{text}");
+    assert!(!text.contains("4448"), "{text}");
+    assert!(text.contains("(psi)") && text.contains("(in)"));
+    assert!(!text.contains("200000") && text.contains("psi"), "{text}");
+    if !gmsh_ready() {
+        return;
+    }
+    let results = headless::solve(&project, study).unwrap();
+    let text = text_of(&project, Some(&results), FosCriterion::default(), false);
+    // 25.4 mm is 1 in; results are in in and psi.
+    assert!(
+        text.contains("Element size") && text.contains("1 in"),
+        "{text}"
+    );
+    assert!(text.contains("Displacement (in)") && text.contains("Von Mises stress (psi)"));
+    assert!(!text.contains("(MPa)") && !text.contains("(mm)"), "{text}");
+}
+
+#[test]
+fn out_of_date_results_say_so() {
+    let project = bracket();
+    let text = text_of(&project, None, FosCriterion::default(), true);
+    assert!(text.contains("Results are out of date"), "{text}");
+    assert!(!text.contains("no results yet"));
 }

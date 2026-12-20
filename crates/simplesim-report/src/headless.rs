@@ -85,6 +85,8 @@ pub fn write_text_only(
         pictures: Pictures::default(),
         logo,
         date: today(),
+        criterion: simplesim_core::stress::FosCriterion::default(),
+        results_stale: false,
     })?;
     write_pdf(&document)
 }

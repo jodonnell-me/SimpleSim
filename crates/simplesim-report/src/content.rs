@@ -48,6 +48,11 @@ pub struct ReportInput<'a> {
     pub logo: Option<Logo>,
     /// The date shown on the title page.
     pub date: String,
+    /// The factor-of-safety criterion of the plots (the app's choice; von Mises headless).
+    pub criterion: FosCriterion,
+    /// True when the study has results but they no longer match the study as it is now
+    /// (they are then not passed in `results`).
+    pub results_stale: bool,
 }
 
 /// The name of a plot, as in the Results tab.
@@ -105,6 +110,7 @@ pub fn plot_stats(
     project: &Project,
     results: &RunResults,
     plot: &ReportPlot,
+    criterion: FosCriterion,
 ) -> Result<PlotStat, String> {
     let units = project.display_units;
     let stress = |v: f64| units.to_display(Quantity::Stress, v);
@@ -156,7 +162,7 @@ pub fn plot_stats(
         ReportPlot::EquivalentStrain => with_unit(results.equivalent_strain(), ""),
         ReportPlot::FactorOfSafety => {
             let values = results
-                .factor_of_safety_by(FosCriterion::VonMises)
+                .factor_of_safety_by(criterion)
                 .map_err(|e| e.to_string())?;
             let (lo, hi) = range(
                 values
@@ -172,7 +178,7 @@ pub fn plot_stats(
                 }
             };
             Ok(PlotStat {
-                title: format!("{name} (von Mises)"),
+                title: format!("{name} ({})", criterion.short_name()),
                 min: cap(lo),
                 max: cap(hi),
             })
@@ -452,11 +458,15 @@ fn material_pairs(project: &Project, m: &Material) -> Vec<(String, String)> {
     out
 }
 
-fn dimension_text(d: &Dimension) -> String {
+fn dimension_text(d: &Dimension, units: simplesim_core::DisplayUnits) -> String {
     match d {
         Dimension::Solid3d => "3D solid".into(),
         Dimension::PlaneStress { thickness } => {
-            format!("2D plane stress, thickness {} mm", number(*thickness))
+            format!(
+                "2D plane stress, thickness {} {}",
+                number(units.to_display(Quantity::Length, *thickness)),
+                units.unit_label(Quantity::Length)
+            )
         }
         Dimension::PlaneStrain => "2D plane strain".into(),
         Dimension::Axisymmetric => "2D axisymmetric".into(),
@@ -481,28 +491,36 @@ fn all_fixtures(project: &Project) -> impl Iterator<Item = &Fixture> {
     project.fixture_cells.iter().flat_map(|c| c.fixtures.iter())
 }
 
-fn design_unit(project: &Project, p: &DesignParameter) -> &'static str {
+/// How the values of a design study are shown: the quantity they are converted with (none
+/// for rpm, g, degrees and the like) and the label that goes with them.
+fn design_value_unit(project: &Project, p: &DesignParameter) -> (Option<Quantity>, String) {
+    let units = project.display_units;
+    let q = |q: Quantity| (Some(q), units.unit_label(q).to_owned());
+    let plain = |t: &str| (None, t.to_owned());
     match p {
         DesignParameter::Load { load, field } => {
             if matches!(field, LoadField::AngularAcceleration) {
-                return "rad/s\u{b2}";
+                return plain("rad/s\u{b2}");
             }
             let kind = all_loads(project).find(|l| l.id == *load).map(|l| &l.kind);
             match kind {
-                Some(LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. }) => "MPa",
-                Some(LoadKind::Torque { .. }) => "N\u{b7}mm",
-                Some(LoadKind::Gravity { .. }) => "g",
-                Some(LoadKind::Centrifugal { .. }) => "rpm",
-                _ => "N",
+                Some(LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. }) => {
+                    q(Quantity::Stress)
+                }
+                Some(LoadKind::Torque { .. }) => q(Quantity::Moment),
+                Some(LoadKind::Gravity { .. }) => plain("g"),
+                Some(LoadKind::Centrifugal { .. }) => plain("rpm"),
+                _ => q(Quantity::Force),
             }
         }
         DesignParameter::Fixture { field, .. } => match field {
-            FixtureField::Stiffness => "N/mm\u{b3}",
-            FixtureField::Tangential => "deg",
-            _ => "mm",
+            // A stiffness per area has no display unit of its own here: it stays in N/mm\u{b3}.
+            FixtureField::Stiffness => plain("N/mm\u{b3}"),
+            FixtureField::Tangential => plain("deg"),
+            _ => q(Quantity::Length),
         },
-        DesignParameter::Material => "",
-        DesignParameter::MeshSize => "mm",
+        DesignParameter::Material => plain(""),
+        DesignParameter::MeshSize => q(Quantity::Length),
     }
 }
 
@@ -541,17 +559,18 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
     let units = project.display_units;
     let su = units.unit_label(Quantity::Stress);
     let lu = units.unit_label(Quantity::Length);
-    let unit = design_unit(project, &d.parameter);
+    let (value_quantity, unit) = design_value_unit(project, &d.parameter);
+    let convert_value = |v: f64| value_quantity.map_or(v, |q| units.to_display(q, v));
     let mut blocks = vec![
         Block::SubHeading(d.name.clone()),
         Block::Text(format!(
-            "{}, run over {} values (values in mm, N, MPa).",
+            "{}, run over {} values.",
             design_parameter_text(project, &d.parameter),
             d.table.len()
         )),
     ];
     let value_text = |row: &DesignRow| match row.value {
-        DesignValue::Number { value } => number(value),
+        DesignValue::Number { value } => number(convert_value(value)),
         DesignValue::Material { material } => project
             .material(material)
             .map_or("a material".into(), |m| m.name.clone()),
@@ -608,7 +627,7 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
         .filter(|r| r.state == RowState::Done)
         .filter_map(|r| match (r.value, r.max_von_mises) {
             (DesignValue::Number { value }, Some(vm)) => {
-                Some((value, units.to_display(Quantity::Stress, vm)))
+                Some((convert_value(value), units.to_display(Quantity::Stress, vm)))
             }
             _ => None,
         })
@@ -653,7 +672,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
         ("Project".to_owned(), project.name.clone()),
         ("Study".to_owned(), study.name.clone()),
         ("Study type".to_owned(), "Linear static stress".to_owned()),
-        ("Model".to_owned(), dimension_text(&study.dimension)),
+        (
+            "Model".to_owned(),
+            dimension_text(&study.dimension, project.display_units),
+        ),
         ("Units shown".to_owned(), units_text(project)),
     ];
     if let Some(part) = part {
@@ -759,7 +781,11 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                     "Element size".to_owned(),
                     match s.size {
                         simplesim_core::MeshSize::Auto => "chosen automatically".to_owned(),
-                        simplesim_core::MeshSize::Value { size } => format!("{} mm", number(size)),
+                        simplesim_core::MeshSize::Value { size } => format!(
+                            "{} {}",
+                            number(project.display_units.to_display(Quantity::Length, size)),
+                            project.display_units.unit_label(Quantity::Length)
+                        ),
                     },
                 ));
                 if !s.controls.is_empty() {
@@ -817,6 +843,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 ));
             }
         }
+        None if input.results_stale => blocks.push(Block::Text(
+            "Results are out of date \u{2014} run the study again to show its mesh.".into(),
+        )),
         None => blocks.push(Block::Text(
             "This study has not been run, so there is no mesh to show.".into(),
         )),
@@ -826,6 +855,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     blocks.push(Block::PageBreak);
     blocks.push(Block::Heading("Results".into()));
     match input.results {
+        None if input.results_stale => blocks.push(Block::Text(
+            "Results are out of date \u{2014} run the study again, then write the report again."
+                .into(),
+        )),
         None => blocks.push(Block::Text(
             "This study has no results yet. Run the study and write the report again.".into(),
         )),
@@ -852,7 +885,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             let mut stats = Vec::new();
             let mut left_out = Vec::new();
             for plot in &settings.plots {
-                match plot_stats(project, results, plot) {
+                match plot_stats(project, results, plot, input.criterion) {
                     Ok(s) => stats.push((*plot, s)),
                     Err(why) => left_out.push(format!("{}: {why}", plot_name(plot))),
                 }

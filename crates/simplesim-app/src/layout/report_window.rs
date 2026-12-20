@@ -71,6 +71,8 @@ impl SimpleSimApp {
             return;
         };
         let project = self.doc.project().clone();
+        let results_stale =
+            self.store.get(study).is_some() && !self.store.is_fresh(&project, study);
         let results = self
             .store
             .is_fresh(&project, study)
@@ -93,6 +95,7 @@ impl SimpleSimApp {
                 camera,
                 logo: logo.as_deref(),
                 criterion,
+                results_stale,
             });
             let _ = tx.send(answer);
             repaint.request_repaint();

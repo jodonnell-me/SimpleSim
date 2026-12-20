@@ -79,6 +79,8 @@ pub struct Request<'a> {
     pub logo: Option<&'a Path>,
     /// The factor-of-safety criterion of the plots.
     pub criterion: FosCriterion,
+    /// The study has results, but they no longer match it (they are not in `results`).
+    pub results_stale: bool,
 }
 
 /// A finished report and the notes to show the person (pictures left out and why).
@@ -260,6 +262,8 @@ pub fn write(req: &Request<'_>) -> Result<Written, String> {
         pictures,
         logo,
         date: simplesim_report::text::today(),
+        criterion: req.criterion,
+        results_stale: req.results_stale,
     };
     let document = simplesim_report::build(&input)?;
     let pdf = simplesim_report::write_pdf(&document)?;
@@ -304,6 +308,7 @@ pub fn run(
         camera: None,
         logo,
         criterion: FosCriterion::default(),
+        results_stale: false,
     })?;
     std::fs::write(out, &written.pdf)
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))?;
@@ -374,6 +379,7 @@ mod tests {
             camera: None,
             logo: None,
             criterion: FosCriterion::default(),
+            results_stale: false,
         })
         .unwrap();
         assert!(written.notes.is_empty(), "{:?}", written.notes);

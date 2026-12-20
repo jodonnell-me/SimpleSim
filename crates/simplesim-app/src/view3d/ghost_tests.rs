@@ -37,6 +37,7 @@ fn force(n: f64) -> LoadKind {
     LoadKind::Force {
         direction: ForceDirection::Vector {
             force: Vec3::new(0.0, 0.0, -n),
+            system: None,
         },
         distribution: ForceDistribution::Total,
     }

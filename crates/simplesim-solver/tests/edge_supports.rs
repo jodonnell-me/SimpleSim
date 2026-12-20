@@ -43,7 +43,9 @@ fn pressure(name: &str, face: FaceId, value: f64) -> Load {
             part: PART,
             faces: vec![face],
         },
-        kind: LoadKind::Pressure { value },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(value),
+        },
     }
 }
 
@@ -60,6 +62,7 @@ fn hold(x: bool, y: bool, z: bool) -> FixtureKind {
         x: v(x),
         y: v(y),
         z: v(z),
+        system: None,
     }
 }
 
@@ -196,6 +199,7 @@ fn a_set_movement_on_an_edge_moves_its_nodes_by_that_amount() {
                     x: None,
                     y: None,
                     z: Some(0.25),
+                    system: None,
                 },
             ),
         ],

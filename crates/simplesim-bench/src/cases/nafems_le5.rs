@@ -95,6 +95,7 @@ pub fn nafems_le5() -> Case {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(0.0, fy, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -164,7 +165,7 @@ mod tests {
         let (mut mx, mut net) = (0.0, 0.0);
         for (load, z) in c.loads.iter().zip([HALF_WEB, -HALF_WEB]) {
             if let LoadKind::Force {
-                direction: ForceDirection::Vector { force },
+                direction: ForceDirection::Vector { force, .. },
                 ..
             } = &load.kind
             {

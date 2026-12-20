@@ -106,7 +106,7 @@ pub fn lame_plane_strain() -> Case {
                     centre: [0.0, 0.0, l],
                     radius: a,
                 }],
-                kind: LoadKind::Pressure { value: p },
+                kind: LoadKind::Pressure { value: simplesim_core::Magnitude::Value(p) },
             }],
         }),
     }

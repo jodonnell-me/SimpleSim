@@ -57,3 +57,13 @@ open(sys.argv[1], 'wb').write(z)
 ```
 
 Run as `python3 make.py zlib_fixed.bin`. If `zlib_fixed_input()` changes, make the file again the same way.
+
+`format_v6_sample.ssim` is the record for file format version 6 (written once by SimpleSim
+0.9.1 code at format version 6, from `origin/main` just before version 7): project "Format 6
+sample", one part "Bracket" (two flat faces, one round face, one straight CAD edge), steel
+linked between 3D studies A and B. Study A: fixed support "Base", a set movement "Push" on
+the edge (X 0.1, Z -0.2 mm), pressure "Pressure" 0.5 MPa, force "Pull" (0, 0, -500) N.
+Study B: hinge "Pin", gravity "Weight", torque "Twist" 1000 N·mm. The test
+`format_v6_sample_opens_with_the_same_meaning` in `tests/format_v7.rs` keeps it opening and
+checks that every load and fixture is written the same after the migration. Never
+regenerate or edit it either.

@@ -58,8 +58,7 @@ pub fn cook() -> Case {
                 kind: FixtureKind::Displacement {
                     x: Some(0.0),
                     y: Some(0.0),
-                    z: None,
-                },
+                    z: None, system: None },
             },
             FixtureSpec {
                 name: "Bottom face (plane stress)".into(),
@@ -72,8 +71,7 @@ pub fn cook() -> Case {
             faces: vec![FacePick::plane([1.0, 0.0, 0.0], 48.0)],
             kind: LoadKind::Force {
                 direction: ForceDirection::Vector {
-                    force: Vec3::new(0.0, 1.0, 0.0),
-                },
+                    force: Vec3::new(0.0, 1.0, 0.0), system: None },
                 distribution: ForceDistribution::Total,
             },
         }],

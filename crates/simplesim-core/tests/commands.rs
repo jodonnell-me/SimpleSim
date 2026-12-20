@@ -158,7 +158,9 @@ fn every_command_undoes_and_redoes() {
             study: A,
             name: "Push".into(),
             target: faces_target(PART, 2),
-            kind: LoadKind::Pressure { value: 1.5 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.5),
+            },
         },
         Command::SetFaceGroupFaces {
             id: fg,
@@ -174,7 +176,9 @@ fn every_command_undoes_and_redoes() {
             id: load,
             name: "Push 2".into(),
             target: faces_target(PART, 3),
-            kind: LoadKind::Pressure { value: 2.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.0),
+            },
         },
         Command::SetSuppressed {
             id: fixture.0,
@@ -450,7 +454,9 @@ fn delete_names_every_user() {
         target: Target::FaceGroup {
             group: FaceGroupId(fg),
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     assert_refused(
@@ -557,7 +563,9 @@ fn link_copy_unlink() {
         study: A,
         name: "Push".into(),
         target: faces_target(PART, 2),
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     s.apply(Command::CopyCell {
@@ -790,7 +798,9 @@ fn every_variant() -> Vec<Command> {
             id: LoadId(1),
             name: "l".into(),
             target: Target::Body,
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         },
         Command::AddSection {
             name: "s".into(),
@@ -1145,7 +1155,9 @@ fn two_d_setup() -> (Session, SectionId, EdgeGroupId, StudyId) {
             section: sec,
             edges: vec![EdgeId(3)],
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     (s, sec, group, study)

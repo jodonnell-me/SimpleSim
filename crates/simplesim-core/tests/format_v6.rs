@@ -177,7 +177,7 @@ fn links_round_trip_through_a_file() {
 fn format_v5_sample_opens_with_the_stable_rule() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v5_sample.ssim");
     let p = file::open(&path).unwrap();
-    assert_eq!(FORMAT_VERSION, 6);
+    const { assert!(FORMAT_VERSION >= 6) };
     assert_eq!(p.format_version, FORMAT_VERSION);
     assert_eq!(p.name, "Format 5 sample");
     let ids: Vec<StudyId> = p.studies.iter().map(|s| s.id).collect();
@@ -239,7 +239,7 @@ fn a_version_5_project_json_gets_an_empty_list_then_the_rule() {
         w.finish().unwrap();
     }
     let p = file::from_bytes(&zipped).unwrap();
-    assert_eq!(p.format_version, 6);
+    assert_eq!(p.format_version, FORMAT_VERSION);
     assert_eq!(p.links, s.project().links);
 }
 

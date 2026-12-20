@@ -69,7 +69,9 @@ fn reimport_prints_the_report_and_saves_the_new_part() {
             study: StudyId(session.project().studies[0].id.0),
             name: "Pressure 1".into(),
             target: Target::Faces { part, faces: hole },
-            kind: simplesim_core::LoadKind::Pressure { value: 1.0 },
+            kind: simplesim_core::LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         })
         .unwrap();
     simplesim_core::file::save(session.project(), &project).unwrap();

@@ -10,6 +10,7 @@
 //! at a time (the tests do this).
 
 mod base64;
+mod format7;
 pub mod live;
 pub mod pipe;
 mod protocol;

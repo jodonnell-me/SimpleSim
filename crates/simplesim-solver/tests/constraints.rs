@@ -128,6 +128,7 @@ fn prescribed_displacement_end() {
                     x: Some(delta),
                     y: None,
                     z: None,
+                    system: None,
                 },
             ),
         ];
@@ -165,6 +166,7 @@ fn conflicting_prescribed_movement_is_refused() {
                 x: Some(0.1),
                 y: Some(0.2),
                 z: Some(0.0),
+                system: None,
             },
         ),
         support("Hold", PART, &[X0], FixtureKind::Fixed),
@@ -394,6 +396,7 @@ fn checks_ok_for_torque_and_prescribed_displacement() {
                 x: Some(0.05),
                 y: None,
                 z: None,
+                system: None,
             },
         ),
     ];

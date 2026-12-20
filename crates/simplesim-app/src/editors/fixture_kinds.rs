@@ -39,9 +39,15 @@ impl FixtureChoice {
     pub fn from_kind(kind: &FixtureKind) -> Option<Self> {
         match kind {
             FixtureKind::Hinge => Some(Self::Hinge),
+            // A movement along a local coordinate system has no editor yet (issue
+            // #303): opening it here would save it back along the global axes.
+            FixtureKind::Displacement {
+                system: Some(_), ..
+            } => None,
             FixtureKind::Displacement { .. } => Some(Self::Displacement),
             FixtureKind::Elastic { .. } => Some(Self::Elastic),
-            FixtureKind::Fixed | FixtureKind::Roller => None,
+            // The cylindrical fixture's editor comes with issue #304.
+            FixtureKind::Fixed | FixtureKind::Roller | FixtureKind::Cylindrical { .. } => None,
         }
     }
 
@@ -188,6 +194,7 @@ impl DisplacementFields {
             x: values[0],
             y: values[1],
             z: values[2],
+            system: None,
         })
     }
 
@@ -334,7 +341,7 @@ impl FixtureKindEditor {
             edges_note: None,
         };
         match &fixture.kind {
-            FixtureKind::Displacement { x, y, z } => {
+            FixtureKind::Displacement { x, y, z, .. } => {
                 editor.displacement = DisplacementFields::from_values(units, *x, *y, *z);
             }
             FixtureKind::Elastic { stiffness_per_area } => {
@@ -602,7 +609,7 @@ impl EdgeFixtureKindEditor {
             spring: SpringFields::default(),
         };
         match &fixture.kind {
-            FixtureKind::Displacement { x, y, z } => {
+            FixtureKind::Displacement { x, y, z, .. } => {
                 editor.displacement = DisplacementFields::from_values(units, *x, *y, *z);
             }
             FixtureKind::Elastic { stiffness_per_area } => {
@@ -792,6 +799,7 @@ mod tests {
                 x: Some(0.0),
                 y: None,
                 z: Some(-0.5),
+                system: None
             }
         );
     }

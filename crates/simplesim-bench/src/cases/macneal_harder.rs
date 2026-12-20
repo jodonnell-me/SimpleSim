@@ -56,7 +56,10 @@ fn tip_force(face: FacePick, force: Vec3) -> Vec<LoadSpec> {
         name: "Tip load".into(),
         faces: vec![face],
         kind: LoadKind::Force {
-            direction: ForceDirection::Vector { force },
+            direction: ForceDirection::Vector {
+                force,
+                system: None,
+            },
             distribution: ForceDistribution::Total,
         },
     }]
@@ -504,7 +507,9 @@ fn thick_cylinder(name: &str, nu: f64, gated: bool) -> Case {
             name: "Internal pressure".into(),
             faces: vec![FacePick::cylinder(a)],
             // Positive pressure pushes into the material, which is what a pressurised bore does.
-            kind: LoadKind::Pressure { value: p },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(p),
+            },
         }],
         measures: vec![Measure {
             name: "bore radial movement (UX)".into(),

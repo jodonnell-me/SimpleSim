@@ -111,7 +111,9 @@ fn setup() -> Setup {
             study,
             name: "Pressure 1".into(),
             target: faces(&[7]),
-            kind: LoadKind::Pressure { value: 2.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.0),
+            },
         })
         .unwrap()
         .created[0],

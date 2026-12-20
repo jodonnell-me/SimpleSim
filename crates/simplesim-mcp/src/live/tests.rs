@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 25] = [
+const ALLOWED: [&str; 28] = [
     "project_info",
     "app_status",
     "results_summary",
@@ -37,6 +37,9 @@ const ALLOWED: [&str; 25] = [
     "unlink_cell",
     "duplicate_study",
     "apply_command",
+    "add_coordinate_system",
+    "add_design_study",
+    "set_report_settings",
     "run_study",
     "withdraw_suggestion",
 ];
@@ -424,7 +427,7 @@ fn units_are_converted_at_the_edge_and_read_replies_carry_units() {
     let Command::AddLoad {
         kind:
             LoadKind::Force {
-                direction: ForceDirection::Vector { force },
+                direction: ForceDirection::Vector { force, .. },
                 ..
             },
         ..
@@ -915,6 +918,7 @@ fn add_fixture_with_edges_suggests_a_line_support() {
             end: Vec3::new(100.0, 0.0, 0.0),
             midpoint: Vec3::new(50.0, 0.0, 0.0),
             fingerprint: "e7".into(),
+            circle: None,
         },
         simplesim_core::PartEdge {
             id: simplesim_core::PartEdgeId(8),
@@ -924,6 +928,7 @@ fn add_fixture_with_edges_suggests_a_line_support() {
             end: Vec3::new(0.0, 20.0, 0.0),
             midpoint: Vec3::new(0.0, 10.0, 0.0),
             fingerprint: "e8".into(),
+            circle: None,
         },
     ];
     base.parts[0].edges = Arc::new(edges);
@@ -962,7 +967,7 @@ fn add_fixture_with_edges_suggests_a_line_support() {
             edges: vec![simplesim_core::PartEdgeId(7), simplesim_core::PartEdgeId(8)],
         }
     );
-    let simplesim_core::FixtureKind::Displacement { x, y, z } = kind else {
+    let simplesim_core::FixtureKind::Displacement { x, y, z, .. } = kind else {
         panic!("{kind:?}");
     };
     assert_eq!((*x, *y), (None, None));

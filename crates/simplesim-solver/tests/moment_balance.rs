@@ -270,7 +270,9 @@ fn a_reaction_left_out_of_the_sum_is_flagged() {
             part: PART,
             faces: vec![FaceId(6)],
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     };
     let r = run(&mesh, &steel(), &fixtures, &[press]);
     let m = moments_balance(&r.checks);

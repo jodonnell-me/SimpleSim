@@ -30,6 +30,7 @@ fn force(n: f64) -> LoadKind {
     LoadKind::Force {
         direction: ForceDirection::Vector {
             force: Vec3::new(0.0, 0.0, -n),
+            system: None,
         },
         distribution: ForceDistribution::Total,
     }
@@ -131,7 +132,8 @@ fn add_fixture_says_kind_and_faces() {
                 FixtureKind::Displacement {
                     x: Some(0.5),
                     y: None,
-                    z: Some(0.0)
+                    z: Some(0.0),
+                    system: None
                 },
                 faces(&[2])
             )]
@@ -211,11 +213,21 @@ fn add_load_says_value_direction_and_faces() {
         "Add load 'L': force 1000 N along -Z, on 1 face"
     );
     assert_eq!(
-        summary(&s, vec![add(LoadKind::Pressure { value: 2.0 })]),
+        summary(
+            &s,
+            vec![add(LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.0)
+            })]
+        ),
         "Add load 'L': pressure 2 MPa, on 1 face"
     );
     assert_eq!(
-        summary(&s, vec![add(LoadKind::Pressure { value: 0.0004 })]),
+        summary(
+            &s,
+            vec![add(LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(0.0004)
+            })]
+        ),
         "Add load 'L': pressure 4e-4 MPa, on 1 face"
     );
     let text = summary(
@@ -250,6 +262,7 @@ fn a_changed_load_says_old_to_new_in_display_units() {
     let turned = LoadKind::Force {
         direction: ForceDirection::Vector {
             force: Vec3::new(500.0, 0.0, 0.0),
+            system: None,
         },
         distribution: ForceDistribution::Total,
     };
@@ -286,7 +299,9 @@ fn inch_units_are_used_with_their_labels() {
                 study,
                 name: "P".into(),
                 target: faces(&[2]),
-                kind: LoadKind::Pressure { value: 2.0 },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(2.0)
+                },
             }]
         ),
         "Add load 'P': pressure 290.1 psi, on 1 face"
@@ -301,6 +316,7 @@ fn inch_units_are_used_with_their_labels() {
                 x: Some(25.4),
                 y: None,
                 z: None,
+                system: None,
             },
         }],
     );
@@ -585,6 +601,7 @@ fn a_small_real_change_is_never_hidden_behind_equal_looking_numbers() {
             x: Some(0.5),
             y: None,
             z: None,
+            system: None,
         },
     })
     .unwrap();
@@ -598,7 +615,8 @@ fn a_small_real_change_is_never_hidden_behind_equal_looking_numbers() {
                 kind: FixtureKind::Displacement {
                     x: Some(0.50004),
                     y: None,
-                    z: None
+                    z: None,
+                    system: None
                 },
             }]
         ),
@@ -699,6 +717,7 @@ fn a_change_of_how_a_force_is_shared_is_said() {
             kind: LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: Vec3::new(0.0, 0.0, -500.0),
+                    system: None,
                 },
                 distribution: ForceDistribution::PerFace,
             },

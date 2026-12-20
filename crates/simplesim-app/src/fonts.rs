@@ -23,9 +23,10 @@ pub fn definitions() -> FontDefinitions {
     fonts
         .font_data
         .insert("Hack".to_owned(), Arc::new(FontData::from_static(HACK)));
-    fonts
-        .families
-        .insert(FontFamily::Proportional, vec!["Roboto".to_owned()]);
+    fonts.families.insert(
+        FontFamily::Proportional,
+        vec!["Roboto".to_owned(), "Hack".to_owned()],
+    );
     fonts.families.insert(
         FontFamily::Monospace,
         vec!["Hack".to_owned(), "Roboto".to_owned()],

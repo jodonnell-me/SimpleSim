@@ -17,6 +17,7 @@ pub mod document;
 pub mod editors;
 pub mod export;
 pub mod fonts;
+pub mod glyphs;
 pub mod help;
 pub mod import;
 pub mod layout;

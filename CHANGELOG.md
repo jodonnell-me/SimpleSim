@@ -12,6 +12,11 @@ All notable user-visible changes. Newest first.
   and a searchable list of the third-party parts SimpleSim uses with their licences. The same
   list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
   "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
+- **High quality meshing about 9 times faster.** Gmsh now smooths only the badly shaped curved
+  elements, not all of them. A 475 000-unknown bracket meshes in about 5 s instead of 41 s.
+  Because the mesh is a little different, results with high quality elements can move slightly
+  (in the benchmarks by up to 0.8 %; every benchmark stays inside its accuracy band). Draft
+  meshes are not changed.
 - **Portable Windows zip, more complete.** The zip now holds "Read me first.txt" (how to start,
   where your settings and recovery copies are, how to update), the release notes, the Gmsh source
   code (`gmsh\gmsh-4.13.1-source.tgz`) and an update file for zip users. Double-click **Update

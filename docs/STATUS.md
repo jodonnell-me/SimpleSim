@@ -134,6 +134,10 @@ the existing editors never save them back as something else); editors are #303/#
   `spin_in_section` accepts. Opens as `Editor::Centrifugal` (not an edge editor);
   `section2d::draw_spin` draws the axis line (axisymmetric) or a curved arrow (plane).
   Tests solve both kinds of 2D example (needs Gmsh) through `run_study_2d`.
+  Hook `SIMPLESIM_EDITOR=centrifugal-2d` (= `SIMPLESIM_SECTION2D=spin`) on a 2D example gives
+  `docs/screenshots/0.9.2-centrifugal-2d.png` (plate-2d.ssim, plane) and
+  `0.9.2-centrifugal-2d-axisymmetric.png` (vessel-axisymmetric.ssim); a positive speed turns
+  counter-clockwise seen from the plane's +normal, checked in the picture.
 - `editors/cylindrical.rs`: `CylindricalEditor` (faces or face group; three `MoveRow`s Free /
   Fixed / Move by; radial and axial in display length, round the axis in degrees). New default
   radial Fixed, others Free. Round faces on one axis are checked as the core does.

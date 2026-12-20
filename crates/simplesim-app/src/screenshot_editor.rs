@@ -4,7 +4,7 @@
 //!
 //! The value is one of `hinge`, `displacement`, `elastic`, `torque`, `bearing`, `remote`,
 //! `pressure-equation` (a pressure `0.1 + 0.02*z` on the side faces, coloured by the formula),
-//! `centrifugal` (3000 rpm about the first round face's axis), `cylindrical` (the first round
+//! `centrifugal-2d` (the flat view of a 2D example with a 3000 rpm spin), `centrifugal` (3000 rpm about the first round face's axis), `cylindrical` (the first round
 //! face held radially and turned 5 degrees),
 //! `edge` (a set movement "no movement in Z" on an edge of the part, with the part's
 //! edges drawn for picking and that edge picked), `direction` (the material direction
@@ -309,6 +309,11 @@ fn run_panel(out: &Path, loaded: Loaded, which: &str) -> Result<(), String> {
 
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), String> {
+    // A spinning 2D study: the flat view with the centrifugal load's symbol (axisymmetric:
+    // the symmetry axis; plane: a curved arrow). Needs a project whose study is 2D.
+    if text.trim() == "centrifugal-2d" {
+        return crate::screenshot2d::run(out, loaded, "spin");
+    }
     if matches!(text.trim(), "orthotropic" | "freeparts") {
         return run_panel(out, loaded, text.trim());
     }

@@ -502,7 +502,12 @@ pub fn draw(
     }
     if editor.picks_edges() {
         super::face_box(project, editor.part, &mut editor.faces, ui);
-        part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
+        part_edges::draw_picked_titled(
+            ui,
+            &mut editor.edges,
+            editor.edges_note.as_deref(),
+            "Round edges",
+        );
     }
     click
 }

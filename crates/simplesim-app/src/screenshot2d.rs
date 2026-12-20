@@ -38,6 +38,9 @@ pub struct Spec {
     pub panel: bool,
     /// Add a fixed, a roller and a pressure on the edges and select the top edge.
     pub setup: bool,
+    /// Add a centrifugal load (3000 rpm, made by its editor) to the 2D study, so that its
+    /// symbol is drawn (`SIMPLESIM_EDITOR=centrifugal-2d`).
+    pub spin: bool,
 }
 
 /// Reads the hook's text, for example `axisym,panel`.
@@ -46,6 +49,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
         kind: StudyType::PlaneStress,
         panel: false,
         setup: false,
+        spin: false,
     };
     for word in text.split(',').map(|w| w.trim().to_ascii_lowercase()) {
         match word.as_str() {
@@ -54,6 +58,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             "axisym" | "axisymmetric" => spec.kind = StudyType::Axisymmetric,
             "panel" => spec.panel = true,
             "setup" => spec.setup = true,
+            "spin" => spec.spin = true,
             other => {
                 return Err(format!(
                     "'{other}' is not a 2D shape setting. Use stress, strain, axisym, panel or setup."
@@ -107,6 +112,19 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
             computed
         }
     };
+    if spec.spin {
+        let study = doc
+            .active_study()
+            .filter(|s| s.dimension.is_2d())
+            .ok_or("The project's active study is not a 2D study.")?
+            .clone();
+        let mut editor = crate::editors::CentrifugalEditor::new(doc.project(), &study);
+        editor.rpm = "3000".into();
+        let command = editor
+            .command(doc.project(), &study)?
+            .ok_or("The editor made no command.")?;
+        doc.apply(command).map_err(|e| e.to_string())?;
+    }
     let mut selected = std::collections::BTreeSet::new();
     if spec.setup && !spec.panel {
         selected = set_up_edges(&mut doc, &computed)?;
@@ -302,7 +320,8 @@ mod tests {
             Spec {
                 kind: StudyType::PlaneStress,
                 panel: false,
-                setup: false
+                setup: false,
+                spin: false
             }
         );
         assert_eq!(
@@ -310,7 +329,8 @@ mod tests {
             Spec {
                 kind: StudyType::Axisymmetric,
                 panel: true,
-                setup: false
+                setup: false,
+                spin: false
             }
         );
         assert!(parse("stress,setup").unwrap().setup);

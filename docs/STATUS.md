@@ -3,6 +3,44 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**M9 — 0.9.0 test release is ready** (version 0.9.0). The owner makes the git tag `v0.9.0` on
+the GitHub Releases page (and `v0.8.0` … `v0.3.1` if still missing); the Release workflow then
+builds the Windows zip (with Read me first.txt, the release notes, the Gmsh source, the update
+script and THIRD-PARTY-LICENSES.txt). Then **stop**: the owner tries 0.9.0 and sends a list of
+fixes. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in
+`docs/ROADMAP.md` M9 stays open.
+
+M9 was GitHub milestone "M9 Release 1.0" (number 6): issues #241–#252; PRs #240, #253 (in #255),
+#254–#259, #261–#266 (and this release PR). Owner decisions: open question 12 (2026-12-19), plus
+two asked during M9 (2026-12-20): Gmsh smooths only bad curved elements (about 9x faster high
+quality meshing; results move up to 0.8 % in the benchmarks, all in band; the full nightly passed
+first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
+- Polish: Plot menu fits the study, tooltips everywhere (#241/#242), negative hot spots (#243),
+  2D iso lines (#244), moment balance check (#245), section view details (#246).
+- Performance (#247): stage timings and a bit-for-bit compare tool (#257), faster ordering,
+  pattern and assembly with identical results (#259), faster curved-element smoothing (#263).
+- Autosave and crash recovery verified (#248/#262; hand checks `docs/RECOVERY_CHECKS.md`).
+- Portable zip with a Windows CI smoke test (#249/#264); About window, version in the title
+  bar, third-party licences, new font (#250/#265); README and release notes (#251/#266).
+- Checked by hand in the real window under Xvfb (release build of main): Start page with 8
+  examples and the version in the title, the bracket example with its tour, a run (1.6 s) with
+  the checks hover (forces, moments, solver accuracy with tick icons), Help → About SimpleSim,
+  the Plot menu of a 3D study, hot spots "Most negative values" (−12.2 MPa = the legend minimum),
+  and crash recovery (kill after autosave → restart → Restore brings back the set-up). Not tested
+  here (Windows only): the zip on a real Windows PC, `%APPDATA%`, Task Manager, the update script
+  downloading a real release.
+- Decisions taken by Claude during M9 (recorded for the owner): PRs whose only conflict was the
+  CHANGELOG were merged after a docs-only merge of main when the code had passed CI; the README
+  uses full GitHub links (the zip has no docs folder).
+- Open points for after 0.9.0: the licence list on the About page uses very small text; a
+  restored project shows "Untitled*" in the title; the Recent list does not follow
+  `SIMPLESIM_SETTINGS_DIR` (test-only setting); pins behind material on the kept side of a
+  section are still drawn.
+
+**Next: 0.9.1** (docs/ROADMAP.md "After 0.9.0"): the owner's fix list from trying 0.9.0 comes
+first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and
+an error estimate plot. Before building, ask the owner multiple-choice questions.
+
 **README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
 download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the
 end. `RELEASE-NOTES.md` is the plain-English 0.9.0 test-release note (what it does, what is new, the
@@ -39,9 +77,7 @@ folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the pro
 Autosave never writes over a copy it did not write itself (numbered name `…-<hash>-2.ssim`).
 Open: a restored project shows as "Untitled*" in the title.
 
-**M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
-the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
-builds the Windows download (now with the `examples` folder).
+**M8 — Examples and help** (version 0.8.0) is done.
 
 M8 was GitHub milestone "M8 Examples and help": issues #214–#220, #222, #227, #235; PRs #213,
 #221, #223–#226, #228–#234, #236, #237 (and the release PR). Owner decisions (open question 11,
@@ -151,23 +187,10 @@ remote cantilever F (L + d), a fixture left out of the sum flagged), the 2D tilt
 bench report does not record the moment imbalance (only the force balance), and the statics
 citation (Beer & Johnston) is from memory, to be checked.
 
-**Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
-verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
-comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner
-decisions 2026-12-19 (open question 12, `docs/UI.md` "M9"): polish = menus and hover texts,
-result extras (negative hot spots, 2D iso lines, moment balance check), 3D view details (pins
-under the section, mesh lines and cap on the cut face, 2D symmetry axis); citations wait.
-Performance: everyday models (up to ~500 000 unknowns) faster, best effort, on one core, results
-unchanged; no multi-core changes; no change for very big models. Zip: as now plus "Read me
-first.txt", release notes, Gmsh source inside, `THIRD-PARTY-LICENSES.txt` (made by a script) and
-an update script that asks "newest release or latest build" each time. Settings stay in
-`%APPDATA%\SimpleSim`. Recovery verified by automated tests plus a hand-check list (never-saved
-and saved projects; "Don't restore", clean close, no changes → no copy). About window in Help
-plus the version in the title bar. User-first README and plain-English release notes. Release
-0.9.0 first, then stop: the owner tries it and expects many things to work on after 0.9.0, so
-1.0.0 is not prepared now; it follows the owner's list of fixes. Performance note
-(2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
-the equations and stress recovery use one core and stay so for 1.0 (owner decision).
+**M9 — Release 1.0 (first part)** ended with the 0.9.0 test release (above). Owner
+decisions: open question 12. Performance note (2026-12-19): the solve (sparse Cholesky, faer)
+uses all cores; meshing (Gmsh), building the equations and stress recovery use one core (owner
+decision: no multi-core changes).
 
 Curved-element smoothing (owner decision 2026-12-20, #247 part 3, `simplesim_mesh` `volume.rs`
 and `section.rs`): Gmsh smooths only the bad curved (Tet10/Tri6) elements

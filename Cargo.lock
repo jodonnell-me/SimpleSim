@@ -3623,7 +3623,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simplesim-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-bench"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "approx",
  "serde",
@@ -3656,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-bridge"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "simplesim-core",
@@ -3665,7 +3665,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3678,7 +3678,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3690,7 +3690,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-mcp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "simplesim-core",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-mesh"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libloading",
  "simplesim-core",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "simplesim-solver"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "faer",
  "simplesim-core",

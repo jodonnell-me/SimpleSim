@@ -106,9 +106,13 @@ supports, loads and plots; a real line support first so NAFEMS LE10 matches the 
       (added in M8)
 
 ## M9 — Release 1.0
-- [ ] Polish pass, performance pass
-- [ ] Autosave and crash recovery verified (built early in 0.4.0; verify at M9)
-- [ ] Portable Windows zip, tagged v1.0
+The first part shipped as the 0.9.0 test release (owner decisions 2026-12-19, open question 12:
+polish chosen by the owner, speed on one core, recovery tests plus a hand-check list, a fuller
+zip with an update script, About window). The v1.0 tag waits until the owner has tried 0.9.0.
+- [x] Polish pass, performance pass
+- [x] Autosave and crash recovery verified (built early in 0.4.0; verified in 0.9.0)
+- [x] Portable Windows zip (0.9.0)
+- [ ] Tagged v1.0 (after the 0.9.x releases; owner decision)
 
 ## After 0.9.0: releases 0.9.1 to 0.9.6
 Owner decisions 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays); the old

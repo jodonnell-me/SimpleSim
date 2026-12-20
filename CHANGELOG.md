@@ -7,7 +7,7 @@ All notable user-visible changes. Newest first.
   "Error estimate (%)" (Results tab, under Mesh quality, and the Plot menu), drawn per element
   with the line "Estimated overall error: N %". When the overall error is above 5 % (Simple
   mode: above 10 %) the Results tab says "The mesh may be too coarse near the highlighted
-  faces (estimated error 12 %)." Pointing at it, or clicking it, highlights those faces (edges
+  faces (estimated error 12 %)." Pointing at it or at the button highlights those faces (edges
   in a 2D study) in the 3D view. The button "Refine the mesh here" adds a finer local mesh
   size on them (one undo step); run again to see the effect. A run from an older version
   says "Run again to see the error estimate." The estimate is a guide; it changes no result.

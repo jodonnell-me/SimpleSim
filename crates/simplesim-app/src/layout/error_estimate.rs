@@ -5,7 +5,7 @@
 //!
 //! The estimate is a guide only: it changes no result, and the tooltips say so.
 
-use egui::{Id, Label, RichText, Sense, Ui};
+use egui::{Label, RichText, Ui};
 
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
@@ -29,8 +29,8 @@ pub fn overall_line(app: &SimpleSimApp, ui: &mut Ui) {
     }
 }
 
-/// The hint and its button, when the rules say so for the current mode. Hovering or
-/// clicking the hint draws its faces (edges in 2D) in the 3D view.
+/// The hint and its button, when the rules say so for the current mode. Pointing at the hint
+/// or the button draws its faces (edges in 2D) in the 3D view.
 pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mode = app.settings.mode;
     let Some(overall) = app
@@ -51,28 +51,16 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     let dark = app.settings.dark;
-    let pinned_id = Id::NULL.with("error_hint_pinned");
-    let pinned = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(pinned_id))
-        .unwrap_or(false);
     let text = RichText::new(refine::hint_text(&hint)).color(attention_color(dark));
-    let label = ui
-        .add(Label::new(text).sense(Sense::click()))
-        .on_hover_text(format!(
-            "Click to keep the highlight on. {GUIDE_NOTE} The error is a guess from how \
-             much the stress jumps between elements."
-        ));
-    let mut keep = pinned;
-    if label.clicked() {
-        keep = !pinned;
-        ui.ctx().data_mut(|d| d.insert_temp(pinned_id, keep));
-    }
+    let label = ui.add(Label::new(text)).on_hover_text(format!(
+        "{GUIDE_NOTE} The error is a guess from how much the stress jumps between elements."
+    ));
     let button = ui.button("Refine the mesh here").on_hover_text(format!(
         "Adds a finer mesh size near the highlighted faces. Run the study again to see \
              the effect. You can undo it. {GUIDE_NOTE}"
     ));
-    if label.hovered() || button.hovered() || keep {
+    // The faces are tinted only while the pointer is on the hint or the button.
+    if label.hovered() || button.hovered() {
         app.results.show_hint_faces(ui.ctx().cumulative_frame_nr());
         ui.ctx().request_repaint();
     }

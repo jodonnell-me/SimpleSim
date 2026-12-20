@@ -311,7 +311,9 @@ pub fn draw_focus(
     );
     let screen = |i: usize| at(i).and_then(|p| to_screen(view_proj, area, p));
     for t in &shape.triangles {
-        if let (Some(a), Some(b), Some(c)) = (screen(t[0]), screen(t[1]), screen(t[2])) {
+        if let (Some(a), Some(b), Some(c)) = (screen(t[0]), screen(t[1]), screen(t[2]))
+            && faces_viewer(a, b, c)
+        {
             painter.add(egui::Shape::convex_polygon(
                 vec![a, b, c],
                 tint,
@@ -337,6 +339,14 @@ pub fn draw_focus(
             );
         }
     }
+}
+
+/// True if the triangle `a`, `b`, `c` (screen points, y down) faces the viewer: boundary
+/// triangles are listed counter-clockwise seen from outside, which gives a positive cross
+/// product on the y-down screen. The tint has no depth test, so triangles on the far side of
+/// the part, which would show through it, are left out.
+pub fn faces_viewer(a: Pos2, b: Pos2, c: Pos2) -> bool {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0.0
 }
 
 /// A line with an arrow head at `to`.
@@ -551,5 +561,15 @@ mod tests {
         let mid = middle(&shape, |i| nodes.get(i).copied()).unwrap();
         assert!((mid[0] - 1.0).abs() < 1e-12 && (mid[1] - 1.0).abs() < 1e-12);
         assert!(middle(&shape, |_| None).is_none());
+    }
+
+    #[test]
+    fn only_triangles_facing_the_viewer_are_tinted() {
+        let (a, b, c) = (pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0));
+        // Positive cross product on a y-down screen: seen from outside.
+        assert!(faces_viewer(a, b, c));
+        assert!(!faces_viewer(a, c, b));
+        // A triangle seen edge-on is not drawn.
+        assert!(!faces_viewer(a, b, pos2(20.0, 0.0)));
     }
 }

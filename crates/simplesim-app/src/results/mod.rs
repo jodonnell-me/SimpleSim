@@ -763,28 +763,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
             );
         }
         Freshness::Current => {
-            if app.results.results().is_some() {
-                let plot = app.results.plots().current();
-                let deform = app
-                    .view
-                    .shows_deformation()
-                    .then(|| plots::deform_label(app.view.deform_scale));
-                legend::draw(
-                    &painter,
-                    legend::bar_area(area),
-                    plot,
-                    &plots::legend_title(plot, app.results.criterion()),
-                    app.results.legend_range(),
-                    app.settings.color_map,
-                    dark,
-                    deform.as_deref(),
-                );
-            }
-            if app.settings.max_min_pins
-                && let Some(pins) = app.results.extremes()
-            {
-                maxmin::draw(&painter, area, &app.view, pins, dark);
-            }
+            // The face tints go first so the colour bar is drawn over them, not under.
             if let Some(focus) = &app.results.reactions().focus
                 && let Some(shape) = &focus.shape
             {
@@ -810,6 +789,28 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                     reactions::FLASH_SECONDS,
                     dark,
                 );
+            }
+            if app.results.results().is_some() {
+                let plot = app.results.plots().current();
+                let deform = app
+                    .view
+                    .shows_deformation()
+                    .then(|| plots::deform_label(app.view.deform_scale));
+                legend::draw(
+                    &painter,
+                    legend::bar_area(area),
+                    plot,
+                    &plots::legend_title(plot, app.results.criterion()),
+                    app.results.legend_range(),
+                    app.settings.color_map,
+                    dark,
+                    deform.as_deref(),
+                );
+            }
+            if app.settings.max_min_pins
+                && let Some(pins) = app.results.extremes()
+            {
+                maxmin::draw(&painter, area, &app.view, pins, dark);
             }
             if let Some(rank) = app.results.hot().pin
                 && let Ok(rows) = app.results.hot_rows()

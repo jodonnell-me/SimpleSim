@@ -41,6 +41,8 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
 first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and
 an error estimate plot. Before building, ask the owner multiple-choice questions.
 
+0.9.1 #276 (Results tab): new `results::groups` (`TOP_FOUR`, `PlotGroup` Stress/Displacement/Strain with `plots(dimension)` and `shown_in(mode)`, `cycle_order()`); `PlotCycle` now steps in `cycle_order` (von Mises, displacement, factor of safety, mesh quality, then the rest) and ticks mesh quality at first. `Plot::MeshQuality` is no longer advanced (Simple mode shows it in the tab, Plot menu, search and S box). The tab (`layout::results_tab`) draws ◀ ▶ before the plot name, the top four (criterion under factor of safety, poor-element count under mesh quality), then folded groups; Simple mode: Displacement group plus "More in Advanced mode". `layout::results_extra` sections Notes, Reactions, Hot spots start folded (Picked points open; folding is not remembered); `open_all_sections(ctx)` opens them for tests and the screenshot hook (`SIMPLESIM_RESULTS_TAB=…,open` and `…,advanced`). Pictures `docs/screenshots/0.9.1-results-tab-{simple,advanced}.png`. No file-format change. Simple mode shows no stress group at all (spec), so the 2D-only hoop/u/v stress plots are ticked only through the Plot menu there.
+
 **README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
 download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the
 end. `RELEASE-NOTES.md` is the plain-English 0.9.0 test-release note (what it does, what is new, the

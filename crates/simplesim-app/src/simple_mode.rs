@@ -2,7 +2,7 @@
 //!
 //! Simple mode hides the advanced supports and loads (hinge, prescribed displacement,
 //! elastic support, torque, bearing, remote load) and the advanced plots (principal
-//! stresses, Tresca, every strain plot, mesh quality). One place decides:
+//! stresses, Tresca, the stress components, every strain plot; mesh quality shows in both modes). One place decides:
 //! [`Action::is_advanced`](crate::actions::Action::is_advanced) and
 //! [`Plot::is_advanced`](crate::results::Plot::is_advanced). Items already in a project
 //! always show in the work tree and the study manager and can be edited, run and saved in
@@ -125,7 +125,12 @@ mod tests {
     fn the_plot_menu_in_simple_mode_has_no_advanced_plots() {
         let items = menu("Plot");
         let simple = labels(&visible_items(&items, UiMode::Simple));
-        for kept in ["Von Mises stress", "Displacement", "Factor of safety"] {
+        for kept in [
+            "Von Mises stress",
+            "Displacement",
+            "Factor of safety",
+            "Mesh quality",
+        ] {
             assert!(simple.contains(&kept), "{kept} missing: {simple:?}");
         }
         for item in &items {
@@ -141,7 +146,6 @@ mod tests {
             "Principal stress P1",
             "Principal stress P2",
             "Principal stress P3",
-            "Mesh quality",
         ] {
             assert!(!simple.contains(&hidden), "{hidden} shown in Simple mode");
             let all = labels(&visible_items(&items, UiMode::Advanced));
@@ -167,6 +171,22 @@ mod tests {
         assert!(simple.iter().all(|p| !p.is_advanced()));
         assert!(simple.contains(&Plot::VonMises) && simple.contains(&Plot::StressU));
         assert!(!simple.contains(&Plot::Tresca));
+        // Mesh quality is one of the four fixed plots, so Simple mode has it too.
+        assert!(simple.contains(&Plot::MeshQuality));
+        assert!(Action::PlotMeshQuality.shown_in(UiMode::Simple));
+    }
+
+    #[test]
+    fn simple_mode_can_step_through_all_four_fixed_plots() {
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        app.settings.mode = UiMode::Simple;
+        let available = visible_plots(UiMode::Simple, &Plot::ALL);
+        let mut seen = vec![app.results.plots().current()];
+        for _ in 0..3 {
+            app.results.step(true, &available);
+            seen.push(app.results.plots().current());
+        }
+        assert_eq!(seen, crate::results::groups::TOP_FOUR.to_vec());
     }
 
     #[test]

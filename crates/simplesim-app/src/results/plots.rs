@@ -200,8 +200,8 @@ impl Plot {
         }
     }
 
-    /// True for the plots that Simple mode hides: principal stresses P1 to P3, Tresca, every
-    /// strain plot and mesh quality. Advanced mode shows them all. One place decides this;
+    /// True for the plots that Simple mode hides: principal stresses P1 to P3, Tresca, the stress
+    /// components and every strain plot. Advanced mode shows them all. One place decides this;
     /// every menu asks it (through `Action::is_advanced` or directly).
     pub fn is_advanced(self) -> bool {
         matches!(
@@ -210,7 +210,6 @@ impl Plot {
                 | Plot::PrincipalP2
                 | Plot::PrincipalP3
                 | Plot::Tresca
-                | Plot::MeshQuality
                 | Plot::StressX
                 | Plot::StressY
                 | Plot::StressZ

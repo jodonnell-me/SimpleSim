@@ -30,7 +30,7 @@ use simplesim_core::{Dimension, Project, StudyId};
 
 use crate::results::plots::{self, Plot, PlotData};
 use crate::results::{ResultsStore, Shape, Spin};
-use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, ViewState};
+use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, StandardView, ViewState};
 
 pub use camera::LinkedCameras;
 pub use probe::Reading;
@@ -259,6 +259,8 @@ pub struct CompareState {
     /// The deformed-shape scale every pane uses.
     pub deform_scale: f64,
     probe: Option<CompareProbe>,
+    /// "Smooth view changes" and the window's clock (seconds), set each frame by the app.
+    motion: (bool, f64),
 }
 
 impl Default for CompareState {
@@ -273,6 +275,7 @@ impl Default for CompareState {
             fit_pending: false,
             shared_range: None,
             deform_scale: 1.0,
+            motion: (false, 0.0),
             probe: None,
         }
     }
@@ -511,7 +514,9 @@ impl CompareState {
     /// Fits the shared 3D camera round every 3D pane, and each flat 2D pane face-on round
     /// its own shape: on entering, after a tick change, after F, or when a pane first has
     /// results. `aspects` are the panes' width / height, in pane order.
-    pub fn fit_cameras(&mut self, aspects: &[f32]) {
+    /// Then starts or moves along a glide of the shared camera; returns true while it
+    /// glides (draw again).
+    pub fn fit_cameras(&mut self, aspects: &[f32]) -> bool {
         if self.fit_pending {
             self.cameras.shared_fitted = false;
             self.cameras.forget_flat();
@@ -537,6 +542,34 @@ impl CompareState {
                 self.cameras.fit_flat(pane.study, dir, bounds, *aspect);
             }
         }
+        let (smooth, now) = self.motion;
+        self.cameras.advance_glide(now, smooth)
+    }
+
+    /// Stops the panes' glide at once (a click or drag in a pane).
+    pub fn stop_glide(&mut self) {
+        let cameras = &mut self.cameras;
+        cameras.glide.stop(&mut cameras.shared);
+    }
+
+    /// Sets "Smooth view changes" and the window's clock (seconds) for this frame. Called
+    /// by the app every frame.
+    pub fn set_motion(&mut self, smooth: bool, now: f64) {
+        self.motion = (smooth, now);
+    }
+
+    /// F (or Fit) in Compare: fits every pane again; the 3D panes glide there together
+    /// when "Smooth view changes" is on (flat 2D panes are fitted at once).
+    pub fn glide_to_fit(&mut self) {
+        self.cameras.begin_glide();
+        self.fit_pending = true;
+    }
+
+    /// Ctrl+1 to Ctrl+7 in Compare: the 3D panes turn to a standard view and every pane is
+    /// fitted again; the 3D panes glide there together when "Smooth view changes" is on.
+    pub fn show_view(&mut self, view: StandardView) {
+        self.cameras.show_view(view);
+        self.fit_pending = true;
     }
 
     /// Gives each pane's view its camera from the linked cameras (before drawing it).

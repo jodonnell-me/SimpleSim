@@ -323,7 +323,9 @@ pub(crate) fn pin_and_turn(app: &mut SimpleSimApp, rank: usize) {
     app.results.hot_mut().pin = Some(rank);
     // A flat 2D view stays face-on: only the target moves.
     let normal = if app.view.flat { None } else { normal };
-    hot_spots::turn_to(&mut app.view.camera, point, normal);
+    // "Fly to": glides there when "Smooth view changes" is on.
+    app.view
+        .glide_with(|camera| hot_spots::turn_to(camera, point, normal));
 }
 
 /// A short name of a plot for a section title.

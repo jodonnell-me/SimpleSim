@@ -1,5 +1,5 @@
 //! The Settings window (quick-access gear): choices that are kept for the person, not for
-//! the project. Two tabs: "General" ("Show tooltips") and "Keys and mouse"
+//! the project. Two tabs: "General" ("Show tooltips", "Smooth view changes") and "Keys and mouse"
 //! (`layout::keys_tab`).
 
 use egui::{Context, Id, Window};
@@ -8,6 +8,8 @@ use crate::app::SimpleSimApp;
 
 /// Text of the tooltips switch.
 pub const SHOW_TOOLTIPS: &str = "Show tooltips";
+/// Text of the smooth view changes switch.
+pub const SMOOTH_VIEW_CHANGES: &str = "Smooth view changes";
 /// Name of the first tab.
 pub const GENERAL_TAB: &str = "General";
 /// Name of the keys tab.
@@ -72,6 +74,16 @@ fn general(app: &mut SimpleSimApp, ui: &mut egui::Ui) {
         egui::RichText::new(
             "A tooltip is the short text that appears when the pointer rests on a \
              button. F1 over a button still opens its help page.",
+        )
+        .weak()
+        .size(11.0),
+    );
+    ui.add_space(6.0);
+    ui.checkbox(&mut app.settings.smooth_view_changes, SMOOTH_VIEW_CHANGES);
+    ui.label(
+        egui::RichText::new(
+            "The view turns and zooms to a new view in about a third of a second \
+             (view cube, Ctrl+1 to Ctrl+7, F). Off: it jumps there at once.",
         )
         .weak()
         .size(11.0),

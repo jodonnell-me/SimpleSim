@@ -385,7 +385,7 @@ fn heads_up(app: &mut SimpleSimApp, ui: &mut Ui) {
         RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
     ));
     if ui_help::meta(ui, fit, ids::HU_FIT).clicked() {
-        app.view.zoom_to_fit();
+        app.view.glide_to_fit();
     }
     let pins_hint = if app.settings.max_min_pins {
         "Max/min: hide the highest and lowest value pins."

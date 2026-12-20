@@ -62,8 +62,12 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) -> Option<Rect> {
             (rect, event)
         });
     let (rect, event) = shown.inner;
+    if event.pressed {
+        app.view.stop_glide();
+    }
     if let Some(pick) = event.clicked {
-        app.view.camera.rot = view_rotation(pick.direction());
+        // Turn to the place and zoom to fit, gliding when "Smooth view changes" is on.
+        app.view.look_from(view_rotation(pick.direction()));
         app.status_note = format!("View: {}", pick.label());
     }
     Some(rect)
@@ -159,6 +163,48 @@ mod tests {
         assert!(app.status_note.is_empty(), "a drag picked a place");
         let right = app.view.camera.rot * glam::Vec3::X;
         assert!(right.z.abs() < 1e-5, "the drag rolled the view");
+    }
+
+    #[test]
+    fn pressing_or_dragging_the_cube_stops_a_glide_where_it_is() {
+        let ctx = Context::default();
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let mut time = 0.0;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, &mut time, vec![]);
+        }
+        let bounds = Some((glam::Vec3::ZERO, 20.0));
+        // A glide to the bottom view under way (the view is drawn by hand here).
+        app.view.set_motion(true, time);
+        app.view.update_camera(bounds, 1.3);
+        app.view.show_view(crate::view3d::StandardView::Bottom);
+        app.view.update_camera(bounds, 1.3);
+        app.view.set_motion(true, time + 0.1);
+        app.view.update_camera(bounds, 1.3);
+        assert!(app.view.gliding());
+        let centre = rect(AREA).center();
+        let down = Event::PointerButton {
+            pos: centre,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&ctx, &mut app, &mut time, vec![Event::PointerMoved(centre)]);
+        frame(&ctx, &mut app, &mut time, vec![down]);
+        assert!(!app.view.gliding(), "the press did not stop the glide");
+        frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![Event::PointerMoved(centre + vec2(-15.0, 4.0))],
+        );
+        let dragged = app.view.camera;
+        app.view.set_motion(true, time + 1.0);
+        app.view.update_camera(bounds, 1.3);
+        assert_eq!(
+            app.view.camera.rot, dragged.rot,
+            "the glide took over again"
+        );
     }
 
     #[test]

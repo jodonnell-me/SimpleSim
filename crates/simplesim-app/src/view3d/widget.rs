@@ -92,6 +92,7 @@ impl ViewState {
         // A different part: look at it from the isometric view.
         let shown = input.part.map(|(id, _)| id);
         if shown.is_some() && shown != self.gpu.shown_part {
+            self.stop_glide();
             self.camera.set_view(StandardView::Isometric);
             self.zoom_to_fit();
         }
@@ -199,17 +200,14 @@ impl ViewState {
             self.gpu.cut_key = Some(cut_key);
         }
 
-        if self.fit_requested() {
-            let bounds = match (&self.gpu.results_surface, input.part) {
-                (Some(s), _) => s.bounds(),
-                (None, Some((_, p))) => Some((p.center, p.radius)),
-                (None, None) => None,
-            };
-            if let Some((center, radius)) = bounds {
-                self.camera.fit(center, radius, aspect);
-                self.fit_done();
-            }
-        }
+        // The bounds are only worked out when a fit was asked for.
+        let bounds = match (&self.gpu.results_surface, input.part) {
+            _ if !self.fit_requested() => None,
+            (Some(s), _) => s.bounds(),
+            (None, Some((_, p))) => Some((p.center, p.radius)),
+            (None, None) => None,
+        };
+        self.update_camera(bounds, aspect);
 
         let contour = self.results.as_ref().map(|r| ContourParams {
             min: r.range[0] as f32,
@@ -226,6 +224,15 @@ impl ViewState {
             input.dark,
         )
     }
+}
+
+/// True when the person acts on the view this frame: a mouse button pressed on it (a
+/// click or the start of a drag, any button) or the wheel or a pinch over it.
+pub(crate) fn stops_glide(response: &Response, ui: &Ui) -> bool {
+    let pressed = response.is_pointer_button_down_on() || response.dragged();
+    let wheel = response.hovered()
+        && ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.zoom_delta() != 1.0);
+    pressed || wheel
 }
 
 /// Draws the 3D view into `rect` and handles the mouse and keyboard.
@@ -249,6 +256,12 @@ pub fn show(
             -(p.y - rect.center().y) / (rect.height() * 0.5),
         )
     };
+
+    // Any click or drag in the view (or the wheel over it) stops a glide at once: the
+    // camera stays where it is shown and the hand takes over from there.
+    if stops_glide(&response, ui) {
+        view.stop_glide();
+    }
 
     // Camera: the mouse controls come from the binding table (`crate::keys`).
     let controls = &view.controls;
@@ -375,6 +388,10 @@ pub fn show(
             FontId::proportional(16.0),
             Color32::from_rgb(200, 60, 60),
         );
+        // Nothing is drawn, but the camera still takes the changes asked for.
+        if view.update_camera(None, aspect) {
+            ui.ctx().request_repaint();
+        }
         return response;
     };
     let mut renderer = view
@@ -383,6 +400,9 @@ pub fn show(
         .take()
         .unwrap_or_else(|| Renderer::new(&rs.device));
     let uniforms = view.prepare(&rs.device, &mut renderer, input, aspect);
+    if view.gliding() {
+        ui.ctx().request_repaint();
+    }
     let ppp = ui.ctx().pixels_per_point();
     let size = [
         (rect.width() * ppp).round() as u32,

@@ -2,9 +2,12 @@
 
 use crate::solve::{SolveError, SolveInput, SolvedFields};
 use simplesim_core::run::{
-    FeMesh, FixtureReaction, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash,
+    FeMesh, FixtureReaction, OwnReaction, PlaneFrame, Point, RunControl, RunResults, Stage,
+    study_inputs_hash,
 };
-use simplesim_core::{LoadKind, MeshSettings, Part, Project, Section, SpinAxis, StudyId};
+use simplesim_core::{
+    FixtureKind, LoadKind, MeshSettings, Part, Project, Section, SpinAxis, StudyId,
+};
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
@@ -262,6 +265,7 @@ fn run_with(
         applied_total,
         support_reactions,
         support_moments,
+        support_own,
         checks,
         ..
     } = fields;
@@ -275,12 +279,14 @@ fn run_with(
     let reactions = fixtures
         .iter()
         .zip(support_reactions.iter().zip(&support_moments))
-        .filter(|(fx, _)| !fx.suppressed)
-        .map(|(fx, (force, moment))| FixtureReaction {
+        .zip(support_own.iter().copied().chain(std::iter::repeat(None)))
+        .filter(|((fx, _), _)| !fx.suppressed)
+        .map(|((fx, (force, moment)), own)| FixtureReaction {
             fixture: fx.id,
             name: fx.name.clone(),
             force: *force,
             moment: *moment,
+            own: own_reaction(&fx.kind, own),
         })
         .collect();
     control.update(|p| {
@@ -307,4 +313,64 @@ fn run_with(
         solve_seconds,
         error_estimate,
     })
+}
+
+/// The fixture's reaction in its own directions from the solver's `support_own` entry
+/// (see `SolvedFields::support_own`).
+fn own_reaction(kind: &FixtureKind, own: Option<Point>) -> Option<OwnReaction> {
+    let own = own?;
+    match kind {
+        FixtureKind::Displacement {
+            system: Some(system),
+            ..
+        } => Some(OwnReaction::Axes {
+            system: *system,
+            force: own,
+        }),
+        FixtureKind::Cylindrical { .. } => Some(OwnReaction::Cylindrical {
+            radial: own[0],
+            torque: own[1],
+            axial: own[2],
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod own_reaction_tests {
+    use super::*;
+    use simplesim_core::{CsId, Movement};
+
+    #[test]
+    fn own_directions_follow_the_fixture_kind() {
+        let v = Some([1.0, 2.0, 3.0]);
+        let set = FixtureKind::Displacement {
+            x: Some(0.0),
+            y: None,
+            z: None,
+            system: Some(CsId(4)),
+        };
+        assert_eq!(
+            own_reaction(&set, v),
+            Some(OwnReaction::Axes {
+                system: CsId(4),
+                force: [1.0, 2.0, 3.0]
+            })
+        );
+        let cyl = FixtureKind::Cylindrical {
+            radial: Movement::Fixed,
+            tangential: Movement::Free,
+            axial: Movement::Free,
+        };
+        assert_eq!(
+            own_reaction(&cyl, v),
+            Some(OwnReaction::Cylindrical {
+                radial: 1.0,
+                torque: 2.0,
+                axial: 3.0
+            })
+        );
+        assert_eq!(own_reaction(&FixtureKind::Fixed, v), None);
+        assert_eq!(own_reaction(&cyl, None), None);
+    }
 }

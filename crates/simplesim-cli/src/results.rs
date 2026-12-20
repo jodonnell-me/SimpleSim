@@ -2,8 +2,10 @@
 //! along a path, the section forces between two points or the hot spots (issue #156).
 //! Views only: the project file is not changed. Units: mm, N, N·mm, MPa.
 
+use simplesim_core::Project;
 use simplesim_core::hot_spots::{Extreme, hot_spots};
 use simplesim_core::model::Dimension;
+use simplesim_core::report::{Component, ComponentQuantity, ResultComponent};
 use simplesim_core::results_sampling::{
     PathSpec, PointValue, ResultField, sample_path, sample_points,
 };
@@ -22,6 +24,52 @@ pub(crate) enum Query {
     Section(Point, Point),
     /// `hot-spots`.
     HotSpots,
+    /// `component:QUANTITY:COMPONENT[:SYSTEM]`: the smallest and largest value of a
+    /// displacement or stress component along a coordinate system's axes, or radial /
+    /// hoop / axial about its Z axis (issue #301), e.g. `component:stress:hoop:2`.
+    Component(ResultComponent),
+}
+
+/// Reads `QUANTITY:COMPONENT[:SYSTEM]` of a `component:` query.
+fn parse_component(rest: &str) -> Result<ResultComponent, String> {
+    let usage = "component: needs a quantity, a component and optionally a coordinate system \
+                 id, e.g. component:stress:hoop or component:displacement:x:2. Quantities: \
+                 displacement, stress; components: x, y, z, xy, yz, zx, radial, hoop, axial.";
+    let parts: Vec<&str> = rest.split(':').collect();
+    let (q, c, system) = match parts.as_slice() {
+        [q, c] => (*q, *c, None),
+        [q, c, id] => {
+            let id = id.trim().parse::<u64>().map_err(|_| usage.to_string())?;
+            (*q, *c, Some(simplesim_core::CsId(id)))
+        }
+        _ => return Err(usage.into()),
+    };
+    let quantity = match q {
+        "displacement" => ComponentQuantity::Displacement,
+        "stress" => ComponentQuantity::Stress,
+        _ => return Err(usage.into()),
+    };
+    let component = match c {
+        "x" => Component::X,
+        "y" => Component::Y,
+        "z" => Component::Z,
+        "xy" => Component::Xy,
+        "yz" => Component::Yz,
+        "zx" => Component::Zx,
+        "radial" => Component::Radial,
+        "hoop" => Component::Hoop,
+        "axial" => Component::Axial,
+        _ => return Err(usage.into()),
+    };
+    let rc = ResultComponent {
+        quantity,
+        component,
+        system,
+    };
+    match rc.problem() {
+        Some(why) => Err(format!("This component cannot be shown: {why}.")),
+        None => Ok(rc),
+    }
 }
 
 fn parse_point(text: &str) -> Result<Point, String> {
@@ -45,6 +93,9 @@ impl Query {
     pub(crate) fn parse(word: &str) -> Result<Self, String> {
         if word == "hot-spots" {
             return Ok(Self::HotSpots);
+        }
+        if let Some(rest) = word.strip_prefix("component:") {
+            return parse_component(rest).map(Self::Component);
         }
         let (kind, rest) = word.split_once(':').ok_or_else(|| {
             format!(
@@ -102,6 +153,7 @@ fn point_text(p: Point) -> String {
 
 /// The text the `results` command prints for one query.
 pub(crate) fn query_text(
+    project: &Project,
     results: &RunResults,
     field: ResultField,
     count: Option<usize>,
@@ -193,6 +245,42 @@ pub(crate) fn query_text(
                         let _ =
                             writeln!(text, "{:.4}\tthe cut does not cross the part", s.distance);
                     }
+                }
+            }
+        }
+        Query::Component(rc) => {
+            use simplesim_core::result_components::{component_label, component_values};
+            let values = component_values(project, results, rc)?;
+            let name = rc
+                .system
+                .and_then(|id| project.coordinate_system(id))
+                .map(|c| c.name.as_str());
+            let unit = match rc.quantity {
+                ComponentQuantity::Displacement => "mm",
+                ComponentQuantity::Stress => "MPa",
+            };
+            let label = component_label(rc, name);
+            let pick = |largest: bool| {
+                values
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.is_finite())
+                    .reduce(|a, b| {
+                        if (largest && b.1 > a.1) || (!largest && b.1 < a.1) {
+                            b
+                        } else {
+                            a
+                        }
+                    })
+            };
+            let _ = writeln!(text, "{label}");
+            for (word, largest) in [("Smallest", false), ("Largest", true)] {
+                if let Some((i, v)) = pick(largest) {
+                    let _ = writeln!(
+                        text,
+                        "{word}: {v:.6e} {unit} at {}",
+                        point_text(results.mesh.nodes[i])
+                    );
                 }
             }
         }

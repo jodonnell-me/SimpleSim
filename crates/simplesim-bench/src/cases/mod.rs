@@ -5,6 +5,7 @@
 mod bar;
 mod cantilever;
 mod cook;
+mod cylindrical;
 mod elastic;
 mod gravity_bar;
 mod hinge;
@@ -29,6 +30,7 @@ mod torsion;
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use cook::cook;
+pub use cylindrical::cylindrical_lame;
 pub use elastic::{elastic_bar, elastic_bar_2d, elastic_rod_axisym};
 pub use gravity_bar::gravity_bar;
 pub use hinge::{hinge_lame, hinge_torsion};
@@ -93,6 +95,7 @@ pub fn all() -> Vec<Case> {
         elastic_rod_axisym(),
         hinge_torsion(),
         hinge_lame(),
+        cylindrical_lame(),
         torsion_remote(),
         remote_cantilever(),
         bearing_plate(),

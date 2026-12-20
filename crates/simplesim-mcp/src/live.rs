@@ -166,7 +166,7 @@ pub fn initialize_result(params: &Value) -> Value {
 /// What the AI is told on `initialize`.
 pub const INSTRUCTIONS: &str = "SimpleSim is open on the user's computer. You may read the \
     project and the latest results freely (project_info, app_status, results_summary, \
-    sample_points, sample_path, section_forces, hot_spots). Every change you want is a \
+    sample_points, sample_path, section_forces, hot_spots, result_component). Every change you want is a \
     suggestion: give a one-line reason; the user sees it with a preview and clicks Apply or \
     Reject. Nothing changes until Apply, and a run (run_study) also starts only after Apply. \
     Check list_suggestions to see what the user applied or rejected. You cannot move the \
@@ -199,6 +199,7 @@ pub fn definitions() -> Vec<Value> {
         "sample_path",
         "section_forces",
         "hot_spots",
+        "result_component",
     ] {
         defs.push(find(name));
     }
@@ -349,10 +350,12 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
     match name {
         "project_info" => done(Ok(tools::project_info(&HostReader(host)))),
         "results_summary" => done(tools::results_summary(&HostReader(host), args)),
-        "sample_points" | "sample_path" | "section_forces" | "hot_spots" => done(
-            crate::query::call(&HostReader(host), name, args)
-                .unwrap_or_else(|| Err(format!("Unknown tool '{name}'."))),
-        ),
+        "sample_points" | "sample_path" | "section_forces" | "hot_spots" | "result_component" => {
+            done(
+                crate::query::call(&HostReader(host), name, args)
+                    .unwrap_or_else(|| Err(format!("Unknown tool '{name}'."))),
+            )
+        }
         "app_status" => done(Ok(app_status(host))),
         "list_questions" => done(Ok(list_questions(host))),
         "read_question" => done(read_question(host, args)),

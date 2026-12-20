@@ -14,6 +14,7 @@ use crate::field_loads;
 use crate::free_parts::{self, FreePartsUsed};
 use crate::hinge::{self, HingeAxis};
 use crate::loads::{self, EdgeMap, FaceLoad};
+use crate::local_axes::{self, CylAxis, CylMovements};
 use crate::ordering::{self, NodeGraph};
 use crate::springs::{self, Spring};
 use faer::dyn_stack::{MemBuffer, MemStack};
@@ -60,8 +61,8 @@ pub struct SolveInput<'a> {
     /// axis of its cylinder faces here. May be empty when no hinge is used.
     pub part_faces: &'a [Face],
     /// The project's coordinate systems, for loads given in a local system (an
-    /// equation's x, y, z and r, a force per area's direction, a spin axis). May be
-    /// empty when no load uses one.
+    /// equation's x, y, z and r, a force per area's direction, a spin axis) and for forces
+    /// and set movements along a local system's axes. May be empty when none is used.
     pub coordinate_systems: &'a [CoordinateSystem],
 }
 
@@ -99,6 +100,12 @@ pub struct SolvedFields {
     /// The moment of each entry of `support_reactions` about the world origin (N·mm),
     /// same order and rules. 2D: see `simplesim_core::run::FixtureReaction`.
     pub support_moments: Vec<Point>,
+    /// The reaction of each entry of `SolveInput::fixtures` in its own directions (same
+    /// order; see `simplesim_core::run::OwnReaction`): for a cylindrical fixture [radial
+    /// force N, moment about the axis N·mm, axial force N]; for a set movement along a
+    /// local coordinate system the force along that system's x, y, z axes (N); `None`
+    /// for the other kinds and for suppressed fixtures.
+    pub support_own: Vec<Option<Point>>,
     /// What was checked after solving: residual, force balance and moment balance (see
     /// `simplesim_core::run::MomentBalance`).
     pub checks: SolveChecks,
@@ -398,30 +405,42 @@ fn target_faces(
 
 /// The conditions (global direction, value in mm) a fixed support or a prescribed
 /// movement puts on each of its nodes: all three axes held at 0, or each listed axis
-/// moved by its value. Empty for the other kinds, which are not per-node conditions.
-fn point_conditions(kind: &FixtureKind) -> Vec<([f64; 3], f64)> {
-    let axis = |k: usize| {
-        let mut e = [0.0; 3];
-        e[k] = 1.0;
-        e
-    };
-    match kind {
-        FixtureKind::Fixed => (0..3).map(|k| (axis(k), 0.0)).collect(),
-        FixtureKind::Displacement { x, y, z, .. } => [x, y, z]
-            .into_iter()
-            .enumerate()
-            .filter_map(|(k, v)| v.map(|v| (axis(k), v)))
-            .collect(),
+/// moved by its value, along the axes of the movement's coordinate system (the world
+/// axes without one; see `local_axes`). Empty for the other kinds, which are not
+/// per-node conditions.
+fn point_conditions(
+    kind: &FixtureKind,
+    systems: &[CoordinateSystem],
+    name: &str,
+) -> Result<Vec<([f64; 3], f64)>, SolveError> {
+    Ok(match kind {
+        FixtureKind::Fixed => {
+            let axes = local_axes::frame_axes(&simplesim_core::coords::Frame::GLOBAL);
+            axes.into_iter().map(|e| (e, 0.0)).collect()
+        }
+        FixtureKind::Displacement { x, y, z, system } => {
+            let frame = local_axes::system_frame(systems, *system, name)?;
+            let axes = local_axes::frame_axes(&frame);
+            [x, y, z]
+                .into_iter()
+                .zip(axes)
+                .filter_map(|(v, e)| v.map(|v| (e, v)))
+                .collect()
+        }
         _ => Vec::new(),
-    }
+    })
 }
 
 /// Solves the linear static problem. See the module documentation for the method.
 ///
 /// Fixtures of kind `Fixed` hold every node of their faces (mid-edge nodes too) in all
 /// three directions; on CAD edges of the part (`Target::PartEdges`) a fixed support or
-/// a prescribed movement holds every node on those edges the same way; a hinge holds the radial and axial movement of its cylinder faces
-/// (see `hinge`); an elastic support adds springs along the face normal (see `springs`).
+/// a prescribed movement holds every node on those edges the same way (a movement along a
+/// local coordinate system's axes when it names one, see `local_axes`); a hinge holds the
+/// radial and axial movement of its cylinder faces (see `hinge`); a cylindrical fixture
+/// holds or moves each of its radial, round-the-axis and axial directions (see
+/// `local_axes`); an elastic support adds springs along the face normal (see `springs`).
+/// A force along a local coordinate system is turned into world components.
 /// Forces and pressures become consistent nodal loads. Checks the
 /// Cancel flag between stages and while assembling.
 pub fn solve(input: &SolveInput, control: &RunControl) -> Result<SolvedFields, SolveError> {
@@ -505,6 +524,8 @@ pub(crate) fn solve_inner(
     let mut cons = Constraints::new(n_nodes);
     let mut springs: Vec<Spring> = Vec::new();
     let mut hinges: Vec<HingeAxis> = Vec::new();
+    // Cylindrical fixtures (fixture index, axis), for their reactions about the axis.
+    let mut cylinders: Vec<(usize, CylAxis)> = Vec::new();
     let part_size = simplesim_core::run::bounds_of(&mesh.nodes)
         .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max))
         .unwrap_or(1.0);
@@ -529,7 +550,7 @@ pub(crate) fn solve_inner(
             if nodes.is_empty() {
                 return Err(SolveError::EmptyTarget(fx.name.clone()));
             }
-            let per_node = point_conditions(&fx.kind);
+            let per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
             for &node in &nodes {
                 for (e, v) in &per_node {
                     cons.add(node, *e, *v, Some(fi))?;
@@ -547,10 +568,11 @@ pub(crate) fn solve_inner(
         let mut per_node: Vec<([f64; 3], f64)> = Vec::new();
         let mut roller = false;
         let mut hinge_axis: Option<HingeAxis> = None;
+        let mut cylinder: Option<(CylAxis, CylMovements)> = None;
         let mut elastic: Option<f64> = None;
         match &fx.kind {
             FixtureKind::Fixed | FixtureKind::Displacement { .. } => {
-                per_node = point_conditions(&fx.kind);
+                per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
             }
             FixtureKind::Roller => roller = true,
             FixtureKind::Hinge => {
@@ -568,12 +590,22 @@ pub(crate) fn solve_inner(
                 }
                 elastic = Some(k);
             }
-            // Refused before (not_solved_yet), so it is never solved as something else.
-            FixtureKind::Cylindrical { .. } => {
-                return Err(SolveError::NotSupported(format!(
-                    "Fixture '{}': cylindrical fixtures are not solved yet.",
-                    fx.name
-                )));
+            FixtureKind::Cylindrical {
+                radial,
+                tangential,
+                axial,
+            } => {
+                let axis =
+                    local_axes::cylinder_axis(&fx.name, &faces, input.part_faces, part_size)?;
+                cylinders.push((fi, axis));
+                cylinder = Some((
+                    axis,
+                    CylMovements {
+                        radial: *radial,
+                        tangential: *tangential,
+                        axial: *axial,
+                    },
+                ));
             }
         }
         let mut touched = false;
@@ -601,6 +633,16 @@ pub(crate) fn solve_inner(
             face_nodes.dedup();
             if let Some(axis) = &hinge_axis {
                 hinge::add_hinge(&mut cons, &mesh.nodes, &face_nodes, axis, fi)?;
+            } else if let Some((axis, m)) = &cylinder {
+                local_axes::add_cylindrical(
+                    &mut cons,
+                    &mesh.nodes,
+                    &face_nodes,
+                    axis,
+                    *m,
+                    &fx.name,
+                    fi,
+                )?;
             } else if roller {
                 let n = constraints::flat_face_normal(mesh, fid).ok_or_else(|| {
                     SolveError::NotSupported(format!("'{}': a roller needs flat faces.", fx.name))
@@ -804,8 +846,13 @@ pub(crate) fn solve_inner(
                 distribution,
             } => {
                 let l = match direction {
-                    ForceDirection::Vector { force, .. } => {
-                        FaceLoad::Vector([force.x, force.y, force.z])
+                    ForceDirection::Vector { force, system } => {
+                        let frame = local_axes::system_frame(
+                            input.coordinate_systems,
+                            *system,
+                            &load.name,
+                        )?;
+                        FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
                     }
                     ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
                 };
@@ -1078,6 +1125,20 @@ pub(crate) fn solve_inner(
         }
         _ => {}
     }
+    let mut support_own =
+        own_axes_reactions(input.fixtures, input.coordinate_systems, &support_reactions);
+    for (fi, axis) in &cylinders {
+        if let Some(slot) = support_own.get_mut(*fi) {
+            *slot = Some(local_axes::cylindrical_reaction(
+                &frames,
+                &internal,
+                &f,
+                &mesh.nodes,
+                axis,
+                *fi,
+            ));
+        }
+    }
     let support_moments = crate::reactions::fixture_moments(
         &frames,
         &springs,
@@ -1130,8 +1191,35 @@ pub(crate) fn solve_inner(
         applied_moment,
         reaction_moment,
         support_reactions,
+        support_own,
         checks,
     })
+}
+
+/// The reaction of each set movement along a local coordinate system in that system's
+/// axes (the world reaction turned by the system's unit axes: exact); `None` for every
+/// other fixture, for suppressed ones and where the system is missing. Indexed like
+/// `fixtures`; `support_reactions` holds the world reactions in the same order.
+pub(crate) fn own_axes_reactions(
+    fixtures: &[Fixture],
+    systems: &[CoordinateSystem],
+    support_reactions: &[Point],
+) -> Vec<Option<Point>> {
+    fixtures
+        .iter()
+        .enumerate()
+        .map(|(i, fx)| match &fx.kind {
+            FixtureKind::Displacement {
+                system: Some(id), ..
+            } if !fx.suppressed => {
+                let cs = systems.iter().find(|c| c.id == *id)?;
+                let world = *support_reactions.get(i)?;
+                let axes = local_axes::frame_axes(&cs.frame);
+                Some(axes.map(|e| dot3(e, world)))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The equations of a solve after supports and loads are known: 3 unknowns per node

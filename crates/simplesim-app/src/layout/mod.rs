@@ -8,6 +8,7 @@ use crate::status::Health;
 pub mod agent_tab;
 pub mod agent_toast;
 pub mod corner_cube;
+pub mod error_estimate;
 pub mod free_parts;
 pub mod heads_up_row;
 pub mod iso_panel;

@@ -93,7 +93,7 @@ pub fn faces_of(project: &Project, id: u64) -> BTreeSet<FaceId> {
     }
 }
 
-/// The study manager cell of a fixture or a load (face groups have none).
+/// The study manager cell of a fixture or a load; face and edge groups flash Geometry.
 fn cell_of(project: &Project, id: u64) -> Option<FlashCell> {
     if project
         .fixture_cells
@@ -107,6 +107,11 @@ fn cell_of(project: &Project, id: u64) -> Option<FlashCell> {
         .any(|c| c.loads.iter().any(|l| l.id.0 == id))
     {
         Some(FlashCell::Kind(CellKind::Loads))
+    } else if project.face_groups.iter().any(|g| g.id.0 == id)
+        || project.edge_groups.iter().any(|g| g.id.0 == id)
+    {
+        // Groups belong to the part.
+        Some(FlashCell::Kind(CellKind::Geometry))
     } else {
         None
     }
@@ -426,6 +431,25 @@ mod tests {
         assert_eq!(app.right_tab, RightTab::Materials);
         assert_eq!(app.setup.material_focus.as_deref(), Some("Steel"));
         assert!(app.setup.material_scroll);
+    }
+
+    #[test]
+    fn clicking_a_face_group_flashes_its_faces_and_the_geometry_cell() {
+        let (mut app, _, _) = app_with_items();
+        let part = app.doc.project().parts[0].id;
+        let group = app
+            .doc
+            .apply(Command::AddFaceGroup {
+                name: "Holes".into(),
+                part,
+                faces: vec![FaceId(1), FaceId(2)],
+            })
+            .unwrap()
+            .created[0];
+        click_item(&mut app, group, 3.0);
+        let flash = app.studies.flash.unwrap();
+        assert_eq!(flash.faces, BTreeSet::from([FaceId(1), FaceId(2)]));
+        assert_eq!(flash.cell, Some(FlashCell::Kind(CellKind::Geometry)));
     }
 
     #[test]

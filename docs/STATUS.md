@@ -3,6 +3,16 @@
 _Last updated: 2026-12-19_
 
 ## Now
+**Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
+starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
+cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close
+(`eframe::App::on_exit`), save, no changes. Runs on Windows and Linux in CI; the real window is
+covered only by the hand-check list `docs/RECOVERY_CHECKS.md` (walked on Linux under Xvfb). New
+API: `SimpleSimApp::start_recovery`, `SimpleSimApp::autosave` (now `pub`),
+`recovery::configured_interval`; test-only env `SIMPLESIM_SETTINGS_DIR` (moves the settings
+folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the project name.
+Open: a restored project shows as "Untitled*" in the title.
+
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with the `examples` folder).

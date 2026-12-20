@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Autosave and crash recovery checked.** New tests stop the program by force and check that
+  the spare copy is written, offered at the next start, restored, discarded or removed as
+  expected, and that your own file is never written by autosave. A written check list for
+  Windows is in `docs/RECOVERY_CHECKS.md`.
+- The restore question now shows the project name as you typed it, for example
+  "Plate with a hole (flat)" instead of "Plate with a hole _flat_".
 - **Plot menu fits the study.** The Plot menu, the shortcut box (S) and its search now list only
   the plots that fit the study: no hoop, radial, axial or u / v stress in a 3D study, and no
   stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already

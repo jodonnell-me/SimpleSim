@@ -353,6 +353,11 @@ pub fn groups() -> Vec<Group> {
                             icons::GRID_FOUR,
                             Some(Action::PlotMeshQuality),
                         ),
+                        button(
+                            "Error estimate",
+                            icons::WARNING_CIRCLE,
+                            Some(Action::Plot2d(Plot::ErrorEstimate)),
+                        ),
                     ],
                 }],
                 vec![Entry::Menu {

@@ -266,11 +266,12 @@ mod tests {
                     | Plot::StrainRadial
                     | Plot::StrainAxial
                     | Plot::StrainHoop
+                    | Plot::ErrorEstimate
             );
             assert_eq!(p.is_advanced(), expect, "{p:?}");
             assert_eq!(Action::Plot2d(p).is_advanced(), expect, "{p:?}");
         }
-        assert_eq!(advanced.len(), 25);
+        assert_eq!(advanced.len(), 26);
         // Kept plots.
         for p in [
             Plot::VonMises,

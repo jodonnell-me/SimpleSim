@@ -16,6 +16,18 @@ All notable user-visible changes. Newest first.
   round the axis and along the axis, each Free, Fixed or a set movement. Each has its own
   icon in the menus and the work tree, a symbol in the 3D view, and tooltips. Until the
   solver learns these kinds (#300, #301) a run stops with a plain message, as before.
+- **Error estimate plot and "refine here" hint (#305).** Advanced mode has a new plot,
+  "Error estimate (%)" (Results tab, under Mesh quality, and the Plot menu), drawn per element
+  with the line "Estimated overall error: N %". When the overall error is above 5 % (Simple
+  mode: above 10 %) the Results tab says "The mesh may be too coarse near the highlighted
+  faces (estimated error 12 %)." Pointing at it or at the button highlights those faces (edges
+  in a 2D study) in the 3D view. The button "Refine the mesh here" adds a finer local mesh
+  size on them (one undo step); run again to see the effect. A run from an older version
+  says "Run again to see the error estimate." The estimate is a guide; it changes no result.
+- **Error estimate: element values relative to the part's stress level (#302).** Each
+  element's error is now its stress error as a percentage of the part's overall stress
+  level, so it no longer depends on how many elements there are or how the mesh is graded
+  (it could read over 100 % before). The overall figure is unchanged.
 - **0.9.2 file format 7 (#299).** Projects can now hold the set-up for the 0.9.2 features:
   your own coordinate systems (made from three points, a face and an edge, or a typed origin
   and angles), a pressure or a new "force per area" load whose size is an equation of the

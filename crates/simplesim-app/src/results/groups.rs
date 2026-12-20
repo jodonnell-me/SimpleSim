@@ -16,6 +16,10 @@ pub const TOP_FOUR: [Plot; 4] = [
     Plot::MeshQuality,
 ];
 
+/// Plots listed on their own under the top four, in Advanced mode only (not in a folding
+/// group): the error estimate.
+pub const EXTRA: [Plot; 1] = [Plot::ErrorEstimate];
+
 /// A folding group of plots under the top four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlotGroup {
@@ -54,7 +58,12 @@ impl PlotGroup {
     pub fn plots(self, dimension: Dimension) -> Vec<Plot> {
         Plot::ALL
             .into_iter()
-            .filter(|p| !TOP_FOUR.contains(p) && p.applies_to(dimension) && group_of(*p) == self)
+            .filter(|p| {
+                !TOP_FOUR.contains(p)
+                    && !EXTRA.contains(p)
+                    && p.applies_to(dimension)
+                    && group_of(*p) == self
+            })
             .collect()
     }
 }
@@ -113,7 +122,7 @@ mod tests {
                     .count();
                 assert_eq!(
                     n,
-                    usize::from(!TOP_FOUR.contains(&p)),
+                    usize::from(!TOP_FOUR.contains(&p) && !EXTRA.contains(&p)),
                     "{p:?} {dimension:?}"
                 );
             }

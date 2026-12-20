@@ -162,18 +162,23 @@ the existing editors never save them back as something else); editors are #303/#
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
 the solved fields). Core module `simplesim_core::error_estimate`: `ErrorEstimate {
-element_error_energy, element_energy, element_percent, overall_percent }` (element order =
-`tets` / `tris`), `ErrorEstimate::from_energies`, `overall_line()` ("Estimated overall error:
+element_error_energy, element_energy, element_volume, element_percent, overall_percent }` (element order =
+`tets` / `tris`), `ErrorEstimate::from_energies(error, energy, volume)`, `share_percent(e)`, `overall_line()` ("Estimated overall error:
 4 %"), `nodal_percent(&FeMesh)` (mean of the element values at each node, for a smooth plot),
 `refine_hint(&FeMesh, count, target_percent) -> RefineHint { overall_percent, target_percent,
-elements_above_target, worst: Vec<WorstElement { element, percent, centre, size,
-suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
-`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % = ‖e‖_K / √((‖u‖² + ‖e‖²)/N) (ZZ's
-refinement measure; RMS over the elements = overall %); suggested size h / (η_K/η̄)^(1/p).
+elements_above_target, worst: Vec<WorstElement { element, percent, share_percent, centre,
+size, suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
+`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % (plotted) = √(‖e‖²_K/V_K) /
+√((‖u‖² + ‖e‖²)/V) × 100: the element's error as a share of the part's stress level, V_K the
+element volume (2D: t·A, 1 mm·A or 2πr·A), V = Σ V_K; independent of element count and
+grading; its volume-weighted RMS = overall % (fix after #311: it was ZZ's count-based share,
+which read up to 116 % on graded meshes). ZZ's count-based η_K = ‖e‖_K / √((‖u‖² + ‖e‖²)/N)
+stays as `share_percent` and gives the suggested size h / (η_K/η̄)^(1/p); the worst elements
+and `elements_above_target` use the plotted %, so the hint points where the plot is red.
+Bracket example (Tet10, 9664 elements): overall 3.9 %, largest element 50 %.
 `RunResults::error_estimate: Option<ErrorEstimate>`; new `ResultField::ErrorEstimate` (key
 `error_estimate`, label "Error estimate (%)", no unit, nodal values) for MCP, the CLI and the
-path diagram list; not in the app's Plot menu yet (the plot, hint and one-click mesh control
-are #305 — for a flat per-element plot like Mesh quality use `element_percent`). Solver:
+path diagram list; the app plot, hint and one-click mesh control are #305 (below). Solver:
 `simplesim_solver::error_estimate(&SolveInput, &SolvedFields)` and, for verification,
 `energy_error_against(&SolveInput, &SolvedFields, &dyn Fn(Point) -> [f64; 6])`. Recovery:
 Tet4/Tri3 the averaged nodal stress (what the plots show); Tet10/Tri6 superconvergent patch
@@ -186,6 +191,26 @@ axisymmetric and 3D: estimate falls over three meshes, effectivity in [0.8, 1.25
 docs/BENCHMARKS.md section 10. Open: very coarse quadratic meshes over-estimate (effectivity
 about 2 at 48 Tet10 on the Lamé tube), and a strip one element thick, where no patch can be
 fitted, falls back to averaging and under-estimates (0.4).
+
+**0.9.2 error estimate GUI (#305).** `Plot::ErrorEstimate` ("Error estimate (%)", unit `%`,
+Advanced only, `is_advanced`), per element from `element_percent` (nodal values for the probe
+from `nodal_percent`), colour range 0 to the largest; listed as an extra tick under Mesh
+quality (`groups::EXTRA`, not in a folding group) and as "Error estimate" in the Plot menu
+(`Action::Plot2d`). A run without an estimate: `unavailable_reason` says "Run again to see the
+error estimate." Module `results::refine` holds the rules: `shows_hint(mode, overall)`
+(Advanced above `DEFAULT_TARGET_PERCENT`, Simple above `SIMPLE_MODE_THRESHOLD` = 10 %),
+`hint_text`, `refine_size` (median of the worst elements' `suggested_size` above the target,
+3 figures), `refine_command` / `apply_refine` (one `SetMeshSettings` that adds a local size,
+growth 1.3, on the hint's faces (3D) or edges (2D); a size already on exactly those faces is
+made finer, not listed twice) and `highlight_shape`. The hint and the "Refine the mesh here"
+button are drawn by `layout::error_estimate` in the Results tab (both modes, any plot); pointing at
+the hint or the button (hover only, nothing persistent) marks the faces (`ResultsPanel::show_hint_faces`) and `results::draw_overlays` tints
+them. Hint worked out once per results (`ResultsPanel::refine_hint`, 5 worst elements). The
+one-line status strip is not used for the hint. Picture:
+`SIMPLESIM_RESULTS_TAB=advanced SIMPLESIM_PLOT=error-estimate` (docs/screenshots/
+0.9.2-error-estimate.png; add `hint` to tint the faces as on hover; `behind` or `below` turn the camera to see far-side or underside faces). The tint
+(`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`: a front face has a negative cross product on the y-down screen; tested with a real `Camera::view_proj`): it has no
+depth test, so far-side faces showed through the part. `draw_overlays` also draws the tints before the colour bar, so a tinted face no longer paints over the bar (that was the stray triangle at the bar's edge).
 
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in

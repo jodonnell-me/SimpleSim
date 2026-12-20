@@ -99,7 +99,9 @@ pub fn rows(
                 value: match &data {
                     // Mesh quality is one value per element; the nodal "worst" is not a
                     // value at a point.
-                    Some(d) if plot != Plot::MeshQuality => Some(loc.value(&d.values)),
+                    Some(d) if plot != Plot::MeshQuality && plot != Plot::ErrorEstimate => {
+                        Some(loc.value(&d.values))
+                    }
                     _ => None,
                 },
                 displacement: loc.value(&displacement),

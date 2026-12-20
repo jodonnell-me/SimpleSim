@@ -460,4 +460,51 @@ fn the_estimate_changes_no_result() {
     assert!(hint.worst[0].percent >= hint.worst[1].percent);
     assert!(!hint.faces.is_empty());
     println!("hint: {hint:?}");
+    volume_weighted_rms_is_overall(&est);
+    // The volumes are those of the part: the quarter tube π/4 (b² − a²) h (curved Tet10
+    // faces follow the circles closely, not exactly: within 0.1 %).
+    let v: f64 = est.element_volume.iter().sum();
+    let want = PI / 4.0 * (RO * RO - RI * RI) * 10.0;
+    assert!((v - want).abs() < 1e-3 * want, "volume {v} vs {want}");
+}
+
+/// The plotted element percentages' volume-weighted root mean square is the overall
+/// figure: √(Σ V_K P_K² / Σ V_K) = η.
+fn volume_weighted_rms_is_overall(est: &simplesim_core::error_estimate::ErrorEstimate) {
+    let v: f64 = est.element_volume.iter().sum();
+    let rms = (est
+        .element_percent
+        .iter()
+        .zip(&est.element_volume)
+        .map(|(p, vk)| vk * p * p)
+        .sum::<f64>()
+        / v)
+        .sqrt();
+    assert!(
+        (rms - est.overall_percent).abs() < 1e-10 * est.overall_percent,
+        "{rms} vs {}",
+        est.overall_percent
+    );
+}
+
+/// 2D volumes use the energy integrals' measure: an axisymmetric wall strip's volumes add
+/// up to π (b² − a²) L (the degree-4 rule integrates 2πr exactly on straight triangles),
+/// and the volume-weighted RMS of the element percentages is the overall figure.
+#[test]
+fn axisymmetric_volumes_and_rms() {
+    let m = steel();
+    for quadratic in [false, true] {
+        let mesh = mesh2d([8, 2], quadratic, axi_frame(), |s, t| {
+            [RI + s * (RO - RI), 6.0 * t]
+        });
+        let fixtures = [edge_fixture(&[T0, T1], FixtureKind::Roller)];
+        let loads = [pressure(edge_target(&[S0]), P)];
+        let inp = input(&mesh, &m, &fixtures, &loads, Dimension::Axisymmetric);
+        let r = solve(&inp, &RunControl::new()).unwrap();
+        let est = error_estimate(&inp, &r).unwrap();
+        let v: f64 = est.element_volume.iter().sum();
+        let want = PI * (RO * RO - RI * RI) * 6.0;
+        assert!((v - want).abs() < 1e-12 * want, "volume {v} vs {want}");
+        volume_weighted_rms_is_overall(&est);
+    }
 }

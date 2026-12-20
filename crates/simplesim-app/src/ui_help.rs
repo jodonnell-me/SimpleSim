@@ -556,6 +556,11 @@ pub const TABLE: &[UiInfo] = &[
         "Mesh quality: the aspect ratio of each element. Above 10 to 1 counts as poor.",
         Some("plots"),
     ),
+    e(
+        "plot.error-estimate",
+        "Error estimate: where the mesh may be too coarse, in percent. This is a guide; it changes no result.",
+        Some("plots"),
+    ),
     // Quick-access row.
     e(
         QA_HOME,
@@ -824,6 +829,7 @@ pub fn plot_id(plot: Plot) -> UiId {
         Plot::StrainHoop => "plot.strain-hoop",
         Plot::FactorOfSafety => "plot.factor-of-safety",
         Plot::MeshQuality => "plot.mesh-quality",
+        Plot::ErrorEstimate => "plot.error-estimate",
     }
 }
 

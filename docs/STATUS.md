@@ -24,8 +24,10 @@ files older than 6 (a v6 file only drops stale links). Frozen sample
 `crates/simplesim-core/tests/data/format_v5_sample.ssim`; tests `tests/format_v6.rs`. Rule in
 `docs/DATA_MODEL.md`. App: new `layout::study_links` (`colour(index, dark)`: Okabe–Ito hues
 with a light-mode and a dark-mode shade, contrast >= 3:1 on both backgrounds, tested;
-`cell_edge`, `arrow_curve`, `arrowhead`, `paint`). The manager draws a coloured edge on linked
-cells and the arrows over the cells; `Mark::Linked` (the arrows-left-right mark) is removed and
+`cell_edge`, `COLUMN_GAP`, `arrow_curve`, `arrowhead`, `shapes`). The manager draws a coloured
+edge on linked cells; arrows run from the facing column edge to just outside the target
+column, painted behind the columns (opaque backgrounds; columns 28 pt apart), so they never
+cross a cell's text and long hops show only in the gaps; `Mark::Linked` (the arrows-left-right mark) is removed and
 a source-scan test keeps U+21C4 out of the app. Hover adds "Linked from X" / "Linked to Y".
 Picture `docs/screenshots/0.9.1-link-arrows.png` (hook `SIMPLESIM_STUDIES=1` on a four-study
 project).

@@ -8,7 +8,7 @@
 //! are only a picture: they take no clicks (Unlink stays on right-clicking the cell).
 
 use egui::epaint::CubicBezierShape;
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2};
 use simplesim_core::links::{COLOUR_COUNT, link_of};
 use simplesim_core::{CellKind, CellLink, Project, StudyId};
 
@@ -52,25 +52,44 @@ pub fn cell_edge(project: &Project, study: StudyId, cell: CellKind, dark: bool) 
 /// Line width of an arrow and of a linked cell's edge at zoom 1 (points).
 pub const WIDTH: f32 = 2.0;
 
+/// Room between two study columns at zoom 1 (points), so an arrow between neighbours
+/// has a visible stretch of line and its head.
+pub const COLUMN_GAP: f32 = 28.0;
+
 /// The four points of the cubic curve of an arrow from the cell at `from` to the cell at
-/// `to` (both in the same row). It starts on the top edge of `from`, a quarter of the
-/// width in from its middle towards `to`, rises above the row by `lift` (more for studies
-/// further apart) and comes straight down onto the top edge of `to`, a quarter of the
-/// width in from its middle towards `from`.
-pub fn arrow_curve(from: Rect, to: Rect, lift: f32) -> [Pos2; 4] {
+/// `to` (both in the same row). `pad` is the room between a cell and its column's edge;
+/// `row` is the height of one cell row.
+///
+/// The arrow starts at the edge of `from`'s column that faces `to` (right edge going
+/// right, left edge going left), at the middle of the row, and ends with its tip just
+/// outside the facing edge of `to`'s column. It never starts or ends on a cell. Arrows are
+/// painted behind the columns, whose backgrounds are opaque, so between studies that are
+/// not neighbours only the stretches in the gaps between columns show, and no line is
+/// ever drawn over a cell's text. A longer hop bows up a little (at most 0.45 of a row,
+/// so it stays beside its own row), which keeps arrows of the same row apart in a gap.
+pub fn arrow_curve(from: Rect, to: Rect, pad: f32, row: f32) -> [Pos2; 4] {
     let towards = if to.center().x >= from.center().x {
         1.0
     } else {
         -1.0
     };
-    let start = Pos2::new(from.center().x + towards * from.width() * 0.25, from.top());
-    let end = Pos2::new(to.center().x - towards * to.width() * 0.25, to.top());
-    let span = ((end.x - start.x).abs() / from.width().max(1.0)).max(1.0);
-    let rise = lift * (0.6 + 0.3 * span).min(2.5);
+    let (start_x, end_x) = if towards > 0.0 {
+        (from.right() + pad, to.left() - pad - 1.0)
+    } else {
+        (from.left() - pad, to.right() + pad + 1.0)
+    };
+    let start = Pos2::new(start_x, from.center().y);
+    let end = Pos2::new(end_x, to.center().y);
+    let dx = end.x - start.x;
+    // Columns skipped over: 0 for neighbours.
+    let skipped = (dx.abs() / (from.width() + 2.0 * pad).max(1.0)).floor();
+    let bow = row * (0.15 * skipped).min(0.45);
+    // A cubic whose two inner points sit 4/3 of the bow above the ends rises by the bow.
+    let up = Vec2::new(0.0, -bow * 4.0 / 3.0);
     [
         start,
-        start - Vec2::new(0.0, rise),
-        end - Vec2::new(0.0, rise),
+        start + Vec2::new(dx / 3.0, 0.0) + up,
+        end - Vec2::new(dx / 3.0, 0.0) + up,
         end,
     ]
 }
@@ -90,17 +109,19 @@ pub fn arrowhead(curve: &[Pos2; 4], size: f32) -> [Pos2; 3] {
     [tip, back + side, back - side]
 }
 
-/// Draws every link whose two cells were drawn this frame. `rects` holds where each
-/// study's cells are; `row` is the height of one cell row (it sets how high arrows rise);
-/// `scale` is the manager's zoom.
-pub fn paint(
-    painter: &Painter,
+/// The shapes of every link whose two cells were drawn this frame. `rects` holds where
+/// each study's cells are; `pad` is the room between a cell and its column's edge, `row`
+/// the height of one cell row and `scale` the manager's zoom. The caller paints them
+/// behind the columns (see [`arrow_curve`]).
+pub fn shapes(
     links: &[CellLink],
     rects: &[(StudyId, CellKind, Rect)],
+    pad: f32,
     row: f32,
     scale: f32,
     dark: bool,
-) {
+) -> Vec<Shape> {
+    let mut out = Vec::new();
     let rect_of = |study: StudyId, cell: CellKind| {
         rects
             .iter()
@@ -113,19 +134,20 @@ pub fn paint(
             continue;
         };
         let c = colour(link.colour, dark);
-        let curve = arrow_curve(from, to, row);
+        let curve = arrow_curve(from, to, pad, row);
         // Stop the line at the arrowhead's back so its end does not poke through the tip.
         let head = arrowhead(&curve, 8.0 * scale);
         let mut line = curve;
         line[3] = Pos2::new((head[1].x + head[2].x) * 0.5, (head[1].y + head[2].y) * 0.5);
-        painter.add(CubicBezierShape::from_points_stroke(
+        out.push(Shape::CubicBezier(CubicBezierShape::from_points_stroke(
             line,
             false,
             Color32::TRANSPARENT,
             Stroke::new(WIDTH * scale, c),
-        ));
-        painter.add(Shape::convex_polygon(head.to_vec(), c, Stroke::NONE));
+        )));
+        out.push(Shape::convex_polygon(head.to_vec(), c, Stroke::NONE));
     }
+    out
 }
 
 #[cfg(test)]
@@ -169,37 +191,90 @@ mod tests {
         assert_ne!(colour(0, false), colour(0, true));
     }
 
-    fn cell(x: f32, y: f32) -> Rect {
-        Rect::from_min_size(Pos2::new(x, y), Vec2::new(200.0, 20.0))
+    const PAD: f32 = 6.0;
+    const ROW: f32 = 20.0;
+
+    /// Cell `col` of a row of columns 200 wide (cells 188 wide) with `COLUMN_GAP` between.
+    fn cell_at(col: f32) -> Rect {
+        let x = col * (200.0 + COLUMN_GAP) + PAD;
+        Rect::from_min_size(Pos2::new(x, 100.0), Vec2::new(200.0 - 2.0 * PAD, ROW))
+    }
+
+    fn column_of(cell: Rect) -> Rect {
+        cell.expand(PAD)
+    }
+
+    fn point(c: &[Pos2; 4], t: f32) -> Pos2 {
+        let u = 1.0 - t;
+        let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        let mut p = Vec2::ZERO;
+        for (k, q) in c.iter().enumerate() {
+            p += q.to_vec2() * w[k];
+        }
+        p.to_pos2()
     }
 
     #[test]
-    fn arrow_ends_are_on_the_right_cells_and_the_head_points_into_the_target() {
-        let (a, b) = (cell(0.0, 100.0), cell(216.0, 100.0));
-        for (from, to) in [(a, b), (b, a)] {
-            let curve = arrow_curve(from, to, 20.0);
-            let on_top =
-                |p: Pos2, r: Rect| (p.y - r.top()).abs() < 1e-4 && r.x_range().contains(p.x);
-            assert!(
-                on_top(curve[0], from),
-                "start {:?} not on {from:?}",
-                curve[0]
-            );
-            assert!(on_top(curve[3], to), "end {:?} not on {to:?}", curve[3]);
-            // Above the row in between.
-            assert!(curve[1].y < from.top() && curve[2].y < to.top());
+    fn arrow_ends_sit_outside_the_cells_at_the_facing_column_edges() {
+        for (a, b) in [(0.0, 1.0), (1.0, 0.0), (0.0, 3.0), (3.0, 1.0)] {
+            let (from, to) = (cell_at(a), cell_at(b));
+            let curve = arrow_curve(from, to, PAD, ROW);
+            let (start, end) = (curve[0], curve[3]);
+            // Outside every cell and every column of the row.
+            for c in 0..4 {
+                let col = column_of(cell_at(c as f32));
+                assert!(!cell_at(c as f32).contains(start) && !cell_at(c as f32).contains(end));
+                assert!(start.x <= col.left() || start.x >= col.right(), "{start:?}");
+                assert!(end.x < col.left() || end.x > col.right(), "{end:?}");
+            }
+            // On the edges that face each other, at the middle of the row.
+            let (fc, tc) = (column_of(from), column_of(to));
+            if b > a {
+                assert_eq!(start.x, fc.right());
+                assert!(end.x < tc.left() && tc.left() - end.x <= 1.0 + 1e-4);
+            } else {
+                assert_eq!(start.x, fc.left());
+                assert!(end.x > tc.right() && end.x - tc.right() <= 1.0 + 1e-4);
+            }
+            assert_eq!(start.y, from.center().y);
+            assert_eq!(end.y, to.center().y);
+            // The head's tip is the end and it points at the target.
             let head = arrowhead(&curve, 8.0);
-            assert_eq!(head[0], curve[3]);
-            // The head's back is above the tip: it points down into the target cell.
-            assert!(head[1].y < head[0].y && head[2].y < head[0].y);
+            assert_eq!(head[0], end);
+            let back = (head[1].x + head[2].x) * 0.5;
+            assert_eq!(back < end.x, b > a);
         }
     }
 
     #[test]
-    fn arrows_further_apart_rise_higher() {
-        let near = arrow_curve(cell(0.0, 100.0), cell(216.0, 100.0), 20.0);
-        let far = arrow_curve(cell(0.0, 100.0), cell(648.0, 100.0), 20.0);
+    fn neighbours_are_joined_inside_the_gap_and_every_arrow_stays_beside_its_row() {
+        let (a, b) = (cell_at(0.0), cell_at(1.0));
+        let curve = arrow_curve(a, b, PAD, ROW);
+        for i in 0..=20 {
+            let p = point(&curve, i as f32 / 20.0);
+            assert!(
+                p.x >= column_of(a).right() && p.x < column_of(b).left(),
+                "{p:?}"
+            );
+        }
+        for (x, y) in [(0.0, 3.0), (3.0, 0.0), (0.0, 2.0)] {
+            let curve = arrow_curve(cell_at(x), cell_at(y), PAD, ROW);
+            for i in 0..=40 {
+                let p = point(&curve, i as f32 / 40.0);
+                assert!(
+                    (p.y - a.center().y).abs() <= ROW * 0.5,
+                    "{p:?} leaves its row"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn longer_hops_bow_more() {
+        let near = arrow_curve(cell_at(0.0), cell_at(1.0), PAD, ROW);
+        let far = arrow_curve(cell_at(0.0), cell_at(3.0), PAD, ROW);
         assert!(far[1].y < near[1].y);
+        assert_eq!(near[1].y, near[0].y);
     }
 
     /// Every source file under `src/` (recursively).

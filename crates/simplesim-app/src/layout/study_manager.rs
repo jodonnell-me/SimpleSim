@@ -158,6 +158,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // The link arrows go behind the columns: a place in the paint order now, the
+            // shapes once the cells have been laid out (`study_links::arrow_curve`).
+            let arrows = ui.painter().add(egui::Shape::Noop);
             ui.horizontal_top(|ui| {
                 for col in &cols {
                     draw_column(
@@ -172,17 +175,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         &mut rename,
                         &mut gestures,
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(if sizes.compact {
+                        6.0
+                    } else {
+                        super::study_links::COLUMN_GAP * sizes.scale - ui.spacing().item_spacing.x
+                    });
                 }
             });
-            // The link arrows, over the cells (a picture only: they take no clicks).
-            super::study_links::paint(
-                ui.painter(),
-                &app.doc.project().links,
-                &gestures.rects,
-                sizes.row(),
-                sizes.scale,
-                dark,
+            // A picture only: the arrows take no clicks.
+            ui.painter().set(
+                arrows,
+                egui::Shape::Vec(super::study_links::shapes(
+                    &app.doc.project().links,
+                    &gestures.rects,
+                    sizes.pad(),
+                    sizes.row(),
+                    sizes.scale,
+                    dark,
+                )),
             );
         });
     if let Some(p) = payload {
@@ -227,7 +237,8 @@ fn draw_column(
             Stroke::new(2.0, Color32::from_rgb(46, 139, 87)),
         )
     } else {
-        (Color32::TRANSPARENT, Stroke::new(1.0, Color32::GRAY))
+        // Opaque, so link arrows behind the column never show over its text.
+        (ui.visuals().panel_fill, Stroke::new(1.0, Color32::GRAY))
     };
     let painter = ui.painter_at(rect);
     painter.rect(rect, 0.0, fill, border, egui::StrokeKind::Inside);

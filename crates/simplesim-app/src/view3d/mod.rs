@@ -291,8 +291,10 @@ impl ViewState {
     /// when the deformed shape is on, or that scale times the animation's factor while the
     /// animation runs (it shows the deformation even when the deformed shape is off).
     pub fn drawn_scale(&self) -> Option<f64> {
-        // The iso-surface is drawn on the original shape.
-        if self.iso.mode == iso::IsoMode::Surface && self.iso_overlay.is_some() {
+        // The iso-surface and the iso-lines are drawn on the original shape.
+        if matches!(self.iso.mode, iso::IsoMode::Surface | iso::IsoMode::Lines)
+            && self.iso_overlay.is_some()
+        {
             return None;
         }
         if self.animate {

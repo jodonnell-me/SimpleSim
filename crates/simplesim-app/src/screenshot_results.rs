@@ -8,6 +8,7 @@
 //! * `reaction=N`: as if the Nth row of the Reactions table (from 1) was clicked.
 //! * `hot=N`: as if the Nth Hot spots row was clicked (pin and turn).
 //! * `more`: Hot spots with 10 rows (the "More" button pressed once).
+//! * `negative`: Hot spots list the most negative values (the choice above the list).
 //! * `keep=N`: the N hottest spots kept as picked points.
 //! * `moments`: the Reactions table with its moment columns.
 //! * `scroll=N`: the tab scrolled down by N pixels (to show its lower sections).
@@ -35,6 +36,8 @@ pub struct Spec {
     pub more: bool,
     /// Keep this many hot spots as picked points.
     pub keep: usize,
+    /// List the most negative values in Hot spots.
+    pub negative: bool,
     /// Show the moment columns.
     pub moments: bool,
     /// Scroll the tab down by this many pixels.
@@ -55,6 +58,8 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             continue;
         } else if word == "more" {
             spec.more = true;
+        } else if word == "negative" {
+            spec.negative = true;
         } else if word == "moments" {
             spec.moments = true;
         } else if let Some(v) = word.strip_prefix("reaction=") {
@@ -69,7 +74,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.keep = number(word, v)?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, keep=N, moments or scroll=N."
+                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments or scroll=N."
             ));
         }
     }
@@ -100,6 +105,9 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
     app.results
         .sync(app.doc.project(), &mut app.view, ColorMap::Viridis, false);
     app.results.reactions_mut().show_moments = spec.moments;
+    if spec.negative {
+        app.results.hot_mut().chosen = Some(simplesim_core::hot_spots::Extreme::Smallest);
+    }
     if spec.more {
         app.results.hot_mut().more();
     }

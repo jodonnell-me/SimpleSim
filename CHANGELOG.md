@@ -3,6 +3,16 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the
+  level**: lines of equal value are drawn over the flat 2D result, at the level of the slider.
+  The colours stay. If no place has the level, the panel says "No line at this level". The
+  lines are drawn on the original shape (not the deformed one) and not on the spun or thick
+  view; the panel says so. The Help page "Iso and clip" has the new choice.
+- **Hot spots: largest or most negative.** For a plot that can be negative (a stress or strain
+  component, a shear, a principal value, a displacement), the Hot spots list on the Results tab
+  has a choice above it: **Largest values** or **Most negative values**. Before, the list held
+  only the largest values and sent you to the Min pin. The choice is not saved. The factor of
+  safety and the plots that are never negative keep their list as before.
 - **Plot menu fits the study.** The Plot menu, the shortcut box (S) and its search now list only
   the plots that fit the study: no hoop, radial, axial or u / v stress in a 3D study, and no
   stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already

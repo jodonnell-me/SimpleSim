@@ -30,6 +30,9 @@ pub struct HotState {
     pub rows: usize,
     /// The row (1 for the top row) whose pin is drawn.
     pub pin: Option<usize>,
+    /// The end the user chose with the choice above the list. `None` keeps the plot's own
+    /// end ([`extreme_for`]). Only plots that [`offers_choice`] follow it.
+    pub chosen: Option<Extreme>,
 }
 
 impl Default for HotState {
@@ -37,6 +40,7 @@ impl Default for HotState {
         Self {
             rows: DEFAULT_ROWS,
             pin: None,
+            chosen: None,
         }
     }
 }
@@ -65,45 +69,53 @@ pub fn extreme_for(plot: Plot) -> Extreme {
     }
 }
 
-/// A hint for plots whose values can be negative (stress and strain components, shears, the
-/// middle principal values): the list holds the largest positive values, so the most
-/// negative ones need the smallest principal value instead. `None` for plots that are
-/// never negative or that already list their lowest values.
-pub fn signed_hint(plot: Plot) -> Option<&'static str> {
-    match plot {
+/// Whether the plot can have negative values, so that the list offers the choice between
+/// the largest and the most negative values (stress and strain components, shears,
+/// principal values, displacement components). Plots that are never negative, and the
+/// factor of safety (the lowest value is the one to watch), have no choice.
+pub fn offers_choice(plot: Plot) -> bool {
+    matches!(
+        plot,
         Plot::StrainX
-        | Plot::StrainY
-        | Plot::StrainZ
-        | Plot::ShearXY
-        | Plot::ShearYZ
-        | Plot::ShearZX
-        | Plot::StrainU
-        | Plot::StrainV
-        | Plot::StrainRadial
-        | Plot::StrainAxial
-        | Plot::StrainHoop
-        | Plot::PrincipalE1
-        | Plot::PrincipalE2
-        | Plot::HoopStress
-        | Plot::RadialStress
-        | Plot::AxialStress
-        | Plot::StressU
-        | Plot::StressV
-        | Plot::StressX
-        | Plot::StressY
-        | Plot::StressZ
-        | Plot::StressXY
-        | Plot::StressYZ
-        | Plot::StressZX
-        | Plot::PrincipalP1
-        | Plot::PrincipalP2 => Some(
-            "Largest positive values only. Use P3 or E3 (the smallest principal value) for the \
-             most negative ones.",
-        ),
-        Plot::DisplacementX | Plot::DisplacementY | Plot::DisplacementZ => Some(
-            "Largest positive values only. The most negative values are the Min pin of the plot.",
-        ),
-        _ => None,
+            | Plot::StrainY
+            | Plot::StrainZ
+            | Plot::ShearXY
+            | Plot::ShearYZ
+            | Plot::ShearZX
+            | Plot::StrainU
+            | Plot::StrainV
+            | Plot::StrainRadial
+            | Plot::StrainAxial
+            | Plot::StrainHoop
+            | Plot::PrincipalE1
+            | Plot::PrincipalE2
+            | Plot::PrincipalE3
+            | Plot::HoopStress
+            | Plot::RadialStress
+            | Plot::AxialStress
+            | Plot::StressU
+            | Plot::StressV
+            | Plot::StressX
+            | Plot::StressY
+            | Plot::StressZ
+            | Plot::StressXY
+            | Plot::StressYZ
+            | Plot::StressZX
+            | Plot::PrincipalP1
+            | Plot::PrincipalP2
+            | Plot::PrincipalP3
+            | Plot::DisplacementX
+            | Plot::DisplacementY
+            | Plot::DisplacementZ
+    )
+}
+
+/// The end the list shows for `plot`: the user's choice where the plot offers one, else
+/// the plot's own end ([`extreme_for`]).
+pub fn effective_extreme(plot: Plot, chosen: Option<Extreme>) -> Extreme {
+    match chosen {
+        Some(e) if offers_choice(plot) => e,
+        _ => extreme_for(plot),
     }
 }
 
@@ -133,7 +145,7 @@ pub fn place_text(spot: &HotSpot, part_size: f64) -> String {
     }
 }
 
-/// The hot spots of `plot`, `count` of them, with default separation. The same list every
+/// The hot spots of `plot`, `count` of them, from the `extreme` end, with default separation. The same list every
 /// time for the same results.
 ///
 /// # Errors
@@ -143,10 +155,11 @@ pub fn list(
     plot: Plot,
     criterion: FosCriterion,
     count: usize,
+    extreme: Extreme,
 ) -> Result<Vec<Row>, String> {
     let data = plots::plot_data(results, plot, criterion)
         .ok_or_else(|| "This plot is not available for these results.".to_string())?;
-    let spots = hot_spots(&results.mesh, &data.values, count, None, extreme_for(plot))?;
+    let spots = hot_spots(&results.mesh, &data.values, count, None, extreme)?;
     let size = simplesim_core::results_sampling::mesh_size(&results.mesh);
     Ok(spots
         .into_iter()
@@ -280,7 +293,14 @@ mod tests {
         let r = line_results(vec![
             10.0, 90.0, 80.0, 5.0, 70.0, 60.0, 50.0, 40.0, 30.0, 20.0,
         ]);
-        let rows = list(&r, Plot::VonMises, FosCriterion::VonMises, 5).unwrap();
+        let rows = list(
+            &r,
+            Plot::VonMises,
+            FosCriterion::VonMises,
+            5,
+            extreme_for(Plot::VonMises),
+        )
+        .unwrap();
         let values: Vec<f64> = rows.iter().map(|x| x.spot.value).collect();
         assert_eq!(values, [90.0, 80.0, 70.0, 60.0, 50.0]);
         let ranks: Vec<usize> = rows.iter().map(|x| x.rank).collect();
@@ -288,7 +308,14 @@ mod tests {
         assert_eq!(rows[0].value, "90 MPa");
         // The same every time.
         assert_eq!(
-            list(&r, Plot::VonMises, FosCriterion::VonMises, 5).unwrap(),
+            list(
+                &r,
+                Plot::VonMises,
+                FosCriterion::VonMises,
+                5,
+                extreme_for(Plot::VonMises)
+            )
+            .unwrap(),
             rows
         );
     }
@@ -300,7 +327,14 @@ mod tests {
             250.0, 125.0, 50.0, 25.0, 100.0, 200.0, 10.0, 5.0, 1.0, 2.0,
         ]);
         assert_eq!(extreme_for(Plot::FactorOfSafety), Extreme::Smallest);
-        let rows = list(&r, Plot::FactorOfSafety, FosCriterion::VonMises, 5).unwrap();
+        let rows = list(
+            &r,
+            Plot::FactorOfSafety,
+            FosCriterion::VonMises,
+            5,
+            extreme_for(Plot::FactorOfSafety),
+        )
+        .unwrap();
         assert_eq!(rows[0].spot.node, 0, "FoS 1 at the 250 MPa node");
         assert!(rows.windows(2).all(|w| w[0].spot.value <= w[1].spot.value));
     }
@@ -322,7 +356,16 @@ mod tests {
         }
         assert_eq!(state.rows, DEFAULT_ROWS);
         let r = line_results((0..30).map(|i| i as f64 + 1.0).collect());
-        assert!(list(&r, Plot::VonMises, FosCriterion::VonMises, 0).is_err());
+        assert!(
+            list(
+                &r,
+                Plot::VonMises,
+                FosCriterion::VonMises,
+                0,
+                extreme_for(Plot::VonMises)
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -332,27 +375,81 @@ mod tests {
         strain[4][0] = 3.0e-4;
         strain[7][0] = 1.5e-4;
         r.strain = strain;
-        let rows = list(&r, Plot::StrainX, FosCriterion::VonMises, 5).unwrap();
+        let rows = list(
+            &r,
+            Plot::StrainX,
+            FosCriterion::VonMises,
+            5,
+            extreme_for(Plot::StrainX),
+        )
+        .unwrap();
         assert_eq!(rows[0].spot.node, 4);
         assert_eq!(rows[0].value, "3e-4", "no unit, and never rounded to 0");
         assert_eq!(rows[1].value, "1.5e-4");
     }
 
     #[test]
-    fn signed_plots_say_that_negative_values_are_not_listed() {
-        assert!(signed_hint(Plot::StrainX).unwrap().contains("P3 or E3"));
-        assert!(signed_hint(Plot::HoopStress).is_some());
+    fn only_plots_that_can_be_negative_offer_the_choice() {
+        for plot in [
+            Plot::StrainX,
+            Plot::HoopStress,
+            Plot::StressX,
+            Plot::PrincipalP1,
+            Plot::PrincipalP3,
+            Plot::PrincipalE3,
+            Plot::DisplacementX,
+        ] {
+            assert!(offers_choice(plot), "{plot:?}");
+        }
         for plot in [
             Plot::VonMises,
             Plot::Displacement,
             Plot::Tresca,
             Plot::EquivalentStrain,
             Plot::FactorOfSafety,
-            Plot::PrincipalP3,
-            Plot::PrincipalE3,
         ] {
-            assert_eq!(signed_hint(plot), None, "{plot:?}");
+            assert!(!offers_choice(plot), "{plot:?}");
+            // A stored choice changes nothing for these plots.
+            assert_eq!(
+                effective_extreme(plot, Some(Extreme::Smallest)),
+                extreme_for(plot)
+            );
         }
+        assert_eq!(
+            effective_extreme(Plot::StrainX, Some(Extreme::Smallest)),
+            Extreme::Smallest
+        );
+        assert_eq!(effective_extreme(Plot::StrainX, None), Extreme::Largest);
+    }
+
+    #[test]
+    fn the_most_negative_end_lists_the_lowest_signed_values() {
+        let mut r = line_results(vec![0.0; 10]);
+        let mut strain = vec![[0.0; 6]; 10];
+        strain[2][0] = -5.0e-4;
+        strain[5][0] = -2.0e-4;
+        strain[7][0] = 3.0e-4;
+        r.strain = strain;
+        let low = list(
+            &r,
+            Plot::StrainX,
+            FosCriterion::VonMises,
+            2,
+            Extreme::Smallest,
+        )
+        .unwrap();
+        assert_eq!(low[0].spot.node, 2);
+        assert_eq!(low[1].spot.node, 5);
+        assert_eq!(low[0].value, "-5e-4");
+        let high = list(
+            &r,
+            Plot::StrainX,
+            FosCriterion::VonMises,
+            2,
+            Extreme::Largest,
+        )
+        .unwrap();
+        assert_eq!(high[0].spot.node, 7);
     }
 
     #[test]

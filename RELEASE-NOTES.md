@@ -1,4 +1,4 @@
-# SimpleSim 0.9.1 (test release)
+# SimpleSim 0.9.2 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -11,10 +11,13 @@ is at the end of these notes.
 - Choose a material. There are 32 built-in materials. You can also make your own.
   Orthotropic materials are supported. Their stiffness differs by direction, as in wood.
 - Add fixtures. A fixture holds the part in place. Kinds: fixed, roller, hinge, set
-  movement, and elastic support (springs). Fixtures can hold faces. Fixed and set movement
+  movement, cylindrical (radial, round the axis, along the axis), and elastic support
+  (springs). Fixtures can hold faces. Fixed and set movement
   can also hold edges of a 3D part.
-- Add loads: force, pressure, gravity, torque, bearing load, and remote load with a mass.
-  Torque, bearing load and remote load work on 3D parts only.
+- Add loads: force, pressure, force per area, gravity, centrifugal (a spinning part),
+  torque, bearing load, and remote load with a mass. A pressure or a force per area can be a
+  formula of the position. Torque, bearing load and remote load work on 3D parts only.
+- Make your own coordinate systems, for load and fixture directions and for results.
 - Group faces into face groups.
 - Measure areas, lengths, angles, volume and mass.
 - Cut the part with a section view, to see inside it.
@@ -47,7 +50,8 @@ is at the end of these notes.
 - Values at points you pick, and values along a line or a chain of points.
 - Section forces, and shear and moment diagrams.
 - Iso surfaces in 3D. Iso lines in 2D.
-- Export to ParaView (VTU), to CSV, and to a PNG picture.
+- An error estimate plot shows where the mesh is too coarse, with a "refine here" button.
+- Export to ParaView (VTU), to CSV, and to a PNG picture. Write a PDF report.
 
 ### Studies
 
@@ -55,6 +59,7 @@ is at the end of these notes.
 - Compare two to four studies side by side.
 - Duplicate a study.
 - Share the material, mesh, fixtures or loads between studies, or copy them.
+- A design study runs one setting over a range of values and compares the results.
 
 ### 2D studies
 
@@ -78,6 +83,68 @@ is at the end of these notes.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.2
+
+Extra loads and fixtures, an error estimate, design studies and a PDF report.
+
+- **Load by equation.** A pressure, or the new **force per area**, can change with position:
+  type a formula such as `0.1 + 0.02*z` instead of a number. You can use x, y, z (mm) and r
+  (the distance from the Z axis). A typing mistake shows a plain message under the box. The
+  picked faces show the load as colours while the editor is open, with the smallest and
+  largest value. Formulas are always in MPa and mm.
+- **Centrifugal load.** A spinning part: type the speed in rpm (rad/s is shown beside it).
+  The axis is a round face, a round edge, or the X, Y or Z axis. It uses the part's density,
+  like gravity. In Advanced mode you can also add speeding up or slowing down. It works in 3D
+  and in 2D studies (an axisymmetric part spins about its symmetry axis).
+- **Local coordinate systems** (Advanced mode). Make your own X, Y, Z axes from three
+  points, from a face and an edge, or by typing an origin and angles. They are in a new
+  "Coordinate systems" folder in the work tree, with a small X/Y/Z marker in the 3D view. Use
+  them for force directions, set movements, the x, y, z and r of a formula, and a spin axis.
+  In the Results tab, plot displacement and stress along their axes, or as radial, hoop and
+  axial values.
+- **Cylindrical fixture** (Advanced mode, 3D). Pick a round face. For each direction (radial,
+  round the axis, along the axis) choose free, fixed, or a set movement (mm, or degrees round
+  the axis). The reactions are listed in those directions too.
+- **Error estimate** (a guide; it changes no result). Every run now estimates how far the
+  stresses are from a smoothed stress field (the Zienkiewicz–Zhu method). In Advanced mode the
+  plot "Error estimate (%)" shows where the mesh is too coarse, with one line such as
+  "Estimated overall error: 4 %". When the error is high, a hint says where, and the button
+  **Refine the mesh here** adds a local mesh control there (you can undo it). The hint also
+  shows in Simple mode when the overall error is over 10 %.
+- **Design study** (Advanced mode). Run one setting over a range of values: a load or
+  fixture value, the material, or the mesh size. Type from / to / number of runs, or a list.
+  The runs go one after another, with progress and Cancel. A table shows the largest stress,
+  the largest movement, the smallest factor of safety and pass/fail for each run, with a
+  graph. Click a run to see it in the 3D view, open several in Compare, or export the table to
+  CSV. Only the set-up and the table are saved. If you change the model after a run, the
+  table says it is out of date.
+- **PDF report.** The new **PDF** button in the top row opens the report window: title,
+  author, company, notes, an optional company logo, and the plots you want. **Save as PDF**
+  writes a report with a title page, the set-up (with a picture of each fixture and load), the
+  mesh, the results with pictures, the checks, the design study table and your notes. The
+  report uses your display units.
+- **Smaller changes.** A half-written autosave left by a crash is never offered as a recovery
+  copy, and old leftovers are cleaned up. Two unused settings were removed.
+- **Project files:** projects saved by 0.9.2 use file version 8. 0.9.1 and older projects
+  open as before. 0.9.1 cannot open a project saved by 0.9.2.
+
+### Accuracy in 0.9.2
+
+No existing result changed. The new features were checked against known answers (details in
+`docs/BENCHMARKS.md`):
+
+- **Spinning disc** (rotating solid disc, Timoshenko & Goodier): radial and hoop stress
+  within 0.4 % on the coarsest mesh and within 0.1 % on the fine mesh, in plane stress,
+  axisymmetric and 3D.
+- **Linearly varying pressure** (a beam bent by a pressure that grows along it): exact
+  (0.0000 %) in 3D and 2D.
+- **Thick tube with a cylindrical fixture** (Lamé): hoop stress at the bore within 0.1 %,
+  radial stress within 1.2 %, bore movement within 0.02 %, torque within 0.002 %.
+- **Error estimate:** the estimate falls as the mesh is refined, and on test cases with a
+  known answer it is between 0.8 and 1.25 times the true error (on the finest meshes about
+  1.0). On very coarse high-quality meshes it can over-estimate (up to about 2 times), which
+  errs on the safe side.
 
 ## What is new in 0.9.1
 
@@ -149,11 +216,8 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.1 is below. The order can change after your comments.
+The plan after 0.9.2 is below. The order can change after your comments.
 
-- **0.9.2:** load by equation. Centrifugal load (a spinning part). Local coordinate systems.
-  Cylindrical fixtures. An error estimate plot, which shows where the mesh is too coarse. A
-  design study, which runs one setting over a range of values. A PDF report.
 - **0.9.3:** adaptive meshing, with a convergence graph. Split lines, for a load or a
   fixture on part of a face.
 - **0.9.4:** assemblies. Parts bonded together. Connectors: bolts, pins, springs, welds and
@@ -186,6 +250,12 @@ The plan after 0.9.1 is below. The order can change after your comments.
   fails, the waiting run is lost.
 - **Restored projects** show "Untitled*" in the title bar.
 - **AI setup steps** are not yet checked against the current Claude instructions.
+- **Coordinate systems in 2D:** the 2D edge editors cannot pick a coordinate system yet.
+  The plot of components in a coordinate system is in the Results tab only.
+- **Error estimate** is a guide. On very coarse high-quality meshes it can show a larger
+  error than the true one. On a part only one element thick it can show a smaller one.
+- **PDF report from the command line or the AI** has pictures only when the SimpleSim
+  program is in the same folder.
 
 ## How to report a problem
 
@@ -193,6 +263,6 @@ The plan after 0.9.1 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.1.
+4. Write the version: 0.9.2.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

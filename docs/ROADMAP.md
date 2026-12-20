@@ -110,26 +110,40 @@ supports, loads and plots; a real line support first so NAFEMS LE10 matches the 
 - [ ] Autosave and crash recovery verified (built early in 0.4.0; verify at M9)
 - [ ] Portable Windows zip, tagged v1.0
 
-## After 1.0
-Owner decision 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays). The
-"Ideas" list joins the plan, and the work goes in order, simplest first. Size: S = small,
-M = medium, L = large, XL = very large. The order is a draft; the owner may change it.
+## After 0.9.0: releases 0.9.1 to 0.9.6
+Owner decisions 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays); the old
+"Ideas" list joins the plan; work goes simplest first, in the releases below. Size: S =
+small, M = medium, L = large, XL = very large. Each release ends in a build the owner can use.
 
-1. [S] Load by equation (the load value changes with position, e.g. p = 2·x)
-2. [S] Centrifugal load (a spinning part; uses density, like gravity)
-3. [S] Local coordinate systems (enter loads, fixtures and results along your own axes)
-4. [M] Cylindrical fixtures: radial, round the axis, along the axis (uses item 3)
-5. [M] Error estimate plot (shows where the mesh is too coarse)
-6. [M] Design study: run one setting over a range of values and compare the results
-7. [M] PDF report (may need a new dependency: owner OK first)
-8. [M] Adaptive meshing with a convergence graph (uses item 5)
-9. [M] Split lines: a load or fixture on part of a face
-10. [L] Frequency (natural vibration modes)
-11. [L] Buckling (uses the eigenvalue solver from item 10)
-12. [L] Thermal, then thermal stress (NAFEMS LE11)
-13. [L] Multibody parts, bonded together
-14. [L] Connectors: bolts, pins, springs, welds, rigid links (uses item 13)
-15. [L] Submodelling (a fine model of one area, driven by a coarse run)
-16. [XL] Shells and beams
-17. [XL] Nonlinear and contact
-18. [XL] CFD (fluid flow)
+### 0.9.1 — Fixes, extra loads and fixtures
+1. The owner's fix list from trying 0.9.0 (comes first)
+2. [S] Load by equation (the load value changes with position, e.g. p = 2·x)
+3. [S] Centrifugal load (a spinning part; uses density, like gravity)
+4. [S] Local coordinate systems (enter loads, fixtures and results along your own axes)
+5. [M] Cylindrical fixtures: radial, round the axis, along the axis (uses item 4)
+6. [M] Error estimate plot (shows where the mesh is too coarse)
+
+### 0.9.2 — Design study and report
+1. [M] Design study: run one setting over a range of values and compare the results
+2. [M] PDF report (may need a new dependency: owner OK first)
+
+### 0.9.3 — Better meshes, loads on part of a face
+1. [M] Adaptive meshing with a convergence graph (uses the 0.9.1 error estimate)
+2. [M] Split lines: a load or fixture on part of a face
+
+### 0.9.4 — Assemblies
+1. [L] Multibody parts, bonded together (needed by connectors)
+2. [L] Connectors: bolts, pins, springs, welds, rigid links
+
+### 0.9.5 — Submodelling
+1. [L] Submodelling (a fine model of one area, driven by a coarse run)
+
+### 0.9.6 — Shells and beams
+1. [XL] Shells and beams
+
+### After 0.9.6
+Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
+
+### Later (no release yet)
+Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·
+thermal, then thermal stress (NAFEMS LE11) · nonlinear and contact · CFD (fluid flow).

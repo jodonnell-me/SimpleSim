@@ -29,10 +29,10 @@ When these conflict, accuracy wins. Accuracy trade-offs always go to the owner.
 - AI assistant (via MCP) that reads the model and **suggests** changes the user applies.
 - Windows, portable zip.
 
-After 1.0 (simplest first, see [ROADMAP](ROADMAP.md)): extra loads and fixtures, local
-coordinate systems, design study, PDF report, adaptive meshing, frequency, buckling, thermal,
-multibody and connectors, shells and beams, nonlinear, CFD. No built-in AI chat (owner
-decision 2026-12-20).
+After 0.9.0 (releases 0.9.1 to 0.9.6, see [ROADMAP](ROADMAP.md)): extra loads and
+fixtures, local coordinate systems, design study, PDF report, adaptive meshing, multibody and
+connectors, submodelling, shells and beams. Later: frequency, buckling, thermal, nonlinear,
+CFD. No built-in AI chat (owner decision 2026-12-20).
 
 ## Technology
 - Rust for all our code. Dependencies may be any language.

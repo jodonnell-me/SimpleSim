@@ -376,6 +376,92 @@ pub fn slice_mesh_indexed(
     out
 }
 
+/// One segment where the plane cuts a face of an element: both ends lie exactly on the
+/// plane (the coordinate along the plane's axis is set to the offset).
+pub type CutLine = [Vec3; 2];
+
+/// A cut segment by the two mesh edges it joins (each as its sorted pair of node numbers).
+type SegmentKey = ((usize, usize), (usize, usize));
+
+/// Cuts one element's corner tetrahedron and appends the segments where the plane meets
+/// its four faces (three for a triangular cut, four for a quadrilateral one). `seen` holds
+/// the pairs of crossed mesh edges already drawn, so a face shared by two elements gives
+/// its segment once.
+fn cut_lines_of(
+    tet: [usize; 4],
+    pos: &[Vec3],
+    plane: &SectionPlane,
+    seen: &mut std::collections::HashSet<SegmentKey>,
+    out: &mut Vec<CutLine>,
+) {
+    let Some(p) = tet
+        .map(|n| pos.get(n).copied())
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let s: Vec<f32> = p.iter().map(|&q| plane.distance(q)).collect();
+    // The same rule as `slice_tet`: a corner exactly on the plane is on the cut-away side.
+    let out_side: Vec<usize> = (0..4).filter(|&i| s[i] >= 0.0).collect();
+    let in_side: Vec<usize> = (0..4).filter(|&i| s[i] < 0.0).collect();
+    if out_side.is_empty() || in_side.is_empty() {
+        return;
+    }
+    let k = plane.axis.index();
+    // The crossing of the edge between corners i (out) and j (in), with the edge's key.
+    let cut = |i: usize, j: usize| -> (Vec3, (usize, usize)) {
+        let t = s[i] / (s[i] - s[j]);
+        let mut q = p[i] + (p[j] - p[i]) * t;
+        q[k] = plane.offset;
+        (q, (tet[i].min(tet[j]), tet[i].max(tet[j])))
+    };
+    // The crossings in order around the cut polygon: neighbours share an element face.
+    let ring: Vec<(Vec3, (usize, usize))> = match (out_side.len(), in_side.len()) {
+        (1, 3) => in_side.iter().map(|&j| cut(out_side[0], j)).collect(),
+        (3, 1) => out_side.iter().map(|&i| cut(i, in_side[0])).collect(),
+        (2, 2) => {
+            let (a, b) = (out_side[0], out_side[1]);
+            let (c, d) = (in_side[0], in_side[1]);
+            vec![cut(a, c), cut(a, d), cut(b, d), cut(b, c)]
+        }
+        _ => return,
+    };
+    for n in 0..ring.len() {
+        let (a, b) = (ring[n], ring[(n + 1) % ring.len()]);
+        let key = (a.1.min(b.1), a.1.max(b.1));
+        if seen.insert(key) {
+            out.push([a.0, b.0]);
+        }
+    }
+}
+
+/// The mesh lines on the cut face: where the plane cuts the faces of the elements (the
+/// corner tetrahedra; a quadratic element's faces are cut as straight, like the mesh
+/// edges drawn on the surface). `index` must be built for the plane's axis and the same
+/// `pos`, or the elements are all looked at. Every point lies exactly on the plane.
+pub fn slice_mesh_lines(
+    tets: &[[usize; 4]],
+    pos: &[Vec3],
+    plane: &SectionPlane,
+    index: &SliceIndex,
+) -> Vec<CutLine> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    if index.axis() == plane.axis {
+        for &e in index.candidates(plane.offset) {
+            if let Some(&tet) = tets.get(e as usize) {
+                cut_lines_of(tet, pos, plane, &mut seen, &mut out);
+            }
+        }
+    } else {
+        for &tet in tets {
+            cut_lines_of(tet, pos, plane, &mut seen, &mut out);
+        }
+    }
+    out
+}
+
 /// The cut face for a plot with one value per element: like [`slice_mesh_indexed`], but
 /// every triangle takes the value of the element it cuts (flat, not interpolated).
 /// `element_values` has one value per tetrahedron.

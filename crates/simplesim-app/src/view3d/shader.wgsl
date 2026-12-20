@@ -67,6 +67,11 @@ fn fs_surface(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (cut_away(i.world)) {
         discard;
     }
+    // A wireframe part's unmarked triangles (tint alpha above 4) are not drawn from the
+    // front, and not at all without a section view.
+    if (i.tint.a > 4.5 && (front || u.extra.y < 0.5)) {
+        discard;
+    }
     // With a section view on, the inside of the part is seen through the cut: its back
     // faces are drawn in the flat cap colour, which is the cut face of a closed part.
     // (Cut faces drawn from the mesh mark themselves with a negative tint alpha.)
@@ -112,6 +117,17 @@ struct LineOut {
 fn vs_line(@location(0) pos: vec3<f32>) -> LineOut {
     var o: LineOut;
     o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    o.world = pos;
+    return o;
+}
+
+// Lines on a section view's cut face: pulled slightly towards the viewer so that they win
+// the depth test against the cut face they lie in.
+@vertex
+fn vs_cut_line(@location(0) pos: vec3<f32>) -> LineOut {
+    var o: LineOut;
+    o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    o.clip.z = o.clip.z - 2.0e-4 * o.clip.w;
     o.world = pos;
     return o;
 }

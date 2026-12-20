@@ -22,9 +22,10 @@ ask the owner multiple-choice questions; wait for the owner's comments on 0.9.1 
   fit and view keys (no verified Fusion defaults); profile key lists come from search summaries
   of the vendor pages (those hosts were not reachable from the cloud session), with a trust
   level per row in docs/UI.md.
+- #308: unused settings `tree_open` / `tree_width` removed (old files still load; test in `settings.rs`).
 - Open points: the quick-access search bar is still disabled ("coming later"), so "keys in the
   search bar results" applies once it exists (it must set `pending_action` so Recent counts it);
-  unused settings `tree_open` / `tree_width` can be removed in a cleanup; the shared build
+  the shared build
   folder of parallel agents needs `touch crates/simplesim-app/build.rs` after another worktree
   built it.
 

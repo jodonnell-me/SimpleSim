@@ -92,7 +92,7 @@ fn shipped_packages() -> Vec<Entry> {
         let (Some(name), Some(version)) = (words.next(), words.next()) else {
             continue;
         };
-        if package.contains("(/") || package.contains("(C:") {
+        if package.contains("(/") || package.contains(":\\") {
             continue; // our own crates are not third party
         }
         let or = |text: &str| {

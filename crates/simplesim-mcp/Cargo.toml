@@ -12,6 +12,7 @@ rust-version.workspace = true
 simplesim-core.workspace = true
 simplesim-mesh.workspace = true
 simplesim-solver.workspace = true
+simplesim-report = { path = "../simplesim-report" }
 serde_json.workspace = true
 
 # The private pipe to the open window (M7). windows-sys is already in the Windows build

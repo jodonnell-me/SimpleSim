@@ -9,7 +9,7 @@ fn help_dir() -> std::path::PathBuf {
 }
 
 #[test]
-fn the_22_page_ids_are_the_ones_the_tooltips_use() {
+fn the_page_ids_are_the_ones_the_tooltips_use() {
     let ids: Vec<&str> = PAGES.iter().map(|(id, _)| *id).collect();
     assert_eq!(
         ids,
@@ -21,10 +21,12 @@ fn the_22_page_ids_are_the_ones_the_tooltips_use() {
             "face-groups",
             "supports",
             "loads",
+            "formulas",
             "mesh",
             "run",
             "results",
             "plots",
+            "report",
             "diagrams",
             "measure",
             "section-view",

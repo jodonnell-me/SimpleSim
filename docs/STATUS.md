@@ -108,6 +108,65 @@ report. App: only placeholders (icons reuse hinge/pressure/torque; summaries; no
 opens for the new kinds, an equation pressure, or a force/movement along a local system, so
 the existing editors never save them back as something else); editors are #303/#304.
 
+**0.9.2 load and fixture editors (#304).** App only (no core change; no file-format change).
+- `editors/magnitude.rs`: the formula box shared by pressure and force per area, 3D and 2D.
+  `read(text) -> Result<Typed::{Number, Equation}, String>` (plain message plus
+  "(character N)"), `magnitude(text, system, units, quantity, what) -> Result<Magnitude, String>`
+  (a fixed 0 is refused, a formula is not), `text_of`, `varies`, `range_of(&CompiledMagnitude,
+  points) -> RangeNote = Result<Range { min, max, bad }, RangeProblem>`, `range_text`, `color_of`
+  (Viridis), `box_label`, `draw_box`, `system_choice` (the coordinate-system drop-down;
+  `shows_system_choice(mode)` is Advanced only; in Simple mode a formula keeps its stored
+  system and says so). A formula is always MPa with x, y, z in mm, whatever the display units
+  (its text is stored as typed); plain numbers still use the display units.
+- `editors/load.rs`: `LoadChoice::ForcePerArea` (+ `title()`, `base_name()`, `takes_formula()`);
+  `LoadEditor` gains `system`, `direction_system`, `range` (no longer `Eq`); force per area is
+  "into the face" (`AreaDirection::Normal`) or X/Y/Z (`Vector`, optional system). Same for the
+  2D `EdgeLoadEditor` (`editors/edges.rs`; direction along u/v of the section; a force per area
+  along a local system has no 2D editor yet, so it does not open). `Editor::draw` and
+  `EdgeEditor::draw` take the mode.
+- `editors/centrifugal.rs`: `CentrifugalEditor` (rpm, `SpinChoice::{Picked, X, Y, Z}`, picked
+  round face or CAD edge through the same edge reader as the fixed support
+  (`Editor::edge_picks`), angular acceleration box Advanced only, `kept: Option<SpinAxis>` for a
+  stored coordinate-system or typed-line axis so editing never changes it). `Target::Body`.
+  3D and 2D: in a 2D study there is no axis to pick; axisymmetric = `SpinAxis::Line` of
+  `Section::axis` (no acceleration box, always 0), plane = a `Line` square to the section
+  through typed X/Y/Z (starts at the middle of the shape's edge points), exactly what #316's
+  `spin_in_section` accepts. Opens as `Editor::Centrifugal` (not an edge editor);
+  `section2d::draw_spin` draws the axis line (axisymmetric) or a curved arrow (plane).
+  Tests solve both kinds of 2D example (needs Gmsh) through `run_study_2d`.
+  Hook `SIMPLESIM_EDITOR=centrifugal-2d` (= `SIMPLESIM_SECTION2D=spin`) on a 2D example gives
+  `docs/screenshots/0.9.2-centrifugal-2d.png` (plate-2d.ssim, plane) and
+  `0.9.2-centrifugal-2d-axisymmetric.png` (vessel-axisymmetric.ssim); a positive speed turns
+  counter-clockwise seen from the plane's +normal, checked in the picture.
+- `editors/cylindrical.rs`: `CylindricalEditor` (faces or face group; three `MoveRow`s Free /
+  Fixed / Move by; radial and axial in display length, round the axis in degrees). New default
+  radial Fixed, others Free. Round faces on one axis are checked as the core does.
+- `editors/preview.rs` + `view3d/preview.rs`: colour preview. Each frame `editors::frame` calls
+  `preview::update`, which works out the range of a formula on the picked faces (corners of the
+  display triangles) or edges (ends and middles of the section edges), caches it
+  (`Setup::preview`), tells the editor (`range`) and sets `ViewState::preview` (`LoadPreview`).
+  3D: `PartDisplay::vertices_at` gives each triangle corner its colour; 2D:
+  `section2d::Marks::preview` draws the edges in colour piece by piece. Nothing is saved.
+- Actions `AddForcePerArea` (Simple), `AddCentrifugal` (Simple, 3D and 2D), `AddCylindrical`
+  (Advanced, 3D only); `kind_icons::{FORCE_PER_AREA (wave-sawtooth), CENTRIFUGAL (fan),
+  CYLINDRICAL (cylinder)}`; tooltips in `ui_help` (+ `more.rs` for the editor fields); help pages
+  Loads and Supports (both were at the 400-word limit, so the details are in the new help page
+  "Formulas", id `formulas`; `help::PAGES` has 23 pages). The Simple-mode menu tests in
+  `simple_mode.rs` now list Force per area and Centrifugal load (Simple) and Cylindrical fixture
+  (Advanced). `THREE_D_ITEMS` lists the two new 3D-only buttons.
+- Symbols (`view3d/symbols.rs`): `SymbolKind::{Centrifugal, CylinderRadial, CylinderRound,
+  CylinderAxial}` and `Symbol::sign`. Centrifugal: dashed axis and a purple curved arrow
+  at the middle of the part, turning the way the speed turns, label "3000 rpm". Cylindrical:
+  green cones for a held direction, arrows for a given movement; a free direction draws
+  nothing; one label lists the given movements. Force per area reuses the pressure and force
+  arrows (a formula is drawn as a positive value).
+- Screenshot hooks `SIMPLESIM_EDITOR=pressure-equation|centrifugal|cylindrical` ->
+  `docs/screenshots/0.9.2-load-equation.png`, `0.9.2-centrifugal.png`,
+  `0.9.2-cylindrical-fixture.png`.
+- Open: until #300/#301 merge a run with these kinds stops with the plain message of
+  `run::not_solved_yet`. A formula
+  in a non-metric project is MPa; if the owner wants the formula in display units that needs a
+  decision (it would change what the stored text means).
 **0.9.2 cylindrical fixture and local coordinate systems in the solver (#301).** The
 solver now solves `FixtureKind::Cylindrical { radial, tangential, axial }` (3D; refused in 2D
 as before) and forces / set movements along a local system (`ForceDirection::Vector { force,
@@ -225,6 +284,43 @@ one-line status strip is not used for the hint. Picture:
 0.9.2-error-estimate.png; add `hint` to tint the faces as on hover; `behind` or `below` turn the camera to see far-side or underside faces). The tint
 (`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`: a front face has a negative cross product on the y-down screen; tested with a real `Camera::view_proj`): it has no
 depth test, so far-side faces showed through the part. `draw_overlays` also draws the tints before the colour bar, so a tinted face no longer paints over the bar (that was the stray triangle at the bar's edge).
+
+**0.9.2 PDF report (#307).** New crate `simplesim-report` (core, mesh, solver and the new
+dependency **krilla 0.8.x**, MIT OR Apache-2.0, owner OK 2026-12-20; no window needed):
+`model` (`Document { title_page, blocks, footer }`, `Block::{Heading, SubHeading, Text,
+Bullets, Pairs, Table, Picture, Check, Chart, Spacer, PageBreak}`, `Picture` RGBA, `Logo`
+PNG/JPEG), `font` (bundled Roboto Regular, `include_bytes!` of the app's file; widths read
+from its `cmap`/`hmtx` tables, `Metrics::clean` swaps a missing character for `?`), `layout`
+(A4 pages, `wrap`, tables that repeat their heading row, pictures never split, headings kept
+with their text, footer "Page n of N" on every page after the first; `Page::text()` gives a
+page's text so tests need no PDF reader), `pdf` (`write_pdf`, `write_pages`: krilla, Roboto
+embedded as a subset, document title/author/date in the metadata), `content`
+(`build(&ReportInput) -> Document`, `Pictures`, `plot_stats`, `plot_name`; set-up with
+material, fixtures and loads tables; mesh with element type, counts, quality, error estimate
+line; results table of smallest and largest per ticked plot, reaction forces, pictures;
+solve checks from `SolveChecks::lines` plus the error-estimate check (over 10 % warns);
+design studies of the study that have run rows, as a table and a von Mises graph; notes) and
+`headless` (`write_report(project, study, results, out, logo)`: runs `simplesim --report`
+from the folder of the caller or `SIMPLESIM_APP` for pictures, else writes the text-only
+report and says so; `solve`, `write_text_only`). App: `report_pictures` draws the part, one
+picture per fixture and per load (only that item's symbols, `symbols_for_only`), the mesh
+(style Mesh coloured by element quality) and one per ticked plot, with the window's camera
+(headless: isometric) through `screenshot::render_image` and `draw_legend`; plots the view
+cannot draw yet (components in a local system, radial/hoop/axial) are listed under "Not
+included". 2D studies draw their results only (no set-up pictures). The Report window
+(`layout::report_window`, button `qa.report` in the top row) edits `ReportSettings` through
+`SetReportSettings` (text boxes commit on losing focus, ticks at once) and keeps the logo path
+in `UiSettings::report_logo` (not in the project); Save as PDF runs on a thread and only
+uses results that match the study (fresh). `simplesim --report out.pdf file.ssim [--study n]
+[--logo f]`, `simplesim-cli report file.ssim out.pdf [--study n] [--logo f]`, MCP
+`write_report` (`crates/simplesim-mcp/src/report_tool.rs`, headless set only). Tests:
+`crates/simplesim-report/tests/report.rs` (bracket example: starts with `%PDF`, page objects =
+laid-out pages, title in the metadata, texts per section, pdftotext when installed). Pictures:
+`SIMPLESIM_REPORT=1` (docs/screenshots/0.9.2-report-window.png) and
+docs/screenshots/0.9.2-report-page1.png (first page of a report made by `simplesim --report`,
+rendered with `pdftoppm`, not a crate dependency). Open: a design study graph for materials
+(the horizontal axis needs numbers); component plots in a local system once the results code
+for them lands.
 
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in

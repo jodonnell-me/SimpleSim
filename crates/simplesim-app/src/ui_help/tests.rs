@@ -333,6 +333,7 @@ fn the_quick_access_row_and_the_panels_register_their_anchors() {
         ids::QA_OPEN,
         ids::QA_SAVE,
         ids::QA_EXPORT,
+        ids::QA_REPORT,
         ids::QA_UNDO,
         ids::QA_REDO,
         ids::QA_SETTINGS,

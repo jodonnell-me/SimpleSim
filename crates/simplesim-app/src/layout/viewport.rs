@@ -263,6 +263,7 @@ fn flat_view(
         hover: app.section.hover_edge,
         selected: Some(&app.section.edge_selection),
         clear: !picking,
+        preview: app.view.preview.as_ref(),
     };
     section2d::draw_flat(
         &painter,

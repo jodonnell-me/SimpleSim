@@ -413,6 +413,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             &[],
         ),
     ];
+    defs.push(crate::report_tool::definition());
     defs.extend(crate::format7::definitions());
     defs.extend(crate::query::definitions());
     defs
@@ -456,6 +457,7 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
             let c = crate::format7::design_study_command(state.project(), args)?;
             applied(state, c)
         }
+        "write_report" => crate::report_tool::call(state, args),
         "set_report_settings" => {
             let c = crate::format7::report_command(state.project(), args)?;
             applied(state, c)

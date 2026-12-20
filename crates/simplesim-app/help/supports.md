@@ -18,18 +18,19 @@ One support holds faces or edges, not both. Make a second support for the other.
 - **Hinge**: the faces can turn about their own axis. It works on round faces in 3D studies only.
 - **Prescribed displacement**: you set how far the faces move. Tick a direction to give it a value. An unticked direction stays free.
 - **Elastic support**: a spring. The faces push back in proportion to how far they move. Give the stiffness per area or in total.
+- **Cylindrical fixture**: holds a round face radially, round its axis and along it. See [Formulas](formulas).
 
-Simple mode hides **Hinge**, **Prescribed displacement** and **Elastic support**. Switch to **Advanced** to see them. A support that is already in your project always shows, and you can edit it, in both modes.
+Simple mode hides **Hinge**, **Prescribed displacement**, **Elastic support** and **Cylindrical fixture**. Switch to **Advanced** to see them. A support that is already in your project always shows, and you can edit it, in both modes.
 
 ## Symbols
 
-Symbols show the supports. The **Symbols** button in the 3D view hides them. It does not change the project. To change or remove a support, double-click it in the work tree, or right-click it and choose **Edit**, **Suppress** or **Delete**.
+Symbols show the supports. The **Symbols** button in the 3D view hides them. To change or remove a support, double-click it in the work tree, or right-click it and choose **Edit**, **Suppress** or **Delete**.
 
 ## Parts without enough supports
 
 If the part can still move freely, the run stops. The message says, for example, "The part can slide in X, add a fixture or roller."
 
-You can choose another behaviour for the active study. Open the **Run** menu. Look under **Parts without enough fixtures**. The choices are stop (the default), soft springs, and inertia relief. After a run that used one of them, the status strip says so.
+You can choose another behaviour for the active study. Open the **Run** menu. Look under **Parts without enough fixtures**. The choices are stop (the default), soft springs, and inertia relief.
 
 ## Check the supports
 

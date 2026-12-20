@@ -6,6 +6,7 @@
 
 mod cells;
 mod examples;
+mod report;
 mod results;
 mod two_d;
 
@@ -47,6 +48,9 @@ Usage:
       lists the edges of a 2D shape (numbers for scripts)
   simplesim-cli export <file.ssim> [--study <study name>] [--vtu <out.vtu>] [--csv <out.csv>]
       [--criterion <name>]  (factor of safety criterion, as for solve)
+  simplesim-cli report <file.ssim> <out.pdf> [--study <study name>] [--logo <file.png|file.jpg>]
+      solves the study and writes a PDF report: set-up, mesh, results, solve checks, design
+      study and notes. With the simplesim program next to this tool it has pictures too.
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
   simplesim-cli examples build <out-dir> [--source <examples-source-folder>]
       makes the example projects (examples.json and one .ssim each) from the
@@ -148,6 +152,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "measure" => cmd_measure(rest, out),
         "section" => cmd_section(rest, out),
         "export" => cmd_export(rest, out),
+        "report" => report::cmd_report(rest, out),
         "mcp" => cmd_mcp(rest),
         other => Err(CliError::Usage(format!("Unknown command '{other}'."))),
     }

@@ -135,6 +135,8 @@ pub struct SimpleSimApp {
     pub tour: crate::tour::TourState,
     /// True while the Settings window is open.
     pub settings_open: bool,
+    /// The Report window (title page texts, plots, logo, Save as PDF).
+    pub report: layout::report_window::ReportWindow,
     /// The work tree is folded to a strip at the left edge (T; not saved).
     pub work_tree_folded: bool,
     /// The study manager is folded (M; not saved).
@@ -224,6 +226,7 @@ impl SimpleSimApp {
             help: Default::default(),
             tour: Default::default(),
             settings_open: false,
+            report: Default::default(),
             work_tree_folded: false,
             study_manager_folded: false,
             ask_profile: false,
@@ -663,6 +666,7 @@ impl eframe::App for SimpleSimApp {
         crate::help::show(self, &ctx);
         crate::tour::frame(self, &ctx);
         layout::settings_window::show(self, &ctx);
+        layout::report_window::show(self, &ctx);
         layout::profile_question::show(self, &ctx);
 
         self.dialogs(&ctx);
@@ -759,6 +763,9 @@ mod tests {
             (Action::AddHinge, "Hinge"),
             (Action::AddDisplacement, "Prescribed displacement"),
             (Action::AddElastic, "Elastic support"),
+            (Action::AddCylindrical, "Cylindrical fixture"),
+            (Action::AddForcePerArea, "Force per area"),
+            (Action::AddCentrifugal, "Centrifugal load"),
             (Action::AddTorque, "Torque"),
             (Action::AddBearing, "Bearing load"),
             (Action::AddRemote, "Remote load / mass"),

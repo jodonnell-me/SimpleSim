@@ -74,6 +74,8 @@ pub mod ids {
     pub const QA_SAVE: UiId = "qa.save";
     /// Export results.
     pub const QA_EXPORT: UiId = "qa.export";
+    /// The PDF report.
+    pub const QA_REPORT: UiId = "qa.report";
     /// Undo.
     pub const QA_UNDO: UiId = "qa.undo";
     /// Redo.
@@ -268,6 +270,21 @@ pub const TABLE: &[UiInfo] = &[
         "action.add-pressure",
         "Pressure: a force spread over the faces.",
         Some("loads"),
+    ),
+    e(
+        "action.add-force-per-area",
+        "Force per area: a force spread over the faces. It can change with position, for example 0.1 + 0.02*z.",
+        Some("loads"),
+    ),
+    e(
+        "action.add-centrifugal",
+        "Centrifugal load: the whole part spinning about an axis. Give the speed in rpm.",
+        Some("loads"),
+    ),
+    e(
+        "action.add-cylindrical",
+        "Cylindrical fixture: hold a round face in or along its radial, round and axial directions. 3D only.",
+        Some("supports"),
     ),
     e(
         "action.add-gravity",
@@ -560,6 +577,11 @@ pub const TABLE: &[UiInfo] = &[
         "Export results as VTU, CSV or PNG files.",
         Some("results"),
     ),
+    e(
+        QA_REPORT,
+        "Report: write a PDF report with the set-up, mesh, results, checks and your notes.",
+        Some("report"),
+    ),
     e(QA_UNDO, "Undo the last change (Ctrl+Z).", None),
     e(QA_REDO, "Redo the change you undid (Ctrl+Y).", None),
     e(
@@ -833,6 +855,9 @@ pub fn action_id(action: Action) -> UiId {
         Action::AddElastic => "action.add-elastic",
         Action::AddForce => "action.add-force",
         Action::AddPressure => "action.add-pressure",
+        Action::AddForcePerArea => "action.add-force-per-area",
+        Action::AddCentrifugal => "action.add-centrifugal",
+        Action::AddCylindrical => "action.add-cylindrical",
         Action::AddGravity => "action.add-gravity",
         Action::AddTorque => "action.add-torque",
         Action::AddBearing => "action.add-bearing",

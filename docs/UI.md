@@ -193,13 +193,13 @@ Owner decisions 2026-12-18 (open question 7); mock-up the owner chose from:
     plain-English problem (for example "The 2D shape crosses the axis. Pick another axis or
     cut plane."). OK is greyed with the same text as its hover while it is not ready.
   - **Live preview** over the 3D part while the panel is open: the cut face tinted orange,
-    its outline, and the dashed axis. It follows the entries (the cut runs on a background
+    its outline, and the dash-dot axis. It follows the entries (the cut runs on a background
     thread).
   - OK is one undo step: `NewStudy2d` (the study and its 2D shape together). Cancel changes
     nothing. The new study becomes the active one.
 - The viewport then shows the 2D shape flat, face-on (the camera looks along the section's
   normal; orbit and the standard views are off, pan, zoom and F still work). The filled
-  shape and one line per edge are drawn; an axisymmetric shape also shows the dashed axis.
+  shape and one line per edge are drawn; an axisymmetric shape also shows the symmetry axis as a dash-dot line.
 - **2D shape** is a row in the work tree of a 2D study. Double-click it (or right-click →
   Change the 2D shape) to open the same panel with the stored choices; OK applies
   `UpdateSection` (and the thickness, in the same undo step). If a fixture, load or edge
@@ -407,6 +407,28 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   read from the stored STEP file and can be picked. The editor then says that the symbols show
   after "Replace with a newer STEP file…". Picture: `docs/screenshots/m8-edge-support.png`.
 
+## M9 — Release 1.0
+Owner decisions 2026-12-19 (open question 12). No mock-ups.
+- **Plot ▾ menu** lists only the plots that fit the current study: a 3D study shows no 2D-only
+  plots (hoop, radial, axial, u and v stress) and a 2D study no 3D-only plots. The Results tab
+  list follows the same rule.
+- **Hover texts:** the set-up editors, Measure, the Compare bar, the Materials tab, the Diagram
+  window and the small buttons in the Results tab use the same tooltip style as the toolbar
+  (one short plain-English text, "F1: learn more" where a help page exists).
+- **Study manager:** the "Studies" heading is drawn in full (not clipped at the top).
+- **Hot spots:** the hot-spot list can show the largest values or the most negative values
+  (a choice above the list).
+- **2D iso lines:** the 2D Iso panel can draw lines of equal value, as well as the ≥ and ≤ areas.
+- **Solve checks:** the checks after a run also say whether the moments balance (not only the
+  forces).
+- **Section view:** a max/min pin whose point is cut away by the section is hidden; Mesh style
+  draws the mesh lines on the cut face; Wireframe + section draws the cut face too.
+- **Flat 2D view** of an axisymmetric study draws the symmetry axis (a dash-dot line).
+- **About SimpleSim:** an entry in the Help window: version, build date, licence
+  (GPL-2.0-or-later), Gmsh version and licence, where the source code is, and the third-party
+  licences list (from `THIRD-PARTY-LICENSES.txt`).
+- **Title bar:** "SimpleSim 0.9.0 – project name" (the current version after the program name).
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)
@@ -425,6 +447,11 @@ Section settings are per session (display settings, not saved with the project).
 - With results, the finite element mesh is cut: the cut face uses the colour bar, and
   clicking it with the probe shows the value at the exact point clicked (not the nearest
   node). Moving the slider only redraws the cut face, so it stays smooth on big models.
+- Mesh style with results also draws the mesh lines on the cut face (where the plane cuts
+  the element faces). Wireframe of a part with a section keeps the part see-through but
+  still draws the flat blue-grey cut face.
+- A Max/min pin or Hot spots pin whose node is on the cut-away side is hidden while the
+  section is on and returns when it is off; the Results tab keeps the number.
 - While the section is on, hovering or clicking the cut face of a part does not pick the
   far wall behind it; faces seen from behind cannot be picked.
 - Checking it without a window: `SIMPLESIM_SECTION=z simplesim --screenshot out.bmp file`

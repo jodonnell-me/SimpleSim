@@ -8,6 +8,12 @@ All notable user-visible changes. Newest first.
   one run: reading the part, each Gmsh meshing step, building and solving the equations and the
   stresses. `simplesim-bench compare before.json after.json` puts every result of two benchmark
   runs side by side, to show that a change leaves the results the same. No result changes.
+- **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
+  the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
+  cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose
+  point is cut away by the section is hidden while the section is on; it comes back when you turn
+  the section off, and the Results tab still lists the value. The flat view of a round
+  (axisymmetric) study draws the symmetry axis as a dash-dot line.
 
 ## v0.8.0 — M8 Examples and help (2026-12-19)
 A Start page, eight ready-to-run examples with guided tours, a help window, tooltips, a simpler

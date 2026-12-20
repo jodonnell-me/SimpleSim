@@ -45,11 +45,43 @@ racy because a socket can still take a write after the window closed it (e.g. it
 was copied into a process another test started); fake windows in the bridge tests answer the
 probe without counting it.
 
+M9 #246 (section view details): pins: `results::maxmin::is_cut_away(results, node, deform,
+section)` and `maxmin::visible_pins(pins, results, deform, section)`; `maxmin::draw` and
+`hot_spots::draw_pin` skip a node on the cut-away side (`SectionPlane::keeps` with
+`CLIP_TOLERANCE`, as the probe does). Only the plane side is tested; a pin on the kept side that
+is behind other material is still drawn (as before; pins were never occlusion-tested). The
+Results tab lists are unchanged. Mesh lines: `slice::slice_mesh_lines` (segments where the plane
+cuts the faces of the corner tetrahedra, each shared face once, both ends set exactly on the
+plane), `ResultsSurface::cut_line_vertices`, `Renderer::set_cut_lines` (own pipeline, vertex
+shader `vs_cut_line` pulls them 2e-4 of the clip depth towards the viewer so they win against
+the cut face; made with the cut face, only in Mesh style). A quadratic element's cut is the
+straight-sided corner tetrahedron, like the mesh edges drawn on the surface. Wireframe + section:
+`scene::wireframe_fill` marks the unselected triangles with `WIRE_HIDDEN_TINT` (alpha 5) instead
+of dropping them; `shader.wgsl` discards them from the front (and without a section) and draws
+their back faces in the neutral cut colour. 2D axis: `section2d::axis_segment(computed)` and
+`section2d::dash_dot(a, b)`; the flat view already drew a dashed axis (the STATUS note was out of
+date), now dash-dot (12, 4, 2, 4 points). Pictures: `docs/screenshots/m9-section-mesh-lines.png`
+(bracket, Mesh style, section Y), `m9-axis-2d.png` (the vessel example). Tests: `results/
+tests_section_pins.rs` (needs Gmsh), `view3d` tests for the lines, the wireframe cut face and the
+axis.
+
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
-verified, portable Windows zip, tag v1.0). Before building, ask the owner multiple-choice
-questions and record them in docs/OPEN_QUESTIONS.md. Performance note from the owner's question
+verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
+comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner
+decisions 2026-12-19 (open question 12, `docs/UI.md` "M9"): polish = menus and hover texts,
+result extras (negative hot spots, 2D iso lines, moment balance check), 3D view details (pins
+under the section, mesh lines and cap on the cut face, 2D symmetry axis); citations wait.
+Performance: everyday models (up to ~500 000 unknowns) faster, best effort, on one core, results
+unchanged; no multi-core changes; no change for very big models. Zip: as now plus "Read me
+first.txt", release notes, Gmsh source inside, `THIRD-PARTY-LICENSES.txt` (made by a script) and
+an update script that asks "newest release or latest build" each time. Settings stay in
+`%APPDATA%\SimpleSim`. Recovery verified by automated tests plus a hand-check list (never-saved
+and saved projects; "Don't restore", clean close, no changes → no copy). About window in Help
+plus the version in the title bar. User-first README and plain-English release notes. Release
+0.9.0 first, then stop: the owner tries it and expects many things to work on after 0.9.0, so
+1.0.0 is not prepared now; it follows the owner's list of fixes. Performance note
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
-the equations and stress recovery use one core — candidates for the M9 performance pass.
+the equations and stress recovery use one core and stay so for 1.0 (owner decision).
 
 M9 #247 (performance, part 1: measuring). `simplesim_core::timing`: stage timings, off unless
 `timing::start()` is called on the run's thread (`timing::Stage::begin(name)` / `.end()`,
@@ -496,8 +528,7 @@ Known follow-ups (not blocking):
   max/min pins and no section slider of its own.
 - Tri3 (draft) 2D results are 13–14 % off on LE1 and Kirsch at the default mesh (tracked,
   not gated); typed element sizes get no extra refinement near holes (#136 notes).
-- Flat 2D view does not draw the symmetry axis yet; a section cut of a spun result has no
-  coloured cut face.
+- A section cut of a spun result has no coloured cut face.
 - Book section numbers and some reference citations are still marked "to be checked".
 - MCP protocol version and Claude setup steps in docs/MCP.md (menu names, config file
   location) are "to be checked" against the current Claude documentation.
@@ -516,9 +547,9 @@ Known follow-ups (not blocking):
   read "at most"; consider finer FieldCraft sizes.
 - Gmsh meshing is the memory peak on ~1 M-unknown models; lower-precision or iterative
   solving for 1 M thick plates — M9 performance pass.
-- Small view follow-ups: max/min pins are not hidden when their node is cut away by the
-  section; Mesh style draws no mesh lines on the section cut face; with Wireframe + section the
-  neutral cap is not drawn; a slope term for the back-face depth bias at grazing angles.
+- Small view follow-ups: a slope term for the back-face depth bias at grazing angles.
+  (Pins under the cut, mesh lines on the cut face, the Wireframe cut face and the 2D axis line
+  are done, see "M9 #246" below.)
 
 ## Done
 - M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,

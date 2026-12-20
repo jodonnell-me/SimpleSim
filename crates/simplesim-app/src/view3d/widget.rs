@@ -11,7 +11,9 @@ use glam::{Vec2, Vec3};
 use simplesim_core::{FaceId, PartId};
 
 use super::render::{ContourParams, Renderer, Uniforms};
-use super::scene::{HOVER_TINT, NO_TINT, PartDisplay, ResultsSurface, SELECTED_TINT};
+use super::scene::{
+    HOVER_TINT, NO_TINT, PartDisplay, ResultsSurface, SELECTED_TINT, wireframe_fill,
+};
 use super::slice::Axis;
 use super::style::DisplayStyle;
 use super::symbols::{Symbol, symbol_vertices};
@@ -165,14 +167,7 @@ impl ViewState {
                     );
                     if plan.fill_only_marked {
                         // Wireframe: only the selected and hovered faces stay filled.
-                        tris = tris
-                            .as_chunks::<3>()
-                            .0
-                            .iter()
-                            .filter(|t| t[0].tint[3] > 0.0)
-                            .flatten()
-                            .copied()
-                            .collect();
+                        tris = wireframe_fill(&tris);
                     }
                     if self.show_symbols {
                         tris.extend(symbol_vertices(input.symbols, part.radius));
@@ -195,6 +190,11 @@ impl ViewState {
         {
             surface.set_section(res, plane);
             renderer.set_cap(device, &surface.cap_vertices());
+            let cut_lines = match plane {
+                Some(plane) if plan.mesh_edges => surface.cut_line_vertices(res, &plane),
+                _ => Vec::new(),
+            };
+            renderer.set_cut_lines(device, &cut_lines);
             self.gpu.cap_builds += 1;
             self.gpu.cut_key = Some(cut_key);
         }

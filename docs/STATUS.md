@@ -45,6 +45,7 @@ racy because a socket can still take a write after the window closed it (e.g. it
 was copied into a process another test started); fake windows in the bridge tests answer the
 probe without counting it.
 
+M9 #243 (hot spots, largest or most negative): `results::hot_spots::{offers_choice, effective_extreme}` and `HotState::chosen: Option<Extreme>` (view setting, not saved, not a command); `hot_spots::list` takes the `Extreme`; `signed_hint` is gone (the choice replaces it); `ResultsPanel::hot_extreme`. The list cache key holds the end. Choosing the other end clears the pin (its row number would point at another place). Plots that never go negative and the factor of safety ignore the choice. P3 and E3 now offer it too (their default end is still the most negative). The AI subject (`agent::ask`) follows the end shown. MCP `hot_spots` (`smallest`) and the CLI already had the choice; their defaults are unchanged. UI ids `results.hot-largest`, `results.hot-negative`; hook word `negative` for `SIMPLESIM_RESULTS_TAB`. Picture `docs/screenshots/m9-hot-spots-negative.png`. Tests: `layout::results_extra` (real clicks through the registered button anchors) and `results::hot_spots`.
 M9 #241 (Plot menu fits the study): `SimpleSimApp::plot_dimension()` (kind of the latest results,
 else of the active study) feeds `toolbar::items_for(items, mode, dimension)` / `toolbar::fits_study`
 and `shortcut_box::{commands_in, matches, pinned}(.., dimension)`; the rule is `Plot::applies_to`

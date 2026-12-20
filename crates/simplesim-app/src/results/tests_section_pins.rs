@@ -117,7 +117,14 @@ fn the_hot_spot_pin_follows_the_same_rule() {
         return;
     };
     let results = panel.results().unwrap();
-    let rows = hot_spots::list(results, panel.plots().current(), panel.criterion(), 3).unwrap();
+    let rows = hot_spots::list(
+        results,
+        panel.plots().current(),
+        panel.criterion(),
+        3,
+        panel.hot_extreme(),
+    )
+    .unwrap();
     let row = &rows[0];
     assert!(row.spot.point[0] < 20.0, "the hottest spot is at the wall");
     let draw = |view: &ViewState| {

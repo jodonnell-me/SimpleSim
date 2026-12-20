@@ -42,6 +42,10 @@
 //! - 5: parts store their CAD edges (`Part::edges`, v4: an empty list, "not known") and
 //!   fixtures may hold CAD edges of a 3D part (`Target::PartEdges`, a support along a
 //!   line; a v4 file has none).
+//! - 6: the direction and colour of each link between study cells (`Project::links`,
+//!   [`crate::links`]). A v5 file has none; its shared cells get links by the stable rule
+//!   (in study order, each study linked from the study before it), see
+//!   `docs/DATA_MODEL.md`.
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -227,6 +231,16 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
     }
     let value = migrate(value, version)?;
     let mut project: Project = serde_json::from_value(value)?;
+    if version < 6 {
+        // A file from before version 6 has no link directions: its shared cells get
+        // links by the stable rule of `links::reconcile`. Shared cells and results are
+        // not changed.
+        crate::links::reconcile(&mut project);
+    } else {
+        // A version 6 file keeps its links as saved; only links that do not match the
+        // shared cells (a hand-edited file) are dropped, as they could not be drawn.
+        crate::links::drop_stale(&mut project);
+    }
 
     for part in &mut project.parts {
         let entry_name = step_entry(part.id.0);
@@ -278,6 +292,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         2 => migrate_v2_to_v3(value),
         3 => migrate_v3_to_v4(value),
         4 => migrate_v4_to_v5(value),
+        5 => migrate_v5_to_v6(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -388,5 +403,20 @@ fn migrate_v4_to_v5(mut value: Value) -> Result<Value, FileError> {
         }
     }
     obj.insert("format_version".into(), Value::from(5u32));
+    Ok(value)
+}
+
+/// Version 6 records which study each shared cell was linked from and to, and the
+/// colour of the link (`Project::links`). A version 5 file did not, so it gets an empty
+/// list here; [`from_bytes`] then fills it by the stable rule of
+/// [`crate::links::reconcile`] (in study order, each study sharing a cell is linked from
+/// the study before it). Which cells are shared does not change, so results are the same.
+fn migrate_v5_to_v6(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.entry("links")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    obj.insert("format_version".into(), Value::from(6u32));
     Ok(value)
 }

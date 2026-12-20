@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +43,10 @@ pub struct Project {
     pub edge_groups: Vec<EdgeGroup>,
     /// Studies.
     pub studies: Vec<Study>,
+    /// The direction and colour of each link between the cells of two studies (format
+    /// version 6). Kept in step with the sharing of cells by [`crate::links::reconcile`].
+    #[serde(default)]
+    pub links: Vec<crate::links::CellLink>,
 }
 
 /// An embedded STEP file. The bytes are stored in `parts/<id>.step`, not in JSON.
@@ -962,6 +966,7 @@ impl Project {
             sections: Vec::new(),
             edge_groups: Vec::new(),
             studies: Vec::new(),
+            links: Vec::new(),
         }
     }
 

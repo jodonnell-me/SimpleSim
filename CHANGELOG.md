@@ -3,6 +3,15 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Study manager: coloured link arrows (#275).** Linked cells are now joined by a coloured
+  arrow that points from the study the cell was dragged from to the study it was dropped on,
+  and both cells get an edge in the same colour. Arrows run in the gaps between the studies
+  and never cover a cell's text (the studies sit a little further apart for this). Each link keeps its colour (one
+  of eight colours that are easy to tell apart, also with colour blindness) while it exists.
+  The old "linked" mark is gone; hovering a linked cell still says who it is shared with, and
+  now also "Linked from ..." or "Linked to ...". Right-click a cell to unlink, as before.
+  Projects are saved in file version 6; older projects open with arrows in study order
+  (from the lower study number to the higher).
 - **Smooth view changes (#273).** Clicking a face, edge or corner of the view cube (corner
   cube or Space popup) and Ctrl+1 to Ctrl+7 now turn to that view and zoom to fit the whole
   part, like F. Every view change (view cube, Ctrl+1 to Ctrl+7, F, the Isometric and Fit

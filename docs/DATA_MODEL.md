@@ -32,8 +32,9 @@ Project { format_version, name, display_units }
 │                     SectionEdge { id, kind (line | arc | other), length,
 │                                   start, end, midpoint, fingerprint }
 ├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
-└─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
-                       mesh_cell, fixture_cell, load_cell, solver_settings, status }
+├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
+│                      mesh_cell, fixture_cell, load_cell, solver_settings, status }
+└─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ```
 
 ### Parts and faces
@@ -227,6 +228,27 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
   Deleting a study deletes the cells no other study uses.
 - Geometry works the same way: a study points at a part; swapping the part keeps fixtures
   and loads where face-group names or fingerprints match, and lists the rest for review.
+- **Link directions and colours** (file version 6, issue #275; `simplesim_core::links`).
+  Sharing is still decided by the cells (two studies pointing at the same cell, or the
+  same part and section for Geometry). `Project.links` only adds, for each link, which study
+  it came **from** (the cell was dragged from there, or `from_study` of `LinkCell` in MCP
+  and CLI) and which study it went **to**, plus a colour number 0–7 that stays the same
+  while the link exists. The study manager draws an arrow from → to in that colour. The
+  list is kept in step after every command (`links::reconcile`, called by the command
+  code, so undo and redo restore it with the project):
+  1. A link is dropped when its two studies no longer share that cell (Unlink, a copy over
+     it, a link to another study, a deleted study). In one group of studies sharing a cell
+     each pair is joined by at most one path of links (a tree).
+  2. **Stable rule** for sharing no recorded link explains (files older than version 6, a
+     duplicated study sharing its part, a new study on the same part): take the studies of
+     the group in study order (1, 2, 3, … as shown in the manager); each study not yet
+     joined to the one before it gets a link **from that previous study to it**. Cells are
+     handled in the order Geometry, Material, Mesh, Fixtures, Loads.
+  3. A new link gets the lowest colour number no other link uses; when all eight are used,
+     the least-used one (lowest number on a tie).
+
+  Opening a version 6 file keeps its links as saved and only drops links that do not match
+  the shared cells; nothing is added. Results never depend on the links.
 
 ### Fixtures
 ```
@@ -359,5 +381,7 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   direction), the default directions (1 along X, 3 along Z), a rigid connection and
   "stop", so results do not change. Version 5 (M8) adds `Part.edges` and the target
   `part_edges`; opening a version 4 file gives every part an empty edge list (not known).
+  Version 6 (0.9.1) adds `Project.links` (link directions and colours); opening a version 5
+  file fills them by the stable rule above. Which cells are shared does not change.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.

@@ -15,6 +15,7 @@ pub mod geom;
 pub mod hot_spots;
 pub mod ids;
 pub mod iso;
+pub mod links;
 pub mod materials;
 pub mod mesh_controls;
 pub mod model;
@@ -40,6 +41,7 @@ pub use assistant_ask::{AskDetails, AskSubject, Spot, ask_details, question_text
 pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
+pub use links::CellLink;
 pub use mesh_controls::mesh_control_problems;
 pub use model::*;
 pub use session::{Group, Session};

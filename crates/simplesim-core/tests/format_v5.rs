@@ -474,7 +474,7 @@ fn edges_and_edge_fixtures_round_trip_in_a_version_5_file() {
     let p = t.s.project().clone();
     let bytes = file::to_bytes(&p).unwrap();
     let json = project_json(&bytes);
-    assert!(json.contains("\"format_version\": 5"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     assert!(json.contains("\"type\": \"part_edges\""));
     assert!(json.contains("\"fingerprint\": \"e3\""));
     assert_eq!(file::from_bytes(&bytes).unwrap(), p);
@@ -493,7 +493,7 @@ fn v4_sample() -> Project {
 fn format_v4_sample_opens_with_no_part_edges() {
     let p = v4_sample();
     assert_eq!(p.format_version, FORMAT_VERSION);
-    assert_eq!(FORMAT_VERSION, 5);
+    const { assert!(FORMAT_VERSION >= 5) };
     assert_eq!(p.name, "Format 4 sample");
     assert_eq!(p.parts.len(), 2);
     assert!(p.parts.iter().all(|part| part.edges.is_empty()));
@@ -507,7 +507,7 @@ fn format_v4_sample_opens_with_no_part_edges() {
     assert!(p.validate().is_empty(), "{:?}", p.validate());
     let saved = file::to_bytes(&p).unwrap();
     let json = project_json(&saved);
-    assert!(json.contains("\"format_version\": 5"));
+    assert!(json.contains(&format!("\"format_version\": {FORMAT_VERSION}")));
     assert!(json.contains("\"edges\": []"));
     assert_eq!(file::from_bytes(&saved).unwrap(), p);
 }
@@ -565,7 +565,7 @@ fn hand_written_v4_json_migrates_to_version_5() {
     }
     let v4 = out.finish().unwrap().into_inner();
     let back = file::from_bytes(&v4).unwrap();
-    assert_eq!(back.format_version, 5);
+    assert_eq!(back.format_version, FORMAT_VERSION);
     assert!(back.parts.iter().all(|part| part.edges.is_empty()));
     assert_eq!(back, p);
 }

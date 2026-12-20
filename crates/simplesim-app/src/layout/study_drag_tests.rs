@@ -372,7 +372,7 @@ fn linking_twice_is_refused_as_already_shared() {
 }
 
 #[test]
-fn linked_cells_show_the_arrows_mark_in_both_studies() {
+fn linked_cells_say_who_they_share_with_and_the_direction() {
     let mut w = world();
     drop_cell(
         &mut w.app,
@@ -386,9 +386,9 @@ fn linked_cells_show_the_arrows_mark_in_both_studies() {
         let cell = cell_of(&cols, study, "Material");
         // A material that is missing says "needs attention" first; assign one so the
         // mark shows the link.
-        assert!(matches!(cell.mark, Mark::Linked | Mark::Attention));
+        assert!(matches!(cell.mark, Mark::Ready | Mark::Attention));
     }
-    // Fixtures: linked and filled in, so ⇄ in both.
+    // Fixtures: linked and filled in; the link shows as an arrow, so the mark stays ✓.
     drop_cell(
         &mut w.app,
         drag(w.a, CellKind::Fixtures),
@@ -399,7 +399,7 @@ fn linked_cells_show_the_arrows_mark_in_both_studies() {
     let cols = columns(&w.app);
     for (study, other) in [(w.a, "Second"), (w.b, "Study 1")] {
         let cell = cell_of(&cols, study, "Fixtures");
-        assert_eq!(cell.mark, Mark::Linked);
+        assert_ne!(cell.mark, Mark::Attention);
         assert_eq!(cell.shared_with, vec![other.to_owned()]);
         assert!(
             cell.hover.contains(&format!("Shared with {other}")),
@@ -408,6 +408,11 @@ fn linked_cells_show_the_arrows_mark_in_both_studies() {
         );
     }
     assert_eq!(cell_of(&cols, w.tube, "Fixtures").shared_with.len(), 0);
+    // Dragged from Study 1 onto Second: the hover gives the direction.
+    let from = &cell_of(&cols, w.a, "Fixtures").hover;
+    let to = &cell_of(&cols, w.b, "Fixtures").hover;
+    assert!(from.contains("Linked to Second"), "{from}");
+    assert!(to.contains("Linked from Study 1"), "{to}");
 }
 
 #[test]

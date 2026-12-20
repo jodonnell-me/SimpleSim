@@ -34,6 +34,8 @@ struct Gestures {
     reason: Option<String>,
     /// What releasing here would do, for the label that follows the pointer.
     would: Option<String>,
+    /// Where each linkable cell was drawn, for the link arrows (`study_links`).
+    rects: Vec<(StudyId, CellKind, Rect)>,
 }
 
 /// Sizes of one column at a zoom (points).
@@ -84,10 +86,6 @@ pub fn mark_look(mark: Mark, dark: bool) -> (&'static str, Color32) {
         Mark::Ready => (icon::CHECK_CIRCLE, super::ready_color(dark)),
         Mark::Attention => (icon::WARNING, super::attention_color(dark)),
         Mark::ReRun => (icon::ARROWS_CLOCKWISE, pick((240, 180, 80), (180, 110, 0))),
-        Mark::Linked => (
-            icon::ARROWS_LEFT_RIGHT,
-            pick((130, 170, 240), (40, 90, 190)),
-        ),
         Mark::NotRun => (icon::MINUS, pick((160, 160, 160), (120, 120, 120))),
         Mark::Running => (icon::CIRCLE_NOTCH, pick((110, 170, 255), (20, 100, 220))),
         Mark::Failed => (icon::X_CIRCLE, pick((240, 110, 110), (190, 40, 40))),
@@ -160,6 +158,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // The link arrows go behind the columns: a place in the paint order now, the
+            // shapes once the cells have been laid out (`study_links::arrow_curve`).
+            let arrows = ui.painter().add(egui::Shape::Noop);
             ui.horizontal_top(|ui| {
                 for col in &cols {
                     draw_column(
@@ -174,9 +175,25 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         &mut rename,
                         &mut gestures,
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(if sizes.compact {
+                        6.0
+                    } else {
+                        super::study_links::COLUMN_GAP * sizes.scale - ui.spacing().item_spacing.x
+                    });
                 }
             });
+            // A picture only: the arrows take no clicks.
+            ui.painter().set(
+                arrows,
+                egui::Shape::Vec(super::study_links::shapes(
+                    &app.doc.project().links,
+                    &gestures.rects,
+                    sizes.pad(),
+                    sizes.row(),
+                    sizes.scale,
+                    dark,
+                )),
+            );
         });
     if let Some(p) = payload {
         drag_label(ui.ctx(), app.doc.project(), p, copy, &gestures);
@@ -220,7 +237,8 @@ fn draw_column(
             Stroke::new(2.0, Color32::from_rgb(46, 139, 87)),
         )
     } else {
-        (Color32::TRANSPARENT, Stroke::new(1.0, Color32::GRAY))
+        // Opaque, so link arrows behind the column never show over its text.
+        (ui.visuals().panel_fill, Stroke::new(1.0, Color32::GRAY))
     };
     let painter = ui.painter_at(rect);
     painter.rect(rect, 0.0, fill, border, egui::StrokeKind::Inside);
@@ -404,6 +422,21 @@ fn draw_cell(
             0.0,
             crate::layout::tree_clicks::flash_colour(strength),
         );
+    }
+    if let Some(kind) = cell.kind {
+        g.rects.push((col.id, kind, rect));
+        // A linked cell gets an edge in its link's colour.
+        if let Some(c) = super::study_links::cell_edge(project, col.id, kind, dark) {
+            painter.rect_stroke(
+                rect.shrink2(Vec2::new(0.0, 1.0)),
+                0.0,
+                Stroke::new(
+                    super::study_links::WIDTH * sizes.scale,
+                    c.gamma_multiply(fade),
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     if let Some(c) = outline {
         painter.rect_stroke(

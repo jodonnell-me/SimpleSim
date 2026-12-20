@@ -167,6 +167,72 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    falling from 0.61 to 0.43 (Tri6) and 0.74 to 0.47 (Tet10) as the mesh was refined, which
    is why they use patch recovery.
 
+11. **Load by equation and centrifugal load** (0.9.2, issue #300; `cases/linear_pressure.rs`,
+   `cases/spinning_disc.rs`), gated (Tet10 / Tri6; Tet4 / Tri3 recorded), same pass bands.
+   Exact statics (closed-form resultant and moment of a linear pressure, centrifugal totals,
+   a constant equation equal to the plain value bit for bit) are solver tests in
+   `crates/simplesim-solver/tests/field_loads.rs`.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `linear-pressure-bending` (every PR) | Bar 100 × 10 × 10 mm, section centred on X, ν = 0, clamped at x = 0 | pressure `10*y` MPa (an equation) on the end x = 100: zero force, moment k I = 8333 N·mm | pure bending: σxx = −k y, −50 MPa at (50, 5, 0) and 25 MPa at (50, −2.5, 0); tip UY = k L²/(2E) = 0.25 mm |
+   | `linear-pressure-bending-2d` (every PR) | The same bar as plane stress (its face z = 5, 10 mm thick) | the same equation on the end edge | the same three values |
+   | `spinning-disc-2d` (every PR) | Quarter disc r ≤ 100 mm, plane stress (thickness 10), rollers on the cuts | 10 000 rpm about Z, steel ρ 7.85e-9 t/mm³ | σr(50) = 26.633 MPa, σθ(50) = 30.399 MPa, rim u = 7.532e-3 mm |
+   | `spinning-disc-axisym` (every PR) | Solid cylinder r ≤ 100 mm, 10 mm long, axisymmetric, rollers on both ends (ε_z = 0) | 10 000 rpm about its axis | plane strain disc: σr(50) = 27.670 MPa, σθ(50) = 30.745 MPa, rim u = 5.596e-3 mm |
+   | `spinning-disc-3d` (nightly) | Quarter of the same disc in 3D, rollers on the cuts and both faces | 10 000 rpm about Z | the plane strain values |
+
+   - Pure bending: the flexure formula σ = −M y / I and the end-moment deflection
+     M x²/(2EI) (Gere & Goodno, *Mechanics of Materials*, 8th ed., sec. 5.5 and ch. 9;
+     Timoshenko & Goodier, *Theory of Elasticity*, 3rd ed., pure bending of prismatic bars —
+     sections to be checked). With ν = 0 the field u = (−kxy/E, kx²/(2E), 0) is the exact
+     elasticity solution with the clamp (nothing for it to restrain), quadratic, so the
+     quadratic elements are exact on any mesh and the meshes are coarse.
+   - Rotating disc of uniform thickness, plane stress: σr = (3+ν)/8 ρω²(b² − r²),
+     σθ = (3+ν)/8 ρω²b² − (1+3ν)/8 ρω²r², u = r(σθ − νσr)/E (Timoshenko & Goodier, *Theory
+     of Elasticity*, 3rd ed., §32 — section and formulas written from memory, **to be
+     checked**). Unit tests check the formulas satisfy radial equilibrium, compatibility and
+     the free rim (so they are the exact solution whatever the book's numbering). With
+     ε_z = 0 (both ends on rollers) the same formulas hold with E → E/(1−ν²),
+     ν → ν/(1−ν) (plane strain substitution); that is the exact solution of the
+     axisymmetric and 3D models, whereas a 3D disc with free faces would only approach the
+     plane stress answer.
+
+   When added (Tri6 / Tet10, coarse / medium / fine / automatic): bending cases 0.0000 % on
+   every mesh (round-off); `spinning-disc-2d` σr 0.38 / 0.27 / 0.07 / 0.08 %, σθ 0.31 / 0.23 /
+   0.06 / 0.07 %, u ≤ 0.003 %; `spinning-disc-axisym` σr 0.06 / 0.05 / 0.02 / 0.03 %, σθ
+   0.02 / 0.02 / 0.01 / 0.01 %, u ≤ 0.006 %; `spinning-disc-3d` σr 0.22 / 0.11 / 0.01 / 0.04 %,
+   σθ 0.25 / 0.14 / 0.05 / 0.03 %, u ≤ 0.004 %. The 3D case is nightly only (about 20 s in a
+   debug build), like the 3D `lame` case.
+12. **Cylindrical fixture and local coordinate systems** (0.9.2, issue #301;
+   `crates/simplesim-solver/tests/cylindrical_lcs.rs`, the 2D test
+   `local_system_in_a_tilted_plane` in `tests/solver2d.rs`, and the gated case
+   `cylindrical-lame` in `cases/cylindrical.rs`), every pull request. The solver tests turn
+   every model by a general rotation, so no direction lines up with a world axis, and read
+   the results in the coordinate system that follows the part with
+   `result_components::component_in` (the path the app and report use). Lamé: σ_r = A − B/r²,
+   σ_θ = A + B/r², u_r = (1+ν)/E ((1−2ν) A r + B/r) with ε_z = 0 (Timoshenko & Goodier,
+   *Theory of Elasticity*, 3rd ed., thick cylinder, §33 per the issue; Roark's *Formulas for
+   Stress and Strain*, 8th ed., Table 13.5 — section and table to be checked); the tests check
+   the formulas by substitution (equilibrium, boundary conditions, compatibility). Ring
+   shear: u_θ = C r + D/r (derived in `hinge_elastic.rs`). Bands: Tet10 fine mesh,
+   displacement 1 %, stress 3 % (a reaction force is a stress resultant: 3 %); exact relations
+   to round-off.
+
+   | Test | Model | Check | When added |
+   |---|---|---|---|
+   | Lamé tube, cylindrical fixture | Whole tube r 10–20 mm, 10 mm long, turned; 100 MPa on the bore; rollers on the ends; the outside holds only the turn round the axis | σ_θ(a) = 166.667 MPa, σ_r(15) = −25.926 MPa, u_r(a) = 9.5333e-3 mm; outside u_θ = 0 to 1e-12 | 0.099 %, 1.19 %, 0.020 % |
+   | Lamé sector, given radial movement | 90° sector of the same tube, turned; bore moved out by δ = 0.01 mm; rollers on the cuts and ends | σ_θ(a) = 174.825 MPa, σ_r(15) = −27.195 MPa (p* = 104.895 MPa), radial reaction p* a (π/2) h = 16 476.9 N; bore u_r = δ to 1e-12 | 0.088 %, 1.19 %, 0.000 % |
+   | Given turn | Whole tube, turned; outside fixed, rollers on the ends; bore held radially and axially and turned by 0.005° | bore u_θ = θ a to 1e-12; torque about the axis 4π μ h D = 1.12474e5 N·mm; balanced by the outside to 1e-8 | 0.002 % |
+   | Rotated axes | 10 mm cube (Tet10, interior nodes moved), 1000 N pull, set movements of zero on three faces; the same cube turned, with movements and force along a turned local system | R u = u′, R σ Rᵀ = σ′, local-axis stresses = world case, reactions in the system's axes = world case, all to 1e-9 | 4e-15 (u), 1e-14 (σ) |
+   | 2D local system | Plane stress square in a tilted plane, set movements and force along a system lying in the plane | exact uniaxial stress and displacement, reaction in the system's axes, to 1e-9 | passes |
+   | `cylindrical-lame` (bench, gated) | Quarter tube r 10–20 mm (Gmsh); bore moved out by δ = 0.01 mm by a cylindrical fixture; 50 MPa outside; rollers on the cuts and ends | UX at (20, 0, 5) = u_r(b) = 4.5909e-3 mm; SY at (10, 0, 5) = σ_θ(a) = 147.552 MPa | Tet10 4 / 2 / 1 mm / auto: UX 0.019 / 0.0071 / 0.0005 / 0.0018 %; SY 0.31 / 0.058 / 0.22 / 0.0038 % |
+
+   The cut planes and the ends are rollers and the bore is held only by the given radial
+   movement; a study needs a load, so the bench case adds the outside pressure (A and B
+   from σ_r(b) = −q and u_r(a) = δ, solved and checked in its unit test). The bore point
+   lies on the edge where the fixture meets a cut-plane roller, where the Tet10 nodal
+   stress moves by a few tenths of a percent between meshes (as in `hinge-lame`).
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

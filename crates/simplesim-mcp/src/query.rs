@@ -67,6 +67,18 @@ pub(crate) fn definitions() -> Vec<Value> {
             &["start", "end"],
         ),
         tool(
+            "result_component",
+            "Reads a displacement or stress component of the last run along the axes of a coordinate system (the global axes, or a local one given by its id), or in cylindrical form about the system's Z axis: radial (away from the axis), hoop (round it) and axial. Gives the smallest and largest value over the nodes with their positions, and the value at points if given (3D and plane studies; points are not read in axisymmetric studies). Changes nothing.",
+            json!({
+                "study": study_schema(),
+                "quantity": {"type": "string", "enum": ["displacement", "stress"], "description": "Displacement or stress (default stress)."},
+                "component": {"type": "string", "enum": ["x", "y", "z", "xy", "yz", "zx", "radial", "hoop", "axial"], "description": "Along x, y or z of the system; xy, yz, zx are shear stresses (stress only); radial, hoop and axial are about the system's Z axis."},
+                "coordinate_system": {"type": "integer", "description": "The id of a local coordinate system (default: the global axes; cylindrical components then turn about global Z through the origin)."},
+                "points": points_schema("A point"),
+            }),
+            &["component"],
+        ),
+        tool(
             "hot_spots",
             "Finds the highest values of a result (lowest for the factor of safety), at least a distance apart (default 5 % of the part size), with their position and the nearest face (3D) or edge (2D). Sorted hottest first. Changes nothing.",
             json!({
@@ -88,6 +100,7 @@ pub(crate) fn call(state: &dyn Reader, name: &str, args: &Value) -> Option<ToolR
         "sample_path" => tool_sample_path(state, args),
         "section_forces" => tool_section_forces(state, args),
         "hot_spots" => tool_hot_spots(state, args),
+        "result_component" => tool_result_component(state, args),
         _ => return None,
     })
 }
@@ -353,5 +366,105 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
     Ok((
         message,
         json!({"field": field.key(), "label": field.label(), "hot_spots": rows}),
+    ))
+}
+
+/// The `result_component` reply (issue #301): a component in a coordinate system, read
+/// with `simplesim_core::result_components`.
+fn tool_result_component(state: &dyn Reader, args: &Value) -> ToolResult {
+    use simplesim_core::report::{Component, ComponentQuantity, ResultComponent};
+    use simplesim_core::result_components::{
+        component_label, component_quantity, component_values,
+    };
+    let project = state.project();
+    let study = study_id(project, args)?;
+    let quantity = match present(args, "quantity") {
+        None => ComponentQuantity::Stress,
+        Some(Value::String(q)) if q == "stress" => ComponentQuantity::Stress,
+        Some(Value::String(q)) if q == "displacement" => ComponentQuantity::Displacement,
+        Some(_) => return Err("\"quantity\" must be \"displacement\" or \"stress\".".into()),
+    };
+    let component = match present(args, "component").and_then(Value::as_str) {
+        Some("x") => Component::X,
+        Some("y") => Component::Y,
+        Some("z") => Component::Z,
+        Some("xy") => Component::Xy,
+        Some("yz") => Component::Yz,
+        Some("zx") => Component::Zx,
+        Some("radial") => Component::Radial,
+        Some("hoop") => Component::Hoop,
+        Some("axial") => Component::Axial,
+        _ => {
+            return Err(
+                "\"component\" must be one of x, y, z, xy, yz, zx, radial, hoop, axial.".into(),
+            );
+        }
+    };
+    let system = crate::format7::system_arg(project, args)?;
+    let rc = ResultComponent {
+        quantity,
+        component,
+        system,
+    };
+    let points = point_list(args, "points")?.unwrap_or_default();
+    let results = state.fresh_results(study)?;
+    if !points.is_empty() && results.dimension == Dimension::Axisymmetric {
+        return Err(
+            "Points are not read for a result component in an axisymmetric study; leave \"points\" out to get the smallest and largest values."
+                .into(),
+        );
+    }
+    let values = component_values(project, results, &rc)?;
+    let units = state.units();
+    let q = component_quantity(&rc);
+    let system_name = system
+        .and_then(|id| project.coordinate_system(id))
+        .map(|c| c.name.as_str());
+    let label = component_label(&rc, system_name);
+    let extreme = |pick_max: bool| -> Value {
+        let best = values
+            .iter()
+            .enumerate()
+            .fold(None, |acc: Option<(usize, f64)>, (i, &v)| match acc {
+                Some((_, b)) if (pick_max && v <= b) || (!pick_max && v >= b) => acc,
+                _ if v.is_finite() => Some((i, v)),
+                _ => acc,
+            });
+        match best {
+            Some((i, v)) => json!({
+                "value": shown(units, q, v),
+                "point": shown_vec(units, Quantity::Length, results.mesh.nodes[i]),
+            }),
+            None => Value::Null,
+        }
+    };
+    let locator = simplesim_core::results_sampling::Locator::new(&results.mesh, &results.dimension);
+    let samples: Vec<Value> = points
+        .iter()
+        .map(|p| {
+            let v = locator.locate(*p).map(|loc| PointValue {
+                value: loc.value(&values),
+                inside: loc.inside,
+            });
+            let mut row = json!({"point": shown_vec(units, Quantity::Length, *p)});
+            match v {
+                None => {
+                    row["value"] = Value::Null;
+                    row["near_boundary"] = json!(false);
+                    row["note"] = json!("Outside the part.");
+                }
+                Some(v) => {
+                    row["value"] = shown(units, q, v.value);
+                    row["near_boundary"] = json!(!v.inside);
+                }
+            }
+            row
+        })
+        .collect();
+    let (min, max) = (extreme(false), extreme(true));
+    let message = format!("{label}: smallest and largest values over the nodes.");
+    Ok((
+        message,
+        json!({"label": label, "min": min, "max": max, "samples": samples}),
     ))
 }

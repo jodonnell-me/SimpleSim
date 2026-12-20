@@ -15,6 +15,17 @@ All notable user-visible changes. Newest first.
   `simplesim --report out.pdf file.ssim` and the AI tool `write_report` make the same
   report without a window (pictures drawn from the isometric view). New library: krilla
   (MIT OR Apache-2.0) and its helper crates, listed in `THIRD-PARTY-LICENSES.txt`.
+- **Load by equation and spinning parts are solved (#300).** A pressure or a force per area
+  whose size is an equation of the position (for example `0.1 + 0.02*z`), and the new
+  centrifugal load (a part spinning at so many rpm), now run in 3D, plane stress, plane strain
+  and axisymmetric studies instead of stopping with a message. The equation is worked out at
+  many points over every loaded face or edge, and the spinning load in every element with the
+  part's density. A plain number typed as an equation gives exactly the same result as the
+  number. In a 2D study the spin axis must be square to the plane (or, axisymmetric, the axis
+  of symmetry, without speeding up); otherwise the run stops with a plain message. Five new
+  benchmarks compare against textbook answers: a bar bent by a pressure that grows across its
+  end (exact), and a spinning disc in plane stress, axisymmetric and 3D (within 0.4 % on every
+  mesh).
 - **Error estimate plot and "refine here" hint (#305).** Advanced mode has a new plot,
   "Error estimate (%)" (Results tab, under Mesh quality, and the Plot menu), drawn per element
   with the line "Estimated overall error: N %". When the overall error is above 5 % (Simple
@@ -41,8 +52,20 @@ All notable user-visible changes. Newest first.
   `add_load` and `add_fixture`) and the command line (`run` scripts; `info` lists them).
   The editors and the solving come in the next 0.9.2 changes: until then a run with an
   equation, force per area, centrifugal load, cylindrical fixture or a direction along a
-  coordinate system stops with a plain message, so no result changes silently. Projects
+  coordinate system stops with a plain message, so no result changes silently (the
+  cylindrical fixture and directions along a coordinate system solve since #301). Projects
   are saved in file version 7; 0.9.1 files open unchanged in meaning.
+- **Cylindrical fixture and your own coordinate systems now solve (#301).** A round face can
+  be held radially, round its axis and along its axis, each free, fixed or moved by a given
+  amount (mm; round the axis in degrees, as a small turn of the face). Forces and set
+  movements along a coordinate system's axes now solve too, in 3D and 2D, so those runs no
+  longer stop with "not solved yet". The reaction of such a fixture is also given in its own
+  directions (for a cylindrical fixture: radial force, turning moment about the axis and
+  axial force). Displacement and stress can be read along a coordinate system's axes or as
+  radial, hoop and axial components about its Z axis through the AI connection (new tool
+  `result_component`) and the command line (`results … component:stress:hoop`); the plots
+  and editors in the app come with the next 0.9.2 changes. New accuracy checks against the
+  Lamé thick cylinder and a turned-cube test (docs/BENCHMARKS.md, section 11).
 - **Error estimate, behind the scenes (#302).** Every run now also works out how far the
   stresses are from a smoothed stress field (the Zienkiewicz–Zhu method), element by element,
   with one overall figure ("Estimated overall error: 4 %"). It is a guide to where the mesh

@@ -26,11 +26,14 @@
 use crate::checks;
 use crate::constraints::{Constraints, NodeFrame};
 use crate::element2d::{
-    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_load_2d, internal_force_2d,
-    nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
+    Elem2dError, Kind2d, MAX_ND2, MAX_NN2, Mat4, Pt2, body_field_2d, body_load_2d,
+    internal_force_2d, nodal_strain_2d, stiffness_2d, stress_from_strain_2d,
 };
+use crate::field_loads::{self, SpinLine};
 use crate::free_parts::{self, FreePartsUsed};
-use crate::loads2d::{EdgeLoad, Seg, add_edge_load, node_normals, orient_segments};
+use crate::loads2d::{
+    EdgeLoad, Seg, add_edge_field_load, add_edge_load, node_normals, orient_segments,
+};
 use crate::solve::{
     CANCEL_STRIDE, LinearSystem, SolveError, SolveInput, SolvedFields, check_cancel,
     reactions_with_springs, set_stage, solve_linear,
@@ -39,7 +42,8 @@ use crate::springs::{self, Spring};
 use simplesim_core::run::{FeMesh, MomentBalance, PlaneFrame, Point, RunControl, Stage, von_mises};
 use simplesim_core::validate::DIRECTION_TOLERANCE;
 use simplesim_core::{
-    EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind, Target,
+    CompiledMagnitude, EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution,
+    FreeParts, LoadKind, Target,
 };
 use std::collections::BTreeSet;
 
@@ -102,6 +106,81 @@ fn in_plane(
         return Err(SolveError::NotSupported(message()));
     }
     Ok(if axial_only { [0.0, b] } else { [a, b] })
+}
+
+/// The centrifugal body force (N/mm³) at a section point (u, v), in section axes, for a
+/// spin about `line` (see `field_loads`: b = ρ (ω² r⊥ − α a × r⊥)).
+///
+/// - Plane stress and plane strain: the axis must be square to the plane (a part
+///   spinning about an axis in its plane would bend out of it). With c the point where
+///   the axis meets the plane and s = ±1 the side the axis points to (a = s n,
+///   n = u × v), r⊥ = x − c and a × r⊥ = s (−r_v, r_u) in section axes, since n × u = v
+///   and n × v = −u.
+/// - Axisymmetric: the axis must be the axis of symmetry, and b = (ρ ω² r, 0). Speeding
+///   up would twist the part round the axis, which the section (radial and axial
+///   movement only) cannot show, so a non-zero α is refused.
+fn spin_in_section(
+    line: &SpinLine,
+    frame: &PlaneFrame,
+    axi: bool,
+    omega: f64,
+    alpha: f64,
+    rho: f64,
+    local: &[Pt2],
+) -> Result<Box<dyn Fn(Pt2) -> Pt2>, SolveError> {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let d = line.direction;
+    let w2 = omega * omega;
+    let size = local
+        .iter()
+        .flat_map(|p| [p[0].abs(), p[1].abs()])
+        .fold(1.0, f64::max);
+    if axi {
+        // Same line as the axis of symmetry (origin, along v): direction and offset.
+        let along = dot(d, frame.v);
+        let off: [f64; 3] = std::array::from_fn(|k| frame.origin[k] - line.origin[k]);
+        let off_along = dot(off, d);
+        let perp: [f64; 3] = std::array::from_fn(|k| off[k] - off_along * d[k]);
+        let same =
+            1.0 - along.abs() <= DIRECTION_TOLERANCE && dot(perp, perp).sqrt() <= 1e-6 * size;
+        if !same {
+            return Err(SolveError::NotSupported(
+                "in an axisymmetric study the part can only spin about its axis of symmetry. \
+                 Pick that axis."
+                    .into(),
+            ));
+        }
+        if alpha != 0.0 {
+            return Err(SolveError::NotSupported(
+                "in an axisymmetric study the spin cannot speed up or slow down (that would \
+                 twist the part round its axis, which a 2D section cannot show). Set the \
+                 angular acceleration to 0, or use a 3D study."
+                    .into(),
+            ));
+        }
+        return Ok(Box::new(move |x: Pt2| [rho * w2 * x[0], 0.0]) as Box<dyn Fn(Pt2) -> Pt2>);
+    }
+    let n = frame.normal();
+    let s_dot = dot(d, n);
+    if 1.0 - s_dot.abs() > DIRECTION_TOLERANCE {
+        return Err(SolveError::NotSupported(
+            "in a 2D study the spin axis must be square to the plane of the 2D shape. Pick an \
+             axis at right angles to it."
+                .into(),
+        ));
+    }
+    let s = s_dot.signum();
+    // Where the axis meets the plane through frame.origin with normal n.
+    let t = dot(std::array::from_fn(|k| frame.origin[k] - line.origin[k]), n) / s_dot;
+    let c = frame.to_local(std::array::from_fn(|k| line.origin[k] + t * d[k]));
+    Ok(Box::new(move |x: Pt2| {
+        let r = [x[0] - c[0], x[1] - c[1]];
+        // ω² r − α s (−r_v, r_u)
+        [
+            rho * (w2 * r[0] + alpha * s * r[1]),
+            rho * (w2 * r[1] - alpha * s * r[0]),
+        ]
+    }) as Box<dyn Fn(Pt2) -> Pt2>)
 }
 
 fn elem_error(e: usize, err: Elem2dError) -> SolveError {
@@ -226,11 +305,19 @@ pub(crate) fn solve_2d(
                     }
                 }
             }
-            FixtureKind::Displacement { x, y, z, .. } => {
-                // A world component prescribed: e_k · (u U + v V) = g.
+            FixtureKind::Displacement { x, y, z, system } => {
+                // A component along axis e_k (world, or a local system's; see
+                // `local_axes`) prescribed: e_k · (u U + v V) = g.
+                let axes = crate::local_axes::frame_axes(&crate::local_axes::system_frame(
+                    input.coordinate_systems,
+                    *system,
+                    &fx.name,
+                )?);
                 for (k, v) in [x, y, z].into_iter().enumerate() {
                     let Some(g) = v else { continue };
-                    let dir = [frame.u[k], frame.v[k]];
+                    let e = axes[k];
+                    let dot = |a: [f64; 3]| e[0] * a[0] + e[1] * a[1] + e[2] * a[2];
+                    let dir = [dot(frame.u), dot(frame.v)];
                     let len = dir[0].hypot(dir[1]);
                     if len < DIRECTION_TOLERANCE {
                         if g.abs() > 0.0 {
@@ -332,14 +419,102 @@ pub(crate) fn solve_2d(
             }
             continue;
         }
+        if let LoadKind::Centrifugal {
+            rpm,
+            axis,
+            angular_acceleration,
+        } = &load.kind
+        {
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': a centrifugal load acts on the whole 2D shape, not on edges.",
+                    load.name
+                )));
+            }
+            let (omega, alpha) =
+                field_loads::spin_values(*rpm, *angular_acceleration, m.density, &load.name)?;
+            let line = field_loads::spin_line(
+                axis,
+                input.part_faces,
+                input.coordinate_systems,
+                &load.name,
+            )?;
+            let b = spin_in_section(&line, frame, axi, omega, alpha, m.density, &local)
+                .map_err(field_loads::named(&load.name))?;
+            for (e, nodes) in conn.chunks(nn).enumerate() {
+                let mut fe = [0.0; MAX_ND2];
+                body_field_2d(nn, kind, &coords(nodes), &b, &mut fe)
+                    .map_err(|err| elem_error(e, err))?;
+                for (i, &node) in nodes.iter().enumerate() {
+                    f2[2 * node] += fe[2 * i];
+                    f2[2 * node + 1] += fe[2 * i + 1];
+                }
+            }
+            continue;
+        }
+        if let LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } = &load.kind {
+            let compiled =
+                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?;
+            let direction = match &load.kind {
+                LoadKind::ForcePerArea { direction, .. } => {
+                    match field_loads::area_direction(
+                        direction,
+                        input.coordinate_systems,
+                        &load.name,
+                    )? {
+                        None => None,
+                        Some(d) => Some(in_plane(d, frame, axi, || {
+                            if axi {
+                                format!(
+                                    "'{}': in an axisymmetric study a force per area in a \
+                                     fixed direction must act along the axis (or use the \
+                                     edge normal).",
+                                    load.name
+                                )
+                            } else {
+                                format!(
+                                    "'{}': the force per area must lie in the plane of the \
+                                     2D shape.",
+                                    load.name
+                                )
+                            }
+                        })?),
+                    }
+                }
+                _ => None,
+            };
+            let edges = target_edges(&load.target, input.edge_groups, &load.name)?;
+            let segs: Vec<Seg> = edge_segments(mesh, &edges)?.concat();
+            if segs.is_empty() {
+                return Err(SolveError::EmptyTarget(load.name.clone()));
+            }
+            match (&compiled, direction) {
+                // A plain pressure (or an equation that uses no position) keeps the
+                // uniform pressure's rule, so it is solved exactly as before.
+                (CompiledMagnitude::Value(v), None) => {
+                    add_edge_load(&local, &segs, kind, EdgeLoad::Pressure(*v), &mut f2);
+                }
+                (c, direction) => {
+                    add_edge_field_load(&local, &segs, kind, c, direction, frame, &mut f2)
+                        .map_err(field_loads::named(&load.name))?;
+                }
+            }
+            continue;
+        }
         let (edge_load, per_edge) = match &load.kind {
             LoadKind::Force {
                 direction,
                 distribution,
             } => {
                 let l = match direction {
-                    ForceDirection::Vector { force, .. } => {
-                        EdgeLoad::Vector(in_plane(force.to_array(), frame, false, || {
+                    ForceDirection::Vector { force, system } => {
+                        let local = crate::local_axes::system_frame(
+                            input.coordinate_systems,
+                            *system,
+                            &load.name,
+                        )?;
+                        let world = crate::local_axes::to_world(&local, force.to_array());
+                        EdgeLoad::Vector(in_plane(world, frame, false, || {
                             format!(
                                 "'{}': the force must lie in the plane of the 2D shape.",
                                 load.name
@@ -350,16 +525,6 @@ pub(crate) fn solve_2d(
                 };
                 (l, *distribution == ForceDistribution::PerFace)
             }
-            LoadKind::Pressure { value } => match value.constant() {
-                Some(v) => (EdgeLoad::Pressure(v), false),
-                // Refused before (not_solved_yet); kept so nothing is solved wrongly.
-                None => {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': a pressure given by an equation is not solved yet.",
-                        load.name
-                    )));
-                }
-            },
             _ => {
                 return Err(SolveError::NotSupported(format!(
                     "'{}': this kind of load cannot be used in a 2D study.",
@@ -647,7 +812,12 @@ pub(crate) fn solve_2d(
             scale: m.scale,
         }
     });
-    let support_reactions = supports_local.into_iter().map(to_world).collect();
+    let support_reactions: Vec<Point> = supports_local.into_iter().map(to_world).collect();
+    let support_own = crate::solve::own_axes_reactions(
+        input.fixtures,
+        input.coordinate_systems,
+        &support_reactions,
+    );
     let displacement = (0..n_nodes)
         .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
         .collect();
@@ -662,6 +832,7 @@ pub(crate) fn solve_2d(
         applied_moment: [0.0; 3],
         reaction_moment: [0.0; 3],
         support_reactions,
+        support_own,
         checks: {
             let mut c = checks::make_checks(
                 residual,

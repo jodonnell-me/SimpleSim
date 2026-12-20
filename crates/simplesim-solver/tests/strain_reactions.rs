@@ -30,6 +30,7 @@ fn input<'a>(
         dimension: Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     }
 }
 

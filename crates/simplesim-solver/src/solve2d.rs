@@ -36,7 +36,7 @@ use crate::solve::{
     reactions_with_springs, set_stage, solve_linear,
 };
 use crate::springs::{self, Spring};
-use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, von_mises};
+use simplesim_core::run::{FeMesh, MomentBalance, PlaneFrame, Point, RunControl, Stage, von_mises};
 use simplesim_core::validate::DIRECTION_TOLERANCE;
 use simplesim_core::{
     EdgeGroup, EdgeId, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind, Target,
@@ -603,6 +603,35 @@ pub(crate) fn solve_2d(
             }
         })
         .collect();
+    // Moment balance (plane studies): about the centre of the 2D mesh, the moment about
+    // the section normal only, then in world axes (the point in world coordinates, the
+    // moments along the normal). Axisymmetric: not checked (see
+    // `simplesim_core::run::MomentBalance`: ring loads have no moment about the axis).
+    let moment_balance = (!axi).then(|| {
+        let centre = checks::box_centre(&local3);
+        let m = checks::moment_balance(
+            &checks::MomentTerms {
+                positions: &local3,
+                frames: &frames,
+                springs: &springs,
+                u: &u,
+                internal: &internal,
+                f: &f,
+                applied: &applied,
+                couplings: &[],
+            },
+            centre,
+            true,
+        );
+        MomentBalance {
+            reference: std::array::from_fn(|i| {
+                frame.origin[i] + centre[0] * frame.u[i] + centre[1] * frame.v[i]
+            }),
+            applied: normal.map(|c| c * m.applied[2]),
+            reaction: normal.map(|c| c * m.reaction[2]),
+            scale: m.scale,
+        }
+    });
     let support_reactions = supports_local.into_iter().map(to_world).collect();
     let displacement = (0..n_nodes)
         .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
@@ -624,6 +653,7 @@ pub(crate) fn solve_2d(
                 checks::force_balance(applied_total, reaction_total, force_scale),
             );
             c.free_parts = free_used;
+            c.moment_balance = moment_balance;
             c
         },
     })

@@ -83,6 +83,7 @@ fn total_weight_is_rho_v_a() {
             curve_inside(&mut mesh, size, 0.4);
         }
         let r = run(&mesh, None, RHO).unwrap();
+        moments_balance(&r.checks);
         let got = -r.applied_total[2];
         println!("weight quadratic={quadratic} curved={curved}: {got} vs {want}");
         assert!((got - want).abs() < 1e-10 * want, "{got} vs {want}");
@@ -140,6 +141,7 @@ fn hanging_bar_matches_textbook() {
         assert!(e < 0.005, "stress error {e} at z = {z}");
     }
     assert!(r.checks.balance_ok());
+    moments_balance(&r.checks);
 }
 
 /// Force balance holds with gravity alone and with gravity plus a force.
@@ -149,9 +151,11 @@ fn force_balance_with_gravity_and_force() {
     let w = RHO * 2000.0 * G;
     let alone = run(&mesh, None, RHO).unwrap();
     assert!(alone.checks.balance_ok());
+    moments_balance(&alone.checks);
     let push = force("Push", PART, &[X1], [0.0, 0.0, -5.0]);
     let both = run(&mesh, Some(push), RHO).unwrap();
     assert!(both.checks.balance_ok());
+    moments_balance(&both.checks);
     assert!((both.applied_total[2] + w + 5.0).abs() < 1e-10 * (w + 5.0));
     for k in 0..3 {
         let miss = (both.reaction_total[k] + both.applied_total[k]).abs();

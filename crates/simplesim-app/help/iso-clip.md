@@ -11,8 +11,9 @@ Run the study first. The button is grey until there are results. Then click **Is
 - **At or above the level (≥)**: shows the elements that have a node at or above the level.
 - **At or below the level (≤)**: shows the elements that have a node at or below the level.
 - **Iso surface at the level**: draws the surface where the value equals the level. It works in 3D studies only. The surface is drawn on the original shape, not the deformed one.
+- **Lines at the level**: draws lines where the value equals the level. It works in 2D studies only. The lines are drawn over the flat 2D result, on the original shape, and the colours of the plot stay. If no place has the level, the panel says "No line at this level". The lines are not drawn on the spun view or on the thick view: turn **Spin** or **Show thickness** off to see them.
 
-The rest of the part stays as a light, see-through ghost.
+For **≥** and **≤**, the rest of the part stays as a light, see-through ghost.
 
 ## Set the level
 

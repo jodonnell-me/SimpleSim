@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-19_
+_Last updated: 2026-12-20_
 
 ## Now
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
@@ -45,6 +45,29 @@ racy because a socket can still take a write after the window closed it (e.g. it
 was copied into a process another test started); fake windows in the bridge tests answer the
 probe without counting it.
 
+M9 #244 (iso lines in 2D studies): `view3d::iso::IsoMode::Lines` (hook `SIMPLESIM_ISO=lines:LEVEL`), `IsoOverlay::lines` (segments in mm) and `iso_line_vertices`; `iso::apply` calls `simplesim_core::iso::iso_lines` (no second contouring routine), keeps the plot whole and returns the overlay; a non-2D mesh (the spun and the thick view) gives the plain error "Lines are drawn on the flat 2D view only…" (lines are NOT drawn on the spun view, by decision). Lines are on the original shape: `ViewState::drawn_scale` returns `None` for Lines as for the surface. Drawn with the outline line pipeline (thin, dark) over the surface; `widget.rs` adds them to the line buffer. Panel: fourth choice "Lines at the level" (enabled for 2D only; the iso surface stays 3D only), `Model::lines` for the note "No line at this level". Tri6 elements: `iso_lines` splits each into 4 straight-sided pieces through the mid-edge nodes and takes linear crossings on their edges, so the lines are exact for the piecewise-linear field of those pieces and differ from the full quadratic interpolation by a small share of the range (the test bounds it at 5 % of the range on the plate with a hole; the lines get finer with the mesh). Runs on the UI thread (no new threads). Not saved, not a command. Help page iso-clip, tooltips, picture `docs/screenshots/m9-iso-lines-2d.png`. Tests: `view3d::iso` (linear field exact, empty outside the range, 3D mesh refused, original shape) and `layout::iso_panel` (real egui click on the Lines choice; note texts; a real Gmsh run of `examples/plate-2d.ssim` with the line points read back through the sub-triangles to 1e-9 of the range, and through the Tri6 shape functions within 5 %). Used the plate-with-a-hole example (not kirsch-2d or LE1-2D).
+M9 #243 (hot spots, largest or most negative): `results::hot_spots::{offers_choice, effective_extreme}` and `HotState::chosen: Option<Extreme>` (view setting, not saved, not a command); `hot_spots::list` takes the `Extreme`; `signed_hint` is gone (the choice replaces it); `ResultsPanel::hot_extreme`. The list cache key holds the end. Choosing the other end clears the pin (its row number would point at another place). Plots that never go negative and the factor of safety ignore the choice. P3 and E3 now offer it too (their default end is still the most negative). The AI subject (`agent::ask`) follows the end shown. MCP `hot_spots` (`smallest`) and the CLI already had the choice; their defaults are unchanged. UI ids `results.hot-largest`, `results.hot-negative`; hook word `negative` for `SIMPLESIM_RESULTS_TAB`. Picture `docs/screenshots/m9-hot-spots-negative.png`. Tests: `layout::results_extra` (real clicks through the registered button anchors) and `results::hot_spots`.
+M9 #241 (Plot menu fits the study): `SimpleSimApp::plot_dimension()` (kind of the latest results,
+else of the active study) feeds `toolbar::items_for(items, mode, dimension)` / `toolbar::fits_study`
+and `shortcut_box::{commands_in, matches, pinned}(.., dimension)`; the rule is `Plot::applies_to`
+(no new list). Simple-mode hiding and the "More in Advanced mode" note are unchanged. The Studies
+heading has 4 points of room above it (`study_manager::show`). Tests: `layout/toolbar/plot_menu_tests.rs`
+(real pointer click on Plot, drawn text read back), `results_tab` tick-list test. Pictures:
+`docs/screenshots/m9-plot-menu-3d.png`, `m9-studies-heading.png`. Open: the heading test checks
+a margin (the cut shows only with the real window's layout), not the cut itself.
+
+M9 #242 (tooltips everywhere): the table entries for the set-up editors, face menu, Measure, Compare
+bar, Materials tab, Diagram window and Results-tab small buttons are in `ui_help/more.rs`
+(`more::TABLE`, ids in `more::ids`); `ui_help::info` and the new `ui_help::all()` look in both
+tables. `editors::header(ui, title, verdict, HelpArea)` takes the help area (OK opens that
+page with F1; `HelpArea::ok_id`). State-dependent texts use `meta_text` (2D mesh elements,
+2D "Re-run at high quality"). Tests: `ui_help/tooltip_tests.rs` (real hover + F1 over the Force
+editor's OK, a Compare-bar button and the Results-tab "More" button; tooltips off; a scan
+that fails if an `on_hover_text` call returns in those files, with an allow-list of 7 data texts:
+property hints, graph note and read-out, a material's source, the safety-criterion hints).
+Picture: `docs/screenshots/m9-editor-tooltip.png`. Open: buttons that never had a hover text
+(for example Fewer in the hot spots, most editor radio buttons) are not in the table yet.
+
 M9 #246 (section view details): pins: `results::maxmin::is_cut_away(results, node, deform,
 section)` and `maxmin::visible_pins(pins, results, deform, section)`; `maxmin::draw` and
 `hot_spots::draw_pin` skip a node on the cut-away side (`SectionPlane::keeps` with
@@ -64,6 +87,33 @@ date), now dash-dot (12, 4, 2, 4 points). Pictures: `docs/screenshots/m9-section
 (bracket, Mesh style, section Y), `m9-axis-2d.png` (the vessel example). Tests: `results/
 tests_section_pins.rs` (needs Gmsh), `view3d` tests for the lines, the wireframe cut face and the
 axis.
+
+M9 #245 (moment balance check): `simplesim_core::run::SolveChecks::moment_balance:
+Option<MomentBalance>` (`reference`, `applied`, `reaction`, `scale`; `MomentBalance::imbalance()`
+= |applied + reaction| / scale), `SolveChecks::moment_ok()`, `MOMENT_BALANCE_LIMIT` = 1e-3 (as
+the force check); `all_ok()` includes it; `lines()` puts "✓ Moments balance (x %)" / "⚠ Moments do
+not balance (x % off). Check the loads that turn the part (torques, remote loads, bearing loads)
+and the supports." right after the unchanged force line (so a free-parts line is now 4th in 3D and
+plane 2D). Solver: `checks::MomentTerms`, `checks::moment_balance(terms, reference, plane)`,
+`checks::box_centre`. Reference = centre of the mesh bounding box (2D: of the 2D mesh, in its
+plane): every arm is at most half the part's diagonal wherever the part sits. Applied = nodal loads
+(all kinds incl. flexible remote) + rigid remote (p − c) × F + M; reaction = constrained-direction
+reactions (fixtures, rollers, hinges, prescribed movements, edge supports, the inertia-relief hold
+points) + spring forces (elastic supports, soft springs) + the inertia loads (they count with the
+reactions, as in the force check). Scale = Σ |r × f| over every term + |M| of rigid remote
+moments. Plane 2D: the moment about the section normal only, reported along the normal in world
+axes; axisymmetric: `None` (no line; ring loads have no moment about the axis). Not saved
+(`SolveChecks` is not in the project file), so no format change. The existing
+`SolvedFields::applied_moment`/`reaction_moment` (about the origin, 3D) are unchanged. Tests:
+`checks` unit tests (hand-worked bracket, a dropped reaction flagged, rigid remote term),
+`tests/moment_balance.rs` (cantilever F L, own weight W L / 2, tube torque / remote moment −T,
+remote cantilever F (L + d), a fixture left out of the sum flagged), the 2D tilted cantilever,
+`common::moments_balance` asserted in the existing tests of every load and support kind
+(imbalance < 1e-8), and `simplesim-bench/tests/moment_balance.rs` (Gmsh: `cantilever`,
+`torsion`, `torsion-remote`, `remote-cantilever`, Tet10 and Tet4, reaction moment vs statics to
+1e-6). Benchmarks and scoreboard unchanged (the check adds no value to the records). Open: the
+bench report does not record the moment imbalance (only the force balance), and the statics
+citation (Beer & Johnston) is from memory, to be checked.
 
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
 verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
@@ -796,6 +846,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-20 | Owner: no built-in AI chat (the MCP assistant stays). After 0.9.0: 0.9.1 = the owner's 0.9.0 fix list first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures, error estimate plot; 0.9.2 = design study, PDF report; 0.9.3 = adaptive meshing, split lines; 0.9.4 = multibody (bonded) + connectors; 0.9.5 = submodelling; 0.9.6 = shells and beams; then stop and ask the owner. Later: frequency, buckling, thermal, nonlinear and contact, CFD. Details: docs/ROADMAP.md. |
 | 2026-12-18 | Owner (M4): 2D shape from a plane through the part or a flat face; axisymmetric axis always picked by the user, far half dropped automatically (with a note when the part is not symmetric); results flat plus Spin into 3D (Off / Full 360° / ¾ cut-away), Show thickness for plane stress; Tri3 draft / Tri6 high quality; M4 ships as 0.4.0; new agent team (Opus builder, Sonnet builders, Haiku scribe, Sonnet reviewers). Roadmap: M6 gains principal stresses / brittle safety factors, path graphs, animation, soft springs, orthotropic materials; other SolidWorks gaps on an Ideas list; assemblies, connectors and thermal stress stay after 1.0. Early start of M6/M7/M9 items in parallel with M4. |
 | 2026-12-18 | Owner (M2): M2 releases as 0.3.1 (after 0.3.0; version numbers only go up). Face picking in editors works like SolidWorks: a click adds a face, clicking a picked face removes it (Ctrl-click the same); outside editors a click selects one face. |
 | 2026-12-18 | Owner (M2): ~30 built-in materials (metals, plastics, 3D printing) with a public source per material, not MatWeb; section view = one plane normal to X/Y/Z with slider and flip; max/min = two labelled pins (hot-spot list stays M6); measure tool = everything in docs/UI.md; gravity = −Z 1 g default, ±X/±Y/±Z or opposite a picked face normal, multiple of g; display style, symbols on/off and max/min pins on/off are personal app settings; S-key pins are a personal setting; citations marked "to be checked" stay as they are. |

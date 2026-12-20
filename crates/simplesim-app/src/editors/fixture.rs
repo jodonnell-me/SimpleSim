@@ -10,7 +10,7 @@ use simplesim_core::{
     Study, Target,
 };
 
-use super::{Click, Verdict, fixture_names, header, next_name};
+use super::{Click, HelpArea, Verdict, fixture_names, header, next_name};
 use super::{face_group, part_edges};
 
 /// Which support the editor makes.
@@ -181,7 +181,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, editor.support.title(), verdict);
+    let click = header(ui, editor.support.title(), verdict, HelpArea::Supports);
     ui.add_space(4.0);
     ui.label(editor.support.type_line());
     ui.horizontal(|ui| {

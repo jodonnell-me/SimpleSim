@@ -9,6 +9,7 @@ use crate::app::SimpleSimApp;
 use crate::layout::COMING_LATER;
 use crate::results::Plot;
 use crate::ui_help::{self, ids};
+use simplesim_core::Dimension;
 
 /// One button. `action: None` means the button is greyed ("Coming in a later version").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,6 +417,28 @@ pub fn visible_items(items: &[ToolButton], mode: crate::settings::UiMode) -> Vec
         .collect()
 }
 
+/// Whether a menu item fits a study of kind `dimension`: every item does, except a plot
+/// that [`Plot::applies_to`] refuses for that kind (3D stress components in a 2D study,
+/// hoop, radial, axial and u / v plots in a 3D study).
+pub fn fits_study(item: &ToolButton, dimension: Dimension) -> bool {
+    item.action
+        .and_then(Action::plot)
+        .is_none_or(|plot| plot.applies_to(dimension))
+}
+
+/// The items of a menu that `mode` shows for a study of kind `dimension`: Simple-mode
+/// hiding ([`visible_items`]) and then only the plots that fit the study.
+pub fn items_for(
+    items: &[ToolButton],
+    mode: crate::settings::UiMode,
+    dimension: Dimension,
+) -> Vec<ToolButton> {
+    visible_items(items, mode)
+        .into_iter()
+        .filter(|i| fits_study(i, dimension))
+        .collect()
+}
+
 /// The label a button shows: "Face group" becomes "Edge group" in a 2D study.
 pub fn shown_label(button: &ToolButton, two_d: bool) -> &'static str {
     if two_d && button.action == Some(Action::FaceGroup) {
@@ -490,8 +513,9 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
         Entry::Menu { label, icon, items } => {
             let enabled = items.iter().any(|i| i.action.is_some());
             let mode = app.settings.mode;
-            let shown = visible_items(items, mode);
-            let hidden_some = shown.len() < items.len();
+            let shown = items_for(items, mode, app.plot_dimension());
+            // Only items hidden by Simple mode get the "More in Advanced mode" note.
+            let hidden_some = visible_items(items, mode).len() < items.len();
             ui.add_enabled_ui(enabled, |ui| {
                 let text =
                     RichText::new(format!("{icon} {label} {}", icons::CARET_DOWN)).size(12.0);
@@ -547,6 +571,9 @@ fn small_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Re
     let text = RichText::new(format!("{icon} {label}")).size(12.0);
     ui.add_enabled(enabled, Button::new(text))
 }
+
+#[cfg(test)]
+mod plot_menu_tests;
 
 #[cfg(test)]
 mod tests {

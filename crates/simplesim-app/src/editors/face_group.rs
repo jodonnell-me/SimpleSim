@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use egui::{Align2, Ui, vec2};
 use simplesim_core::{Command, FaceGroup, FaceGroupId, FaceId, PartId, Project, Study, Target};
 
-use super::{Click, Verdict, face_box, header, next_name};
+use super::{Click, HelpArea, Verdict, face_box, header, next_name};
 use crate::app::SimpleSimApp;
 
 /// The state of the face group editor.
@@ -190,7 +190,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Face group", verdict);
+    let click = header(ui, "Face group", verdict, HelpArea::FaceGroup);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Name");

@@ -56,20 +56,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         );
         ui.menu_button("New material", |ui| {
             let units = app.doc.project().display_units;
-            if ui
-                .button("Isotropic")
-                .on_hover_text("The same stiffness in every direction (steel, aluminium)")
-                .clicked()
+            let isotropic = ui.button("Isotropic");
+            if crate::ui_help::meta(
+                ui,
+                isotropic,
+                crate::ui_help::more::ids::MATERIALS_ISOTROPIC,
+            )
+            .clicked()
             {
                 app.setup.material_editor = Some(MaterialEditor::new_material(units));
                 ui.close();
             }
-            if ui
-                .button("Orthotropic")
-                .on_hover_text(
-                    "A different stiffness in each of three directions (wood, 3D-printed parts)",
-                )
-                .clicked()
+            let orthotropic = ui.button("Orthotropic");
+            if crate::ui_help::meta(
+                ui,
+                orthotropic,
+                crate::ui_help::more::ids::MATERIALS_ORTHOTROPIC,
+            )
+            .clicked()
             {
                 app.setup.material_editor = Some(MaterialEditor::new_orthotropic(units));
                 ui.close();
@@ -240,10 +244,13 @@ fn direction_row(app: &mut SimpleSimApp, ui: &mut Ui) {
     );
     ui.horizontal_wrapped(|ui| {
         ui.label(text);
-        if ui
-            .button("Set direction…")
-            .on_hover_text("Choose which way directions 1, 2 and 3 point on the part")
-            .clicked()
+        let direction = ui.button("Set direction…");
+        if crate::ui_help::meta(
+            ui,
+            direction,
+            crate::ui_help::more::ids::MATERIALS_DIRECTION,
+        )
+        .clicked()
         {
             crate::editors::open_direction(app);
         }
@@ -375,13 +382,15 @@ fn draw_editor(app: &mut SimpleSimApp, ui: &mut Ui) {
                     ui.label(format!("Ultimate strength ({stress}), optional"));
                     ui.add(TextEdit::singleline(&mut draft.ultimate_strength).desired_width(200.0));
                     ui.end_row();
-                    ui.label(format!("Compressive strength ({stress}), optional"))
-                        .on_hover_text(
-                            "For brittle materials such as cast iron: used by the Mohr-Coulomb and max normal stress safety factors. Type it as a positive number.",
-                        );
+                    let compressive =
+                        ui.label(format!("Compressive strength ({stress}), optional"));
+                    crate::ui_help::meta(
+                        ui,
+                        compressive,
+                        crate::ui_help::more::ids::MATERIALS_COMPRESSIVE,
+                    );
                     ui.add(
-                        TextEdit::singleline(&mut draft.compressive_strength)
-                            .desired_width(200.0),
+                        TextEdit::singleline(&mut draft.compressive_strength).desired_width(200.0),
                     );
                     ui.end_row();
                 });

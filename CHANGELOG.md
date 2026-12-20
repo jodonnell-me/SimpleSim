@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Hot spots: largest or most negative.** For a plot that can be negative (a stress or strain
+  component, a shear, a principal value, a displacement), the Hot spots list on the Results tab
+  has a choice above it: **Largest values** or **Most negative values**. Before, the list held
+  only the largest values and sent you to the Min pin. The choice is not saved. The factor of
+  safety and the plots that are never negative keep their list as before.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

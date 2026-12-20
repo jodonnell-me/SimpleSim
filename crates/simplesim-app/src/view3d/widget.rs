@@ -126,9 +126,13 @@ impl ViewState {
             let mut tris;
             let mut lines = Vec::new();
             if let Some(res) = &self.results {
-                let surface = ResultsSurface::new(res, self.drawn_scale());
+                let surface = simplesim_core::timing::time("draw: results surface", || {
+                    ResultsSurface::new(res, self.drawn_scale())
+                });
                 self.gpu.bounds = surface.bounding_box();
-                tris = surface.vertices(&res.values);
+                tris = simplesim_core::timing::time("draw: vertices and colours", || {
+                    surface.vertices(&res.values)
+                });
                 if plan.mesh_edges {
                     lines = surface.mesh_edge_vertices();
                 }
@@ -174,7 +178,9 @@ impl ViewState {
                     }
                 }
             }
-            renderer.set_geometry(device, &tris, &lines);
+            simplesim_core::timing::time("draw: upload the buffers", || {
+                renderer.set_geometry(device, &tris, &lines);
+            });
             self.gpu.key = Some(key);
         }
         let plane = self.section_plane();

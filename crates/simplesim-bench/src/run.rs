@@ -363,11 +363,13 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         message,
     })?;
     let (file_name, bytes) = geometry_bytes(case)?;
-    let imported =
-        simplesim_mesh::import_cad(&file_name, &bytes).map_err(|e| BenchError::Geometry {
-            case: case.name.clone(),
-            message: e.to_string(),
-        })?;
+    let imported = simplesim_core::timing::time("set-up: read the part and its faces", || {
+        simplesim_mesh::import_cad(&file_name, &bytes)
+    })
+    .map_err(|e| BenchError::Geometry {
+        case: case.name.clone(),
+        message: e.to_string(),
+    })?;
     if let Some(two_d) = &case.two_d {
         return prepare_2d(case, two_d, file_name, bytes, imported.faces);
     }

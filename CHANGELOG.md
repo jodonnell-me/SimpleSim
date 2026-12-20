@@ -10,6 +10,11 @@ All notable user-visible changes. Newest first.
   tested)" each time, then asks once more before it replaces the program files. It runs only when
   you start it; SimpleSim itself never goes online. Your settings stay in `%APPDATA%\SimpleSim`.
   Every pull request that changes the packaging now unzips the zip into a new folder and tests it.
+- **Where the time goes (for checking speed work):** `simplesim-bench stages --model bracket
+  --index 1` (or `--case NAME --size coarse|medium|fine|auto`) lists the time of every step of
+  one run: reading the part, each Gmsh meshing step, building and solving the equations and the
+  stresses. `simplesim-bench compare before.json after.json` puts every result, reference value and
+  accuracy band of two benchmark runs side by side, to show that a change leaves the results the same. No result changes.
 - **Moment balance check.** After a run, the checks also say whether the moments balance:
   "✓ Moments balance (0.000 %)", or a warning such as "⚠ Moments do not balance (1.000 % off).
   Check the loads that turn the part (torques, remote loads, bearing loads) and the supports."

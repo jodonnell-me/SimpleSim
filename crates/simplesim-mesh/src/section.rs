@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, tri_area};
+use simplesim_core::timing;
 use simplesim_core::{
     Axis, EdgeId, EdgeKind, ElementOrder, InPlaneAxes, MeshSettings, MeshSize, Part, Section,
     SectionEdge, SectionSource, Vec3,
@@ -784,6 +785,7 @@ pub fn mesh_section(
     set_progress(control, 0.0);
     check_settings(settings)?;
     let mesh = with_part(part, |s, path| {
+        let cut_stage = timing::Stage::begin("mesh 2D: read the part and cut the section");
         let cut = make_cut(
             s,
             path,
@@ -793,6 +795,7 @@ pub fn mesh_section(
             section.axis.as_ref(),
         )?;
         check_stored_edges(section, &cut.edges)?;
+        cut_stage.end();
         check_cancel(control)?;
         set_progress(control, 0.1);
         let mut mesh = mesh_cut(
@@ -898,10 +901,11 @@ fn mesh_cut(
     s.set_number("Mesh.Optimize", 1.0)?;
     s.set_number("Mesh.SaveAll", 0.0)?;
     check_cancel(control)?;
-    s.generate(2)?;
+    timing::time("mesh 2D: Gmsh generate", || s.generate(2))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 
+    let fetch = timing::Stage::begin("mesh 2D: read nodes and elements from Gmsh");
     let (tags, coords) = s.nodes()?;
     let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
     let (tri_type, tri_n, line_type, line_n) = if quadratic {
@@ -917,8 +921,10 @@ fn mesh_cut(
     for e in &cut.edges {
         raw_lines.push((e.edge.id, s.element_nodes(line_type, e.tag)?));
     }
+    fetch.end();
     check_cancel(control)?;
     let snap = axisymmetric.then_some(1e-9 * diag);
+    let _convert = timing::Stage::begin("mesh 2D: convert to our mesh");
     let mut mesh = build_mesh(&xyz, &raw_tris, tri_n, &raw_lines, line_n, cut.frame, snap)?;
     mesh.notes = notes;
     Ok(mesh)

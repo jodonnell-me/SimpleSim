@@ -2,8 +2,8 @@
 
 SimpleSim checks how a part behaves under load. Open a part from a CAD file. Choose a
 material. Hold the part with fixtures, and add loads. Press Run. Then read the stress, the
-movement and the factor of safety. SimpleSim runs on Windows, on your own computer. It does
-not connect to the internet.
+movement and the factor of safety. SimpleSim runs on Windows, on your own computer. SimpleSim
+itself does not use the internet. Only the update file does, and only when you run it.
 
 > **Version 0.9.0 (test release).** Please try it and tell us what goes wrong. See
 > [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.

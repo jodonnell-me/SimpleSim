@@ -147,6 +147,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Lamé plane strain | Quarter ring r 50–100 mm, 10 MPa on the bore, rollers on the cuts | estimate falls over 3 meshes; θ in band |
    | Lamé axisymmetric | Wall strip r 50–100 mm, 6 mm long, rollers on both ends | same |
    | Lamé 3D | Quarter tube r 50–100 mm, 10 mm long, rollers on the cuts and ends (ε_z = 0); Tet10 with curved faces | same |
+   | Element percentages | Lamé 3D quarter tube (Tet10) and axisymmetric strip (Tri3, Tri6) | element % = √(‖e‖²_K/V_K) / √((‖u‖²+‖e‖²)/V) × 100; its volume-weighted RMS equals the overall estimate (1e-10); element volumes add up to the part's (axisymmetric 2πr·A exact to 1e-12, curved Tet10 within 0.1 %) |
 
    When added (estimate / θ per mesh):
 

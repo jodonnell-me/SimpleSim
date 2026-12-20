@@ -115,7 +115,7 @@ or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library
 | Document | What it covers |
 |---|---|
 | [VISION](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.0 |
+| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.1 |
 | [STATUS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/STATUS.md) | What is done, in progress and next |
 | [DATA_MODEL](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
 | [UI](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/UI.md) | Window layout, toolbar, keys, panels |

@@ -111,14 +111,20 @@ the existing editors never save them back as something else); editors are #303/#
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
 the solved fields). Core module `simplesim_core::error_estimate`: `ErrorEstimate {
-element_error_energy, element_energy, element_percent, overall_percent }` (element order =
-`tets` / `tris`), `ErrorEstimate::from_energies`, `overall_line()` ("Estimated overall error:
+element_error_energy, element_energy, element_volume, element_percent, overall_percent }` (element order =
+`tets` / `tris`), `ErrorEstimate::from_energies(error, energy, volume)`, `share_percent(e)`, `overall_line()` ("Estimated overall error:
 4 %"), `nodal_percent(&FeMesh)` (mean of the element values at each node, for a smooth plot),
 `refine_hint(&FeMesh, count, target_percent) -> RefineHint { overall_percent, target_percent,
-elements_above_target, worst: Vec<WorstElement { element, percent, centre, size,
-suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
-`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % = ‖e‖_K / √((‖u‖² + ‖e‖²)/N) (ZZ's
-refinement measure; RMS over the elements = overall %); suggested size h / (η_K/η̄)^(1/p).
+elements_above_target, worst: Vec<WorstElement { element, percent, share_percent, centre,
+size, suggested_size }>, faces: Vec<FaceId> (3D), edges: Vec<EdgeId> (2D) }`,
+`DEFAULT_TARGET_PERCENT` (5), `percent_text`. Element % (plotted) = √(‖e‖²_K/V_K) /
+√((‖u‖² + ‖e‖²)/V) × 100: the element's error as a share of the part's stress level, V_K the
+element volume (2D: t·A, 1 mm·A or 2πr·A), V = Σ V_K; independent of element count and
+grading; its volume-weighted RMS = overall % (fix after #311: it was ZZ's count-based share,
+which read up to 116 % on graded meshes). ZZ's count-based η_K = ‖e‖_K / √((‖u‖² + ‖e‖²)/N)
+stays as `share_percent` and gives the suggested size h / (η_K/η̄)^(1/p); the worst elements
+and `elements_above_target` use the plotted %, so the hint points where the plot is red.
+Bracket example (Tet10, 9664 elements): overall 3.9 %, largest element 50 %.
 `RunResults::error_estimate: Option<ErrorEstimate>`; new `ResultField::ErrorEstimate` (key
 `error_estimate`, label "Error estimate (%)", no unit, nodal values) for MCP, the CLI and the
 path diagram list; not in the app's Plot menu yet (the plot, hint and one-click mesh control

@@ -119,20 +119,31 @@ Owner decisions 2026-12-20: no built-in AI chat (the MCP assistant from M7 stays
 "Ideas" list joins the plan; work goes simplest first, in the releases below. Size: S =
 small, M = medium, L = large, XL = very large. Each release ends in a build the owner can use.
 
-### 0.9.1 — Fixes, extra loads and fixtures
-1. The owner's fix list from trying 0.9.0 (comes first)
-2. [S] Load by equation (the load value changes with position, e.g. p = 2·x)
-3. [S] Centrifugal load (a spinning part; uses density, like gravity)
-4. [S] Local coordinate systems (enter loads, fixtures and results along your own axes)
-5. [M] Cylindrical fixtures: radial, round the axis, along the axis (uses item 4)
-6. [M] Error estimate plot (shows where the mesh is too coarse)
+### 0.9.1 — Fixes from trying 0.9.0
+The owner's fix list only (owner decisions 2026-12-20; details in `docs/UI.md`, "0.9.1 — owner
+decisions 2026-12-20"; GitHub milestone "0.9.1"):
+1. [S] Top row shows the file name only
+2. [M] Work tree: always the overlay, fold arrow, icons, double-click and single-click flash
+3. [S] 3D view: triad beside the work tree, ◀ ▶ plot buttons under the colour scale
+4. [M] View cube: names printed on the faces, click zooms to fit, smooth view changes
+5. [M] Study manager: foldable, coloured link arrows
+6. [M] Results tab: fixed top four plots, folding groups
+7. [S] Materials tab: alternating category backgrounds
+8. [S] S box: Recent commands, keys shown
+9. [L] Keys and mouse: one binding table, a Settings tab, profiles
 
-### 0.9.2 — Design study and report
-1. [M] Design study: run one setting over a range of values and compare the results
-2. [M] PDF report (may need a new dependency: owner OK first)
+### 0.9.2 — Extra loads and fixtures, design study and report
+Moved here from 0.9.1 (owner decision 2026-12-20).
+1. [S] Load by equation (the load value changes with position, e.g. p = 2·x)
+2. [S] Centrifugal load (a spinning part; uses density, like gravity)
+3. [S] Local coordinate systems (enter loads, fixtures and results along your own axes)
+4. [M] Cylindrical fixtures: radial, round the axis, along the axis (uses item 3)
+5. [M] Error estimate plot (shows where the mesh is too coarse)
+6. [M] Design study: run one setting over a range of values and compare the results
+7. [M] PDF report (may need a new dependency: owner OK first)
 
 ### 0.9.3 — Better meshes, loads on part of a face
-1. [M] Adaptive meshing with a convergence graph (uses the 0.9.1 error estimate)
+1. [M] Adaptive meshing with a convergence graph (uses the 0.9.2 error estimate)
 2. [M] Split lines: a load or fixture on part of a face
 
 ### 0.9.4 — Assemblies

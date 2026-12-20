@@ -78,7 +78,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
   "Checks: ⚠ 1 warning"), in Simple and Advanced mode alike (one short line); hovering
-  lists each check (force balance, solver accuracy).
+  lists each check (force balance, moment balance, solver accuracy).
   A part that can move freely stops the run before solving, with a plain-English message
   such as "The part can slide in X — add a fixture or roller."
 - Simple mode, draft results: one small line "Draft mesh – approximate · Re-run at high
@@ -93,7 +93,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Agent + MCP:** whether an AI is connected; the AI's suggestions as pending changes
   (ghost preview in the viewport, **Apply / Reject**); a log of applied AI actions with
   undo. New suggestions show a badge on the tab and a small toast; nothing pops open.
-  A built-in chat comes after 1.0.
+  No built-in chat is planned (owner decision 2026-12-20).
 - **Properties:** details of the selected item.
 - **Materials:** searchable library, click to assign, edit/create (copy a built-in one),
   property details with sources, favourites.

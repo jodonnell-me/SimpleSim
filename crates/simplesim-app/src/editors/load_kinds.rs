@@ -18,7 +18,7 @@ use simplesim_core::{
 
 use super::face_group;
 use super::fixture_kinds::{is_round, target_faces, tidy};
-use super::{Click, Verdict, header, load_names, next_name, value_of};
+use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 
 /// Which load the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,7 +329,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, editor.choice.title(), verdict);
+    let click = header(ui, editor.choice.title(), verdict, HelpArea::Loads);
     let units = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {

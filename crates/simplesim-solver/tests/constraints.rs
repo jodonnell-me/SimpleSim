@@ -258,6 +258,7 @@ fn checks_are_ok_for_a_fixed_bar() {
             r.checks.force_balance
         );
         assert!(r.checks.lines()[0].text.contains("Forces balance"));
+        moments_balance(&r.checks);
     }
 }
 
@@ -377,6 +378,7 @@ fn checks_ok_for_torque_and_prescribed_displacement() {
     };
     let r = run(&mesh, &[fixture("Wall", PART, &[X0])], &[twist]).unwrap();
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    moments_balance(&r.checks);
     assert!(
         r.checks.force_balance < 1e-8,
         "{:e}",
@@ -397,6 +399,7 @@ fn checks_ok_for_torque_and_prescribed_displacement() {
     ];
     let r = run(&mesh, &fixtures, &[]).unwrap();
     assert!(r.checks.all_ok(), "{:?}", r.checks);
+    moments_balance(&r.checks);
     assert!(
         r.checks.force_balance < 1e-8,
         "{:e}",

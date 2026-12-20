@@ -140,6 +140,7 @@ impl ViewState {
                     tris.extend(iso.ghost_vertices(&surface.pos));
                     tris.extend(iso.surface_vertices());
                     lines.extend(iso.line_vertices(&surface.pos));
+                    lines.extend(iso.iso_line_vertices());
                 }
                 self.gpu.results_surface = Some(surface);
                 self.gpu.surface_builds += 1;

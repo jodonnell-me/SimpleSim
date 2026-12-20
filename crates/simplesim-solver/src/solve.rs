@@ -93,7 +93,8 @@ pub struct SolvedFields {
     /// The moment of each entry of `support_reactions` about the world origin (N·mm),
     /// same order and rules. 2D: see `simplesim_core::run::FixtureReaction`.
     pub support_moments: Vec<Point>,
-    /// What was checked after solving: residual and force balance.
+    /// What was checked after solving: residual, force balance and moment balance (see
+    /// `simplesim_core::run::MomentBalance`).
     pub checks: SolveChecks,
 }
 
@@ -933,6 +934,20 @@ pub(crate) fn solve_inner(
         checks::force_balance(applied_total, reaction_total, force_scale),
     );
     checks.free_parts = free_used;
+    checks.moment_balance = Some(checks::moment_balance(
+        &checks::MomentTerms {
+            positions: &mesh.nodes,
+            frames: &frames,
+            springs: &springs,
+            u: &u,
+            internal: &internal,
+            f: &f,
+            applied: &applied,
+            couplings: &couplings,
+        },
+        checks::box_centre(&mesh.nodes),
+        false,
+    ));
     Ok(SolvedFields {
         displacement,
         stress,

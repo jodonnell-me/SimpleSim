@@ -13,7 +13,7 @@ use simplesim_core::{
 };
 
 use super::face_group;
-use super::{Click, Verdict, header, input_text, load_names, next_name, value_of};
+use super::{Click, HelpArea, Verdict, header, input_text, load_names, next_name, value_of};
 
 /// Which load the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,7 +225,7 @@ pub fn draw(editor: &mut LoadEditor, project: &Project, ui: &mut Ui, verdict: &V
         LoadChoice::Force => "Force",
         LoadChoice::Pressure => "Pressure",
     };
-    let click = header(ui, title, verdict);
+    let click = header(ui, title, verdict, HelpArea::Loads);
     let units = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {

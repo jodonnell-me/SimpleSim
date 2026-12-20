@@ -13,7 +13,6 @@ use super::Toast;
 use crate::app::SimpleSimApp;
 use crate::results::Freshness;
 use crate::results::hot_spots::Row;
-use crate::results::plots::Plot;
 
 /// The menu entry's text.
 pub const ENTRY: &str = "Ask AI about this";
@@ -82,12 +81,13 @@ impl SimpleSimApp {
         let plot = self.results.plots().current();
         self.results.refresh_hot_spots();
         let size = self.results.results().map(|r| mesh_size(&r.mesh))?;
+        let lowest = self.results.hot_extreme() == simplesim_core::hot_spots::Extreme::Smallest;
         let spot = self
             .results
             .hot_rows()
             .ok()
             .and_then(|rows| rows.first())
-            .map(|row| spot_of(row, plot, size));
+            .map(|row| spot_of(row, lowest, size));
         Some(AskSubject::Results {
             field: plot.label().to_owned(),
             unit: plot.unit().to_owned(),
@@ -103,6 +103,7 @@ impl SimpleSimApp {
         let plot = self.results.plots().current();
         self.results.refresh_hot_spots();
         let size = self.results.results().map(|r| mesh_size(&r.mesh))?;
+        let lowest = self.results.hot_extreme() == simplesim_core::hot_spots::Extreme::Smallest;
         let row = self
             .results
             .hot_rows()
@@ -113,7 +114,7 @@ impl SimpleSimApp {
             field: plot.label().to_owned(),
             unit: plot.unit().to_owned(),
             rank,
-            spot: spot_of(row, plot, size),
+            spot: spot_of(row, lowest, size),
         })
     }
 
@@ -147,9 +148,7 @@ impl SimpleSimApp {
 }
 
 /// A hot-spot row as a spot of the plot.
-fn spot_of(row: &Row, plot: Plot, part_size: f64) -> Spot {
-    let lowest = crate::results::hot_spots::extreme_for(plot)
-        == simplesim_core::hot_spots::Extreme::Smallest;
+fn spot_of(row: &Row, lowest: bool, part_size: f64) -> Spot {
     Spot {
         value: row.spot.value,
         value_text: row.value.clone(),

@@ -362,13 +362,47 @@ pub fn input_text(value: f64) -> String {
     format!("{value}")
 }
 
+/// Which help page an editor's OK button opens with F1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpArea {
+    /// Fixtures (supports): the Supports page.
+    Supports,
+    /// Loads and gravity: the Loads page.
+    Loads,
+    /// The mesh editor: the Mesh page.
+    Mesh,
+    /// Face and edge groups: the Face groups page.
+    FaceGroup,
+    /// The material direction editor: the Material page.
+    Material,
+    /// The 2D shape editor: the 2D studies page.
+    TwoD,
+}
+
+impl HelpArea {
+    /// The tooltip id of an OK button of this kind of editor.
+    pub fn ok_id(self) -> crate::ui_help::UiId {
+        use crate::ui_help::more::ids;
+        match self {
+            Self::Supports => ids::EDITOR_OK_SUPPORTS,
+            Self::Loads => ids::EDITOR_OK_LOADS,
+            Self::Mesh => ids::EDITOR_OK_MESH,
+            Self::FaceGroup => ids::EDITOR_OK_FACE_GROUP,
+            Self::Material => ids::EDITOR_OK_MATERIAL,
+            Self::TwoD => ids::EDITOR_OK_TWO_D,
+        }
+    }
+}
+
 /// The ✓ OK and ✗ Cancel row at the top of every editor. OK is greyed out while
 /// `verdict` says why it cannot be used, and the reason is shown under the row.
-pub fn header(ui: &mut Ui, title: &str, verdict: &Verdict) -> Click {
+pub fn header(ui: &mut Ui, title: &str, verdict: &Verdict, area: HelpArea) -> Click {
     let mut click = Click::None;
     ui.label(RichText::new(title).strong().size(15.0));
     ui.horizontal(|ui| {
         let ok = ui.add_enabled(verdict.is_ok(), Button::new(format!("{} OK", icons::CHECK)));
+        // OK keeps the tooltip of its editor; while it is greyed, it says why instead.
+        let ok = crate::ui_help::meta(ui, ok, area.ok_id());
         let ok = match verdict {
             Err(hint) => ok.on_disabled_hover_text(hint.as_str()),
             Ok(_) => ok,
@@ -376,11 +410,8 @@ pub fn header(ui: &mut Ui, title: &str, verdict: &Verdict) -> Click {
         if ok.clicked() {
             click = Click::Ok;
         }
-        if ui
-            .button(format!("{} Cancel", icons::X))
-            .on_hover_text("Close without changing anything")
-            .clicked()
-        {
+        let cancel = ui.button(format!("{} Cancel", icons::X));
+        if crate::ui_help::meta(ui, cancel, crate::ui_help::more::ids::EDITOR_CANCEL).clicked() {
             click = Click::Cancel;
         }
     });
@@ -409,9 +440,8 @@ pub fn face_box(
             .and_then(|p| p.faces.iter().find(|f| f.id == *id).map(|f| f.kind));
         ui.horizontal(|ui| {
             ui.label(face_label(*id, kind));
-            if ui
-                .small_button("×")
-                .on_hover_text("Remove this face")
+            let cross = ui.small_button("×");
+            if crate::ui_help::meta(ui, cross, crate::ui_help::more::ids::EDITOR_REMOVE_FACE)
                 .clicked()
             {
                 remove = Some(*id);

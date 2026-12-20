@@ -33,6 +33,7 @@ fn run(
             dimension: Dimension::Solid3d,
             edge_groups: &[],
             part_faces: faces,
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )

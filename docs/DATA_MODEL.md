@@ -309,10 +309,13 @@ rad/s) about the axis of a round face or round CAD edge, a global axis through t
 a local system's Z axis, or a typed line (`coords::spin_axis` resolves it to a point and a
 unit direction; a round edge uses `PartEdge::circle`, read by the CAD reader from file
 version 7, or the circle through its start, middle and end for an older arc). When a
-replaced CAD file loses the picked face or edge, the axis is kept as a typed line. Until the
-solver issues #300 and #301 land, a run refuses an unsuppressed equation pressure, force per
-area, centrifugal load, cylindrical fixture or a force/movement along a local system with a
-plain message (`run::not_solved_yet`), so nothing is solved silently differently.
+replaced CAD file loses the picked face or edge, the axis is kept as a typed line. The
+solver solves equation pressures, force per area and centrifugal loads (issue #300; the
+centrifugal body force is the d'Alembert load ρ(ω² r⊥ − α a × r⊥), so a positive angular
+acceleration, right-handed about the axis direction, gives a load that resists speeding up).
+Until issue #301 lands, a run refuses an unsuppressed cylindrical fixture or a force/movement
+along a local system with a plain message (`run::not_solved_yet`), so nothing is solved
+silently differently.
 
 A remote load's `connection` (file version 4) says how the point is joined to its faces:
 `rigid` (default; the faces move as one rigid body with the point) or `flexible` (the

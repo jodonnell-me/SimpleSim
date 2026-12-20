@@ -4,7 +4,7 @@ use crate::solve::{SolveError, SolveInput, SolvedFields};
 use simplesim_core::run::{
     FeMesh, FixtureReaction, PlaneFrame, RunControl, RunResults, Stage, study_inputs_hash,
 };
-use simplesim_core::{MeshSettings, Part, Project, Section, StudyId};
+use simplesim_core::{LoadKind, MeshSettings, Part, Project, Section, SpinAxis, StudyId};
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
@@ -112,6 +112,42 @@ pub fn run_study_2d(
     })
 }
 
+/// The study's loads with every unsuppressed centrifugal load's axis as a
+/// [`SpinAxis::Line`] (a round face's or edge's axis, a global axis or a coordinate
+/// system's Z axis, from [`simplesim_core::coords::spin_axis`]). Borrowed unchanged when
+/// no load spins. Refused in plain English when an axis cannot be found.
+fn resolve_spin_axes<'a>(
+    project: &Project,
+    loads: &'a [simplesim_core::Load],
+) -> Result<std::borrow::Cow<'a, [simplesim_core::Load]>, RunError> {
+    let spins = |l: &simplesim_core::Load| {
+        !l.suppressed
+            && matches!(
+                l.kind,
+                LoadKind::Centrifugal {
+                    axis: SpinAxis::Face { .. } | SpinAxis::Edge { .. } | SpinAxis::System { .. },
+                    ..
+                }
+            )
+    };
+    if !loads.iter().any(spins) {
+        return Ok(std::borrow::Cow::Borrowed(loads));
+    }
+    let mut out = loads.to_vec();
+    for l in out.iter_mut().filter(|l| spins(l)) {
+        if let LoadKind::Centrifugal { axis, .. } = &mut l.kind {
+            let line = simplesim_core::coords::spin_axis(project, axis).map_err(|why| {
+                RunError::Solve(SolveError::NotSupported(format!(
+                    "'{}': the spin axis cannot be found. {why}",
+                    l.name
+                )))
+            })?;
+            *axis = SpinAxis::Line { axis: line };
+        }
+    }
+    Ok(std::borrow::Cow::Owned(out))
+}
+
 /// The shared body of [`run_study`] and [`run_study_2d`].
 fn run_with(
     project: &Project,
@@ -140,6 +176,10 @@ fn run_with(
         .load_cell(s.load_cell)
         .ok_or(RunError::NoStudy)?
         .loads;
+    // Spin axes picked on round faces or edges, read from the part here (the solver
+    // only sees the mesh and the part's faces).
+    let resolved = resolve_spin_axes(project, loads)?;
+    let loads: &[simplesim_core::Load] = &resolved;
     // With soft springs or inertia relief a part may have no fixture at all.
     if fixtures.iter().all(|f| f.suppressed) && s.solver_settings.free_parts.is_stop() {
         return Err(RunError::NoFixtures);
@@ -202,6 +242,7 @@ fn run_with(
         dimension: s.dimension,
         edge_groups: &project.edge_groups,
         part_faces: &part.faces,
+        coordinate_systems: &project.coordinate_systems,
     };
     let fields = crate::free_parts::solve_with_settings(&input, &s.solver_settings, control)?;
     // The solve time ends here: the estimate below is timed on its own.

@@ -554,42 +554,14 @@ fn loads_by_equation_force_per_area_and_centrifugal() {
     .unwrap_err();
     assert!(e.to_string().contains("acts on the whole part"), "{e}");
 
-    // The solver refuses them for now, naming the first one, in plain English.
+    // The solver solves all three since issue #300: nothing is refused.
+    let _ = (p, fpa, spin);
     let p_ = w.s.project();
     let loads = &p_
         .load_cell(p_.study(w.study).unwrap().load_cell)
         .unwrap()
         .loads;
-    assert_eq!(
-        not_solved_yet(&[], loads).unwrap(),
-        "Load 'Tank pressure': a pressure given by an equation is not solved yet. Suppress it to run the study."
-    );
-    for id in [p.0, fpa.0] {
-        w.s.apply(Command::SetSuppressed {
-            id,
-            suppressed: true,
-        })
-        .unwrap();
-    }
-    let p_ = w.s.project();
-    let loads = &p_
-        .load_cell(p_.study(w.study).unwrap().load_cell)
-        .unwrap()
-        .loads;
-    assert_eq!(
-        not_solved_yet(&[], loads).unwrap(),
-        "Load 'Spin': centrifugal loads are not solved yet. Suppress it to run the study."
-    );
-    w.s.apply(Command::SetSuppressed {
-        id: spin.0,
-        suppressed: true,
-    })
-    .unwrap();
-    let p_ = w.s.project();
-    let loads = &p_
-        .load_cell(p_.study(w.study).unwrap().load_cell)
-        .unwrap()
-        .loads;
+    assert_eq!(loads.iter().filter(|l| !l.suppressed).count(), 3);
     assert_eq!(not_solved_yet(&[], loads), None);
 }
 

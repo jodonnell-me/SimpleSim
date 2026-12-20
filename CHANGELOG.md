@@ -3,6 +3,17 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Load by equation and spinning parts are solved (#300).** A pressure or a force per area
+  whose size is an equation of the position (for example `0.1 + 0.02*z`), and the new
+  centrifugal load (a part spinning at so many rpm), now run in 3D, plane stress, plane strain
+  and axisymmetric studies instead of stopping with a message. The equation is worked out at
+  many points over every loaded face or edge, and the spinning load in every element with the
+  part's density. A plain number typed as an equation gives exactly the same result as the
+  number. In a 2D study the spin axis must be square to the plane (or, axisymmetric, the axis
+  of symmetry, without speeding up); otherwise the run stops with a plain message. Five new
+  benchmarks compare against textbook answers: a bar bent by a pressure that grows across its
+  end (exact), and a spinning disc in plane stress, axisymmetric and 3D (within 0.4 % on every
+  mesh).
 - **0.9.2 file format 7 (#299).** Projects can now hold the set-up for the 0.9.2 features:
   your own coordinate systems (made from three points, a face and an edge, or a typed origin
   and angles), a pressure or a new "force per area" load whose size is an equation of the

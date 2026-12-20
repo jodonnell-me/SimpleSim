@@ -12,6 +12,7 @@ mod coupling;
 mod element;
 mod element2d;
 pub mod error_estimate;
+mod field_loads;
 pub mod free_parts;
 mod hinge;
 mod loads;

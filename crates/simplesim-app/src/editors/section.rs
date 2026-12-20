@@ -1212,7 +1212,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) -> bool {
         PanelMode::New(_) => "2D shape",
         PanelMode::Edit { .. } => "Change the 2D shape",
     };
-    let click = editors::header(ui, title, &verdict);
+    let click = editors::header(ui, title, &verdict, editors::HelpArea::TwoD);
     ui.label(RichText::new(format!("Study type: {}", panel.kind().title())).weak());
     ui.add_space(6.0);
     draw_body(&mut panel, project, ui, &check);
@@ -1296,9 +1296,8 @@ fn draw_plane(panel: &mut SectionPanel, project: &Project, ui: &mut Ui) {
         }
         if panel.is_axisymmetric() {
             let on = panel.plane == PlaneChoice::ThroughAxis;
-            if ui
-                .selectable_label(on, "Through axis")
-                .on_hover_text("The plane that holds the axis")
+            let through = ui.selectable_label(on, "Through axis");
+            if crate::ui_help::meta(ui, through, crate::ui_help::more::ids::EDITOR_THROUGH_AXIS)
                 .clicked()
             {
                 panel.plane = PlaneChoice::ThroughAxis;
@@ -1326,14 +1325,17 @@ fn draw_plane(panel: &mut SectionPanel, project: &Project, ui: &mut Ui) {
                 a.name(),
                 units.unit_label(Quantity::Length)
             ));
-            let changed = ui
-                .add(
-                    Slider::new(&mut shown, shown_lo..=shown_hi)
-                        .suffix(format!(" {}", units.unit_label(Quantity::Length)))
-                        .trailing_fill(true),
-                )
-                .on_hover_text("Drag, or click the number and type a position")
-                .changed();
+            let slider = ui.add(
+                Slider::new(&mut shown, shown_lo..=shown_hi)
+                    .suffix(format!(" {}", units.unit_label(Quantity::Length)))
+                    .trailing_fill(true),
+            );
+            let changed = crate::ui_help::meta(
+                ui,
+                slider,
+                crate::ui_help::more::ids::EDITOR_SECTION_POSITION,
+            )
+            .changed();
             if changed {
                 panel.position = units.from_display(Quantity::Length, shown);
             }
@@ -1345,11 +1347,9 @@ fn draw_plane(panel: &mut SectionPanel, project: &Project, ui: &mut Ui) {
             ui.label(RichText::new("A plane set outside the window; kept as it is.").weak());
         }
     }
-    if ui
-        .add(Button::new(format!("{} Flip side", icons::ARROWS_LEFT_RIGHT)).selected(panel.flip))
-        .on_hover_text("Use the other side of the plane")
-        .clicked()
-    {
+    let flip =
+        ui.add(Button::new(format!("{} Flip side", icons::ARROWS_LEFT_RIGHT)).selected(panel.flip));
+    if crate::ui_help::meta(ui, flip, crate::ui_help::more::ids::EDITOR_SECTION_FLIP).clicked() {
         panel.flip = !panel.flip;
     }
 }

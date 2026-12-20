@@ -166,6 +166,8 @@ pub mod ids {
 
 use ids::*;
 
+pub mod more;
+
 const fn e(id: UiId, tooltip: &'static str, help_page: Option<&'static str>) -> UiInfo {
     UiInfo {
         id,
@@ -745,7 +747,12 @@ pub const TABLE: &[UiInfo] = &[
 
 /// The table entry of `id`.
 pub fn info(id: &str) -> Option<&'static UiInfo> {
-    TABLE.iter().find(|i| i.id == id)
+    all().find(|i| i.id == id)
+}
+
+/// Every entry: [`TABLE`] and the M9 entries in [`more::TABLE`].
+pub fn all() -> impl Iterator<Item = &'static UiInfo> {
+    TABLE.iter().chain(more::TABLE.iter())
 }
 
 /// The id of a plot (the same id its toolbar entry has).
@@ -975,3 +982,5 @@ pub fn meta_text(ui: &Ui, response: Response, id: UiId, text: Option<&str>) -> R
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tooltip_tests;

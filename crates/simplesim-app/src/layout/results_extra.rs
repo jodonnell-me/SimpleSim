@@ -79,9 +79,12 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                         ui.end_row();
                         for (i, row) in table.rows.iter().enumerate() {
                             let selected = focused == Some(row.fixture);
-                            let name = ui.selectable_label(selected, &row.name).on_hover_text(
-                        "Click: the fixture's faces flash and a red arrow shows its reaction",
-                    );
+                            let name = ui.selectable_label(selected, &row.name);
+                            let name = crate::ui_help::meta(
+                                ui,
+                                name,
+                                crate::ui_help::more::ids::RESULTS_FIXTURE_ROW,
+                            );
                             if name.clicked() {
                                 clicked = Some(i);
                             }
@@ -102,12 +105,12 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                         ui.end_row();
                     });
                 });
-            ui.label(format!(
+            let balance = ui.label(format!(
                 "Balance error: {} {force_unit} ({})",
                 reactions::size_text(units, Quantity::Force, table.balance),
                 reactions::share_text(table.balance_share),
-            ))
-            .on_hover_text("Applied loads plus reactions; zero when the run is in balance");
+            ));
+            crate::ui_help::meta(ui, balance, crate::ui_help::more::ids::RESULTS_BALANCE);
             if let Some(gap) = table.unassigned {
                 ui.label(
                     RichText::new(format!(
@@ -144,10 +147,7 @@ fn vector_cells(ui: &mut Ui, units: simplesim_core::units::DisplayUnits, q: Quan
     for (i, text) in texts.into_iter().enumerate() {
         let response = ui.label(text);
         if reactions::is_round_off(v, i) {
-            response.on_hover_text(
-                "A tiny value next to the others in this row: round-off in the solver, \
-                 zero for practical purposes.",
-            );
+            crate::ui_help::meta(ui, response, crate::ui_help::more::ids::RESULTS_ROUND_OFF);
         }
     }
 }
@@ -217,13 +217,16 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     });
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            rows_shown < MAX_ROWS,
-                            egui::Button::new(format!("More {}", icons::CARET_DOWN)),
-                        )
-                        .on_hover_text("Show 5 more, up to 20")
-                        .clicked()
+                    let more_button = ui.add_enabled(
+                        rows_shown < MAX_ROWS,
+                        egui::Button::new(format!("More {}", icons::CARET_DOWN)),
+                    );
+                    if crate::ui_help::meta(
+                        ui,
+                        more_button,
+                        crate::ui_help::more::ids::RESULTS_MORE_SPOTS,
+                    )
+                    .clicked()
                     {
                         more = true;
                     }
@@ -306,9 +309,13 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(can_keep, egui::Button::new("Keep this point"))
-                    .on_hover_text("Click the model to read a value, then keep the point here")
+                let keep_button = ui.add_enabled(can_keep, egui::Button::new("Keep this point"));
+                let keep_button = crate::ui_help::meta(
+                    ui,
+                    keep_button,
+                    crate::ui_help::more::ids::RESULTS_KEEP_POINT,
+                );
+                if keep_button
                     .on_disabled_hover_text("Click the model to read a value first")
                     .clicked()
                 {
@@ -350,10 +357,13 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     .small(),
             );
             ui.horizontal(|ui| {
-                if ui
-                    .button("Copy")
-                    .on_hover_text("Copy the table for a spreadsheet")
-                    .clicked()
+                let copy_button = ui.button("Copy");
+                if crate::ui_help::meta(
+                    ui,
+                    copy_button,
+                    crate::ui_help::more::ids::RESULTS_COPY_POINTS,
+                )
+                .clicked()
                 {
                     copy = Some(picked::copy_text(rows, plot, units));
                 }

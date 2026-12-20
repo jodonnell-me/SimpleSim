@@ -21,7 +21,7 @@ use simplesim_core::{
 };
 use simplesim_mesh::{CadTopology, EdgeKind, Pick};
 
-use super::{Click, Verdict, header};
+use super::{Click, HelpArea, Verdict, header};
 use crate::measure::overlay::Overlay;
 use crate::view3d::{Symbol, SymbolKind};
 
@@ -306,7 +306,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Material direction", verdict);
+    let click = header(ui, "Material direction", verdict, HelpArea::Material);
     ui.add_space(4.0);
     ui.label(
         RichText::new(

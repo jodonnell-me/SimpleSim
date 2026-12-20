@@ -3,6 +3,9 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **New text font.** SimpleSim now draws its text with Roboto (Apache-2.0) and numbers and code
+  with Hack (MIT). The old font (Ubuntu) has a licence that does not fit the GPL, so it is no
+  longer in the program. The text looks a little wider; all labels still fit.
 - **About SimpleSim, and the version in the title bar.** The Help window has a new entry,
   **About SimpleSim** (under Tours). It shows the version, the build date, the licence
   (GPL-2.0-or-later, with the text one click away), the Gmsh version, where the source code is,

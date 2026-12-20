@@ -32,3 +32,8 @@ simplesim-solver.workspace = true
 
 [lints]
 workspace = true
+
+# egui's own default fonts (Ubuntu Font Licence) are off in the shipped program, see
+# src/fonts.rs. Tests make windows without our font set-up, so they keep the defaults.
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }

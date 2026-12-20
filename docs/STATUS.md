@@ -9,14 +9,19 @@ _Last updated: 2026-12-20_
 `shows_about`, `about_state_mut`; the Help list has an "About SimpleSim" entry under Tours
 (`SIMPLESIM_HELP="about|words"` makes the picture `docs/screenshots/m9-about.png`).
 `document::window_title` now gives "SimpleSim <version> – <file>[*]" (`title_with_version` for
-tests). `THIRD-PARTY-LICENSES.txt` (repo root) is made from `cargo metadata` by
+tests). `THIRD-PARTY-LICENSES.txt` (repo root) is made from `cargo tree` by
 `crates/simplesim-app/tests/licences.rs`; to write it again run
 `SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences`. Tests fail when it is
-out of date or a licence is not on the GPL-2.0-or-later allow-list. Open points: (1) the egui
-fonts crate `epaint_default_fonts` carries the Ubuntu Font Licence (free, but the FSF lists it
-as GPL-incompatible); it is accepted by name in `CHECKED_BY_A_PERSON` until the owner decides.
-(2) A project is always open, so the title always shows "Untitled" or a file name.
-(3) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
+out of date or a licence is not on the GPL-2.0-or-later allow-list. Font change (owner decision 2026-12-20): egui's default fonts (Ubuntu Font Licence, not
+GPL-compatible) are off in the shipped program (`eframe` without `default_fonts`; `egui`'s
+`default_fonts` is a dev-dependency only, so tests that use `Context::default()` still work).
+`crate::fonts::definitions()` installs Roboto Regular 2.138 (Apache-2.0) and Hack Regular 3.003
+(MIT) from `crates/simplesim-app/fonts/` (sources and licence files in its README). The
+licence test now reads `cargo tree` (normal dependencies, so test-only features do not count)
+and has no exception list. No OFL font is in the binary (egui's Noto Emoji and emoji-icon-font
+need `monochrome_emoji_fonts`, which is off). Picture: `docs/screenshots/m9-font.png` (top before,
+bottom after). Open points: (1) A project is always open, so the title always shows "Untitled" or a file name.
+(2) The build date is the day `build.rs` last ran (set `SOURCE_DATE_EPOCH` for a repeatable date).
 
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then

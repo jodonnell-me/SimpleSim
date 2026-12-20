@@ -1,6 +1,6 @@
 //! The third-party licence list (`THIRD-PARTY-LICENSES.txt`, owner decision 2026-12-20).
 //!
-//! The list is built from the code: this test runs `cargo metadata`, keeps every package that
+//! The list is built from the code: this test runs `cargo tree`, keeps every package that
 //! the shipped programs (`simplesim`, `simplesim-cli`, `simplesim-bridge`) need to run, and
 //! writes name, version, licence and repository. Two checks guard it:
 //!
@@ -13,11 +13,9 @@
 //! `SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences`.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
-
-use serde_json::Value;
 
 /// The programs that are shipped in the zip.
 const SHIPPED: &[&str] = &["simplesim-app", "simplesim-cli", "simplesim-bridge"];
@@ -38,24 +36,11 @@ const ALLOWED: &[&str] = &[
     "MIT",
     "MIT-0",
     "MPL-2.0",
-    "OFL-1.1",
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Unlicense",
     "Zlib",
 ];
-
-/// Packages whose licence is not on [`ALLOWED`] but was looked at by a person. Each line:
-/// package name, the exact licence text, and why it is accepted.
-const CHECKED_BY_A_PERSON: &[(&str, &str, &str)] = &[(
-    "epaint_default_fonts",
-    "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0",
-    // OPEN POINT for the owner (new licence, CLAUDE.md "ask the owner"): the Ubuntu Font Licence
-    // is a free font licence but the FSF lists it as not GPL-compatible. The font is data that
-    // egui compiles into the program, not code. Kept here so the list stays honest until the
-    // owner decides (keep, or switch the font).
-    "font data from egui, owner to confirm (see docs/STATUS.md)",
-)];
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,71 +57,65 @@ struct Entry {
     repository: String,
 }
 
-/// Runs `cargo metadata` and returns the packages the shipped programs need.
+/// Runs `cargo tree` and returns the packages the shipped programs need. `cargo tree` with
+/// only normal dependencies leaves out build scripts, tests and the features that only the
+/// tests switch on (egui's default fonts, for example).
 fn shipped_packages() -> Vec<Entry> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked"])
-        .current_dir(repo_root())
-        .output()
-        .unwrap();
+    let mut command = Command::new(cargo);
+    command.args(["tree", "--locked", "-e", "normal", "--target", "all"]);
+    command.args(["--prefix", "none", "--format", "{p}|{l}|{r}"]);
+    for name in SHIPPED {
+        command.args(["-p", name]);
+    }
+    let out = command.current_dir(repo_root()).output().unwrap();
     assert!(
         out.status.success(),
-        "cargo metadata failed: {}",
+        "cargo tree failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let packages = meta["packages"].as_array().unwrap();
-    let by_id: BTreeMap<&str, &Value> = packages
-        .iter()
-        .map(|p| (p["id"].as_str().unwrap(), p))
-        .collect();
-    let nodes: BTreeMap<&str, &Value> = meta["resolve"]["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| (n["id"].as_str().unwrap(), n))
-        .collect();
-    // Walk the "normal" dependencies (not build scripts, not tests) from the shipped programs.
-    let mut todo: Vec<&str> = packages
-        .iter()
-        .filter(|p| SHIPPED.contains(&p["name"].as_str().unwrap()))
-        .map(|p| p["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(todo.len(), SHIPPED.len(), "a shipped program is missing");
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    while let Some(id) = todo.pop() {
-        if !seen.insert(id) {
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
+    for line in text.lines() {
+        let line = line.trim_end().trim_end_matches(" (*)");
+        let mut parts = line.splitn(3, '|');
+        let (package, licence, repository) = (
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default(),
+        );
+        // "name v1.2.3", "name v1.2.3 (proc-macro)" or, for our own crates, "name v1.2.3 (/path)".
+        let mut words = package.split_whitespace();
+        let (Some(name), Some(version)) = (words.next(), words.next()) else {
             continue;
+        };
+        if package.contains("(/") || package.contains("(C:") {
+            continue; // our own crates are not third party
         }
-        for dep in nodes[id]["deps"].as_array().unwrap() {
-            let normal = dep["dep_kinds"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|k| k["kind"].is_null());
-            if normal {
-                todo.push(dep["pkg"].as_str().unwrap());
+        let or = |text: &str| {
+            if text.is_empty() {
+                "(none given)"
+            } else {
+                text
             }
-        }
+            .to_owned()
+        };
+        seen.insert((
+            name.to_owned(),
+            version.trim_start_matches('v').to_owned(),
+            or(licence),
+            or(repository),
+        ));
     }
-    let mut entries: Vec<Entry> = seen
-        .iter()
-        .map(|id| by_id[id])
-        // Our own crates have no source; they are not third party.
-        .filter(|p| !p["source"].is_null())
-        .map(|p| Entry {
-            name: p["name"].as_str().unwrap().to_owned(),
-            version: p["version"].as_str().unwrap().to_owned(),
-            licence: p["license"].as_str().unwrap_or("(none given)").to_owned(),
-            repository: p["repository"]
-                .as_str()
-                .unwrap_or("(none given)")
-                .to_owned(),
+    assert!(seen.len() > 50, "cargo tree gave too little:\n{text}");
+    seen.into_iter()
+        .map(|(name, version, licence, repository)| Entry {
+            name,
+            version,
+            licence,
+            repository,
         })
-        .collect();
-    entries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
-    entries
+        .collect()
 }
 
 /// The text of the file.
@@ -147,7 +126,7 @@ fn make_list(entries: &[Entry]) -> String {
          ==============================\n\n\
          SimpleSim itself is free software: GPL-2.0-or-later (see LICENSE).\n\
          It uses the parts below. This list is made by a test from the code\n\
-         (cargo metadata), so it always fits Cargo.lock. To write it again:\n\
+         (cargo tree), so it always fits Cargo.lock. To write it again:\n\
          SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences\n\n\
          Parts that are not Rust libraries\n\
          ---------------------------------\n\n\
@@ -158,7 +137,13 @@ fn make_list(entries: &[Entry]) -> String {
          Phosphor icons (the icon font used in the buttons)\n\
          \x20 Licence: MIT\n\
          \x20 Source: https://github.com/phosphor-icons/core\n\n\
-         The fonts that egui brings are named below (epaint_default_fonts).\n\n\
+         Roboto Regular 2.138 (the font of all normal text)\n\
+         \x20 Licence: Apache-2.0 (the text is in crates/simplesim-app/fonts/)\n\
+         \x20 Source: https://github.com/googlefonts/roboto (release v2.138)\n\n\
+         Hack Regular 3.003 (the font of numbers and code)\n\
+         \x20 Licence: MIT, with Bitstream Vera and public-domain DejaVu parts (the text is in\n\
+         \x20 crates/simplesim-app/fonts/)\n\
+         \x20 Source: https://github.com/source-foundry/Hack (release v3.003)\n\n\
          Rust libraries\n\
          --------------\n\n",
     );
@@ -203,10 +188,7 @@ fn the_app_shows_the_file_it_ships() {
 fn every_licence_works_with_gpl_2_or_later() {
     let mut bad = Vec::new();
     for e in shipped_packages() {
-        let checked = CHECKED_BY_A_PERSON
-            .iter()
-            .any(|(name, licence, _)| *name == e.name && *licence == e.licence);
-        if !checked && !expression_ok(&e.licence) {
+        if !expression_ok(&e.licence) {
             bad.push(format!("{} {}: {}", e.name, e.version, e.licence));
         }
     }
@@ -219,10 +201,20 @@ fn every_licence_works_with_gpl_2_or_later() {
 }
 
 #[test]
+fn no_font_with_a_licence_that_does_not_fit_the_gpl_is_shipped() {
+    // The Ubuntu font (Ubuntu Font Licence) and OFL fonts do not fit the GPL (owner decision
+    // 2026-12-20). egui's default fonts are off in the shipped program; see src/fonts.rs.
+    let list = std::fs::read_to_string(list_path()).unwrap();
+    for banned in ["Ubuntu-font", "OFL-1.1", "epaint_default_fonts"] {
+        assert!(!list.contains(banned), "the licence list names {banned}");
+    }
+}
+
+#[test]
 fn the_checker_rejects_what_it_should() {
     assert!(expression_ok("MIT OR Apache-2.0"));
     assert!(expression_ok("MIT/Apache-2.0"));
-    assert!(expression_ok("(MIT OR Apache-2.0) AND OFL-1.1"));
+    assert!(!expression_ok("(MIT OR Apache-2.0) AND OFL-1.1"));
     assert!(expression_ok("Apache-2.0 WITH LLVM-exception OR MIT"));
     assert!(expression_ok("GPL-3.0 OR MIT"));
     assert!(!expression_ok("MIT AND AGPL-3.0-only"));

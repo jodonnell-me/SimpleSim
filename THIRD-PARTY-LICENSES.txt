@@ -3,7 +3,7 @@ SimpleSim third-party licences
 
 SimpleSim itself is free software: GPL-2.0-or-later (see LICENSE).
 It uses the parts below. This list is made by a test from the code
-(cargo metadata), so it always fits Cargo.lock. To write it again:
+(cargo tree), so it always fits Cargo.lock. To write it again:
 SIMPLESIM_UPDATE_LICENCES=1 cargo test -p simplesim-app --test licences
 
 Parts that are not Rust libraries
@@ -18,7 +18,14 @@ Phosphor icons (the icon font used in the buttons)
   Licence: MIT
   Source: https://github.com/phosphor-icons/core
 
-The fonts that egui brings are named below (epaint_default_fonts).
+Roboto Regular 2.138 (the font of all normal text)
+  Licence: Apache-2.0 (the text is in crates/simplesim-app/fonts/)
+  Source: https://github.com/googlefonts/roboto (release v2.138)
+
+Hack Regular 3.003 (the font of numbers and code)
+  Licence: MIT, with Bitstream Vera and public-domain DejaVu parts (the text is in
+  crates/simplesim-app/fonts/)
+  Source: https://github.com/source-foundry/Hack (release v3.003)
 
 Rust libraries
 --------------
@@ -62,10 +69,6 @@ adler2 2.0.1
 ahash 0.8.17
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/tkaitchuck/ahash
-
-aho-corasick 1.1.5
-  Licence: Unlicense OR MIT
-  Repository: https://github.com/BurntSushi/aho-corasick
 
 allocator-api2 0.2.22
   Licence: MIT OR Apache-2.0
@@ -235,10 +238,6 @@ cfg-if 1.0.5
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/rust-lang/cfg-if
 
-cgl 0.3.2
-  Licence: MIT / Apache-2.0
-  Repository: https://github.com/servo/cgl-rs
-
 clipboard-win 5.5.0
   Licence: BSL-1.0
   Repository: https://github.com/DoumanAsh/clipboard-win
@@ -379,10 +378,6 @@ egui-winit 0.38.1
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/emilk/egui/tree/main/crates/egui-winit
 
-egui_glow 0.38.1
-  Licence: MIT OR Apache-2.0
-  Repository: https://github.com/emilk/egui/tree/main/crates/egui_glow
-
 either 1.19.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/rayon-rs/either
@@ -414,10 +409,6 @@ enumn 0.1.14
 epaint 0.38.1
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/emilk/egui/tree/main/crates/epaint
-
-epaint_default_fonts 0.38.1
-  Licence: (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0
-  Repository: https://github.com/emilk/egui/tree/main/crates/epaint_default_fonts
 
 equator 0.2.2
   Licence: MIT
@@ -567,10 +558,6 @@ gemm-common 0.19.0
   Licence: MIT
   Repository: https://github.com/sarah-ek/gemm/
 
-gemm-f16 0.19.0
-  Licence: MIT
-  Repository: https://github.com/sarah-ek/gemm/
-
 gemm-f32 0.19.0
   Licence: MIT
   Repository: https://github.com/sarah-ek/gemm/
@@ -607,29 +594,9 @@ glam 0.34.3
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/bitshifter/glam-rs
 
-glifo 0.5.0
-  Licence: Apache-2.0 OR MIT
-  Repository: https://github.com/linebender/vello
-
 glow 0.17.0
   Licence: MIT OR Apache-2.0 OR Zlib
   Repository: https://github.com/grovesNL/glow
-
-glutin 0.32.3
-  Licence: Apache-2.0
-  Repository: https://github.com/rust-windowing/glutin
-
-glutin-winit 0.5.0
-  Licence: MIT
-  Repository: https://github.com/rust-windowing/glutin
-
-glutin_egl_sys 0.7.1
-  Licence: Apache-2.0
-  Repository: https://github.com/rust-windowing/glutin
-
-glutin_glx_sys 0.6.1
-  Licence: Apache-2.0
-  Repository: https://github.com/rust-windowing/glutin
 
 glutin_wgl_sys 0.6.1
   Licence: Apache-2.0
@@ -907,32 +874,12 @@ objc2-app-kit 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
   Repository: https://github.com/madsmtm/objc2
 
-objc2-cloud-kit 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-contacts 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-core-data 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
 objc2-core-foundation 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
   Repository: https://github.com/madsmtm/objc2
 
 objc2-core-graphics 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-core-image 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-core-location 0.2.2
-  Licence: MIT
   Repository: https://github.com/madsmtm/objc2
 
 objc2-encode 4.1.0
@@ -947,32 +894,12 @@ objc2-foundation 0.3.2
   Licence: MIT
   Repository: https://github.com/madsmtm/objc2
 
-objc2-io-surface 0.3.2
-  Licence: Zlib OR Apache-2.0 OR MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-link-presentation 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-metal 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
 objc2-metal 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
   Repository: https://github.com/madsmtm/objc2
 
-objc2-quartz-core 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
 objc2-quartz-core 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-symbols 0.2.2
-  Licence: MIT
   Repository: https://github.com/madsmtm/objc2
 
 objc2-ui-kit 0.2.2
@@ -983,16 +910,8 @@ objc2-ui-kit 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
   Repository: https://github.com/madsmtm/objc2
 
-objc2-uniform-type-identifiers 0.2.2
-  Licence: MIT
-  Repository: https://github.com/madsmtm/objc2
-
 objc2-uniform-type-identifiers 0.3.2
   Licence: Zlib OR Apache-2.0 OR MIT
-  Repository: https://github.com/madsmtm/objc2
-
-objc2-user-notifications 0.2.2
-  Licence: MIT
   Repository: https://github.com/madsmtm/objc2
 
 once_cell 1.21.4
@@ -1443,10 +1362,6 @@ tempfile 3.27.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/Stebalien/tempfile
 
-termcolor 1.4.1
-  Licence: Unlicense OR MIT
-  Repository: https://github.com/BurntSushi/termcolor
-
 thiserror 1.0.69
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/dtolnay/thiserror
@@ -1554,10 +1469,6 @@ unicode-width 0.2.3
 uuid 1.29.3
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/uuid-rs/uuid
-
-valuable 0.1.1
-  Licence: MIT
-  Repository: https://github.com/tokio-rs/valuable
 
 vello_common 0.4.0
   Licence: Apache-2.0 OR MIT
@@ -1922,10 +1833,6 @@ zerofrom-derive 0.1.8
 zip 2.6.1
   Licence: MIT
   Repository: https://github.com/zip-rs/zip2.git
-
-zlib-rs 0.6.10
-  Licence: Zlib
-  Repository: https://github.com/trifectatechfoundation/zlib-rs
 
 zmij 1.0.23
   Licence: MIT

@@ -308,9 +308,7 @@ pub fn draw_overlay(
     ctx.set_pixels_per_point(1.0);
     ctx.set_theme(egui::Theme::Light);
     crate::layout::square_corners(&ctx);
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(crate::fonts::definitions());
     let screen =
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
     let raw = || egui::RawInput {

@@ -119,8 +119,17 @@ pub(crate) struct EdgePoint {
 }
 
 pub(crate) fn edge_points(nodes: &[Pt2], seg: &Seg) -> ([usize; 3], usize, [EdgePoint; 3]) {
+    edge_points_with(nodes, seg, GAUSS_3)
+}
+
+/// [`edge_points`] with any Gauss rule on [−1, 1].
+pub(crate) fn edge_points_with<const N: usize>(
+    nodes: &[Pt2],
+    seg: &Seg,
+    rule: [(f64, f64); N],
+) -> ([usize; 3], usize, [EdgePoint; N]) {
     let (ids, nn) = seg.nodes();
-    let pts = GAUSS_3.map(|(s, w)| {
+    let pts = rule.map(|(s, w)| {
         let (n, dn) = edge_shape(nn, s);
         let mut x = [0.0; 2];
         let mut dx = [0.0; 2];
@@ -190,6 +199,42 @@ pub(crate) fn add_edge_load(
         }
     }
     area
+}
+
+/// Adds the consistent nodal forces of a force per area that changes with position
+/// (`value` at each world point) over `segs` to `f`, like [`add_edge_load`]:
+/// q = value · `direction` (section axes, unit) when given, else
+/// −value · n. 5-point Gauss–Legendre ([`crate::field_loads::gauss_5`], degree 9).
+/// Refused in plain English when the equation has no value at a point.
+pub(crate) fn add_edge_field_load(
+    nodes: &[Pt2],
+    segs: &[Seg],
+    kind: Kind2d,
+    value: &simplesim_core::CompiledMagnitude,
+    direction: Option<Pt2>,
+    frame: &simplesim_core::run::PlaneFrame,
+    f: &mut [f64],
+) -> Result<(), crate::SolveError> {
+    for seg in segs {
+        let (ids, nn, pts) = edge_points_with(nodes, seg, crate::field_loads::gauss_5());
+        for p in &pts {
+            let wt = p.w * kind.weight(p.x[0]);
+            let qv = crate::field_loads::value_at(value, frame.to_world(p.x))?;
+            let q: Pt2 = match direction {
+                // pressure-like: −q n ds (outward normal times ds/dξ = (dv, −du))
+                None => [-qv * p.dx[1], qv * p.dx[0]],
+                Some(d) => {
+                    let ds = p.dx[0].hypot(p.dx[1]);
+                    [qv * d[0] * ds, qv * d[1] * ds]
+                }
+            };
+            for i in 0..nn {
+                f[2 * ids[i]] += wt * p.n[i] * q[0];
+                f[2 * ids[i] + 1] += wt * p.n[i] * q[1];
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Outward unit normal of the section boundary at every node of `segs`, averaged over

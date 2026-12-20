@@ -74,6 +74,8 @@ pub mod ids {
     pub const QA_SAVE: UiId = "qa.save";
     /// Export results.
     pub const QA_EXPORT: UiId = "qa.export";
+    /// The PDF report.
+    pub const QA_REPORT: UiId = "qa.report";
     /// Undo.
     pub const QA_UNDO: UiId = "qa.undo";
     /// Redo.
@@ -559,6 +561,11 @@ pub const TABLE: &[UiInfo] = &[
         QA_EXPORT,
         "Export results as VTU, CSV or PNG files.",
         Some("results"),
+    ),
+    e(
+        QA_REPORT,
+        "Report: write a PDF report with the set-up, mesh, results, checks and your notes.",
+        Some("report"),
     ),
     e(QA_UNDO, "Undo the last change (Ctrl+Z).", None),
     e(QA_REDO, "Redo the change you undid (Ctrl+Y).", None),

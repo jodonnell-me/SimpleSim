@@ -1,0 +1,221 @@
+//! The PDF report (issue #307): a report for the bracket example is written without a
+//! window, is a valid PDF, has the expected pages and the expected texts.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use simplesim_core::design::{
+    DesignParameter, DesignRow, DesignStudy, DesignValue, DesignValues, LoadField, RowState,
+};
+use simplesim_core::report::ReportPlot;
+use simplesim_core::{DesignStudyId, Project};
+use simplesim_report::layout::{Page, layout};
+use simplesim_report::model::Picture;
+use simplesim_report::{Pictures, ReportInput, build, headless, pdf};
+
+fn bracket() -> Project {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+    simplesim_core::file::open(&path).unwrap()
+}
+
+fn all_text(pages: &[Page]) -> String {
+    pages.iter().map(Page::text).collect::<Vec<_>>().join("\n")
+}
+
+/// A grey test picture standing in for a drawing of the 3D view.
+fn picture() -> Arc<Picture> {
+    let (width, height) = (64u32, 40u32);
+    let mut rgba = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(&[(x * 4) as u8, (y * 6) as u8, 120, 255]);
+        }
+    }
+    Arc::new(Picture {
+        width,
+        height,
+        rgba,
+    })
+}
+
+/// The number of page objects of a PDF written by krilla.
+fn page_objects(pdf: &[u8]) -> usize {
+    // krilla writes "/Type/Page/Resources..." for a page and "/Type/Pages/..." for the tree.
+    let text = String::from_utf8_lossy(pdf);
+    text.matches("/Type/Page").count() - text.matches("/Type/Pages").count()
+}
+
+#[test]
+fn a_report_for_the_bracket_is_a_valid_pdf_with_the_expected_pages_and_text() {
+    if !simplesim_mesh::is_available() {
+        if std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1") {
+            panic!("Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded");
+        }
+        eprintln!("SKIPPED: the Gmsh library is not available");
+        return;
+    }
+    let mut project = bracket();
+    project.report.title = "Bracket check".into();
+    project.report.author = "A. Engineer".into();
+    project.report.company = "Example Ltd".into();
+    project.report.notes = "Held at the base.\nLoad is the worst case.".into();
+    project.report.plots.push(ReportPlot::Tresca);
+    let study = project.studies[0].id;
+    let results = headless::solve(&project, study).unwrap();
+    let mut pictures = Pictures {
+        part: Some(picture()),
+        mesh: Some(picture()),
+        ..Pictures::default()
+    };
+    pictures.plots = project
+        .report
+        .plots
+        .iter()
+        .map(|p| (*p, picture()))
+        .collect();
+    let document = build(&ReportInput {
+        project: &project,
+        study,
+        results: Some(&results),
+        pictures,
+        logo: None,
+        date: "2026-12-20".into(),
+    })
+    .unwrap();
+    let pages = layout(&document);
+    let text = all_text(&pages);
+
+    // The title page.
+    let first = pages[0].text();
+    for want in ["Bracket check", "A. Engineer", "Example Ltd", "2026-12-20"] {
+        assert!(first.contains(want), "title page lacks {want}: {first}");
+    }
+    // The sections and their content.
+    for want in [
+        "Set-up",
+        "Material",
+        "Fixtures",
+        "Loads",
+        "Mesh",
+        "Element type",
+        "Results",
+        "Von Mises stress (MPa)",
+        "Displacement (mm)",
+        "Factor of safety",
+        "Tresca stress (MPa)",
+        "Solve checks",
+        "Pass",
+        "Notes",
+        "Load is the worst case.",
+    ] {
+        assert!(text.contains(want), "the report lacks '{want}':\n{text}");
+    }
+    // Footer: page numbers on every page after the first.
+    assert!(text.contains(&format!("Page 2 of {}", pages.len())));
+
+    let bytes = pdf::write_pages(&document, &pages).unwrap();
+    if let Some(dump) = std::env::var_os("SIMPLESIM_DUMP_PDF") {
+        std::fs::write(dump, &bytes).unwrap();
+    }
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(bytes.ends_with(b"%%EOF\n") || bytes.ends_with(b"%%EOF"));
+    assert_eq!(page_objects(&bytes), pages.len());
+    // Title page, set-up, mesh (with its picture), results with four plot pictures (two
+    // pages) and the checks with the notes.
+    assert_eq!(pages.len(), 6, "page count");
+    // The title is in the document information (XMP) as plain text.
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("Bracket check"),
+        "the title is not in the PDF's metadata"
+    );
+
+    // If poppler's pdftotext is installed, the text is really in the file.
+    if let Ok(dir) = tempfile::tempdir() {
+        let file: PathBuf = dir.path().join("r.pdf");
+        std::fs::write(&file, &bytes).unwrap();
+        if let Ok(out) = std::process::Command::new("pdftotext")
+            .arg(&file)
+            .arg("-")
+            .output()
+            && out.status.success()
+        {
+            let extracted = String::from_utf8_lossy(&out.stdout);
+            assert!(extracted.contains("Bracket check"), "{extracted}");
+            assert!(extracted.contains("Solve checks"), "{extracted}");
+        }
+    }
+}
+
+#[test]
+fn the_report_without_results_or_pictures_still_has_the_set_up() {
+    let project = bracket();
+    let study = project.studies[0].id;
+    let document = build(&ReportInput {
+        project: &project,
+        study,
+        results: None,
+        pictures: Pictures::default(),
+        logo: None,
+        date: "2026-12-20".into(),
+    })
+    .unwrap();
+    let pages = layout(&document);
+    let text = all_text(&pages);
+    assert!(text.contains("Set-up") && text.contains("Fixtures"));
+    assert!(text.contains("This study has no results yet"));
+    assert!(!text.contains("Solve checks"));
+    let bytes = pdf::write_pdf(&document).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    // No title typed: the project's name is used.
+    assert!(text.contains(&format!("{} report", project.name)));
+}
+
+#[test]
+fn a_design_study_table_and_graph_are_in_the_report() {
+    let mut project = bracket();
+    let study = project.studies[0].id;
+    let load = project.load_cells[0].loads[0].id;
+    let table: Vec<DesignRow> = [100.0, 200.0, 300.0]
+        .iter()
+        .map(|v| DesignRow {
+            value: DesignValue::Number { value: *v },
+            state: RowState::Done,
+            max_von_mises: Some(v * 0.5),
+            max_displacement: Some(v * 0.001),
+            min_factor_of_safety: Some(500.0 / v),
+            pass: Some(*v < 250.0),
+        })
+        .collect();
+    project.design_studies.push(DesignStudy {
+        id: DesignStudyId(900),
+        name: "Load sweep".into(),
+        study,
+        parameter: DesignParameter::Load {
+            load,
+            field: LoadField::Size,
+        },
+        values: DesignValues::List {
+            values: vec![100.0, 200.0, 300.0],
+        },
+        table,
+    });
+    let document = build(&ReportInput {
+        project: &project,
+        study,
+        results: None,
+        pictures: Pictures::default(),
+        logo: None,
+        date: String::new(),
+    })
+    .unwrap();
+    let pages = layout(&document);
+    let text = all_text(&pages);
+    assert!(text.contains("Design study") && text.contains("Load sweep"));
+    assert!(text.contains("fail") && text.contains("pass"));
+    assert!(
+        text.contains("Largest von Mises stress"),
+        "the graph's title"
+    );
+    pdf::write_pdf(&document).unwrap();
+}

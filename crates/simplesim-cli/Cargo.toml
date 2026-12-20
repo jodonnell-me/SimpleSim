@@ -17,6 +17,7 @@ simplesim-core = { path = "../simplesim-core" }
 simplesim-mcp = { path = "../simplesim-mcp" }
 simplesim-mesh.workspace = true
 simplesim-solver.workspace = true
+simplesim-report = { path = "../simplesim-report" }
 serde.workspace = true
 serde_json.workspace = true
 

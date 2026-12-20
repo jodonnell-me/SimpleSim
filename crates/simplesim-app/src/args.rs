@@ -1,11 +1,11 @@
 //! Command-line arguments: `simplesim [file.ssim]`, `simplesim --version` and
-//! `simplesim --screenshot out.bmp [--run] [file.ssim|file.step]`.
+//! `simplesim --screenshot out.bmp [--run] [file.ssim|file.step]` and
+//! `simplesim --report out.pdf file.ssim [--study name] [--logo file.png]`.
 
 use std::path::PathBuf;
 
 /// The usage line shown after a bad argument.
-pub const USAGE: &str =
-    "usage: simplesim [--version | file.ssim | --screenshot out.bmp [--run] [file.ssim|file.step]]";
+pub const USAGE: &str = "usage: simplesim [--version | file.ssim | --screenshot out.bmp [--run] [file.ssim|file.step] | --report out.pdf file.ssim [--study name] [--logo file]]";
 
 /// What the program should do, decided from its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,17 @@ pub enum Start {
         /// Solve the project first (`--run`) and draw the von Mises results.
         run: bool,
     },
+    /// Solve a study and write its PDF report, without opening a window (CI, scripts).
+    Report {
+        /// Where to write the PDF.
+        out: PathBuf,
+        /// The project.
+        input: PathBuf,
+        /// The study (the first one when not given).
+        study: Option<String>,
+        /// A PNG or JPEG logo for the title page.
+        logo: Option<PathBuf>,
+    },
 }
 
 /// Reads the arguments after the program name.
@@ -33,6 +44,9 @@ where
     let mut file = None;
     let mut screenshot: Option<PathBuf> = None;
     let mut run = false;
+    let mut report: Option<PathBuf> = None;
+    let mut study: Option<String> = None;
+    let mut logo: Option<PathBuf> = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--version" || arg == "-V" {
@@ -51,6 +65,24 @@ where
             screenshot = Some(PathBuf::from(out));
             continue;
         }
+        if arg == "--report" {
+            let Some(out) = args.next() else {
+                return Err(format!("--report needs a file name for the PDF. {USAGE}"));
+            };
+            report = Some(PathBuf::from(out));
+            continue;
+        }
+        if arg == "--study" || arg == "--logo" {
+            let Some(value) = args.next() else {
+                return Err(format!("{arg} needs a value. {USAGE}"));
+            };
+            if arg == "--study" {
+                study = Some(value);
+            } else {
+                logo = Some(PathBuf::from(value));
+            }
+            continue;
+        }
         if arg.starts_with('-') {
             return Err(format!("Unknown option '{arg}'. {USAGE}"));
         }
@@ -58,6 +90,25 @@ where
             return Err(format!("Only one project file can be opened. {USAGE}"));
         }
         file = Some(PathBuf::from(arg));
+    }
+    if let Some(out) = report {
+        if screenshot.is_some() || run {
+            return Err(format!(
+                "--report cannot be used with --screenshot or --run. {USAGE}"
+            ));
+        }
+        let Some(input) = file else {
+            return Err(format!("--report needs a project file. {USAGE}"));
+        };
+        return Ok(Start::Report {
+            out,
+            input,
+            study,
+            logo,
+        });
+    }
+    if study.is_some() || logo.is_some() {
+        return Err(format!("--study and --logo need --report. {USAGE}"));
     }
     match screenshot {
         Some(out) => Ok(Start::Screenshot {
@@ -101,6 +152,24 @@ mod tests {
     fn version_flag_is_recognised() {
         assert_eq!(parse(args(&["--version"])).unwrap(), Start::ShowVersion);
         assert_eq!(parse(args(&["-V"])).unwrap(), Start::ShowVersion);
+    }
+
+    #[test]
+    fn report_takes_a_pdf_a_project_and_options() {
+        assert_eq!(
+            parse(args(&[
+                "--report", "r.pdf", "b.ssim", "--study", "S1", "--logo", "l.png"
+            ]))
+            .unwrap(),
+            Start::Report {
+                out: PathBuf::from("r.pdf"),
+                input: PathBuf::from("b.ssim"),
+                study: Some("S1".into()),
+                logo: Some(PathBuf::from("l.png")),
+            }
+        );
+        assert!(parse(args(&["--report", "r.pdf"])).is_err());
+        assert!(parse(args(&["--study", "S1", "b.ssim"])).is_err());
     }
 
     #[test]

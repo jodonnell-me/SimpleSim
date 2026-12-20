@@ -20,6 +20,31 @@ fn main() -> eframe::Result {
                 }
             };
         }
+        Ok(Start::Report {
+            out,
+            input,
+            study,
+            logo,
+        }) => {
+            return match simplesim_app::report_pictures::run(
+                &out,
+                &input,
+                study.as_deref(),
+                logo.as_deref(),
+            ) {
+                Ok(notes) => {
+                    for note in notes {
+                        eprintln!("{note}");
+                    }
+                    println!("Wrote {}", out.display());
+                    Ok(())
+                }
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
+            };
+        }
         Err(message) => {
             eprintln!("{message}");
             eprintln!("{USAGE}");

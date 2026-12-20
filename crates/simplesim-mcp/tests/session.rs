@@ -111,6 +111,7 @@ fn initialize_ping_and_tool_list() {
         "set_mesh",
         "run_study",
         "results_summary",
+        "write_report",
         "sample_points",
         "sample_path",
         "section_forces",
@@ -987,4 +988,29 @@ fn add_fixture_holds_a_part_along_its_edges() {
     let summary = c.ok("results_summary", json!({}));
     assert!((summary["reaction_total"]["z"].as_f64().unwrap() - 1000.0).abs() < 1.0);
     assert_eq!(summary["all_checks_ok"], true);
+}
+
+#[test]
+fn write_report_needs_a_path_and_writes_a_pdf_for_the_bracket() {
+    let mut c = initialized();
+    assert!(c.fails("write_report", json!({})).contains("\"path\""));
+    if !gmsh() {
+        return;
+    }
+    let bracket =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+    c.ok("project_open", json!({"path": bracket.to_str().unwrap()}));
+    c.ok(
+        "set_report_settings",
+        json!({"title": "Bracket via the AI", "notes": "Written by write_report."}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("r.pdf");
+    // `SIMPLESIM_APP` is not changed here (tests share the process): without a `simplesim`
+    // program next to the tests the report has no pictures, and the reply says so.
+    let data = c.ok("write_report", json!({"path": pdf.to_str().unwrap()}));
+    assert_eq!(data["path"], pdf.to_str().unwrap());
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(String::from_utf8_lossy(&bytes).contains("Bracket via the AI"));
 }

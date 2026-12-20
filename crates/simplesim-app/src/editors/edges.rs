@@ -1270,7 +1270,6 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         | Action::AddTorque
         | Action::AddBearing
         | Action::AddRemote
-        | Action::AddCentrifugal
         | Action::AddCylindrical => {
             app.status_note = format!("{}: {}", action.label(), THREE_D_ONLY);
             return true;
@@ -1322,6 +1321,8 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) -> bool {
             LoadKind::Gravity { .. } => {
                 EdgeGravityEditor::edit(project, study, l).map(EdgeEditor::Gravity)
             }
+            // The centrifugal load has its own editor in 2D as well.
+            LoadKind::Centrifugal { .. } => return false,
             _ => EdgeLoadEditor::edit(project, study, l).map(EdgeEditor::Load),
         }
     } else {

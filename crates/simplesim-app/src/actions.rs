@@ -24,7 +24,7 @@ pub enum Action {
     AddPressure,
     /// Add a force per area load (a force spread over the faces; may change with position).
     AddForcePerArea,
-    /// Add a centrifugal load: the whole part spinning about an axis (3D).
+    /// Add a centrifugal load: the whole part spinning about an axis.
     AddCentrifugal,
     /// Add a cylindrical fixture: a round face held radially, round and along its axis (3D).
     AddCylindrical,

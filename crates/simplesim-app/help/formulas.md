@@ -20,7 +20,7 @@ Like a pressure, but you choose the way it pushes: into the face, or along a dir
 
 The whole part spins about an axis. Type the speed in **rpm**. The same speed in rad/s is shown beside it. A negative speed turns the other way.
 
-For the axis, click a **round face** or a **round edge**, or press **X**, **Y** or **Z** for a global axis. The part's density gives the outward force, like gravity. In Advanced mode you can also type an **angular acceleration** (rad/s²) to speed up or slow down. This load works in 3D studies only.
+For the axis, click a **round face** or a **round edge**, or press **X**, **Y** or **Z** for a global axis. The part's density gives the outward force, like gravity. In Advanced mode you can also type an **angular acceleration** (rad/s²) to speed up or slow down. In a 2D study there is no axis to click. An axisymmetric part spins about its symmetry axis at a steady speed. A plane study spins about an axis square to the shape, through a point you type.
 
 ## Cylindrical fixture
 

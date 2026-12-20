@@ -416,12 +416,11 @@ pub fn greyed_labels() -> Vec<&'static str> {
 
 /// Toolbar items that only work in 3D studies. In a 2D study they are greyed with
 /// [`THREE_D_ONLY`](crate::editors::edges::THREE_D_ONLY) as their hover text.
-pub const THREE_D_ITEMS: [&str; 6] = [
+pub const THREE_D_ITEMS: [&str; 5] = [
     "Hinge",
     "Torque",
     "Bearing",
     "Remote load",
-    "Centrifugal load",
     "Cylindrical fixture",
 ];
 
@@ -793,8 +792,8 @@ mod tests {
                 .iter()
                 .any(|i| i.action == Some(Action::AddCylindrical))
         );
-        // The centrifugal load and the cylindrical fixture are 3D only.
-        assert!(!item_usable(&spin, true) && item_usable(&spin, false));
+        // The cylindrical fixture is 3D only; the centrifugal load works in 2D too.
+        assert!(item_usable(&spin, true) && item_usable(&spin, false));
         assert!(!item_usable(&cyl, true) && item_usable(&cyl, false));
         assert!(item_usable(&area, true));
     }

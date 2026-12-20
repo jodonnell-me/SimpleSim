@@ -128,7 +128,12 @@ the existing editors never save them back as something else); editors are #303/#
   round face or CAD edge through the same edge reader as the fixed support
   (`Editor::edge_picks`), angular acceleration box Advanced only, `kept: Option<SpinAxis>` for a
   stored coordinate-system or typed-line axis so editing never changes it). `Target::Body`.
-  3D only.
+  3D and 2D: in a 2D study there is no axis to pick; axisymmetric = `SpinAxis::Line` of
+  `Section::axis` (no acceleration box, always 0), plane = a `Line` square to the section
+  through typed X/Y/Z (starts at the middle of the shape's edge points), exactly what #316's
+  `spin_in_section` accepts. Opens as `Editor::Centrifugal` (not an edge editor);
+  `section2d::draw_spin` draws the axis line (axisymmetric) or a curved arrow (plane).
+  Tests solve both kinds of 2D example (needs Gmsh) through `run_study_2d`.
 - `editors/cylindrical.rs`: `CylindricalEditor` (faces or face group; three `MoveRow`s Free /
   Fixed / Move by; radial and axial in display length, round the axis in degrees). New default
   radial Fixed, others Free. Round faces on one axis are checked as the core does.
@@ -138,7 +143,7 @@ the existing editors never save them back as something else); editors are #303/#
   (`Setup::preview`), tells the editor (`range`) and sets `ViewState::preview` (`LoadPreview`).
   3D: `PartDisplay::vertices_at` gives each triangle corner its colour; 2D:
   `section2d::Marks::preview` draws the edges in colour piece by piece. Nothing is saved.
-- Actions `AddForcePerArea` (Simple), `AddCentrifugal` (Simple, 3D only), `AddCylindrical`
+- Actions `AddForcePerArea` (Simple), `AddCentrifugal` (Simple, 3D and 2D), `AddCylindrical`
   (Advanced, 3D only); `kind_icons::{FORCE_PER_AREA (wave-sawtooth), CENTRIFUGAL (fan),
   CYLINDRICAL (cylinder)}`; tooltips in `ui_help` (+ `more.rs` for the editor fields); help pages
   Loads and Supports (both were at the 400-word limit, so the details are in the new help page
@@ -155,7 +160,7 @@ the existing editors never save them back as something else); editors are #303/#
   `docs/screenshots/0.9.2-load-equation.png`, `0.9.2-centrifugal.png`,
   `0.9.2-cylindrical-fixture.png`.
 - Open: until #300/#301 merge a run with these kinds stops with the plain message of
-  `run::not_solved_yet`. Centrifugal is 3D only here (the spec does not say 2D). A formula
+  `run::not_solved_yet`. A formula
   in a non-metric project is MPa; if the owner wants the formula in display units that needs a
   decision (it would change what the stored text means).
 **0.9.2 load by equation and centrifugal load, solver (#300).** The solver now solves

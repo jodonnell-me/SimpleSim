@@ -3,7 +3,12 @@
 //! like gravity. Type the speed in rpm (the same speed in rad/s is shown beside the box,
 //! read-only) and choose the axis: pick a round face or a round edge (its axis), or press
 //! X, Y or Z for a global axis through the origin. The angular acceleration (rad/s²,
-//! speeding up or slowing down) is Advanced mode only. 3D only.
+//! speeding up or slowing down) is Advanced mode only.
+//!
+//! In a **2D study** there is no axis to pick (the solver accepts only these two):
+//! axisymmetric studies spin about the symmetry axis and take no angular acceleration;
+//! plane stress and plane strain studies spin about an axis square to the plane of the 2D
+//! shape, through a point the person types (the middle of the shape at first).
 //!
 //! OK adds the load (`AddLoad` on [`Target::Body`]) or updates the one being edited
 //! (`UpdateLoad`), one undo step. A face or edge axis is stored as that face or edge, so
@@ -14,8 +19,8 @@ use std::collections::BTreeSet;
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::coords::{edge_axis, face_axis, rpm_to_rad_per_s, spin_axis};
 use simplesim_core::{
-    Command, FaceId, Load, LoadId, LoadKind, PartAxis, PartEdgeId, PartId, Project, SpinAxis,
-    Study, Target,
+    Axis, Command, Dimension, FaceId, Load, LoadId, LoadKind, PartAxis, PartEdgeId, PartId,
+    Project, Quantity, Section, SectionId, SpinAxis, Study, Target, Vec3,
 };
 
 use super::fixture_kinds::tidy;
@@ -78,6 +83,12 @@ pub struct CentrifugalEditor {
     /// An axis this editor cannot show (the Z axis of a coordinate system, or a typed
     /// line), kept as stored until another axis is chosen.
     pub kept: Option<SpinAxis>,
+    /// The study's dimension: a 2D study has no axis to pick.
+    pub dimension: Dimension,
+    /// The 2D shape (2D studies).
+    pub section: Option<SectionId>,
+    /// A point on the axis of a plane study, typed in display length units (X, Y, Z).
+    pub point: [String; 3],
 }
 
 impl CentrifugalEditor {
@@ -85,6 +96,15 @@ impl CentrifugalEditor {
     /// the picked face (nothing picked yet).
     pub fn new(project: &Project, study: &Study) -> Self {
         let taken = load_names(project);
+        let point = study
+            .section
+            .and_then(|s| project.section(s))
+            .and_then(shape_middle)
+            .map_or(["0".into(), "0".into(), "0".into()], |m| {
+                let units = project.display_units;
+                m.to_array()
+                    .map(|c| tidy(units.to_display(Quantity::Length, c)))
+            });
         Self {
             edit: None,
             part: study.part,
@@ -96,11 +116,14 @@ impl CentrifugalEditor {
             edges_note: None,
             acceleration: String::new(),
             kept: None,
+            dimension: study.dimension,
+            section: study.section,
+            point,
         }
     }
 
     /// The editor for an existing centrifugal load; `None` for other loads.
-    pub fn edit(_project: &Project, study: &Study, load: &Load) -> Option<Self> {
+    pub fn edit(project: &Project, study: &Study, load: &Load) -> Option<Self> {
         let LoadKind::Centrifugal {
             rpm,
             axis,
@@ -124,7 +147,21 @@ impl CentrifugalEditor {
                 tidy(*angular_acceleration)
             },
             kept: None,
+            dimension: study.dimension,
+            section: study.section,
+            point: Self::new(project, study).point,
         };
+        if study.dimension.is_2d() {
+            // The axis is made again from the 2D shape; a stored line gives the point.
+            if let SpinAxis::Line { axis } = axis {
+                let units = project.display_units;
+                editor.point = axis
+                    .origin
+                    .to_array()
+                    .map(|c| tidy(units.to_display(Quantity::Length, c)));
+            }
+            return Some(editor);
+        }
         match axis {
             SpinAxis::Face { part, face } => {
                 editor.part = Some(*part);
@@ -150,17 +187,59 @@ impl CentrifugalEditor {
 
     /// The face picks, for the editors that pick faces. Only the face-or-edge choice picks.
     pub fn picks(&self) -> Option<&BTreeSet<FaceId>> {
-        (self.axis == SpinChoice::Picked).then_some(&self.faces)
+        (!self.dimension.is_2d() && self.axis == SpinChoice::Picked).then_some(&self.faces)
     }
 
     /// The face picks, mutably (see [`Self::picks`]).
     pub fn picks_mut(&mut self) -> Option<&mut BTreeSet<FaceId>> {
-        (self.axis == SpinChoice::Picked).then_some(&mut self.faces)
+        (!self.dimension.is_2d() && self.axis == SpinChoice::Picked).then_some(&mut self.faces)
     }
 
     /// True when this editor may pick round edges (it does with the face-or-edge choice).
     pub fn picks_edges(&self) -> bool {
-        self.axis == SpinChoice::Picked
+        !self.dimension.is_2d() && self.axis == SpinChoice::Picked
+    }
+
+    /// True in an axisymmetric study: the axis is the symmetry axis and the spin cannot
+    /// speed up or slow down.
+    pub fn is_axisymmetric(&self) -> bool {
+        matches!(self.dimension, Dimension::Axisymmetric)
+    }
+
+    /// The axis of a 2D study: the symmetry axis, or a line square to the plane through
+    /// the typed point.
+    fn axis_2d(&self, project: &Project) -> Result<SpinAxis, String> {
+        let section = self
+            .section
+            .and_then(|s| project.section(s))
+            .ok_or_else(|| "Pick the 2D shape for this study first.".to_owned())?;
+        if self.is_axisymmetric() {
+            let axis = section
+                .axis
+                .ok_or_else(|| "The 2D shape has no symmetry axis.".to_owned())?;
+            return Ok(SpinAxis::Line { axis });
+        }
+        let units = project.display_units;
+        let mut origin = [0.0; 3];
+        for (slot, text) in origin.iter_mut().zip(&self.point) {
+            let shown = if text.trim().is_empty() {
+                0.0
+            } else {
+                value_of(text).ok_or_else(|| format!("'{}' is not a number.", text.trim()))?
+            };
+            *slot = units.from_display(Quantity::Length, shown);
+        }
+        let (u, v) = (section.axes.u, section.axes.v);
+        let direction = u
+            .cross(v)
+            .normalized()
+            .ok_or_else(|| "The 2D shape has no plane to spin in.".to_owned())?;
+        Ok(SpinAxis::Line {
+            axis: Axis {
+                origin: Vec3::new(origin[0], origin[1], origin[2]),
+                direction,
+            },
+        })
     }
 
     /// The speed in rad/s of the typed rpm, if it is a number.
@@ -170,6 +249,9 @@ impl CentrifugalEditor {
 
     /// The axis the choices make, or the plain reason there is none yet.
     pub fn spin_axis(&self, project: &Project, part: PartId) -> Result<SpinAxis, String> {
+        if self.dimension.is_2d() {
+            return self.axis_2d(project);
+        }
         if let Some(global) = self.axis.global() {
             return Ok(SpinAxis::Global { axis: global });
         }
@@ -216,7 +298,7 @@ impl CentrifugalEditor {
         if name.is_empty() {
             return Err("Give the load a name.".into());
         }
-        let acceleration = if self.acceleration.trim().is_empty() {
+        let acceleration = if self.is_axisymmetric() || self.acceleration.trim().is_empty() {
             0.0
         } else {
             value_of(&self.acceleration).ok_or_else(|| {
@@ -258,6 +340,57 @@ impl CentrifugalEditor {
     }
 }
 
+/// The axis lines of a 2D study.
+fn draw_axis_2d(editor: &mut CentrifugalEditor, project: &Project, ui: &mut Ui) {
+    if editor.is_axisymmetric() {
+        ui.label("Spins about the symmetry axis.");
+        ui.label(
+            RichText::new(
+                "In an axisymmetric study the part can only spin about its axis of symmetry, \
+                 at a steady speed.",
+            )
+            .weak(),
+        );
+        return;
+    }
+    ui.label("Spins about an axis square to the 2D shape, through this point:");
+    let unit = project.display_units.unit_label(Quantity::Length);
+    for (text, name) in editor.point.iter_mut().zip(["X", "Y", "Z"]) {
+        ui.horizontal(|ui| {
+            ui.label(format!("{name} ({unit})"));
+            ui.add(TextEdit::singleline(text).desired_width(90.0));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "It starts in the middle of the shape. Only the position in the plane of the \
+             shape matters.",
+        )
+        .weak(),
+    );
+}
+
+/// The middle of the box round a 2D shape's edge points (mm), to start the axis point at.
+fn shape_middle(section: &Section) -> Option<Vec3> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for e in section.edges.iter() {
+        for p in [e.start, e.end, e.midpoint] {
+            for (k, c) in p.to_array().into_iter().enumerate() {
+                lo[k] = lo[k].min(c);
+                hi[k] = hi[k].max(c);
+            }
+        }
+    }
+    lo.iter().chain(&hi).all(|c| c.is_finite()).then(|| {
+        Vec3::new(
+            0.5 * (lo[0] + hi[0]),
+            0.5 * (lo[1] + hi[1]),
+            0.5 * (lo[2] + hi[2]),
+        )
+    })
+}
+
 /// Draws the editor: the OK / Cancel row, the name, the speed, the axis and (Advanced) the
 /// angular acceleration.
 pub fn draw(
@@ -290,47 +423,56 @@ pub fn draw(
     });
     ui.add_space(4.0);
     ui.label("Axis");
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        for (choice, label) in [
-            (SpinChoice::Picked, "Round face or edge"),
-            (SpinChoice::X, "X"),
-            (SpinChoice::Y, "Y"),
-            (SpinChoice::Z, "Z"),
-        ] {
-            let r = ui.radio_value(&mut editor.axis, choice, label);
-            changed |= r.changed();
-            crate::ui_help::meta(ui, r, crate::ui_help::more::ids::EDITOR_SPIN_AXIS);
-        }
-    });
-    if changed {
-        // A chosen axis replaces the one the editor kept as stored.
-        editor.kept = None;
+    if editor.dimension.is_2d() {
+        draw_axis_2d(editor, project, ui);
     }
-    if editor.axis == SpinChoice::Picked {
-        ui.label(
-            RichText::new("Click a round face or a round edge in the 3D view. Its axis is used.")
-                .weak(),
-        );
-        if let Some(kept) = &editor.kept
-            && editor.faces.is_empty()
-            && editor.edges.is_empty()
-        {
-            let what = match kept {
-                SpinAxis::System { system } => project
-                    .coordinate_system(*system)
-                    .map_or_else(|| "a coordinate system".to_owned(), |c| c.name.clone()),
-                _ => "a typed line".to_owned(),
-            };
-            ui.label(format!(
-                "Spinning about the axis of {what} (kept as it is)."
-            ));
+    if !editor.dimension.is_2d() {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            for (choice, label) in [
+                (SpinChoice::Picked, "Round face or edge"),
+                (SpinChoice::X, "X"),
+                (SpinChoice::Y, "Y"),
+                (SpinChoice::Z, "Z"),
+            ] {
+                let r = ui.radio_value(&mut editor.axis, choice, label);
+                changed |= r.changed();
+                crate::ui_help::meta(ui, r, crate::ui_help::more::ids::EDITOR_SPIN_AXIS);
+            }
+        });
+        if changed {
+            // A chosen axis replaces the one the editor kept as stored.
+            editor.kept = None;
         }
-    } else {
-        ui.label(RichText::new("A global axis through the origin (0, 0, 0).").weak());
+        if editor.axis == SpinChoice::Picked {
+            ui.label(
+                RichText::new(
+                    "Click a round face or a round edge in the 3D view. Its axis is used.",
+                )
+                .weak(),
+            );
+            if let Some(kept) = &editor.kept
+                && editor.faces.is_empty()
+                && editor.edges.is_empty()
+            {
+                let what = match kept {
+                    SpinAxis::System { system } => project
+                        .coordinate_system(*system)
+                        .map_or_else(|| "a coordinate system".to_owned(), |c| c.name.clone()),
+                    _ => "a typed line".to_owned(),
+                };
+                ui.label(format!(
+                    "Spinning about the axis of {what} (kept as it is)."
+                ));
+            }
+        } else {
+            ui.label(RichText::new("A global axis through the origin (0, 0, 0).").weak());
+        }
     }
     ui.label(RichText::new(AXIS_NOTE).weak());
-    if mode == UiMode::Advanced {
+    if editor.is_axisymmetric() {
+        // The solver refuses a speeding up or slowing down in an axisymmetric study.
+    } else if mode == UiMode::Advanced {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("Angular acceleration (rad/s²)");
@@ -358,7 +500,7 @@ pub fn draw(
             .weak(),
         );
     }
-    if editor.axis == SpinChoice::Picked {
+    if editor.picks_edges() {
         super::face_box(project, editor.part, &mut editor.faces, ui);
         part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
     }
@@ -370,7 +512,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::document::Document;
-    use simplesim_core::{Axis, Face, FaceKind, Vec3};
+    use simplesim_core::{Axis, Dimension, Face, FaceKind, Vec3};
 
     fn face(id: u32, round: bool) -> Face {
         Face {
@@ -577,5 +719,181 @@ mod tests {
         assert!(e.picks().is_some() && e.picks_edges());
         e.axis = SpinChoice::X;
         assert!(e.picks().is_none() && !e.picks_edges());
+    }
+
+    // ---- 2D studies ----
+
+    /// A copy of an example project with its first study of the wanted kind active, its
+    /// own loads suppressed, or `None` when it is not there.
+    fn example(file: &str, axisymmetric: bool) -> Document {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(file);
+        let mut doc = Document::open(&path).unwrap();
+        let study = doc
+            .project()
+            .studies
+            .iter()
+            .find(|s| {
+                s.dimension.is_2d()
+                    && matches!(s.dimension, Dimension::Axisymmetric) == axisymmetric
+            })
+            .unwrap()
+            .clone();
+        doc.set_active_study(study.id);
+        let loads: Vec<LoadId> = doc
+            .project()
+            .load_cell(study.load_cell)
+            .unwrap()
+            .loads
+            .iter()
+            .map(|l| l.id)
+            .collect();
+        for id in loads {
+            doc.apply(Command::SetSuppressed {
+                id: id.0,
+                suppressed: true,
+            })
+            .unwrap();
+        }
+        doc
+    }
+
+    #[test]
+    fn an_axisymmetric_study_spins_about_the_symmetry_axis_with_no_acceleration() {
+        let mut doc = example("vessel-axisymmetric.ssim", true);
+        let study = doc.active_study().unwrap().clone();
+        let mut e = editor(&doc);
+        assert!(e.is_axisymmetric() && !e.picks_edges() && e.picks().is_none());
+        e.rpm = "3000".into();
+        // An acceleration typed earlier is ignored: the solver would refuse it.
+        e.acceleration = "5".into();
+        apply(&mut doc, &e);
+        let section = doc.project().section(study.section.unwrap()).unwrap();
+        let loads = &doc.project().load_cell(study.load_cell).unwrap().loads;
+        let spin = loads.last().unwrap();
+        assert_eq!(spin.target, Target::Body);
+        assert_eq!(
+            spin.kind,
+            LoadKind::Centrifugal {
+                rpm: 3000.0,
+                axis: SpinAxis::Line {
+                    axis: section.axis.unwrap()
+                },
+                angular_acceleration: 0.0,
+            }
+        );
+        // Editing it opens the same editor with the same speed.
+        let again = CentrifugalEditor::edit(doc.project(), &study, spin).unwrap();
+        assert_eq!(again.rpm, "3000");
+    }
+
+    #[test]
+    fn a_plane_study_spins_about_an_axis_square_to_the_plane() {
+        let mut doc = example("plate-2d.ssim", false);
+        let study = doc.active_study().unwrap().clone();
+        let mut e = editor(&doc);
+        assert!(!e.is_axisymmetric());
+        e.rpm = "1200".into();
+        e.acceleration = "2".into();
+        e.point = ["10".into(), "0".into(), "5".into()];
+        apply(&mut doc, &e);
+        let section = doc.project().section(study.section.unwrap()).unwrap();
+        let spin = doc
+            .project()
+            .load_cell(study.load_cell)
+            .unwrap()
+            .loads
+            .last()
+            .unwrap()
+            .clone();
+        let LoadKind::Centrifugal {
+            axis: SpinAxis::Line { axis },
+            angular_acceleration,
+            ..
+        } = &spin.kind
+        else {
+            panic!("not a spin about a line");
+        };
+        assert_eq!(*angular_acceleration, 2.0);
+        assert_eq!(axis.origin, Vec3::new(10.0, 0.0, 5.0));
+        let normal = section.axes.u.cross(section.axes.v);
+        assert!(axis.direction.cross(normal).length() < 1e-12);
+        let again = CentrifugalEditor::edit(doc.project(), &study, &spin).unwrap();
+        assert_eq!(again.point, e.point);
+        assert_eq!(again.acceleration, "2");
+    }
+
+    #[test]
+    fn the_point_starts_in_the_middle_of_the_shape_and_must_be_a_number() {
+        let doc = example("plate-2d.ssim", false);
+        let study = doc.active_study().unwrap().clone();
+        let mut e = editor(&doc);
+        assert_ne!(e.point, ["0".to_owned(), "0".to_owned(), "0".to_owned()]);
+        e.rpm = "100".into();
+        e.point[1] = "far".into();
+        assert!(
+            e.command(doc.project(), &study)
+                .unwrap_err()
+                .contains("'far'")
+        );
+    }
+
+    fn gmsh() -> bool {
+        if simplesim_mesh::is_available() {
+            return true;
+        }
+        assert!(
+            std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
+            "Gmsh is required but could not be loaded"
+        );
+        eprintln!("SKIPPED: the Gmsh library is not available");
+        false
+    }
+
+    /// Runs the active 2D study with the real mesher and solver.
+    fn run_2d(doc: &Document) -> Result<simplesim_core::run::RunResults, String> {
+        let study = doc.active_study().unwrap().id;
+        simplesim_solver::run_study_2d(
+            doc.project(),
+            study,
+            |p, sec, st, c| simplesim_mesh::mesh_section(p, sec, st, c).map_err(|e| e.to_string()),
+            &simplesim_core::run::RunControl::new(),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_spinning_axisymmetric_disc_made_by_the_editor_solves() {
+        if !gmsh() {
+            return;
+        }
+        let _idle = crate::testing::WaitForGmsh;
+        let mut doc = example("vessel-axisymmetric.ssim", true);
+        let mut e = editor(&doc);
+        e.rpm = "6000".into();
+        apply(&mut doc, &e);
+        let r = run_2d(&doc).expect("the spin must solve, not be refused");
+        let largest = r
+            .displacement
+            .iter()
+            .map(|d| d[0].abs())
+            .fold(0.0, f64::max);
+        assert!(largest > 0.0, "{largest}");
+    }
+
+    #[test]
+    fn a_spinning_plane_disc_with_acceleration_made_by_the_editor_solves() {
+        if !gmsh() {
+            return;
+        }
+        let _idle = crate::testing::WaitForGmsh;
+        let mut doc = example("plate-2d.ssim", false);
+        let mut e = editor(&doc);
+        e.rpm = "6000".into();
+        e.acceleration = "50".into();
+        apply(&mut doc, &e);
+        let r = run_2d(&doc).expect("the spin must solve, not be refused");
+        assert!(r.displacement.iter().any(|d| d[0] != 0.0 || d[1] != 0.0));
     }
 }

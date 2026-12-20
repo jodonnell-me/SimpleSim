@@ -126,6 +126,11 @@ pub struct UiSettings {
     /// of the project; settings saved before 0.9.1 load with the SimpleSim defaults.
     #[serde(default)]
     pub bindings: crate::keys::Bindings,
+    /// "Smooth view changes": the camera glides to a new view in about 0.3 s (view cube,
+    /// Ctrl+1 to Ctrl+7, F, the Isometric button, hot spot "fly to") instead of jumping.
+    /// On by default; settings saved before 0.9.1 load with it on. Personal.
+    #[serde(default = "symbols_on")]
+    pub smooth_view_changes: bool,
 }
 
 impl Default for UiSettings {
@@ -147,6 +152,7 @@ impl Default for UiSettings {
             recent_projects: Vec::new(),
             show_tooltips: true,
             bindings: crate::keys::Bindings::default(),
+            smooth_view_changes: true,
         }
     }
 }
@@ -414,6 +420,29 @@ mod tests {
         );
         let old: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
         assert!(old.recent_projects.is_empty());
+    }
+
+    #[test]
+    fn smooth_view_changes_is_on_by_default_round_trips_and_old_settings_have_it_on() {
+        assert!(UiSettings::default().smooth_view_changes);
+        let off = UiSettings {
+            smooth_view_changes: false,
+            ..UiSettings::default()
+        };
+        let mut storage = MemoryStorage::default();
+        eframe::set_value(&mut storage, STORAGE_KEY, &off);
+        let back: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(!back.smooth_view_changes);
+        // A settings file from before 0.9.1, without the field.
+        storage.set_string(
+            STORAGE_KEY,
+            "(dark:false,mode:Simple,tree_open:true,tree_width:260.0,\
+             right_width:320.0,study_height:170.0,show_tooltips:false)"
+                .to_string(),
+        );
+        let old: UiSettings = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        assert!(old.smooth_view_changes);
+        assert!(!old.show_tooltips, "the old file was read");
     }
 
     #[test]

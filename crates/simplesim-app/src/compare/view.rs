@@ -112,7 +112,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
     draw_bar(app, ui, bar);
 
     let rects = layout::pane_rects(panes_area, app.compare.panes.len());
-    fit_if_needed(app, &rects);
+    fit_if_needed(app, ui, &rects);
     draw_panes(app, ui, &rects);
 
     let painter = ui.painter_at(area);
@@ -286,7 +286,7 @@ fn draw_bar(app: &mut SimpleSimApp, ui: &mut Ui, bar: Rect) {
         app.view.show_deformed = !app.view.show_deformed;
     }
     if clicks.fit {
-        app.compare.fit_pending = true;
+        app.compare.glide_to_fit();
     }
     if clicks.leave {
         toggle(app);
@@ -294,9 +294,12 @@ fn draw_bar(app: &mut SimpleSimApp, ui: &mut Ui, bar: Rect) {
 }
 
 /// Fits the cameras (see [`super::CompareState::fit_cameras`]) for panes of these sizes.
-fn fit_if_needed(app: &mut SimpleSimApp, rects: &[Rect]) {
+fn fit_if_needed(app: &mut SimpleSimApp, ui: &Ui, rects: &[Rect]) {
     let aspects: Vec<f32> = rects.iter().map(aspect_of).collect();
-    app.compare.fit_cameras(&aspects);
+    if app.compare.fit_cameras(&aspects) {
+        // The panes glide to a new view: draw again.
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Width / height of a pane.
@@ -330,9 +333,13 @@ fn draw_panes(app: &mut SimpleSimApp, ui: &mut Ui, rects: &[Rect]) {
             dark,
             message,
         };
-        widget::show(&mut pane.view, ui, app.render_state.as_ref(), *rect, &input);
+        let response = widget::show(&mut pane.view, ui, app.render_state.as_ref(), *rect, &input);
         let after = pane.view.camera;
         let study = pane.study;
+        if widget::stops_glide(&response, ui) {
+            // A click or drag in any pane stops the panes' glide at once.
+            app.compare.stop_glide();
+        }
         if !same(&before, &after) {
             app.compare.cameras.moved(study, flat, &before, &after);
             ui.ctx().request_repaint();

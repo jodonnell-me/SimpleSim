@@ -50,6 +50,24 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
 shortcut box's default second key, so the old habit still works).
 
+**0.9.1 Smooth view changes (#273).** New module `view3d::glide`: `CameraGlide` (`begin`,
+`hold`, `release`, `start`, `advance`, `stop`, `gliding`), `GLIDE_SECONDS` = 0.3, `between`,
+`turn_between`. Z-up ends (screen-right level, as every standard view, cube pick and orbit)
+glide as a turn about world Z plus a tilt about the level right axis, each the short way
+(no horizon roll); other ends use the short-way slerp. Target moves linearly and the zoom
+geometrically, with smoothstep easing. `ViewState`: `show_view` (now glides), `look_from(rot)`
+(cube click: turn + fit, same end as F), `glide_to_fit` (F, Fit button; `zoom_to_fit` stays an
+instant fit for new parts and section shapes), `glide_with(change)` (hot spot fly to),
+`stop_glide`, `gliding`, `set_motion(smooth, now)` (set by the app each frame; views the app
+does not drive, such as screenshots and tests, jump). `prepare` calls `update_camera(bounds,
+aspect)` (fit, then glide). A pressed button, drag, wheel or pinch on the view
+(`widget::stops_glide`) or a press on either cube (`CubeEvent::pressed`) stops the glide where
+it is shown. Compare: `CompareState::show_view` / `glide_to_fit` / `stop_glide` /
+`set_motion`; the shared 3D camera glides (`LinkedCameras::glide`, `advance_glide`), flat 2D
+panes are refitted at once. Setting `UiSettings::smooth_view_changes` (serde default true) with
+the switch "Smooth view changes" in the Settings window. Request-view (2D result face-on), new
+parts and the section editor's alignment still jump.
+
 **0.9.1 Settings Keys and mouse tab (#279).** `layout::settings_window` now has tabs (General, Keys and mouse; the chosen tab is egui temp data). `layout::keys_tab::show(ui, &mut Bindings)` draws the tab: search, Print key list, Reset all, a grid of `ActionId::ordered()` rows (Mouse then Keyboard; key rows are capture buttons with a clear button, mouse rows are drop-downs of button + Ctrl/Shift; "Advanced" tag; Reset per row), the mouse extras (checkboxes, log sliders 0.5-2.0 with Reset) and `FIXED_CONTROLS` greyed (hidden while searching). A spare spot for the profiles drop-down (#280) is the first row. `keys::capture` holds `KeysTabState` (search, waiting button, message; egui temp data), `rows`/`matches` (search by name or key) and `capture_events`; `capture::run` is called first in `SimpleSimApp::shortcuts` and takes the pressed key (and its text) out of the frame so no shortcut also runs; Esc cancels; a refusal leaves its plain message. `keys::print` makes the standalone HTML (`html`), writes it to the temp folder (`SimpleSim-key-list.html`) and opens it with the system opener (`xdg-open`/`open`/`cmd start` through `std::process`; eframe has no `links` feature here and no dependency was added). Hook `SIMPLESIM_KEYS=1` (`screenshot_keys.rs`); picture `docs/screenshots/0.9.1-keys-tab.png`. Tests: `keys/tab_tests.rs`.
 
 **0.9.1 Study manager fold (#274).** New module `layout::study_fold`: `Summary::of(columns, active)` (count, active study number/name/results mark, `needs_rerun`) and `text()`; `fold_button` (caret at the left of the Studies heading, hover names the current key from the binding table), `folded_bar` (click to unfold). The folded manager is drawn in a separate bottom panel id (`study_manager_folded`, fixed `BAR_HEIGHT`) so the saved open height is not disturbed. Fold state is `SimpleSimApp::study_manager_folded` (not saved), toggled by `toggle_study_manager()` (key M from #278). Picture `docs/screenshots/0.9.1-studies-folded.png` (hook `SIMPLESIM_STUDIES=folded`).

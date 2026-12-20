@@ -260,6 +260,9 @@ pub struct CubeEvent {
     pub clicked: Option<CubePick>,
     /// The cube is being dragged (or was dragged this frame).
     pub dragging: bool,
+    /// A mouse button is down on the cube (a click or drag begins or goes on): a glide of
+    /// the camera stops at once.
+    pub pressed: bool,
 }
 
 /// Turns the camera for a drag of `delta` pixels on the cube: the same turntable as a
@@ -298,6 +301,7 @@ pub fn interact(
         hovered,
         clicked: if response.clicked() { hovered } else { None },
         dragging: dragging || response.drag_stopped(),
+        pressed: response.is_pointer_button_down_on() || dragging,
     };
     (rect, response, event)
 }
@@ -406,13 +410,17 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
         });
 
     let event = inner.inner;
+    if event.pressed {
+        app.view.stop_glide();
+    }
     let frame = ctx.cumulative_frame_nr();
     if event.dragging {
         // A drag turns the model and keeps the popup open.
         app.view_cube.last_drag_frame = frame;
     }
     if let Some(pick) = event.clicked {
-        app.view.camera.rot = view_rotation(pick.direction());
+        // Turn to the place and zoom to fit, gliding when "Smooth view changes" is on.
+        app.view.look_from(view_rotation(pick.direction()));
         app.status_note = format!("View: {}", pick.label());
         app.view_cube.close();
         return;

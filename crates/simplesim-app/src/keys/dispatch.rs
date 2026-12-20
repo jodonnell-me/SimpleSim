@@ -129,15 +129,14 @@ pub fn run(app: &mut SimpleSimApp, ctx: &Context, action: ActionId) {
         }
         ActionId::Fit => {
             if app.compare.is_on() {
-                app.compare.fit_pending = true;
+                app.compare.glide_to_fit();
             } else if !app.start.open {
-                app.view.zoom_to_fit();
+                app.view.glide_to_fit();
             }
         }
         ActionId::View(view) => {
             if app.compare.is_on() {
-                app.compare.cameras.show_view(view);
-                app.compare.fit_pending = true;
+                app.compare.show_view(view);
             } else if !app.start.open && !app.view.flat {
                 app.view.show_view(view);
             }

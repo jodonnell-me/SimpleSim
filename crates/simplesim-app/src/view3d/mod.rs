@@ -22,6 +22,9 @@ pub mod animation;
 pub mod camera;
 pub mod colormap;
 pub mod ghost;
+pub mod glide;
+#[cfg(test)]
+mod glide_tests;
 pub mod iso;
 pub mod parts;
 pub mod render;
@@ -161,6 +164,14 @@ pub struct ViewState {
     view_request: Option<(Vec3, Vec3)>,
     events: Vec<ViewEvent>,
     fit_pending: bool,
+    /// The camera's glide to a new view (see [`glide`]).
+    glide: glide::CameraGlide,
+    /// Personal setting "Smooth view changes": glide (true) or jump. Copied from the
+    /// settings each frame by the app; off for views the app does not drive (screenshots,
+    /// tests), so those always jump.
+    smooth: bool,
+    /// The window's clock (seconds), copied each frame by the app; times the glide.
+    clock: f64,
     pub(crate) gpu: widget::GpuScene,
 }
 
@@ -226,6 +237,9 @@ impl ViewState {
             view_request: None,
             events: Vec::new(),
             fit_pending: true,
+            glide: glide::CameraGlide::default(),
+            smooth: false,
+            clock: 0.0,
             gpu: widget::GpuScene::default(),
         }
     }
@@ -328,21 +342,91 @@ impl ViewState {
         self.results.is_some()
     }
 
-    /// Zoom to fit the whole part (F, or the Fit button) on the next frame.
+    /// Zoom to fit the whole part on the next frame, at once (a new part, a new section
+    /// shape). F and the Fit button use [`ViewState::glide_to_fit`].
     pub fn zoom_to_fit(&mut self) {
         self.fit_pending = true;
     }
 
-    /// Looks from a standard view and fits the part (Ctrl+1 to Ctrl+7, Iso button).
-    pub fn show_view(&mut self, view: StandardView) {
-        self.camera.set_view(view);
+    /// Zoom to fit the whole part (F, or the Fit button), gliding there when "Smooth view
+    /// changes" is on.
+    pub fn glide_to_fit(&mut self) {
+        self.glide.begin(&mut self.camera);
+        self.glide.hold(&mut self.camera, self.smooth);
         self.fit_pending = true;
+    }
+
+    /// Looks from a standard view and fits the part (Ctrl+1 to Ctrl+7, Iso button),
+    /// gliding there when "Smooth view changes" is on.
+    pub fn show_view(&mut self, view: StandardView) {
+        self.glide.begin(&mut self.camera);
+        self.camera.set_view(view);
+        self.glide.hold(&mut self.camera, self.smooth);
+        self.fit_pending = true;
+    }
+
+    /// Turns to the orientation `rot` and fits the part (a click on the view cube), gliding
+    /// there when "Smooth view changes" is on. The end is the same as F after the turn.
+    pub fn look_from(&mut self, rot: glam::Quat) {
+        self.glide.begin(&mut self.camera);
+        self.camera.rot = rot.normalize();
+        self.glide.hold(&mut self.camera, self.smooth);
+        self.fit_pending = true;
+    }
+
+    /// Any other camera change that should glide (a hot spot's "fly to"): `change` moves
+    /// the camera to where it should end; the view glides there when "Smooth view
+    /// changes" is on.
+    pub fn glide_with(&mut self, change: impl FnOnce(&mut Camera)) {
+        self.glide.begin(&mut self.camera);
+        change(&mut self.camera);
+        self.glide.hold(&mut self.camera, self.smooth);
+    }
+
+    /// Stops a glide at once; the camera stays where it is shown (a click or drag in the
+    /// view or on the view cube).
+    pub fn stop_glide(&mut self) {
+        self.glide.stop(&mut self.camera);
+    }
+
+    /// True while the camera glides to a new view (it moves by itself; draw again).
+    pub fn gliding(&self) -> bool {
+        self.glide.gliding()
+    }
+
+    /// Sets "Smooth view changes" and the window's clock (seconds) for this frame. Called
+    /// by the app every frame.
+    pub fn set_motion(&mut self, smooth: bool, now: f64) {
+        self.smooth = smooth;
+        self.clock = now;
+    }
+
+    /// Fits the camera round `bounds` (centre, radius in mm; only read when a fit was asked
+    /// for, so callers may pass `None` otherwise) when a fit was asked for, then
+    /// starts or moves along a glide. Returns true while the camera glides (draw again).
+    /// Called each frame before drawing, by [`ViewState::prepare`] (and by the 2D section
+    /// view's fit, which then leaves the glide to `prepare`).
+    pub(crate) fn update_camera(&mut self, bounds: Option<(Vec3, f32)>, aspect: f32) -> bool {
+        self.glide.release(&mut self.camera);
+        if self.fit_requested()
+            && let Some((center, radius)) = bounds
+        {
+            self.camera.fit(center, radius, aspect);
+            self.fit_done();
+        }
+        // A fit still waiting for something to fit round: the glide waits with it.
+        if self.fit_requested() {
+            return false;
+        }
+        self.glide.start(&mut self.camera, self.clock, self.smooth);
+        self.glide.advance(&mut self.camera, self.clock)
     }
 
     /// Looks along a direction on the next frame and fits what is drawn: `back` points
     /// from the model towards the viewer, `up` is screen up (both need not be unit; `up`
-    /// is made square to `back`). Used to show a 2D result face-on.
+    /// is made square to `back`). Used to show a 2D result face-on; it jumps.
     pub fn request_view(&mut self, back: Vec3, up: Vec3) {
+        self.glide.stop(&mut self.camera);
         self.view_request = Some((back, up));
         self.fit_pending = true;
     }
@@ -455,6 +539,7 @@ impl ViewState {
         self.gpu.bounds = None;
         self.events.clear();
         self.gpu.forget_part();
+        self.glide.stop(&mut self.camera);
         self.camera.set_view(StandardView::Isometric);
         self.fit_pending = true;
     }

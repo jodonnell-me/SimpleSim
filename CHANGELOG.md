@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Smooth view changes (#273).** Clicking a face, edge or corner of the view cube (corner
+  cube or Space popup) and Ctrl+1 to Ctrl+7 now turn to that view and zoom to fit the whole
+  part, like F. Every view change (view cube, Ctrl+1 to Ctrl+7, F, the Isometric and Fit
+  buttons, a hot spot's "fly to", and Ctrl+1 to Ctrl+7 or F in Compare, where all 3D panes
+  move together) glides there in about 0.3 s, keeping Z up. Any click or drag in the view or
+  on the cube stops it at once. New setting "Smooth view changes" in Settings (on by default;
+  off jumps at once; older settings load with it on).
 - **Settings: Keys and mouse tab (#279).** The Settings window (gear) has a new tab. A search
   box finds a command or a key; every command is listed in a fixed order (mouse first, then the
   most used keys) with a main and a second key. Click a key button and press the new key (Esc

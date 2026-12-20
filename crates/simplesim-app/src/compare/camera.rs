@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use glam::Vec3;
 use simplesim_core::StudyId;
 
+use crate::view3d::glide::CameraGlide;
 use crate::view3d::{Camera, StandardView};
 
 /// The cameras of the panes.
@@ -21,6 +22,9 @@ pub struct LinkedCameras {
     pub shared_fitted: bool,
     /// The face-on camera of each flat 2D pane, by study.
     flat: HashMap<StudyId, Camera>,
+    /// The shared camera's glide to a new view (F, Ctrl+1 to Ctrl+7): every 3D pane glides
+    /// together. Flat 2D panes are fitted again at once.
+    pub glide: CameraGlide,
 }
 
 impl LinkedCameras {
@@ -31,6 +35,7 @@ impl LinkedCameras {
             shared: start,
             shared_fitted: false,
             flat: HashMap::new(),
+            glide: CameraGlide::default(),
         }
     }
 
@@ -58,7 +63,11 @@ impl LinkedCameras {
     /// that pane). A 3D pane's move becomes the shared camera; a flat pane keeps its own
     /// direction and centre. The zoom (the change of the visible height) is passed on to
     /// every other pane.
+    /// A move by hand stops a glide of the shared camera at once.
     pub fn moved(&mut self, study: StudyId, flat: bool, before: &Camera, after: &Camera) {
+        // `after` is where the hand moved the shown camera; the glide is dropped.
+        let mut shown = self.shared;
+        self.glide.stop(&mut shown);
         let zoom = if before.half_height > 0.0 && after.half_height.is_finite() {
             after.half_height / before.half_height
         } else {
@@ -102,9 +111,25 @@ impl LinkedCameras {
     }
 
     /// Ctrl+1 to Ctrl+7 in Compare: the 3D panes look from a standard view (flat panes
-    /// stay face-on).
+    /// stay face-on). The turn glides (see [`CompareState::show_view`]) when
+    /// "Smooth view changes" is on.
+    ///
+    /// [`CompareState::show_view`]: super::CompareState::show_view
     pub fn show_view(&mut self, view: StandardView) {
+        self.glide.begin(&mut self.shared);
         self.shared.set_view(view);
+    }
+
+    /// Remembers the shared camera as shown now as the start of a glide (F in Compare).
+    pub fn begin_glide(&mut self) {
+        self.glide.begin(&mut self.shared);
+    }
+
+    /// Starts or moves along the shared camera's glide at time `now` (seconds). Returns
+    /// true while it glides (draw again).
+    pub fn advance_glide(&mut self, now: f64, smooth: bool) -> bool {
+        self.glide.start(&mut self.shared, now, smooth);
+        self.glide.advance(&mut self.shared, now)
     }
 }
 

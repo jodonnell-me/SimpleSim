@@ -1,0 +1,401 @@
+//! The PDF report from the app side (issue #307): draws the pictures with the off-screen
+//! renderer of `--screenshot` (the same code as the window) and hands them, with the
+//! project and the results, to `simplesim-report`, which lays out and writes the file.
+//!
+//! One picture of the part, one per fixture and per load (only that item's symbols), one
+//! of the mesh, and one per ticked plot. The plots are drawn from the camera the caller
+//! gives (the window's current view); without one, the default isometric view is used,
+//! fitted to the part. A study without a graphics card still gets its report, without the
+//! pictures (the notes say so).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use simplesim_core::report::{Component, ComponentQuantity, ReportPlot};
+use simplesim_core::run::RunResults;
+use simplesim_core::stress::FosCriterion;
+use simplesim_core::{Dimension, PartId, Project, StudyId};
+use simplesim_report::model::Picture;
+use simplesim_report::{Logo, Pictures, ReportInput};
+
+use crate::results::plots::{self, Plot};
+use crate::screenshot::{self, HEIGHT, Image, WIDTH};
+use crate::view3d::symbols::symbols_for_only;
+use crate::view3d::widget::ViewInput;
+use crate::view3d::{Camera, ColorMap, DisplayStyle, PartDisplay, ViewState, shown_part};
+
+/// The plot the 3D view draws for a report plot, or `None` when the view cannot draw it
+/// yet (components along a local coordinate system, radial, hoop and axial components).
+pub fn view_plot(plot: &ReportPlot) -> Option<Plot> {
+    Some(match plot {
+        ReportPlot::VonMises => Plot::VonMises,
+        ReportPlot::Displacement => Plot::Displacement,
+        ReportPlot::FactorOfSafety => Plot::FactorOfSafety,
+        ReportPlot::Tresca => Plot::Tresca,
+        ReportPlot::Principal1 => Plot::PrincipalP1,
+        ReportPlot::Principal2 => Plot::PrincipalP2,
+        ReportPlot::Principal3 => Plot::PrincipalP3,
+        ReportPlot::EquivalentStrain => Plot::EquivalentStrain,
+        ReportPlot::ErrorEstimate => Plot::ErrorEstimate,
+        ReportPlot::Component { component } => {
+            if component.system.is_some() {
+                return None;
+            }
+            match (component.quantity, component.component) {
+                (ComponentQuantity::Displacement, Component::X) => Plot::DisplacementX,
+                (ComponentQuantity::Displacement, Component::Y) => Plot::DisplacementY,
+                (ComponentQuantity::Displacement, Component::Z) => Plot::DisplacementZ,
+                (ComponentQuantity::Stress, Component::X) => Plot::StressX,
+                (ComponentQuantity::Stress, Component::Y) => Plot::StressY,
+                (ComponentQuantity::Stress, Component::Z) => Plot::StressZ,
+                (ComponentQuantity::Stress, Component::Xy) => Plot::StressXY,
+                (ComponentQuantity::Stress, Component::Yz) => Plot::StressYZ,
+                (ComponentQuantity::Stress, Component::Zx) => Plot::StressZX,
+                _ => return None,
+            }
+        }
+    })
+}
+
+fn picture(image: Image) -> Arc<Picture> {
+    Arc::new(Picture {
+        width: image.width,
+        height: image.height,
+        rgba: image.rgba,
+    })
+}
+
+/// What the report is made from, besides the project.
+pub struct Request<'a> {
+    /// The project.
+    pub project: &'a Project,
+    /// The study the report is about.
+    pub study: StudyId,
+    /// The study's results, if it has been run.
+    pub results: Option<Arc<RunResults>>,
+    /// The camera of the window (the plots are drawn from it); `None` = isometric.
+    pub camera: Option<Camera>,
+    /// The company logo file (PNG or JPEG), if one is set.
+    pub logo: Option<&'a Path>,
+    /// The factor-of-safety criterion of the plots.
+    pub criterion: FosCriterion,
+    /// The study has results, but they no longer match it (they are not in `results`).
+    pub results_stale: bool,
+}
+
+/// A finished report and the notes to show the person (pictures left out and why).
+pub struct Written {
+    /// The PDF file's bytes.
+    pub pdf: Vec<u8>,
+    /// Plain-English notes; empty when everything is in.
+    pub notes: Vec<String>,
+}
+
+/// A three-quarter view from the side that `symbols` face, so a support or a load on the
+/// underside or the back of the part is seen: (towards the viewer, screen up). `None` when
+/// they have no direction (gravity).
+fn facing_view(symbols: &[crate::view3d::Symbol]) -> Option<(glam::Vec3, glam::Vec3)> {
+    let sum = symbols.iter().fold(glam::Vec3::ZERO, |a, s| a + s.normal);
+    let n = sum.try_normalize()?;
+    let iso = glam::Vec3::new(1.0, -1.0, 0.8).normalize();
+    let back = (n + iso * 0.45).try_normalize().unwrap_or(n);
+    let up = if back.z.abs() > 0.95 {
+        glam::Vec3::Y
+    } else {
+        glam::Vec3::Z
+    };
+    Some((back, up))
+}
+
+fn new_view(camera: Option<Camera>) -> ViewState {
+    let mut view = ViewState::new();
+    if let Some(camera) = camera {
+        view.camera = camera;
+        view.fit_done();
+    }
+    view
+}
+
+/// Draws all pictures. Anything that fails is left out and a note says so.
+fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
+    let mut pictures = Pictures::default();
+    let project = req.project;
+    let Some(study) = project.study(req.study) else {
+        return pictures;
+    };
+    let (device, queue) = match screenshot::headless_device() {
+        Ok(d) => d,
+        Err(why) => {
+            notes.push(format!("The pictures were left out. {why}"));
+            return pictures;
+        }
+    };
+    let mut skipped = false;
+    let plots_wanted: Vec<(ReportPlot, Plot)> = project
+        .report
+        .plots
+        .iter()
+        .filter_map(|p| view_plot(p).map(|v| (*p, v)))
+        .collect();
+
+    // The part and its fixtures and loads (3D studies; a 2D study draws its results only).
+    let part_id: Option<PartId> = (!study.dimension.is_2d())
+        .then(|| shown_part(project, Some(study)))
+        .flatten();
+    let display = part_id
+        .and_then(|id| project.part(id))
+        .and_then(|p| simplesim_mesh::import_cad(&p.step.file_name, &p.step.bytes).ok())
+        .map(|i| PartDisplay::new(Arc::new(i.display)));
+    if let (Some(id), Some(display)) = (part_id, &display) {
+        let shot = |symbols: &[crate::view3d::Symbol], facing: bool, skipped: &mut bool| {
+            let input = ViewInput {
+                part: Some((id, display)),
+                symbols,
+                dark: false,
+                message: None,
+            };
+            let looking = if facing { facing_view(symbols) } else { None };
+            let mut view = new_view(if looking.is_some() { None } else { req.camera });
+            if let Some((back, up)) = looking {
+                view.request_view(back, up);
+            }
+            match screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT]) {
+                Ok(image) => Some(picture(image)),
+                Err(_) => {
+                    *skipped = true;
+                    None
+                }
+            }
+        };
+        pictures.part = shot(&[], false, &mut skipped);
+        if let Some(cell) = project.fixture_cell(study.fixture_cell) {
+            for f in cell.fixtures.iter().filter(|f| !f.suppressed) {
+                let symbols =
+                    symbols_for_only(project, study, id, display, &|x| x == f.id, &|_| false);
+                if let Some(p) = shot(&symbols, true, &mut skipped) {
+                    pictures.fixtures.push((f.id, p));
+                }
+            }
+        }
+        if let Some(cell) = project.load_cell(study.load_cell) {
+            for l in cell.loads.iter().filter(|l| !l.suppressed) {
+                let symbols =
+                    symbols_for_only(project, study, id, display, &|_| false, &|x| x == l.id);
+                if let Some(p) = shot(&symbols, true, &mut skipped) {
+                    pictures.loads.push((l.id, p));
+                }
+            }
+        }
+    }
+
+    // The results: the mesh and the plots.
+    if let Some(results) = &req.results {
+        let input = ViewInput {
+            part: None,
+            symbols: &[],
+            dark: false,
+            message: None,
+        };
+        let shape = screenshot::shape_from_env(results.dimension, None, None).ok();
+        let plot_picture = |plot: Plot, style: DisplayStyle| -> Option<Arc<Picture>> {
+            let mut view = new_view(req.camera);
+            if results.dimension != Dimension::Solid3d
+                && let Some(shape) = shape
+            {
+                crate::results::plane2d::aim_camera(results, shape, &mut view);
+            }
+            view.style = style;
+            let built = plots::build_view(results, plot, req.criterion, ColorMap::Viridis)?;
+            let built = match shape {
+                Some(shape) if results.dimension != Dimension::Solid3d => {
+                    crate::results::plane2d::shaped_view(built, shape).view
+                }
+                _ => built,
+            };
+            view.set_results(Some(built));
+            let spec =
+                screenshot::legend_for_results(results, &mut view, false, plot, req.criterion)?;
+            let mut image =
+                screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])
+                    .ok()?;
+            screenshot::draw_legend(&mut image, &device, &queue, &spec).ok()?;
+            Some(picture(image))
+        };
+        pictures.mesh = plot_picture(Plot::MeshQuality, DisplayStyle::Mesh);
+        if pictures.mesh.is_none() {
+            skipped = true;
+        }
+        for (report_plot, plot) in plots_wanted {
+            match plot_picture(plot, DisplayStyle::Shaded) {
+                Some(p) => pictures.plots.push((report_plot, p)),
+                None => skipped = true,
+            }
+        }
+    }
+    if skipped {
+        notes.push("Some pictures could not be drawn and were left out.".into());
+    }
+    pictures
+}
+
+/// Writes the report of one study as PDF bytes.
+pub fn write(req: &Request<'_>) -> Result<Written, String> {
+    let mut notes = Vec::new();
+    let logo = match req.logo {
+        Some(path) => match std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(Logo::from_bytes)
+        {
+            Ok(logo) => Some(logo),
+            Err(why) => {
+                notes.push(format!("The logo was left out. {why}"));
+                None
+            }
+        },
+        None => None,
+    };
+    let pictures = draw_pictures(req, &mut notes);
+    let input = ReportInput {
+        project: req.project,
+        study: req.study,
+        results: req.results.as_deref(),
+        pictures,
+        logo,
+        date: simplesim_report::text::today(),
+        criterion: req.criterion,
+        results_stale: req.results_stale,
+    };
+    let document = simplesim_report::build(&input)?;
+    let pdf = simplesim_report::write_pdf(&document)?;
+    Ok(Written { pdf, notes })
+}
+
+/// `simplesim --report out.pdf file.ssim [--study name]`: opens the project, solves the
+/// study (the first one without `--study`), draws the pictures from the default
+/// isometric view and writes the report (`--logo` names a PNG or JPEG for the title page). Nothing is saved in the project.
+pub fn run(
+    out: &Path,
+    input: &Path,
+    study_name: Option<&str>,
+    logo: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let doc = crate::document::Document::open(input).map_err(|e| {
+        let name = input
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!("Could not open '{name}'. {e}")
+    })?;
+    let project = doc.project();
+    let study = match study_name {
+        Some(name) => project
+            .studies
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("This project has no study called '{name}'."))?,
+        None => project
+            .studies
+            .first()
+            .ok_or("This project has no study to report on.")?,
+    };
+    let control = simplesim_core::run::RunControl::new();
+    let results =
+        crate::run::solve_study(project, study.id, &control).map_err(|e| e.to_string())?;
+    let written = write(&Request {
+        project,
+        study: study.id,
+        results: Some(Arc::new(results)),
+        camera: None,
+        logo,
+        criterion: FosCriterion::default(),
+        results_stale: false,
+    })?;
+    std::fs::write(out, &written.pdf)
+        .map_err(|e| format!("Could not write '{}': {e}", out.display()))?;
+    Ok(written.notes)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use simplesim_core::report::ResultComponent;
+
+    #[test]
+    fn report_plots_map_to_view_plots() {
+        assert_eq!(view_plot(&ReportPlot::VonMises), Some(Plot::VonMises));
+        assert_eq!(
+            view_plot(&ReportPlot::ErrorEstimate),
+            Some(Plot::ErrorEstimate)
+        );
+        let uz = ReportPlot::Component {
+            component: ResultComponent {
+                quantity: ComponentQuantity::Displacement,
+                component: Component::Z,
+                system: None,
+            },
+        };
+        assert_eq!(view_plot(&uz), Some(Plot::DisplacementZ));
+        // Not drawable yet: a local system, and radial.
+        let local = ReportPlot::Component {
+            component: ResultComponent {
+                quantity: ComponentQuantity::Stress,
+                component: Component::X,
+                system: Some(simplesim_core::CsId(3)),
+            },
+        };
+        assert_eq!(view_plot(&local), None);
+        let radial = ReportPlot::Component {
+            component: ResultComponent {
+                quantity: ComponentQuantity::Stress,
+                component: Component::Radial,
+                system: None,
+            },
+        };
+        assert_eq!(view_plot(&radial), None);
+    }
+
+    /// The whole path on the bracket example: solve, draw the pictures with the off-screen
+    /// renderer (a software one is enough), write the PDF. Skipped without Gmsh or a
+    /// renderer.
+    #[test]
+    fn the_bracket_report_has_its_pictures() {
+        if !simplesim_mesh::is_available() || screenshot::headless_device().is_err() {
+            eprintln!("skipped: no Gmsh or no renderer");
+            return;
+        }
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+        let doc = crate::document::Document::open(&path).unwrap();
+        let project = doc.project();
+        let study = project.studies[0].id;
+        let results =
+            crate::run::solve_study(project, study, &simplesim_core::run::RunControl::new())
+                .unwrap();
+        let written = write(&Request {
+            project,
+            study,
+            results: Some(Arc::new(results)),
+            camera: None,
+            logo: None,
+            criterion: FosCriterion::default(),
+            results_stale: false,
+        })
+        .unwrap();
+        assert!(written.notes.is_empty(), "{:?}", written.notes);
+        assert!(written.pdf.starts_with(b"%PDF-"));
+        // Part, fixture, load, mesh and the three default plots: 7 pictures. Each is a
+        // 1280 x 800 image (compressed), so the file is far bigger than the text alone.
+        let images = String::from_utf8_lossy(&written.pdf)
+            .matches("/Subtype/Image")
+            .count();
+        assert!(images >= 7, "{images} images");
+        if let Some(dir) = std::env::var_os("SIMPLESIM_SCREENSHOT_DIR") {
+            std::fs::write(
+                std::path::Path::new(&dir).join("bracket-report.pdf"),
+                &written.pdf,
+            )
+            .unwrap();
+        }
+    }
+}

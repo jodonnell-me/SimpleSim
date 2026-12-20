@@ -29,6 +29,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.save();
         }
         export_menu(app, ui);
+        if icon(ui, icons::FILE_PDF, ids::QA_REPORT, None, true) {
+            app.toggle_report();
+        }
         let undo_text = match app.doc.undo_description() {
             Some(d) => format!("Undo: {d} (Ctrl+Z)"),
             None => "Undo (Ctrl+Z)".to_owned(),

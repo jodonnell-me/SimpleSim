@@ -494,6 +494,7 @@ fn graph_ui(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
         &app.design.column.label(units),
         &graph::x_label(&project, ds, units),
         &graph::pass_flags(ds),
+        design_table::is_out_of_date(&project, ds),
         response.hover_pos(),
     );
     if let Some(row) = hovered {

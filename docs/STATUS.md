@@ -321,6 +321,43 @@ one-line status strip is not used for the hint. Picture:
 (`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`: a front face has a negative cross product on the y-down screen; tested with a real `Camera::view_proj`): it has no
 depth test, so far-side faces showed through the part. `draw_overlays` also draws the tints before the colour bar, so a tinted face no longer paints over the bar (that was the stray triangle at the bar's edge).
 
+**0.9.2 PDF report (#307).** New crate `simplesim-report` (core, mesh, solver and the new
+dependency **krilla 0.8.x**, MIT OR Apache-2.0, owner OK 2026-12-20; no window needed):
+`model` (`Document { title_page, blocks, footer }`, `Block::{Heading, SubHeading, Text,
+Bullets, Pairs, Table, Picture, Check, Chart, Spacer, PageBreak}`, `Picture` RGBA, `Logo`
+PNG/JPEG), `font` (bundled Roboto Regular, `include_bytes!` of the app's file; widths read
+from its `cmap`/`hmtx` tables, `Metrics::clean` swaps a missing character for `?`), `layout`
+(A4 pages, `wrap`, tables that repeat their heading row, pictures never split, headings kept
+with their text, footer "Page n of N" on every page after the first; `Page::text()` gives a
+page's text so tests need no PDF reader), `pdf` (`write_pdf`, `write_pages`: krilla, Roboto
+embedded as a subset, document title/author/date in the metadata), `content`
+(`build(&ReportInput) -> Document`, `Pictures`, `plot_stats`, `plot_name`; set-up with
+material, fixtures and loads tables; mesh with element type, counts, quality, error estimate
+line; results table of smallest and largest per ticked plot, reaction forces, pictures;
+solve checks from `SolveChecks::lines` plus the error-estimate check (over 10 % warns);
+design studies of the study that have run rows, as a table and a von Mises graph; notes) and
+`headless` (`write_report(project, study, results, out, logo)`: runs `simplesim --report`
+from the folder of the caller or `SIMPLESIM_APP` for pictures, else writes the text-only
+report and says so; `solve`, `write_text_only`). App: `report_pictures` draws the part, one
+picture per fixture and per load (only that item's symbols, `symbols_for_only`), the mesh
+(style Mesh coloured by element quality) and one per ticked plot, with the window's camera
+(headless: isometric) through `screenshot::render_image` and `draw_legend`; plots the view
+cannot draw yet (components in a local system, radial/hoop/axial) are listed under "Not
+included". 2D studies draw their results only (no set-up pictures). The Report window
+(`layout::report_window`, button `qa.report` in the top row) edits `ReportSettings` through
+`SetReportSettings` (text boxes commit on losing focus, ticks at once) and keeps the logo path
+in `UiSettings::report_logo` (not in the project); Save as PDF runs on a thread and only
+uses results that match the study (fresh). `simplesim --report out.pdf file.ssim [--study n]
+[--logo f]`, `simplesim-cli report file.ssim out.pdf [--study n] [--logo f]`, MCP
+`write_report` (`crates/simplesim-mcp/src/report_tool.rs`, headless set only). Tests:
+`crates/simplesim-report/tests/report.rs` (bracket example: starts with `%PDF`, page objects =
+laid-out pages, title in the metadata, texts per section, pdftotext when installed). Pictures:
+`SIMPLESIM_REPORT=1` (docs/screenshots/0.9.2-report-window.png) and
+docs/screenshots/0.9.2-report-page1.png (first page of a report made by `simplesim --report`,
+rendered with `pdftoppm`, not a crate dependency). Open: a design study graph for materials
+(the horizontal axis needs numbers); component plots in a local system once the results code
+for them lands.
+
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in
 `Project::links`; `COLOUR_COUNT` (8); `reconcile(&mut Project)` (drops links whose studies no

@@ -599,6 +599,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // `screenshot_results`).
         return crate::screenshot_results::run(out, loaded, &text, solve);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_REPORT") {
+        // For checks: the Report window (see `screenshot_report`).
+        return crate::screenshot_report::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_KEYS") {
         // For checks: the Settings window on its Keys and mouse tab (see `screenshot_keys`).
         return crate::screenshot_keys::run(out, loaded, &text);

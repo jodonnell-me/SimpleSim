@@ -55,6 +55,7 @@ pub fn padded(lo: f64, hi: f64) -> (f64, f64) {
 /// Draws the graph in `rect`: axes, the polyline and a dot per finished run (green when
 /// it passed, red when it failed the check). `x_label` names the horizontal axis.
 /// Returns the row whose dot is under `pointer`, if any.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     ui: &Ui,
     rect: Rect,
@@ -62,6 +63,7 @@ pub fn draw(
     y_label: &str,
     x_label: &str,
     passes: &[Option<bool>],
+    stale: bool,
     pointer: Option<Pos2>,
 ) -> Option<usize> {
     let painter = ui.painter_at(rect);
@@ -139,16 +141,24 @@ pub fn draw(
         font,
         text,
     );
-    let line = Stroke::new(1.5, Color32::from_rgb(60, 110, 200));
+    let line = Stroke::new(
+        1.5,
+        if stale {
+            weak
+        } else {
+            Color32::from_rgb(60, 110, 200)
+        },
+    );
     let screen: Vec<Pos2> = pts.iter().map(|p| to_screen(p.x, p.y)).collect();
     for pair in screen.windows(2) {
         painter.line_segment([pair[0], pair[1]], line);
     }
     let mut hovered = None;
     for (p, at) in pts.iter().zip(&screen) {
-        let colour = match passes.get(p.row).copied().flatten() {
+        let colour = match passes.get(p.row).copied().flatten().filter(|_| !stale) {
             Some(true) => Color32::from_rgb(40, 150, 70),
             Some(false) => Color32::from_rgb(200, 50, 50),
+            None if stale => weak,
             None => Color32::from_rgb(60, 110, 200),
         };
         painter.circle_filled(*at, 4.0, colour);

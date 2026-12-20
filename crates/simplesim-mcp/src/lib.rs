@@ -16,6 +16,7 @@ pub mod live;
 pub mod pipe;
 mod protocol;
 mod query;
+mod report_tool;
 mod tools;
 mod units;
 

@@ -26,6 +26,7 @@ fn the_page_ids_are_the_ones_the_tooltips_use() {
             "run",
             "results",
             "plots",
+            "report",
             "diagrams",
             "measure",
             "section-view",

@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Axis triad and plot buttons.** The X, Y, Z triad now sits just right of the work tree
+  (it follows the tree's width, also when folded or when an editor is open) instead of hiding
+  behind it. Two small ◀ ▶ buttons under the colour scale step the plot, the same as the Results
+  tab and the arrow keys; in Compare one pair under the shared scale steps every pane together.
 - **Top row and work tree.** The title in the top row shows the file name only (with * for
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to

@@ -117,6 +117,11 @@ pub fn groups() -> Vec<Group> {
                                 kind_icons::ELASTIC,
                                 Some(Action::AddElastic),
                             ),
+                            button(
+                                "Cylindrical fixture",
+                                kind_icons::CYLINDRICAL,
+                                Some(Action::AddCylindrical),
+                            ),
                         ],
                     },
                     Entry::Menu {
@@ -125,6 +130,16 @@ pub fn groups() -> Vec<Group> {
                         items: vec![
                             button("Force", kind_icons::FORCE, Some(Action::AddForce)),
                             button("Pressure", kind_icons::PRESSURE, Some(Action::AddPressure)),
+                            button(
+                                "Force per area",
+                                kind_icons::FORCE_PER_AREA,
+                                Some(Action::AddForcePerArea),
+                            ),
+                            button(
+                                "Centrifugal load",
+                                kind_icons::CENTRIFUGAL,
+                                Some(Action::AddCentrifugal),
+                            ),
                             button("Gravity", kind_icons::GRAVITY, Some(Action::AddGravity)),
                             button("Torque", kind_icons::TORQUE, Some(Action::AddTorque)),
                             button("Bearing", kind_icons::BEARING, Some(Action::AddBearing)),
@@ -404,7 +419,13 @@ pub fn greyed_labels() -> Vec<&'static str> {
 
 /// Toolbar items that only work in 3D studies. In a 2D study they are greyed with
 /// [`THREE_D_ONLY`](crate::editors::edges::THREE_D_ONLY) as their hover text.
-pub const THREE_D_ITEMS: [&str; 4] = ["Hinge", "Torque", "Bearing", "Remote load"];
+pub const THREE_D_ITEMS: [&str; 5] = [
+    "Hinge",
+    "Torque",
+    "Bearing",
+    "Remote load",
+    "Cylindrical fixture",
+];
 
 /// Whether a menu item can be used: it has an action, and it is not a 3D-only item in a
 /// 2D study.
@@ -643,7 +664,7 @@ mod tests {
             })
             .flatten()
             .collect();
-        for label in ["Hinge", "Torque", "Bearing", "Remote load"] {
+        for label in THREE_D_ITEMS {
             let item = items.iter().find(|i| i.label == label).unwrap();
             assert!(item_usable(item, false), "{label} works in 3D");
             assert!(!item_usable(item, true), "{label} is greyed in 2D");
@@ -724,5 +745,63 @@ mod tests {
         ] {
             assert!(active.contains(&label), "{label} should be active");
         }
+    }
+
+    #[test]
+    fn the_new_loads_and_fixture_are_in_their_menus_with_their_own_icons() {
+        use crate::settings::UiMode;
+        let menu = |name: &str| -> Vec<ToolButton> {
+            groups()
+                .into_iter()
+                .flat_map(|g| g.rows)
+                .flatten()
+                .find_map(|e| match e {
+                    Entry::Menu { label, items, .. } if label == name => Some(items),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let loads = menu("Load");
+        let fixtures = menu("Fixture");
+        let find = |items: &[ToolButton], action: Action| {
+            items
+                .iter()
+                .find(|i| i.action == Some(action))
+                .cloned()
+                .unwrap()
+        };
+        let area = find(&loads, Action::AddForcePerArea);
+        let spin = find(&loads, Action::AddCentrifugal);
+        let cyl = find(&fixtures, Action::AddCylindrical);
+        assert_eq!(area.icon, kind_icons::FORCE_PER_AREA);
+        assert_eq!(spin.icon, kind_icons::CENTRIFUGAL);
+        assert_eq!(cyl.icon, kind_icons::CYLINDRICAL);
+        // Simple mode: the two loads stay, the cylindrical fixture is Advanced.
+        let simple_loads = visible_items(&loads, UiMode::Simple);
+        assert!(
+            simple_loads
+                .iter()
+                .any(|i| i.action == Some(Action::AddForcePerArea))
+        );
+        assert!(
+            simple_loads
+                .iter()
+                .any(|i| i.action == Some(Action::AddCentrifugal))
+        );
+        let simple_fixtures = visible_items(&fixtures, UiMode::Simple);
+        assert!(
+            !simple_fixtures
+                .iter()
+                .any(|i| i.action == Some(Action::AddCylindrical))
+        );
+        assert!(
+            visible_items(&fixtures, UiMode::Advanced)
+                .iter()
+                .any(|i| i.action == Some(Action::AddCylindrical))
+        );
+        // The cylindrical fixture is 3D only; the centrifugal load works in 2D too.
+        assert!(item_usable(&spin, true) && item_usable(&spin, false));
+        assert!(!item_usable(&cyl, true) && item_usable(&cyl, false));
+        assert!(item_usable(&area, true));
     }
 }

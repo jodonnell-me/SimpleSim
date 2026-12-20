@@ -2,7 +2,7 @@
 //! (✓) or does it need attention (⚠). Pure functions of the project and the study.
 
 use simplesim_core::run::{RunResults, study_inputs_hash};
-use simplesim_core::{ElementOrder, MeshSize, Project, Study, StudyId};
+use simplesim_core::{ElementOrder, MeshSize, Project, Quantity, Study, StudyId};
 
 use crate::results::ResultsStore;
 use crate::run::RunWorker;
@@ -375,6 +375,53 @@ pub fn tree_rows(
         rows.insert(1, row);
     }
     rows
+}
+
+/// The "Coordinate systems" row (Advanced mode only; the caller leaves it out in Simple
+/// mode): one child per system, with its icon. Double-clicking the row itself makes a new one.
+pub fn coordinate_systems_row(project: &Project) -> TreeRow {
+    let children: Vec<TreeChild> = project
+        .coordinate_systems
+        .iter()
+        .map(|c| TreeChild {
+            id: Some(c.id.0),
+            icon: Some(crate::layout::kind_icons::COORDINATE_SYSTEM),
+            name: c.name.clone(),
+            summary: coordinate_system_summary(project, c),
+        })
+        .collect();
+    TreeRow {
+        title: crate::editors::coord_system::FOLDER,
+        health: Health::Ready,
+        summary: if children.is_empty() {
+            "None yet. Double-click to make one.".into()
+        } else {
+            format!("{} coordinate systems", children.len())
+        },
+        children,
+    }
+}
+
+/// One line about a coordinate system: how it was made, and what it is used by.
+fn coordinate_system_summary(
+    project: &Project,
+    c: &simplesim_core::coords::CoordinateSystem,
+) -> String {
+    use simplesim_core::coords::CsDefinition;
+    let made = match c.definition {
+        CsDefinition::ThreePoints { .. } => "Made from three points",
+        CsDefinition::FaceEdge { .. } => "Made from a face and an edge",
+        CsDefinition::Typed { .. } => "Typed origin and angles",
+    };
+    let units = project.display_units;
+    let unit = units.unit_label(Quantity::Length);
+    let o = c.frame.origin;
+    format!(
+        "{made}. Origin ({}, {}, {}) {unit}. Double-click to change.",
+        fmt_number(units.to_display(Quantity::Length, o.x)),
+        fmt_number(units.to_display(Quantity::Length, o.y)),
+        fmt_number(units.to_display(Quantity::Length, o.z)),
+    )
 }
 
 /// The "2D shape" row of a 2D study: its section, which opens the 2D shape panel when

@@ -549,7 +549,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             "--run needs a project file (.ssim) with a material, a fixture and a load.".into(),
         );
     }
-    let loaded = load(input)?;
+    let mut loaded = load(input)?;
     if let Ok(mode) = std::env::var("SIMPLESIM_COMPARE")
         && !matches!(mode.trim(), "" | "0")
     {
@@ -619,6 +619,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the study manager under the 3D view (see `screenshot_studies`).
         return crate::screenshot_studies::run(out, loaded, &text, solve);
     }
+    let component_text = std::env::var("SIMPLESIM_COMPONENT").ok();
+    if component_text.is_some() {
+        crate::screenshot_editor::add_example_system(&mut loaded.doc)?;
+    }
     let display = loaded
         .part
         .as_ref()
@@ -628,10 +632,32 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         .as_ref()
         .zip(display.as_ref())
         .map(|((id, _), d)| (*id, d));
-    let symbols = match (&part, loaded.doc.active_study()) {
+    let mut symbols = match (&part, loaded.doc.active_study()) {
         (Some((id, d)), Some(study)) => symbols_for(loaded.doc.project(), study, *id, d),
         _ => Vec::new(),
     };
+    // `SIMPLESIM_COMPONENT=stress:hoop` (see `results::component::from_text`): the project
+    // gets the example coordinate system, with its triad drawn, and the component is plotted.
+    let component = match &component_text {
+        Some(text) => Some(crate::results::component::from_text(
+            loaded.doc.project(),
+            text,
+        )?),
+        None => None,
+    };
+    if component.is_some() {
+        symbols.extend(crate::editors::coord_system::triads(
+            loaded.doc.project(),
+            crate::settings::UiMode::Advanced,
+            None,
+            loaded
+                .doc
+                .project()
+                .coordinate_systems
+                .first()
+                .map(|c| c.id),
+        ));
+    }
     let message = part.is_none().then(|| ("No part yet.".to_string(), false));
     let input = ViewInput {
         part,
@@ -666,7 +692,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         }
         let results = crate::run::solve_study(loaded.doc.project(), study, &control)
             .map_err(|e| e.to_string())?;
-        let plot = plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?;
+        let plot = if component.is_some() {
+            Plot::Component
+        } else {
+            plot_from_text(std::env::var("SIMPLESIM_PLOT").ok().as_deref())?
+        };
         let criterion = criterion_from_text(std::env::var("SIMPLESIM_FOS").ok().as_deref())?;
         if plot == Plot::FactorOfSafety {
             criterion
@@ -682,8 +712,14 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         )?;
         crate::results::plane2d::aim_camera(&results, shape, &mut view);
         view.set_results(simplesim_core::timing::time("results: plot values", || {
-            plots::build_view(&results, plot, criterion, ColorMap::Viridis)
-                .map(|flat| crate::results::plane2d::shaped_view(flat, shape).view)
+            plots::build_view_with(
+                &results,
+                plot,
+                criterion,
+                ColorMap::Viridis,
+                component.as_ref(),
+            )
+            .map(|flat| crate::results::plane2d::shaped_view(flat, shape).view)
         }));
         // For checks: one frame of the deformation animation, `SIMPLESIM_ANIMATE_PHASE=0..1`.
         let phase = crate::view3d::animation::phase_from_env(
@@ -697,6 +733,15 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             plot,
             criterion,
         );
+        if let Some(c) = &component {
+            let data = crate::results::component::plot_data(&results, c)?;
+            legend_spec = Some(LegendSpec {
+                plot,
+                title: c.legend_title(),
+                range: data.range,
+                deform: legend_spec.and_then(|l| l.deform),
+            });
+        }
         // For checks: iso / clip, for example `ge:120`, `le:120`, `surface:120` or `lines:120` (2D).
         if let Ok(text) = std::env::var("SIMPLESIM_ISO") {
             view.set_iso(crate::view3d::iso::IsoState::from_text(&text)?);

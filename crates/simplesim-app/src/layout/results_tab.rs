@@ -51,7 +51,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let is_2d = dimension.is_2d();
     let current = app.results.plots().current();
     let criterion = app.results.criterion();
-    let data = plots::plot_data(results, current, criterion);
+    let data = app.results.current_plot_data();
     let mode = app.settings.mode;
     let available = crate::simple_mode::visible_plots(mode, &app.results.available_plots());
     let fos_problem = app.results.unavailable_reason(Plot::FactorOfSafety);
@@ -69,7 +69,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.results.step(true, &available);
         }
         let name = ui.add(
-            egui::Label::new(RichText::new(current.label()).strong()).sense(egui::Sense::click()),
+            egui::Label::new(RichText::new(app.results.plot_name()).strong())
+                .sense(egui::Sense::click()),
         );
         let name = crate::ui_help::meta(ui, name, crate::ui_help::ids::RESULTS_PLOT_NAME);
         name.context_menu(|ui| {
@@ -79,7 +80,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         });
     });
     if let Some(data) = &data {
-        ui.label(plots::summary(current, data));
+        ui.label(match app.results.component() {
+            Some(c) if current == Plot::Component => crate::results::component::summary(c, data),
+            _ => plots::summary(current, data),
+        });
     }
     crate::layout::error_estimate::overall_line(app, ui);
     if let Some(note) = crate::results::plane2d::results_note(dimension) {
@@ -105,6 +109,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     if mode == UiMode::Simple {
         ui.label(RichText::new(crate::simple_mode::MORE_HINT).weak());
+    } else {
+        crate::layout::results_component::show(app, ui);
     }
     ui.separator();
 

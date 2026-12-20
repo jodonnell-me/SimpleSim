@@ -28,6 +28,7 @@ use super::part_edges;
 use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 use crate::settings::UiMode;
 use crate::summary::fmt_number;
+use simplesim_core::CsId;
 
 /// Where the spin axis comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,13 +41,15 @@ pub enum SpinChoice {
     Y,
     /// The global Z axis through the origin.
     Z,
+    /// The Z axis of a coordinate system (Advanced mode).
+    System,
 }
 
 impl SpinChoice {
     /// The global axis of X, Y or Z; `None` for [`Self::Picked`].
     pub fn global(self) -> Option<PartAxis> {
         match self {
-            Self::Picked => None,
+            Self::Picked | Self::System => None,
             Self::X => Some(PartAxis::X),
             Self::Y => Some(PartAxis::Y),
             Self::Z => Some(PartAxis::Z),
@@ -89,6 +92,8 @@ pub struct CentrifugalEditor {
     pub section: Option<SectionId>,
     /// A point on the axis of a plane study, typed in display length units (X, Y, Z).
     pub point: [String; 3],
+    /// The coordinate system whose Z axis is the spin axis, for [`SpinChoice::System`].
+    pub system: Option<CsId>,
 }
 
 impl CentrifugalEditor {
@@ -119,6 +124,7 @@ impl CentrifugalEditor {
             dimension: study.dimension,
             section: study.section,
             point,
+            system: None,
         }
     }
 
@@ -150,6 +156,7 @@ impl CentrifugalEditor {
             dimension: study.dimension,
             section: study.section,
             point: Self::new(project, study).point,
+            system: None,
         };
         if study.dimension.is_2d() {
             // The axis is made again from the 2D shape; a stored line gives the point.
@@ -178,7 +185,11 @@ impl CentrifugalEditor {
                     PartAxis::Z => SpinChoice::Z,
                 };
             }
-            other @ (SpinAxis::System { .. } | SpinAxis::Line { .. }) => {
+            SpinAxis::System { system } => {
+                editor.axis = SpinChoice::System;
+                editor.system = Some(*system);
+            }
+            other @ SpinAxis::Line { .. } => {
                 editor.kept = Some(other.clone());
             }
         }
@@ -254,6 +265,14 @@ impl CentrifugalEditor {
         }
         if let Some(global) = self.axis.global() {
             return Ok(SpinAxis::Global { axis: global });
+        }
+        if self.axis == SpinChoice::System {
+            return self
+                .system
+                .map(|system| SpinAxis::System { system })
+                .ok_or_else(|| {
+                    "Choose the coordinate system whose Z axis is the spin axis.".to_owned()
+                });
         }
         let picked = self.faces.len() + self.edges.len();
         if picked == 0 {
@@ -439,6 +458,11 @@ pub fn draw(
                 changed |= r.changed();
                 crate::ui_help::meta(ui, r, crate::ui_help::more::ids::EDITOR_SPIN_AXIS);
             }
+            // The Z axis of a coordinate system: Advanced mode, once there is one.
+            if super::coord_system::shows_choice(mode, project, editor.system) {
+                let r = ui.radio_value(&mut editor.axis, SpinChoice::System, "Coordinate system");
+                changed |= r.changed();
+            }
         });
         if changed {
             // A chosen axis replaces the one the editor kept as stored.
@@ -465,6 +489,22 @@ pub fn draw(
                     "Spinning about the axis of {what} (kept as it is)."
                 ));
             }
+        } else if editor.axis == SpinChoice::System {
+            ui.horizontal(|ui| {
+                ui.label("Spins about the Z axis of");
+                egui::ComboBox::from_id_salt("spin_system")
+                    .selected_text(match editor.system {
+                        Some(_) => super::coord_system::choice_name(project, editor.system),
+                        None => "Choose…".to_owned(),
+                    })
+                    .show_ui(ui, |ui| {
+                        for (id, name) in super::coord_system::choices(project) {
+                            if id.is_some() {
+                                ui.selectable_value(&mut editor.system, id, name);
+                            }
+                        }
+                    });
+            });
         } else {
             ui.label(RichText::new("A global axis through the origin (0, 0, 0).").weak());
         }
@@ -715,6 +755,45 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_z_axis_of_a_coordinate_system_can_be_the_spin_axis_and_reopens() {
+        let mut doc = doc();
+        doc.apply(Command::AddCoordinateSystem {
+            name: "Shaft".into(),
+            definition: simplesim_core::coords::CsDefinition::Typed {
+                origin: Vec3::new(0.0, 0.0, 0.0),
+                angles_deg: [90.0, 0.0, 0.0],
+            },
+        })
+        .unwrap();
+        let system = doc.project().coordinate_systems[0].id;
+        let study = doc.active_study().unwrap().clone();
+        let mut e = editor(&doc);
+        e.rpm = "300".into();
+        e.axis = SpinChoice::System;
+        // No system chosen yet.
+        assert!(
+            e.command(doc.project(), &study)
+                .unwrap_err()
+                .contains("Choose the coordinate system")
+        );
+        // The choice picks no faces.
+        assert!(e.picks().is_none() && !e.picks_edges());
+        e.system = Some(system);
+        apply(&mut doc, &e);
+        let LoadKind::Centrifugal { axis, .. } = &doc.project().load_cells[0].loads[0].kind else {
+            panic!("a centrifugal load");
+        };
+        assert_eq!(*axis, SpinAxis::System { system });
+        let load = doc.project().load_cells[0].loads[0].clone();
+        let again = CentrifugalEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(
+            (again.axis, again.system),
+            (SpinChoice::System, Some(system))
+        );
+        assert!(again.kept.is_none());
     }
 
     #[test]

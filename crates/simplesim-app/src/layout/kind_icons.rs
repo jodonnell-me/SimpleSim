@@ -33,6 +33,9 @@ pub const CENTRIFUGAL: &str = icons::FAN;
 /// Cylindrical fixture: a cylinder.
 pub const CYLINDRICAL: &str = icons::CYLINDER;
 
+/// A coordinate system (a compass drawing tool).
+pub const COORDINATE_SYSTEM: &str = icons::COMPASS_TOOL;
+
 /// The icon of a fixture kind.
 pub fn fixture_icon(kind: &FixtureKind) -> &'static str {
     match kind {

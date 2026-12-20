@@ -88,6 +88,9 @@ pub struct LoadEditor {
     pub system: Option<CsId>,
     /// The coordinate system of a force per area's X, Y, Z direction; `None` = global.
     pub direction_system: Option<CsId>,
+    /// The coordinate system the X, Y, Z components of a force follow (`None` = the global
+    /// axes). Advanced mode only; the drop-down is hidden in Simple mode.
+    pub force_system: Option<CsId>,
     /// The smallest and largest value of the formula on the picked faces, or why there is
     /// none. Set each frame by [`super::preview`]; not saved.
     pub range: Option<RangeNote>,
@@ -110,6 +113,7 @@ impl LoadEditor {
             group: None,
             system: None,
             direction_system: None,
+            force_system: None,
             range: None,
         }
     }
@@ -139,18 +143,10 @@ impl LoadEditor {
             group,
             system: None,
             direction_system: None,
+            force_system: None,
             range: None,
         };
         match &load.kind {
-            // A force along a local coordinate system has no editor yet (issue #303):
-            // opening it here would save it back along the global axes.
-            LoadKind::Force {
-                direction:
-                    ForceDirection::Vector {
-                        system: Some(_), ..
-                    },
-                ..
-            } => return None,
             LoadKind::Force {
                 direction,
                 distribution,
@@ -162,8 +158,9 @@ impl LoadEditor {
                         editor.direction = Direction::Normal;
                         editor.value = input_text(units.to_display(Quantity::Force, *magnitude));
                     }
-                    ForceDirection::Vector { force, .. } => {
+                    ForceDirection::Vector { force, system } => {
                         editor.direction = Direction::Components;
+                        editor.force_system = *system;
                         editor.components = [
                             input_text(units.to_display(Quantity::Force, force.x)),
                             input_text(units.to_display(Quantity::Force, force.y)),
@@ -285,7 +282,7 @@ impl LoadEditor {
                                 units.from_display(Quantity::Force, shown[1]),
                                 units.from_display(Quantity::Force, shown[2]),
                             ),
-                            system: None,
+                            system: self.force_system,
                         }
                     }
                 };
@@ -357,6 +354,14 @@ pub fn draw(
                     );
                 }
                 Direction::Components => {
+                    super::coord_system::system_choice(
+                        ui,
+                        "force_system",
+                        mode,
+                        project,
+                        &mut editor.force_system,
+                        "The X, Y and Z components",
+                    );
                     for (text, axis) in editor.components.iter_mut().zip(["X", "Y", "Z"]) {
                         value_row(
                             ui,
@@ -634,6 +639,73 @@ mod tests {
         );
         doc.undo().unwrap();
         assert_eq!(doc.project(), &before);
+    }
+
+    #[test]
+    fn a_force_along_a_coordinate_system_is_saved_and_the_editor_reopens_on_it() {
+        let mut doc = doc_with_part();
+        doc.apply(Command::AddCoordinateSystem {
+            name: "Turned".into(),
+            definition: simplesim_core::coords::CsDefinition::Typed {
+                origin: Vec3::new(0.0, 0.0, 0.0),
+                angles_deg: [0.0, 0.0, 90.0],
+            },
+        })
+        .unwrap();
+        let system = doc.project().coordinate_systems[0].id;
+        let study = doc.active_study().unwrap().clone();
+        let mut editor = LoadEditor::new(doc.project(), &study, LoadChoice::Force);
+        editor.faces.insert(FaceId(1));
+        editor.direction = Direction::Components;
+        editor.components = ["10".into(), "".into(), "".into()];
+        editor.force_system = Some(system);
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(
+            force_kind(&doc),
+            LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: Vec3::new(10.0, 0.0, 0.0),
+                    system: Some(system)
+                },
+                distribution: ForceDistribution::Total,
+            }
+        );
+        // The editor opens on it, shows the system, and keeps it when OK is pressed again.
+        let load = doc.project().load_cells[0].loads[0].clone();
+        let mut again = LoadEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(again.force_system, Some(system));
+        assert_eq!(again.direction, Direction::Components);
+        again.components[1] = "5".into();
+        doc.apply(again.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        let LoadKind::Force {
+            direction:
+                ForceDirection::Vector {
+                    force,
+                    system: kept,
+                },
+            ..
+        } = force_kind(&doc)
+        else {
+            panic!("a component force");
+        };
+        assert_eq!((force.y, kept), (5.0, Some(system)));
+        // A normal-to-face force has no system.
+        again.direction = Direction::Normal;
+        again.value = "7".into();
+        let Command::UpdateLoad { kind, .. } =
+            again.command(doc.project(), &study).unwrap().unwrap()
+        else {
+            panic!("an update");
+        };
+        assert_eq!(
+            kind,
+            LoadKind::Force {
+                direction: ForceDirection::Normal { magnitude: 7.0 },
+                distribution: ForceDistribution::Total,
+            }
+        );
     }
 
     fn study_of(doc: &Document) -> Study {

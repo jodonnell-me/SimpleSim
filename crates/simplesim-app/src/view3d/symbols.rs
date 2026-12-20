@@ -24,6 +24,8 @@ use simplesim_core::{
 /// this many symbol lengths from the middle of the part (just outside the bounding sphere)
 /// and is `DIRECTION_LENGTH` long.
 const DIRECTION_START: f32 = 2.0;
+/// How long an axis of a coordinate system's triad is, in symbol lengths.
+const TRIAD_LENGTH: f32 = 1.0;
 /// Length of a material direction arrow, in symbol lengths.
 const DIRECTION_LENGTH: f32 = 1.0;
 
@@ -76,6 +78,9 @@ pub enum SymbolKind {
     CylinderAxial,
     /// One of the material directions 1, 2, 3 (an arrow from the part's centre).
     MaterialDirection,
+    /// One axis of a coordinate system's triad: an arrow from its origin along the axis,
+    /// labelled X, Y or Z.
+    CoordinateAxis,
 }
 
 /// One symbol to draw.
@@ -269,6 +274,14 @@ fn anchor_on_face(
     best.map(|(_, p, n)| (p, n))
 }
 
+/// The three axes (global unit vectors) a movement follows: the global axes for `None`, the
+/// coordinate system's axes otherwise (`None` when the system no longer exists).
+fn axes_of(project: &Project, system: Option<simplesim_core::CsId>) -> Option<[Vec3; 3]> {
+    let frame = simplesim_core::coords::frame_of(project, system)?;
+    let v = |a: simplesim_core::Vec3| Vec3::new(a.x as f32, a.y as f32, a.z as f32);
+    Some([v(frame.x), v(frame.y), v(frame.z)])
+}
+
 /// All symbols for the study's fixtures and loads on the shown part. Suppressed items are
 /// left out, as is torque (it has no face to draw on). Gravity is drawn once, at the centre
 /// of the part.
@@ -329,14 +342,14 @@ pub fn symbols_for_only(
                             ..Symbol::new(SymbolKind::Hinge, end, axis, normal)
                         });
                     }
-                    // Along a local coordinate system: its arrows come with issue #303
-                    // (drawing them along the global axes would point the wrong way).
-                    FixtureKind::Displacement {
-                        system: Some(_), ..
-                    } => {}
-                    FixtureKind::Displacement { x, y, z, .. } => {
+                    FixtureKind::Displacement { x, y, z, system } => {
                         let units = project.display_units;
-                        let set: Vec<(Vec3, f64)> = [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)]
+                        // The arrows follow the axes of the coordinate system, if one is
+                        // used (a system that no longer exists draws nothing).
+                        let Some(axes) = axes_of(project, *system) else {
+                            continue;
+                        };
+                        let set: Vec<(Vec3, f64)> = [(axes[0], x), (axes[1], y), (axes[2], z)]
                             .into_iter()
                             .filter_map(|(unit, v)| v.map(|v| (unit, v)))
                             .collect();
@@ -497,12 +510,19 @@ pub fn symbols_for_only(
                 }
                 let (kind, direction) = match &load.kind {
                     LoadKind::Force {
-                        direction: ForceDirection::Vector { force, .. },
+                        direction: ForceDirection::Vector { force, system },
                         ..
-                    } => (
-                        SymbolKind::Force,
-                        Vec3::new(force.x as f32, force.y as f32, force.z as f32),
-                    ),
+                    } => {
+                        // Along the axes of the coordinate system, if one is used.
+                        let Some(frame) = simplesim_core::coords::frame_of(project, *system) else {
+                            continue;
+                        };
+                        let f = frame.vector_to_global(*force);
+                        (
+                            SymbolKind::Force,
+                            Vec3::new(f.x as f32, f.y as f32, f.z as f32),
+                        )
+                    }
                     // Positive pushes into the face: against the outward normal.
                     LoadKind::Force {
                         direction: ForceDirection::Normal { magnitude },
@@ -948,6 +968,7 @@ fn label_position(s: &Symbol, length: f32) -> Vec3 {
         SymbolKind::MaterialDirection => {
             s.anchor + s.direction * length * (DIRECTION_START + DIRECTION_LENGTH + 0.3)
         }
+        SymbolKind::CoordinateAxis => s.anchor + s.direction * length * (TRIAD_LENGTH + 0.12),
         // Beside the curved arrow at the end of the spin axis.
         SymbolKind::Centrifugal => s.anchor + s.axis * s.extent,
         _ => s.anchor + s.normal * length * 0.55,
@@ -1058,6 +1079,17 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
             }
             SymbolKind::Bearing => bearing(&mut out, s, length),
             SymbolKind::Remote => remote(&mut out, s, length),
+            SymbolKind::CoordinateAxis => {
+                // From the origin of the system along its axis.
+                let tip = s.anchor + s.direction * (length * TRIAD_LENGTH);
+                arrow(
+                    &mut out,
+                    tip,
+                    s.direction,
+                    length * TRIAD_LENGTH,
+                    s.color.unwrap_or(LOAD_COLOR),
+                );
+            }
             SymbolKind::MaterialDirection => {
                 // Floating just outside the part, pointing away from its middle.
                 let tip = s.anchor + s.direction * (length * (DIRECTION_START + DIRECTION_LENGTH));
@@ -1389,6 +1421,88 @@ mod tests {
         .unwrap();
         let project = s.project();
         assert!(symbols_for(project, &project.studies[0], part, &display).is_empty());
+    }
+
+    #[test]
+    fn a_movement_and_a_force_along_a_coordinate_system_are_drawn_along_its_axes() {
+        use simplesim_core::coords::CsDefinition;
+        let (mut s, part, display) = project_with_box();
+        s.apply(Command::AddCoordinateSystem {
+            name: "Turned".into(),
+            definition: CsDefinition::Typed {
+                origin: V3::new(0.0, 0.0, 0.0),
+                angles_deg: [0.0, 0.0, 90.0],
+            },
+        })
+        .unwrap();
+        let system = s.project().coordinate_systems[0].id;
+        let study = s.project().studies[0].id;
+        let on = Target::Faces {
+            part,
+            faces: vec![FaceId(2)],
+        };
+        s.apply(Command::AddFixture {
+            study,
+            name: "Along".into(),
+            target: on.clone(),
+            kind: FixtureKind::Displacement {
+                x: Some(0.5),
+                y: None,
+                z: None,
+                system: Some(system),
+            },
+        })
+        .unwrap();
+        s.apply(Command::AddLoad {
+            study,
+            name: "Push".into(),
+            target: on,
+            kind: LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: V3::new(10.0, 0.0, 0.0),
+                    system: Some(system),
+                },
+                distribution: simplesim_core::ForceDistribution::Total,
+            },
+        })
+        .unwrap();
+        let syms = symbols_for(s.project(), &s.project().studies[0], part, &display);
+        // The system's X is the global Y: both arrows point along +Y.
+        let movement = syms
+            .iter()
+            .find(|x| x.kind == SymbolKind::Displacement)
+            .unwrap();
+        assert!(
+            (movement.direction - Vec3::Y).length() < 1e-6,
+            "{:?}",
+            movement.direction
+        );
+        let force = syms.iter().find(|x| x.kind == SymbolKind::Force).unwrap();
+        assert!(
+            (force.direction - Vec3::Y).length() < 1e-6,
+            "{:?}",
+            force.direction
+        );
+    }
+
+    #[test]
+    fn a_triad_axis_is_an_arrow_from_the_origin_with_its_label_at_the_tip() {
+        let mut axis = Symbol::new(
+            SymbolKind::CoordinateAxis,
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::X,
+            Vec3::X,
+        );
+        axis.color = Some([0.1, 0.2, 0.3]);
+        axis.label = Some("X".into());
+        let verts = symbol_vertices(&[axis.clone()], 10.0);
+        assert!(!verts.is_empty() && verts.len().is_multiple_of(3));
+        assert!(verts.iter().all(|v| v.tint[..3] == [0.1, 0.2, 0.3]));
+        // The arrow starts at the origin and runs along +X, never behind it.
+        assert!(verts.iter().all(|v| v.pos[0] >= 1.0 - 1e-4));
+        let reach = verts.iter().map(|v| v.pos[0]).fold(f32::MIN, f32::max);
+        assert!(reach > 1.0 + 0.5 * 10.0 * 0.35, "{reach}");
+        assert!(label_position(&axis, 3.5).x > reach - 1e-3);
     }
 
     #[test]

@@ -203,6 +203,47 @@ the CSV/CLI/MCP mark them. This changes the shape of `DesignRow` (one new option
   `run::not_solved_yet`. A formula
   in a non-metric project is MPa; if the owner wants the formula in display units that needs a
   decision (it would change what the stored text means).
+**0.9.2 coordinate systems in the window (#303).** Advanced mode only; Simple mode lists, draws
+and offers nothing (tested). Work tree: folder "Coordinate systems" (`status::coordinate_systems_row`,
+inserted by `work_tree::contents` before "Diagrams and probes"; icon `kind_icons::COORDINATE_SYSTEM`);
+single click selects (`Setup::selected_cs`, its triad shows; any other row clears it) and flashes like
+other rows; double-click on a system or `editors::edit_item` opens the editor; double-click on the
+folder or its right-click "New coordinate system" opens a new one (`editors::open_coord_system`);
+the system's menu has Edit, Rename (`face_group::RenameDialog` reused) and Delete (the core's plain
+refusal listing the users goes to the error box). Editor `editors/coord_system.rs`
+(`Editor::CoordSystem(Box<CoordSystemEditor>)`): `Way::{ThreePoints, FaceEdge, Typed}`, typed
+numbers in display length units, blank = 0 for typed, all nine needed for three points; corners are
+picked in the 3D view (`Pick::Vertex`, the point selected by radio, next click fills the next), face
+and edge by `Pick::Face` / `Pick::Edge` (CAD curve number = `PartEdgeId`); the part's corners and edges
+are read on a thread (`solid_topology`) like the direction editor; OK = `AddCoordinateSystem`, or
+`UpdateCoordinateSystem` plus `Rename` as one undo step; every refusal is `coords::resolve`'s own
+message. Triad: new `SymbolKind::CoordinateAxis` (arrow from the origin, labelled X/Y/Z, red/green/
+blue; follows "symbols on/off" because it is an ordinary symbol); `coord_system::triads(project, mode,
+editor, selected)` adds the selected system, the system of the open Force/Prescribed displacement
+editor and the editor's live frame (viewport.rs). Force and displacement symbols follow the system
+(`symbols::axes_of`, `frame.vector_to_global`). Load/fixture editors: `coord_system::system_choice`
+drop-down (Advanced, and only when the project has a system or the item already uses one) in the
+Force editor (X, Y, Z components) and the Prescribed displacement editor on faces
+(`DisplacementFields::system`); items that use a system now open in them (the "no editor yet"
+refusals are gone). #318 (equation, centrifugal, cylindrical editors) was merged while this was
+built: its drop-downs for the equation variables (`LoadEditor::system`) and the force per area
+direction (`direction_system`) stay as they are; the Force editor's own is `LoadEditor::force_system`;
+the centrifugal editor got the choice "Coordinate system" (`SpinChoice::System`, `CentrifugalEditor::system`,
+Advanced, offered once a system exists, saved as `SpinAxis::System`). The 2D edge editors still refuse (plain message) a force or movement
+that uses a system, instead of saving it back along the global axes. Results: new plot
+`Plot::Component` (Advanced, not for axisymmetric results, listed under "Plots in the cycle"; in
+`groups::EXTRA`), the choice lives in `ResultsPanel::component` (`results::component::ComponentPlot`:
+`ResultComponent` + the frame of its system, looked up again every frame so a changed system redraws,
+a deleted one drops the plot); values `component::plot_data` from `result_components::component_in`,
+labels `component_label` ("Hoop stress (in 'Bore')"), colour-bar title adds the unit
+(`ResultsPanel::legend_title`, `value_text`, `current_plot_data`). The Results tab section is
+`layout/results_component.rs` (quantity, component, system, "Show the plot"; a displacement offers no
+shear; the plot follows later changes at once). Hot spots and kept points do not know the component
+plot (they say "not available for these results"). Pictures: `SIMPLESIM_EDITOR=coordsystem`
+(docs/screenshots/0.9.2-coordinate-system.png: editor plus triad, on the part's first round face) and
+`SIMPLESIM_COMPONENT=stress:hoop` with `--run` (docs/screenshots/0.9.2-hoop-stress.png on examples/pressure-tube.ssim; adds the
+"Bore" system as the hook; `stress:xy:global` etc.).
+
 **0.9.2 cylindrical fixture and local coordinate systems in the solver (#301).** The
 solver now solves `FixtureKind::Cylindrical { radial, tangential, axial }` (3D; refused in 2D
 as before) and forces / set movements along a local system (`ForceDirection::Vector { force,

@@ -5,6 +5,7 @@
 //! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`], the max/min pins in [`maxmin`].
 //! [`ResultsPanel::sync`] decides what the 3D view draws each frame.
 
+pub mod component;
 pub mod groups;
 pub mod hot_spots;
 pub mod legend;
@@ -21,6 +22,8 @@ pub mod store;
 pub mod strain;
 #[cfg(test)]
 mod tests2d;
+#[cfg(test)]
+mod tests_component_plot;
 #[cfg(test)]
 mod tests_components;
 #[cfg(test)]
@@ -161,6 +164,12 @@ struct ShownKey {
     criterion: FosCriterion,
     color_map: ColorMap,
     shape: Shape,
+    /// For [`Plot::Component`]: the component and the frame of its system, so the plot is
+    /// drawn again when the system changes.
+    component: Option<(
+        simplesim_core::report::ResultComponent,
+        simplesim_core::coords::Frame,
+    )>,
 }
 
 /// The latest run's results and everything shown about them.
@@ -207,6 +216,10 @@ pub struct ResultsPanel {
     /// The last frame in which the pointer was on the hint (or the hint was kept on by a
     /// click), so the overlay draws its faces for as long as that holds.
     hint_frame: Option<u64>,
+    /// What "Components in a coordinate system" shows (a view setting, not saved).
+    component: Option<component::ComponentPlot>,
+    /// What the component pickers of the Results tab say now (shown or not).
+    component_draft: Option<simplesim_core::report::ResultComponent>,
 }
 
 /// The hot spots found for one plot and row count.
@@ -416,7 +429,7 @@ impl ResultsPanel {
             p if p.is_strain() => {
                 self.applies(p) && self.results.as_deref().is_some_and(strain::has_strain)
             }
-            Plot::ErrorEstimate => self.unavailable_reason(plot).is_none(),
+            Plot::ErrorEstimate | Plot::Component => self.unavailable_reason(plot).is_none(),
             _ => self.applies(plot),
         }
     }
@@ -470,6 +483,14 @@ impl ResultsPanel {
                 Some(refine::NO_ESTIMATE.into())
             }
             (Plot::ErrorEstimate, None) => Some("Run the study first.".into()),
+            (Plot::Component, None) => Some("Run the study first.".into()),
+            (Plot::Component, _) if !self.applies(plot) => {
+                Some(component::NOT_AXISYMMETRIC.into())
+            }
+            (Plot::Component, _) if self.component.is_none() => Some(
+                "Choose a component under \"Components in a coordinate system\", then Show the plot."
+                    .into(),
+            ),
             (Plot::HoopStress | Plot::RadialStress | Plot::AxialStress, _)
                 if !self.applies(plot) =>
             {
@@ -514,6 +535,99 @@ impl ResultsPanel {
             }
             _ => None,
         }
+    }
+
+    /// What "Components in a coordinate system" shows, once chosen.
+    pub fn component(&self) -> Option<&component::ComponentPlot> {
+        self.component.as_ref()
+    }
+
+    /// The component the pickers of the Results tab show: the draft, else what is shown,
+    /// else the default for `project`.
+    pub fn component_draft(&self, project: &Project) -> simplesim_core::report::ResultComponent {
+        self.component_draft
+            .or(self.component.as_ref().map(|c| c.rc))
+            .unwrap_or_else(|| component::default_choice(project))
+    }
+
+    /// Remembers what the pickers of the Results tab say.
+    pub fn set_component_draft(&mut self, rc: simplesim_core::report::ResultComponent) {
+        self.component_draft = Some(rc);
+    }
+
+    /// Chooses the component and shows its plot. Refused in plain English when it cannot be
+    /// shown (a displacement has no shear component, the system is gone).
+    pub fn show_component(
+        &mut self,
+        project: &Project,
+        rc: simplesim_core::report::ResultComponent,
+    ) -> Result<(), String> {
+        let plot = component::ComponentPlot::new(project, rc)?;
+        self.component_draft = Some(rc);
+        if self.results.is_none() {
+            return Err("Run the study first.".into());
+        }
+        if !self.applies(Plot::Component) {
+            return Err(component::NOT_AXISYMMETRIC.into());
+        }
+        self.component = Some(plot);
+        self.select(Plot::Component);
+        Ok(())
+    }
+
+    /// Looks the frame of the chosen component's system up again (it may have been
+    /// changed, or deleted: then the choice is dropped and the plot goes back to von Mises).
+    fn refresh_component(&mut self, project: &Project) {
+        let Some(shown) = &self.component else {
+            return;
+        };
+        match component::ComponentPlot::new(project, shown.rc) {
+            Ok(now) => {
+                if now != *shown {
+                    self.component = Some(now);
+                }
+            }
+            Err(_) => {
+                self.component = None;
+                if self.plots.current() == Plot::Component {
+                    self.plots.reset_current();
+                }
+            }
+        }
+    }
+
+    /// The title of the colour bar of the shown plot.
+    pub fn legend_title(&self) -> String {
+        match (self.plots.current(), &self.component) {
+            (Plot::Component, Some(c)) => c.legend_title(),
+            (plot, _) => plots::legend_title(plot, self.criterion),
+        }
+    }
+
+    /// The name of the shown plot (the component's own name for a component plot).
+    pub fn plot_name(&self) -> String {
+        match (self.plots.current(), &self.component) {
+            (Plot::Component, Some(c)) => c.label(),
+            (plot, _) => plot.label().to_owned(),
+        }
+    }
+
+    /// A value of the shown plot with its unit.
+    pub fn value_text(&self, value: f64) -> String {
+        match (self.plots.current(), &self.component) {
+            (Plot::Component, Some(c)) => component::value_text(c, value),
+            (plot, _) => plots::value_text(plot, value),
+        }
+    }
+
+    /// The values of the shown plot.
+    pub fn current_plot_data(&self) -> Option<PlotData> {
+        plots::plot_data_with(
+            self.results.as_deref()?,
+            self.plots.current(),
+            self.criterion,
+            self.component.as_ref(),
+        )
     }
 
     /// The factor-of-safety criterion in use.
@@ -638,7 +752,12 @@ impl ResultsPanel {
         if !self.is_showing() {
             return;
         }
-        let Some(data) = plots::plot_data(results, self.plots.current(), self.criterion) else {
+        let Some(data) = plots::plot_data_with(
+            results,
+            self.plots.current(),
+            self.criterion,
+            self.component.as_ref(),
+        ) else {
             return;
         };
         // A spun or slab view: the drawn node stands for a 2D node.
@@ -655,7 +774,7 @@ impl ResultsPanel {
         self.probe = Some(Probe {
             node,
             point,
-            text: plots::value_text(self.plots.current(), value),
+            text: self.value_text(value),
         });
     }
 
@@ -686,6 +805,7 @@ impl ResultsPanel {
             ),
         };
         self.freshness = Some(state);
+        self.refresh_component(project);
 
         let shape = self.results.as_ref().map_or(Shape::Solid, |r| {
             Shape::choose(r.dimension, self.spin, self.show_thickness)
@@ -695,6 +815,9 @@ impl ResultsPanel {
             criterion: self.criterion,
             color_map,
             shape,
+            component: (self.plots.current() == Plot::Component)
+                .then(|| self.component.as_ref().map(|c| (c.rc, c.frame)))
+                .flatten(),
         });
         if key == self.shown {
             return;
@@ -709,19 +832,19 @@ impl ResultsPanel {
                     plane2d::aim_camera(r, k.shape, view);
                     self.aimed = Some(k.shape);
                 }
-                plots::build_view(r, k.plot, k.criterion, k.color_map).map(|flat| {
-                    let shaped = plane2d::shaped_view(flat, k.shape);
-                    self.source = shaped.source;
-                    shaped.view
-                })
+                plots::build_view_with(r, k.plot, k.criterion, k.color_map, self.component.as_ref())
+                    .map(|flat| {
+                        let shaped = plane2d::shaped_view(flat, k.shape);
+                        self.source = shaped.source;
+                        shaped.view
+                    })
             }
             _ => None,
         };
         if let Some(k) = key
-            && let Some(data) = self
-                .results
-                .as_ref()
-                .and_then(|r| plots::plot_data(r, k.plot, k.criterion))
+            && let Some(data) = self.results.as_ref().and_then(|r| {
+                plots::plot_data_with(r, k.plot, k.criterion, self.component.as_ref())
+            })
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
@@ -753,8 +876,7 @@ pub fn legend_rect(app: &SimpleSimApp, ui: &Ui, area: Rect) -> Option<Rect> {
     {
         return None;
     }
-    let plot = app.results.plots().current();
-    let title = plots::legend_title(plot, app.results.criterion());
+    let title = app.results.legend_title();
     let width = ui
         .painter()
         .layout_no_wrap(
@@ -829,7 +951,7 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                     &painter,
                     legend::bar_area(area),
                     plot,
-                    &plots::legend_title(plot, app.results.criterion()),
+                    &app.results.legend_title(),
                     app.results.legend_range(),
                     app.settings.color_map,
                     dark,

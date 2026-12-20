@@ -119,6 +119,13 @@ fn cell_of(project: &Project, id: u64) -> Option<FlashCell> {
 
 /// Single click on a fixture, load or face group: its faces and its cell flash.
 pub fn click_item(app: &mut SimpleSimApp, id: u64, now: f64) {
+    // A coordinate system: its triad shows in the 3D view while it is selected.
+    let system = app
+        .doc
+        .project()
+        .coordinate_system(simplesim_core::CsId(id))
+        .map(|c| c.id);
+    app.setup.selected_cs = system;
     let project = app.doc.project();
     let flash = Flash {
         since: now,
@@ -131,6 +138,7 @@ pub fn click_item(app: &mut SimpleSimApp, id: u64, now: f64) {
 
 /// Single click on a row without faces (Part, Material, Mesh, Results): only its cell flashes.
 pub fn click_row(app: &mut SimpleSimApp, title: &str, now: f64) {
+    app.setup.selected_cs = None;
     let cell = match title {
         "Part" => Some(FlashCell::Kind(CellKind::Geometry)),
         "Material" => Some(FlashCell::Kind(CellKind::Material)),
@@ -153,6 +161,7 @@ pub fn open_row(app: &mut SimpleSimApp, title: &str) {
     match title {
         "Part" => app.right_tab = RightTab::Properties,
         "Results" => app.right_tab = RightTab::Results,
+        editors::coord_system::FOLDER => editors::open_coord_system(app),
         "Mesh" => {
             let _ = editors::handle_action(app, Action::Mesh);
         }
@@ -234,6 +243,7 @@ pub fn flash_colour(strength: f32) -> Color32 {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::document::Document;
     use crate::layout::{kind_icons, toolbar};
     use crate::settings::UiSettings;
     use simplesim_core::{
@@ -512,5 +522,80 @@ mod tests {
             assert_eq!(app.view.selected_faces.contains(&FaceId(1)), flashing);
             assert_eq!(app.studies.flash.is_some(), flashing);
         }
+    }
+
+    /// A typed coordinate system added to the app's project.
+    fn add_system(app: &mut SimpleSimApp) -> u64 {
+        app.doc
+            .apply(Command::AddCoordinateSystem {
+                name: "Bore".into(),
+                definition: simplesim_core::coords::CsDefinition::Typed {
+                    origin: Vec3::new(1.0, 2.0, 3.0),
+                    angles_deg: [0.0; 3],
+                },
+            })
+            .unwrap()
+            .created[0]
+    }
+
+    #[test]
+    fn clicking_a_coordinate_system_selects_it_and_another_row_clears_it() {
+        let (mut app, fixture, _) = app_with_items();
+        let id = add_system(&mut app);
+        click_item(&mut app, id, 0.0);
+        assert_eq!(app.setup.selected_cs, Some(simplesim_core::CsId(id)));
+        // It flashes like any row (no faces, no study cell).
+        assert!(app.studies.flash.as_ref().unwrap().faces.is_empty());
+        click_item(&mut app, fixture, 1.0);
+        assert_eq!(app.setup.selected_cs, None);
+        click_item(&mut app, id, 2.0);
+        click_row(&mut app, "Mesh", 3.0);
+        assert_eq!(app.setup.selected_cs, None);
+    }
+
+    #[test]
+    fn double_click_opens_the_coordinate_system_editor_in_advanced_mode_only() {
+        let (mut app, _, _) = app_with_items();
+        let id = add_system(&mut app);
+        app.settings.mode = crate::settings::UiMode::Simple;
+        open_row(&mut app, editors::coord_system::FOLDER);
+        assert!(app.setup.editor.is_none(), "Simple mode never opens it");
+        app.settings.mode = crate::settings::UiMode::Advanced;
+        open_row(&mut app, editors::coord_system::FOLDER);
+        assert!(matches!(
+            app.setup.editor,
+            Some(editors::Editor::CoordSystem(_))
+        ));
+        app.setup.editor = None;
+        editors::edit_item(&mut app, id);
+        let Some(editors::Editor::CoordSystem(e)) = &app.setup.editor else {
+            panic!("expected the coordinate system editor");
+        };
+        assert_eq!(e.edit, Some(simplesim_core::CsId(id)));
+        assert_eq!(e.name, "Bore");
+    }
+
+    #[test]
+    fn the_work_tree_lists_systems_with_their_icon_for_advanced_mode() {
+        let (mut app, _, _) = app_with_items();
+        let id = add_system(&mut app);
+        let row = crate::status::coordinate_systems_row(app.doc.project());
+        assert_eq!(row.title, "Coordinate systems");
+        assert_eq!(row.children.len(), 1);
+        assert_eq!(row.children[0].id, Some(id));
+        assert_eq!(row.children[0].icon, Some(kind_icons::COORDINATE_SYSTEM));
+        assert!(row.children[0].summary.contains("Typed origin and angles"));
+        assert!(row.children[0].summary.contains("Origin (1, 2, 3) mm"));
+        // The rows of the study never include the folder: the tree adds it in Advanced mode.
+        let rows = crate::status::tree_rows(
+            app.doc.project(),
+            app.doc.active_study(),
+            &app.run,
+            &app.store,
+        );
+        assert!(rows.iter().all(|r| r.title != "Coordinate systems"));
+        let empty = crate::status::coordinate_systems_row(&Document::new().project().clone());
+        assert!(empty.children.is_empty());
+        assert!(empty.summary.contains("Double-click"));
     }
 }

@@ -25,7 +25,7 @@ pub(crate) fn open_all_sections(ctx: &egui::Context) {
 }
 
 /// A section that starts folded (unless [`open_all_sections`] was called).
-fn folded(
+pub(crate) fn folded(
     ui: &Ui,
     title: impl Into<egui::WidgetText>,
     salt: &'static str,

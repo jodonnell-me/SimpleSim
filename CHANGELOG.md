@@ -3,6 +3,19 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Coordinate systems in the window (#303), Advanced mode.** The work tree has a new folder
+  "Coordinate systems" (double-click it, or right-click, to make one; double-click a system to
+  change it; right-click for Rename and Delete, which says plainly what still uses it). A system
+  is made from three points (click corners of the part, or type them), from a face and an edge,
+  or from a typed origin and three angles, and a small labelled X / Y / Z triad shows in the
+  3D view while you edit it, while it is picked in the tree, and while the open load or support
+  editor uses it. Forces typed as X, Y, Z components and Prescribed displacement have a
+  "Coordinate system" drop-down; their arrows follow the system. The Results tab has
+  "Components in a coordinate system": a displacement or a stress along X, Y, Z, the three
+  shears, or radial, hoop and axial about the system's Z axis, drawn like any other plot (3D,
+  plane stress and plane strain studies). Simple mode shows none of it. Forces and movements
+  along a system in a 2D study can be run, but their editors there do not offer the drop-down
+  yet (they open with a plain message instead of dropping the system).
 - **Design study: run one setting over a range and compare (#306).** In Advanced mode the
   toolbar has a "Design study" button (next to Compare). The window makes a design study from
   a study, one setting (a load or fixture value, the material, or the mesh size) and its

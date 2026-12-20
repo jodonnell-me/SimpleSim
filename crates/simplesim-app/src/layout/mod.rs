@@ -19,6 +19,7 @@ pub mod materials_tab;
 pub mod profile_question;
 pub mod quick_access;
 pub mod report_window;
+pub mod results_component;
 pub mod results_extra;
 pub mod results_tab;
 pub mod right_panel;

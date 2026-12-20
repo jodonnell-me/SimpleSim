@@ -20,6 +20,31 @@ All notable user-visible changes. Newest first.
   one run: reading the part, each Gmsh meshing step, building and solving the equations and the
   stresses. `simplesim-bench compare before.json after.json` puts every result, reference value and
   accuracy band of two benchmark runs side by side, to show that a change leaves the results the same. No result changes.
+- **Moment balance check.** After a run, the checks also say whether the moments balance:
+  "✓ Moments balance (0.000 %)", or a warning such as "⚠ Moments do not balance (1.000 % off).
+  Check the loads that turn the part (torques, remote loads, bearing loads) and the supports."
+  The moments are taken about the centre of the box around the part. 2D plane studies check the
+  turn in their plane; axisymmetric studies have no moment check (round loads cannot turn the
+  part). The "Forces balance" line is unchanged, and no result values change.
+- **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the
+  level**: lines of equal value are drawn over the flat 2D result, at the level of the slider.
+  The colours stay. If no place has the level, the panel says "No line at this level". The
+  lines are drawn on the original shape (not the deformed one) and not on the spun or thick
+  view; the panel says so. The Help page "Iso and clip" has the new choice.
+- **Hot spots: largest or most negative.** For a plot that can be negative (a stress or strain
+  component, a shear, a principal value, a displacement), the Hot spots list on the Results tab
+  has a choice above it: **Largest values** or **Most negative values**. Before, the list held
+  only the largest values and sent you to the Min pin. The choice is not saved. The factor of
+  safety and the plots that are never negative keep their list as before.
+- **Plot menu fits the study.** The Plot menu, the shortcut box (S) and its search now list only
+  the plots that fit the study: no hoop, radial, axial or u / v stress in a 3D study, and no
+  stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already
+  did this.)
+- The "Studies" heading at the bottom is no longer cut at the top.
+- **Tooltips in more places.** The set-up editors (OK, Cancel, remove, the 2D shape and mesh
+  choices), the face menu, Measure, the Compare bar, the Materials tab, the Diagram window and
+  the small buttons in the Results tab now follow the Tooltips switch in Settings and show
+  "F1: learn more" with their help page. A greyed button still says why it is greyed.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

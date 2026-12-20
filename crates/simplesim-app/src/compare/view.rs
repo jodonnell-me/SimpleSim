@@ -249,44 +249,39 @@ pub fn bar_ui(ui: &mut Ui, bar: Rect, model: &BarModel) -> BarClicks {
                 }
                 ui.separator();
                 let mut chosen = model.plot;
-                ComboBox::from_id_salt("compare_plot")
+                let combo = ComboBox::from_id_salt("compare_plot")
                     .selected_text(chosen.label())
                     .show_ui(ui, |ui| {
                         for plot in &model.plots {
                             ui.selectable_value(&mut chosen, *plot, plot.label());
                         }
                     })
-                    .response
-                    .on_hover_text("Plots every ticked study can show");
+                    .response;
+                crate::ui_help::meta(ui, combo, crate::ui_help::more::ids::COMPARE_PLOT);
                 if chosen != model.plot {
                     clicks.plot = Some(chosen);
                 }
                 if let Some(text) = &model.scale {
                     ui.separator();
-                    ui.label(RichText::new(text).strong())
-                        .on_hover_text("Every pane uses this one colour scale");
+                    let scale = ui.label(RichText::new(text).strong());
+                    crate::ui_help::meta(ui, scale, crate::ui_help::more::ids::COMPARE_SCALE);
                 }
                 if let Some(note) = &model.note {
                     ui.label(RichText::new(note).color(crate::layout::attention_color(model.dark)));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    clicks.leave = ui
-                        .button(format!("{} Leave", icons::X))
-                        .on_hover_text("Back to the single view (Esc, or Compare again)")
-                        .clicked();
-                    clicks.deformed = ui
-                        .add(
-                            Button::new(RichText::new(icons::CUBE_TRANSPARENT).size(14.0))
-                                .selected(model.show_deformed),
-                        )
-                        .on_hover_text("Deformed shape: show every part as it bends, at one scale")
-                        .clicked();
-                    clicks.fit = ui
-                        .add(Button::new(
-                            RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
-                        ))
-                        .on_hover_text("Fit: zoom every pane to its whole part (F)")
-                        .clicked();
+                    use crate::ui_help::{meta, more::ids};
+                    let leave = ui.button(format!("{} Leave", icons::X));
+                    clicks.leave = meta(ui, leave, ids::COMPARE_LEAVE).clicked();
+                    let deformed = ui.add(
+                        Button::new(RichText::new(icons::CUBE_TRANSPARENT).size(14.0))
+                            .selected(model.show_deformed),
+                    );
+                    clicks.deformed = meta(ui, deformed, ids::COMPARE_DEFORMED).clicked();
+                    let fit = ui.add(Button::new(
+                        RichText::new(icons::ARROWS_OUT_SIMPLE).size(14.0),
+                    ));
+                    clicks.fit = meta(ui, fit, ids::COMPARE_FIT).clicked();
                 });
             });
         },
@@ -384,12 +379,13 @@ fn draw_panes(app: &mut SimpleSimApp, ui: &mut Ui, rects: &[Rect]) {
                     FontId::proportional(14.0),
                     ui.visuals().text_color(),
                 );
-            } else if ui
-                .put(at, Button::new(format!("{} Run", icons::PLAY)))
-                .on_hover_text("Run this study")
-                .clicked()
-            {
-                run = Some(study);
+            } else {
+                let run_button = ui.put(at, Button::new(format!("{} Run", icons::PLAY)));
+                let run_button =
+                    crate::ui_help::meta(ui, run_button, crate::ui_help::more::ids::COMPARE_RUN);
+                if run_button.clicked() {
+                    run = Some(study);
+                }
             }
         }
         if let Some((point, text)) = app.compare.probe_marker(index)

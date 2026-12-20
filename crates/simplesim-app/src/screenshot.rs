@@ -659,7 +659,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             plot,
             criterion,
         );
-        // For checks: iso / clip, for example `ge:120`, `le:120` or `surface:120`.
+        // For checks: iso / clip, for example `ge:120`, `le:120`, `surface:120` or `lines:120` (2D).
         if let Ok(text) = std::env::var("SIMPLESIM_ISO") {
             view.set_iso(crate::view3d::iso::IsoState::from_text(&text)?);
         }
@@ -692,6 +692,9 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             problem: view.iso_problem.clone(),
             counts: view.iso_overlay.as_ref().map(|o| (o.kept, o.total)),
             big: false,
+            lines: (view.iso().mode == crate::view3d::iso::IsoMode::Lines)
+                .then(|| view.iso_overlay.as_ref().map(|o| o.lines.len()))
+                .flatten(),
         };
         draw_overlay(&mut image, &device, &queue, |ui, screen| {
             let rect = egui::Rect::from_min_size(

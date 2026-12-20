@@ -1,5 +1,6 @@
 //! The small Iso / clip panel over the 3D view: show only where the plotted value is at or
-//! above (≥) or at or below (≤) a level, or draw the iso-surface at the level. A view
+//! above (≥) or at or below (≤) a level, or draw the iso-surface (3D studies) or the lines
+//! of equal value (2D studies) at the level. A view
 //! setting for this session: nothing here is a command and nothing is saved.
 //!
 //! The colour bar, the probe and the range of the slider are those of the whole result.
@@ -13,7 +14,7 @@ use crate::results::plots::value_text;
 use crate::view3d::iso::{IsoMode, IsoState};
 
 /// The choices, in the order the panel lists them.
-const CHOICES: [(IsoMode, &str, &str); 3] = [
+const CHOICES: [(IsoMode, &str, &str); 4] = [
     (
         IsoMode::AtOrAbove,
         "At or above the level (≥)",
@@ -28,6 +29,11 @@ const CHOICES: [(IsoMode, &str, &str); 3] = [
         IsoMode::Surface,
         "Iso surface at the level",
         "Draws the surface where the value equals the level (3D studies)",
+    ),
+    (
+        IsoMode::Lines,
+        "Lines at the level",
+        "Draws lines where the value equals the level (2D studies)",
     ),
 ];
 
@@ -70,6 +76,8 @@ pub struct Model {
     pub counts: Option<(usize, usize)>,
     /// The result is big: the slider applies on release.
     pub big: bool,
+    /// How many line segments are drawn, in Lines mode.
+    pub lines: Option<usize>,
 }
 
 /// What the panel asks for.
@@ -92,13 +100,21 @@ pub fn contents(ui: &mut Ui, m: &Model, level_text: &dyn Fn(f64) -> String) -> O
     }
     ui.strong("Iso / clip");
     for (mode, label, hint) in CHOICES {
-        let usable = !(mode == IsoMode::Surface && m.two_d);
+        let usable = match mode {
+            IsoMode::Surface => !m.two_d,
+            IsoMode::Lines => m.two_d,
+            _ => true,
+        };
         ui.add_enabled_ui(usable, |ui| {
             let r = ui
                 .radio_value(&mut state.mode, mode, label)
                 .on_hover_text(hint);
             if !usable {
-                r.on_disabled_hover_text("3D studies only. Use ≥ or ≤ here.");
+                r.on_disabled_hover_text(if mode == IsoMode::Lines {
+                    "2D studies only. Use the iso surface here."
+                } else {
+                    "3D studies only. Use ≥, ≤ or lines here."
+                });
             }
         });
     }
@@ -135,6 +151,14 @@ pub fn contents(ui: &mut Ui, m: &Model, level_text: &dyn Fn(f64) -> String) -> O
         }
         None => {
             let text = match (state.mode, m.counts) {
+                (IsoMode::Lines, _) => match m.lines {
+                    Some(0) => "No line at this level: no place of the plot has this value. \
+                        Move the level inside the colour-bar range."
+                        .to_owned(),
+                    _ => "The lines are drawn on the original shape (not the deformed one). \
+                        The colours of the plot stay."
+                        .to_owned(),
+                },
                 (IsoMode::Surface, _) => "The iso surface is drawn on the original shape (not \
                     the deformed one). The part is shown as an outline."
                     .to_owned(),
@@ -194,6 +218,9 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
                     counts: app.view.iso_overlay.as_ref().map(|o| (o.kept, o.total)),
                     // The shown mesh is the clipped one; the overlay knows the whole.
                     big: app.view.iso_overlay.as_ref().map_or(elements, |o| o.total) > BIG_MESH,
+                    lines: (app.view.iso().mode == IsoMode::Lines)
+                        .then(|| app.view.iso_overlay.as_ref().map(|o| o.lines.len()))
+                        .flatten(),
                 };
                 let out = contents(ui, &model, &|v| value_text(plot, v));
                 if out.apply {
@@ -205,3 +232,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
             });
         });
 }
+
+#[cfg(test)]
+#[path = "iso_panel_tests.rs"]
+mod tests;

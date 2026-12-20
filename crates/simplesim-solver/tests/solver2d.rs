@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::steel;
+use common::{moments_balance, steel};
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl};
 use simplesim_core::*;
 use simplesim_solver::{
@@ -28,6 +28,16 @@ const T1: EdgeId = EdgeId(4);
 
 fn v3(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
+}
+
+/// The moment balance check: made and passed in plane studies, not made in axisymmetric
+/// ones (ring loads have no moment about the axis; see `MomentBalance`).
+fn moments_2d(checks: &simplesim_core::run::SolveChecks, dim: Dimension) {
+    if dim == Dimension::Axisymmetric {
+        assert_eq!(checks.moment_balance, None, "axisymmetric: not checked");
+    } else {
+        moments_balance(checks);
+    }
 }
 
 fn dot(a: Point, b: Point) -> f64 {
@@ -242,6 +252,23 @@ fn cantilever_in_a_tilted_plane() {
     }
     assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
     assert!(r.checks.residual < 1e-9, "{:?}", r.checks);
+    // Moment balance (issue #245): about the centre of the strip, c = (L/2, h/2) in the
+    // plane, the tip load −P v acts at (L, v) with arm (L/2, v − h/2), so its moment
+    // about the normal is (L/2)(−P) = −P L / 2 (statics); the wall's is +P L / 2. Both
+    // along the normal, to 1e-6 relative.
+    let m = moments_balance(&r.checks);
+    let c = frame.to_world([l / 2.0, h / 2.0]);
+    for k in 0..3 {
+        assert!((m.reference[k] - c[k]).abs() < 1e-12 * l, "{m:?}");
+        assert!(
+            (m.applied[k] + p * l / 2.0 * n[k]).abs() < 1e-6 * p * l,
+            "{m:?}"
+        );
+        assert!(
+            (m.reaction[k] - p * l / 2.0 * n[k]).abs() < 1e-6 * p * l,
+            "{m:?}"
+        );
+    }
 }
 
 /// Lamé thick cylinder (Timoshenko & Goodier, 3rd ed., §28 — to be checked): with
@@ -337,6 +364,7 @@ fn solid_cylinder_on_the_axis() {
         assert!((r.support_reactions[0][2] - total).abs() < 1e-8 * total);
         assert!((r.reaction_total[2] - total).abs() < 1e-8 * total);
         assert!(r.checks.force_balance < 1e-9);
+        assert_eq!(r.checks.moment_balance, None, "axisymmetric: not checked");
     }
 }
 
@@ -391,6 +419,7 @@ fn lame_plane_strain_quarter_ring_solve() {
     }
     // Force balance; the pressure on the quarter bore totals p·R_i in X and in Y.
     assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+    moments_balance(&r.checks);
     assert!((r.applied_total[0] - P * RI).abs() < 1e-9 * P * RI);
 }
 
@@ -429,6 +458,7 @@ fn load_totals_through_solve() {
             );
             assert!(r.applied_total[0].abs() < 1e-10 * want.abs());
             assert!(r.checks.force_balance < 1e-9);
+            moments_2d(&r.checks, dim);
         }
         let r = run(
             &mesh,
@@ -707,6 +737,7 @@ fn rollers_meeting_at_a_corner() {
                 }
             }
             assert!(r.checks.force_balance < 1e-9);
+            moments_2d(&r.checks, dim);
         }
     }
 }
@@ -761,6 +792,7 @@ fn lame_closed_ends_axisymmetric() {
     let total = P * PI * a * a;
     assert!((r.applied_total[2] - total).abs() < 1e-9 * total);
     assert!(r.checks.force_balance < 1e-9);
+    assert_eq!(r.checks.moment_balance, None, "axisymmetric: not checked");
 }
 
 /// A pulling force of `f` N along +u on edge S1.
@@ -831,6 +863,7 @@ fn elastic_support_plane_stress_and_plane_strain() {
             assert!(worst < 1e-6, "{dim:?}: {worst:e}");
             assert!((r.support_reactions[0][0] + f).abs() < 1e-6 * f);
             assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+            moments_2d(&r.checks, dim);
         }
     }
 }
@@ -891,6 +924,7 @@ fn elastic_support_axisymmetric() {
         assert!((r.support_reactions[0][2] + f).abs() < 1e-6 * f);
         assert!((r.reaction_total[2] + f).abs() < 1e-6 * f);
         assert!(r.checks.force_balance < 1e-9, "{:?}", r.checks);
+        assert_eq!(r.checks.moment_balance, None, "axisymmetric: not checked");
     }
 }
 

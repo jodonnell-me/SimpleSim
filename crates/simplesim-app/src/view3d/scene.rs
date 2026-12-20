@@ -13,7 +13,10 @@ use simplesim_core::FaceId;
 use simplesim_core::run::{DisplayMesh, FeMesh, Point};
 
 use super::colormap::ColorMap;
-use super::slice::{CapTri, SectionPlane, SliceIndex, slice_mesh_flat, slice_mesh_indexed};
+use super::slice::{
+    CapTri, CutLine, SectionPlane, SliceIndex, slice_mesh_flat, slice_mesh_indexed,
+    slice_mesh_lines,
+};
 
 /// How far past the section plane (mm) a picked point may be and still count as on the
 /// kept side, so the cut face itself can be picked.
@@ -33,6 +36,30 @@ pub struct Vertex {
     pub tint: [f32; 4],
 }
 
+/// Wireframe fill: only triangles with an overlay colour (selected, hovered) stay drawn as
+/// they are; every other triangle gets [`WIRE_HIDDEN_TINT`], so the shader leaves it out
+/// from the front and uses it as the cut face under a section view. `tris` holds whole
+/// triangles (three vertices each).
+pub fn wireframe_fill(tris: &[Vertex]) -> Vec<Vertex> {
+    tris.as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|t| {
+            let marked = t[0].tint[3] > 0.0;
+            t.map(|v| {
+                if marked {
+                    v
+                } else {
+                    Vertex {
+                        tint: WIRE_HIDDEN_TINT,
+                        ..v
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
 /// One end of a line segment (CAD edges).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -47,6 +74,10 @@ pub const HOVER_TINT: [f32; 4] = [0.45, 0.72, 1.0, 0.65];
 pub const SELECTED_TINT: [f32; 4] = [0.10, 0.38, 0.95, 0.80];
 /// Marks a cut face made from the mesh: no overlay, and never drawn as a back face.
 pub const CAP_TINT: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
+/// Marks a triangle of a wireframe part that is not selected or hovered: seen from the
+/// front it is not drawn (the part stays see-through), but under a section view its
+/// inside is still the cut face, drawn in the neutral cut colour.
+pub const WIRE_HIDDEN_TINT: [f32; 4] = [0.0, 0.0, 0.0, 5.0];
 /// No overlay.
 pub const NO_TINT: [f32; 4] = [0.0; 4];
 
@@ -441,6 +472,26 @@ impl ResultsSurface {
                 index,
             ),
         };
+    }
+
+    /// The mesh lines on the cut face: the segments where `plane` cuts the element faces,
+    /// as line vertices (two per segment) for the Mesh display style. Empty for a 2D mesh
+    /// (it has no cut face).
+    pub fn cut_line_vertices(
+        &mut self,
+        view: &ResultsView,
+        plane: &SectionPlane,
+    ) -> Vec<LineVertex> {
+        let mesh = &view.mesh;
+        let slot = plane.axis.index();
+        let index = self.index[slot]
+            .get_or_insert_with(|| SliceIndex::build(&mesh.tets, &mesh.mid, &self.pos, plane.axis));
+        let lines: Vec<CutLine> = slice_mesh_lines(&mesh.tets, &self.pos, plane, index);
+        lines
+            .into_iter()
+            .flatten()
+            .map(|p| LineVertex { pos: p.to_array() })
+            .collect()
     }
 
     /// Lowest and highest corner of the drawn surface (mm).
@@ -1057,5 +1108,93 @@ mod tests {
         // Largest movement 1 mm, part size about 17 mm: a tenth of that is 1.7 mm.
         let s = view.suggested_scale();
         assert!((s - 0.1 * 300.0_f64.sqrt()).abs() < 1e-9, "{s}");
+    }
+
+    /// True when `p` is inside the triangle `a b c` (in its plane) within `eps` mm.
+    fn on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3, eps: f32) -> bool {
+        let n = (b - a).cross(c - a);
+        let area2 = n.length();
+        if (p - a).dot(n / area2).abs() > eps {
+            return false;
+        }
+        // Barycentric weights from the sub-triangle areas.
+        let w = |x: Vec3, y: Vec3| (y - x).cross(p - x).dot(n) / (area2 * area2);
+        let (wa, wb, wc) = (w(b, c), w(c, a), w(a, b));
+        let slack = eps / area2.sqrt();
+        wa >= -slack && wb >= -slack && wc >= -slack
+    }
+
+    #[test]
+    fn the_cut_face_has_mesh_lines_on_the_plane_and_on_element_faces() {
+        let mesh = Arc::new(two_tets());
+        let view = ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            values: vec![0.0; mesh.nodes.len()],
+            mesh: Arc::clone(&mesh),
+            range: [0.0, 1.0],
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+            element_values: None,
+        };
+        let plane = SectionPlane {
+            axis: super::super::slice::Axis::Z,
+            offset: 2.0,
+            flip: false,
+        };
+        let mut surface = ResultsSurface::new(&view, None).with_section(&view, plane);
+        let lines = surface.cut_line_vertices(&view, &plane);
+        // The first element is cut in a triangle (3 segments), the second in a quadrilateral
+        // (4); the face they share is cut once: 3 + 4 - 1.
+        assert_eq!(lines.len(), 2 * 6, "{lines:?}");
+        let size = 10.0 * 3.0_f64.sqrt();
+        for pair in lines.chunks(2) {
+            let ends = [Vec3::from(pair[0].pos), Vec3::from(pair[1].pos)];
+            for e in ends {
+                // On the plane, to far better than the model size times 1e-9.
+                assert!(
+                    (f64::from(e.z) - 2.0).abs() <= 1e-9 * size,
+                    "{e:?} is off the plane"
+                );
+            }
+            assert!(ends[0].distance(ends[1]) > 1e-3, "a real segment");
+            // Both ends lie on one face of one element.
+            let on_a_face = mesh.tets.iter().any(|tet| {
+                (0..4).any(|skip| {
+                    let f: Vec<Vec3> = (0..4)
+                        .filter(|&k| k != skip)
+                        .map(|k| to_vec3(&mesh.nodes[tet[k]]))
+                        .collect();
+                    ends.iter().all(|&e| on_triangle(e, f[0], f[1], f[2], 1e-4))
+                })
+            });
+            assert!(on_a_face, "{ends:?} is not on an element face");
+        }
+        assert!(!surface.cap.is_empty());
+        // A plane that misses the mesh gives no lines.
+        let missed = SectionPlane {
+            offset: 50.0,
+            ..plane
+        };
+        assert!(surface.cut_line_vertices(&view, &missed).is_empty());
+    }
+
+    #[test]
+    fn a_wireframe_part_keeps_marked_faces_and_hides_the_others_from_the_front() {
+        let display = box_display();
+        let hidden = std::collections::BTreeSet::new();
+        let part = PartDisplay::new(Arc::new(display));
+        let first_face = part.mesh.triangle_faces[0];
+        let all = part.vertices_except(
+            |f| if f == first_face { HOVER_TINT } else { NO_TINT },
+            &hidden,
+        );
+        let wire = wireframe_fill(&all);
+        // Nothing is dropped: the cut face of a section view needs the back faces.
+        assert_eq!(wire.len(), all.len());
+        let marked = wire.iter().filter(|v| v.tint == HOVER_TINT).count();
+        let hidden_count = wire.iter().filter(|v| v.tint == WIRE_HIDDEN_TINT).count();
+        assert!(marked > 0 && hidden_count > 0);
+        assert_eq!(marked + hidden_count, wire.len());
     }
 }

@@ -186,13 +186,22 @@ pub fn face_normal(
     face.normal.map(|n| [n.x, n.y, n.z])
 }
 
-/// Draws the pin of a row: a numbered disc on the node, with a small stem.
+/// Draws the pin of a row: a numbered disc on the node, with a small stem. Not drawn when
+/// the section view cuts the node away (the row stays in the list).
 pub fn draw_pin(painter: &Painter, area: Rect, view: &ViewState, row: &Row, dark: bool) {
     let Some(results) = view.results() else {
         return;
     };
     let aspect = (area.width() / area.height().max(1.0)).max(1e-3);
     let view_proj = view.camera.view_proj(aspect);
+    if super::maxmin::is_cut_away(
+        results,
+        row.spot.node,
+        view.drawn_scale(),
+        view.section_plane(),
+    ) {
+        return;
+    }
     let Some(point) = super::maxmin::node_point(results, row.spot.node, view.drawn_scale()) else {
         return;
     };

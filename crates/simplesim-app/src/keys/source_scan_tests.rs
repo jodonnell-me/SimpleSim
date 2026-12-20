@@ -25,6 +25,52 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// `text` up to the first test module: a `#[cfg(test)]` line directly followed by
+/// `mod <name>;` or `mod <name> {`. Other `#[cfg(test)]` lines (a test-only helper early
+/// in a file) do not cut the file.
+fn without_test_modules(text: &str) -> &str {
+    let mut offset = 0;
+    let mut lines = text.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.trim() == "#[cfg(test)]"
+            && let Some(next) = lines.peek()
+            && is_mod_line(next.trim())
+        {
+            return &text[..offset];
+        }
+        offset += line.len();
+    }
+    text
+}
+
+/// True for `mod name;` and `mod name {` (with or without `pub`).
+fn is_mod_line(line: &str) -> bool {
+    let rest = line.strip_prefix("pub ").unwrap_or(line);
+    let Some(rest) = rest.strip_prefix("mod ") else {
+        return false;
+    };
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let tail = rest[name.len()..].trim();
+    !name.is_empty() && (tail == ";" || tail == "{")
+}
+
+#[test]
+fn only_test_modules_cut_a_file() {
+    let text = "a\n#[cfg(test)]\nfn helper() {}\nb\n#[cfg(test)]\nmod tests {\nc\n";
+    assert_eq!(
+        without_test_modules(text),
+        "a\n#[cfg(test)]\nfn helper() {}\nb\n"
+    );
+    assert_eq!(
+        without_test_modules("x\n#[cfg(test)]\nmod plot_tests;\n"),
+        "x\n"
+    );
+    assert_eq!(without_test_modules("x\n"), "x\n");
+}
+
 #[test]
 fn no_hard_coded_key_outside_the_keys_module() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -47,7 +93,7 @@ fn no_hard_coded_key_outside_the_keys_module() {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         // Test code at the end of a file may press any key.
-        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        let code = without_test_modules(&text);
         for (n, line) in code.lines().enumerate() {
             let mut rest = line;
             while let Some(at) = rest.find("Key::") {

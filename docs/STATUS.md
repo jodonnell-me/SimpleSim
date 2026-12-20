@@ -47,8 +47,8 @@ M); the fold UIs (#269, #274) read them. Tooltips name the current key
 the right; the quick-access search hint follows the S box key. S box rows are left to #281
 (`label_for`). Source-scan test: no `Key::` outside `src/keys/` except Esc/Enter/Tab and the
 tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Behaviour
-changes: modifiers must match exactly (Shift+S no longer opens the S box; Ctrl+right-drag no
-longer rotates).
+changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
+shortcut box's default second key, so the old habit still works).
 
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 

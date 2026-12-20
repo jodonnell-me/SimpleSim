@@ -45,6 +45,10 @@ fn the_defaults_are_todays_keys_plus_t_m_and_the_new_ones() {
     assert_eq!(label(ActionId::Fit).as_deref(), Some("F"));
     assert_eq!(label(ActionId::ViewCube).as_deref(), Some("Space"));
     assert_eq!(label(ActionId::ShortcutBox).as_deref(), Some("S"));
+    assert_eq!(
+        b.get(ActionId::ShortcutBox, Slot::Second),
+        Some(Combo::Key(KeyCombo::shift(Key::S)))
+    );
     assert_eq!(label(ActionId::NextPlot).as_deref(), Some("Right arrow"));
     assert_eq!(label(ActionId::PreviousPlot).as_deref(), Some("Left arrow"));
     assert_eq!(label(ActionId::FoldWorkTree).as_deref(), Some("T"));

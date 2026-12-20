@@ -127,6 +127,14 @@ impl KeyCombo {
         }
     }
 
+    /// Shift + the key.
+    pub const fn shift(key: Key) -> Self {
+        Self {
+            key,
+            mods: Mods::Shift,
+        }
+    }
+
     /// Ctrl+Shift + the key.
     pub const fn ctrl_shift(key: Key) -> Self {
         Self {

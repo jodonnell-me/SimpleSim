@@ -562,7 +562,8 @@ not project data, so they are not undoable Commands.
 #### Default keys (SimpleSim profile, built in #278)
 Today's keys stay; T and M and five SolidWorks-like keys are new. Every key works only outside a
 text box, except the Ctrl and F-key bindings of New, Open, Save, Undo, Redo, Help and Run (as
-before). Modifiers must match exactly (Shift+T is not T).
+before). Modifiers must match exactly (Shift+T is not T; the shortcut box keeps Shift+S as its second
+key).
 
 | Action | Main | Second | Note |
 |---|---|---|---|
@@ -574,7 +575,7 @@ before). Modifiers must match exactly (Shift+T is not T).
 | Save / Open / New project | Ctrl+S / Ctrl+O / Ctrl+N | | as before |
 | Zoom to fit | F | | as before (every pane in Compare) |
 | View cube | Space | | as before |
-| Shortcut box | S | | as before |
+| Shortcut box | S | Shift+S | as before (Shift+S kept as a second key) |
 | Run | F5 | | as before |
 | Measure | Ctrl+M | | new |
 | Fixed support ("Add fixture") | Ctrl+Shift+F | | new |

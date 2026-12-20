@@ -320,7 +320,11 @@ impl ActionId {
                 key(KeyCombo::ctrl(digit))
             }
             Self::ViewCube => key(KeyCombo::plain(K::Space)),
-            Self::ShortcutBox => key(KeyCombo::plain(K::S)),
+            // Shift+S as well: before 0.9.1 the S box ignored Shift.
+            Self::ShortcutBox => [
+                Some(Combo::Key(KeyCombo::plain(K::S))),
+                Some(Combo::Key(KeyCombo::shift(K::S))),
+            ],
             Self::NextPlot => key(KeyCombo::plain(K::ArrowRight)),
             Self::PreviousPlot => key(KeyCombo::plain(K::ArrowLeft)),
             Self::FoldWorkTree => key(KeyCombo::plain(K::T)),

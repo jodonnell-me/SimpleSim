@@ -142,7 +142,103 @@ struct SymCsc {
 impl SymCsc {
     /// Pattern for every pair of free equations whose nodes share an element, plus the
     /// `extra` (row, column) pairs (either order; for the equations of rigid remote loads).
+    /// `graph` is the node graph of the elements ([`NodeGraph::from_elements`]); `eq` the
+    /// equation of each degree of freedom, numbered node after node (the free equations of
+    /// a node are consecutive, as [`ordering::number_equations`] gives them).
+    ///
+    /// The columns are made in order straight into the compressed arrays: the rows of a
+    /// node's columns are the sorted equations of the node and its neighbours, so each
+    /// column is a tail of that one list. Gives exactly the pattern of building it from the
+    /// element lists (test `the_pattern_from_the_node_graph_is_the_same`).
     fn pattern(
+        graph: &NodeGraph,
+        eq: &[Option<usize>],
+        n_eq: usize,
+        extra: &[(usize, usize)],
+    ) -> Self {
+        let n_nodes = graph.len();
+        // Extra entries as (column, row), lower triangle, sorted and unique.
+        let mut extra_cols: Vec<(usize, usize)> = extra
+            .iter()
+            .map(|&(a, b)| (a.min(b), a.max(b)))
+            .filter(|&(_, r)| r < n_eq)
+            .collect();
+        extra_cols.sort_unstable();
+        extra_cols.dedup();
+        // The node whose first free equation each equation is (usize::MAX: none).
+        let mut first_of = vec![usize::MAX; n_eq];
+        for v in 0..n_nodes {
+            if let Some(c) = eq.get(3 * v).copied().flatten()
+                && c < n_eq
+            {
+                first_of[c] = v;
+            }
+        }
+        let mut col_ptr = Vec::with_capacity(n_eq + 1);
+        col_ptr.push(0);
+        let mut row_idx: Vec<usize> = Vec::new();
+        let mut rows: Vec<usize> = Vec::new();
+        let mut merged: Vec<usize> = Vec::new();
+        let mut x = 0;
+        // Adds column `c` from the sorted rows `tail` (all >= c) and its extra entries.
+        let mut push_column = |c: usize, tail: &[usize], row_idx: &mut Vec<usize>| {
+            let start = x;
+            while x < extra_cols.len() && extra_cols[x].0 == c {
+                x += 1;
+            }
+            if start == x {
+                row_idx.extend_from_slice(tail);
+            } else {
+                merged.clear();
+                merged.extend_from_slice(tail);
+                merged.extend(extra_cols[start..x].iter().map(|&(_, r)| r));
+                merged.sort_unstable();
+                merged.dedup();
+                row_idx.extend_from_slice(&merged);
+            }
+            col_ptr.push(row_idx.len());
+        };
+        let mut c = 0;
+        while c < n_eq {
+            let v = first_of[c];
+            if v == usize::MAX {
+                // An equation of no node (a rigid remote load's): extra entries only.
+                push_column(c, &[], &mut row_idx);
+                c += 1;
+                continue;
+            }
+            // A node in some element has neighbours; it then also neighbours itself.
+            rows.clear();
+            let neighbours = &graph.adj[graph.xadj[v]..graph.xadj[v + 1]];
+            if !neighbours.is_empty() {
+                for &w in std::iter::once(&v).chain(neighbours) {
+                    rows.extend((0..3).filter_map(|k| eq[3 * w + k]));
+                }
+                rows.sort_unstable();
+            }
+            let mut nf = 0;
+            while nf < 3 && eq[3 * v + nf] == Some(c + nf) {
+                nf += 1;
+            }
+            for cj in c..c + nf {
+                let from = rows.partition_point(|&r| r < cj);
+                push_column(cj, &rows[from..], &mut row_idx);
+            }
+            c += nf;
+        }
+        let nnz = row_idx.len();
+        Self {
+            n: n_eq,
+            col_ptr,
+            row_idx,
+            val: vec![0.0; nnz],
+        }
+    }
+
+    /// The pattern as it was built before the node graph was reused (#247): from the
+    /// element lists, one list per node and one per column. Kept to check [`Self::pattern`].
+    #[cfg(test)]
+    fn pattern_reference(
         conn: &[usize],
         nn: usize,
         n_nodes: usize,
@@ -1006,10 +1102,9 @@ pub(crate) fn solve_linear(
         .collect();
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
     let order_stage = timing::Stage::begin("solve: equation order (nested dissection)");
-    let node_order = {
-        let graph = NodeGraph::from_elements(conn, nn, n_nodes);
-        ordering::nested_dissection(&graph, sys.positions, &active)
-    };
+    // The node graph orders the equations and then gives the matrix pattern.
+    let graph = NodeGraph::from_elements(conn, nn, n_nodes);
+    let node_order = ordering::nested_dissection(&graph, sys.positions, &active);
     let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
         SolveError::Numerical("internal error: the equation order is incomplete".into())
     })?;
@@ -1058,9 +1153,10 @@ pub(crate) fn solve_linear(
 
     // Assembly.
     let mut k = timing::time("solve: matrix pattern", || {
-        SymCsc::pattern(conn, nn, n_nodes, &eq, n_eq, &extra)
+        SymCsc::pattern(&graph, &eq, n_eq, &extra)
     });
     drop(extra);
+    drop(graph);
     // Element matrices and adding them in, timed apart only while measuring.
     let timed = timing::is_on();
     let (mut t_element, mut t_scatter) = (0.0, 0.0);
@@ -1275,8 +1371,124 @@ pub(crate) fn reactions_with_springs(
 /// `nodes`, row-major) to K: transformed to the nodes' local frames (identity for
 /// unconstrained nodes), with the known constrained values moved to the right-hand side.
 /// `kq` is scratch space of at least `nd²` entries.
+///
+/// The free equations of a node are consecutive (see [`ordering::number_equations`]) and
+/// so are their rows in a column of K: each node's rows in a column are found by one
+/// search, the rest follow. Every entry gets the same single addition as when each entry
+/// is searched alone (`scatter_reference`, test
+/// `scatter_adds_the_same_numbers_as_one_search_per_entry`), so K is the same to the bit.
 #[allow(clippy::too_many_arguments)]
 fn scatter(
+    nd: usize,
+    nodes: &[usize],
+    ke: &[f64],
+    frames: &[Option<NodeFrame>],
+    eq: &[Option<usize>],
+    k: &mut SymCsc,
+    rhs: &mut [f64],
+    kq: &mut [f64],
+) -> Result<(), SolveError> {
+    let kref: &[f64] = if nodes.iter().any(|&n| frames[n].is_some()) {
+        transform_element(nd, nodes, frames, ke, kq);
+        &kq[..nd * nd]
+    } else {
+        &ke[..nd * nd]
+    };
+    let known = |b: usize| -> f64 {
+        match &frames[nodes[b / 3]] {
+            Some(fr) if b % 3 >= fr.n_free => fr.g[b % 3],
+            _ => 0.0,
+        }
+    };
+    // Known (prescribed) values to the right-hand side, in the order of the old loop.
+    for a in 0..nd {
+        let Some(r) = eq[3 * nodes[a / 3] + a % 3] else {
+            continue;
+        };
+        for b in 0..nd {
+            if eq[3 * nodes[b / 3] + b % 3].is_none() {
+                let g = known(b);
+                if g != 0.0 {
+                    rhs[r] -= kref[a * nd + b] * g;
+                }
+            }
+        }
+    }
+    let outside =
+        || SolveError::Numerical("internal error: matrix entry outside its pattern".into());
+    let count = nd / 3;
+    // Each node's first row in the previous column: (row, its index in that column). The
+    // next column of the same node holds the same rows less its first entry (a node's
+    // columns are tails of one list, see `SymCsc::pattern`), so every row sits one entry
+    // higher: a guess, checked before use.
+    const GUESSES: usize = 16;
+    let mut guess = [(usize::MAX, 0usize); GUESSES];
+    let mut prev_col = usize::MAX;
+    for b in 0..nd {
+        let Some(c) = eq[3 * nodes[b / 3] + b % 3] else {
+            prev_col = usize::MAX;
+            continue;
+        };
+        let follows = b % 3 != 0 && prev_col.checked_add(1) == Some(c);
+        prev_col = c;
+        let (s, e) = (k.col_ptr[c], k.col_ptr[c + 1]);
+        let rows = &k.row_idx[s..e];
+        for an in 0..count {
+            let base = 3 * nodes[an];
+            // The node's free rows r >= c (lower triangle) are consecutive equations, so
+            // after the first they are the next entries of the column.
+            let mut next: Option<(usize, usize)> = None; // (row, its index in the column)
+            for i in 0..3 {
+                let Some(r) = eq[base + i] else {
+                    continue;
+                };
+                if r < c {
+                    continue;
+                }
+                let p = match next {
+                    Some((nr, np)) if nr == r && rows.get(np) == Some(&r) => np,
+                    _ => {
+                        let hint = match guess.get(an) {
+                            Some(&(gr, gp)) if follows && gr != usize::MAX && r >= gr => {
+                                (gp + (r - gr)).checked_sub(1)
+                            }
+                            _ => None,
+                        };
+                        match hint {
+                            Some(h) if rows.get(h) == Some(&r) => h,
+                            _ => rows.binary_search(&r).map_err(|_| outside())?,
+                        }
+                    }
+                };
+                if next.is_none()
+                    && let Some(g) = guess.get_mut(an)
+                {
+                    *g = (r, p);
+                }
+                k.val[s + p] += kref[(3 * an + i) * nd + b];
+                next = Some((r + 1, p + 1));
+            }
+            if next.is_none()
+                && let Some(g) = guess.get_mut(an)
+            {
+                // No row of this node in this column: no guess for the next one.
+                *g = (usize::MAX, 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`scatter`] as it was before #247, one search per matrix entry. Kept to check
+/// [`scatter`].
+///
+/// Adds one element (or spring) matrix `ke` (`nd` square, 3 entries per node of
+/// `nodes`, row-major) to K: transformed to the nodes' local frames (identity for
+/// unconstrained nodes), with the known constrained values moved to the right-hand side.
+/// `kq` is scratch space of at least `nd²` entries.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn scatter_reference(
     nd: usize,
     nodes: &[usize],
     ke: &[f64],
@@ -1624,8 +1836,8 @@ mod tests {
     /// each row (Gershgorin: positive definite). The values depend on the nodes only, not
     /// on the numbering.
     fn grid_matrix(conn: &[usize], n_nodes: usize, eq: &[Option<usize>]) -> SymCsc {
-        let mut k = SymCsc::pattern(conn, 8, n_nodes, eq, 3 * n_nodes, &[]);
         let graph = NodeGraph::from_elements(conn, 8, n_nodes);
+        let mut k = SymCsc::pattern(&graph, eq, 3 * n_nodes, &[]);
         for v in 0..n_nodes {
             let nbrs = &graph.adj[graph.xadj[v]..graph.xadj[v + 1]];
             let deg = nbrs.len() as f64;
@@ -1690,11 +1902,199 @@ mod tests {
         }
     }
 
+    /// A small pseudo-random number generator (64-bit linear congruential, Knuth's MMIX
+    /// constants), so the tests are the same on every run.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 >> 11
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+
+        /// A number in [-1, 1).
+        fn unit(&mut self) -> f64 {
+            (self.next() as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
+        }
+    }
+
+    /// A random small model: `n_elem` elements of `nn` distinct nodes out of `n_nodes`,
+    /// random support frames (some nodes with 0, 1 or 2 free directions and prescribed
+    /// values, some nodes following a rigid remote load), numbered in a random node order.
+    struct RandomModel {
+        conn: Vec<usize>,
+        nn: usize,
+        frames: Vec<Option<NodeFrame>>,
+        eq: Vec<Option<usize>>,
+        n_own: usize,
+    }
+
+    fn random_model(seed: u64, n_nodes: usize, n_elem: usize, nn: usize) -> RandomModel {
+        let mut rng = Lcg(seed);
+        let mut conn = Vec::new();
+        for _ in 0..n_elem {
+            let mut nodes: Vec<usize> = Vec::new();
+            while nodes.len() < nn {
+                let v = rng.below(n_nodes);
+                if !nodes.contains(&v) {
+                    nodes.push(v);
+                }
+            }
+            conn.extend(nodes);
+        }
+        let frames: Vec<Option<NodeFrame>> = (0..n_nodes)
+            .map(|_| {
+                (rng.below(4) == 0).then(|| {
+                    // A rotation about z by a random angle: orthonormal columns.
+                    let (sn, cs) = (rng.unit() * 3.0).sin_cos();
+                    NodeFrame {
+                        t: [[cs, sn, 0.0], [-sn, cs, 0.0], [0.0, 0.0, 1.0]],
+                        n_free: rng.below(3),
+                        g: [
+                            rng.unit(),
+                            rng.unit(),
+                            if rng.below(2) == 0 { 0.0 } else { rng.unit() },
+                        ],
+                        owner: [None; 3],
+                    }
+                })
+            })
+            .collect();
+        let mut n_free: Vec<usize> = frames
+            .iter()
+            .map(|f| f.as_ref().map_or(3, |f| f.n_free))
+            .collect();
+        for f in n_free.iter_mut() {
+            if rng.below(10) == 0 {
+                *f = 0; // follows a remote load, or is fully held
+            }
+        }
+        let mut order: Vec<usize> = (0..n_nodes).collect();
+        for i in (1..n_nodes).rev() {
+            order.swap(i, rng.below(i + 1));
+        }
+        let (eq, n_own) = ordering::number_equations(&order, &n_free).expect("complete");
+        RandomModel {
+            conn,
+            nn,
+            frames,
+            eq,
+            n_own,
+        }
+    }
+
+    #[test]
+    fn the_pattern_from_the_node_graph_is_the_same() {
+        for seed in 1..=12 {
+            let nn = [4, 10, 3, 6][seed as usize % 4];
+            let n_nodes = 20 + 7 * seed as usize;
+            let m = random_model(seed, n_nodes, 3 * n_nodes / nn + 2, nn);
+            let mut rng = Lcg(seed + 100);
+            // Some remote-load equations after the own ones, joined to random equations.
+            let n_eq = m.n_own + 6 * (seed as usize % 3);
+            let mut extra = Vec::new();
+            for _ in 0..(seed as usize % 4) * 15 {
+                extra.push((rng.below(n_eq), rng.below(n_eq)));
+            }
+            extra.push((n_eq + 3, 0)); // out of range: left out, as before
+            let graph = NodeGraph::from_elements(&m.conn, m.nn, n_nodes);
+            let now = SymCsc::pattern(&graph, &m.eq, n_eq, &extra);
+            let before = SymCsc::pattern_reference(&m.conn, m.nn, n_nodes, &m.eq, n_eq, &extra);
+            assert_eq!(now.n, before.n);
+            assert_eq!(now.col_ptr, before.col_ptr, "seed {seed}");
+            assert_eq!(now.row_idx, before.row_idx, "seed {seed}");
+            assert_eq!(now.val.len(), before.val.len());
+        }
+    }
+
+    #[test]
+    fn scatter_adds_the_same_numbers_as_one_search_per_entry() {
+        for seed in 1..=10 {
+            let nn = [4, 10, 3][seed as usize % 3];
+            let n_nodes = 30 + 5 * seed as usize;
+            let m = random_model(seed, n_nodes, 4 * n_nodes / nn + 3, nn);
+            let graph = NodeGraph::from_elements(&m.conn, m.nn, n_nodes);
+            let mut now = SymCsc::pattern(&graph, &m.eq, m.n_own, &[]);
+            let mut before = SymCsc::pattern(&graph, &m.eq, m.n_own, &[]);
+            let (mut rhs_now, mut rhs_before) = (vec![0.0; m.n_own], vec![0.0; m.n_own]);
+            let nd = 3 * nn;
+            let mut rng = Lcg(seed + 7);
+            let mut kq = vec![0.0; nd * nd];
+            // Twice over every element, so entries get sums of several numbers.
+            for nodes in m.conn.chunks(nn).chain(m.conn.chunks(nn)) {
+                let mut ke = vec![0.0; nd * nd];
+                for a in 0..nd {
+                    for b in 0..=a {
+                        let v = rng.unit() * 1e3;
+                        ke[a * nd + b] = v;
+                        ke[b * nd + a] = v;
+                    }
+                }
+                scatter(
+                    nd,
+                    nodes,
+                    &ke,
+                    &m.frames,
+                    &m.eq,
+                    &mut now,
+                    &mut rhs_now,
+                    &mut kq,
+                )
+                .expect("in the pattern");
+                scatter_reference(
+                    nd,
+                    nodes,
+                    &ke,
+                    &m.frames,
+                    &m.eq,
+                    &mut before,
+                    &mut rhs_before,
+                    &mut kq,
+                )
+                .expect("in the pattern");
+            }
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&now.val), bits(&before.val), "seed {seed}");
+            assert_eq!(bits(&rhs_now), bits(&rhs_before), "seed {seed}");
+            assert!(now.val.iter().any(|&v| v != 0.0));
+        }
+    }
+
+    #[test]
+    fn scatter_refuses_an_entry_outside_the_pattern() {
+        let m = random_model(5, 30, 10, 4);
+        let graph = NodeGraph::from_elements(&m.conn, 4, 30);
+        let mut k = SymCsc::pattern(&graph, &m.eq, m.n_own, &[]);
+        // An element whose nodes share no element: some of its pairs are not in K.
+        let mut lonely = Vec::new();
+        'outer: for a in 0..30 {
+            for b in a + 1..30 {
+                let together = m.conn.chunks(4).any(|e| e.contains(&a) && e.contains(&b));
+                if !together && m.eq[3 * a].is_some() && m.eq[3 * b].is_some() {
+                    lonely = vec![a, b];
+                    break 'outer;
+                }
+            }
+        }
+        assert_eq!(lonely.len(), 2);
+        let ke = vec![1.0; 36];
+        let mut rhs = vec![0.0; m.n_own];
+        let mut kq = vec![0.0; 36];
+        assert!(scatter(6, &lonely, &ke, &m.frames, &m.eq, &mut k, &mut rhs, &mut kq).is_err());
+    }
+
     #[test]
     fn upper_pattern_is_the_transpose() {
         let (conn, _) = grid(3);
         let eq: Vec<Option<usize>> = (0..81).map(Some).collect();
-        let k = SymCsc::pattern(&conn, 8, 27, &eq, 81, &[]);
+        let k = SymCsc::pattern(&NodeGraph::from_elements(&conn, 8, 27), &eq, 81, &[]);
         let (ptr, idx) = k.upper_pattern();
         let mut lower = Vec::new();
         for c in 0..k.n {

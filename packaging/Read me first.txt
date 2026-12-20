@@ -1,0 +1,49 @@
+SimpleSim - read me first
+=========================
+
+SimpleSim is a simple, fast engineering analysis (FEA) program. You open a part, pick a
+material, add fixtures and loads, run, and see stress, displacement and factor of safety.
+
+HOW TO START
+  1. Unzip this folder to any place you can write to (for example your Documents folder).
+     Do not run SimpleSim from inside the zip file.
+  2. Double-click simplesim.exe.
+  3. On the Start page, open an example project. Each example is ready to run.
+  There is nothing to install. If Windows asks about an unknown program, choose
+  "More info", then "Run anyway".
+
+WHAT IS IN THIS FOLDER
+  simplesim.exe              The program.
+  simplesim-cli.exe          The same functions on the command line, for scripts.
+  simplesim-bridge.exe       Lets an AI program (for example Claude) talk to the open window.
+  examples\                  Example projects, and a sample part (bracket.step) to try.
+  gmsh\                      The Gmsh library that makes the mesh, with its licence and its
+                             source code (gmsh-<version>-source.tgz).
+  RELEASE-NOTES.md           What is new in this version.
+  CHANGELOG.md               The full list of changes.
+  THIRD-PARTY-LICENSES.txt   The licences of the libraries SimpleSim uses.
+  LICENSE                    The licence of SimpleSim (GNU GPL, version 2 or later).
+  Update SimpleSim.cmd       Updates this folder (see below).
+
+WHERE YOUR DATA IS
+  Your projects are the .ssim files you save. They are where you choose to put them.
+  Your settings, your own materials and the automatic recovery copies are NOT in this
+  folder. They are in your user folder: type %APPDATA%\SimpleSim in the address bar of
+  File Explorer. If SimpleSim stops by accident, it offers to restore the last recovery copy
+  the next time you start it.
+  Because of this, you can delete this folder, or replace it with a newer one, and keep
+  all your settings.
+
+HOW TO UPDATE
+  Close SimpleSim. Double-click "Update SimpleSim.cmd". It asks you:
+    1 = the newest release (tested; the best choice for most people)
+    2 = the latest build (newest changes, less tested)
+  It then downloads that version, asks you once more, and replaces the program files in
+  this folder. It only runs when you start it. SimpleSim itself never goes online: no
+  updates check, no data is sent. Only the update file connects to the internet, and only
+  when you double-click it.
+
+LICENCE AND SOURCE CODE
+  SimpleSim is free software under the GNU General Public License, version 2 or later.
+  Its source code is at https://github.com/jodonnell-me/SimpleSim
+  The source code of the Gmsh library is in the gmsh folder, as gmsh-<version>-source.tgz.

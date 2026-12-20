@@ -34,6 +34,8 @@ bytemuck = { version = "1", features = ["derive"] }
 faer = "0.24"
 rfd = "0.18"
 approx = "0.7"
+# 0.9.2 PDF report: owner OK 2026-12-20 (krilla, MIT OR Apache-2.0, and its helper crates).
+krilla = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

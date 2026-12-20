@@ -133,6 +133,11 @@ pub struct UiSettings {
     /// before 0.9.1 load as "not asked yet".
     #[serde(default)]
     pub profiles: crate::keys::profiles::Profiles,
+    /// The company logo (a PNG or JPEG file) for the title page of the PDF report. Personal:
+    /// it is the same for every project, so it is kept here and not in the project file.
+    /// Settings saved before 0.9.2 load with no logo.
+    #[serde(default)]
+    pub report_logo: Option<String>,
 }
 
 impl Default for UiSettings {
@@ -155,6 +160,7 @@ impl Default for UiSettings {
             smooth_view_changes: true,
 
             profiles: crate::keys::profiles::Profiles::default(),
+            report_logo: None,
         }
     }
 }

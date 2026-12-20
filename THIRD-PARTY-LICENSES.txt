@@ -94,6 +94,10 @@ arboard 3.7.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/1Password/arboard
 
+arrayref 0.3.9
+  Licence: BSD-2-Clause
+  Repository: https://github.com/droundy/arrayref
+
 arrayvec 0.7.9
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/bluss/arrayvec
@@ -165,6 +169,10 @@ atspi-common 0.13.0
 atspi-proxies 0.13.0
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/odilia-app/atspi
+
+base64 0.22.1
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/marshallpierce/rust-base64
 
 bit-set 0.10.0
   Licence: Apache-2.0 OR MIT
@@ -250,6 +258,10 @@ color 0.3.3
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/linebender/color
 
+color_quant 1.1.0
+  Licence: MIT
+  Repository: https://github.com/image-rs/color_quant.git
+
 concurrent-queue 2.5.0
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/smol-rs/concurrent-queue
@@ -269,6 +281,10 @@ core-graphics 0.23.2
 core-graphics-types 0.1.3
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/servo/core-foundation-rs
+
+core_maths 0.1.1
+  Licence: MIT
+  Repository: https://github.com/robertbastian/core_maths
 
 cpufeatures 0.2.17
   Licence: MIT OR Apache-2.0
@@ -494,6 +510,10 @@ flate2 1.1.11
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/rust-lang/flate2-rs
 
+float-cmp 0.9.0
+  Licence: MIT
+  Repository: https://github.com/mikedilger/float-cmp
+
 foldhash 0.1.5
   Licence: Zlib
   Repository: https://github.com/orlp/foldhash
@@ -501,6 +521,10 @@ foldhash 0.1.5
 foldhash 0.2.0
   Licence: Zlib
   Repository: https://github.com/orlp/foldhash
+
+font-types 0.11.3
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/googlefonts/fontations
 
 font-types 0.12.7
   Licence: MIT OR Apache-2.0
@@ -590,6 +614,10 @@ getrandom 0.4.4
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/rust-random/getrandom
 
+gif 0.14.2
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/image-rs/image-gif
+
 glam 0.34.3
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/bitshifter/glam-rs
@@ -646,6 +674,14 @@ image 0.25.10
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/image-rs/image
 
+image-webp 0.2.5
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/image-rs/image-webp
+
+imagesize 0.14.0
+  Licence: MIT
+  Repository: https://github.com/Roughsketch/imagesize
+
 indexmap 2.15.0
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/indexmap-rs/indexmap
@@ -685,6 +721,10 @@ js-sys 0.3.107
 khronos-egl 6.0.0
   Licence: MIT/Apache-2.0
   Repository: https://github.com/timothee-haudebourg/khronos-egl
+
+krilla 0.8.2
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/LaurenzV/krilla
 
 kurbo 0.13.1
   Licence: Apache-2.0 OR MIT
@@ -950,6 +990,10 @@ paste 1.0.15
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/dtolnay/paste
 
+pdf-writer 0.15.0
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/typst/pdf-writer
+
 peniko 0.6.1
   Licence: Apache-2.0 OR MIT
   Repository: https://github.com/linebender/peniko
@@ -1158,6 +1202,10 @@ rayon-core 1.13.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/rayon-rs/rayon
 
+read-fonts 0.39.2
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/googlefonts/fontations
+
 read-fonts 0.46.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/googlefonts/fontations
@@ -1217,6 +1265,14 @@ rustix 1.1.6
 rustversion 1.0.23
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/dtolnay/rustversion
+
+rustybuzz 0.20.1
+  Licence: MIT
+  Repository: https://github.com/harfbuzz/rustybuzz
+
+ryu 1.0.23
+  Licence: Apache-2.0 OR BSL-1.0
+  Repository: https://github.com/dtolnay/ryu
 
 same-file 1.0.6
   Licence: Unlicense/MIT
@@ -1290,6 +1346,10 @@ siphasher 1.0.5
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/jedisct1/rust-siphash
 
+skrifa 0.42.1
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/googlefonts/fontations
+
 skrifa 0.49.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/googlefonts/fontations
@@ -1342,6 +1402,14 @@ static_assertions 1.1.0
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/nvzqz/static-assertions-rs
 
+strict-num 0.1.1
+  Licence: MIT
+  Repository: https://github.com/RazrFalcon/strict-num
+
+subsetter 0.2.6
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/typst/subsetter
+
 syn 2.0.119
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/dtolnay/syn
@@ -1386,6 +1454,10 @@ tiff 0.11.3
   Licence: MIT
   Repository: https://github.com/image-rs/image-tiff
 
+tiny-skia-path 0.12.0
+  Licence: BSD-3-Clause
+  Repository: https://github.com/linebender/tiny-skia/tree/master/path
+
 tokio 1.54.2
   Licence: MIT
   Repository: https://github.com/tokio-rs/tokio
@@ -1426,6 +1498,10 @@ tree_magic_mini 3.2.2
   Licence: MIT
   Repository: https://github.com/mbrubeck/tree_magic/
 
+ttf-parser 0.25.1
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/harfbuzz/ttf-parser
+
 type-map 0.5.1
   Licence: MIT/Apache-2.0
   Repository: https://github.com/kardeiz/type-map
@@ -1446,6 +1522,14 @@ uds_windows 1.2.1
   Licence: MIT
   Repository: https://github.com/haraldh/rust_uds_windows
 
+unicode-bidi-mirroring 0.4.0
+  Licence: MIT/Apache-2.0
+  Repository: https://github.com/RazrFalcon/unicode-bidi-mirroring
+
+unicode-ccc 0.4.0
+  Licence: MIT/Apache-2.0
+  Repository: https://github.com/RazrFalcon/unicode-ccc
+
 unicode-general-category 1.1.0
   Licence: Apache-2.0
   Repository: https://github.com/yeslogic/unicode-general-category
@@ -1457,6 +1541,10 @@ unicode-ident 1.0.27
 unicode-properties 0.1.5
   Licence: (MIT OR Apache-2.0) AND Unicode-3.0
   Repository: https://github.com/unicode-rs/unicode-properties
+
+unicode-script 0.5.9
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/unicode-rs/unicode-script
 
 unicode-segmentation 1.14.0
   Licence: MIT OR Apache-2.0
@@ -1754,6 +1842,10 @@ wl-clipboard-rs 0.9.5
   Licence: MIT OR Apache-2.0
   Repository: https://github.com/YaLTeR/wl-clipboard-rs
 
+write-fonts 0.48.1
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/googlefonts/fontations
+
 x11-dl 2.21.0
   Licence: MIT
   Repository: https://github.com/AltF02/x11-rs.git
@@ -1777,6 +1869,10 @@ xkbcommon-dl 0.4.2
 xkeysym 0.2.1
   Licence: MIT OR Apache-2.0 OR Zlib
   Repository: https://github.com/notgull/xkeysym
+
+xmp-writer 0.3.4
+  Licence: MIT OR Apache-2.0
+  Repository: https://github.com/typst/xmp-writer
 
 yoke 0.8.4
   Licence: Unicode-3.0

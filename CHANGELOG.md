@@ -3,6 +3,18 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **PDF report (#307).** The new Report button in the top row (PDF icon) opens a window with
+  the title, author, company, notes, the plots to include (von Mises stress, displacement and
+  factor of safety are ticked) and an optional company logo (PNG or JPEG, remembered for every
+  project). "Save as PDF" writes a real PDF file: a title page, the set-up (part, material,
+  fixtures and loads, each with a picture), the mesh (type, counts, quality, the error
+  estimate when there is one, picture), the results (each ticked plot with its smallest and
+  largest value, drawn from the view you have now), the solve checks (pass or warning), the
+  design study table and graph, and your notes. The texts and ticks are saved with the
+  project and are undoable. `simplesim-cli report file.ssim out.pdf [--study name]`,
+  `simplesim --report out.pdf file.ssim` and the AI tool `write_report` make the same
+  report without a window (pictures drawn from the isometric view). New library: krilla
+  (MIT OR Apache-2.0) and its helper crates, listed in `THIRD-PARTY-LICENSES.txt`.
 - **Editors for load by equation, the centrifugal load and the cylindrical fixture (#304).**
   The Pressure editor and the new **Force per area** (in the Load menu) take a **formula**
   such as `0.1 + 0.02*z` as well as a number, in 3D and 2D. A typing mistake shows at once

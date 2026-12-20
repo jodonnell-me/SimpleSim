@@ -78,7 +78,7 @@ and the left tree's edge when it is a solid panel. Sizes are remembered per user
 - **Probe is always on** in results: click the model to read the value there.
 - After a run, the bottom status strip shows one solve-checks line ("Checks: all OK" or
   "Checks: ⚠ 1 warning"), in Simple and Advanced mode alike (one short line); hovering
-  lists each check (force balance, solver accuracy).
+  lists each check (force balance, moment balance, solver accuracy).
   A part that can move freely stops the run before solving, with a plain-English message
   such as "The part can slide in X — add a fixture or roller."
 - Simple mode, draft results: one small line "Draft mesh – approximate · Re-run at high

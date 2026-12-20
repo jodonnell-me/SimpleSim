@@ -108,6 +108,33 @@ date), now dash-dot (12, 4, 2, 4 points). Pictures: `docs/screenshots/m9-section
 tests_section_pins.rs` (needs Gmsh), `view3d` tests for the lines, the wireframe cut face and the
 axis.
 
+M9 #245 (moment balance check): `simplesim_core::run::SolveChecks::moment_balance:
+Option<MomentBalance>` (`reference`, `applied`, `reaction`, `scale`; `MomentBalance::imbalance()`
+= |applied + reaction| / scale), `SolveChecks::moment_ok()`, `MOMENT_BALANCE_LIMIT` = 1e-3 (as
+the force check); `all_ok()` includes it; `lines()` puts "✓ Moments balance (x %)" / "⚠ Moments do
+not balance (x % off). Check the loads that turn the part (torques, remote loads, bearing loads)
+and the supports." right after the unchanged force line (so a free-parts line is now 4th in 3D and
+plane 2D). Solver: `checks::MomentTerms`, `checks::moment_balance(terms, reference, plane)`,
+`checks::box_centre`. Reference = centre of the mesh bounding box (2D: of the 2D mesh, in its
+plane): every arm is at most half the part's diagonal wherever the part sits. Applied = nodal loads
+(all kinds incl. flexible remote) + rigid remote (p − c) × F + M; reaction = constrained-direction
+reactions (fixtures, rollers, hinges, prescribed movements, edge supports, the inertia-relief hold
+points) + spring forces (elastic supports, soft springs) + the inertia loads (they count with the
+reactions, as in the force check). Scale = Σ |r × f| over every term + |M| of rigid remote
+moments. Plane 2D: the moment about the section normal only, reported along the normal in world
+axes; axisymmetric: `None` (no line; ring loads have no moment about the axis). Not saved
+(`SolveChecks` is not in the project file), so no format change. The existing
+`SolvedFields::applied_moment`/`reaction_moment` (about the origin, 3D) are unchanged. Tests:
+`checks` unit tests (hand-worked bracket, a dropped reaction flagged, rigid remote term),
+`tests/moment_balance.rs` (cantilever F L, own weight W L / 2, tube torque / remote moment −T,
+remote cantilever F (L + d), a fixture left out of the sum flagged), the 2D tilted cantilever,
+`common::moments_balance` asserted in the existing tests of every load and support kind
+(imbalance < 1e-8), and `simplesim-bench/tests/moment_balance.rs` (Gmsh: `cantilever`,
+`torsion`, `torsion-remote`, `remote-cantilever`, Tet10 and Tet4, reaction moment vs statics to
+1e-6). Benchmarks and scoreboard unchanged (the check adds no value to the records). Open: the
+bench report does not record the moment imbalance (only the force balance), and the statics
+citation (Beer & Johnston) is from memory, to be checked.
+
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
 verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
 comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner

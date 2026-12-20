@@ -444,3 +444,23 @@ pub fn tube_faces(a: f64, b: f64) -> Vec<Face> {
         })
         .collect()
 }
+
+/// The moment balance check of a solve (issue #245): it was made, it passed, and its two
+/// sums cancel to 1e-8 of the moment scale (the solve meets its equations to about 1e-12;
+/// this bound is far below the check's own 0.1 % limit, so a missing load or reaction
+/// term would fail it). Returns the balance for value checks.
+pub fn moments_balance(
+    checks: &simplesim_core::run::SolveChecks,
+) -> simplesim_core::run::MomentBalance {
+    let m = checks
+        .moment_balance
+        .expect("the moment balance was checked");
+    assert!(checks.moment_ok(), "{m:?}");
+    assert!(
+        m.imbalance() < 1e-8,
+        "moment imbalance {:e}: {m:?}",
+        m.imbalance()
+    );
+    assert!(m.scale > 0.0, "{m:?}");
+    m
+}

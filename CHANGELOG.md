@@ -12,6 +12,12 @@ All notable user-visible changes. Newest first.
   and a searchable list of the third-party parts SimpleSim uses with their licences. The same
   list is the file `THIRD-PARTY-LICENSES.txt`. The window title now reads
   "SimpleSim 0.8.0 – Bracket.ssim" (version, then the file name; `*` for unsaved changes).
+- **Moment balance check.** After a run, the checks also say whether the moments balance:
+  "✓ Moments balance (0.000 %)", or a warning such as "⚠ Moments do not balance (1.000 % off).
+  Check the loads that turn the part (torques, remote loads, bearing loads) and the supports."
+  The moments are taken about the centre of the box around the part. 2D plane studies check the
+  turn in their plane; axisymmetric studies have no moment check (round loads cannot turn the
+  part). The "Forces balance" line is unchanged, and no result values change.
 - **Iso lines in 2D studies.** The Iso / clip panel of a 2D study now has **Lines at the
   level**: lines of equal value are drawn over the flat 2D result, at the level of the slider.
   The colours stay. If no place has the level, the panel says "No line at this level". The

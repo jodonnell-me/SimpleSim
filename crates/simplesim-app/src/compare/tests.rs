@@ -38,6 +38,7 @@ fn app_with_studies(n: usize) -> (SimpleSimApp, Vec<StudyId>) {
 fn results_on(project: &Project, study: StudyId, mesh: &Arc<FeMesh>, scale: f64) -> RunResults {
     let n = mesh.nodes.len();
     RunResults {
+        error_estimate: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: if mesh.is_2d() {

@@ -28,6 +28,7 @@ fn app_with_2d_results() -> SimpleSimApp {
         .map(|i| frame.stress_to_world([10.0 * i as f64, 0.0, 0.0, 0.0]))
         .collect();
     let results = RunResults {
+        error_estimate: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: Dimension::PlaneStress { thickness: 1.0 },

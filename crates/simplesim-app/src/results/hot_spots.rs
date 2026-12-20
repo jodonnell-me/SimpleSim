@@ -264,6 +264,7 @@ mod tests {
             .map(|i| [10.0 * i as f64, 0.0, 0.0])
             .collect();
         RunResults {
+            error_estimate: None,
             study: simplesim_core::StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),

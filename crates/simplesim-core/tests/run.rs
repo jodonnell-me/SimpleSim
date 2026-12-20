@@ -306,6 +306,7 @@ fn results(dimension: Dimension, frame: PlaneFrame, states: &[[f64; 4]]) -> RunR
     let mesh = two_tris(frame);
     let stress: Vec<[f64; 6]> = states.iter().map(|s| frame.stress_to_world(*s)).collect();
     RunResults {
+        error_estimate: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         study: StudyId(1),

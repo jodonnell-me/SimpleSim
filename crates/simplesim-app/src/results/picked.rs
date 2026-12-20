@@ -272,6 +272,7 @@ mod tests {
             [0.0, 0.0, 10.0],
         ];
         RunResults {
+            error_estimate: None,
             study: simplesim_core::StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),

@@ -38,6 +38,7 @@ fn axisymmetric_results(doc: &Document) -> RunResults {
         })
         .collect();
     RunResults {
+        error_estimate: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: Dimension::Axisymmetric,

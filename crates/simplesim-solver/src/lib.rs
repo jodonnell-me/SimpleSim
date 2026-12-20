@@ -11,6 +11,7 @@ mod constraints;
 mod coupling;
 mod element;
 mod element2d;
+pub mod error_estimate;
 pub mod free_parts;
 mod hinge;
 mod loads;
@@ -25,6 +26,7 @@ mod study;
 #[cfg(test)]
 mod tests2d;
 
+pub use error_estimate::{energy_error_against, error_estimate};
 pub use free_parts::solve_with_settings;
 pub use orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};

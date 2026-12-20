@@ -685,6 +685,7 @@ fn line_results(study: StudyId, von_mises: Vec<f64>) -> RunResults {
         .map(|i| [10.0 * i as f64, 0.0, 0.0])
         .collect();
     RunResults {
+        error_estimate: None,
         study,
         dimension: Dimension::Solid3d,
         inputs_hash: String::new(),

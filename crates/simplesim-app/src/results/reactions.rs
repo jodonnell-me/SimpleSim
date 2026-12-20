@@ -367,6 +367,7 @@ mod tests {
 
     fn run(reactions: Vec<FixtureReaction>, applied: Point, total: Point) -> RunResults {
         RunResults {
+            error_estimate: None,
             study: simplesim_core::StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),

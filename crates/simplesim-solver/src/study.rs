@@ -192,6 +192,24 @@ fn run_with(
     });
 
     let t1 = Instant::now();
+    let input = SolveInput {
+        mesh: &mesh,
+        material,
+        material_orientation: Some(&material_cell.orientation),
+        fixtures,
+        loads,
+        face_groups: &project.face_groups,
+        dimension: s.dimension,
+        edge_groups: &project.edge_groups,
+        part_faces: &part.faces,
+    };
+    let fields = crate::free_parts::solve_with_settings(&input, &s.solver_settings, control)?;
+    // A guide only, worked out from the solved fields; it changes none of them. It cannot
+    // fail once the solve has succeeded (same mesh, same material), but if it ever did,
+    // the results are still good, so they are kept without it.
+    let error_estimate = simplesim_core::timing::time("recover: error estimate", || {
+        crate::error_estimate::error_estimate(&input, &fields).ok()
+    });
     let SolvedFields {
         displacement,
         stress,
@@ -203,21 +221,7 @@ fn run_with(
         support_moments,
         checks,
         ..
-    } = crate::free_parts::solve_with_settings(
-        &SolveInput {
-            mesh: &mesh,
-            material,
-            material_orientation: Some(&material_cell.orientation),
-            fixtures,
-            loads,
-            face_groups: &project.face_groups,
-            dimension: s.dimension,
-            edge_groups: &project.edge_groups,
-            part_faces: &part.faces,
-        },
-        &s.solver_settings,
-        control,
-    )?;
+    } = fields;
     let solve_seconds = t1.elapsed().as_secs_f64();
     simplesim_core::timing::add("total: solve and stresses", solve_seconds);
     let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
@@ -259,5 +263,6 @@ fn run_with(
         checks,
         mesh_seconds,
         solve_seconds,
+        error_estimate,
     })
 }

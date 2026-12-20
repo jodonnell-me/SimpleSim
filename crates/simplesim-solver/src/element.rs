@@ -233,6 +233,22 @@ fn strain_at(nn: usize, x: &[Point; MAX_NN], l: &[f64; 4], u: &[f64; MAX_ND]) ->
     }))
 }
 
+/// The Jacobian determinant and the strain at volume coordinates `l` (as
+/// [`nodal_strain`], at any point); `None` for an inverted element.
+pub(crate) fn strain_with_det(
+    nn: usize,
+    x: &[Point; MAX_NN],
+    l: &[f64; 4],
+    u: &[f64; MAX_ND],
+) -> Option<(f64, [f64; 6])> {
+    let (det, g) = gradients(nn, x, l)?;
+    let b = b_matrix(nn, &g);
+    Some((
+        det,
+        std::array::from_fn(|r| (0..3 * nn).map(|c| b[r][c] * u[c]).sum()),
+    ))
+}
+
 /// σ = D ε.
 pub(crate) fn stress_from_strain(d: &Mat6, eps: &[f64; 6]) -> [f64; 6] {
     std::array::from_fn(|r| (0..6).map(|k| d[r][k] * eps[k]).sum())

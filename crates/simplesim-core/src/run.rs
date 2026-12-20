@@ -768,6 +768,10 @@ pub struct RunResults {
     pub mesh_seconds: f64,
     /// Time spent solving (s).
     pub solve_seconds: f64,
+    /// The Zienkiewicz–Zhu error estimate (where the mesh is too coarse), a guide that
+    /// changes no other result; see [`crate::error_estimate`]. `None` when it was not
+    /// worked out.
+    pub error_estimate: Option<crate::error_estimate::ErrorEstimate>,
 }
 
 impl RunResults {
@@ -1176,6 +1180,7 @@ mod tests {
     #[test]
     fn factor_of_safety() {
         let mut r = RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1204,6 +1209,7 @@ mod tests {
     #[allow(clippy::unwrap_used)]
     fn principal_tresca_and_fos_per_node() {
         let mut r = RunResults {
+            error_estimate: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

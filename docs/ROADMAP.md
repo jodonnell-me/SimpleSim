@@ -150,4 +150,8 @@ Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
 
 ### Later (no release yet)
 Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·
-thermal, then thermal stress (NAFEMS LE11) · nonlinear and contact · CFD (fluid flow).
+thermal, then thermal stress (NAFEMS LE11) · nonlinear and contact · **topology optimisation**
+(find the lightest shape that still carries the loads) · CFD (fluid flow).
+
+Owner decision 2026-12-20: topology optimisation is one of the most important items on this
+list and comes before CFD. Its place among the other "Later" items is not decided yet.

@@ -819,7 +819,6 @@ fn open_new(app: &mut SimpleSimApp, kind: StudyType) {
     let panel = SectionPanel::new(app.doc.project(), part, kind, bounds);
     app.status_note = format!("Pick the 2D shape ({})", kind.title());
     app.section.panel = Some(panel);
-    app.settings.tree_open = true;
 }
 
 /// Opens the panel for the shape of an existing study (double-click in the work tree).
@@ -839,7 +838,6 @@ pub fn open_edit(app: &mut SimpleSimApp, section: SectionId) {
     editors::close_for_panel(app);
     clear_edge_marks(app);
     app.section.panel = SectionPanel::edit(app.doc.project(), &study, bounds);
-    app.settings.tree_open = true;
 }
 
 /// Adds a 3D study for the shown part (New study ▾ → Static (3D)), as one undo step.

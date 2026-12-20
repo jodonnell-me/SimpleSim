@@ -81,10 +81,6 @@ pub struct UiSettings {
     pub dark: bool,
     /// Simple or Advanced.
     pub mode: UiMode,
-    /// Whether the solid work tree panel is open.
-    pub tree_open: bool,
-    /// Width of the solid work tree panel (points).
-    pub tree_width: f32,
     /// Width of the right panel (points).
     pub right_width: f32,
     /// Height of the study manager (points).
@@ -144,8 +140,6 @@ impl Default for UiSettings {
         Self {
             dark: false,
             mode: UiMode::Simple,
-            tree_open: true,
-            tree_width: 260.0,
             right_width: 320.0,
             study_height: 240.0,
             color_map: ColorMap::default(),
@@ -198,7 +192,6 @@ impl UiSettings {
 
     /// Keeps panel sizes inside sensible limits, so a bad saved value cannot hide a panel.
     pub fn clamped(mut self) -> Self {
-        self.tree_width = self.tree_width.clamp(180.0, 480.0);
         self.right_width = self.right_width.clamp(220.0, 640.0);
         self.study_height = self.study_height.clamp(90.0, 400.0);
         self.study_zoom = if self.study_zoom.is_finite() {
@@ -233,6 +226,16 @@ mod tests {
         assert!(s.dark);
         let text = serde_json::to_string(&UiSettings::default()).unwrap();
         assert!(!text.contains("tree_style"));
+    }
+
+    #[test]
+    fn old_files_with_tree_open_and_tree_width_still_load() {
+        let old = r#"{"dark":true,"mode":"Simple","tree_open":false,"tree_width":300.0,
+            "right_width":320.0,"study_height":240.0}"#;
+        let s: UiSettings = serde_json::from_str(old).unwrap();
+        assert!(s.dark);
+        let text = serde_json::to_string(&UiSettings::default()).unwrap();
+        assert!(!text.contains("tree_open") && !text.contains("tree_width"));
     }
 
     /// A memory stand-in for the file eframe saves settings in.
@@ -458,12 +461,10 @@ mod tests {
         let s = UiSettings {
             right_width: 10.0,
             study_height: 9000.0,
-            tree_width: 1.0,
             ..UiSettings::default()
         }
         .clamped();
         assert_eq!(s.right_width, 220.0);
         assert_eq!(s.study_height, 400.0);
-        assert_eq!(s.tree_width, 180.0);
     }
 }

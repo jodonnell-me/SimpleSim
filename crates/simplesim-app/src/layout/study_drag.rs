@@ -450,12 +450,10 @@ pub fn open_cell(app: &mut SimpleSimApp, study: StudyId, cell: Option<CellKind>)
         Some(CellKind::Geometry) => match s.section {
             Some(section) => editors::edit_item(app, section.0),
             None => {
-                app.settings.tree_open = true;
                 app.status_note = "The part is shown in the 3D view".into();
             }
         },
         Some(kind @ (CellKind::Fixtures | CellKind::Loads)) => {
-            app.settings.tree_open = true;
             let project = app.doc.project();
             let ids: Vec<u64> = if kind == CellKind::Fixtures {
                 project

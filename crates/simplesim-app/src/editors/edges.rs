@@ -1179,7 +1179,6 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) -> bool {
     if let Some(group) = project.edge_group(EdgeGroupId(id)) {
         let editor = EdgeEditor::Group(EdgeGroupEditor::edit(group));
         app.setup.editor = Some(Editor::Edge(editor));
-        app.settings.tree_open = true;
         return true;
     }
     let Some(study) = app.doc.active_study() else {
@@ -1208,7 +1207,6 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) -> bool {
     match editor {
         Some(editor) => {
             app.setup.editor = Some(Editor::Edge(editor));
-            app.settings.tree_open = true;
         }
         None => app.status_note = "This item is changed in a later version".into(),
     }

@@ -168,7 +168,6 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
     }
     app.setup.close_editor();
     app.measure.open = true;
-    app.settings.tree_open = true;
     app.status_note = "Click faces, edges or corners to measure them".into();
     true
 }

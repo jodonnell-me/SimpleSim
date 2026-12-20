@@ -703,7 +703,6 @@ fn open(app: &mut SimpleSimApp, make: impl FnOnce(&Project, &Study) -> Editor) {
     section::close_panel(app);
     app.setup.editor = Some(editor);
     app.setup.idle_selection.clear();
-    app.settings.tree_open = true;
 }
 
 /// Opens a new editor with one face already picked (the face menu's "here" entries).
@@ -888,7 +887,6 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
     }
     if let Some(group) = app.doc.project().face_group(FaceGroupId(id)) {
         app.setup.editor = Some(Editor::FaceGroup(FaceGroupEditor::edit(group)));
-        app.settings.tree_open = true;
         return;
     }
     let Some(study) = app.doc.active_study() else {
@@ -917,7 +915,6 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
     match editor {
         Some(editor) => {
             app.setup.editor = Some(editor);
-            app.settings.tree_open = true;
         }
         None => app.status_note = "This item is changed in a later version".into(),
     }

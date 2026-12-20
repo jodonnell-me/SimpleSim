@@ -1,26 +1,45 @@
-//! Reading a design study's table: column names with units, value texts, the pass rule
-//! and the CSV export. Shared by the app, the command line and MCP.
+//! Reading a design study's table: column names with units, value texts, the pass rule,
+//! the out-of-date check and the CSV export. Shared by the app, the command line and MCP.
 //!
-//! Units are the internal ones (mm, N, MPa); the CSV header says so.
+//! Everything stored is in internal units (mm, N, MPa). Texts for people take the
+//! project's [`DisplayUnits`]: numbers are converted for showing and the units are named
+//! in the headings (CLAUDE.md rule 4).
 
 use crate::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, FixtureField, LoadField, RowState,
 };
 use crate::model::{LoadKind, Project};
-use crate::run::RunResults;
+use crate::run::{RunResults, study_inputs_hash};
+use crate::units::{DisplayUnits, Quantity};
 
-/// A design row passes when its smallest factor of safety is at least this (1.0 means
-/// the material just reaches its yield strength).
+/// A design row passes when its smallest von Mises factor of safety (yield strength divided
+/// by von Mises stress) is at least this.
 pub const PASS_FACTOR_OF_SAFETY: f64 = 1.0;
+
+/// Shown over a table whose runs were made before the study changed.
+pub const OUT_OF_DATE: &str = "These results are from before a change \u{2014} run again";
+
+/// What kind of number the varied setting is, for conversion to display units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParamKind {
+    /// A quantity the display units convert.
+    Quantity(Quantity),
+    /// A spring stiffness per area (stress per length).
+    Stiffness,
+    /// A number with its own unit that display units do not change (g, rpm, degrees).
+    Plain(&'static str),
+    /// A material (no number).
+    Material,
+}
 
 /// One number of a table row that can be drawn in the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesignColumn {
-    /// Largest von Mises stress (MPa).
+    /// Largest von Mises stress.
     MaxVonMises,
-    /// Largest displacement (mm).
+    /// Largest displacement.
     MaxDisplacement,
-    /// Smallest factor of safety.
+    /// Smallest von Mises factor of safety.
     MinFactorOfSafety,
 }
 
@@ -32,16 +51,20 @@ impl DesignColumn {
         Self::MinFactorOfSafety,
     ];
 
-    /// Plain-English name with the unit.
-    pub fn label(self) -> &'static str {
+    /// Plain-English name with the unit in `units`.
+    pub fn label(self, units: DisplayUnits) -> String {
         match self {
-            Self::MaxVonMises => "Max von Mises (MPa)",
-            Self::MaxDisplacement => "Max displacement (mm)",
-            Self::MinFactorOfSafety => "Min factor of safety",
+            Self::MaxVonMises => {
+                format!("Max von Mises ({})", units.unit_label(Quantity::Stress))
+            }
+            Self::MaxDisplacement => {
+                format!("Max displacement ({})", units.unit_label(Quantity::Length))
+            }
+            Self::MinFactorOfSafety => "Min factor of safety (von Mises)".into(),
         }
     }
 
-    /// The number in `row`, if the run is done.
+    /// The internal number in `row`, if the run is done.
     pub fn of(self, row: &DesignRow) -> Option<f64> {
         match self {
             Self::MaxVonMises => row.max_von_mises,
@@ -49,12 +72,23 @@ impl DesignColumn {
             Self::MinFactorOfSafety => row.min_factor_of_safety,
         }
     }
+
+    /// The number in `row` in display units.
+    pub fn display(self, row: &DesignRow, units: DisplayUnits) -> Option<f64> {
+        let v = self.of(row)?;
+        Some(match self {
+            Self::MaxVonMises => units.to_display(Quantity::Stress, v),
+            Self::MaxDisplacement => units.to_display(Quantity::Length, v),
+            Self::MinFactorOfSafety => v,
+        })
+    }
 }
 
 /// The numbers of a finished run as a `Done` row for `value`. The factor of safety is
-/// yield strength / von Mises stress (the same as the results summary); a row passes
-/// when its smallest factor of safety is at least [`PASS_FACTOR_OF_SAFETY`]. A material
-/// without a yield strength gives no factor of safety and no pass or fail.
+/// yield strength / von Mises stress (the same as the results summary); a row passes when
+/// its smallest factor of safety is at least [`PASS_FACTOR_OF_SAFETY`]. A material without
+/// a yield strength gives no factor of safety and no pass or fail. The row has no
+/// fingerprint yet (the runner sets it).
 pub fn done_row(value: DesignValue, results: &RunResults) -> DesignRow {
     let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
     let min_fos = results
@@ -69,6 +103,7 @@ pub fn done_row(value: DesignValue, results: &RunResults) -> DesignRow {
         max_displacement: Some(max(&results.displacement_magnitude())),
         min_factor_of_safety: min_fos.filter(|f| f.is_finite()),
         pass,
+        inputs_hash: None,
     }
 }
 
@@ -90,24 +125,149 @@ pub fn cancelled_row(value: DesignValue) -> DesignRow {
     }
 }
 
-/// "12.5" for a number (no trailing zeros), the material's name for a material.
-pub fn value_text(project: &Project, value: &DesignValue) -> String {
+/// The fingerprint the runs of `ds` are made from now: the base study's inputs as they are
+/// in `project` (before any value is applied), see [`study_inputs_hash`].
+pub fn current_inputs_hash(project: &Project, ds: &DesignStudy) -> Option<String> {
+    study_inputs_hash(project, ds.study)
+}
+
+/// True when a finished row of `ds` was made from other inputs than the base study has
+/// now, or has no fingerprint (a file from before format 8). Such a table must not be
+/// shown as current: the study changed after the runs.
+pub fn is_out_of_date(project: &Project, ds: &DesignStudy) -> bool {
+    let now = current_inputs_hash(project, ds);
+    ds.table
+        .iter()
+        .filter(|r| r.state == RowState::Done)
+        .any(|r| r.inputs_hash.is_none() || r.inputs_hash != now)
+}
+
+/// What kind of number the setting of `ds` is.
+pub fn param_kind(project: &Project, ds: &DesignStudy) -> ParamKind {
+    param_kind_of(project, ds.study, &ds.parameter)
+}
+
+/// What kind of number `parameter` of `study` is.
+pub fn param_kind_of(
+    project: &Project,
+    study: crate::ids::StudyId,
+    parameter: &DesignParameter,
+) -> ParamKind {
+    match parameter {
+        DesignParameter::Material => ParamKind::Material,
+        DesignParameter::MeshSize => ParamKind::Quantity(Quantity::Length),
+        DesignParameter::Fixture { field, .. } => match field {
+            FixtureField::X | FixtureField::Y | FixtureField::Z => {
+                ParamKind::Quantity(Quantity::Length)
+            }
+            FixtureField::Radial | FixtureField::Axial => ParamKind::Quantity(Quantity::Length),
+            FixtureField::Stiffness => ParamKind::Stiffness,
+            FixtureField::Tangential => ParamKind::Plain("deg"),
+        },
+        DesignParameter::Load { load, field } => {
+            if *field == LoadField::AngularAcceleration {
+                return ParamKind::Plain("rad/s\u{b2}");
+            }
+            let kind = project.study(study).and_then(|s| {
+                project
+                    .load_cell(s.load_cell)
+                    .and_then(|c| c.loads.iter().find(|l| l.id == *load))
+                    .map(|l| &l.kind)
+            });
+            match kind {
+                Some(LoadKind::Force { .. })
+                | Some(LoadKind::Bearing { .. })
+                | Some(LoadKind::Remote { .. }) => ParamKind::Quantity(Quantity::Force),
+                Some(LoadKind::Pressure { .. }) | Some(LoadKind::ForcePerArea { .. }) => {
+                    ParamKind::Quantity(Quantity::Stress)
+                }
+                Some(LoadKind::Torque { .. }) => ParamKind::Quantity(Quantity::Moment),
+                Some(LoadKind::Gravity { .. }) => ParamKind::Plain("g"),
+                Some(LoadKind::Centrifugal { .. }) => ParamKind::Plain("rpm"),
+                None => ParamKind::Plain(""),
+            }
+        }
+    }
+}
+
+/// Internal value to display units.
+pub fn to_display(units: DisplayUnits, kind: ParamKind, v: f64) -> f64 {
+    match kind {
+        ParamKind::Quantity(q) => units.to_display(q, v),
+        ParamKind::Stiffness => {
+            v * units.to_display(Quantity::Stress, 1.0) / units.to_display(Quantity::Length, 1.0)
+        }
+        ParamKind::Plain(_) | ParamKind::Material => v,
+    }
+}
+
+/// Value typed in display units to internal units.
+pub fn from_display(units: DisplayUnits, kind: ParamKind, v: f64) -> f64 {
+    match kind {
+        ParamKind::Quantity(q) => units.from_display(q, v),
+        ParamKind::Stiffness => {
+            v * units.to_display(Quantity::Length, 1.0) / units.to_display(Quantity::Stress, 1.0)
+        }
+        ParamKind::Plain(_) | ParamKind::Material => v,
+    }
+}
+
+/// The unit label of a kind of number in `units` (empty for a material).
+pub fn kind_unit(units: DisplayUnits, kind: ParamKind) -> String {
+    match kind {
+        ParamKind::Quantity(q) => units.unit_label(q).to_string(),
+        ParamKind::Stiffness => format!(
+            "{}/{}",
+            units.unit_label(Quantity::Stress),
+            units.unit_label(Quantity::Length)
+        ),
+        ParamKind::Plain(u) => u.to_string(),
+        ParamKind::Material => String::new(),
+    }
+}
+
+/// The unit of the varied number in `units`; empty for a material.
+pub fn parameter_unit(project: &Project, ds: &DesignStudy, units: DisplayUnits) -> String {
+    kind_unit(units, param_kind(project, ds))
+}
+
+/// A varied value as text in display units; a material by name.
+pub fn value_text(
+    project: &Project,
+    ds: &DesignStudy,
+    value: &DesignValue,
+    units: DisplayUnits,
+) -> String {
     match value {
-        DesignValue::Number { value } => number_text(*value),
+        DesignValue::Number { value } => {
+            number_text(to_display(units, param_kind(project, ds), *value))
+        }
         DesignValue::Material { material } => project
             .material(*material)
             .map_or_else(|| format!("material {material}"), |m| m.name.clone()),
     }
 }
 
-/// A number with up to 6 decimals and no trailing zeros.
+/// A number with 9 significant figures at most and no trailing zeros.
 pub fn number_text(v: f64) -> String {
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if v == 0.0 || !v.is_finite() {
+        return if v.is_finite() {
+            "0".into()
+        } else {
+            format!("{v}")
+        };
+    }
+    let decimals = (8 - v.abs().log10().floor() as i32).clamp(0, 20) as usize;
+    let s = format!("{v:.decimals$}");
+    let s = if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    };
     if s == "-0" || s.is_empty() {
         "0".into()
     } else {
-        s.into()
+        s
     }
 }
 
@@ -117,7 +277,7 @@ pub fn short_text(v: f64) -> String {
     if v == 0.0 || !v.is_finite() {
         return number_text(v);
     }
-    let decimals = (3 - v.abs().log10().floor() as i32).clamp(0, 8) as usize;
+    let decimals = (3 - v.abs().log10().floor() as i32).clamp(0, 12) as usize;
     let s = format!("{v:.decimals$}");
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -126,45 +286,10 @@ pub fn short_text(v: f64) -> String {
     }
 }
 
-/// The unit of the varied number ("N", "MPa", "mm", ...); empty for a material.
-pub fn parameter_unit(project: &Project, ds: &DesignStudy) -> &'static str {
-    match &ds.parameter {
-        DesignParameter::Material => "",
-        DesignParameter::MeshSize => "mm",
-        DesignParameter::Fixture { field, .. } => match field {
-            FixtureField::X | FixtureField::Y | FixtureField::Z => "mm",
-            FixtureField::Stiffness => "N/mm\u{b3}",
-            FixtureField::Radial | FixtureField::Axial => "mm",
-            FixtureField::Tangential => "deg",
-        },
-        DesignParameter::Load { load, field } => {
-            if *field == LoadField::AngularAcceleration {
-                return "rad/s\u{b2}";
-            }
-            let kind = project.study(ds.study).and_then(|s| {
-                project
-                    .load_cell(s.load_cell)
-                    .and_then(|c| c.loads.iter().find(|l| l.id == *load))
-                    .map(|l| &l.kind)
-            });
-            match kind {
-                Some(LoadKind::Force { .. })
-                | Some(LoadKind::Bearing { .. })
-                | Some(LoadKind::Remote { .. }) => "N",
-                Some(LoadKind::Pressure { .. }) | Some(LoadKind::ForcePerArea { .. }) => "MPa",
-                Some(LoadKind::Torque { .. }) => "N\u{b7}mm",
-                Some(LoadKind::Gravity { .. }) => "g",
-                Some(LoadKind::Centrifugal { .. }) => "rpm",
-                None => "",
-            }
-        }
-    }
-}
-
-/// The name of the varied setting for a column heading and the graph axis: "Load 'Pull'
-/// size (N)", "Material", "Mesh size (mm)".
-pub fn parameter_label(project: &Project, ds: &DesignStudy) -> String {
-    let unit = parameter_unit(project, ds);
+/// The name of the varied setting for a column heading and the graph axis, with its unit
+/// in `units`: "Load 'Pull' size (lbf)", "Material", "Mesh size (in)".
+pub fn parameter_label(project: &Project, ds: &DesignStudy, units: DisplayUnits) -> String {
+    let unit = parameter_unit(project, ds, units);
     let with_unit = |name: String| {
         if unit.is_empty() {
             name
@@ -209,6 +334,9 @@ pub fn parameter_label(project: &Project, ds: &DesignStudy) -> String {
     }
 }
 
+/// The heading of the pass column.
+pub const PASS_HEADING: &str = "Pass (von Mises)";
+
 /// "Done", "Failed: ...", "Cancelled" or "Not run" for a row.
 pub fn state_text(row: &DesignRow) -> String {
     match &row.state {
@@ -237,17 +365,19 @@ fn csv_field(text: &str) -> String {
     }
 }
 
-/// The table as plain CSV: a header row with units, then one line per run. Units are mm,
-/// N and MPa. A number a row does not have is left empty.
-pub fn to_csv(project: &Project, ds: &DesignStudy) -> String {
+/// The table as plain CSV in `units`: a header row with units, then one line per run. A
+/// number a row does not have is left empty. When the table is out of date
+/// ([`is_out_of_date`]) every finished row's State says "Done (out of date)".
+pub fn to_csv(project: &Project, ds: &DesignStudy, units: DisplayUnits) -> String {
+    let stale = is_out_of_date(project, ds);
     let mut out = String::new();
     let head = [
         "Run".to_string(),
-        parameter_label(project, ds),
-        DesignColumn::MaxVonMises.label().to_string(),
-        DesignColumn::MaxDisplacement.label().to_string(),
-        DesignColumn::MinFactorOfSafety.label().to_string(),
-        "Pass".to_string(),
+        parameter_label(project, ds, units),
+        DesignColumn::MaxVonMises.label(units),
+        DesignColumn::MaxDisplacement.label(units),
+        DesignColumn::MinFactorOfSafety.label(units),
+        PASS_HEADING.to_string(),
         "State".to_string(),
     ];
     out.push_str(
@@ -259,15 +389,19 @@ pub fn to_csv(project: &Project, ds: &DesignStudy) -> String {
     );
     out.push('\n');
     for (i, row) in ds.table.iter().enumerate() {
-        let cell = |v: Option<f64>| v.map_or_else(String::new, number_text);
+        let cell = |c: DesignColumn| c.display(row, units).map_or_else(String::new, number_text);
+        let mut state = state_text(row);
+        if stale && row.state == RowState::Done {
+            state.push_str(" (out of date)");
+        }
         let fields = [
             (i + 1).to_string(),
-            csv_field(&value_text(project, &row.value)),
-            cell(row.max_von_mises),
-            cell(row.max_displacement),
-            cell(row.min_factor_of_safety),
+            csv_field(&value_text(project, ds, &row.value, units)),
+            cell(DesignColumn::MaxVonMises),
+            cell(DesignColumn::MaxDisplacement),
+            cell(DesignColumn::MinFactorOfSafety),
             pass_text(row).to_string(),
-            csv_field(&state_text(row)),
+            csv_field(&state),
         ];
         out.push_str(&fields.join(","));
         out.push('\n');
@@ -295,25 +429,70 @@ mod tests {
         }
     }
 
+    fn done(value: f64) -> DesignRow {
+        let mut r = DesignRow::not_run(DesignValue::Number { value });
+        r.state = RowState::Done;
+        r.max_von_mises = Some(123.456);
+        r.max_displacement = Some(0.5);
+        r.min_factor_of_safety = Some(2.0);
+        r.pass = Some(true);
+        r
+    }
+
     #[test]
     fn csv_has_a_header_with_units_and_one_line_per_run() {
-        let mut done = DesignRow::not_run(DesignValue::Number { value: 4.0 });
-        done.state = RowState::Done;
-        done.max_von_mises = Some(123.456);
-        done.max_displacement = Some(0.5);
-        done.min_factor_of_safety = Some(2.0);
-        done.pass = Some(true);
         let failed = failed_row(DesignValue::Number { value: 2.0 }, "Bad, \"mesh\"");
-        let ds = study_with(vec![done, failed]);
-        let csv = to_csv(&Project::new("T"), &ds);
+        let ds = study_with(vec![done(4.0), failed]);
+        let csv = to_csv(&Project::new("T"), &ds, DisplayUnits::MmNMpa);
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(
             lines[0],
-            "Run,Mesh size (mm),Max von Mises (MPa),Max displacement (mm),Min factor of safety,Pass,State"
+            "Run,Mesh size (mm),Max von Mises (MPa),Max displacement (mm),Min factor of safety (von Mises),Pass (von Mises),State"
         );
-        assert_eq!(lines[1], "1,4,123.456,0.5,2,Pass,Done");
+        // The study does not exist, so the table cannot be current: Done rows say so.
+        assert_eq!(lines[1], "1,4,123.456,0.5,2,Pass,Done (out of date)");
         assert_eq!(lines[2], "2,2,,,,,\"Failed: Bad, \"\"mesh\"\"\"");
         assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn csv_is_in_display_units() {
+        let ds = study_with(vec![done(25.4)]);
+        let csv = to_csv(&Project::new("T"), &ds, DisplayUnits::Ips);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert!(
+            lines[0].starts_with("Run,Mesh size (in),Max von Mises (psi),Max displacement (in),"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[1].starts_with("1,1,"), "{}", lines[1]);
+        let cols: Vec<&str> = lines[1].split(',').collect();
+        // 123.456 MPa = 17905.9... psi; 0.5 mm = 0.019685 in.
+        assert!(
+            (cols[2].parse::<f64>().unwrap() - 17905.86).abs() < 0.1,
+            "{cols:?}"
+        );
+        assert!(
+            (cols[3].parse::<f64>().unwrap() - 0.0196850394).abs() < 1e-8,
+            "{cols:?}"
+        );
+    }
+
+    #[test]
+    fn typed_values_convert_back_to_internal_units() {
+        for units in [DisplayUnits::MmNMpa, DisplayUnits::Ips, DisplayUnits::Si] {
+            for kind in [
+                ParamKind::Quantity(Quantity::Force),
+                ParamKind::Quantity(Quantity::Length),
+                ParamKind::Stiffness,
+                ParamKind::Plain("rpm"),
+            ] {
+                let there = to_display(units, kind, 37.5);
+                let back = from_display(units, kind, there);
+                assert!((back - 37.5).abs() < 1e-9, "{units:?} {kind:?}");
+            }
+        }
+        assert_eq!(kind_unit(DisplayUnits::Ips, ParamKind::Stiffness), "psi/in");
     }
 
     #[test]
@@ -326,9 +505,11 @@ mod tests {
     }
 
     #[test]
-    fn numbers_have_no_trailing_zeros() {
+    fn numbers_have_no_trailing_zeros_and_keep_small_digits() {
         assert_eq!(number_text(2.5), "2.5");
         assert_eq!(number_text(100.0), "100");
         assert_eq!(number_text(-0.0), "0");
+        assert_eq!(number_text(0.000007394123), "0.000007394123");
+        assert_eq!(number_text(54844229.3), "54844229.3");
     }
 }

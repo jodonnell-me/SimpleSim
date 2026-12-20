@@ -1,12 +1,12 @@
 //! The Design study window: set-up, Run / Cancel, the table, the graph.
 
 use egui::{Button, ComboBox, Context, Grid, RichText, ScrollArea, Sense, Ui, Window, vec2};
+use simplesim_core::DesignStudyId;
 use simplesim_core::design::{self, DesignParameter, DesignValues, RowState};
 use simplesim_core::design_table::{
-    DesignColumn, PASS_FACTOR_OF_SAFETY, number_text, parameter_label, pass_text, short_text,
-    state_text, value_text,
+    self, DesignColumn, PASS_HEADING, kind_unit, number_text, param_kind_of, parameter_label,
+    pass_text, short_text, state_text, to_display, value_text,
 };
-use simplesim_core::{DesignStudyId, Project};
 
 use super::form::{self, Form, ValueMode};
 use super::graph;
@@ -15,8 +15,8 @@ use crate::app::SimpleSimApp;
 /// Name of the window.
 pub const TITLE: &str = "Design study";
 /// The rule for Pass, shown in the window.
-pub const PASS_RULE: &str = "Pass means the smallest factor of safety is at least 1 \
-    (yield strength divided by von Mises stress). Values and results are in mm, N and MPa.";
+pub const PASS_RULE: &str = "Pass means the smallest von Mises factor of safety \
+    (yield strength divided by von Mises stress) is at least 1.";
 
 /// Draws the window while it is open.
 pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
@@ -104,7 +104,7 @@ fn header(app: &mut SimpleSimApp, ui: &mut Ui) {
                 .selected
                 .and_then(|id| app.doc.project().design_study(id))
         {
-            app.design.form = Some(Form::from_design(ds));
+            app.design.form = Some(Form::from_design(app.doc.project(), ds));
             app.design.form_error = None;
         }
         if ui
@@ -212,11 +212,12 @@ fn form_ui(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         }
     } else {
-        let unit = form
-            .parameter
-            .as_ref()
-            .map(|p| unit_of(&project, form, p))
-            .unwrap_or_default();
+        let unit = match (&form.parameter, form.study) {
+            (Some(p), Some(study)) => {
+                kind_unit(project.display_units, param_kind_of(&project, study, p))
+            }
+            _ => String::new(),
+        };
         ui.horizontal(|ui| {
             ui.selectable_value(&mut form.mode, ValueMode::Range, "From / to / steps");
             ui.selectable_value(&mut form.mode, ValueMode::List, "A list of values");
@@ -266,24 +267,6 @@ fn form_ui(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
 }
 
-/// The unit of the setting in the form (for the hint).
-fn unit_of(project: &Project, form: &Form, parameter: &DesignParameter) -> &'static str {
-    match (&form.study, &form.id) {
-        (Some(study), _) => {
-            let ds = design::DesignStudy {
-                id: DesignStudyId(0),
-                name: String::new(),
-                study: *study,
-                parameter: parameter.clone(),
-                values: DesignValues::List { values: vec![] },
-                table: vec![],
-            };
-            simplesim_core::design_table::parameter_unit(project, &ds)
-        }
-        _ => "",
-    }
-}
-
 fn summary(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     let project = app.doc.project();
     let Some(ds) = project.design_study(id) else {
@@ -292,17 +275,16 @@ fn summary(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     let study = project
         .study(ds.study)
         .map_or("(gone)".to_string(), |s| s.name.clone());
+    let units = project.display_units;
+    let kind = param_kind_of(project, ds.study, &ds.parameter);
+    let shown = |v: f64| number_text(to_display(units, kind, v));
     let values = match &ds.values {
         DesignValues::Range { from, to, steps } => {
-            format!(
-                "{} to {} in {steps} runs",
-                number_text(*from),
-                number_text(*to)
-            )
+            format!("{} to {} in {steps} runs", shown(*from), shown(*to))
         }
         DesignValues::List { values } => values
             .iter()
-            .map(|v| number_text(*v))
+            .map(|v| shown(*v))
             .collect::<Vec<_>>()
             .join(", "),
         DesignValues::Materials { materials } => materials
@@ -313,12 +295,15 @@ fn summary(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     };
     ui.label(format!(
         "Study '{study}': {} - {values}",
-        parameter_label(project, ds)
+        parameter_label(project, ds, units)
     ));
     let warnings = design::warnings(project, ds);
     let attention = crate::layout::attention_color(app.settings.dark);
     for w in warnings {
         ui.colored_label(attention, w);
+    }
+    if design_table::is_out_of_date(project, ds) {
+        ui.colored_label(attention, RichText::new(design_table::OUT_OF_DATE).strong());
     }
     ui.weak(PASS_RULE);
 }
@@ -360,6 +345,9 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
         return;
     };
     let busy = app.design.is_running();
+    let units = project.display_units;
+    // Rows from before a change are greyed and cannot be shown or compared.
+    let stale = design_table::is_out_of_date(&project, ds);
     let mut show_row = None;
     ui.add_space(4.0);
     Grid::new("design_table")
@@ -370,11 +358,11 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
             for h in [
                 "Compare",
                 "Run",
-                &parameter_label(&project, ds),
-                DesignColumn::MaxVonMises.label(),
-                DesignColumn::MaxDisplacement.label(),
-                DesignColumn::MinFactorOfSafety.label(),
-                "Pass",
+                &parameter_label(&project, ds, units),
+                &DesignColumn::MaxVonMises.label(units),
+                &DesignColumn::MaxDisplacement.label(units),
+                &DesignColumn::MinFactorOfSafety.label(units),
+                PASS_HEADING,
             ] {
                 ui.label(RichText::new(h).strong());
             }
@@ -383,7 +371,10 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 let done = row.state == RowState::Done;
                 let mut on = app.design.chosen.contains(&i);
                 if ui
-                    .add_enabled(done && !busy, egui::Checkbox::without_text(&mut on))
+                    .add_enabled(
+                        done && !busy && !stale,
+                        egui::Checkbox::without_text(&mut on),
+                    )
                     .changed()
                 {
                     if on {
@@ -394,26 +385,40 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 }
                 let viewing = app.design.viewing == Some((id, i));
                 let label = ui.add_enabled(
-                    !busy,
+                    !busy && !stale,
                     egui::Button::selectable(viewing, format!("{}", i + 1)).sense(Sense::click()),
                 );
                 if label.clicked() {
                     show_row = Some(i);
                 }
-                ui.label(value_text(&project, &row.value));
-                let cell = |v: Option<f64>| v.map_or("-".to_string(), short_text);
-                ui.label(cell(row.max_von_mises));
-                ui.label(cell(row.max_displacement));
-                ui.label(cell(row.min_factor_of_safety));
+                // A row from before a change is shown greyed (weak text).
+                let text = |ui: &mut Ui, t: String| {
+                    if stale && done {
+                        ui.weak(t);
+                    } else {
+                        ui.label(t);
+                    }
+                };
+                text(ui, value_text(&project, ds, &row.value, units));
+                let cell =
+                    |c: DesignColumn| c.display(row, units).map_or("-".to_string(), short_text);
+                text(ui, cell(DesignColumn::MaxVonMises));
+                text(ui, cell(DesignColumn::MaxDisplacement));
+                text(ui, cell(DesignColumn::MinFactorOfSafety));
                 match &row.state {
                     RowState::Done => {
                         let t = pass_text(row);
-                        let colour = if row.pass == Some(false) {
-                            egui::Color32::from_rgb(200, 50, 50)
+                        let t = if t.is_empty() { "-" } else { t };
+                        if stale {
+                            ui.weak(t);
                         } else {
-                            ui.visuals().text_color()
-                        };
-                        ui.label(RichText::new(if t.is_empty() { "-" } else { t }).color(colour));
+                            let colour = if row.pass == Some(false) {
+                                egui::Color32::from_rgb(200, 50, 50)
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            ui.label(RichText::new(t).color(colour));
+                        }
                     }
                     RowState::NotRun => {
                         ui.weak("not run");
@@ -435,7 +440,7 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let n = app.design.chosen.len();
         if ui
-            .add_enabled(n >= 2 && !busy, Button::new("Open in Compare"))
+            .add_enabled(n >= 2 && !busy && !stale, Button::new("Open in Compare"))
             .on_hover_text("Tick two to four finished runs, then open them side by side.")
             .clicked()
         {
@@ -453,10 +458,9 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     }
     ui.weak(format!(
         "Click a run number to see it in the 3D view. Only the set-up and this table are saved; \
-         results stay in memory ({} of at most {}) and are run again when needed. Pass needs a factor of safety of {}.",
+         results stay in memory ({} of at most {}) and are run again when needed.",
         app.design.kept(),
         super::MAX_KEPT,
-        PASS_FACTOR_OF_SAFETY
     ));
     if let Some(note) = &app.design.note {
         ui.colored_label(crate::layout::attention_color(app.settings.dark), note);
@@ -468,26 +472,27 @@ fn graph_ui(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     let Some(ds) = project.design_study(id) else {
         return;
     };
+    let units = project.display_units;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Graph").strong());
         ComboBox::from_id_salt("design_graph_column")
-            .selected_text(app.design.column.label())
+            .selected_text(app.design.column.label(units))
             .show_ui(ui, |ui| {
                 for c in DesignColumn::ALL {
-                    ui.selectable_value(&mut app.design.column, c, c.label());
+                    ui.selectable_value(&mut app.design.column, c, c.label(units));
                 }
             });
     });
     let width = ui.available_width().clamp(300.0, 900.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 220.0), Sense::click());
-    let pts = graph::points(ds, app.design.column);
+    let pts = graph::points(&project, ds, app.design.column, units);
     let hovered = graph::draw(
         ui,
         rect,
         &pts,
-        app.design.column,
-        &graph::x_label(&project, ds),
+        &app.design.column.label(units),
+        &graph::x_label(&project, ds, units),
         &graph::pass_flags(ds),
         response.hover_pos(),
     );

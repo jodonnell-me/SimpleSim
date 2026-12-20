@@ -5,7 +5,7 @@ use simplesim_core::design::{
     DesignParameter, DesignStudy, DesignValues, FixtureField, LoadField, MAX_RUNS,
     set_fixture_field, set_load_field,
 };
-use simplesim_core::design_table::number_text;
+use simplesim_core::design_table::{from_display, number_text, param_kind_of, to_display};
 use simplesim_core::{Command, DesignStudyId, MaterialId, Project, StudyId};
 
 /// How the values are typed.
@@ -65,7 +65,11 @@ impl Form {
     }
 
     /// A form showing the set-up of `ds`.
-    pub fn from_design(ds: &DesignStudy) -> Self {
+    /// Numbers are shown in the project's display units.
+    pub fn from_design(project: &Project, ds: &DesignStudy) -> Self {
+        let units = project.display_units;
+        let kind = param_kind_of(project, ds.study, &ds.parameter);
+        let show = |v: f64| number_text(to_display(units, kind, v));
         let mut f = Self {
             id: Some(ds.id),
             name: ds.name.clone(),
@@ -80,15 +84,15 @@ impl Form {
         };
         match &ds.values {
             DesignValues::Range { from, to, steps } => {
-                f.from = number_text(*from);
-                f.to = number_text(*to);
+                f.from = show(*from);
+                f.to = show(*to);
                 f.steps = steps.to_string();
             }
             DesignValues::List { values } => {
                 f.mode = ValueMode::List;
                 f.list = values
                     .iter()
-                    .map(|v| number_text(*v))
+                    .map(|v| show(*v))
                     .collect::<Vec<_>>()
                     .join(", ");
             }
@@ -97,8 +101,14 @@ impl Form {
         f
     }
 
-    /// The values the boxes hold, or what is wrong in plain English.
-    pub fn values(&self) -> Result<DesignValues, String> {
+    /// The values the boxes hold, typed in the project's display units and returned in
+    /// internal units, or what is wrong in plain English.
+    pub fn values(&self, project: &Project) -> Result<DesignValues, String> {
+        let units = project.display_units;
+        let kind = match (&self.parameter, self.study) {
+            (Some(p), Some(study)) => param_kind_of(project, study, p),
+            _ => simplesim_core::design_table::ParamKind::Plain(""),
+        };
         if matches!(self.parameter, Some(DesignParameter::Material)) {
             return Ok(DesignValues::Materials {
                 materials: self.materials.clone(),
@@ -118,23 +128,26 @@ impl Form {
                     .parse::<u32>()
                     .map_err(|_| "Type the number of runs as a whole number.".to_string())?;
                 Ok(DesignValues::Range {
-                    from: number(&self.from, "from")?,
-                    to: number(&self.to, "to")?,
+                    from: from_display(units, kind, number(&self.from, "from")?),
+                    to: from_display(units, kind, number(&self.to, "to")?),
                     steps,
                 })
             }
             ValueMode::List => Ok(DesignValues::List {
-                values: parse_list(&self.list)?,
+                values: parse_list(&self.list)?
+                    .into_iter()
+                    .map(|v| from_display(units, kind, v))
+                    .collect(),
             }),
         }
     }
 
     /// The command that saves the form: a new design study, or the new set-up of the
     /// one being changed (its table starts again), plus the rename when the name changed.
-    pub fn command(&self) -> Result<Command, String> {
+    pub fn command(&self, project: &Project) -> Result<Command, String> {
         let study = self.study.ok_or("Pick the study to vary.")?;
         let parameter = self.parameter.clone().ok_or("Pick the setting to vary.")?;
-        let values = self.values()?;
+        let values = self.values(project)?;
         if self.name.trim().is_empty() {
             return Err("Give the design study a name.".into());
         }
@@ -248,7 +261,7 @@ mod tests {
         f.to = "500,5".into();
         f.steps = "5".into();
         assert_eq!(
-            f.values().unwrap(),
+            f.values(&Project::new("T")).unwrap(),
             DesignValues::Range {
                 from: 100.0,
                 to: 500.5,
@@ -256,12 +269,12 @@ mod tests {
             }
         );
         f.steps = "many".into();
-        assert!(f.values().is_err());
+        assert!(f.values(&Project::new("T")).is_err());
     }
 
     #[test]
     fn a_form_needs_a_study_and_a_setting() {
         let f = Form::new_for(&Project::new("T"), None);
-        assert!(f.command().is_err());
+        assert!(f.command(&Project::new("T")).is_err());
     }
 }

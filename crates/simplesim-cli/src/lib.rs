@@ -1019,10 +1019,15 @@ fn format7_lines(project: &Project) -> String {
             let done = d.table.iter().filter(|r| r.state == RowState::Done).count();
             let _ = writeln!(
                 text,
-                "  {}: {} (varies a setting of {study}; {} runs, {done} done)",
+                "  {}: {} (varies a setting of {study}; {} runs, {done} done{}; values in mm, N, MPa)",
                 d.id,
                 d.name,
-                d.table.len()
+                d.table.len(),
+                if simplesim_core::design_table::is_out_of_date(project, d) {
+                    "; OUT OF DATE, the study changed after the runs: run again"
+                } else {
+                    ""
+                }
             );
             for (i, r) in d.table.iter().enumerate() {
                 let value = match r.value {

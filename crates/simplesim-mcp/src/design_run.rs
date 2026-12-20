@@ -3,8 +3,11 @@
 //! adds the mesher.
 
 use serde_json::{Value, json};
+use simplesim_core::DisplayUnits;
 use simplesim_core::design::DesignRow;
-use simplesim_core::design_table::{parameter_label, pass_text, state_text, value_text};
+use simplesim_core::design_table::{
+    is_out_of_date, parameter_label, pass_text, state_text, value_text,
+};
 use simplesim_core::run::{RunControl, RunResults};
 use simplesim_core::{DesignStudyId, Project, StudyId};
 use simplesim_solver::RunError;
@@ -96,17 +99,24 @@ pub fn table_text(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> S
     let Some(ds) = project.design_study(id) else {
         return String::new();
     };
+    // The command line and MCP always use mm, N and MPa and say so.
+    let si = DisplayUnits::MmNMpa;
     let mut text = format!(
-        "Design study '{}' (varies {}):\n",
+        "Design study '{}' (varies {}; values in mm, N, MPa; pass = smallest von Mises factor of safety at least 1){}:\n",
         ds.name,
-        parameter_label(project, ds)
+        parameter_label(project, ds, si),
+        if is_out_of_date(project, ds) {
+            " - OUT OF DATE, run again"
+        } else {
+            ""
+        }
     );
     for (i, row) in rows.iter().enumerate() {
         let o = |v: Option<f64>| v.map_or_else(|| "-".to_string(), number_text);
         text.push_str(&format!(
             "  {}. {}: max von Mises {} MPa, max displacement {} mm, min factor of safety {}, {} ({})\n",
             i + 1,
-            value_text(project, &row.value),
+            value_text(project, ds, &row.value, si),
             o(row.max_von_mises),
             o(row.max_displacement),
             o(row.min_factor_of_safety),
@@ -120,13 +130,17 @@ pub fn table_text(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> S
     text
 }
 
-/// The rows as JSON for an MCP reply.
-pub fn rows_json(project: &Project, rows: &[DesignRow]) -> Value {
+/// The rows as JSON for an MCP reply (values in mm, N, MPa).
+pub fn rows_json(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> Value {
+    let Some(ds) = project.design_study(id) else {
+        return Value::Null;
+    };
+    let si = DisplayUnits::MmNMpa;
     Value::Array(
         rows.iter()
             .map(|r| {
                 json!({
-                    "value": value_text(project, &r.value),
+                    "value": value_text(project, ds, &r.value, si),
                     "state": state_text(r),
                     "max_von_mises_mpa": r.max_von_mises,
                     "max_displacement_mm": r.max_displacement,

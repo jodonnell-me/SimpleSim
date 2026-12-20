@@ -22,7 +22,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use simplesim_core::design::{self, RowState};
-use simplesim_core::design_table::DesignColumn;
+use simplesim_core::design_table::{self, DesignColumn};
 use simplesim_core::run::RunResults;
 use simplesim_core::{Command, DesignStudyId};
 use simplesim_solver::design_run::DesignEvent;
@@ -220,10 +220,16 @@ impl SimpleSimApp {
     }
 
     /// Clicking a row: shows that run in the 3D view (run again if it is not in memory).
+    /// Refused while the table is out of date: a run made now would not be the run in the
+    /// table, and an old run would hide that the study changed.
     pub fn show_design_row(&mut self, id: DesignStudyId, index: usize) {
         let Some(ds) = self.doc.project().design_study(id) else {
             return;
         };
+        if design_table::is_out_of_date(self.doc.project(), ds) {
+            self.design.note = Some(design_table::OUT_OF_DATE.into());
+            return;
+        }
         let base = ds.study;
         match ds.table.get(index).map(|r| r.state.clone()) {
             Some(RowState::Done) => {}
@@ -255,6 +261,15 @@ impl SimpleSimApp {
     /// Opens the ticked rows (2 to 4) in the Compare view, running again those that are
     /// not in memory.
     pub fn compare_design_rows(&mut self, id: DesignStudyId) {
+        if self
+            .doc
+            .project()
+            .design_study(id)
+            .is_some_and(|ds| design_table::is_out_of_date(self.doc.project(), ds))
+        {
+            self.design.note = Some(design_table::OUT_OF_DATE.into());
+            return;
+        }
         let rows: Vec<usize> = self.design.chosen.iter().copied().collect();
         if rows.len() < 2 || rows.len() > crate::compare::MAX_PANES {
             self.design.note = Some(format!(
@@ -288,7 +303,12 @@ impl SimpleSimApp {
                 let label = format!(
                     "Run {}: {}",
                     i + 1,
-                    simplesim_core::design_table::value_text(project, &row.value)
+                    simplesim_core::design_table::value_text(
+                        project,
+                        ds,
+                        &row.value,
+                        project.display_units,
+                    )
                 );
                 Some(crate::compare::DesignRun {
                     id: crate::compare::synthetic_study(k),
@@ -327,6 +347,7 @@ impl SimpleSimApp {
     /// Once per frame: collects what the worker sent, records rows in the project and
     /// acts on a finished job.
     pub fn design_frame(&mut self, ctx: &egui::Context) {
+        self.drop_out_of_date_design_runs();
         let Some(worker) = self.design.worker.as_mut() else {
             return;
         };
@@ -361,6 +382,33 @@ impl SimpleSimApp {
                     return;
                 }
             }
+        }
+    }
+
+    /// Forgets the in-memory runs (and stops showing one) of a design study whose base
+    /// study changed since the runs: they are from before a change and must not be shown
+    /// as current.
+    fn drop_out_of_date_design_runs(&mut self) {
+        if self.design.kept() == 0 && self.design.viewing.is_none() {
+            return;
+        }
+        let project = self.doc.project();
+        let stale: Vec<DesignStudyId> = project
+            .design_studies
+            .iter()
+            .filter(|d| design_table::is_out_of_date(project, d))
+            .map(|d| d.id)
+            .collect();
+        // A design study that no longer exists has no runs to keep.
+        let gone: Vec<DesignStudyId> = self
+            .design
+            .runs
+            .keys()
+            .map(|(d, _)| *d)
+            .filter(|d| project.design_study(*d).is_none())
+            .collect();
+        for id in stale.into_iter().chain(gone) {
+            self.design.forget_design(id);
         }
     }
 
@@ -428,7 +476,7 @@ impl SimpleSimApp {
         let Some(form) = self.design.form.clone() else {
             return;
         };
-        let command = match form.command() {
+        let command = match form.command(self.doc.project()) {
             Ok(c) => c,
             Err(e) => {
                 self.design.form_error = Some(e);
@@ -468,7 +516,11 @@ impl SimpleSimApp {
         let Some(ds) = self.doc.project().design_study(id) else {
             return;
         };
-        let text = simplesim_core::design_table::to_csv(self.doc.project(), ds);
+        let text = simplesim_core::design_table::to_csv(
+            self.doc.project(),
+            ds,
+            self.doc.project().display_units,
+        );
         let suggested = format!("{}.csv", ds.name);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("CSV table", &["csv"])

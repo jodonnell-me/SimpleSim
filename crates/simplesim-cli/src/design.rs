@@ -48,8 +48,11 @@ pub(crate) fn cmd_design(args: &[String], out: &mut impl Write) -> Result<(), Cl
         let ds = project
             .design_study(id)
             .ok_or_else(|| CliError::Failed("The design study is gone.".into()))?;
-        std::fs::write(&csv_path, simplesim_core::design_table::to_csv(project, ds))
-            .map_err(|e| CliError::Failed(format!("Could not write {csv_path}: {e}")))?;
+        std::fs::write(
+            &csv_path,
+            simplesim_core::design_table::to_csv(project, ds, project.display_units),
+        )
+        .map_err(|e| CliError::Failed(format!("Could not write {csv_path}: {e}")))?;
         writeln!(out, "Wrote {csv_path}").map_err(output_error)?;
     }
     Ok(())

@@ -408,7 +408,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "run_design_study",
-            "Runs a design study: the base study once for each value of the varied setting, one after another (this waits until all runs end). Records the table (max von Mises, max displacement, min factor of safety, pass when the factor of safety is at least 1) in the project as one undo step; the runs' results are not kept. A failing run shows in its row and the rest go on.",
+            "Runs a design study: the base study once for each value of the varied setting, one after another (this waits until all runs end). Records the table (max von Mises, max displacement, min factor of safety, pass when the smallest von Mises factor of safety, yield strength divided by von Mises stress, is at least 1; values in mm, N, MPa) in the project as one undo step; the runs' results are not kept. A failing run shows in its row and the rest go on.",
             json!({"design_study": {"description": "The design study's id or name."}}),
             &["design_study"],
         ),
@@ -1874,7 +1874,7 @@ fn run_design_study(state: &mut State, args: &Value) -> ToolResult {
     let rows = crate::design_run::run_table(state.project(), id, &control)?;
     let (text, json_rows) = (
         crate::design_run::table_text(state.project(), id, &rows),
-        crate::design_run::rows_json(state.project(), &rows),
+        crate::design_run::rows_json(state.project(), id, &rows),
     );
     // The table is recorded as one undo step (the runs' results are not kept).
     state

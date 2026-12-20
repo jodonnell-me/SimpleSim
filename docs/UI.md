@@ -775,10 +775,15 @@ from the older text above, this section wins.
   displacement fixtures already act along the axes).
 - Design study (#306): the entry point is a toolbar button "Design study" next to Compare,
   **Advanced mode only** (Simple mode shows nothing new); it opens a floating window with the
-  set-up, Run / Cancel, the table and the graph. Pass means the smallest factor of safety
-  (yield strength divided by von Mises stress) is at least 1. Values and results are typed
-  and shown in mm, N and MPa. The full results of the last 12 runs stay in memory. The CSV has
-  a header row with units. Picture: `docs/screenshots/0.9.2-design-study.png`.
+  set-up, Run / Cancel, the table and the graph. Pass (column "Pass (von Mises)") means the
+  smallest von Mises factor of safety (yield strength divided by von Mises stress) is at
+  least 1, the same as the command line and MCP. Values are typed and results shown in the
+  project's display units; the CSV is in display units with the units in its header (the
+  command line and MCP say "mm, N, MPa"). A table made before the study changed (any
+  load, fixture, mesh, material or part edit) shows "These results are from before a change -
+  run again", its rows are greyed, it cannot be shown or compared, and the CSV, command line
+  and MCP mark it out of date (each row keeps a fingerprint of the base study's inputs, file
+  format 8). The full results of the last 12 runs stay in memory. Picture: `docs/screenshots/0.9.2-design-study.png`.
 - The "over 10 %" Simple-mode threshold, the default ticked report plots, the design-study
   table columns (incl. pass/fail) and its CSV export were written in the answer options the
   owner chose; they are recorded as answered.

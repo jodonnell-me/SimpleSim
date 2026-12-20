@@ -2,9 +2,9 @@
 //! the egui painter (no plotting library).
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, Ui, pos2, vec2};
-use simplesim_core::Project;
 use simplesim_core::design::{DesignStudy, DesignValue, RowState};
 use simplesim_core::design_table::DesignColumn;
+use simplesim_core::{DisplayUnits, Project};
 
 /// One point of the graph.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,16 +17,24 @@ pub struct GraphPoint {
     pub y: f64,
 }
 
-/// The points of `column` for the finished rows of `ds`, in run order.
-pub fn points(ds: &DesignStudy, column: DesignColumn) -> Vec<GraphPoint> {
+/// The points of `column` for the finished rows of `ds`, in run order, in display units.
+pub fn points(
+    project: &Project,
+    ds: &DesignStudy,
+    column: DesignColumn,
+    units: DisplayUnits,
+) -> Vec<GraphPoint> {
+    let kind = simplesim_core::design_table::param_kind(project, ds);
     ds.table
         .iter()
         .enumerate()
         .filter(|(_, r)| r.state == RowState::Done)
         .filter_map(|(i, r)| {
-            let y = column.of(r)?;
+            let y = column.display(r, units)?;
             let x = match r.value {
-                DesignValue::Number { value } => value,
+                DesignValue::Number { value } => {
+                    simplesim_core::design_table::to_display(units, kind, value)
+                }
                 DesignValue::Material { .. } => (i + 1) as f64,
             };
             (x.is_finite() && y.is_finite()).then_some(GraphPoint { row: i, x, y })
@@ -51,7 +59,7 @@ pub fn draw(
     ui: &Ui,
     rect: Rect,
     pts: &[GraphPoint],
-    column: DesignColumn,
+    y_label: &str,
     x_label: &str,
     passes: &[Option<bool>],
     pointer: Option<Pos2>,
@@ -73,10 +81,16 @@ pub fn draw(
         );
         return None;
     }
-    let (xmin, xmax) = padded(
-        pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
-        pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max),
-    );
+    // The horizontal axis runs from the first to the last value (no padding).
+    let (xmin, xmax) = {
+        let lo = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let hi = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        if hi - lo < 1e-12 {
+            padded(lo, hi)
+        } else {
+            (lo, hi)
+        }
+    };
     let (ymin, ymax) = padded(
         pts.iter().map(|p| p.y).fold(f64::INFINITY, f64::min),
         pts.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max),
@@ -121,7 +135,7 @@ pub fn draw(
     painter.text(
         pos2(rect.left() + 2.0, rect.top() + 1.0),
         Align2::LEFT_TOP,
-        column.label(),
+        y_label,
         font,
         text,
     );
@@ -165,10 +179,10 @@ pub fn pass_flags(ds: &DesignStudy) -> Vec<Option<bool>> {
 }
 
 /// The label of the horizontal axis.
-pub fn x_label(project: &Project, ds: &DesignStudy) -> String {
+pub fn x_label(project: &Project, ds: &DesignStudy, units: DisplayUnits) -> String {
     match ds.parameter {
         simplesim_core::design::DesignParameter::Material => "Run (material)".into(),
-        _ => simplesim_core::design_table::parameter_label(project, ds),
+        _ => simplesim_core::design_table::parameter_label(project, ds, units),
     }
 }
 
@@ -203,7 +217,12 @@ mod tests {
         let failed =
             simplesim_core::design_table::failed_row(DesignValue::Number { value: 2.0 }, "x");
         let d = ds(vec![done(1.0, 10.0), failed, done(3.0, 30.0)]);
-        let p = points(&d, DesignColumn::MaxVonMises);
+        let p = points(
+            &Project::new("T"),
+            &d,
+            DesignColumn::MaxVonMises,
+            DisplayUnits::MmNMpa,
+        );
         assert_eq!(
             p,
             vec![
@@ -220,7 +239,15 @@ mod tests {
             ]
         );
         // A column with no numbers gives no points.
-        assert!(points(&d, DesignColumn::MaxDisplacement).is_empty());
+        assert!(
+            points(
+                &Project::new("T"),
+                &d,
+                DesignColumn::MaxDisplacement,
+                DisplayUnits::MmNMpa
+            )
+            .is_empty()
+        );
     }
 
     #[test]

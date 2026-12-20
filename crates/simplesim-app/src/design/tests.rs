@@ -148,3 +148,118 @@ fn compare_shows_design_runs_without_tick_boxes() {
     assert_eq!(compare.ticked().len(), 2);
     assert!(compare.note.is_some());
 }
+
+#[test]
+fn typed_values_are_in_display_units_and_stored_in_internal_units() {
+    use simplesim_core::DisplayUnits;
+    let mut app = bracket_app();
+    app.doc
+        .apply(simplesim_core::Command::SetDisplayUnits {
+            units: DisplayUnits::Ips,
+        })
+        .unwrap();
+    let mut f = form::Form::new_for(app.doc.project(), None);
+    f.parameter = Some(DesignParameter::MeshSize);
+    f.from = "0.1".into();
+    f.to = "0.2".into();
+    f.steps = "2".into();
+    app.design.form = Some(f);
+    app.save_design_form();
+    assert!(
+        app.design.form_error.is_none(),
+        "{:?}",
+        app.design.form_error
+    );
+    let ds = app.doc.project().design_studies[0].clone();
+    // 0.1 in and 0.2 in are 2.54 mm and 5.08 mm inside.
+    match ds.values {
+        simplesim_core::design::DesignValues::Range { from, to, .. } => {
+            assert!(
+                (from - 2.54).abs() < 1e-9 && (to - 5.08).abs() < 1e-9,
+                "{from} {to}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Opening the set-up again shows inches.
+    let back = form::Form::from_design(app.doc.project(), &ds);
+    assert_eq!((back.from.as_str(), back.to.as_str()), ("0.1", "0.2"));
+    let heading =
+        simplesim_core::design_table::parameter_label(app.doc.project(), &ds, DisplayUnits::Ips);
+    assert_eq!(heading, "Mesh size (in)");
+}
+
+#[test]
+fn editing_the_varied_load_makes_the_table_out_of_date_and_blocks_showing_a_row() {
+    use simplesim_core::design::{DesignParameter as P, RowState};
+    use simplesim_core::design_table::{current_inputs_hash, is_out_of_date};
+    let mut app = bracket_app();
+    let study = app.doc.project().studies[0].id;
+    let load = app
+        .doc
+        .project()
+        .load_cell(app.doc.project().studies[0].load_cell)
+        .unwrap()
+        .loads[0]
+        .clone();
+    app.doc
+        .apply(simplesim_core::Command::AddDesignStudy {
+            name: "Sweep".into(),
+            study,
+            parameter: P::Load {
+                load: load.id,
+                field: simplesim_core::design::LoadField::Size,
+            },
+            values: simplesim_core::design::DesignValues::List {
+                values: vec![1000.0, 2000.0],
+            },
+        })
+        .unwrap();
+    let id = app.doc.project().design_studies[0].id;
+    let hash = current_inputs_hash(app.doc.project(), &app.doc.project().design_studies[0]);
+    for i in 0..2 {
+        let mut row = app.doc.project().design_studies[0].table[i].clone();
+        row.state = RowState::Done;
+        row.max_von_mises = Some(10.0);
+        row.inputs_hash = hash.clone();
+        app.doc
+            .apply(simplesim_core::Command::RecordDesignRow { id, index: i, row })
+            .unwrap();
+    }
+    assert!(!is_out_of_date(
+        app.doc.project(),
+        &app.doc.project().design_studies[0]
+    ));
+    // A run in memory is shown while the table is current.
+    app.design.keep(id, 0, results(1));
+    app.show_design_row(id, 0);
+    assert_eq!(app.design.viewing, Some((id, 0)));
+    // Edit the load: the table is from before a change.
+    app.doc
+        .apply(simplesim_core::Command::UpdateLoad {
+            id: load.id,
+            name: load.name.clone(),
+            target: load.target.clone(),
+            kind: simplesim_core::LoadKind::Force {
+                direction: simplesim_core::ForceDirection::Vector {
+                    force: simplesim_core::Vec3::new(0.0, 0.0, -1234.0),
+                    system: None,
+                },
+                distribution: simplesim_core::ForceDistribution::Total,
+            },
+        })
+        .unwrap();
+    assert!(is_out_of_date(
+        app.doc.project(),
+        &app.doc.project().design_studies[0]
+    ));
+    app.drop_out_of_date_design_runs();
+    assert!(app.design.viewing.is_none());
+    assert_eq!(app.design.kept(), 0);
+    app.show_design_row(id, 1);
+    assert_eq!(
+        app.design.note.as_deref(),
+        Some(simplesim_core::design_table::OUT_OF_DATE)
+    );
+    assert!(app.design.viewing.is_none() && !app.design.is_running());
+}

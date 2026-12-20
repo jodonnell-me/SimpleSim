@@ -12,9 +12,12 @@
 //! One failing run gives a `Failed` row and the rest go on. When the control is
 //! cancelled, the run that was going and all later ones become `Cancelled` rows.
 
+use simplesim_core::DisplayUnits;
 use simplesim_core::Project;
 use simplesim_core::design::{self, DesignRow, DesignStudy, DesignValue};
-use simplesim_core::design_table::{cancelled_row, done_row, failed_row, value_text};
+use simplesim_core::design_table::{
+    cancelled_row, current_inputs_hash, done_row, failed_row, value_text,
+};
 use simplesim_core::ids::{DesignStudyId, StudyId};
 use simplesim_core::run::{RunControl, RunResults};
 
@@ -50,18 +53,28 @@ pub fn run_design_row(
     solve: &mut impl FnMut(&Project, StudyId, &RunControl) -> Result<RunResults, RunError>,
     control: &RunControl,
 ) -> (DesignRow, Option<RunResults>) {
+    // The fingerprint of the BASE study's inputs, hashed on the user's project before the
+    // value is applied to the scratch copy.
+    let hash = current_inputs_hash(project, ds);
+    let stamp = |mut row: DesignRow| {
+        row.inputs_hash = hash.clone();
+        row
+    };
     if control.is_cancelled() {
-        return (cancelled_row(value), None);
+        return (stamp(cancelled_row(value)), None);
     }
     let mut scratch = project.clone();
     if let Err(why) = design::apply(&mut scratch, ds, &value) {
-        let what = value_text(project, &value);
-        return (failed_row(value, format!("Value {what}: {why}.")), None);
+        let what = value_text(project, ds, &value, DisplayUnits::MmNMpa);
+        return (
+            stamp(failed_row(value, format!("Value {what}: {why}."))),
+            None,
+        );
     }
     match solve(&scratch, ds.study, control) {
-        Ok(results) => (done_row(value, &results), Some(results)),
-        Err(RunError::Cancelled) => (cancelled_row(value), None),
-        Err(e) => (failed_row(value, e.to_string()), None),
+        Ok(results) => (stamp(done_row(value, &results)), Some(results)),
+        Err(RunError::Cancelled) => (stamp(cancelled_row(value)), None),
+        Err(e) => (stamp(failed_row(value, e.to_string())), None),
     }
 }
 
@@ -82,9 +95,11 @@ pub fn run_design(
     let total = values.len();
     for (index, value) in values.into_iter().enumerate() {
         if control.is_cancelled() {
+            let mut row = cancelled_row(value);
+            row.inputs_hash = current_inputs_hash(project, &ds);
             on_event(DesignEvent::Row {
                 index,
-                row: cancelled_row(value),
+                row,
                 results: None,
             });
             continue;

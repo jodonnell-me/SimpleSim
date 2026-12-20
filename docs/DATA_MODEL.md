@@ -37,7 +37,8 @@ Project { format_version, name, display_units }
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status }
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
-├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7)
+├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7;
+│                                row.inputs_hash = base study inputs fingerprint, file version 8)
 └─ report            ReportSettings { title, author, company, notes, plots[] } (file version 7)
 ```
 
@@ -493,3 +494,12 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   `crates/simplesim-core/tests/data/format_v6_sample.ssim`, tests `tests/format_v7.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
+
+**Design study table fingerprint** (file version 8, issue #306). Each finished row of a design
+study's table carries `inputs_hash`: the `study_inputs_hash` of the BASE study as it was in
+the user's project when the run started (before the varied value was applied to the scratch
+copy). A table is out of date when a finished row's hash differs from the base study's hash
+now, or is missing (every version 7 row; `migrate_v7_to_v8` only changes the version number).
+So editing the varied load, a fixture, the mesh or the material after a run marks the table
+out of date; the app, CSV, CLI and MCP say so and never show it as current. Frozen sample:
+`crates/simplesim-core/tests/data/format_v7_sample.ssim`.

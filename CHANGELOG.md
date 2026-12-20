@@ -11,6 +11,12 @@ All notable user-visible changes. Newest first.
   be pressed exactly (Shift+S still opens the shortcut box, as a second key). Ctrl+right-drag
   no longer turns the view (right-drag and middle-drag still do).
 - **Materials tab: alternating category backgrounds (#277).** Each starter-material category (Steel, Aluminium, ...) now sits on its own grey band, alternating light and dark grey, so it is clear where a category starts and ends. Text stays easy to read in light and dark mode.
+- **Results tab: four fixed plots and folding groups (#276).** Von Mises, Total displacement,
+  Factor of safety (with the Safety criterion) and Mesh quality are always listed first and
+  ticked at first, in both modes; the cycle runs in that order. Mesh quality now shows in
+  Simple mode too. Other plots sit in folding groups (Stress, Displacement, Strain), Simple
+  mode has only Displacement and "More in Advanced mode". The ◀ ▶ buttons sit before the
+  plot name. Notes, Reactions, Hot spots, Deformed shape and Colour scale start folded.
 
 ## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim

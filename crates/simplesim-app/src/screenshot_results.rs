@@ -11,6 +11,8 @@
 //! * `negative`: Hot spots list the most negative values (the choice above the list).
 //! * `keep=N`: the N hottest spots kept as picked points.
 //! * `moments`: the Reactions table with its moment columns.
+//! * `open`: every folded section of the tab opened.
+//! * `advanced`: Advanced mode (the picture is Simple mode otherwise).
 //! * `scroll=N`: the tab scrolled down by N pixels (to show its lower sections).
 
 use std::path::Path;
@@ -42,6 +44,10 @@ pub struct Spec {
     pub moments: bool,
     /// Scroll the tab down by this many pixels.
     pub scroll: f32,
+    /// Draw in Advanced mode.
+    pub advanced: bool,
+    /// Open the folded sections.
+    pub open: bool,
 }
 
 /// Reads the hook text.
@@ -60,6 +66,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.more = true;
         } else if word == "negative" {
             spec.negative = true;
+        } else if word == "open" {
+            spec.open = true;
+        } else if word == "advanced" {
+            spec.advanced = true;
         } else if word == "moments" {
             spec.moments = true;
         } else if let Some(v) = word.strip_prefix("reaction=") {
@@ -74,7 +84,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.keep = number(word, v)?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments or scroll=N."
+                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, open or scroll=N."
             ));
         }
     }
@@ -88,6 +98,9 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
     }
     let spec = parse(text)?;
     let mut app = crate::app::SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    if spec.advanced {
+        app.settings.mode = crate::settings::UiMode::Advanced;
+    }
     app.doc = loaded.doc;
     let study = app
         .doc
@@ -185,7 +198,12 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
                         .id_salt("results_tab_scroll")
                         .vertical_scroll_offset(spec.scroll)
                         .auto_shrink([false, false])
-                        .show(ui, |ui| crate::layout::results_tab::show(&mut app, ui));
+                        .show(ui, |ui| {
+                            if spec.open {
+                                crate::layout::results_extra::open_all_sections(ui.ctx());
+                            }
+                            crate::layout::results_tab::show(&mut app, ui)
+                        });
                 });
         });
     })?;

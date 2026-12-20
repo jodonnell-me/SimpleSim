@@ -15,6 +15,31 @@ use crate::results::reactions::{self, Focus};
 use crate::ui_help::{self, ids};
 use simplesim_core::hot_spots::Extreme;
 
+/// Context flag that opens the folded sections (pictures and tests; the user's own folding
+/// is not remembered between runs).
+const OPEN_ALL: &str = "results_sections_open";
+
+/// Opens the folded sections of the tab in `ctx` (screenshot hook and tests).
+pub(crate) fn open_all_sections(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with(OPEN_ALL), true));
+}
+
+/// A section that starts folded (unless [`open_all_sections`] was called).
+fn folded(
+    ui: &Ui,
+    title: impl Into<egui::WidgetText>,
+    salt: &'static str,
+) -> CollapsingHeader<'static> {
+    let all = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::NULL.with(OPEN_ALL)))
+        .unwrap_or(false);
+    let header = CollapsingHeader::new(title)
+        .id_salt(salt)
+        .default_open(false);
+    if all { header.open(Some(true)) } else { header }
+}
+
 /// Draws all four sections for the current results.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     notes(app, ui);
@@ -32,14 +57,11 @@ fn notes(app: &SimpleSimApp, ui: &mut Ui) {
     if results.mesh.notes.is_empty() {
         return;
     }
-    CollapsingHeader::new("Notes about this run")
-        .id_salt("results_notes")
-        .default_open(true)
-        .show(ui, |ui| {
-            for note in &results.mesh.notes {
-                ui.label(RichText::new(note).weak());
-            }
-        });
+    folded(ui, "Notes about this run", "results_notes").show(ui, |ui| {
+        for note in &results.mesh.notes {
+            ui.label(RichText::new(note).weak());
+        }
+    });
 }
 
 fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -55,81 +77,76 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let moment_unit = units.unit_label(Quantity::Moment);
     let mut clicked: Option<usize> = None;
     let mut moments_now = moments;
-    CollapsingHeader::new("Reactions")
-        .id_salt("results_reactions")
-        .default_open(true)
-        .show(ui, |ui| {
-            if table.rows.is_empty() {
-                ui.label(RichText::new("No fixture carries a reaction.").weak());
-                return;
-            }
-            egui::ScrollArea::horizontal()
-                .id_salt("reactions_scroll")
-                .show(ui, |ui| {
-                    Grid::new("reactions_grid").striped(true).show(ui, |ui| {
-                        ui.label(RichText::new("Fixture").strong());
+    folded(ui, "Reactions", "results_reactions").show(ui, |ui| {
+        if table.rows.is_empty() {
+            ui.label(RichText::new("No fixture carries a reaction.").weak());
+            return;
+        }
+        egui::ScrollArea::horizontal()
+            .id_salt("reactions_scroll")
+            .show(ui, |ui| {
+                Grid::new("reactions_grid").striped(true).show(ui, |ui| {
+                    ui.label(RichText::new("Fixture").strong());
+                    for axis in ["X", "Y", "Z"] {
+                        ui.label(RichText::new(format!("F{axis} ({force_unit})")).strong());
+                    }
+                    if moments {
                         for axis in ["X", "Y", "Z"] {
-                            ui.label(RichText::new(format!("F{axis} ({force_unit})")).strong());
+                            ui.label(RichText::new(format!("M{axis} ({moment_unit})")).strong());
                         }
+                    }
+                    ui.end_row();
+                    for (i, row) in table.rows.iter().enumerate() {
+                        let selected = focused == Some(row.fixture);
+                        let name = ui.selectable_label(selected, &row.name);
+                        let name = crate::ui_help::meta(
+                            ui,
+                            name,
+                            crate::ui_help::more::ids::RESULTS_FIXTURE_ROW,
+                        );
+                        if name.clicked() {
+                            clicked = Some(i);
+                        }
+                        vector_cells(ui, units, Quantity::Force, row.force);
                         if moments {
-                            for axis in ["X", "Y", "Z"] {
-                                ui.label(
-                                    RichText::new(format!("M{axis} ({moment_unit})")).strong(),
-                                );
-                            }
+                            vector_cells(ui, units, Quantity::Moment, row.moment);
                         }
                         ui.end_row();
-                        for (i, row) in table.rows.iter().enumerate() {
-                            let selected = focused == Some(row.fixture);
-                            let name = ui.selectable_label(selected, &row.name);
-                            let name = crate::ui_help::meta(
-                                ui,
-                                name,
-                                crate::ui_help::more::ids::RESULTS_FIXTURE_ROW,
-                            );
-                            if name.clicked() {
-                                clicked = Some(i);
-                            }
-                            vector_cells(ui, units, Quantity::Force, row.force);
-                            if moments {
-                                vector_cells(ui, units, Quantity::Moment, row.moment);
-                            }
-                            ui.end_row();
-                        }
-                        ui.label(RichText::new("Sum of reactions").strong());
-                        vector_cells(ui, units, Quantity::Force, table.sum);
-                        if moments {
-                            vector_cells(ui, units, Quantity::Moment, table.sum_moment);
-                        }
-                        ui.end_row();
-                        ui.label(RichText::new("Applied loads").strong());
-                        vector_cells(ui, units, Quantity::Force, table.applied);
-                        ui.end_row();
-                    });
+                    }
+                    ui.label(RichText::new("Sum of reactions").strong());
+                    vector_cells(ui, units, Quantity::Force, table.sum);
+                    if moments {
+                        vector_cells(ui, units, Quantity::Moment, table.sum_moment);
+                    }
+                    ui.end_row();
+                    ui.label(RichText::new("Applied loads").strong());
+                    vector_cells(ui, units, Quantity::Force, table.applied);
+                    ui.end_row();
                 });
-            let balance = ui.label(format!(
-                "Balance error: {} {force_unit} ({})",
-                reactions::size_text(units, Quantity::Force, table.balance),
-                reactions::share_text(table.balance_share),
-            ));
-            crate::ui_help::meta(ui, balance, crate::ui_help::more::ids::RESULTS_BALANCE);
-            if let Some(gap) = table.unassigned {
-                ui.label(
-                    RichText::new(format!(
-                        "The solver's total reaction differs from the sum of these rows by {} \
+            });
+        let balance = ui.label(format!(
+            "Balance error: {} {force_unit} ({})",
+            reactions::size_text(units, Quantity::Force, table.balance),
+            reactions::share_text(table.balance_share),
+        ));
+        crate::ui_help::meta(ui, balance, crate::ui_help::more::ids::RESULTS_BALANCE);
+        if let Some(gap) = table.unassigned {
+            ui.label(
+                RichText::new(format!(
+                    "The solver's total reaction differs from the sum of these rows by {} \
                          {force_unit}: supports that belong to no fixture (for example the axis \
                          of an axisymmetric study) carry it.",
-                        reactions::size_text(units, Quantity::Force, gap)
-                    ))
-                    .weak()
-                    .small(),
-                );
-            }
-            if let Some(note) = crate::results::plane2d::results_note(dimension) {
-                ui.label(RichText::new(reactions::two_d_note(note)).weak().small());
-            }
-            ui.checkbox(&mut moments_now, "Show moments (about the origin)");
-        });
+                    reactions::size_text(units, Quantity::Force, gap)
+                ))
+                .weak()
+                .small(),
+            );
+        }
+        if let Some(note) = crate::results::plane2d::results_note(dimension) {
+            ui.label(RichText::new(reactions::two_d_note(note)).weak().small());
+        }
+        ui.checkbox(&mut moments_now, "Show moments (about the origin)");
+    });
     if moments_now != moments {
         app.results.reactions_mut().show_moments = moments_now;
     }
@@ -185,79 +202,81 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut ask: Option<usize> = None;
     let mut more = false;
     let mut fewer = false;
-    CollapsingHeader::new(format!("Hot spots ({})", short_name(plot)))
-        .id_salt("results_hot_spots")
-        .default_open(true)
-        .show(ui, |ui| match app.results.hot_rows() {
-            Err(reason) => {
-                ui.label(RichText::new(reason).weak());
-            }
-            Ok(rows) => {
-                let shown = hot_spots::effective_extreme(plot, chosen);
-                if hot_spots::offers_choice(plot) {
-                    ui.horizontal(|ui| {
-                        for (extreme, label, id) in [
-                            (Extreme::Largest, "Largest values", ids::HOT_LARGEST),
-                            (Extreme::Smallest, "Most negative values", ids::HOT_NEGATIVE),
-                        ] {
-                            let r = ui.selectable_label(shown == extreme, label);
-                            if ui_help::meta(ui, r, id).clicked() {
-                                pick = Some(extreme);
-                            }
-                        }
-                    });
-                }
-                let lowest = shown == Extreme::Smallest;
-                ui.label(
-                    RichText::new(match (lowest, hot_spots::offers_choice(plot)) {
-                        (true, true) => {
-                            "The most negative values, kept apart. Click one to turn to it."
-                        }
-                        (true, false) => "The lowest values, kept apart. Click one to turn to it.",
-                        (false, _) => "The highest values, kept apart. Click one to turn to it.",
-                    })
-                    .weak()
-                    .small(),
-                );
-                for row in rows {
-                    let text = format!("{}  {}  {}", row.rank, row.value, row.place);
-                    let response = ui.selectable_label(pinned == Some(row.rank), text);
-                    if response.clicked() {
-                        click = Some(row.rank);
-                    }
-                    response.context_menu(|ui| {
-                        if ui.button(crate::agent::ask::ENTRY).clicked() {
-                            ui.close();
-                            ask = Some(row.rank);
-                        }
-                    });
-                }
+    folded(
+        ui,
+        format!("Hot spots ({})", short_name(plot)),
+        "results_hot_spots",
+    )
+    .show(ui, |ui| match app.results.hot_rows() {
+        Err(reason) => {
+            ui.label(RichText::new(reason).weak());
+        }
+        Ok(rows) => {
+            let shown = hot_spots::effective_extreme(plot, chosen);
+            if hot_spots::offers_choice(plot) {
                 ui.horizontal(|ui| {
-                    let more_button = ui.add_enabled(
-                        rows_shown < MAX_ROWS,
-                        egui::Button::new(format!("More {}", icons::CARET_DOWN)),
-                    );
-                    if crate::ui_help::meta(
-                        ui,
-                        more_button,
-                        crate::ui_help::more::ids::RESULTS_MORE_SPOTS,
-                    )
-                    .clicked()
-                    {
-                        more = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            rows_shown > hot_spots::DEFAULT_ROWS,
-                            egui::Button::new(format!("Fewer {}", icons::CARET_UP)),
-                        )
-                        .clicked()
-                    {
-                        fewer = true;
+                    for (extreme, label, id) in [
+                        (Extreme::Largest, "Largest values", ids::HOT_LARGEST),
+                        (Extreme::Smallest, "Most negative values", ids::HOT_NEGATIVE),
+                    ] {
+                        let r = ui.selectable_label(shown == extreme, label);
+                        if ui_help::meta(ui, r, id).clicked() {
+                            pick = Some(extreme);
+                        }
                     }
                 });
             }
-        });
+            let lowest = shown == Extreme::Smallest;
+            ui.label(
+                RichText::new(match (lowest, hot_spots::offers_choice(plot)) {
+                    (true, true) => {
+                        "The most negative values, kept apart. Click one to turn to it."
+                    }
+                    (true, false) => "The lowest values, kept apart. Click one to turn to it.",
+                    (false, _) => "The highest values, kept apart. Click one to turn to it.",
+                })
+                .weak()
+                .small(),
+            );
+            for row in rows {
+                let text = format!("{}  {}  {}", row.rank, row.value, row.place);
+                let response = ui.selectable_label(pinned == Some(row.rank), text);
+                if response.clicked() {
+                    click = Some(row.rank);
+                }
+                response.context_menu(|ui| {
+                    if ui.button(crate::agent::ask::ENTRY).clicked() {
+                        ui.close();
+                        ask = Some(row.rank);
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                let more_button = ui.add_enabled(
+                    rows_shown < MAX_ROWS,
+                    egui::Button::new(format!("More {}", icons::CARET_DOWN)),
+                );
+                if crate::ui_help::meta(
+                    ui,
+                    more_button,
+                    crate::ui_help::more::ids::RESULTS_MORE_SPOTS,
+                )
+                .clicked()
+                {
+                    more = true;
+                }
+                if ui
+                    .add_enabled(
+                        rows_shown > hot_spots::DEFAULT_ROWS,
+                        egui::Button::new(format!("Fewer {}", icons::CARET_UP)),
+                    )
+                    .clicked()
+                {
+                    fewer = true;
+                }
+            });
+        }
+    });
     if let Some(rank) = ask
         && let Some(subject) = app.hot_spot_subject(rank)
     {
@@ -555,6 +574,7 @@ mod tests {
     /// Every text the UI drew in one frame (after a first frame that loads the fonts).
     fn texts(app: &mut SimpleSimApp) -> String {
         let ctx = egui::Context::default();
+        open_all_sections(&ctx);
         let mut out = String::new();
         for pass in 0..2 {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| show(app, ui));
@@ -657,6 +677,7 @@ mod tests {
         app.results.select(Plot::StressX);
         assert_eq!(app.results.plots().current(), Plot::StressX);
         let ctx = egui::Context::default();
+        open_all_sections(&ctx);
         for _ in 0..3 {
             frame(&ctx, &mut app, None, vec![]);
         }
@@ -684,6 +705,7 @@ mod tests {
         let mut app = app();
         app.results.hot_mut().chosen = Some(Extreme::Smallest);
         let ctx = egui::Context::default();
+        open_all_sections(&ctx);
         for _ in 0..3 {
             frame(&ctx, &mut app, None, vec![]);
         }

@@ -20,7 +20,7 @@ use simplesim_core::{
 };
 
 use super::edges::{direction_labels, edge_target_choice, edge_target_of};
-use super::{Click, Verdict, fixture_names, header, input_text, next_name, value_of};
+use super::{Click, HelpArea, Verdict, fixture_names, header, input_text, next_name, value_of};
 use super::{face_group, part_edges};
 
 /// Which fixture the editor makes.
@@ -425,7 +425,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, editor.choice.title(), verdict);
+    let click = header(ui, editor.choice.title(), verdict, HelpArea::Supports);
     let units = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -651,7 +651,7 @@ pub fn draw_edges(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, editor.choice.title(), verdict);
+    let click = header(ui, editor.choice.title(), verdict, HelpArea::Supports);
     let units = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {

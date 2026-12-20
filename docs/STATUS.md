@@ -54,6 +54,18 @@ heading has 4 points of room above it (`study_manager::show`). Tests: `layout/to
 `docs/screenshots/m9-plot-menu-3d.png`, `m9-studies-heading.png`. Open: the heading test checks
 a margin (the cut shows only with the real window's layout), not the cut itself.
 
+M9 #242 (tooltips everywhere): the table entries for the set-up editors, face menu, Measure, Compare
+bar, Materials tab, Diagram window and Results-tab small buttons are in `ui_help/more.rs`
+(`more::TABLE`, ids in `more::ids`); `ui_help::info` and the new `ui_help::all()` look in both
+tables. `editors::header(ui, title, verdict, HelpArea)` takes the help area (OK opens that
+page with F1; `HelpArea::ok_id`). State-dependent texts use `meta_text` (2D mesh elements,
+2D "Re-run at high quality"). Tests: `ui_help/tooltip_tests.rs` (real hover + F1 over the Force
+editor's OK, a Compare-bar button and the Results-tab "More" button; tooltips off; a scan
+that fails if an `on_hover_text` call returns in those files, with an allow-list of 7 data texts:
+property hints, graph note and read-out, a material's source, the safety-criterion hints).
+Picture: `docs/screenshots/m9-editor-tooltip.png`. Open: buttons that never had a hover text
+(for example Fewer in the hot spots, most editor radio buttons) are not in the table yet.
+
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
 verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
 comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner

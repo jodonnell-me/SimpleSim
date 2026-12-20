@@ -8,6 +8,10 @@ All notable user-visible changes. Newest first.
   stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already
   did this.)
 - The "Studies" heading at the bottom is no longer cut at the top.
+- **Tooltips in more places.** The set-up editors (OK, Cancel, remove, the 2D shape and mesh
+  choices), the face menu, Measure, the Compare bar, the Materials tab, the Diagram window and
+  the small buttons in the Results tab now follow the Tooltips switch in Settings and show
+  "F1: learn more" with their help page. A greyed button still says why it is greyed.
 
 ## v0.8.0 — M8 Examples and help (2026-12-19)
 A Start page, eight ready-to-run examples with guided tours, a help window, tooltips, a simpler

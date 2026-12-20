@@ -26,7 +26,8 @@ use super::fixture_kinds::{EdgeFixtureKindEditor, FixtureChoice};
 use super::gravity::one_g;
 use super::load::LoadChoice;
 use super::{
-    Click, Editor, Verdict, fixture_names, header, input_text, load_names, next_name, value_of,
+    Click, Editor, HelpArea, Verdict, fixture_names, header, input_text, load_names, next_name,
+    value_of,
 };
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
@@ -104,9 +105,8 @@ pub fn edge_box(
     for id in edges.iter() {
         ui.horizontal(|ui| {
             ui.label(edge_label(project, section, *id));
-            if ui
-                .small_button("×")
-                .on_hover_text("Remove this edge")
+            let cross = ui.small_button("×");
+            if crate::ui_help::meta(ui, cross, crate::ui_help::more::ids::EDITOR_REMOVE_EDGE)
                 .clicked()
             {
                 remove = Some(*id);
@@ -345,7 +345,7 @@ fn draw_fixture(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, editor.support.title(), verdict);
+    let click = header(ui, editor.support.title(), verdict, HelpArea::Supports);
     ui.add_space(4.0);
     ui.label(editor.type_line());
     ui.horizontal(|ui| {
@@ -579,7 +579,7 @@ fn draw_load(
         LoadChoice::Force => "Force",
         LoadChoice::Pressure => "Pressure",
     };
-    let click = header(ui, title, verdict);
+    let click = header(ui, title, verdict, HelpArea::Loads);
     let units = project.display_units;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -857,7 +857,7 @@ fn draw_gravity(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Gravity", verdict);
+    let click = header(ui, "Gravity", verdict, HelpArea::Loads);
     ui.add_space(4.0);
     ui.label("Gravity acts on the whole section.");
     ui.horizontal(|ui| {
@@ -987,7 +987,7 @@ fn draw_group(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Edge group", verdict);
+    let click = header(ui, "Edge group", verdict, HelpArea::FaceGroup);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Name");

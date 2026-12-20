@@ -25,6 +25,7 @@ pub mod run;
 pub mod sample;
 pub mod save;
 pub mod scoreboard;
+pub mod solverexp;
 pub mod speed;
 pub mod stages;
 

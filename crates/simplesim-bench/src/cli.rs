@@ -88,6 +88,42 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
+        // EXPERIMENT (branch exp/solver-speed).
+        "solver-exp" => {
+            let (Some(m), Some(i), Some(p)) = (rest.first(), rest.get(1), rest.get(2)) else {
+                let _ = writeln!(err, "solver-exp MODEL INDEX OUT");
+                return 2;
+            };
+            match crate::solverexp::run(m, i.parse().unwrap_or(0), p) {
+                Ok(t) => {
+                    let _ = write!(out, "{t}");
+                    0
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "{e}");
+                    1
+                }
+            }
+        }
+        "solver-exp-diff" => {
+            let (Some(a), Some(b)) = (rest.first(), rest.get(1)) else {
+                let _ = writeln!(err, "solver-exp-diff A B");
+                return 2;
+            };
+            let r = crate::solverexp::read(a).and_then(|a| {
+                crate::solverexp::read(b).and_then(|b| crate::solverexp::diff(&a, &b))
+            });
+            match r {
+                Ok(t) => {
+                    let _ = write!(out, "{t}");
+                    0
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "{e}");
+                    1
+                }
+            }
+        }
         "fieldcraft" => match cmd_fieldcraft(rest, out) {
             Ok(code) => code,
             Err(e) => failure(e, err),

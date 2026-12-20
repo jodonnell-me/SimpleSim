@@ -294,6 +294,35 @@ fn solve(built: &mut Built, element: ElementOrder, size: MeshSize) -> Result<Run
     .map_err(|e| e.to_string())
 }
 
+/// EXPERIMENT (branch `exp/solver-speed`): like [`measure`], also giving the results.
+pub fn measure_with_results(name: &str, index: usize) -> Result<(SpeedRecord, RunResults), String> {
+    let model = models()
+        .into_iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| format!("There is no speed model called '{name}'."))?;
+    let (Some(size), Some(label)) = (model.sizes.get(index), LABELS.get(index)) else {
+        return Err("no such size".into());
+    };
+    let mut built = build(&model)?;
+    let results = solve(
+        &mut built,
+        ElementOrder::Quadratic,
+        MeshSize::Value { size: *size },
+    )?;
+    Ok((
+        SpeedRecord {
+            case: model.name.into(),
+            element: "Tet10".into(),
+            size: *label,
+            equations: results.mesh.equation_count(),
+            mesh_seconds: results.mesh_seconds,
+            solve_seconds: results.solve_seconds,
+            peak_memory_mb: peak_memory_mb(),
+        },
+        results,
+    ))
+}
+
 /// Measures one model at one of its sizes (Tet10), in this process. `index` counts from 0
 /// (coarse), as in [`Model::sizes`]. Used by the `speed-one` command.
 pub fn measure(name: &str, index: usize) -> Result<SpeedRecord, String> {

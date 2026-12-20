@@ -11,6 +11,7 @@ mod constraints;
 mod coupling;
 mod element;
 mod element2d;
+mod exp;
 pub mod free_parts;
 mod hinge;
 mod loads;

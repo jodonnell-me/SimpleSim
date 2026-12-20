@@ -1119,7 +1119,23 @@ pub(crate) fn solve_linear(
     let order_stage = timing::Stage::begin("solve: equation order (nested dissection)");
     // The node graph orders the equations and then gives the matrix pattern.
     let graph = NodeGraph::from_elements(conn, nn, n_nodes);
-    let node_order = ordering::nested_dissection(&graph, sys.positions, &active);
+    crate::exp::dump_graph(&graph, &active);
+    // EXPERIMENT: the order is chosen by `SIMPLESIM_EXP_ORDER` (see `exp`).
+    let exp_order = crate::exp::order();
+    let t_order = Instant::now();
+    let node_order = match &exp_order {
+        crate::exp::Order::AmdNode => crate::exp::amd_node(&graph, &active).ok_or_else(|| {
+            SolveError::Numerical("experiment: faer AMD on the node graph failed".into())
+        })?,
+        crate::exp::Order::File(path) => crate::exp::read_order(path, &active)
+            .ok_or_else(|| SolveError::Numerical(format!("experiment: cannot read {path}")))?,
+        _ => ordering::nested_dissection(&graph, sys.positions, &active),
+    };
+    eprintln!(
+        "EXP order={:?} node_order_seconds={:.3}",
+        exp_order,
+        t_order.elapsed().as_secs_f64()
+    );
     let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
         SolveError::Numerical("internal error: the equation order is incomplete".into())
     })?;
@@ -1253,7 +1269,7 @@ pub(crate) fn solve_linear(
         }
     }
     springs_stage.end();
-    let x = solve_cholesky(&k, &rhs).map_err(|e| {
+    let x = solve_variant(&k, &rhs, &exp_order).map_err(|e| {
         factor_error(e, |row| {
             // The equation of a failed pivot -> its node, to say where.
             let dof = eq.iter().position(|&e| e == Some(row))?;
@@ -1271,6 +1287,7 @@ pub(crate) fn solve_linear(
         .sqrt();
     let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
     let residual = checks::relative_residual(r_norm, b_norm);
+    eprintln!("EXP final_residual={residual:.3e}");
     let mut u = vec![0.0; n_dof];
     for node in 0..n_nodes {
         if let Some(c) = slave(node) {
@@ -1761,6 +1778,173 @@ fn factor_error(e: FactorError, location: impl Fn(usize) -> Option<Point>) -> So
     }
 }
 
+/// EXPERIMENT: the solve chosen by `SIMPLESIM_EXP_PRECISION` and `SIMPLESIM_EXP_ORDER`
+/// (see `exp`); today's [`solve_cholesky`] when neither is set.
+fn solve_variant(
+    k: &SymCsc,
+    b: &[f64],
+    order: &crate::exp::Order,
+) -> Result<Vec<f64>, FactorError> {
+    use crate::exp::Precision;
+    let precision = crate::exp::precision();
+    let target = crate::exp::target();
+    eprintln!(
+        "EXP precision={precision:?} n_eq={} nnz_k_lower={}",
+        k.n,
+        k.val.len()
+    );
+    let faer_amd = *order == crate::exp::Order::FaerAmd;
+    if precision == Precision::F64 && !faer_amd {
+        return solve_cholesky(k, b);
+    }
+    let n = k.n;
+    let mul = |x: &[f64]| k.mul_vec(x);
+    if precision == Precision::PcgJacobi {
+        let stage = timing::Stage::begin("solve: experiment pcg (Jacobi)");
+        let mut diag = vec![1.0; n];
+        for (c, d) in diag.iter_mut().enumerate() {
+            let p = k.col_ptr[c];
+            if k.row_idx.get(p) == Some(&c) && k.val[p] > 0.0 {
+                *d = 1.0 / k.val[p];
+            }
+        }
+        let mut apply = |z: &mut [f64]| {
+            for (zi, di) in z.iter_mut().zip(&diag) {
+                *zi *= di;
+            }
+        };
+        let (x, hist, iters) = crate::exp::pcg(&mul, &mut apply, b, target, 200_000);
+        stage.end();
+        eprintln!(
+            "EXP pcg_jacobi iterations={iters} final_residual={:.3e}",
+            hist.last().copied().unwrap_or(f64::NAN)
+        );
+        return Ok(x);
+    }
+    let symbolic_stage = timing::Stage::begin("solve: symbolic factorisation");
+    let symbolic = {
+        let (col_ptr, row_idx) = k.upper_pattern();
+        let upper = SymbolicSparseColMatRef::new_checked(n, n, &col_ptr, None, &row_idx);
+        factorize_symbolic_cholesky(
+            upper,
+            Side::Upper,
+            if faer_amd {
+                SymmetricOrdering::Amd
+            } else {
+                SymmetricOrdering::Identity
+            },
+            crate::exp::symbolic_params(),
+        )?
+    };
+    symbolic_stage.end();
+    eprintln!(
+        "EXP nnz_l={} flops={:.4e}",
+        symbolic.len_val(),
+        crate::exp::flops(&symbolic)
+    );
+    let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
+    let par = faer::get_global_parallelism();
+    if precision == Precision::F64 {
+        // faer's own AMD, f64.
+        let numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
+        let mat = SparseColMatRef::new(lower, &k.val);
+        let mut l_values: Vec<f64> = Vec::new();
+        l_values
+            .try_reserve_exact(symbolic.len_val())
+            .map_err(|_| FactorError::OutOfMemory)?;
+        l_values.resize(symbolic.len_val(), 0.0);
+        let mut mem = MemBuffer::try_new(
+            symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
+        )
+        .map_err(|_| FactorError::OutOfMemory)?;
+        let llt = symbolic.factorize_numeric_llt(
+            &mut l_values,
+            mat,
+            Side::Lower,
+            Default::default(),
+            par,
+            MemStack::new(&mut mem),
+            Default::default(),
+        )?;
+        drop(mem);
+        numeric_stage.end();
+        let _solve_stage = timing::Stage::begin("solve: forward and back substitution");
+        let mut x = b.to_vec();
+        let mut mem = MemBuffer::try_new(symbolic.solve_in_place_scratch::<f64>(1, par))
+            .map_err(|_| FactorError::OutOfMemory)?;
+        llt.solve_in_place_with_conj(
+            Conj::No,
+            MatMut::from_column_major_slice_mut(&mut x, n, 1),
+            par,
+            MemStack::new(&mut mem),
+        );
+        return Ok(x);
+    }
+    // f32 factor.
+    let numeric_stage = timing::Stage::begin("solve: numeric factorisation f32 (all cores)");
+    let val32: Vec<f32> = k.val.iter().map(|&v| v as f32).collect();
+    let mat = SparseColMatRef::new(lower, &val32[..]);
+    let mut l_values: Vec<f32> = Vec::new();
+    l_values
+        .try_reserve_exact(symbolic.len_val())
+        .map_err(|_| FactorError::OutOfMemory)?;
+    l_values.resize(symbolic.len_val(), 0.0);
+    let llt = {
+        let mut mem = MemBuffer::try_new(
+            symbolic.factorize_numeric_llt_scratch::<f32>(par, Default::default()),
+        )
+        .map_err(|_| FactorError::OutOfMemory)?;
+        symbolic.factorize_numeric_llt(
+            &mut l_values,
+            mat,
+            Side::Lower,
+            Default::default(),
+            par,
+            MemStack::new(&mut mem),
+            Default::default(),
+        )?
+    };
+    drop(val32);
+    numeric_stage.end();
+    let stage = timing::Stage::begin("solve: experiment refinement / pcg in f64");
+    let mut mem = MemBuffer::try_new(symbolic.solve_in_place_scratch::<f32>(1, par))
+        .map_err(|_| FactorError::OutOfMemory)?;
+    let mut buf = vec![0.0f32; n];
+    let mut n_apply = 0usize;
+    let mut apply = |z: &mut [f64]| {
+        n_apply += 1;
+        // Scaled to unit size before rounding to f32, so a small residual keeps its digits.
+        let s = crate::exp::norm(z);
+        if s == 0.0 || !s.is_finite() {
+            return;
+        }
+        for (bi, zi) in buf.iter_mut().zip(z.iter()) {
+            *bi = (*zi / s) as f32;
+        }
+        llt.solve_in_place_with_conj(
+            Conj::No,
+            MatMut::from_column_major_slice_mut(&mut buf, n, 1),
+            par,
+            MemStack::new(&mut mem),
+        );
+        for (zi, bi) in z.iter_mut().zip(&buf) {
+            *zi = f64::from(*bi) * s;
+        }
+    };
+    let (x, hist) = if precision == Precision::F32Refine {
+        crate::exp::refine(&mul, &mut apply, b, target, 50)
+    } else {
+        let (x, hist, _) = crate::exp::pcg_restarted(&mul, &mut apply, b, target, 500, 4);
+        (x, hist)
+    };
+    stage.end();
+    eprintln!(
+        "EXP {precision:?} solves_with_f32_factor={n_apply} residual_history={:?}",
+        hist.iter().map(|r| format!("{r:.2e}")).collect::<Vec<_>>()
+    );
+    Ok(x)
+}
+
 /// Sparse Cholesky (LLᵀ) solve of K x = b with faer, eliminating the equations in their
 /// own order (they are numbered in the fill-reducing order, see `ordering`). K is read in
 /// place and never copied: without a permutation faer's numeric factorisation reads the
@@ -1777,10 +1961,15 @@ fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
             upper,
             Side::Upper,
             SymmetricOrdering::Identity,
-            Default::default(),
+            crate::exp::symbolic_params(),
         )?
     };
     symbolic_stage.end();
+    eprintln!(
+        "EXP nnz_l={} flops={:.4e}",
+        symbolic.len_val(),
+        crate::exp::flops(&symbolic)
+    );
     let numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
     let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
     let mat = SparseColMatRef::new(lower, &k.val);

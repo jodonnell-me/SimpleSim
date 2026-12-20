@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Study manager folds to a summary bar (#274).** A small down-arrow at the left of the
+  "Studies" heading folds the manager to a thin bar such as "Studies (3) - Active: 2 Bracket
+  heavy load" with the active study's status mark, plus an amber mark when any study needs a
+  re-run. Click the bar (or press M) to bring it back. The fold is not saved.
 - **One table for every key and mouse control.** All keys now come from one list (the Settings
   tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
   manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**

@@ -50,6 +50,8 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
 shortcut box's default second key, so the old habit still works).
 
+**0.9.1 Study manager fold (#274).** New module `layout::study_fold`: `Summary::of(columns, active)` (count, active study number/name/results mark, `needs_rerun`) and `text()`; `fold_button` (caret at the left of the Studies heading, hover names the current key from the binding table), `folded_bar` (click to unfold). The folded manager is drawn in a separate bottom panel id (`study_manager_folded`, fixed `BAR_HEIGHT`) so the saved open height is not disturbed. Fold state is `SimpleSimApp::study_manager_folded` (not saved), toggled by `toggle_study_manager()` (key M from #278). Picture `docs/screenshots/0.9.1-studies-folded.png` (hook `SIMPLESIM_STUDIES=folded`).
+
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix

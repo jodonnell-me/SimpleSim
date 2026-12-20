@@ -613,11 +613,20 @@ impl eframe::App for SimpleSimApp {
         crate::simple_mode::follow_mode(self);
         egui::Panel::top("toolbar").show(ui, |ui| layout::toolbar::show(self, ui));
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(self, ui));
-        let study = egui::Panel::bottom("study_manager")
-            .resizable(true)
-            .default_size(self.settings.study_height)
-            .show(ui, |ui| layout::study_manager::show(self, ui));
-        self.settings.study_height = study.response.rect.height();
+        // Folded, the manager is a thin bar in a panel of its own, so the saved height of
+        // the open manager is not disturbed.
+        if self.study_manager_folded {
+            egui::Panel::bottom("study_manager_folded")
+                .resizable(false)
+                .exact_size(layout::study_fold::BAR_HEIGHT)
+                .show(ui, |ui| layout::study_manager::show(self, ui));
+        } else {
+            let study = egui::Panel::bottom("study_manager")
+                .resizable(true)
+                .default_size(self.settings.study_height)
+                .show(ui, |ui| layout::study_manager::show(self, ui));
+            self.settings.study_height = study.response.rect.height();
+        }
         let right = egui::Panel::right("right_panel")
             .resizable(true)
             .default_size(self.settings.right_width)

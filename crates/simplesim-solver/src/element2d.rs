@@ -513,6 +513,34 @@ pub(crate) fn body_load_2d(
     Ok(vol)
 }
 
+/// Consistent nodal body force of a force per volume that changes with position,
+/// f_i = ∫ N_i b(x) · weight(r) dA (as [`body_load_2d`], with `b` in N/mm³ given at the
+/// section point (u, v)), added to the first `2·nn` entries of `f`. Integrated with the
+/// 16-point degree-6 rule [`crate::field_loads::tri_rule_degree6`], so a linear `b` (the
+/// centrifugal load) is exact on straight elements of every kind (axisymmetric Tri6:
+/// N_i (2) · b (1) · r (1) is degree 4). Returns the element's volume ∫ weight dA.
+pub(crate) fn body_field_2d(
+    nn: usize,
+    kind: Kind2d,
+    x: &[Pt2; MAX_NN2],
+    b: &dyn Fn(Pt2) -> Pt2,
+    f: &mut [f64; MAX_ND2],
+) -> Result<f64, Elem2dError> {
+    check_side(nn, kind, x)?;
+    let mut vol = 0.0;
+    for (l, w) in crate::field_loads::tri_rule_degree6() {
+        let p = quad_geometry(nn, kind, x, &l)?;
+        let dv = w * p.det * kind.weight(p.x[0]);
+        vol += dv;
+        let bq = b(p.x);
+        for i in 0..nn {
+            f[2 * i] += p.n[i] * bq[0] * dv;
+            f[2 * i + 1] += p.n[i] * bq[1] * dv;
+        }
+    }
+    Ok(vol)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

@@ -84,6 +84,7 @@ fn input<'a>(
         dimension,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     }
 }
 

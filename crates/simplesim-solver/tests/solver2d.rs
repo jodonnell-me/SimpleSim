@@ -167,6 +167,7 @@ fn run(
             dimension,
             edge_groups: &[],
             part_faces: &[],
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )
@@ -692,6 +693,7 @@ fn run_study_2d_pipeline() {
             dimension: st.dimension,
             edge_groups: &p.edge_groups,
             part_faces: &[],
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )

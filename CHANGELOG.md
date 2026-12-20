@@ -16,6 +16,17 @@ All notable user-visible changes. Newest first.
   round the axis and along the axis, each Free, Fixed or a set movement. Each has its own
   icon in the menus and the work tree, a symbol in the 3D view, and tooltips. Until the
   solver learns these kinds (#300, #301) a run stops with a plain message, as before.
+- **Load by equation and spinning parts are solved (#300).** A pressure or a force per area
+  whose size is an equation of the position (for example `0.1 + 0.02*z`), and the new
+  centrifugal load (a part spinning at so many rpm), now run in 3D, plane stress, plane strain
+  and axisymmetric studies instead of stopping with a message. The equation is worked out at
+  many points over every loaded face or edge, and the spinning load in every element with the
+  part's density. A plain number typed as an equation gives exactly the same result as the
+  number. In a 2D study the spin axis must be square to the plane (or, axisymmetric, the axis
+  of symmetry, without speeding up); otherwise the run stops with a plain message. Five new
+  benchmarks compare against textbook answers: a bar bent by a pressure that grows across its
+  end (exact), and a spinning disc in plane stress, axisymmetric and 3D (within 0.4 % on every
+  mesh).
 - **Error estimate plot and "refine here" hint (#305).** Advanced mode has a new plot,
   "Error estimate (%)" (Results tab, under Mesh quality, and the Plot menu), drawn per element
   with the line "Estimated overall error: N %". When the overall error is above 5 % (Simple

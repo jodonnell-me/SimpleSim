@@ -158,6 +158,42 @@ the existing editors never save them back as something else); editors are #303/#
   `run::not_solved_yet`. Centrifugal is 3D only here (the spec does not say 2D). A formula
   in a non-metric project is MPa; if the owner wants the formula in display units that needs a
   decision (it would change what the stored text means).
+**0.9.2 load by equation and centrifugal load, solver (#300).** The solver now solves
+pressures given by an equation, force per area (`LoadKind::ForcePerArea`, along the normal or
+a fixed direction, global or along a coordinate system's axes) and the centrifugal load
+(`LoadKind::Centrifugal`), in 3D, plane stress, plane strain and axisymmetric; their lines are
+gone from `run::not_solved_yet` (cylindrical fixtures and forces/movements along a local
+system stay there for #301). New field `SolveInput::coordinate_systems: &[CoordinateSystem]`
+(the project's systems, for an equation's x, y, z, r, a force per area's direction and a spin
+axis; `&[]` when none is used; `run_study` passes `&project.coordinate_systems`). New solver
+module `field_loads` (crate-private): `tri_rule_degree6` (16-point collapsed Gauss rule,
+exact to degree 6, checked on all monomials), `tet_rule_degree5` (64 points), `gauss_5`
+(5-point Gauss–Legendre, checked to degree 9), `compile_magnitude` (an equation that uses no
+position is folded to its number, so it is solved exactly like the plain value, bit for bit),
+`value_at` (plain refusal where an equation has no value, e.g. a division by zero),
+`area_direction`, `spin_line`, `spin_values`, `centrifugal_force`. Faces:
+`loads::FaceLoad::Field { value, direction }` with the 16-point rule (a plain pressure keeps
+the 6-point rule); edges: `loads2d::add_edge_field_load` with 5-point Gauss; bodies:
+`loads::add_body_force_field` (3D) and `element2d::body_field_2d` (2D), at the element Gauss
+points with the material density (never lumped). Centrifugal body force ρ(ω² r⊥ − α a × r⊥),
+ω = rpm·2π/60: the inertia (d'Alembert) load, so a positive α (speeding up, right-handed
+about the axis direction) gives a load that resists it. 2D: plane studies need the axis square
+to the plane; axisymmetric needs the symmetry axis and α = 0 (a twist cannot be shown); plain
+refusals otherwise. `run_study` resolves face, edge and system spin axes to `SpinAxis::Line`
+from the project before solving (`study::resolve_spin_axes`); a direct `solve` call reads face
+axes from `part_faces`. The force and moment balances include the new loads (they are nodal
+loads like the others; axisymmetric radial ring loads are left out of the totals as before).
+Tests `crates/simplesim-solver/tests/field_loads.rs` (closed-form resultants and moments of
+linear pressures to 1e-10 in 3D, plane stress and axisymmetric; constant equation = plain value
+bit for bit and to 1e-12; local-system equation; centrifugal totals and moment to 1e-10 in 3D
+and 2D; spin axis from face, system and line agree; refusals; rotating disc in 3D, plane
+stress, plane strain and axisymmetric within 0.2 %). Benchmarks (docs/BENCHMARKS.md section
+11): `linear-pressure-bending` (3D) and `linear-pressure-bending-2d` (exact), `spinning-disc-2d`,
+`spinning-disc-axisym` (pull request) and `spinning-disc-3d` (nightly). Open: the
+Timoshenko & Goodier section numbers and the disc formulas are from memory (to be checked;
+unit tests check they satisfy equilibrium, compatibility and the free rim, and the solver
+agrees to 0.05 %); the issue text wrote "+ α × r" for the angular acceleration, the solver uses
+the d'Alembert sign − α a × r⊥ (see above).
 
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from

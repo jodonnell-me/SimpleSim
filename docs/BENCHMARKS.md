@@ -167,6 +167,43 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    falling from 0.61 to 0.43 (Tri6) and 0.74 to 0.47 (Tet10) as the mesh was refined, which
    is why they use patch recovery.
 
+11. **Load by equation and centrifugal load** (0.9.2, issue #300; `cases/linear_pressure.rs`,
+   `cases/spinning_disc.rs`), gated (Tet10 / Tri6; Tet4 / Tri3 recorded), same pass bands.
+   Exact statics (closed-form resultant and moment of a linear pressure, centrifugal totals,
+   a constant equation equal to the plain value bit for bit) are solver tests in
+   `crates/simplesim-solver/tests/field_loads.rs`.
+
+   | Case | Model | Load | Target |
+   |---|---|---|---|
+   | `linear-pressure-bending` (every PR) | Bar 100 × 10 × 10 mm, section centred on X, ν = 0, clamped at x = 0 | pressure `10*y` MPa (an equation) on the end x = 100: zero force, moment k I = 8333 N·mm | pure bending: σxx = −k y, −50 MPa at (50, 5, 0) and 25 MPa at (50, −2.5, 0); tip UY = k L²/(2E) = 0.25 mm |
+   | `linear-pressure-bending-2d` (every PR) | The same bar as plane stress (its face z = 5, 10 mm thick) | the same equation on the end edge | the same three values |
+   | `spinning-disc-2d` (every PR) | Quarter disc r ≤ 100 mm, plane stress (thickness 10), rollers on the cuts | 10 000 rpm about Z, steel ρ 7.85e-9 t/mm³ | σr(50) = 26.633 MPa, σθ(50) = 30.399 MPa, rim u = 7.532e-3 mm |
+   | `spinning-disc-axisym` (every PR) | Solid cylinder r ≤ 100 mm, 10 mm long, axisymmetric, rollers on both ends (ε_z = 0) | 10 000 rpm about its axis | plane strain disc: σr(50) = 27.670 MPa, σθ(50) = 30.745 MPa, rim u = 5.596e-3 mm |
+   | `spinning-disc-3d` (nightly) | Quarter of the same disc in 3D, rollers on the cuts and both faces | 10 000 rpm about Z | the plane strain values |
+
+   - Pure bending: the flexure formula σ = −M y / I and the end-moment deflection
+     M x²/(2EI) (Gere & Goodno, *Mechanics of Materials*, 8th ed., sec. 5.5 and ch. 9;
+     Timoshenko & Goodier, *Theory of Elasticity*, 3rd ed., pure bending of prismatic bars —
+     sections to be checked). With ν = 0 the field u = (−kxy/E, kx²/(2E), 0) is the exact
+     elasticity solution with the clamp (nothing for it to restrain), quadratic, so the
+     quadratic elements are exact on any mesh and the meshes are coarse.
+   - Rotating disc of uniform thickness, plane stress: σr = (3+ν)/8 ρω²(b² − r²),
+     σθ = (3+ν)/8 ρω²b² − (1+3ν)/8 ρω²r², u = r(σθ − νσr)/E (Timoshenko & Goodier, *Theory
+     of Elasticity*, 3rd ed., §32 — section and formulas written from memory, **to be
+     checked**). Unit tests check the formulas satisfy radial equilibrium, compatibility and
+     the free rim (so they are the exact solution whatever the book's numbering). With
+     ε_z = 0 (both ends on rollers) the same formulas hold with E → E/(1−ν²),
+     ν → ν/(1−ν) (plane strain substitution); that is the exact solution of the
+     axisymmetric and 3D models, whereas a 3D disc with free faces would only approach the
+     plane stress answer.
+
+   When added (Tri6 / Tet10, coarse / medium / fine / automatic): bending cases 0.0000 % on
+   every mesh (round-off); `spinning-disc-2d` σr 0.38 / 0.27 / 0.07 / 0.08 %, σθ 0.31 / 0.23 /
+   0.06 / 0.07 %, u ≤ 0.003 %; `spinning-disc-axisym` σr 0.06 / 0.05 / 0.02 / 0.03 %, σθ
+   0.02 / 0.02 / 0.01 / 0.01 %, u ≤ 0.006 %; `spinning-disc-3d` σr 0.22 / 0.11 / 0.01 / 0.04 %,
+   σθ 0.25 / 0.14 / 0.05 / 0.03 %, u ≤ 0.004 %. The 3D case is nightly only (about 20 s in a
+   debug build), like the 3D `lame` case.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

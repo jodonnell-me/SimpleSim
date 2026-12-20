@@ -81,8 +81,8 @@ the hint or the button (hover only, nothing persistent) marks the faces (`Result
 them. Hint worked out once per results (`ResultsPanel::refine_hint`, 5 worst elements). The
 one-line status strip is not used for the hint. Picture:
 `SIMPLESIM_RESULTS_TAB=advanced SIMPLESIM_PLOT=error-estimate` (docs/screenshots/
-0.9.2-error-estimate.png; add the word `hint` to tint the faces as on hover). The tint
-(`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`): it has no
+0.9.2-error-estimate.png; add `hint` to tint the faces as on hover; `behind` or `below` turn the camera to see far-side or underside faces). The tint
+(`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`: a front face has a negative cross product on the y-down screen; tested with a real `Camera::view_proj`): it has no
 depth test, so far-side faces showed through the part. `draw_overlays` also draws the tints before the colour bar, so a tinted face no longer paints over the bar (that was the stray triangle at the bar's edge).
 
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module

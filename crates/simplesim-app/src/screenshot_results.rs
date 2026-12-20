@@ -12,6 +12,8 @@
 //! * `keep=N`: the N hottest spots kept as picked points.
 //! * `moments`: the Reactions table with its moment columns.
 //! * `hint`: as if the pointer was on the error estimate hint (its faces tinted in the view).
+//! * `behind`: the camera turned half way round the vertical axis (to see the far side).
+//! * `below`: the camera under the part, looking up (to see the underside).
 //! * `open`: every folded section of the tab opened.
 //! * `advanced`: Advanced mode (the picture is Simple mode otherwise).
 //! * `scroll=N`: the tab scrolled down by N pixels (to show its lower sections).
@@ -51,6 +53,10 @@ pub struct Spec {
     pub open: bool,
     /// Tint the faces of the error estimate hint, as if the pointer was on it.
     pub hint: bool,
+    /// Look at the part from the opposite side.
+    pub behind: bool,
+    /// Look at the part from underneath.
+    pub below: bool,
     /// Also draw the work tree, the axis triad beside it and the ◀ ▶ plot buttons.
     pub buttons: bool,
 }
@@ -71,6 +77,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.more = true;
         } else if word == "negative" {
             spec.negative = true;
+        } else if word == "below" {
+            spec.below = true;
+        } else if word == "behind" {
+            spec.behind = true;
         } else if word == "hint" {
             spec.hint = true;
         } else if word == "open" {
@@ -93,7 +103,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.keep = number(word, v)?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, buttons, hint, open or scroll=N."
+                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, buttons, hint, behind, below, open or scroll=N."
             ));
         }
     }
@@ -160,6 +170,13 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
     if let Some(d) = &display {
         app.view.camera.fit(d.center, d.radius, aspect);
         app.view.fit_done();
+    }
+    if spec.below {
+        app.view.request_view(glam::Vec3::NEG_Z, glam::Vec3::Y);
+    }
+    if spec.behind {
+        let turned = glam::Quat::from_rotation_z(std::f32::consts::PI) * app.view.camera.rot;
+        app.view.request_view(turned * glam::Vec3::Z, glam::Vec3::Z);
     }
     if let Some(n) = spec.reaction
         && let Some(row) = reactions_row(&app, n)

@@ -341,12 +341,13 @@ pub fn draw_focus(
     }
 }
 
-/// True if the triangle `a`, `b`, `c` (screen points, y down) faces the viewer: boundary
-/// triangles are listed counter-clockwise seen from outside, which gives a positive cross
-/// product on the y-down screen. The tint has no depth test, so triangles on the far side of
-/// the part, which would show through it, are left out.
+/// True if the triangle `a`, `b`, `c` (screen points, y down) faces the viewer. Boundary
+/// triangles are wound counter-clockwise seen from outside (`simplesim-mesh` `volume.rs`);
+/// the screen's y axis points down, which flips the sign, so a front face gives a
+/// **negative** cross product here. The tint has no depth test, so triangles on the far side
+/// of the part, which would show through it, are left out.
 pub fn faces_viewer(a: Pos2, b: Pos2, c: Pos2) -> bool {
-    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0.0
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0.0
 }
 
 /// A line with an arrow head at `to`.
@@ -564,12 +565,40 @@ mod tests {
     }
 
     #[test]
-    fn only_triangles_facing_the_viewer_are_tinted() {
-        let (a, b, c) = (pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0));
-        // Positive cross product on a y-down screen: seen from outside.
-        assert!(faces_viewer(a, b, c));
-        assert!(!faces_viewer(a, c, b));
-        // A triangle seen edge-on is not drawn.
-        assert!(!faces_viewer(a, b, pos2(20.0, 0.0)));
+    fn a_triangle_wound_counter_clockwise_from_outside_faces_a_real_camera() {
+        // The default camera looks down -Z from +Z (local z points to the viewer), so a
+        // triangle in the z = 0 plane with outward normal +Z faces it.
+        let mut camera = crate::view3d::camera::Camera::default();
+        camera.fit(glam::Vec3::ZERO, 2.0, 1.0);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+        let view_proj = camera.view_proj(1.0);
+        let screen = |tri: [Point; 3]| {
+            let p: Vec<Pos2> = tri
+                .iter()
+                .map(|&q| to_screen(view_proj, area, q).unwrap())
+                .collect();
+            (p[0], p[1], p[2])
+        };
+        // Counter-clockwise seen from +Z: (0,0), (1,0), (0,1) has normal +Z.
+        let outward = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let (a, b, c) = screen(outward);
+        assert!(
+            faces_viewer(a, b, c),
+            "outward +Z triangle must face the camera"
+        );
+        // The same triangle wound the other way has its normal at -Z: facing away.
+        let (a, b, c) = screen([outward[0], outward[2], outward[1]]);
+        assert!(
+            !faces_viewer(a, b, c),
+            "a triangle facing away must be left out"
+        );
+        // Seen from the other side (turn the camera round), the first one faces away.
+        camera.rot = glam::Quat::from_rotation_y(std::f32::consts::PI);
+        let view_proj = camera.view_proj(1.0);
+        let p: Vec<Pos2> = outward
+            .iter()
+            .map(|&q| to_screen(view_proj, area, q).unwrap())
+            .collect();
+        assert!(!faces_viewer(p[0], p[1], p[2]));
     }
 }

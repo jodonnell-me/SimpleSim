@@ -137,4 +137,55 @@ mod tests {
         assert!(work_tree::right_inset(&app) > folded, "box open");
         assert!(leftmost(&app) > 0.0);
     }
+
+    #[test]
+    fn the_buttons_and_the_arrow_keys_step_the_same_plots() {
+        use crate::keys::dispatch;
+        use simplesim_core::run::study_inputs_hash;
+
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let study = app.doc.active_study().unwrap().id;
+        let hash = study_inputs_hash(app.doc.project(), study).unwrap();
+        app.store.insert(
+            study,
+            crate::results::store::test_results(study, &hash),
+            std::time::Duration::from_secs(1),
+        );
+        app.run_frame(&egui::Context::default());
+        assert!(app.results.is_showing(), "results are showing");
+        assert!(!app.compare.is_on(), "Compare is off");
+        let ctx = egui::Context::default();
+        let start = app.results.plots().current();
+        step_plot(&mut app, true);
+        let by_button = app.results.plots().current();
+        assert_ne!(by_button, start, "the button moved on");
+        // The key from the same start reaches the same plot.
+        app.results.select(start);
+        dispatch::run(&mut app, &ctx, ActionId::NextPlot);
+        assert_eq!(app.results.plots().current(), by_button);
+        // And back again, by the button.
+        step_plot(&mut app, false);
+        assert_eq!(app.results.plots().current(), start);
+    }
+
+    #[test]
+    fn the_triad_stays_right_of_an_open_editor() {
+        use crate::editors::{Editor, FixtureEditor};
+
+        let mut app = SimpleSimApp::with_settings(UiSettings::default());
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 800.0));
+        app.work_tree_folded = true;
+        let folded = work_tree::right_inset(&app);
+        let study = app.doc.active_study().unwrap().clone();
+        app.setup.editor = Some(Editor::Fixture(FixtureEditor::new(
+            app.doc.project(),
+            &study,
+        )));
+        let inset = work_tree::right_inset(&app);
+        assert!(inset > folded, "the editor opens the strip to full width");
+        assert!(
+            triad_origin(rect, inset).x - 38.0 > inset,
+            "right of the editor"
+        );
+    }
 }

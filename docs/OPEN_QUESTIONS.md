@@ -150,3 +150,7 @@ Decisions still to make. Claude adds to this list; the owner answers.
      **stop**: the owner expects many things to work on after 0.9.0, so 1.0.0 is **not**
      prepared now (owner message 2026-12-19). The owner's list of fixes after trying 0.9.0 comes
      first; 1.0.0 follows when the owner says so.
+
+13. ~~**0.9.2 details.**~~ Answered 2026-12-20 in a six-round question session: all seven items
+    in 0.9.2; real PDF with krilla; details in `docs/UI.md`, "0.9.2 — owner decisions
+    2026-12-20".

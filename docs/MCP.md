@@ -124,7 +124,7 @@ A tool that fails:
    "force": {"x": 0, "y": 0, "z": 1000, "unit": "N"},
    "moment_about_origin": {"x": 10000, "y": -200000, "z": 0, "unit": "N·mm"}}],
  "max_equivalent_strain": {"value": 1.4e-4, "unit": "none", "note": "Von Mises equivalent strain sqrt(2/3 e':e') (no unit); strains use engineering shears."},
- "checks": [{"ok": true, "text": "✓ Forces balance (0.000 %)"}],
+ "checks": [{"ok": true, "text": "✓ Forces balance (0.000 %)"}, {"ok": true, "text": "✓ Moments balance (0.000 %)"}],
  "all_checks_ok": true, "mesh_seconds": 0.4, "solve_seconds": 0.1}
 ```
 

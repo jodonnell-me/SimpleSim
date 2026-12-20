@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Error estimate: element values relative to the part's stress level (#302).** Each
+  element's error is now its stress error as a percentage of the part's overall stress
+  level, so it no longer depends on how many elements there are or how the mesh is graded
+  (it could read over 100 % before). The overall figure is unchanged.
 - **Error estimate, behind the scenes (#302).** Every run now also works out how far the
   stresses are from a smoothed stress field (the Zienkiewicz–Zhu method), element by element,
   with one overall figure ("Estimated overall error: 4 %"). It is a guide to where the mesh

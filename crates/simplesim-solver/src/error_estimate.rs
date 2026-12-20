@@ -50,8 +50,8 @@ pub fn error_estimate(
     input: &SolveInput,
     fields: &SolvedFields,
 ) -> Result<ErrorEstimate, SolveError> {
-    let (error, energy) = integrate(input, fields, None)?;
-    Ok(ErrorEstimate::from_energies(error, energy))
+    let i = integrate(input, fields, None)?;
+    Ok(ErrorEstimate::from_energies(i.error, i.energy, i.volume))
 }
 
 /// For checking the estimate against a problem with a known answer: the squared energy
@@ -66,18 +66,28 @@ pub fn energy_error_against(
     fields: &SolvedFields,
     exact: &dyn Fn(Point) -> [f64; 6],
 ) -> Result<f64, SolveError> {
-    let (error, _) = integrate(input, fields, Some(exact))?;
-    Ok(error.iter().sum())
+    let i = integrate(input, fields, Some(exact))?;
+    Ok(i.error.iter().sum())
 }
 
 type Exact<'a> = Option<&'a dyn Fn(Point) -> [f64; 6]>;
+
+/// Per-element integrals, in element order.
+struct Integrals {
+    /// ∫ (σ_ref − σ_h)ᵀ D⁻¹ (σ_ref − σ_h) dV (N·mm).
+    error: Vec<f64>,
+    /// ∫ σ_hᵀ D⁻¹ σ_h dV (N·mm).
+    energy: Vec<f64>,
+    /// ∫ dV with the same volume measure (mm³; 2D: t·A, 1 mm·A or 2πr·A).
+    volume: Vec<f64>,
+}
 
 /// Per-element (error, energy) integrals; with `exact`, the error is against it.
 fn integrate(
     input: &SolveInput,
     fields: &SolvedFields,
     exact: Exact,
-) -> Result<(Vec<f64>, Vec<f64>), SolveError> {
+) -> Result<Integrals, SolveError> {
     let mesh = input.mesh;
     let n = mesh.nodes.len();
     if fields.displacement.len() != n || fields.stress.len() != n {
@@ -404,7 +414,7 @@ fn integrate_3d(
     input: &SolveInput,
     fields: &SolvedFields,
     exact: Exact,
-) -> Result<(Vec<f64>, Vec<f64>), SolveError> {
+) -> Result<Integrals, SolveError> {
     let mesh = input.mesh;
     let nn = if mesh.is_quadratic() { 10 } else { 4 };
     let d: Mat6 = crate::orthotropic::elasticity_3d(input.material, input.material_orientation)?;
@@ -459,10 +469,11 @@ fn integrate_3d(
     };
     let mut error = Vec::with_capacity(mesh.tets.len());
     let mut energy = Vec::with_capacity(mesh.tets.len());
+    let mut volume = Vec::with_capacity(mesh.tets.len());
     for e in 0..mesh.tets.len() {
         let (ids, x, ue) = element_data(e);
         let star: [[f64; 6]; MAX_NN] = std::array::from_fn(|i| recovered[ids[i]]);
-        let (err, en) = if exact.is_none() && is_straight(nn, &x) {
+        let (err, en, vol) = if exact.is_none() && is_straight(nn, &x) {
             // Exact through the nodal values (module notes).
             let (det, _) = element::gradients(nn, &x, &[0.25; 4]).ok_or_else(|| inverted(e))?;
             let eps = element::nodal_strain(nn, &x, &ue).ok_or_else(|| inverted(e))?;
@@ -480,9 +491,10 @@ fn integrate_3d(
                     en += mass[k][j] * quad_form(&c, &sh[k], &sh[j]);
                 }
             }
-            (det * err, det * en)
+            // The reference tetrahedron's volume is 1/6.
+            (det * err, det * en, det / 6.0)
         } else {
-            let (mut err, mut en) = (0.0, 0.0);
+            let (mut err, mut en, mut vol) = (0.0, 0.0, 0.0);
             for (l, w) in &rule {
                 let (det, eps) =
                     element::strain_with_det(nn, &x, l, &ue).ok_or_else(|| inverted(e))?;
@@ -499,13 +511,19 @@ fn integrate_3d(
                 let diff: [f64; 6] = std::array::from_fn(|i| reference[i] - sh[i]);
                 err += w * det * quad_form(&c, &diff, &diff);
                 en += w * det * quad_form(&c, &sh, &sh);
+                vol += w * det;
             }
-            (err, en)
+            (err, en, vol)
         };
         error.push(err);
         energy.push(en);
+        volume.push(vol);
     }
-    Ok((error, energy))
+    Ok(Integrals {
+        error,
+        energy,
+        volume,
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -536,7 +554,7 @@ fn integrate_2d(
     fields: &SolvedFields,
     frame: &PlaneFrame,
     exact: Exact,
-) -> Result<(Vec<f64>, Vec<f64>), SolveError> {
+) -> Result<Integrals, SolveError> {
     let mesh = input.mesh;
     let kind = Kind2d::from_dimension(input.dimension).ok_or_else(|| {
         SolveError::NotSupported(
@@ -612,11 +630,12 @@ fn integrate_2d(
     };
     let mut error = Vec::with_capacity(mesh.tris.len());
     let mut energy = Vec::with_capacity(mesh.tris.len());
+    let mut volume = Vec::with_capacity(mesh.tris.len());
     for e in 0..mesh.tris.len() {
         let (ids, x, ue) = element_data(e);
         let star: [[f64; 4]; MAX_NN2] =
             std::array::from_fn(|i| if i < nn { recovered[ids[i]] } else { [0.0; 4] });
-        let (mut err, mut en) = (0.0, 0.0);
+        let (mut err, mut en, mut vol) = (0.0, 0.0, 0.0);
         for (l, w) in &rule {
             let p = element2d::geometry(nn, &x, l).map_err(|_| bad(e))?;
             if kind.is_axisymmetric() && (p.x[0].is_nan() || p.x[0] <= 0.0) {
@@ -632,11 +651,17 @@ fn integrate_2d(
             let wd = w * p.det * kind.weight(p.x[0]);
             err += wd * quad_form(&c, &diff, &diff);
             en += wd * quad_form(&c, &sh, &sh);
+            vol += wd;
         }
         error.push(err);
         energy.push(en);
+        volume.push(vol);
     }
-    Ok((error, energy))
+    Ok(Integrals {
+        error,
+        energy,
+        volume,
+    })
 }
 
 #[cfg(test)]

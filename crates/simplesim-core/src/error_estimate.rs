@@ -27,14 +27,22 @@
 //!   ‖u‖² = Σ_K ∫_K σ_hᵀ D⁻¹ σ_h dV (twice the strain energy).
 //! - The overall relative error is η = ‖e‖ / √(‖u‖² + ‖e‖²), shown as a percentage
 //!   ("Estimated overall error: 4 %").
-//! - The element percentage is ZZ 1987's refinement measure: element K's error against
-//!   an equal share of the total, η_K = ‖e‖_K / √((‖u‖² + ‖e‖²) / N) with N elements.
-//!   Its root mean square over all elements is η. ZZ 1987 refine the elements whose
-//!   η_K is above the error wanted η̄ (ξ_K = η_K / η̄ > 1) and ask for a new size
-//!   h_K / ξ_K^(1/p), p the polynomial order (1 for Tet4 / Tri3, 2 for Tet10 / Tri6);
-//!   [`ErrorEstimate::refine_hint`] gives that size. A share-based measure is used rather
-//!   than each element's error over its own energy because the latter reads near 100 % in
-//!   unloaded corners where the error is tiny.
+//! - The element percentage (what the plot shows) is the element's error as a share of
+//!   the part's stress level: its RMS stress error in energy terms over the part's RMS
+//!   stress level, P_K = √(‖e‖²_K / V_K) / √((‖u‖² + ‖e‖²) / V) × 100, with V_K the
+//!   element's volume and V = Σ V_K (2D: the same measure as the energy integrals, t·A,
+//!   1 mm × A or 2πr·A). It does not depend on how many elements there are or how the
+//!   mesh is graded, and its volume-weighted root mean square, √(Σ V_K P_K² / V), is the
+//!   overall η. It is not an element's error over its own energy, which reads near 100 %
+//!   in unloaded corners where the error is tiny.
+//! - ZZ 1987's refinement measure is kept for the size the hint suggests: element K's
+//!   error against an equal share of the total, η_K = ‖e‖_K / √((‖u‖² + ‖e‖²) / N) with N
+//!   elements ([`ErrorEstimate::share_percent`]; its plain root mean square is η). ZZ 1987
+//!   refine the elements whose η_K is above the error wanted η̄ (ξ_K = η_K / η̄ > 1) and
+//!   ask for a new size h_K / ξ_K^(1/p), p the polynomial order (1 for Tet4 / Tri3, 2 for
+//!   Tet10 / Tri6). [`ErrorEstimate::refine_hint`] picks the worst elements by the
+//!   plotted percentage, so the hint points where the plot is red, and gives ZZ's size
+//!   for each.
 //!
 //! The element values themselves are worked out by `simplesim_solver::error_estimate`
 //! (it has the element shape functions); this module holds the results and everything
@@ -60,7 +68,10 @@ pub struct ErrorEstimate {
     pub element_error_energy: Vec<f64>,
     /// ∫_K σ_hᵀ D⁻¹ σ_h dV of each element (N·mm): twice the element's strain energy.
     pub element_energy: Vec<f64>,
-    /// η_K of each element as a percentage (see the module notes).
+    /// V_K of each element (mm³; 2D: t·A, 1 mm × A or 2πr·A, as the energies).
+    pub element_volume: Vec<f64>,
+    /// P_K of each element: its error as a percentage of the part's stress level (see
+    /// the module notes). This is what the plot shows.
     pub element_percent: Vec<f64>,
     /// The overall estimated error η as a percentage.
     pub overall_percent: f64,
@@ -71,14 +82,17 @@ pub struct ErrorEstimate {
 pub struct WorstElement {
     /// Index of the element (into `tets` or `tris`).
     pub element: usize,
-    /// Its error η_K as a percentage.
+    /// Its error as a percentage of the part's stress level (as plotted).
     pub percent: f64,
+    /// ZZ 1987's equal-share measure η_K (%), which `suggested_size` uses.
+    pub share_percent: f64,
     /// The mean of its corner positions (mm, world axes).
     pub centre: Point,
     /// Its size: the longest distance between two of its corners (mm).
     pub size: f64,
     /// The element size that would bring it to the target error by ZZ 1987's rule
-    /// h / (η_K / η̄)^(1/p) (mm); its own size when it is already at or below the target.
+    /// h / (η_K / η̄)^(1/p) with the equal-share η_K (mm); its own size when η_K is already
+    /// at or below the target.
     pub suggested_size: f64,
 }
 
@@ -90,7 +104,7 @@ pub struct RefineHint {
     pub overall_percent: f64,
     /// The error asked for (%).
     pub target_percent: f64,
-    /// How many elements have an error above `target_percent`.
+    /// How many elements have a plotted error above `target_percent`.
     pub elements_above_target: usize,
     /// The worst elements, largest error first.
     pub worst: Vec<WorstElement>,
@@ -102,25 +116,31 @@ pub struct RefineHint {
 }
 
 impl ErrorEstimate {
-    /// The estimate from the per-element energies (both in element order, same length):
-    /// works out the element and overall percentages. With no strain energy and no error
-    /// (an unloaded part) every percentage is 0.
-    pub fn from_energies(element_error_energy: Vec<f64>, element_energy: Vec<f64>) -> Self {
-        let n = element_error_energy.len();
+    /// The estimate from the per-element energies and volumes (all in element order, same
+    /// length): works out the element and overall percentages. With no strain energy and
+    /// no error (an unloaded part) every percentage is 0; an element without volume reads 0.
+    pub fn from_energies(
+        element_error_energy: Vec<f64>,
+        element_energy: Vec<f64>,
+        element_volume: Vec<f64>,
+    ) -> Self {
         let error: f64 = element_error_energy.iter().sum();
         let energy: f64 = element_energy.iter().sum();
+        let volume: f64 = element_volume.iter().sum();
         let total = error + energy;
         let overall_percent = if total > 0.0 {
             100.0 * (error / total).sqrt()
         } else {
             0.0
         };
-        let share = if n > 0 { total / n as f64 } else { 0.0 };
+        // The part's mean energy density (N·mm / mm³) of error plus solution.
+        let level = if volume > 0.0 { total / volume } else { 0.0 };
         let element_percent = element_error_energy
             .iter()
-            .map(|&e| {
-                if share > 0.0 {
-                    100.0 * (e.max(0.0) / share).sqrt()
+            .zip(&element_volume)
+            .map(|(&e, &v)| {
+                if level > 0.0 && v > 0.0 {
+                    100.0 * (e.max(0.0) / v / level).sqrt()
                 } else {
                     0.0
                 }
@@ -129,8 +149,21 @@ impl ErrorEstimate {
         Self {
             element_error_energy,
             element_energy,
+            element_volume,
             element_percent,
             overall_percent,
+        }
+    }
+
+    /// ZZ 1987's equal-share measure η_K = ‖e‖_K / √((‖u‖² + ‖e‖²) / N) of element `e`
+    /// as a percentage (module notes); 0 for an unknown element or an unloaded part.
+    pub fn share_percent(&self, e: usize) -> f64 {
+        let n = self.element_error_energy.len();
+        let total: f64 =
+            self.element_error_energy.iter().sum::<f64>() + self.element_energy.iter().sum::<f64>();
+        match self.element_error_energy.get(e) {
+            Some(&err) if total > 0.0 => 100.0 * (err.max(0.0) * n as f64 / total).sqrt(),
+            _ => 0.0,
         }
     }
 
@@ -144,7 +177,7 @@ impl ErrorEstimate {
     }
 
     /// The error at every node (%), for a smooth plot and for reading at points: the
-    /// mean of η_K over the elements that use the node (corner and mid-edge nodes). 0 at
+    /// mean of the plotted element percentages over the elements that use the node (corner and mid-edge nodes). 0 at
     /// a node no element uses. The element values ([`ErrorEstimate::element_percent`])
     /// are the estimate itself; this is only a way to draw it.
     pub fn nodal_percent(&self, mesh: &FeMesh) -> Vec<f64> {
@@ -164,10 +197,11 @@ impl ErrorEstimate {
             .collect()
     }
 
-    /// The summary for the "refine here" hint: the `count` worst elements (largest η_K
-    /// first) with the size ZZ 1987's rule asks for to reach `target_percent`, how many
-    /// elements are above it, and the faces (3D) or edges (2D) nearest to the worst
-    /// elements. `mesh` must be the mesh of the run.
+    /// The summary for the "refine here" hint: the `count` worst elements (largest plotted
+    /// percentage first, so the hint points where the plot is red) with the size ZZ 1987's
+    /// rule asks for to reach `target_percent` (from the equal-share measure, module
+    /// notes), how many elements plot above the target, and the faces (3D) or edges (2D)
+    /// nearest to the worst elements. `mesh` must be the mesh of the run.
     pub fn refine_hint(&self, mesh: &FeMesh, count: usize, target_percent: f64) -> RefineHint {
         let mut order: Vec<usize> = (0..self.element_percent.len()).collect();
         order.sort_by(|&a, &b| {
@@ -184,14 +218,16 @@ impl ErrorEstimate {
                 let centre = mean(&corners);
                 let size = longest_side(&corners);
                 let percent = self.element_percent[e];
-                let suggested_size = if target_percent > 0.0 && percent > target_percent {
-                    size / (percent / target_percent).powf(1.0 / p)
+                let share_percent = self.share_percent(e);
+                let suggested_size = if target_percent > 0.0 && share_percent > target_percent {
+                    size / (share_percent / target_percent).powf(1.0 / p)
                 } else {
                     size
                 };
                 WorstElement {
                     element: e,
                     percent,
+                    share_percent,
                     centre,
                     size,
                     suggested_size,
@@ -356,27 +392,67 @@ mod tests {
         }
     }
 
-    /// η = √(Σe / (Σe + Σu)); η_K = √(e_K / ((Σe + Σu)/N)); the RMS of η_K is η.
+    /// η = √(Σe / (Σe + Σu)); P_K = √(e_K / V_K) / √((Σe + Σu) / V); the volume-weighted
+    /// RMS of P_K is η; ZZ's equal-share η_K = √(e_K / ((Σe + Σu)/N)).
     #[test]
     fn percentages_follow_the_formulas() {
-        let est = ErrorEstimate::from_energies(vec![1.0, 3.0], vec![40.0, 56.0]);
+        let est = ErrorEstimate::from_energies(vec![1.0, 3.0], vec![40.0, 56.0], vec![1.0, 4.0]);
         assert!((est.overall_percent - 20.0).abs() < 1e-12);
-        let share = 100.0_f64 / 2.0;
-        assert!((est.element_percent[0] - 100.0_f64 * (1.0 / share).sqrt()).abs() < 1e-12);
-        assert!((est.element_percent[1] - 100.0_f64 * (3.0 / share).sqrt()).abs() < 1e-12);
-        let rms = (est.element_percent.iter().map(|p| p * p).sum::<f64>() / 2.0).sqrt();
+        let level = 100.0_f64 / 5.0;
+        assert!((est.element_percent[0] - 100.0 * (1.0 / 1.0 / level).sqrt()).abs() < 1e-12);
+        assert!((est.element_percent[1] - 100.0 * (3.0 / 4.0 / level).sqrt()).abs() < 1e-12);
+        let rms = ((1.0 * est.element_percent[0].powi(2) + 4.0 * est.element_percent[1].powi(2))
+            / 5.0)
+            .sqrt();
         assert!((rms - est.overall_percent).abs() < 1e-12);
+        assert!((est.share_percent(0) - 100.0 * (2.0_f64 / 100.0).sqrt()).abs() < 1e-12);
+        assert!((est.share_percent(1) - 100.0 * (6.0_f64 / 100.0).sqrt()).abs() < 1e-12);
+        assert_eq!(est.share_percent(7), 0.0);
         assert_eq!(est.overall_line(), "Estimated overall error: 20 %");
+    }
+
+    /// Cutting an element into two halves with the same error density leaves every
+    /// element percentage as it was (it does not depend on the element count), and the
+    /// volume-weighted RMS still equals the overall figure on a graded set.
+    #[test]
+    fn element_percent_does_not_depend_on_the_element_count() {
+        let one = ErrorEstimate::from_energies(vec![1.0, 3.0], vec![40.0, 56.0], vec![1.0, 4.0]);
+        let two = ErrorEstimate::from_energies(
+            vec![1.0, 1.5, 1.5],
+            vec![40.0, 28.0, 28.0],
+            vec![1.0, 2.0, 2.0],
+        );
+        assert!((one.element_percent[0] - two.element_percent[0]).abs() < 1e-12);
+        assert!((one.element_percent[1] - two.element_percent[1]).abs() < 1e-12);
+        assert!((one.element_percent[1] - two.element_percent[2]).abs() < 1e-12);
+        assert!((one.overall_percent - two.overall_percent).abs() < 1e-12);
+        let graded = ErrorEstimate::from_energies(
+            vec![0.5, 2.0, 0.01, 7.0],
+            vec![10.0, 3.0, 80.0, 25.0],
+            vec![0.1, 0.4, 50.0, 3.0],
+        );
+        let v: f64 = graded.element_volume.iter().sum();
+        let rms = (graded
+            .element_percent
+            .iter()
+            .zip(&graded.element_volume)
+            .map(|(p, vk)| vk * p * p)
+            .sum::<f64>()
+            / v)
+            .sqrt();
+        assert!((rms - graded.overall_percent).abs() < 1e-12 * graded.overall_percent);
     }
 
     #[test]
     fn an_unloaded_part_reads_zero() {
-        let est = ErrorEstimate::from_energies(vec![0.0; 3], vec![0.0; 3]);
+        let est = ErrorEstimate::from_energies(vec![0.0; 3], vec![0.0; 3], vec![1.0; 3]);
         assert_eq!(est.overall_percent, 0.0);
         assert_eq!(est.element_percent, vec![0.0; 3]);
         assert_eq!(est.overall_line(), "Estimated overall error: 0.0 %");
-        let none = ErrorEstimate::from_energies(Vec::new(), Vec::new());
+        let none = ErrorEstimate::from_energies(Vec::new(), Vec::new(), Vec::new());
         assert_eq!(none.overall_percent, 0.0);
+        let flat = ErrorEstimate::from_energies(vec![1.0, 1.0], vec![1.0, 1.0], vec![1.0, 0.0]);
+        assert_eq!(flat.element_percent[1], 0.0);
     }
 
     #[test]
@@ -403,7 +479,7 @@ mod tests {
     #[test]
     fn refine_hint_lists_worst_elements_and_nearest_faces() {
         let mesh = two_tets();
-        let est = ErrorEstimate::from_energies(vec![2.0, 18.0], vec![40.0, 40.0]);
+        let est = ErrorEstimate::from_energies(vec![2.0, 18.0], vec![40.0, 40.0], vec![1.0, 1.0]);
         let hint = est.refine_hint(&mesh, 5, 10.0);
         assert_eq!(hint.worst.len(), 2);
         assert_eq!(hint.worst[0].element, 1);
@@ -418,6 +494,17 @@ mod tests {
         let calm = est.refine_hint(&mesh, 1, 100.0);
         assert_eq!(calm.worst[0].suggested_size, calm.worst[0].size);
         assert_eq!(calm.elements_above_target, 0);
+        // The worst element is the one the plot shows highest (error per volume), and its
+        // size comes from ZZ's equal-share measure: here the tiny element 0 has the
+        // highest plotted error but only a fifth of the error energy (η_K = 20 %).
+        let dense =
+            ErrorEstimate::from_energies(vec![2.0, 18.0], vec![40.0, 40.0], vec![0.01, 100.0]);
+        let hint = dense.refine_hint(&mesh, 1, 10.0);
+        let w = hint.worst[0];
+        assert_eq!(w.element, 0);
+        assert!(w.percent > dense.element_percent[1]);
+        assert!((w.share_percent - 20.0).abs() < 1e-9);
+        assert!((w.suggested_size - w.size / 2.0).abs() < 1e-12);
     }
 
     #[test]
@@ -443,7 +530,7 @@ mod tests {
             }),
             ..FeMesh::default()
         };
-        let est = ErrorEstimate::from_energies(vec![0.1, 4.0], vec![10.0, 10.0]);
+        let est = ErrorEstimate::from_energies(vec![0.1, 4.0], vec![10.0, 10.0], vec![1.0, 1.0]);
         let hint = est.refine_hint(&mesh, 1, DEFAULT_TARGET_PERCENT);
         assert_eq!(hint.edges, vec![EdgeId(2)]);
         assert!(hint.faces.is_empty());

@@ -15,6 +15,8 @@ use simplesim_core::{DisplayUnits, Material, MaterialId, MaterialSource, Quantit
 
 /// File name of the personal library inside the settings folder.
 const FILE_NAME: &str = "user_materials.json";
+/// Test-only override of the settings folder (see [`default_path`]).
+pub const SETTINGS_DIR_ENV: &str = "SIMPLESIM_SETTINGS_DIR";
 /// Version of the personal library file (not of project files).
 const FORMAT_VERSION: u32 = 1;
 
@@ -40,7 +42,14 @@ struct LibraryFile {
 
 /// The settings folder for SimpleSim: `%APPDATA%\SimpleSim` on Windows,
 /// `$XDG_CONFIG_HOME/SimpleSim` (or `~/.config/SimpleSim`) elsewhere.
+///
+/// For tests only: when the environment variable `SIMPLESIM_SETTINGS_DIR` is set and not
+/// empty, that folder is used instead (the settings folder, the recovery copies and the
+/// personal materials all move with it). Normal use does not set it.
 pub fn default_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(SETTINGS_DIR_ENV).filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir).join(FILE_NAME));
+    }
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {

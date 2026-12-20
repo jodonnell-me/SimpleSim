@@ -3,6 +3,17 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
+starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
+cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close
+(`eframe::App::on_exit`), save, no changes. Runs on Windows and Linux in CI; the real window is
+covered only by the hand-check list `docs/RECOVERY_CHECKS.md` (walked on Linux under Xvfb). New
+API: `SimpleSimApp::start_recovery`, `SimpleSimApp::autosave` (now `pub`),
+`recovery::configured_interval`; test-only env `SIMPLESIM_SETTINGS_DIR` (moves the settings
+folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the project name.
+Autosave never writes over a copy it did not write itself (numbered name `…-<hash>-2.ssim`).
+Open: a restored project shows as "Untitled*" in the title.
+
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with the `examples` folder).
@@ -175,6 +186,24 @@ unknowns) and the 2D Kirsch plate Tri6 fine (60 300 unknowns):
 Our own one-core steps add up to about 6.5 s of the bracket's ~62 s; Gmsh's elastic analogy for
 the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option would change the
 mesh (not allowed in #247); it is a question for the owner.
+
+M9 #247 (performance, part 2: one-core speed-ups, results identical to the bit). `SymCsc::pattern`
+now takes the node graph that the ordering already made (`pattern(&graph, &eq, n_eq, &extra)`) and
+writes each column straight into the compressed arrays (each column of a node is a tail of one
+sorted list); `scatter` finds each node's rows of a column with one search (the next rows follow;
+the next column of the same node reuses the index, checked); `ordering::nested_dissection` builds
+each piece's own graph once (`Piece`, positions within the piece) for its components and all
+27 trial cuts, and sorts on per-axis coordinate arrays. The old routines stay as test references
+(`SymCsc::pattern_reference`, `scatter_reference`, `ordering::reference`); tests compare them
+on random meshes and frames: same pattern, same K and right-hand side bits, same node order.
+Bracket Tet10 medium, best of 2 back to back (loaded machine): nested dissection 2.37 → 2.10 s,
+pattern 0.79 → 0.20 s, adding element matrices 1.92 → 1.40 s; our one-core steps about
+5.9 → 4.6 s. Same results: PR benchmarks 530 of 530 numbers equal to the bit (`compare`); the bracket medium
+CSV export (every node, every field) byte-identical. Not done (would change round-off or the
+mesh): adding elements in equation order for memory locality, a different ordering, the Gmsh
+elastic-analogy option. Measured with `HighOrderOptimize` 1 instead of 2 (not committed): bracket
+medium meshing 41 s → 4.6 s, but 33 of 198 PR benchmark values move, by up to 0.8 % (sphere
+coarse hoop stress, error 3.56 % → 4.34 %; others improve); an owner decision.
 
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come

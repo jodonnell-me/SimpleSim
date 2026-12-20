@@ -10,6 +10,22 @@ All notable user-visible changes. Newest first.
   tested)" each time, then asks once more before it replaces the program files. It runs only when
   you start it; SimpleSim itself never goes online. Your settings stay in `%APPDATA%\SimpleSim`.
   Every pull request that changes the packaging now unzips the zip into a new folder and tests it.
+- **Autosave and crash recovery checked.** New tests stop the program by force and check that
+  the spare copy is written, offered at the next start, restored, discarded or removed as
+  expected, and that your own file is never written by autosave. A written check list for
+  Windows is in `docs/RECOVERY_CHECKS.md`.
+- **Crashed work is never overwritten.** If a recovery copy is still waiting for your answer
+  (you chose Later) and you open and change the same project again, the new autosave uses a new
+  file name. The old copy stays and is offered at the next start.
+- The restore question now shows the project name as you typed it, for example
+  "Plate with a hole (flat)" instead of "Plate with a hole _flat_".
+- **Slightly faster runs, same results.** SimpleSim's own one-core steps of a run (ordering,
+  building and adding up the equations, stresses) of a 475 000-unknown model take about 4.6 s
+  instead of 5.9 s: the matrix layout is built about 4 times faster, the element matrices are
+  added in 27 % less time and the equation order is found 11 % faster. Every result is the same
+  to the last digit (all pull-request benchmarks, and the full result file of the bracket at
+  475 000 unknowns). Most of the time of a big high-quality run is still Gmsh's smoothing of
+  the curved element edges and the solve itself.
 - **Where the time goes (for checking speed work):** `simplesim-bench stages --model bracket
   --index 1` (or `--case NAME --size coarse|medium|fine|auto`) lists the time of every step of
   one run: reading the part, each Gmsh meshing step, building and solving the equations and the

@@ -204,6 +204,8 @@ fn run_with(
         part_faces: &part.faces,
     };
     let fields = crate::free_parts::solve_with_settings(&input, &s.solver_settings, control)?;
+    // The solve time ends here: the estimate below is timed on its own.
+    let solve_seconds = t1.elapsed().as_secs_f64();
     // A guide only, worked out from the solved fields; it changes none of them. It cannot
     // fail once the solve has succeeded (same mesh, same material), but if it ever did,
     // the results are still good, so they are kept without it.
@@ -222,7 +224,6 @@ fn run_with(
         checks,
         ..
     } = fields;
-    let solve_seconds = t1.elapsed().as_secs_f64();
     simplesim_core::timing::add("total: solve and stresses", solve_seconds);
     let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
     if material.orthotropic.is_some() && !mesh.notes.iter().any(|n| n == note) {

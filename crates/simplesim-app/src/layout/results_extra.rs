@@ -12,6 +12,8 @@ use crate::results::hot_spots::{self, MAX_ROWS};
 use crate::results::picked;
 use crate::results::plots::Plot;
 use crate::results::reactions::{self, Focus};
+use crate::ui_help::{self, ids};
+use simplesim_core::hot_spots::Extreme;
 
 /// Draws all four sections for the current results.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -177,6 +179,8 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let plot = app.results.plots().current();
     let rows_shown = app.results.hot().rows;
     let pinned = app.results.hot().pin;
+    let chosen = app.results.hot().chosen;
+    let mut pick: Option<Extreme> = None;
     let mut click: Option<usize> = None;
     let mut ask: Option<usize> = None;
     let mut more = false;
@@ -189,20 +193,32 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label(RichText::new(reason).weak());
             }
             Ok(rows) => {
-                let lowest =
-                    hot_spots::extreme_for(plot) == simplesim_core::hot_spots::Extreme::Smallest;
+                let shown = hot_spots::effective_extreme(plot, chosen);
+                if hot_spots::offers_choice(plot) {
+                    ui.horizontal(|ui| {
+                        for (extreme, label, id) in [
+                            (Extreme::Largest, "Largest values", ids::HOT_LARGEST),
+                            (Extreme::Smallest, "Most negative values", ids::HOT_NEGATIVE),
+                        ] {
+                            let r = ui.selectable_label(shown == extreme, label);
+                            if ui_help::meta(ui, r, id).clicked() {
+                                pick = Some(extreme);
+                            }
+                        }
+                    });
+                }
+                let lowest = shown == Extreme::Smallest;
                 ui.label(
-                    RichText::new(if lowest {
-                        "The lowest values, kept apart. Click one to turn to it."
-                    } else {
-                        "The highest values, kept apart. Click one to turn to it."
+                    RichText::new(match (lowest, hot_spots::offers_choice(plot)) {
+                        (true, true) => {
+                            "The most negative values, kept apart. Click one to turn to it."
+                        }
+                        (true, false) => "The lowest values, kept apart. Click one to turn to it.",
+                        (false, _) => "The highest values, kept apart. Click one to turn to it.",
                     })
                     .weak()
                     .small(),
                 );
-                if let Some(hint) = hot_spots::signed_hint(plot) {
-                    ui.label(RichText::new(hint).weak().small());
-                }
                 for row in rows {
                     let text = format!("{}  {}  {}", row.rank, row.value, row.place);
                     let response = ui.selectable_label(pinned == Some(row.rank), text);
@@ -243,6 +259,14 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
         && let Some(subject) = app.hot_spot_subject(rank)
     {
         app.ask_ai(ui.ctx(), subject);
+    }
+    if let Some(extreme) = pick
+        && app.results.hot().chosen != Some(extreme)
+    {
+        // Another end gives other places: the old pin would point at the wrong row.
+        let hot = app.results.hot_mut();
+        hot.chosen = Some(extreme);
+        hot.pin = None;
     }
     if more {
         app.results.hot_mut().more();
@@ -555,5 +579,115 @@ mod tests {
         let mut app = app();
         let text = texts(&mut app);
         assert!(text.contains("No points kept yet."), "{text}");
+    }
+
+    /// One frame of the sections with the pointer at `pointer` and `events`.
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut SimpleSimApp,
+        pointer: Option<egui::Pos2>,
+        events: Vec<egui::Event>,
+    ) {
+        let mut all = events;
+        if let Some(p) = pointer {
+            all.insert(0, egui::Event::PointerMoved(p));
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 900.0),
+            )),
+            events: all,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::ui_help::set_tooltips(ui.ctx(), true);
+            show(app, ui);
+        });
+        out.textures_delta.clear();
+    }
+
+    /// Clicks the centre of the button registered as `id` with real pointer events.
+    fn click(ctx: &egui::Context, app: &mut SimpleSimApp, id: crate::ui_help::UiId) {
+        let at = crate::ui_help::anchor(ctx, id)
+            .expect("button drawn")
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, app, Some(at), vec![]);
+        frame(ctx, app, Some(at), vec![button(true)]);
+        frame(ctx, app, Some(at), vec![button(false)]);
+    }
+
+    fn values_of(app: &SimpleSimApp) -> Vec<f64> {
+        app.results
+            .hot_rows()
+            .unwrap()
+            .iter()
+            .map(|r| r.spot.value)
+            .collect()
+    }
+
+    #[test]
+    fn the_choice_lists_the_largest_or_the_most_negative_values_through_real_clicks() {
+        let mut app = app();
+        // Tension at two corners, compression at the other two.
+        let mut r = results();
+        r.stress = vec![
+            [-40.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [25.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-10.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [60.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ];
+        app.results.set_results(r, &mut app.view);
+        app.results.select(Plot::StressX);
+        assert_eq!(app.results.plots().current(), Plot::StressX);
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, None, vec![]);
+        }
+        // As before the choice: the largest values, most positive first.
+        let largest = values_of(&app);
+        assert_eq!(largest.first(), Some(&60.0), "{largest:?}");
+        assert!(largest.windows(2).all(|w| w[0] >= w[1]), "{largest:?}");
+
+        click(&ctx, &mut app, crate::ui_help::ids::HOT_NEGATIVE);
+        frame(&ctx, &mut app, None, vec![]);
+        let negative = values_of(&app);
+        assert_eq!(negative.first(), Some(&-40.0), "{negative:?}");
+        assert!(negative.windows(2).all(|w| w[0] <= w[1]), "{negative:?}");
+        assert_ne!(negative, largest);
+        let text = texts(&mut app);
+        assert!(text.contains("The most negative values"), "{text}");
+
+        click(&ctx, &mut app, crate::ui_help::ids::HOT_LARGEST);
+        frame(&ctx, &mut app, None, vec![]);
+        assert_eq!(values_of(&app), largest);
+    }
+
+    #[test]
+    fn a_plot_that_is_never_negative_has_no_choice_and_the_factor_of_safety_keeps_its_end() {
+        let mut app = app();
+        app.results.hot_mut().chosen = Some(Extreme::Smallest);
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, None, vec![]);
+        }
+        // Equivalent stress: the choice is not drawn and the largest values are listed.
+        assert!(crate::ui_help::anchor(&ctx, crate::ui_help::ids::HOT_NEGATIVE).is_none());
+        assert_eq!(values_of(&app).first(), Some(&30.0));
+        assert_eq!(
+            hot_spots::effective_extreme(Plot::FactorOfSafety, Some(Extreme::Largest)),
+            Extreme::Smallest
+        );
+        assert_eq!(
+            hot_spots::effective_extreme(Plot::PrincipalP3, None),
+            Extreme::Smallest,
+            "P3 keeps today's default"
+        );
     }
 }

@@ -160,6 +160,10 @@ pub mod ids {
     pub const RESULTS_PLOT_NAME: UiId = "results.plot-name";
     /// The 2D shape panel (where the tabs usually are).
     pub const SECTION_PANEL: UiId = "section2d.panel";
+    /// "Largest values" choice above the hot-spot list.
+    pub const HOT_LARGEST: UiId = "results.hot-largest";
+    /// "Most negative values" choice above the hot-spot list.
+    pub const HOT_NEGATIVE: UiId = "results.hot-negative";
     /// The status line at the top of the Agent tab ("Claude connected").
     pub const AGENT_STATUS: UiId = "agent.status";
 }
@@ -730,6 +734,16 @@ pub const TABLE: &[UiInfo] = &[
         RESULTS_PLOT_NAME,
         "The plot you see now. Right-click to ask an AI about it.",
         Some("plots"),
+    ),
+    e(
+        HOT_LARGEST,
+        "List the places with the largest values of this plot, for example the most tension.",
+        Some("results"),
+    ),
+    e(
+        HOT_NEGATIVE,
+        "List the places with the most negative values of this plot, for example the most compression.",
+        Some("results"),
     ),
     e(
         SECTION_PANEL,

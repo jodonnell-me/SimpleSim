@@ -207,6 +207,7 @@ struct HotCache {
     plot: Plot,
     criterion: FosCriterion,
     count: usize,
+    extreme: simplesim_core::hot_spots::Extreme,
     rows: Result<Vec<hot_spots::Row>, String>,
 }
 
@@ -246,6 +247,11 @@ impl ResultsPanel {
         &mut self.hot
     }
 
+    /// The end of the plot the hot-spot list shows now (the user's choice or the plot's own).
+    pub fn hot_extreme(&self) -> simplesim_core::hot_spots::Extreme {
+        hot_spots::effective_extreme(self.plots.current(), self.hot.chosen)
+    }
+
     /// The hot spots of the shown plot as last found (see [`ResultsPanel::refresh_hot_spots`]),
     /// or the plain-English reason there are none.
     pub fn hot_rows(&self) -> Result<&[hot_spots::Row], &str> {
@@ -266,11 +272,12 @@ impl ResultsPanel {
             self.plots.current(),
             self.criterion,
             self.hot.rows,
+            hot_spots::effective_extreme(self.plots.current(), self.hot.chosen),
         );
         if self
             .hot_rows
             .as_ref()
-            .is_some_and(|c| (c.revision, c.plot, c.criterion, c.count) == key)
+            .is_some_and(|c| (c.revision, c.plot, c.criterion, c.count, c.extreme) == key)
         {
             return;
         }
@@ -279,7 +286,8 @@ impl ResultsPanel {
             plot: key.1,
             criterion: key.2,
             count: key.3,
-            rows: hot_spots::list(results, key.1, key.2, key.3),
+            extreme: key.4,
+            rows: hot_spots::list(results, key.1, key.2, key.3, key.4),
         });
     }
 

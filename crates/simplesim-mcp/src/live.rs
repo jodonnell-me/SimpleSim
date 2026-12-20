@@ -236,6 +236,12 @@ pub fn definitions() -> Vec<Value> {
         &["reason"],
     ));
     defs.push(tool(
+        "run_design_study",
+        "Suggests running a design study (its base study once per value, one after another). The runs start only when the user clicks Apply; the table fills in the Design study window.",
+        suggest_properties(json!({"design_study": {"description": "The design study's id or name."}})),
+        &["reason", "design_study"],
+    ));
+    defs.push(tool(
         "withdraw_suggestion",
         "Takes back one of your own suggestions that still waits for the user.",
         json!({"id": {"type": "string", "description": "The suggestion id, e.g. \"s3\"."}}),
@@ -409,6 +415,9 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
         "run_study" => SuggestedChange::Run {
             study: tools::study_id(project, args)?,
         },
+        "run_design_study" => SuggestedChange::RunDesign {
+            design: crate::design_run::find_design_study(project, args)?,
+        },
         other => return Err(format!("Unknown tool '{other}'.")),
     })
 }
@@ -432,7 +441,7 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
     let change = planned(&project, name, args)?;
     let took = match &change {
         SuggestedChange::Run { study } => host.last_run_time(*study),
-        SuggestedChange::Commands(_) => None,
+        SuggestedChange::Commands(_) | SuggestedChange::RunDesign { .. } => None,
     };
     // The summary is worked out by the assistant; the AI's own one joins the reason line.
     let id = host.assistant().propose_timed(

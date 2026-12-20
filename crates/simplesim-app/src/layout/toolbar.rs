@@ -370,11 +370,14 @@ pub fn groups() -> Vec<Group> {
                     icons::RULER,
                     Some(Action::Measure),
                 ))],
-                vec![Entry::Button(button(
-                    "Compare",
-                    icons::SIDEBAR,
-                    Some(Action::Compare),
-                ))],
+                vec![
+                    Entry::Button(button("Compare", icons::SIDEBAR, Some(Action::Compare))),
+                    Entry::Button(button(
+                        "Design study",
+                        icons::TABLE,
+                        Some(Action::DesignStudy),
+                    )),
+                ],
             ],
         },
     ]
@@ -486,6 +489,10 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
     let two_d = app.doc.active_study().is_some_and(|s| s.dimension.is_2d());
     match entry {
         Entry::Button(b) => {
+            // Advanced-only buttons (Design study) are not drawn in Simple mode.
+            if b.action.is_some_and(|a| !a.shown_in(app.settings.mode)) {
+                return;
+            }
             let label = shown_label(b, two_d);
             // Compare needs two studies.
             let compare = b.action == Some(Action::Compare);

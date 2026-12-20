@@ -773,6 +773,12 @@ from the older text above, this section wins.
 - The formula box's list of functions, and that sin/cos/tan take radians.
 - The cylindrical fixture is 3D only (like the hinge; in 2D the existing roller and
   displacement fixtures already act along the axes).
+- Design study (#306): the entry point is a toolbar button "Design study" next to Compare,
+  **Advanced mode only** (Simple mode shows nothing new); it opens a floating window with the
+  set-up, Run / Cancel, the table and the graph. Pass means the smallest factor of safety
+  (yield strength divided by von Mises stress) is at least 1. Values and results are typed
+  and shown in mm, N and MPa. The full results of the last 12 runs stay in memory. The CSV has
+  a header row with units. Picture: `docs/screenshots/0.9.2-design-study.png`.
 - The "over 10 %" Simple-mode threshold, the default ticked report plots, the design-study
   table columns (incl. pass/fail) and its CSV export were written in the answer options the
   owner chose; they are recorded as answered.

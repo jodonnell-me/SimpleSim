@@ -5,6 +5,7 @@
 //! the GUI lacks (CLAUDE.md rule 3). No arguments are parsed by a library.
 
 mod cells;
+mod design;
 mod examples;
 mod results;
 mod two_d;
@@ -33,6 +34,9 @@ Usage:
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
+  simplesim-cli design <file.ssim> <design study name> [--csv <out.csv>]
+      runs a design study (the base study once per value) and prints its table;
+      --csv also writes it as a CSV file. The project file is not changed.
   simplesim-cli results <file.ssim> [--study <study name>] [--field <name>] [--count <n>]
       <point:X,Y,Z | path:X,Y,Z:X,Y,Z[:...] | section:X,Y,Z:X,Y,Z | hot-spots> ...
       solves, then prints a result at points, along a path (--count points,
@@ -141,6 +145,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "examples" => examples::cmd_examples(rest, out),
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
+        "design" => design::cmd_design(rest, out),
         "results" => cmd_results(rest, out),
         "measure" => cmd_measure(rest, out),
         "section" => cmd_section(rest, out),

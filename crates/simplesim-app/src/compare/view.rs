@@ -88,7 +88,11 @@ pub fn kind_label(dimension: Dimension) -> &'static str {
 /// Draws Compare in the 3D view's place. Leaves Compare when a set-up editor or the
 /// Measure tool opens (they pick on the single view) or the project has one study left.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
-    if crate::editors::is_open(app) || app.measure.open || !can_compare(app.doc.project()) {
+    let design = app.compare.design_runs().is_some();
+    if crate::editors::is_open(app)
+        || app.measure.open
+        || (!design && !can_compare(app.doc.project()))
+    {
         app.compare.leave();
         return;
     }
@@ -194,11 +198,14 @@ pub(crate) fn bar_model(app: &SimpleSimApp) -> BarModel {
     let project = app.doc.project();
     let compare = &app.compare;
     BarModel {
-        studies: project
-            .studies
-            .iter()
-            .map(|s| (s.id, s.name.clone(), compare.ticked().contains(&s.id)))
-            .collect(),
+        studies: match compare.design_runs() {
+            Some(runs) => runs.iter().map(|r| (r.id, r.label.clone(), true)).collect(),
+            None => project
+                .studies
+                .iter()
+                .map(|s| (s.id, s.name.clone(), compare.ticked().contains(&s.id)))
+                .collect(),
+        },
         plot: compare.plot(),
         plots: crate::simple_mode::visible_plots(
             app.settings.mode,
@@ -428,6 +435,27 @@ pub fn title_lines(
     let Some(pane) = compare.panes.get(index) else {
         return Vec::new();
     };
+    if let Some(run) = compare
+        .design_runs()
+        .and_then(|runs| runs.iter().find(|r| r.id == pane.study))
+    {
+        let mut lines = vec![(
+            format!(
+                "{}  {} ({})",
+                index + 1,
+                run.label,
+                kind_label(run.results.dimension)
+            ),
+            true,
+        )];
+        if let Some(data) = &pane.data {
+            lines.push((
+                scale::pane_summary(compare.plot(), data, pane.max_displacement),
+                false,
+            ));
+        }
+        return lines;
+    }
     let Some(study) = project.study(pane.study) else {
         return Vec::new();
     };

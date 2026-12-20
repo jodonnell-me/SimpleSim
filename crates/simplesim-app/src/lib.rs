@@ -12,6 +12,7 @@ pub mod app;
 pub mod args;
 pub mod auto_rerun;
 pub mod compare;
+pub mod design;
 pub mod diagram;
 pub mod document;
 pub mod editors;

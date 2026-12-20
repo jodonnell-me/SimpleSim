@@ -407,6 +407,12 @@ pub(crate) fn definitions() -> Vec<Value> {
             &[],
         ),
         tool(
+            "run_design_study",
+            "Runs a design study: the base study once for each value of the varied setting, one after another (this waits until all runs end). Records the table (max von Mises, max displacement, min factor of safety, pass when the factor of safety is at least 1) in the project as one undo step; the runs' results are not kept. A failing run shows in its row and the rest go on.",
+            json!({"design_study": {"description": "The design study's id or name."}}),
+            &["design_study"],
+        ),
+        tool(
             "results_summary",
             "The main results of the last run of a study: maximum von Mises stress, maximum displacement, factor of safety and the solve checks.",
             json!({"study": study_schema()}),
@@ -447,6 +453,7 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "unlink_cell" => unlink_cell(state, args),
         "duplicate_study" => duplicate_study(state, args),
         "run_study" => run_study(state, args),
+        "run_design_study" => run_design_study(state, args),
         "results_summary" => results_summary(&*state, args),
         "add_coordinate_system" => {
             let c = crate::format7::coordinate_system_command(state.project(), args)?;
@@ -1859,6 +1866,31 @@ fn run_study(state: &mut State, args: &Value) -> ToolResult {
     let summary = summarize(state.units(), state.project(), study, &results);
     state.results.insert(study.0, (hash, results));
     Ok(("The study ran. ".to_string() + &headline(&summary), summary))
+}
+
+fn run_design_study(state: &mut State, args: &Value) -> ToolResult {
+    let id = crate::design_run::find_design_study(state.project(), args)?;
+    let control = RunControl::new();
+    let rows = crate::design_run::run_table(state.project(), id, &control)?;
+    let (text, json_rows) = (
+        crate::design_run::table_text(state.project(), id, &rows),
+        crate::design_run::rows_json(state.project(), &rows),
+    );
+    // The table is recorded as one undo step (the runs' results are not kept).
+    state
+        .session
+        .apply_group("Run design study", |g| {
+            for (index, row) in rows.iter().enumerate() {
+                g.apply(Command::RecordDesignRow {
+                    id,
+                    index,
+                    row: row.clone(),
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(command_error)?;
+    Ok((text, json!({"rows": json_rows})))
 }
 
 /// The `results_summary` reply.

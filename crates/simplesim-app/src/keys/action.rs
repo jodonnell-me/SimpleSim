@@ -83,7 +83,7 @@ pub const FIXED_CONTROLS: &[(&str, &str)] = &[
 ];
 
 /// The toolbar commands that are not plots, in toolbar order.
-const TOOLS: [Action; 27] = [
+const TOOLS: [Action; 28] = [
     Action::ImportPart,
     Action::NewStudy3d,
     Action::NewStudyPlaneStress,
@@ -111,6 +111,7 @@ const TOOLS: [Action; 27] = [
     Action::DiagramShearMoment,
     Action::DiagramPath,
     Action::Compare,
+    Action::DesignStudy,
 ];
 
 /// The most-used actions, mouse first, then keyboard. The rest follow in toolbar order.

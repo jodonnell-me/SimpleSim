@@ -245,6 +245,10 @@ impl SimpleSimApp {
             self.error = Some("There is no study to run.".into());
             return;
         };
+        if self.design.is_running() {
+            self.error = Some(crate::design::BUSY.into());
+            return;
+        }
         match self.run.start(self.doc.project(), study) {
             Ok(()) => self.status_note = "Running the study".into(),
             Err(message) => self.error = Some(message),
@@ -257,13 +261,17 @@ impl SimpleSimApp {
         self.results.reset();
         self.store.clear();
         self.auto.reset();
+        self.design.reset();
+        self.compare.leave();
     }
 
     /// Stop: cancels the run. The old results stay.
     pub fn stop_run(&mut self) {
         self.auto.queue.clear();
         self.auto.logic.cancel_wait();
-        if self.run.is_running() {
+        if self.design.is_running() {
+            self.stop_design_run();
+        } else if self.run.is_running() {
             self.run.cancel();
             self.status_note = "Stopping the run".into();
         } else {
@@ -369,7 +377,20 @@ impl SimpleSimApp {
         self.store.prune(self.doc.project());
         let active = self.doc.active_study().map(|s| s.id);
         let stored = active.and_then(|id| self.store.get(id));
-        self.results.show_stored(stored, &mut self.view);
+        // A design run the user clicked is shown while its base study is the active one.
+        let design_view = self.design.viewed().filter(|_| {
+            self.design
+                .viewing
+                .and_then(|(d, _)| self.doc.project().design_study(d))
+                .is_some_and(|d| Some(d.study) == active)
+        });
+        match design_view {
+            Some(results) => self.results.show_design_run(results, &mut self.view),
+            None => {
+                self.results.end_design_run();
+                self.results.show_stored(stored, &mut self.view);
+            }
+        }
 
         // Probe clicks come from the 3D view; keep every other event for the editors.
         for event in self.view.take_events() {

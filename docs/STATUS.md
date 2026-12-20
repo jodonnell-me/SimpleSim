@@ -50,6 +50,8 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
 shortcut box's default second key, so the old habit still works).
 
+**0.9.1 S box Recent and keys (#281).** `shortcut_box::RecentCommands` (kept in `ShortcutBox::recent`, not saved) records the used `Action` in `SimpleSimApp::handle_pending_action`, the one place the toolbar, keys (`keys::dispatch::run`) and the S box all end. `recent()` returns the last 5 not pinned (a command pinned under another name with the same action also counts as pinned). Rows show `Bindings::label_for`. Box body is now `shortcut_box::contents` (shared with the screenshot hook `SIMPLESIM_CUBE=sbox`, picture `docs/screenshots/0.9.1-s-box.png`). The quick-access search bar is still disabled ("coming later"), so nothing is recorded there yet; when it is connected it must set `pending_action`.
+
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix

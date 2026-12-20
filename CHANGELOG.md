@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **README rewritten for users; release notes.** The README now starts with what SimpleSim
+  does, how to download and try it, how accurate it is, the AI assistant, updating and
+  settings; developer notes are at the end. `RELEASE-NOTES.md` has the plain-English notes
+  for the 0.9.0 test release: what it can do, what is new, what is not in it yet, known limits,
+  and how to report a problem.
 - **Portable Windows zip, more complete.** The zip now holds "Read me first.txt" (how to start,
   where your settings and recovery copies are, how to update), the release notes, the Gmsh source
   code (`gmsh\gmsh-4.13.1-source.tgz`) and an update file for zip users. Double-click **Update

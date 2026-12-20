@@ -3,6 +3,13 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
+download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the
+end. `RELEASE-NOTES.md` is the plain-English 0.9.0 test-release note (what it does, what is new, the
+plan after 0.9.0, known limits, how to report). Docs only, no code. Open: the zip holds `README.md`
+but not `docs/`, so the README's links to `docs/` do not open inside the zip; the licence list link
+(`THIRD-PARTY-LICENSES.txt`) is true only once #250 has merged.
+
 **Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
 starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
 cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close

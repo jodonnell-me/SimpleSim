@@ -5,7 +5,8 @@
 //! The value is one of `hinge`, `displacement`, `elastic`, `torque`, `bearing`, `remote`,
 //! `edge` (a set movement "no movement in Z" on an edge of the part, with the part's
 //! edges drawn for picking and that edge picked), `direction` (the material direction
-//! editor, with its arrows), `orthotropic` (the orthotropic material editor) or
+//! editor, with its arrows), `coordsystem` (the coordinate system editor on the part's first round
+//! face, with its X/Y/Z triad), `orthotropic` (the orthotropic material editor) or
 //! `freeparts` (the Run ▾ choices). For `edge` the hook picks the longest CAD edge
 //! nearest the middle height of the part (NAFEMS LE10: the line EE'). The hook
 //! picks a face for you (the first round face for hinge, torque and bearing; the top
@@ -21,8 +22,8 @@ use simplesim_core::{Face, FaceId, FaceKind, Project};
 
 use crate::editors::fixture_kinds::SpringBasis;
 use crate::editors::{
-    DirectionEditor, Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice, LoadKindEditor,
-    RemoteEditor, fixture_kinds,
+    CoordSystemEditor, DirectionEditor, Editor, FixtureChoice, FixtureKindEditor, LoadKindChoice,
+    LoadKindEditor, RemoteEditor, fixture_kinds,
 };
 use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
 use crate::view3d::widget::ViewInput;
@@ -43,6 +44,82 @@ fn first_face(
         .iter()
         .find(|f| want(f))
         .map(|f| f.id)
+}
+
+/// The coordinate system the screenshot hooks use: Z along the axis of the part's first round
+/// face (X along global X for a Z axis), with its origin on that axis at the part's far end. Without a round face, the global axes at the middle of the part.
+pub(crate) fn example_system(
+    project: &Project,
+) -> Result<simplesim_core::coords::CsDefinition, String> {
+    use simplesim_core::Vec3;
+    let study = project.studies.first().ok_or("The project has no study.")?;
+    let part = project
+        .part(study.part.ok_or("The study has no part.")?)
+        .ok_or("The study has no part.")?;
+    let middle = {
+        let n = part.faces.len().max(1) as f64;
+        let sum = part.faces.iter().fold([0.0; 3], |a, f| {
+            [
+                a[0] + f.centroid.x,
+                a[1] + f.centroid.y,
+                a[2] + f.centroid.z,
+            ]
+        });
+        Vec3::new(sum[0] / n, sum[1] / n, sum[2] / n)
+    };
+    let axis = part
+        .faces
+        .iter()
+        .find(|f| fixture_kinds::is_round(f))
+        .and_then(|f| f.axis);
+    let Some(axis) = axis else {
+        return Ok(simplesim_core::coords::CsDefinition::Typed {
+            origin: middle,
+            angles_deg: [0.0, 0.0, 30.0],
+        });
+    };
+    let d = axis.direction;
+    let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt().max(1e-12);
+    let (dx, dy, dz) = (d.x / len, d.y / len, d.z / len);
+    // The point of the axis level with the far end of the part along it, so the triad's X
+    // and Y arrows lie on the end face where they are seen.
+    let t = part
+        .faces
+        .iter()
+        .map(|f| {
+            (f.centroid.x - axis.origin.x) * dx
+                + (f.centroid.y - axis.origin.y) * dy
+                + (f.centroid.z - axis.origin.z) * dz
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    let clean = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };
+    let origin = Vec3::new(
+        clean(axis.origin.x + t * dx),
+        clean(axis.origin.y + t * dy),
+        clean(axis.origin.z + t * dz),
+    );
+    // Turns that carry Z onto the axis (R = Rz Ry Rx, degrees).
+    let angles_deg = if dz.abs() > 0.99 {
+        [0.0, 0.0, 0.0]
+    } else if dx.abs() > 0.99 {
+        [0.0, 90.0, 0.0]
+    } else if dy.abs() > 0.99 {
+        [-90.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 30.0]
+    };
+    Ok(simplesim_core::coords::CsDefinition::Typed { origin, angles_deg })
+}
+
+/// Adds the [`example_system`] to the document, called "Bore" (screenshot hooks).
+pub(crate) fn add_example_system(doc: &mut crate::document::Document) -> Result<(), String> {
+    let definition = example_system(doc.project())?;
+    doc.apply(simplesim_core::Command::AddCoordinateSystem {
+        name: "Bore".into(),
+        definition,
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Builds the editor the hook names, with a face picked and example values filled in.
@@ -133,9 +210,30 @@ pub fn build_editor(project: &Project, text: &str) -> Result<Editor, String> {
             e.direction1 = simplesim_core::PartAxis::Y;
             Ok(Editor::Direction(Box::new(e)))
         }
+        "coordsystem" => {
+            // A typed system on the part's first round face (or turned 30 degrees about Z).
+            let CsDefinitionExample { origin, angles } = match example_system(project)? {
+                simplesim_core::coords::CsDefinition::Typed { origin, angles_deg } => {
+                    CsDefinitionExample {
+                        origin,
+                        angles: angles_deg,
+                    }
+                }
+                _ => return Err("The example system is typed.".into()),
+            };
+            let mut e = CoordSystemEditor::new(project, Some(study));
+            e.name = "Bore".into();
+            e.way = crate::editors::coord_system::Way::Typed;
+            let units = project.display_units;
+            e.origin = [origin.x, origin.y, origin.z].map(|v| {
+                fixture_kinds::tidy(units.to_display(simplesim_core::Quantity::Length, v))
+            });
+            e.angles = angles.map(fixture_kinds::tidy);
+            Ok(Editor::CoordSystem(Box::new(e)))
+        }
         other => Err(format!(
             "'{other}' is not understood. Use hinge, displacement, elastic, torque, bearing, \
-             remote, edge, direction, orthotropic or freeparts."
+             remote, edge, direction, coordsystem, orthotropic or freeparts."
         )),
     }
 }
@@ -170,6 +268,12 @@ fn edge_to_show(
              with its CAD file first."
                 .to_string()
         })
+}
+
+/// The origin and angles of the example system.
+struct CsDefinitionExample {
+    origin: simplesim_core::Vec3,
+    angles: [f64; 3],
 }
 
 fn study_of(project: &Project) -> Option<&simplesim_core::Study> {
@@ -280,6 +384,13 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
         Editor::Direction(_) => {
             study_of(project).map(|s| Editor::Direction(Box::new(DirectionEditor::new(project, s))))
         }
+        Editor::CoordSystem(_) => project.coordinate_systems.last().map(|c| {
+            Editor::CoordSystem(Box::new(CoordSystemEditor::edit(
+                project,
+                study_of(project),
+                c,
+            )))
+        }),
         _ => project
             .load_cells
             .iter()
@@ -318,6 +429,13 @@ pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), Stri
             display.center,
         ));
     }
+    // The coordinate system picture shows the triad of what is entered.
+    symbols.extend(crate::editors::coord_system::triads(
+        loaded.doc.project(),
+        crate::settings::UiMode::Advanced,
+        Some(&editor),
+        None,
+    ));
     let input = ViewInput {
         part,
         symbols: &symbols,

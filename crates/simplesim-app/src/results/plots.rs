@@ -100,6 +100,10 @@ pub enum Plot {
     /// Estimated error of each element in % (Zienkiewicz-Zhu), flat per element. A guide
     /// for where the mesh is too coarse; it changes no result. Advanced mode only.
     ErrorEstimate,
+    /// A displacement or stress component along the axes of a coordinate system (or
+    /// radial, hoop, axial about its Z axis). Which one is the Results tab's choice (see
+    /// [`super::component`]), so [`plot_data`] has no values for it alone. Advanced mode only.
+    Component,
 }
 
 /// Elements with an aspect ratio above this are counted as poor ("worse than 10:1").
@@ -115,7 +119,7 @@ pub const BROKEN_ELEMENT_VALUE: f64 = 1.0e6;
 
 impl Plot {
     /// All plots, in cycle order.
-    pub const ALL: [Plot; 38] = [
+    pub const ALL: [Plot; 39] = [
         Plot::VonMises,
         Plot::Displacement,
         Plot::DisplacementX,
@@ -154,6 +158,7 @@ impl Plot {
         Plot::FactorOfSafety,
         Plot::MeshQuality,
         Plot::ErrorEstimate,
+        Plot::Component,
     ];
 
     /// Position in [`Plot::ALL`].
@@ -202,6 +207,7 @@ impl Plot {
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
             Plot::ErrorEstimate => "Error estimate (%)",
+            Plot::Component => "Component in a coordinate system",
         }
     }
 
@@ -222,6 +228,7 @@ impl Plot {
                 | Plot::StressYZ
                 | Plot::StressZX
                 | Plot::ErrorEstimate
+                | Plot::Component
         ) || self.is_strain()
     }
 
@@ -286,6 +293,7 @@ impl Plot {
             Plot::DisplacementX | Plot::DisplacementY | Plot::DisplacementZ => {
                 !matches!(dimension, Dimension::Axisymmetric)
             }
+            Plot::Component => super::component::applies_to(dimension),
             _ => true,
         }
     }
@@ -297,7 +305,7 @@ impl Plot {
             | Plot::DisplacementX
             | Plot::DisplacementY
             | Plot::DisplacementZ => "mm",
-            Plot::FactorOfSafety | Plot::MeshQuality => "",
+            Plot::FactorOfSafety | Plot::MeshQuality | Plot::Component => "",
             Plot::ErrorEstimate => "%",
             p if p.is_strain() => "",
             _ => "MPa",
@@ -346,6 +354,7 @@ impl Plot {
             Plot::FactorOfSafety => "Factor of safety",
             Plot::MeshQuality => "Mesh quality (aspect ratio)",
             Plot::ErrorEstimate => "Error estimate (%)",
+            Plot::Component => "Component in a coordinate system",
         }
     }
 }
@@ -424,7 +433,7 @@ pub fn plot_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
             .into_iter()
             .map(clamp_fos)
             .collect(),
-        Plot::MeshQuality | Plot::ErrorEstimate => return None,
+        Plot::MeshQuality | Plot::ErrorEstimate | Plot::Component => return None,
         p if p.result_field().is_some() => p
             .applies_to(results.dimension)
             .then(|| p.result_field())
@@ -555,7 +564,31 @@ pub fn build_view(
     criterion: FosCriterion,
     color_map: ColorMap,
 ) -> Option<ResultsView> {
-    let data = plot_data(results, plot, criterion)?;
+    build_view_with(results, plot, criterion, color_map, None)
+}
+
+/// [`plot_data`], with the Results tab's choice for [`Plot::Component`].
+pub fn plot_data_with(
+    results: &RunResults,
+    plot: Plot,
+    criterion: FosCriterion,
+    component: Option<&super::component::ComponentPlot>,
+) -> Option<PlotData> {
+    match (plot, component) {
+        (Plot::Component, Some(c)) => super::component::plot_data(results, c).ok(),
+        _ => plot_data(results, plot, criterion),
+    }
+}
+
+/// [`build_view`], with the Results tab's choice for [`Plot::Component`].
+pub fn build_view_with(
+    results: &RunResults,
+    plot: Plot,
+    criterion: FosCriterion,
+    color_map: ColorMap,
+    component: Option<&super::component::ComponentPlot>,
+) -> Option<ResultsView> {
+    let data = plot_data_with(results, plot, criterion, component)?;
     Some(ResultsView {
         mesh: Arc::clone(&results.mesh),
         displacement: results.displacement.clone(),
@@ -1014,7 +1047,7 @@ mod tests {
             legend_title(Plot::PrincipalP1, FosCriterion::Tresca),
             "Principal stress P1 (MPa)"
         );
-        assert_eq!(Plot::ALL.len(), 38);
+        assert_eq!(Plot::ALL.len(), 39);
         for (i, p) in Plot::ALL.iter().enumerate() {
             assert_eq!(p.index(), i);
         }

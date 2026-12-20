@@ -9,6 +9,7 @@
 //! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod coord_system;
 pub mod direction;
 pub mod edges;
 pub mod face_group;
@@ -40,6 +41,7 @@ use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
+pub use coord_system::CoordSystemEditor;
 pub use direction::DirectionEditor;
 pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
@@ -87,6 +89,8 @@ pub enum Editor {
     FaceGroup(FaceGroupEditor),
     /// Fixtures, loads and groups on the edges of a 2D shape (see [`edges`]).
     Edge(edges::EdgeEditor),
+    /// A coordinate system (Advanced mode; see [`coord_system`]).
+    CoordSystem(Box<CoordSystemEditor>),
 }
 
 impl Editor {
@@ -106,6 +110,7 @@ impl Editor {
             Self::Mesh(_) => "Mesh",
             Self::FaceGroup(_) => "Face group",
             Self::Edge(e) => e.title(),
+            Self::CoordSystem(_) => "Coordinate system",
         }
     }
 
@@ -122,7 +127,7 @@ impl Editor {
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
-            Self::Edge(_) => None,
+            Self::Edge(_) | Self::CoordSystem(_) => None,
         }
     }
 
@@ -137,7 +142,7 @@ impl Editor {
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
-            Self::Edge(_) => None,
+            Self::Edge(_) | Self::CoordSystem(_) => None,
         }
     }
 
@@ -181,6 +186,7 @@ impl Editor {
             Self::Gravity(e) => e.part,
             Self::Mesh(e) => e.part,
             Self::Edge(_) => None,
+            Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
         }
     }
@@ -198,6 +204,7 @@ impl Editor {
             Self::Mesh(e) => e.command(project, study),
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
             Self::Edge(e) => e.verdict(project, study),
+            Self::CoordSystem(e) => e.verdict(project),
         }
     }
 
@@ -209,6 +216,10 @@ impl Editor {
         study: Option<&Study>,
     ) -> Result<Vec<Command>, String> {
         if let Self::FaceGroup(e) = self {
+            return e.commands(project);
+        }
+        // A coordinate system belongs to the project, not to a study.
+        if let Self::CoordSystem(e) = self {
             return e.commands(project);
         }
         let study = study.ok_or_else(|| {
@@ -226,6 +237,7 @@ impl Editor {
         match self {
             Self::FaceGroup(e) => e.description(),
             Self::Edge(e) => e.description(),
+            Self::CoordSystem(e) => e.description(),
             _ => self.title().to_owned(),
         }
     }
@@ -241,14 +253,15 @@ impl Editor {
         match self {
             Self::Edge(e) => e.draw(project, study, ui, verdict),
             Self::Fixture(e) => fixture::draw(e, project, ui, verdict),
-            Self::Load(e) => load::draw(e, project, ui, verdict),
-            Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, verdict),
+            Self::Load(e) => load::draw(e, project, ui, mode, verdict),
+            Self::FixtureKind(e) => fixture_kinds::draw(e, project, ui, mode, verdict),
             Self::LoadKind(e) => load_kinds::draw(e, project, ui, verdict),
             Self::Remote(e) => remote::draw(e, project, ui, verdict),
             Self::Direction(e) => direction::draw(e, project, ui, verdict),
             Self::Gravity(e) => gravity::draw(e, project, ui, verdict),
             Self::Mesh(e) => mesh::draw(e, project, study, ui, mode, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
+            Self::CoordSystem(e) => coord_system::draw(e, project, ui, verdict),
         }
     }
 }
@@ -277,6 +290,8 @@ pub struct Setup {
     pub rename: Option<face_group::RenameDialog>,
     /// The faces selected in the 3D view while no editor is open.
     pub idle_selection: BTreeSet<FaceId>,
+    /// The coordinate system picked in the work tree: its triad shows in the 3D view.
+    pub selected_cs: Option<simplesim_core::CsId>,
     /// The CAD edges of the part, read for the editors that pick edges.
     pub part_edges: part_edges::EdgeReader,
 }
@@ -290,6 +305,7 @@ impl Setup {
         self.editor = None;
         self.rename = None;
         self.idle_selection.clear();
+        self.selected_cs = None;
     }
 
     /// Discards the open editor (its picked faces are cleared on the next frame). Used
@@ -489,6 +505,15 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         app.view.hidden_faces.clear();
     }
 
+    // Coordinate systems are Advanced mode only: switching to Simple mode closes the editor
+    // and forgets the selected system.
+    if app.settings.mode != crate::settings::UiMode::Advanced {
+        if matches!(app.setup.editor, Some(Editor::CoordSystem(_))) {
+            app.setup.editor = None;
+        }
+        app.setup.selected_cs = None;
+    }
+
     let study_part = app.doc.active_study().and_then(|s| s.part);
     for event in app.view.take_events() {
         if let ViewEvent::MeasureClick { part, pick, hide } = &event {
@@ -498,6 +523,13 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
                 && let Some(pick) = pick
             {
                 d.picked(*pick);
+            }
+            // The coordinate system editor picks corners, faces and edges.
+            if let Some(Editor::CoordSystem(c)) = app.setup.editor.as_mut()
+                && c.part == Some(*part)
+                && let Some(pick) = pick
+            {
+                c.picked(*pick, app.doc.project());
             }
             // The Fixed and Prescribed displacement editors pick faces or edges; Alt-click
             // hides a face, as without the edges.
@@ -554,6 +586,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     crate::layout::tree_clicks::tick(app, ctx);
     face_group::rename_window(app, ctx);
     direction_frame(app, ctx);
+    coord_system_frame(app, ctx);
     part_edges::frame(app, ctx);
 }
 
@@ -574,6 +607,28 @@ fn direction_frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     };
     app.view.measure = d.frame(app.doc.project(), radius);
     if d.is_loading() {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+/// The coordinate system editor reads the part's corners and edges and shows them for
+/// picking.
+fn coord_system_frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
+    let radius = app
+        .setup
+        .editor
+        .as_ref()
+        .and_then(Editor::part)
+        .and_then(|id| match app.parts.get(id) {
+            Some(crate::view3d::PartState::Ready(p)) => Some(p.radius),
+            _ => None,
+        })
+        .unwrap_or(1.0);
+    let Some(Editor::CoordSystem(c)) = app.setup.editor.as_mut() else {
+        return;
+    };
+    app.view.measure = c.overlay(app.doc.project(), radius);
+    if c.is_loading() {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
@@ -623,6 +678,20 @@ pub fn open_direction(app: &mut SimpleSimApp) {
     open(app, |p, s| {
         Editor::Direction(Box::new(DirectionEditor::new(p, s)))
     });
+}
+
+/// Opens the editor for a new coordinate system (Advanced mode; the work tree folder's
+/// double-click and menu).
+pub fn open_coord_system(app: &mut SimpleSimApp) {
+    if app.settings.mode != crate::settings::UiMode::Advanced {
+        return;
+    }
+    section::close_panel(app);
+    app.setup.editor = Some(Editor::CoordSystem(Box::new(CoordSystemEditor::new(
+        app.doc.project(),
+        app.doc.active_study(),
+    ))));
+    app.setup.idle_selection.clear();
 }
 
 /// Opens the Hinge, Prescribed displacement or Elastic support editor on faces.
@@ -774,9 +843,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let Some(mut editor) = app.setup.editor.take() else {
         return;
     };
-    let verdict = match app.doc.active_study() {
-        Some(study) => editor.verdict(app.doc.project(), study),
-        None => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
+    let verdict = match (app.doc.active_study(), &editor) {
+        (_, Editor::CoordSystem(e)) => e.verdict(app.doc.project()),
+        (Some(study), _) => editor.verdict(app.doc.project(), study),
+        (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
     let click = editor.draw(
         app.doc.project(),
@@ -882,6 +952,17 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
         section::open_edit(app, simplesim_core::SectionId(id));
         return;
     }
+    if let Some(system) = app
+        .doc
+        .project()
+        .coordinate_system(simplesim_core::CsId(id))
+    {
+        let editor = CoordSystemEditor::edit(app.doc.project(), app.doc.active_study(), system);
+        section::close_panel(app);
+        app.setup.editor = Some(Editor::CoordSystem(Box::new(editor)));
+        app.setup.idle_selection.clear();
+        return;
+    }
     if edges::edit_item(app, id) {
         return;
     }
@@ -932,6 +1013,24 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
         if ui.button("Change the 2D shape").clicked() {
             ui.close();
             edit_item(app, id);
+        }
+        return;
+    }
+    if let Some(name) = app
+        .doc
+        .project()
+        .coordinate_system(simplesim_core::CsId(id))
+        .map(|c| c.name.clone())
+    {
+        if ui.button("Edit").clicked() {
+            ui.close();
+            edit_item(app, id);
+        } else if ui.button("Rename").clicked() {
+            ui.close();
+            app.setup.rename = Some(face_group::RenameDialog { id, name });
+        } else if ui.button("Delete").clicked() {
+            ui.close();
+            apply_and_report(app, Command::Delete { id });
         }
         return;
     }

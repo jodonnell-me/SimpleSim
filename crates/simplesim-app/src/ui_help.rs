@@ -152,6 +152,8 @@ pub mod ids {
     pub const TREE_DIAGRAMS: UiId = "tree.diagrams";
     /// 2D shape row.
     pub const TREE_SHAPE_2D: UiId = "tree.shape-2d";
+    /// Coordinate systems row (Advanced mode).
+    pub const TREE_COORD_SYSTEMS: UiId = "tree.coordinate-systems";
 
     // Areas.
     /// The study manager at the bottom of the window.
@@ -546,6 +548,11 @@ pub const TABLE: &[UiInfo] = &[
         "Error estimate: where the mesh may be too coarse, in percent. This is a guide; it changes no result.",
         Some("plots"),
     ),
+    e(
+        "plot.component",
+        "Component in a coordinate system: a displacement or stress along your own axes, or radial, hoop and axial.",
+        Some("plots"),
+    ),
     // Quick-access row.
     e(
         QA_HOME,
@@ -731,6 +738,11 @@ pub const TABLE: &[UiInfo] = &[
         "2D shape: the flat shape of this 2D study.",
         Some("two-d"),
     ),
+    e(
+        TREE_COORD_SYSTEMS,
+        "Coordinate systems: your own X, Y and Z axes for loads, supports and results.",
+        None,
+    ),
     // Areas.
     e(
         STUDY_MANAGER,
@@ -815,6 +827,7 @@ pub fn plot_id(plot: Plot) -> UiId {
         Plot::FactorOfSafety => "plot.factor-of-safety",
         Plot::MeshQuality => "plot.mesh-quality",
         Plot::ErrorEstimate => "plot.error-estimate",
+        Plot::Component => "plot.component",
     }
 }
 
@@ -877,6 +890,7 @@ pub fn tree_row_id(title: &str) -> Option<UiId> {
         "Edge groups" => TREE_EDGE_GROUPS,
         "Diagrams and probes" => TREE_DIAGRAMS,
         "2D shape" => TREE_SHAPE_2D,
+        "Coordinate systems" => TREE_COORD_SYSTEMS,
         _ => return None,
     })
 }

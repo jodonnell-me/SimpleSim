@@ -17,8 +17,8 @@ pub const TOP_FOUR: [Plot; 4] = [
 ];
 
 /// Plots listed on their own under the top four, in Advanced mode only (not in a folding
-/// group): the error estimate.
-pub const EXTRA: [Plot; 1] = [Plot::ErrorEstimate];
+/// group): the error estimate and the component in a coordinate system.
+pub const EXTRA: [Plot; 2] = [Plot::ErrorEstimate, Plot::Component];
 
 /// A folding group of plots under the top four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

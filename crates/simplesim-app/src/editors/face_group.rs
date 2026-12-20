@@ -220,6 +220,13 @@ pub fn rename_window(app: &mut SimpleSimApp, ctx: &egui::Context) {
     let title = if app
         .doc
         .project()
+        .coordinate_system(simplesim_core::CsId(dialog.id))
+        .is_some()
+    {
+        "Rename coordinate system"
+    } else if app
+        .doc
+        .project()
         .edge_group(simplesim_core::EdgeGroupId(dialog.id))
         .is_some()
     {
@@ -234,7 +241,7 @@ pub fn rename_window(app: &mut SimpleSimApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(220.0));
             if dialog.name.trim().is_empty() {
-                ui.label(egui::RichText::new("Give the group a name.").weak());
+                ui.label(egui::RichText::new("Give it a name.").weak());
             }
             ui.horizontal(|ui| {
                 let blank = dialog.name.trim().is_empty();

@@ -27,6 +27,9 @@ pub const BEARING: &str = icons::CIRCLE;
 /// Remote load.
 pub const REMOTE: &str = icons::CROSSHAIR;
 
+/// A coordinate system (a compass drawing tool).
+pub const COORDINATE_SYSTEM: &str = icons::COMPASS_TOOL;
+
 /// The icon of a fixture kind.
 pub fn fixture_icon(kind: &FixtureKind) -> &'static str {
     match kind {

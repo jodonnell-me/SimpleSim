@@ -121,12 +121,18 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     });
     ui.separator();
     let dark = app.settings.dark;
-    let rows = tree_rows(
+    let mut rows = tree_rows(
         app.doc.project(),
         app.doc.active_study(),
         &app.run,
         &app.store,
     );
+    // Coordinate systems are an Advanced mode feature: Simple mode never lists them.
+    if app.settings.mode == crate::settings::UiMode::Advanced {
+        // Before "Diagrams and probes", the last row.
+        let at = rows.len().saturating_sub(1);
+        rows.insert(at, crate::status::coordinate_systems_row(app.doc.project()));
+    }
     ScrollArea::vertical()
         .id_salt("work_tree_rows")
         .max_height(f32::INFINITY)
@@ -167,6 +173,12 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
         response.context_menu(|ui| {
+            if row.title == editors::coord_system::FOLDER
+                && ui.button("New coordinate system").clicked()
+            {
+                ui.close();
+                editors::open_coord_system(app);
+            }
             if row.title == "Part" {
                 crate::reimport::part_menu(app, ui);
             }
@@ -223,6 +235,12 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             state.store(ui.ctx());
         }
         header_response.context_menu(|ui| {
+            if row.title == editors::coord_system::FOLDER
+                && ui.button("New coordinate system").clicked()
+            {
+                ui.close();
+                editors::open_coord_system(app);
+            }
             if let Some(subject) = row_subject(row.title) {
                 app.ask_ai_entry(ui, subject);
             }

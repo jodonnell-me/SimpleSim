@@ -79,6 +79,15 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     {
         symbols.extend(editors::direction::arrows(d, project, display.center));
     }
+    // Coordinate systems (Advanced mode): the selected one, the one the open editor uses.
+    if part.is_some() && !flat {
+        symbols.extend(editors::coord_system::triads(
+            project,
+            app.settings.mode,
+            app.setup.editor.as_ref(),
+            app.setup.selected_cs,
+        ));
+    }
     // Style and symbols are personal settings; the view draws what they say.
     app.view.style = app.settings.display_style;
     app.view.show_symbols = app.settings.show_symbols;

@@ -142,6 +142,15 @@ pub struct SimpleSimApp {
 }
 
 impl SimpleSimApp {
+    /// The kind of study the plot menus fit: the kind of the latest results while there
+    /// are any, else the kind of the active study (3D when there is none).
+    pub fn plot_dimension(&self) -> simplesim_core::Dimension {
+        self.results
+            .dimension()
+            .or_else(|| self.doc.active_study().map(|s| s.dimension))
+            .unwrap_or(simplesim_core::Dimension::Solid3d)
+    }
+
     /// Builds the app, applies the font set-up and the saved settings, and opens
     /// `startup` if one was given on the command line.
     pub fn new(cc: &eframe::CreationContext<'_>, startup: Option<PathBuf>) -> Self {

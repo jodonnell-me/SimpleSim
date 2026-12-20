@@ -105,6 +105,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             set_zoom(app, app.settings.study_zoom * delta);
         }
     }
+    // A little room above the title row, so the tops of the letters are not cut by the
+    // panel's edge.
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
         let title = ui.add(
             egui::Label::new(egui::RichText::new("Studies").strong()).sense(egui::Sense::hover()),

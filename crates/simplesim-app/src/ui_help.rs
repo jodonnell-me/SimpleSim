@@ -160,11 +160,17 @@ pub mod ids {
     pub const RESULTS_PLOT_NAME: UiId = "results.plot-name";
     /// The 2D shape panel (where the tabs usually are).
     pub const SECTION_PANEL: UiId = "section2d.panel";
+    /// "Largest values" choice above the hot-spot list.
+    pub const HOT_LARGEST: UiId = "results.hot-largest";
+    /// "Most negative values" choice above the hot-spot list.
+    pub const HOT_NEGATIVE: UiId = "results.hot-negative";
     /// The status line at the top of the Agent tab ("Claude connected").
     pub const AGENT_STATUS: UiId = "agent.status";
 }
 
 use ids::*;
+
+pub mod more;
 
 const fn e(id: UiId, tooltip: &'static str, help_page: Option<&'static str>) -> UiInfo {
     UiInfo {
@@ -732,6 +738,16 @@ pub const TABLE: &[UiInfo] = &[
         Some("plots"),
     ),
     e(
+        HOT_LARGEST,
+        "List the places with the largest values of this plot, for example the most tension.",
+        Some("results"),
+    ),
+    e(
+        HOT_NEGATIVE,
+        "List the places with the most negative values of this plot, for example the most compression.",
+        Some("results"),
+    ),
+    e(
         SECTION_PANEL,
         "The 2D shape: the flat outline of this study.",
         Some("two-d"),
@@ -745,7 +761,12 @@ pub const TABLE: &[UiInfo] = &[
 
 /// The table entry of `id`.
 pub fn info(id: &str) -> Option<&'static UiInfo> {
-    TABLE.iter().find(|i| i.id == id)
+    all().find(|i| i.id == id)
+}
+
+/// Every entry: [`TABLE`] and the M9 entries in [`more::TABLE`].
+pub fn all() -> impl Iterator<Item = &'static UiInfo> {
+    TABLE.iter().chain(more::TABLE.iter())
 }
 
 /// The id of a plot (the same id its toolbar entry has).
@@ -975,3 +996,5 @@ pub fn meta_text(ui: &Ui, response: Response, id: UiId, text: Option<&str>) -> R
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tooltip_tests;

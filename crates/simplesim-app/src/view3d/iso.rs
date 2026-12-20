@@ -9,6 +9,12 @@
 //! ghost so the shape of the part stays readable. The colour bar, the probe and the value
 //! range are those of the whole result.
 //!
+//! In **lines** mode (2D studies) the result stays whole and lines of equal value are drawn
+//! over the flat 2D view, on the original shape. They come from
+//! [`simplesim_core::iso::iso_lines`]; a Tri6 element is split into four straight-sided
+//! pieces through its mid-edge nodes, so a line is made of short straight segments. The
+//! spun and the thick views are 3D meshes: no lines are drawn there and the panel says so.
+//!
 //! In **iso surface** mode the iso-surface is drawn at the level's colour and the part is
 //! shown only as light outline lines (the surface is inside the solid and would otherwise
 //! be hidden). The iso-surface is drawn on the original shape (not the deformed one).
@@ -16,7 +22,7 @@
 use std::collections::HashMap;
 
 use glam::Vec3;
-use simplesim_core::iso::{ClipSide, clip_mask, iso_surface};
+use simplesim_core::iso::{ClipSide, clip_mask, iso_lines, iso_surface};
 use simplesim_core::run::{FeMesh, Point};
 
 use super::scene::{LineVertex, NO_TINT, ResultsView, Vertex};
@@ -38,6 +44,8 @@ pub enum IsoMode {
     AtOrBelow,
     /// Draw the iso-surface at the level (3D studies).
     Surface,
+    /// Draw lines of equal value at the level over the flat result (2D studies).
+    Lines,
 }
 
 /// The iso / clip settings.
@@ -51,15 +59,20 @@ pub struct IsoState {
 
 impl IsoState {
     /// Reads the `SIMPLESIM_ISO` screenshot hook: `ge:120` (at or above 120), `le:120` (at or
-    /// below) or `surface:120` (iso-surface), levels in the plot's units.
+    /// below), `surface:120` (iso-surface, 3D) or `lines:120` (iso-lines, 2D), levels in the
+    /// plot's units.
     pub fn from_text(text: &str) -> Result<Self, String> {
-        let bad =
-            || format!("'{text}' is not understood. Use ge:120, le:120 or surface:120 (a level).");
+        let bad = || {
+            format!(
+                "'{text}' is not understood. Use ge:120, le:120, surface:120 or lines:120 (a level)."
+            )
+        };
         let (mode, level) = text.trim().split_once(':').ok_or_else(bad)?;
         let mode = match mode.trim() {
             "ge" => IsoMode::AtOrAbove,
             "le" => IsoMode::AtOrBelow,
             "surface" => IsoMode::Surface,
+            "lines" => IsoMode::Lines,
             _ => return Err(bad()),
         };
         let level = level.trim().parse::<f64>().map_err(|_| bad())?;
@@ -77,6 +90,8 @@ pub struct IsoOverlay {
     pub ghost_lines: Vec<[usize; 2]>,
     /// The iso-surface triangles (mm).
     pub surface: Vec<[Point; 3]>,
+    /// The iso-lines of a 2D study: segments (mm) on the original shape.
+    pub lines: Vec<[Point; 2]>,
     /// The level (the colour of the iso-surface).
     pub level: f64,
     /// Elements kept by the clip.
@@ -116,6 +131,17 @@ impl IsoOverlay {
             }
         }
         out
+    }
+
+    /// The iso-lines as line vertices (two per segment), on the original shape.
+    pub fn iso_line_vertices(&self) -> Vec<LineVertex> {
+        let to_f32 = |p: Point| LineVertex {
+            pos: [p[0] as f32, p[1] as f32, p[2] as f32],
+        };
+        self.lines
+            .iter()
+            .flat_map(|[a, b]| [to_f32(*a), to_f32(*b)])
+            .collect()
     }
 
     /// The iso-surface triangles, coloured by the level.
@@ -269,6 +295,37 @@ pub fn apply(
                     ghost_tris: Vec::new(),
                     ghost_lines: outline(mesh),
                     surface: triangles,
+                    lines: Vec::new(),
+                    level: state.level,
+                    kept: total,
+                    total,
+                }),
+            ));
+        }
+        IsoMode::Lines => {
+            if !mesh.is_2d() {
+                return Err(
+                    "Lines are drawn on the flat 2D view only, not on the spun or \
+                    thick view. Turn Spin or Show thickness off to see them."
+                        .into(),
+                );
+            }
+            let found = iso_lines(mesh, &base.values, state.level)?;
+            let lines = found
+                .segments
+                .iter()
+                .filter_map(|s| {
+                    let p = |i: u32| found.positions.get(i as usize).copied();
+                    Some([p(s[0])?, p(s[1])?])
+                })
+                .collect();
+            return Ok((
+                base.clone(),
+                Some(IsoOverlay {
+                    ghost_tris: Vec::new(),
+                    ghost_lines: Vec::new(),
+                    surface: Vec::new(),
+                    lines,
                     level: state.level,
                     kept: total,
                     total,
@@ -331,6 +388,7 @@ pub fn apply(
             ghost_tris: ghost,
             ghost_lines: Vec::new(),
             surface: Vec::new(),
+            lines: Vec::new(),
             level: state.level,
             kept,
             total,
@@ -504,5 +562,98 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("not a number"));
+    }
+
+    /// The 2D tube wall (two Tri6 elements, r = 1 to 3, z = 0 to 1) with the value r + 2 z at
+    /// the nodes, a field that is linear over the part.
+    fn flat_view() -> ResultsView {
+        let mesh = crate::view3d::surface2d::tests::two_tri6();
+        let values: Vec<f64> = mesh.nodes.iter().map(|p| p[0] + 2.0 * p[2]).collect();
+        ResultsView {
+            displacement: vec![[0.0; 3]; mesh.nodes.len()],
+            mesh: std::sync::Arc::new(mesh),
+            range: [1.0, 5.0],
+            values,
+            color_map: ColorMap::Viridis,
+            bands: 0,
+            reverse: false,
+            element_values: None,
+        }
+    }
+
+    #[test]
+    fn iso_lines_of_a_2d_result_lie_at_the_level_and_leave_the_result_whole() {
+        let base = flat_view();
+        let (view, overlay) = apply(
+            &base,
+            IsoState {
+                mode: IsoMode::Lines,
+                level: 3.0,
+            },
+            &mut None,
+        )
+        .unwrap();
+        let o = overlay.unwrap();
+        assert!(!o.lines.is_empty());
+        // Every end of every segment has the value 3 (the field is linear: r + 2 z = 3).
+        for p in o.lines.iter().flatten() {
+            assert!((p[0] + 2.0 * p[2] - 3.0).abs() < 1e-12, "{p:?}");
+        }
+        // The plot is untouched: same elements, values and range; nothing is ghosted.
+        assert_eq!(view.mesh.tris, base.mesh.tris);
+        assert_eq!(view.values, base.values);
+        assert_eq!(view.range, base.range);
+        assert!(o.ghost_tris.is_empty() && o.surface.is_empty());
+        assert_eq!(o.iso_line_vertices().len(), 2 * o.lines.len());
+    }
+
+    #[test]
+    fn a_level_outside_the_values_gives_no_lines_and_no_error() {
+        let base = flat_view();
+        for level in [0.0, 5.5] {
+            let (_, o) = apply(
+                &base,
+                IsoState {
+                    mode: IsoMode::Lines,
+                    level,
+                },
+                &mut None,
+            )
+            .unwrap();
+            assert!(o.unwrap().lines.is_empty(), "level {level}");
+        }
+    }
+
+    #[test]
+    fn lines_are_for_the_flat_2d_view_only() {
+        // A 3D mesh (also the spun and the thick views) draws no lines and says why.
+        let err = apply(
+            &view(vec![0.0, 1.0, 2.0, 3.0, 4.0]),
+            IsoState {
+                mode: IsoMode::Lines,
+                level: 2.0,
+            },
+            &mut None,
+        )
+        .unwrap_err();
+        assert!(err.contains("flat 2D view"), "{err}");
+        assert_eq!(IsoState::from_text("lines:3").unwrap().mode, IsoMode::Lines);
+    }
+
+    #[test]
+    fn lines_are_drawn_on_the_original_shape() {
+        let mut v = crate::view3d::ViewState::new();
+        v.set_results(Some(flat_view()));
+        v.show_deformed = true;
+        v.deform_scale = 3.0;
+        assert_eq!(v.drawn_scale(), Some(3.0));
+        v.set_iso(IsoState {
+            mode: IsoMode::Lines,
+            level: 3.0,
+        });
+        assert!(!v.iso_overlay.as_ref().unwrap().lines.is_empty());
+        assert_eq!(v.drawn_scale(), None);
+        v.set_iso(IsoState::default());
+        assert_eq!(v.drawn_scale(), Some(3.0));
     }
 }

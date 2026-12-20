@@ -597,6 +597,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the Settings window on its Keys and mouse tab (see `screenshot_keys`).
         return crate::screenshot_keys::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_PROFILE_QUESTION") {
+        // For checks: the first-start question (see `screenshot_profile`).
+        return crate::screenshot_profile::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_MATERIALS") {
         // For checks: the Materials tab alone (see `screenshot_materials`).
         return crate::screenshot_materials::run(out, loaded, &text);

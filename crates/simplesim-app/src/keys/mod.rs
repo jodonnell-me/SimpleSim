@@ -18,6 +18,7 @@ mod action;
 pub mod capture;
 pub mod dispatch;
 pub mod print;
+pub mod profiles;
 mod table;
 
 pub use action::{ActionId, ActionKind, FIXED_CONTROLS};

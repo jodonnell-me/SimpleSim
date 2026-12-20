@@ -557,7 +557,83 @@ not project data, so they are not undoable Commands.
   still picks faces, and a drag rotates.
 - First start (and once for anyone updating from 0.9.0): a one-time question "Which program
   are you used to?" with the four profiles.
-- **Profile sources:** _(filled in by the profiles issue)_.
+- **Profile sources:** see "Profile sources" below the profile tables.
+
+#### Profiles (built in #280)
+The drop-down lists the four built-in profiles, then the user's own. Editing a built-in one
+renames the working set to "<name> (my copy)" (kept only when saved with **Save**); the row
+has **Save**, **Save as** (a name), **Rename** and **Delete** (own profiles only; names must
+be new and not a built-in name). Picking another profile while the keys differ from the
+saved profile asks: "Switching replaces your changes. Save them as 'My keys' first?"
+**[Save and switch]** (saves "My keys", or "My keys 2"…) **[Switch]** **[Cancel]**. "Reset all
+to SimpleSim defaults" also picks the SimpleSim profile. Profiles and the "asked" flag are
+personal app settings (`UiSettings::profiles`; old files load as "not asked yet").
+
+First start: a window "Which program are you used to?" with one button per built-in profile
+(picture `docs/screenshots/0.9.1-first-start-question.png`). It shows once on a new install
+and once for settings saved by 0.9.0. It is never shown by tests, screenshots or command-line
+runs (only the real window start sets it).
+
+Rotate on the plain left button (any profile or own set): a press that moves 4 points or less
+is still a click and picks faces; a longer movement rotates and does not pick
+(`view3d::dead_zone`). None of the four built-in profiles uses it (all keep the left button for
+picking); the Keys and mouse tab can bind it.
+
+Every built-in profile passes the strict conflict check (no two actions share a key or mouse
+combination; test `keys::profiles`). Where a profile gives a key to one of its own actions,
+the SimpleSim command that had it loses it (for example Fusion-like gives plain L to Add
+force, so nothing else keeps L). Wheel zoom (towards the cursor) is the same in all four.
+
+**SolidWorks-like** (follows SolidWorks where it differs, drops our extras: right-drag rotate,
+Shift+S): Rotate middle drag; Pan Ctrl+middle drag; Zoom drag Shift+middle drag; F zoom to
+fit; Ctrl+1 … Ctrl+7 views; Space view cube; S shortcut box; Ctrl+Z / Ctrl+Y; Ctrl+N / O / S;
+F1 help. Everything else as SimpleSim.
+
+**Fusion-like**:
+
+| Action | Key or mouse |
+|---|---|
+| Rotate / Pan / Zoom drag | Shift+middle drag / middle drag / Ctrl+Shift+middle drag |
+| Measure | I |
+| Add fixture / Add load | C / L (Fusion's Simulation workspace) |
+| Undo / Redo, New / Open / Save | Ctrl+Z / Ctrl+Y, Ctrl+N / O / S |
+| Everything else (fit F, views Ctrl+1…7, S box, Run F5, T, M…) | as SimpleSim |
+
+**Ansys-like** (Mechanical):
+
+| Action | Key or mouse |
+|---|---|
+| Rotate / Pan / Zoom drag | middle drag / Ctrl+middle drag / Shift+middle drag |
+| Zoom to fit | F7 |
+| Run (Solve) | F5 |
+| Front / Bottom / Right | 1 / 2 / 3 |
+| Left / Top / Back | 7 / 8 / 9 |
+| Isometric | H, and 0 |
+| Everything else (undo Ctrl+Z, S box, Space cube, T, M…) | as SimpleSim |
+
+Ansys's numbers 4, 5, 6 (previous view, isometric, next view) and F2, F3, F6 have no SimpleSim
+counterpart yet and are not used.
+
+#### Profile sources
+The vendor pages themselves could not be opened from the cloud session that built this
+(their servers were not reachable). **Every value below was taken from search-result summaries
+of these pages, not from reading the pages in full.** Trust: "Official" = a summary quoted the
+vendor's own help or blog page; "3rd-party" = only reseller or cheat-sheet pages, several
+agreeing. Values with no source, or where sources disagreed, were not used (Fusion's zoom to
+fit and standard view keys, any Measure key in SolidWorks or Ansys, Ansys right-drag box
+zoom). Worth re-checking against the pages when they can be opened.
+
+| Profile | What was used | Trust | Page |
+|---|---|---|---|
+| SolidWorks | Middle rotate, Ctrl+middle pan, Shift+middle zoom, zoom about the pointer | Official | https://help.solidworks.com/2015/english/solidworks/sldworks/r_Middle_Mouse_Button.htm |
+| SolidWorks | Space = view orientation, Ctrl+Space = view selector | Official | https://help.solidworks.com/2015/English/SolidWorks/sldworks/r_Keyboard_Shortcuts.htm |
+| SolidWorks | F fit; Ctrl+1…7 views; Ctrl+Z / Ctrl+Y; Ctrl+N / O / S; S shortcut bar | 3rd-party (agree) | https://www.brennersw.com/resources/solidworks/keyboard-shortcuts , https://www.mlc-cad.com/solidworks-help-center/solidworks-keyboard-mouse-shortcut-reference/ , https://www.innova-systems.co.uk/solidworks-keyboard-shortcuts/ , https://www.cati.com/landing/solidworks-keyboard-shortcuts/ |
+| Fusion | Shift+middle orbit, middle pan, Ctrl+Shift+middle zoom | Official | https://help.autodesk.com/view/fusion360/ENU/?guid=GUID-878489CD-3A23-4303-8450-C2F4F8E410B1 and https://help.autodesk.com/view/fusion360/ENU/?guid=GUID-F0491540-0324-470A-B651-2238D0EFAC30 |
+| Fusion | I = Measure; Ctrl+Z / Ctrl+Y; Ctrl+N / O / S; S = toolbox search; Simulation C = Structural Constraint, L = Structural Loads | Official (shortcut reference) | https://help.autodesk.com/view/fusion360/ENU/?guid=GUID-F0491540-0324-470A-B651-2238D0EFAC30 , https://www.autodesk.com/shortcuts/fusion-360 |
+| Ansys Mechanical | F7 zoom to fit, F5 solve, H isometric | Official (hotkey page) | https://ansyshelp.ansys.com/public/Views/Secured/corp/v251/en/wb_sim/ds_shortcut_keys.html |
+| Ansys Mechanical | Number-key standard views (1 front, 2 bottom, 3 right, 7 left, 8 top, 9 back, 0 isometric) | Official (DesignModeler page; same list in Mechanical guide copies) | https://ansyshelp.ansys.com/public/views/secured/corp/v251/en/wb_dm/dmVIsometricView.html |
+| Ansys Mechanical | Middle rotate | Official | https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_Triad_View_Control.html |
+| Ansys Mechanical | Ctrl+middle pan, Shift+middle zoom | Official for DesignModeler (the sister program); assumed the same in Mechanical, not confirmed | https://ansyshelp.ansys.com/public/Views/Secured/corp/v251/en/wb_dm/dm_graphicalselection.html |
 
 #### Default keys (SimpleSim profile, built in #278)
 Today's keys stay; T and M and five SolidWorks-like keys are new. Every key works only outside a

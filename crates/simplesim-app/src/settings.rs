@@ -131,6 +131,12 @@ pub struct UiSettings {
     /// On by default; settings saved before 0.9.1 load with it on. Personal.
     #[serde(default = "symbols_on")]
     pub smooth_view_changes: bool,
+
+    /// Which key profile the bindings came from, the user's own profiles and whether the
+    /// first-start question was asked (`crate::keys::profiles`). Personal; settings saved
+    /// before 0.9.1 load as "not asked yet".
+    #[serde(default)]
+    pub profiles: crate::keys::profiles::Profiles,
 }
 
 impl Default for UiSettings {
@@ -153,6 +159,8 @@ impl Default for UiSettings {
             show_tooltips: true,
             bindings: crate::keys::Bindings::default(),
             smooth_view_changes: true,
+
+            profiles: crate::keys::profiles::Profiles::default(),
         }
     }
 }

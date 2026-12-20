@@ -67,6 +67,7 @@ fn run(mesh: &FeMesh, extra: Option<Load>, density: f64) -> Result<SolvedFields,
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     };
     solve(&input, &RunControl::new())
 }
@@ -123,6 +124,7 @@ fn hanging_bar_matches_textbook() {
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     let tip = nearest(&mesh, [5.0, 5.0, 0.0]);
@@ -193,6 +195,7 @@ fn suppressed_gravity_is_skipped() {
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     };
     let r = solve(&input, &RunControl::new()).unwrap();
     assert!((r.applied_total[2] + 1.0).abs() < 1e-12);

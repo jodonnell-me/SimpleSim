@@ -1922,12 +1922,34 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         .reactions
         .iter()
         .map(|x| {
-            json!({
+            let mut row = json!({
                 "fixture": x.fixture.0,
                 "name": x.name,
                 "force": shown_vec(units, Quantity::Force, x.force),
                 "moment_about_origin": shown_vec(units, Quantity::Moment, x.moment),
-            })
+            });
+            // In the fixture's own directions (issue #301).
+            match x.own {
+                Some(simplesim_core::run::OwnReaction::Axes { system, force }) => {
+                    row["own_directions"] = json!({
+                        "coordinate_system": system.0,
+                        "force": shown_vec(units, Quantity::Force, force),
+                    });
+                }
+                Some(simplesim_core::run::OwnReaction::Cylindrical {
+                    radial,
+                    torque,
+                    axial,
+                }) => {
+                    row["own_directions"] = json!({
+                        "radial_force": shown(units, Quantity::Force, radial),
+                        "torque_about_axis": shown(units, Quantity::Moment, torque),
+                        "axial_force": shown(units, Quantity::Force, axial),
+                    });
+                }
+                None => {}
+            }
+            row
         })
         .collect();
     json!({

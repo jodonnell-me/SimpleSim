@@ -226,11 +226,19 @@ pub(crate) fn solve_2d(
                     }
                 }
             }
-            FixtureKind::Displacement { x, y, z, .. } => {
-                // A world component prescribed: e_k · (u U + v V) = g.
+            FixtureKind::Displacement { x, y, z, system } => {
+                // A component along axis e_k (world, or a local system's; see
+                // `local_axes`) prescribed: e_k · (u U + v V) = g.
+                let axes = crate::local_axes::frame_axes(&crate::local_axes::system_frame(
+                    input.coordinate_systems,
+                    *system,
+                    &fx.name,
+                )?);
                 for (k, v) in [x, y, z].into_iter().enumerate() {
                     let Some(g) = v else { continue };
-                    let dir = [frame.u[k], frame.v[k]];
+                    let e = axes[k];
+                    let dot = |a: [f64; 3]| e[0] * a[0] + e[1] * a[1] + e[2] * a[2];
+                    let dir = [dot(frame.u), dot(frame.v)];
                     let len = dir[0].hypot(dir[1]);
                     if len < DIRECTION_TOLERANCE {
                         if g.abs() > 0.0 {
@@ -338,8 +346,14 @@ pub(crate) fn solve_2d(
                 distribution,
             } => {
                 let l = match direction {
-                    ForceDirection::Vector { force, .. } => {
-                        EdgeLoad::Vector(in_plane(force.to_array(), frame, false, || {
+                    ForceDirection::Vector { force, system } => {
+                        let local = crate::local_axes::system_frame(
+                            input.coordinate_systems,
+                            *system,
+                            &load.name,
+                        )?;
+                        let world = crate::local_axes::to_world(&local, force.to_array());
+                        EdgeLoad::Vector(in_plane(world, frame, false, || {
                             format!(
                                 "'{}': the force must lie in the plane of the 2D shape.",
                                 load.name
@@ -647,7 +661,12 @@ pub(crate) fn solve_2d(
             scale: m.scale,
         }
     });
-    let support_reactions = supports_local.into_iter().map(to_world).collect();
+    let support_reactions: Vec<Point> = supports_local.into_iter().map(to_world).collect();
+    let support_own = crate::solve::own_axes_reactions(
+        input.fixtures,
+        input.coordinate_systems,
+        &support_reactions,
+    );
     let displacement = (0..n_nodes)
         .map(|n| std::array::from_fn(|i| u[3 * n] * frame.u[i] + u[3 * n + 1] * frame.v[i]))
         .collect();
@@ -662,6 +681,7 @@ pub(crate) fn solve_2d(
         applied_moment: [0.0; 3],
         reaction_moment: [0.0; 3],
         support_reactions,
+        support_own,
         checks: {
             let mut c = checks::make_checks(
                 residual,

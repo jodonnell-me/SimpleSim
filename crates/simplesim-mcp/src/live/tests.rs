@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 28] = [
+const ALLOWED: [&str; 29] = [
     "project_info",
     "app_status",
     "results_summary",
@@ -21,6 +21,7 @@ const ALLOWED: [&str; 28] = [
     "sample_path",
     "section_forces",
     "hot_spots",
+    "result_component",
     "list_questions",
     "read_question",
     "list_suggestions",

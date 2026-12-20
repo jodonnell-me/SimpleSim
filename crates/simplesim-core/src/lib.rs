@@ -26,6 +26,7 @@ pub mod model;
 pub mod orthotropic;
 pub mod reimport;
 pub mod report;
+pub mod result_components;
 pub mod results_sampling;
 pub mod run;
 pub mod section_forces;

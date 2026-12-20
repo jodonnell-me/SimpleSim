@@ -680,10 +680,8 @@ fn cylindrical_fixture_needs_round_faces_on_one_axis() {
         .fixture_cell(p.study(w.study).unwrap().fixture_cell)
         .unwrap()
         .fixtures;
-    assert_eq!(
-        not_solved_yet(fixtures, &[]).unwrap(),
-        "Fixture 'Bearing seat': cylindrical fixtures are not solved yet. Suppress it to run the study."
-    );
+    // Solved since issue #301: no longer refused.
+    assert_eq!(not_solved_yet(fixtures, &[]), None);
 }
 
 // ---------------------------------------------------------------------------------

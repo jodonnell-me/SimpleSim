@@ -42,6 +42,7 @@ fn run_with_faces(
             dimension: Dimension::Solid3d,
             edge_groups: &[],
             part_faces,
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )

@@ -768,6 +768,7 @@ fn solve_with_extra(
             dimension: simplesim_core::Dimension::Solid3d,
             edge_groups: &[],
             part_faces: &part.faces,
+            coordinate_systems: &project.coordinate_systems,
         },
         &constraints,
         control,

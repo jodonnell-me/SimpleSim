@@ -394,6 +394,7 @@ mod tests {
             name: name.into(),
             force,
             moment,
+            own: None,
         }
     }
 

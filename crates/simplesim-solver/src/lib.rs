@@ -16,6 +16,7 @@ pub mod free_parts;
 mod hinge;
 mod loads;
 mod loads2d;
+mod local_axes;
 pub mod ordering;
 mod orthotropic;
 mod reactions;

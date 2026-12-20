@@ -45,6 +45,15 @@ racy because a socket can still take a write after the window closed it (e.g. it
 was copied into a process another test started); fake windows in the bridge tests answer the
 probe without counting it.
 
+M9 #241 (Plot menu fits the study): `SimpleSimApp::plot_dimension()` (kind of the latest results,
+else of the active study) feeds `toolbar::items_for(items, mode, dimension)` / `toolbar::fits_study`
+and `shortcut_box::{commands_in, matches, pinned}(.., dimension)`; the rule is `Plot::applies_to`
+(no new list). Simple-mode hiding and the "More in Advanced mode" note are unchanged. The Studies
+heading has 4 points of room above it (`study_manager::show`). Tests: `layout/toolbar/plot_menu_tests.rs`
+(real pointer click on Plot, drawn text read back), `results_tab` tick-list test. Pictures:
+`docs/screenshots/m9-plot-menu-3d.png`, `m9-studies-heading.png`. Open: the heading test checks
+a margin (the cut shows only with the real window's layout), not the cut itself.
+
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
 verified, portable Windows zip, tag v1.0). Before building, ask the owner multiple-choice
 questions and record them in docs/OPEN_QUESTIONS.md. Performance note from the owner's question

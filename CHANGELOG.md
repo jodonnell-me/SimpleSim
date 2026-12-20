@@ -2,6 +2,13 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Plot menu fits the study.** The Plot menu, the shortcut box (S) and its search now list only
+  the plots that fit the study: no hoop, radial, axial or u / v stress in a 3D study, and no
+  stress or strain components X, Y, Z, XY, YZ, ZX in a 2D study. (The Results tab list already
+  did this.)
+- The "Studies" heading at the bottom is no longer cut at the top.
+
 ## v0.8.0 — M8 Examples and help (2026-12-19)
 A Start page, eight ready-to-run examples with guided tours, a help window, tooltips, a simpler
 Simple mode, supports along a line, and more plots.

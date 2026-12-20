@@ -297,4 +297,29 @@ mod tests {
         assert!(shows_strain_group(UiMode::Advanced));
         assert!(!shows_strain_group(UiMode::Simple));
     }
+
+    /// The Results tab list is exactly the plots `Plot::applies_to` allows for the kind of
+    /// study (strain plots and von Mises have their own place), for every kind and mode.
+    #[test]
+    fn the_tick_list_is_the_plots_that_fit_the_study() {
+        for dimension in [
+            Dimension::Solid3d,
+            Dimension::PlaneStress { thickness: 1.0 },
+            Dimension::PlaneStrain,
+            Dimension::Axisymmetric,
+        ] {
+            for mode in [UiMode::Simple, UiMode::Advanced] {
+                let list = tick_list(dimension, mode);
+                for plot in Plot::ALL {
+                    let expected = plot != Plot::VonMises
+                        && plot.applies_to(dimension)
+                        && !plot.is_strain()
+                        && (mode == UiMode::Advanced || !plot.is_advanced());
+                    assert_eq!(list.contains(&plot), expected, "{plot:?} {dimension:?}");
+                }
+            }
+        }
+        assert!(!tick_list(Dimension::Solid3d, UiMode::Advanced).contains(&Plot::HoopStress));
+        assert!(!tick_list(Dimension::PlaneStrain, UiMode::Advanced).contains(&Plot::StressX));
+    }
 }

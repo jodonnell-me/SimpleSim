@@ -31,8 +31,6 @@ pub enum Mark {
     Attention,
     /// ↻ the results are out of date.
     ReRun,
-    /// ⇄ shared with another study.
-    Linked,
     /// — no run yet.
     NotRun,
     /// A run is going now (blue).
@@ -120,6 +118,35 @@ pub fn shared_text(names: &[String]) -> String {
     }
 }
 
+/// "Linked from A" or "Linked to B, C": the direction of this cell's recorded links.
+fn link_text(project: &Project, study: StudyId, kind: CellKind) -> Option<String> {
+    let mut from = Vec::new();
+    let mut to = Vec::new();
+    for l in project.links.iter().filter(|l| l.cell == kind) {
+        if l.to == study {
+            from.push(l.from);
+        } else if l.from == study {
+            to.push(l.to);
+        }
+    }
+    let list = |ids: &[StudyId]| {
+        let names = names_of(project, ids);
+        match names.as_slice() {
+            [] => None,
+            [one] => Some(one.clone()),
+            [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+        }
+    };
+    let parts: Vec<String> = [
+        list(&from).map(|n| format!("Linked from {n}")),
+        list(&to).map(|n| format!("Linked to {n}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
+
 fn column(app: &SimpleSimApp, study: &Study) -> ColumnModel {
     let project = app.doc.project();
     let status = derived_status(project, study, &app.run, &app.store);
@@ -131,10 +158,10 @@ fn column(app: &SimpleSimApp, study: &Study) -> ColumnModel {
             .iter()
             .find(|(t, _)| *t == title)
             .is_some_and(|(_, h)| *h == Health::NeedsAttention);
+        // A linked cell shows its link by a coloured edge and arrow (`study_links`), not
+        // by a mark.
         let mark = if attention {
             Mark::Attention
-        } else if !others.is_empty() {
-            Mark::Linked
         } else {
             Mark::Ready
         };
@@ -142,6 +169,9 @@ fn column(app: &SimpleSimApp, study: &Study) -> ColumnModel {
         let mut hover = format!("{title}: {summary}");
         if !others.is_empty() {
             hover.push_str(&format!("\n{}", shared_text(&others)));
+            if let Some(text) = link_text(project, study.id, kind) {
+                hover.push_str(&format!("\n{text}"));
+            }
         }
         cells.push(CellModel {
             kind: Some(kind),

@@ -678,6 +678,9 @@ struct Effects {
 pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, CommandError> {
     let mut fx = Effects::default();
     run(p, cmd, &mut fx)?;
+    // Keep the recorded link directions in step with what is shared now. `LinkCell`
+    // already recorded its own direction in `run`.
+    crate::links::reconcile(p);
     for id in &fx.touched {
         if let Some(s) = p.study_mut(*id) {
             s.status = StudyStatus::NeedsReRun;
@@ -1019,6 +1022,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 .map_err(CommandError::Rejected)?;
             crate::cells::apply_link(p, *from_study, *to_study, *cell);
             prune_cell(p, *cell, old);
+            crate::links::record(p, *from_study, *to_study, *cell);
             fx.touched.push(*to_study);
         }
         Command::CopyCell {

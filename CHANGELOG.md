@@ -3,6 +3,14 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Study manager: coloured link arrows (#275).** Linked cells are now joined by a coloured
+  curved arrow that points from the study the cell was dragged from to the study it was
+  dropped on, and both cells get an edge in the same colour. Each link keeps its colour (one
+  of eight colours that are easy to tell apart, also with colour blindness) while it exists.
+  The old "linked" mark is gone; hovering a linked cell still says who it is shared with, and
+  now also "Linked from ..." or "Linked to ...". Right-click a cell to unlink, as before.
+  Projects are saved in file version 6; older projects open with arrows in study order
+  (from the lower study number to the higher).
 - **Axis triad and plot buttons.** The X, Y, Z triad now sits just right of the work tree
   (it follows the tree's width, also when folded or when an editor is open) instead of hiding
   behind it. Two small ◀ ▶ buttons under the colour scale step the plot, the same as the Results

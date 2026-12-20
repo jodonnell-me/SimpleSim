@@ -25,6 +25,7 @@ pub mod start_page;
 pub mod status_strip;
 pub mod study_drag;
 pub mod study_fold;
+pub mod study_links;
 pub mod study_manager;
 pub mod toolbar;
 pub mod top_right;

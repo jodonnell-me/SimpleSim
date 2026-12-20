@@ -11,6 +11,25 @@ the owner on 2026-12-20 and are recorded in `docs/UI.md` ("0.9.1 — owner decis
 coordinate systems, cylindrical fixtures and the error estimate plot moved to 0.9.2. No git
 release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest" build.
 
+**0.9.1 Study manager link arrows (#275), file format 6.** New core module
+`simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in
+`Project::links`; `COLOUR_COUNT` (8); `reconcile(&mut Project)` (drops links whose studies no
+longer share the cell, keeps each sharing group a tree, adds links for unexplained sharing by
+the stable rule: study order, each study linked from the one before it; new links get the
+lowest free colour); `record(p, from, to, cell)` (called by `LinkCell` with the direction
+given); `drop_stale`; `link_of(p, study, cell)` (incoming link first). `apply_command` calls
+`reconcile` after every command, so undo/redo keep links. `FORMAT_VERSION` = 6;
+`migrate_v5_to_v6` adds an empty list and `file::from_bytes` fills it by the stable rule for
+files older than 6 (a v6 file only drops stale links). Frozen sample
+`crates/simplesim-core/tests/data/format_v5_sample.ssim`; tests `tests/format_v6.rs`. Rule in
+`docs/DATA_MODEL.md`. App: new `layout::study_links` (`colour(index, dark)`: Okabe–Ito hues
+with a light-mode and a dark-mode shade, contrast >= 3:1 on both backgrounds, tested;
+`cell_edge`, `arrow_curve`, `arrowhead`, `paint`). The manager draws a coloured edge on linked
+cells and the arrows over the cells; `Mark::Linked` (the arrows-left-right mark) is removed and
+a source-scan test keeps U+21C4 out of the app. Hover adds "Linked from X" / "Linked to Y".
+Picture `docs/screenshots/0.9.1-link-arrows.png` (hook `SIMPLESIM_STUDIES=1` on a four-study
+project).
+
 **Key and mouse binding table (#278).** New module `simplesim_app::keys`. `ActionId`
 (mouse: `Rotate`, `Pan`, `ZoomDrag`, `SelectAdd`; app: `New`, `Open`, `Save`, `Undo`, `Redo`,
 `Help`, `Fit`, `View(StandardView)`, `ViewCube`, `ShortcutBox`, `NextPlot`, `PreviousPlot`,

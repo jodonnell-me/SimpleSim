@@ -19,6 +19,14 @@ strength of 600 MPa on the steel and a remote load "Remote pull" added to the 3D
 cell. It was written once by SimpleSim at format version 3 (just before version 4). The
 test `format_v3_sample_opens` keeps it opening. Never regenerate or edit it either.
 
+`format_v5_sample.ssim` is the record for file format version 5 (written once by SimpleSim
+0.9.0 code at format version 5, just before version 6): project "Format 5 sample", one part
+"Bracket", steel, 3D studies A, B and C on that part. The material was linked from C onto A
+and onto B, and the fixtures (one fixed support "Base") from C onto B, which a version 5
+file does not record. The test `format_v5_sample_opens_with_the_stable_rule` in
+`tests/format_v6.rs` keeps it opening and checks the stable rule for link directions. Never
+regenerate or edit it either.
+
 `zlib_fixed.bin` is a zlib stream made by the zlib library (Python 3 `zlib`, zlib 1.3) with fixed Huffman codes only, from the bytes of `zlib_fixed_input()` in `src/deflate.rs` (noise over 64 values, then copies that use every length and distance code). The test `the_test_inflater_reads_a_stream_made_by_zlib` decodes it with the test inflater (`src/test_png.rs`), which checks that inflater against an independent implementation. It was made with:
 
 ```python

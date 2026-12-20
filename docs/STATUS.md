@@ -187,6 +187,24 @@ Our own one-core steps add up to about 6.5 s of the bracket's ~62 s; Gmsh's elas
 the curved Tet10 nodes is about 60 % of the whole run. Changing that Gmsh option would change the
 mesh (not allowed in #247); it is a question for the owner.
 
+M9 #247 (performance, part 2: one-core speed-ups, results identical to the bit). `SymCsc::pattern`
+now takes the node graph that the ordering already made (`pattern(&graph, &eq, n_eq, &extra)`) and
+writes each column straight into the compressed arrays (each column of a node is a tail of one
+sorted list); `scatter` finds each node's rows of a column with one search (the next rows follow;
+the next column of the same node reuses the index, checked); `ordering::nested_dissection` builds
+each piece's own graph once (`Piece`, positions within the piece) for its components and all
+27 trial cuts, and sorts on per-axis coordinate arrays. The old routines stay as test references
+(`SymCsc::pattern_reference`, `scatter_reference`, `ordering::reference`); tests compare them
+on random meshes and frames: same pattern, same K and right-hand side bits, same node order.
+Bracket Tet10 medium, best of 2 back to back (loaded machine): nested dissection 2.37 → 2.10 s,
+pattern 0.79 → 0.20 s, adding element matrices 1.92 → 1.40 s; our one-core steps about
+5.9 → 4.6 s. Same results: PR benchmarks 530 of 530 numbers equal to the bit (`compare`); the bracket medium
+CSV export (every node, every field) byte-identical. Not done (would change round-off or the
+mesh): adding elements in equation order for memory locality, a different ordering, the Gmsh
+elastic-analogy option. Measured with `HighOrderOptimize` 1 instead of 2 (not committed): bracket
+medium meshing 41 s → 4.6 s, but 33 of 198 PR benchmark values move, by up to 0.8 % (sphere
+coarse hoop stress, error 3.56 % → 4.34 %; others improve); an owner decision.
+
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come
 from `Plot::result_field()` -> `ResultField::values`, the same nodal numbers MCP `sample_points`

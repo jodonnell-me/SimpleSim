@@ -46,6 +46,23 @@ pub const RUN_TO_COMPARE: &str = "Run to compare";
 /// The most panes Compare shows.
 pub const MAX_PANES: usize = 4;
 
+/// One run of a design study shown as a Compare pane (its results are in memory only; it
+/// is not a study of the project).
+#[derive(Debug, Clone)]
+pub struct DesignRun {
+    /// The pane's id: not a real study (see [`synthetic_study`]).
+    pub id: StudyId,
+    /// "Run 3: 500".
+    pub label: String,
+    /// The run's results.
+    pub results: Arc<RunResults>,
+}
+
+/// The id of design-run pane `k`: counted down from the largest id, which no study has.
+pub fn synthetic_study(k: usize) -> StudyId {
+    StudyId(u64::MAX - k as u64)
+}
+
 /// True when the project has at least two studies, so Compare can be used.
 pub fn can_compare(project: &Project) -> bool {
     project.studies.len() >= 2
@@ -261,6 +278,8 @@ pub struct CompareState {
     probe: Option<CompareProbe>,
     /// "Smooth view changes" and the window's clock (seconds), set each frame by the app.
     motion: (bool, f64),
+    /// Runs of a design study instead of studies (`enter_design`).
+    design: Option<Vec<DesignRun>>,
 }
 
 impl Default for CompareState {
@@ -277,6 +296,7 @@ impl Default for CompareState {
             deform_scale: 1.0,
             motion: (false, 0.0),
             probe: None,
+            design: None,
         }
     }
 }
@@ -326,6 +346,35 @@ impl CompareState {
         }
     }
 
+    /// Opens Compare with runs of a design study (2 to [`MAX_PANES`]) instead of studies.
+    /// The runs' results are in memory only; the tick boxes are not used.
+    pub fn enter_design(
+        &mut self,
+        runs: Vec<DesignRun>,
+        (plot, _criterion): (Plot, FosCriterion),
+        start: crate::view3d::Camera,
+    ) {
+        let plot = if runs.iter().all(|r| plot.applies_to(r.results.dimension)) {
+            plot
+        } else {
+            Plot::VonMises
+        };
+        *self = Self {
+            on: true,
+            ticked: runs.iter().map(|r| r.id).collect(),
+            plot,
+            cameras: LinkedCameras::new(start),
+            fit_pending: true,
+            design: Some(runs),
+            ..Self::default()
+        };
+    }
+
+    /// The design runs shown, when Compare shows runs of a design study.
+    pub fn design_runs(&self) -> Option<&[DesignRun]> {
+        self.design.as_deref()
+    }
+
     /// Leaves Compare and frees the panes (their meshes and drawing buffers).
     pub fn leave(&mut self) {
         *self = Self::default();
@@ -334,6 +383,10 @@ impl CompareState {
     /// Ticks or unticks a study (the bar's tick boxes). A refusal is kept in
     /// [`CompareState::note`].
     pub fn toggle(&mut self, project: &Project, study: StudyId) {
+        if self.design.is_some() {
+            self.note = Some("Pick other runs in the Design study window.".into());
+            return;
+        }
         match toggle_tick(project, &mut self.ticked, study) {
             Ok(()) => {
                 self.note = None;
@@ -384,16 +437,24 @@ impl CompareState {
         store: &ResultsStore,
         criterion: FosCriterion,
     ) -> Vec<Plot> {
-        let dims: Vec<Dimension> = self
-            .ticked
-            .iter()
-            .filter_map(|id| project.study(*id).map(|s| s.dimension))
-            .collect();
-        let fos_ok = self.ticked.iter().all(|id| {
-            store
-                .get(*id)
-                .is_none_or(|r| criterion.check(&r.results.strengths()).is_ok())
-        });
+        let dims: Vec<Dimension> = match &self.design {
+            Some(runs) => runs.iter().map(|r| r.results.dimension).collect(),
+            None => self
+                .ticked
+                .iter()
+                .filter_map(|id| project.study(*id).map(|s| s.dimension))
+                .collect(),
+        };
+        let fos_ok = match &self.design {
+            Some(runs) => runs
+                .iter()
+                .all(|r| criterion.check(&r.results.strengths()).is_ok()),
+            None => self.ticked.iter().all(|id| {
+                store
+                    .get(*id)
+                    .is_none_or(|r| criterion.check(&r.results.strengths()).is_ok())
+            }),
+        };
         scale::common_plots(&dims, fos_ok)
     }
 
@@ -402,7 +463,9 @@ impl CompareState {
     /// it to every pane, and passes on the shared view settings. Only changes a pane's
     /// view when something changed.
     pub fn sync(&mut self, project: &Project, store: &ResultsStore, settings: &PaneSettings) {
-        self.ticked = in_study_order(project, std::mem::take(&mut self.ticked));
+        if self.design.is_none() {
+            self.ticked = in_study_order(project, std::mem::take(&mut self.ticked));
+        }
         // A newly ticked study may not have the shown plot (hoop stress next to a 3D study).
         if !self
             .plots(project, store, settings.criterion)
@@ -419,11 +482,18 @@ impl CompareState {
             self.panes.push(pane);
         }
         let plot = self.plot;
+        let design = self.design.clone();
         for pane in &mut self.panes {
-            let fresh = store
-                .is_fresh(project, pane.study)
-                .then(|| store.get(pane.study).map(|r| Arc::clone(&r.results)))
-                .flatten();
+            let fresh = match &design {
+                Some(runs) => runs
+                    .iter()
+                    .find(|r| r.id == pane.study)
+                    .map(|r| Arc::clone(&r.results)),
+                None => store
+                    .is_fresh(project, pane.study)
+                    .then(|| store.get(pane.study).map(|r| Arc::clone(&r.results)))
+                    .flatten(),
+            };
             let key = fresh.as_ref().map(|r| {
                 let shape = Shape::choose(r.dimension, settings.spin, settings.show_thickness);
                 BuiltKey {

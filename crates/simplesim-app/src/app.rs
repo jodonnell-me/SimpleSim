@@ -97,6 +97,8 @@ pub struct SimpleSimApp {
     pub store: ResultsStore,
     /// Compare: studies side by side (a view mode, not saved).
     pub compare: crate::compare::CompareState,
+    /// The Design study window, its runs and their in-memory results.
+    pub design: crate::design::DesignState,
     /// Automatic re-run and the queue of "Run all studies that need a re-run".
     pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
@@ -208,6 +210,7 @@ impl SimpleSimApp {
             results: ResultsPanel::new(),
             store: ResultsStore::new(),
             compare: Default::default(),
+            design: Default::default(),
             auto: Default::default(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
@@ -281,6 +284,7 @@ impl SimpleSimApp {
                     self.view.set_section_on(on);
                 }
                 Action::Compare => crate::compare::view::toggle(self),
+                Action::DesignStudy => self.toggle_design_window(),
                 _ => {
                     if !crate::measure::handle_action(self, action)
                         && !crate::diagram::handle_action(self, action)
@@ -619,6 +623,7 @@ impl eframe::App for SimpleSimApp {
         self.parts.sync(self.doc.project(), &ctx);
         self.parts.poll();
         self.run_frame(&ctx);
+        self.design_frame(&ctx);
         self.agent_pump(Some(&ctx));
         self.agent_frame(&ctx);
         self.poll_export();
@@ -666,6 +671,7 @@ impl eframe::App for SimpleSimApp {
         crate::help::show(self, &ctx);
         crate::tour::frame(self, &ctx);
         layout::settings_window::show(self, &ctx);
+        crate::design::window::show(self, &ctx);
         layout::report_window::show(self, &ctx);
         layout::profile_question::show(self, &ctx);
 

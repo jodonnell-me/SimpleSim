@@ -151,10 +151,18 @@ impl Scene {
         self.root.join("settings")
     }
 
+    /// The recovery copies the app would offer. A killed autosave can leave its half-written
+    /// temporary file in the folder; the app never offers that, so it is not a copy.
     fn copies(&self) -> Vec<PathBuf> {
         let dir = self.settings().join("recovery");
         let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-            .map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect())
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| !simplesim_app::recovery::is_leftover_temp(p))
+                    .collect()
+            })
             .unwrap_or_default();
         found.sort();
         found

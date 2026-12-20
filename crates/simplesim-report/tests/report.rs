@@ -181,6 +181,7 @@ fn a_design_study_table_and_graph_are_in_the_report() {
     let mut project = bracket();
     let study = project.studies[0].id;
     let load = project.load_cells[0].loads[0].id;
+    let hash = simplesim_core::run::study_inputs_hash(&project, study);
     let table: Vec<DesignRow> = [100.0, 200.0, 300.0]
         .iter()
         .map(|v| DesignRow {
@@ -190,6 +191,7 @@ fn a_design_study_table_and_graph_are_in_the_report() {
             max_displacement: Some(v * 0.001),
             min_factor_of_safety: Some(500.0 / v),
             pass: Some(*v < 250.0),
+            inputs_hash: hash.clone(),
         })
         .collect();
     project.design_studies.push(DesignStudy {
@@ -304,6 +306,7 @@ fn a_non_si_project_is_reported_in_its_display_units() {
             max_displacement: Some(2.54),
             min_factor_of_safety: Some(2.0),
             pass: Some(true),
+            inputs_hash: None,
         }],
     });
     // The design table needs no results: 4448.2215 N is 1000 lbf.
@@ -325,6 +328,51 @@ fn a_non_si_project_is_reported_in_its_display_units() {
     );
     assert!(text.contains("Displacement (in)") && text.contains("Von Mises stress (psi)"));
     assert!(!text.contains("(MPa)") && !text.contains("(mm)"), "{text}");
+}
+
+#[test]
+fn a_design_table_from_before_a_change_is_marked_out_of_date() {
+    let mut project = bracket();
+    let study = project.studies[0].id;
+    let load = project.load_cells[0].loads[0].id;
+    let hash = simplesim_core::run::study_inputs_hash(&project, study);
+    let row = |inputs_hash| DesignRow {
+        value: DesignValue::Number { value: 100.0 },
+        state: RowState::Done,
+        max_von_mises: Some(50.0),
+        max_displacement: Some(0.1),
+        min_factor_of_safety: Some(5.0),
+        pass: Some(true),
+        inputs_hash,
+    };
+    let make = |inputs_hash| DesignStudy {
+        id: DesignStudyId(902),
+        name: "Sweep".into(),
+        study,
+        parameter: DesignParameter::Load {
+            load,
+            field: LoadField::Size,
+        },
+        values: DesignValues::List {
+            values: vec![100.0],
+        },
+        table: vec![row(inputs_hash)],
+    };
+    // Current: no mark.
+    project.design_studies.push(make(hash));
+    let text = text_of(&project, None, FosCriterion::default(), false);
+    assert!(!text.contains("from before a change"), "{text}");
+    assert!(text.contains("(von Mises)"), "{text}");
+    // No fingerprint (an older file) or another one: marked.
+    for stale in [None, Some("other".to_string())] {
+        project.design_studies[0] = make(stale);
+        let text = text_of(&project, None, FosCriterion::default(), false);
+        assert!(
+            text.contains("These results are from before a change"),
+            "{text}"
+        );
+        assert!(text.contains("out of date"), "{text}");
+    }
 }
 
 #[test]

@@ -177,6 +177,9 @@ struct ShownKey {
 pub struct ResultsPanel {
     results: Option<Arc<RunResults>>,
     freshness: Option<Freshness>,
+    /// The shown results are a design study run (made on a scratch copy of the project),
+    /// so they count as current although their inputs differ from the project's.
+    design_run: bool,
     plots: PlotCycle,
     /// How the factor of safety is worked out. A display choice for this session, not
     /// saved in the project (so no command).
@@ -691,6 +694,31 @@ impl ResultsPanel {
         self.aimed = None;
     }
 
+    /// Makes the panel show the results of a design study run (made on a scratch copy of
+    /// the project): they count as current although the project's inputs differ.
+    pub fn show_design_run(&mut self, results: Arc<RunResults>, view: &mut ViewState) {
+        let same = self
+            .results
+            .as_ref()
+            .is_some_and(|shown| Arc::ptr_eq(&results, shown));
+        if !same || !self.design_run {
+            self.set_shared_results(results, view);
+        }
+        self.design_run = true;
+    }
+
+    /// Goes back to showing the study's own results (see `show_design_run`).
+    pub fn end_design_run(&mut self) {
+        if self.design_run {
+            self.design_run = false;
+            // Forget the design run's results so the study's own are shown again.
+            self.results = None;
+            self.shown = None;
+            self.revision += 1;
+            self.probe = None;
+        }
+    }
+
     /// Makes the panel show `stored` (the active study's entry in the store, or `None`
     /// for a study that has not run). Does nothing when it already shows those results,
     /// so the plot, ticks and probe stay put from frame to frame.
@@ -770,6 +798,7 @@ impl ResultsPanel {
     ) {
         let state = match &self.results {
             None => Freshness::NoResults,
+            Some(_) if self.design_run => Freshness::Current,
             Some(r) => freshness(
                 &r.inputs_hash,
                 study_inputs_hash(project, r.study).as_deref(),

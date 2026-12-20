@@ -370,6 +370,11 @@ pub const TABLE: &[UiInfo] = &[
         Some("compare"),
     ),
     e(
+        "action.design-study",
+        "Design study: run one setting over a range of values and compare the results (Advanced mode).",
+        None,
+    ),
+    e(
         "action.toggle-section",
         "Section: cut the part with a flat plane to see inside.",
         Some("section-view"),
@@ -889,6 +894,7 @@ pub fn action_id(action: Action) -> UiId {
         Action::DiagramShearMoment => "action.diagram-shear-moment",
         Action::DiagramPath => "action.diagram-path",
         Action::Compare => "action.compare",
+        Action::DesignStudy => "action.design-study",
         // Plots were handled above.
         Action::PlotVonMises
         | Action::PlotDisplacement

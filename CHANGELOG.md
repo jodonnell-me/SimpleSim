@@ -16,6 +16,27 @@ All notable user-visible changes. Newest first.
   plane stress and plane strain studies). Simple mode shows none of it. Forces and movements
   along a system in a 2D study can be run, but their editors there do not offer the drop-down
   yet (they open with a plain message instead of dropping the system).
+- **Design study: run one setting over a range and compare (#306).** In Advanced mode the
+  toolbar has a "Design study" button (next to Compare). The window makes a design study from
+  a study, one setting (a load or fixture value, the material, or the mesh size) and its
+  values (from / to / number of runs, or a typed list such as `100, 200, 450`; materials are
+  a ticked list). Run does the runs one after another in the background ("Run 3 of 7" in the
+  progress strip, Cancel stops it: finished runs stay in the table, the rest say Cancelled);
+  each run uses a copy of your study, so your own study is never changed. A run that fails
+  shows its reason in its row and the others go on. The table lists the value, the largest
+  von Mises stress, the largest displacement, the smallest von Mises factor of safety and
+  Pass (the smallest factor of safety, yield strength divided by von Mises stress, is at
+  least 1), all in your display units. If you change the study after a run, the table says
+  "These results are from before a change - run again" and cannot be shown or compared
+  (project files are now format 8, older tables read as out of date). A graph shows any column against the value. Click a run number to see that run
+  in the 3D view, tick two to four runs and press "Open in Compare" to see them side by side,
+  and "Export CSV" writes the table (in display units, with the units in the header). Only the set-up and the table are saved;
+  the full results of the last 12 runs stay in memory and a run is made again when you click
+  or compare one that is not. Also `simplesim-cli design <file.ssim> <name> [--csv out.csv]`
+  and the AI tools `run_design_study` (the app's live connection suggests it; Apply starts
+  the runs).
+
+
 - **PDF report (#307).** The new Report button in the top row (PDF icon) opens a window with
   the title, author, company, notes, the plots to include (von Mises stress, displacement and
   factor of safety are ticked) and an optional company logo (PNG or JPEG, remembered for every

@@ -10,6 +10,7 @@ pub mod command;
 pub mod coords;
 pub mod deflate;
 pub mod design;
+pub mod design_table;
 pub mod error_estimate;
 pub mod examples;
 pub mod export;

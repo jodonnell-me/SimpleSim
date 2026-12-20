@@ -7,6 +7,8 @@
 //!   first study's Mesh cell is carried.
 //! * `zoom=0.5`: the manager at that zoom (compact blocks below 0.6).
 //!
+//! * `folded`: the manager folded to its summary bar.
+//!
 //! With `--run`, every study is solved first so the Results cells show their run times.
 //! Hook values can be joined with commas, for example `drag,zoom=0.8`.
 
@@ -32,6 +34,8 @@ pub struct Spec {
     pub drag: bool,
     /// The zoom of the manager (1.0 is 100 %).
     pub zoom: f32,
+    /// Fold the manager to its summary bar.
+    pub folded: bool,
 }
 
 /// Reads the hook text.
@@ -39,19 +43,22 @@ pub fn parse(text: &str) -> Result<Spec, String> {
     let mut spec = Spec {
         drag: false,
         zoom: 1.0,
+        folded: false,
     };
     for word in text.split(',').map(str::trim).filter(|w| !w.is_empty()) {
         if word == "1" {
             continue;
         } else if word == "drag" {
             spec.drag = true;
+        } else if word == "folded" {
+            spec.folded = true;
         } else if let Some(z) = word.strip_prefix("zoom=") {
             spec.zoom = z
                 .parse::<f32>()
                 .map_err(|_| format!("'{z}' is not a zoom. Use a number such as 0.5 or 1."))?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, drag or zoom=0.5."
+                "'{word}' is not understood. Use 1, drag, folded or zoom=0.5."
             ));
         }
     }
@@ -64,6 +71,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
     let mut app = crate::app::SimpleSimApp::with_settings(crate::settings::UiSettings::default());
     app.settings.study_zoom = spec.zoom.clamp(0.4, 1.5);
     app.doc = loaded.doc;
+    app.study_manager_folded = spec.folded;
     if solve {
         let ids: Vec<_> = app.doc.project().studies.iter().map(|s| s.id).collect();
         for id in ids {
@@ -90,7 +98,12 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
         message: part.is_none().then(|| ("No part yet.".to_string(), false)),
     };
     let (device, queue) = screenshot::headless_device()?;
-    let view_height = HEIGHT - MANAGER_HEIGHT;
+    let manager_height = if spec.folded {
+        crate::layout::study_fold::BAR_HEIGHT as u32 + 16
+    } else {
+        MANAGER_HEIGHT
+    };
+    let view_height = HEIGHT - manager_height;
     let mut view = ViewState::new();
     let top = screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, view_height])?;
     let mut image = Image {
@@ -114,7 +127,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
             );
         }
         let rect = egui::Rect::from_min_max(
-            egui::pos2(screen.min.x, screen.max.y - MANAGER_HEIGHT as f32),
+            egui::pos2(screen.min.x, screen.max.y - manager_height as f32),
             screen.max,
         );
         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -142,7 +155,8 @@ mod tests {
             parse("1").unwrap(),
             Spec {
                 drag: false,
-                zoom: 1.0
+                zoom: 1.0,
+                folded: false
             }
         );
         let s = parse("drag, zoom=0.5").unwrap();

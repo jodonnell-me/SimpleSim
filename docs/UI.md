@@ -28,7 +28,7 @@
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Resizable:** drag the right panel's edge left/right, the study manager's edge up/down,
+**Resizable:** drag the right panel's edge left/right and the study manager's edge up/down.
 Sizes are remembered per user.
 
 ## Top
@@ -39,8 +39,8 @@ Sizes are remembered per user.
   `Import part / New study | Material, Face group / Fixture ▾, Load ▾ | Mesh / Run, Stop |
   Plot ▾ / Diagram | Measure / Compare`.
   **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and
-  remote load (Fixture ▾, Load ▾, shortcut box, search) and the principal, Tresca, strain and
-  mesh-quality plots (Plot ▾ and the Results tab ticks); each menu with hidden entries ends
+  remote load (Fixture ▾, Load ▾, shortcut box, search) and the principal, Tresca and strain
+  plots (Plot ▾ and the Results tab ticks; mesh quality shows in both modes since 0.9.1); each menu with hidden entries ends
   with a grey "More in Advanced mode". Items already in a project always show and can be
   edited, whatever the mode. Switching to Simple while a hidden plot is shown switches the
   view to von Mises. The mesh editor keeps its own Simple-mode rule. Studies are not tabs: they live in the study manager.
@@ -117,7 +117,8 @@ Sizes are remembered per user.
     strain", "2D axisym.") and six cells: Geometry, Material, Mesh, Fixtures, Loads,
     Results. Each cell has a one-line summary ("Steel AISI 1020", "Draft (Tet4)",
     "2 fixtures", "500 N") and a mark: ✓ ready, ⚠ needs attention, ↻ needs re-run,
-    ⇄ linked (shared with another study).
+    and, for a linked cell, a coloured edge matching its link arrow (0.9.1; the old ⇄ mark is
+    gone).
   - **Drag** a cell onto the same cell of another study = link; **Ctrl+drag** = copy.
     While dragging, cells that cannot take the drop are greyed, with the reason on hover.
     Right-click a linked cell → **Unlink**. Right-click a study name → Rename, Duplicate
@@ -391,7 +392,8 @@ Owner decisions 2026-12-19 (open question 11). No mock-ups: the owner reviews in
   and mouse.
 - **Simple mode** hides hinge, prescribed movement, elastic support, torque, bearing and remote
   load from the Fixture ▾ and Load ▾ menus, the shortcut box and the search. It also hides the
-  principal, Tresca, strain and mesh-quality plots from the Plot ▾ menu and the Results tab. Each
+  principal, Tresca and strain plots from the Plot ▾ menu and the Results tab (mesh quality shows
+  in both modes since 0.9.1, see "0.9.1 — owner decisions"). Each
   menu with hidden items ends with a grey "More in Advanced mode". The right-click menu on a face
   has no Advanced-only entries, so it has nothing to hide. Items already in a project
   always show and can be edited, whatever the mode. If a hidden plot is on screen when you

@@ -4,14 +4,14 @@ SimpleSim gives approximate answers. How close they are depends on the mesh and 
 
 ## Draft and high quality
 
-- **Draft** uses simple elements. It is fast but approximate.
+- **Draft** uses simple elements. It is fast but approximate. In Simple mode, the **Results** tab says "Draft mesh – approximate" after a draft run.
 - **High quality** uses better elements. It is slower. Use it for results you rely on.
 
-To switch, open the **Mesh** editor and choose **Element**, then **High quality**. See [Mesh](mesh). If the answer changes much with a finer mesh, the first mesh was too coarse.
+To switch, open the **Mesh** editor and choose **Element**, then **High quality**. In Simple mode, the **Results** tab also has a **Re-run at high quality** button. See [Mesh](mesh). If the answer changes much with a finer mesh, the first mesh was too coarse.
 
 ## The benchmark scoreboard
 
-SimpleSim is tested against textbook formulas and published benchmark problems. A nightly test run writes the scoreboard. It is the file `docs/SCOREBOARD.md` in the SimpleSim project.
+SimpleSim is tested against textbook formulas and published benchmark problems. A nightly run writes the scoreboard. It is the file `docs/SCOREBOARD.md` in the SimpleSim project.
 
 - On high quality elements, the answers must stay inside a pass band.
 - On the finest mesh, the bands are 1 % for displacement and 3 % for stress.
@@ -27,7 +27,7 @@ These tests do not prove that your model is right. Your supports, loads and mate
 After a run, the strip at the bottom shows "Checks: all OK" or "Checks: 1 warning". Hover over it to see each check. The checks include:
 
 - **Force balance**: the reactions at the supports must balance the applied loads. See **Reactions** on the **Results** tab.
-- **Moment balance**: the turning effect of the loads must balance that of the supports. 2D plane studies check the turn in their plane. Axisymmetric studies have no moment check: round loads cannot turn the part.
+- **Moment balance**: the same for turning (not in axisymmetric studies).
 - **Solver accuracy**: how well the equations were solved.
 
 A part that can move freely stops the run before it solves, with a plain message. See [Supports](supports).

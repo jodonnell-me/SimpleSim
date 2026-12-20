@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **README rewritten for users; release notes.** The README now starts with what SimpleSim
+  does, how to download and try it, how accurate it is, the AI assistant, updating and
+  settings; developer notes are at the end. `RELEASE-NOTES.md` has the plain-English notes
+  for the 0.9.0 test release: what it can do, what is new, what is not in it yet, known limits,
+  and how to report a problem.
 - **New text font.** SimpleSim now draws its text with Roboto (Apache-2.0) and numbers and code
   with Hack (MIT). The old font (Ubuntu) has a licence that does not fit the GPL, so it is no
   longer in the program. The text looks a little wider; all labels still fit.

@@ -1,52 +1,132 @@
 # SimpleSim
 
-A simple, fast engineering analysis (FEA) tool for Windows, written in Rust. It aims at the
-everyday workflow of SolidWorks Simulation: open a part, pick a material, add fixtures and
-loads, run, and see stress, displacement and factor of safety. An AI assistant can connect
-through MCP to help set up studies and explain results.
+SimpleSim checks how a part behaves under load. Open a part from a CAD file. Choose a
+material. Hold the part with fixtures, and add loads. Press Run. Then read the stress, the
+movement and the factor of safety. SimpleSim runs on Windows, on your own computer. SimpleSim
+itself does not use the internet. Only the update file does, and only when you run it.
 
-> **Status: version 0.8.0 (milestone M8 of 9).** Usable for linear static studies in 3D and 2D.
-> See [docs/STATUS.md](docs/STATUS.md) for where things stand and [docs/ROADMAP.md](docs/ROADMAP.md) for what comes when.
+> **Version 0.9.0 (test release).** Please try it and tell us what goes wrong. See
+> [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.
 
-## Get the newest build (Windows)
+![The Start page with its eight ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m9-start-page.png)
 
-Double-click **`Update SimpleSim.cmd`** in this folder. It updates the folder and downloads
-the newest build into `app\`. Then run `app\SimpleSim\simplesim.exe`.
+![A stress result on a thick plate, with a colour bar](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m8-stress-y-le10.png)
 
-## Examples and help
+## Download
 
-The **Start page** opens when SimpleSim starts without a file. It lists your recent projects
-and eight example projects: Bracket, Plate with a hole, Shaft in torsion, Pressure tube,
-Steel or aluminium, NAFEMS LE10 thick plate, Plate with a hole (flat) and Pressure vessel
-(spun). Each example opens
-ready to run, as a new copy. Guided tours point at the buttons one at a time. Hover over a
-button to see what it does, and press **F1** for its help page. The **help window** (the
-question-mark button, or F1) holds offline help pages with a search box.
+1. Open the [Releases page](https://github.com/jodonnell-me/SimpleSim/releases).
+2. In the newest release, download `SimpleSim-windows-x64.zip`.
+3. Unzip it to a place you can write to, for example `C:\Users\Sam\Documents`. This makes
+   a folder named `SimpleSim`. Do not run SimpleSim from inside the zip file.
+4. Open the `SimpleSim` folder. Double-click `simplesim.exe`.
 
-## AI assistant (optional)
+If Windows asks about an unknown program, choose **More info**, then **Run anyway**.
 
-You can connect an AI program, such as Claude Desktop or Claude Code, to the open SimpleSim
-window. The AI can read your project and results, and it can ask for changes. It cannot
-change anything on its own: every change it asks for waits in the **Agent** tab until you
-click Apply or Reject. The connection uses a private local pipe; nothing uses the network.
-The **Agent** tab shows the text to copy into the AI program's settings. See
-[MCP](docs/MCP.md) for the full list of what the AI may do.
+## First steps
 
-## Documents
+1. Start SimpleSim. The **Start page** opens. It lists your recent projects and the examples.
+2. Click **Open** under an example, for example **Bracket**. The example opens as a new copy.
+   Your example file does not change.
+3. Press **Run** (or press F5). A bar shows the progress. Press **Cancel** to stop.
+4. Read the result. The colours show the stress, and the colour bar gives the values. The
+   status line says **Checks: all OK** when the checks pass. The **Results** tab on the right
+   has the values and the factor of safety.
+
+Hover over any button to see what it does. Press **F1** to open the help page for that
+button. The **?** button opens the help window, with a search box.
+
+## How accurate
+
+SimpleSim is checked against known answers. The answers come from textbooks and published
+benchmark tests. Each check names its source. The [accuracy scoreboard](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/SCOREBOARD.md)
+shows every check. On the nightly run of 2026-12-20, 42 of 42 checks that must pass do pass. Some
+sources are still marked "to be checked". See [BENCHMARKS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/BENCHMARKS.md) for how the checks work.
+
+## The AI assistant (optional)
+
+You can connect an AI program to the open SimpleSim window. Examples are Claude Desktop and
+Claude Code.
+
+- The AI can read your project and your results.
+- The AI can suggest changes. Each suggestion waits in the **Agent** tab.
+- Click **Apply** to use a suggestion, or **Reject** to drop it.
+- The AI cannot change anything on its own.
+- The Agent tab shows the text to copy into your AI program's settings.
+
+The connection uses a private pipe on your own computer. Nothing uses the network. See
+[MCP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/MCP.md) for the full list of what the AI may do.
+
+## Updating
+
+Use the update file that is in the unzipped folder:
+
+1. Close SimpleSim.
+2. Double-click **Update SimpleSim.cmd**.
+3. Type **1** for the newest release (tested; the best choice for most people), or **2**
+   for the latest build (newest changes, less tested). The script asks each time.
+4. Type **y** to replace the program files.
+5. Start `simplesim.exe` again.
+
+The update replaces the program files, the **examples** folder and the **gmsh** folder.
+Keep your own projects somewhere else, for example in your Documents folder.
+
+Only the update file connects to the internet, and only when you double-click it.
+SimpleSim itself never checks for updates.
+
+## Where settings live
+
+Your settings, your own materials and the recovery copies are in your user folder:
+`%APPDATA%\SimpleSim`. To open it, type `%APPDATA%\SimpleSim` in the address bar of File
+Explorer.
+
+Your projects are the `.ssim` files you save. They are where you choose to save them.
+
+While a project has unsaved changes, SimpleSim saves a recovery copy every 2 minutes. If
+SimpleSim stops by accident, it offers to restore that copy the next time you start it.
+
+Because your settings are not in the program folder, you can delete the program folder and
+keep your settings.
+
+## Licence
+
+SimpleSim is free software under the GNU General Public License, version 2 or later
+(GPL-2.0-or-later). See [LICENSE](LICENSE). Its source code is on
+[GitHub](https://github.com/jodonnell-me/SimpleSim).
+
+SimpleSim uses [Gmsh](https://gmsh.info) (GPL-2.0-or-later) to read CAD files and to make
+meshes. The zip holds the Gmsh library, its licence and its source code.
+
+The zip also holds `THIRD-PARTY-LICENSES.txt`, the licences of the other libraries that
+SimpleSim uses.
+
+## For developers
+
+```sh
+cargo build --workspace
+cargo test --workspace
+```
+
+Needs Rust (stable, from <https://rustup.rs>). Once, run `scripts/fetch-gmsh.ps1` (Windows)
+or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library in
+`third_party/gmsh`.
+
+### Documents
 
 | Document | What it covers |
 |---|---|
-| [VISION](docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](docs/ROADMAP.md) | Milestones M0–M9 to version 1.0 |
-| [STATUS](docs/STATUS.md) | What is done, in progress and next |
-| [DATA_MODEL](docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
-| [UI](docs/UI.md) | Window layout, toolbar, keys, panels |
-| [BENCHMARKS](docs/BENCHMARKS.md) | How accuracy and speed are proven |
-| [WORKFLOW](docs/WORKFLOW.md) | How the AI agents build, review and merge |
-| [MCP](docs/MCP.md) | The AI assistant's tools |
-| [OPEN_QUESTIONS](docs/OPEN_QUESTIONS.md) | Decisions still to make |
+| [VISION](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
+| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.0 |
+| [STATUS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/STATUS.md) | What is done, in progress and next |
+| [DATA_MODEL](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
+| [UI](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/UI.md) | Window layout, toolbar, keys, panels |
+| [BENCHMARKS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/BENCHMARKS.md) | How accuracy and speed are proven |
+| [SCOREBOARD](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/SCOREBOARD.md) | The latest accuracy and speed results |
+| [WORKFLOW](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/WORKFLOW.md) | How the AI agents build, review and merge |
+| [MCP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/MCP.md) | The AI assistant's tools |
+| [OPEN_QUESTIONS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/OPEN_QUESTIONS.md) | Decisions still to make |
+| [CHANGELOG](CHANGELOG.md) | Every change, version by version |
 
-## Command line
+### Command line
 
 `simplesim-cli` works on `.ssim` projects without the window (for scripts and tests):
 
@@ -64,18 +144,3 @@ simplesim-cli --version | help
   example script.
 
 Exit codes: 0 success, 1 a command or file error, 2 a usage error.
-
-## For developers
-
-```sh
-cargo build --workspace
-cargo test --workspace
-```
-
-Needs Rust (stable, from <https://rustup.rs>). Gmsh is fetched by a script once meshing
-lands (M1).
-
-## Licence
-
-GPL-2.0-or-later. See [LICENSE](LICENSE). SimpleSim uses [Gmsh](https://gmsh.info)
-(GPL-2.0-or-later) for CAD import and meshing.

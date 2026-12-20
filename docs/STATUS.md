@@ -3,6 +3,12 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
+download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the
+end. `RELEASE-NOTES.md` is the plain-English 0.9.0 test-release note (what it does, what is new, the
+plan after 0.9.0, known limits, how to report). Docs only, no code. The README's links to `docs/` and its pictures are full GitHub links, because the zip has no `docs/`
+folder. Pictures from `docs/screenshots/` load from `main`, so m9-start-page.png shows once this is merged.
+
 **M9 — About window and version in the title (issue #250).** New `simplesim_app::about`
 (`VERSION`, `BUILD_DATE` from `build.rs` / `SOURCE_DATE_EPOCH`, `SOURCE_URL`, `LICENSE_TEXT`,
 `THIRD_PARTY_LICENSES`, `AboutState`, `filter_list`, `draw`). `HelpState::open_about`,

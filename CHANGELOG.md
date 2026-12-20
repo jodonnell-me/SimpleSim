@@ -3,12 +3,25 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **One table for every key and mouse control.** All keys now come from one list (the Settings
+  tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
+  manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**
+  adds a fixed support, **Ctrl+Shift+L** a force and **Ctrl+Shift+M** makes the mesh. Toolbar
+  menus show each command's key at the right, and tooltips name the current key. Keys must now
+  be pressed exactly (Shift+S still opens the shortcut box, as a second key). Ctrl+right-drag
+  no longer turns the view (right-drag and middle-drag still do).
 - **Materials tab: alternating category backgrounds (#277).** Each starter-material category (Steel, Aluminium, ...) now sits on its own grey band, alternating light and dark grey, so it is clear where a category starts and ends. Text stays easy to read in light and dark mode.
 - **View cube names are printed on the faces like stickers** (issue #272). On the corner cube
   and the Space popup cube, "Front", "Top" and the other names now lie on their faces: they
   tilt, turn and shrink with the face as the cube turns, instead of floating flat on top. A
   name fades out as its face turns edge-on and is gone when the face is nearly edge-on.
   Picture: `docs/screenshots/0.9.1-cube-stickers.png`.
+- **Results tab: four fixed plots and folding groups (#276).** Von Mises, Total displacement,
+  Factor of safety (with the Safety criterion) and Mesh quality are always listed first and
+  ticked at first, in both modes; the cycle runs in that order. Mesh quality now shows in
+  Simple mode too. Other plots sit in folding groups (Stress, Displacement, Strain), Simple
+  mode has only Displacement and "More in Advanced mode". The ◀ ▶ buttons sit before the
+  plot name. Notes, Reactions, Hot spots, Deformed shape and Colour scale start folded.
 
 ## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim

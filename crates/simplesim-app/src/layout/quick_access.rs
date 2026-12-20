@@ -83,10 +83,18 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui_help::meta(ui, r, ids::QA_DARK);
             ui.separator();
             let mut search = String::new();
+            let hint = match app
+                .settings
+                .bindings
+                .label_for(crate::keys::ActionId::ShortcutBox)
+            {
+                Some(key) => format!("Search ({key})"),
+                None => "Search".to_owned(),
+            };
             let r = ui.add_enabled(
                 false,
                 TextEdit::singleline(&mut search)
-                    .hint_text("Search (S)")
+                    .hint_text(hint)
                     .desired_width(160.0),
             );
             ui_help::meta(ui, r, ids::QA_SEARCH).on_disabled_hover_text(COMING_LATER);

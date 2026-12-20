@@ -338,26 +338,34 @@ pub fn open_cube(app: &mut SimpleSimApp, ctx: &Context, at: Pos2) {
     app.view_cube.open(at, ctx.cumulative_frame_nr());
 }
 
-/// Space toggles the view cube at the pointer, unless any widget has the keyboard focus
-/// (a text field, or a focused button that Space would press). Esc closes the popup when
-/// it is open.
+/// Esc closes the popup when it is open; the view cube's key (Space by default, from the
+/// binding table) toggles it at the pointer, unless any widget has the keyboard focus (a
+/// text field, or a focused button that Space would press).
 pub fn handle_keys(app: &mut SimpleSimApp, ctx: &Context) {
     if app.view_cube.is_open() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         app.view_cube.close();
         return;
     }
-    if ctx.memory(|m| m.focused().is_some()) {
-        return;
+    let mode = app.settings.mode;
+    if crate::keys::dispatch::take(
+        ctx,
+        &app.settings.bindings,
+        crate::keys::ActionId::ViewCube,
+        mode,
+    ) {
+        toggle_at_pointer(app, ctx);
     }
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
-        if app.view_cube.is_open() {
-            app.view_cube.close();
-        } else {
-            let at = ctx
-                .input(|i| i.pointer.hover_pos())
-                .unwrap_or_else(|| ctx.content_rect().center());
-            open_cube(app, ctx, at);
-        }
+}
+
+/// Opens the view cube at the pointer, or closes it when it is open.
+pub fn toggle_at_pointer(app: &mut SimpleSimApp, ctx: &Context) {
+    if app.view_cube.is_open() {
+        app.view_cube.close();
+    } else {
+        let at = ctx
+            .input(|i| i.pointer.hover_pos())
+            .unwrap_or_else(|| ctx.content_rect().center());
+        open_cube(app, ctx, at);
     }
 }
 

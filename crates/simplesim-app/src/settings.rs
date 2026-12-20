@@ -134,6 +134,10 @@ pub struct UiSettings {
     /// under the pointer.
     #[serde(default = "symbols_on")]
     pub show_tooltips: bool,
+    /// The key and mouse bindings and the mouse extras (`crate::keys`). Personal, not part
+    /// of the project; settings saved before 0.9.1 load with the SimpleSim defaults.
+    #[serde(default)]
+    pub bindings: crate::keys::Bindings,
 }
 
 impl Default for UiSettings {
@@ -155,6 +159,7 @@ impl Default for UiSettings {
             auto_rerun: true,
             recent_projects: Vec::new(),
             show_tooltips: true,
+            bindings: crate::keys::Bindings::default(),
         }
     }
 }

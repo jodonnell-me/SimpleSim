@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{
-    Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, pos2,
-};
+use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, pos2};
 use egui_wgpu::wgpu;
 use glam::{Vec2, Vec3};
 use simplesim_core::{FaceId, PartId};
@@ -18,6 +16,7 @@ use super::slice::Axis;
 use super::style::DisplayStyle;
 use super::symbols::{Symbol, symbol_vertices};
 use super::{StandardView, ViewEvent, ViewState};
+use crate::keys::DragAction;
 
 /// What the view needs from the app each frame.
 pub struct ViewInput<'a> {
@@ -231,9 +230,9 @@ impl ViewState {
 
 /// Draws the 3D view into `rect` and handles the mouse and keyboard.
 ///
-/// * Middle-drag or right-drag: orbit. Ctrl + middle-drag: pan. Wheel: zoom towards the
-///   cursor. F: zoom to fit. Ctrl+1 to Ctrl+7: front, back, left, right, top, bottom,
-///   isometric.
+/// * Mouse drags rotate, pan and zoom as [`ViewState::controls`] says (by default
+///   middle-drag or right-drag orbits, Ctrl + middle-drag pans). Wheel: zoom towards the
+///   cursor (or the middle). Keys (F, Ctrl+1 to Ctrl+7) are in `crate::keys::dispatch`.
 /// * Left click: pushes a [`ViewEvent`] (see [`ViewState::take_events`]).
 pub fn show(
     view: &mut ViewState,
@@ -251,52 +250,38 @@ pub fn show(
         )
     };
 
-    // Camera.
+    // Camera: the mouse controls come from the binding table (`crate::keys`).
+    let controls = &view.controls;
     let delta = response.drag_delta();
     let delta = Vec2::new(delta.x, delta.y);
-    let ctrl = ui.input(|i| i.modifiers.command);
-    if response.dragged_by(PointerButton::Middle) && ctrl {
-        view.camera.pan(delta, rect.height());
-    } else if !view.flat
-        && (response.dragged_by(PointerButton::Middle)
-            || response.dragged_by(PointerButton::Secondary))
-    {
-        view.camera.orbit(delta);
+    let modifiers = ui.input(|i| i.modifiers);
+    let drag = crate::keys::MouseButton::ALL
+        .into_iter()
+        .find(|b| response.dragged_by(b.egui()))
+        .and_then(|b| controls.drag_action(b, modifiers));
+    let cursor = response.hover_pos().map(ndc).unwrap_or(Vec2::ZERO);
+    match drag {
+        Some(DragAction::Pan) => view.camera.pan(controls.pan_delta(delta), rect.height()),
+        Some(DragAction::Rotate) if !view.flat => view.camera.orbit(controls.rotate_delta(delta)),
+        Some(DragAction::Zoom) => {
+            let at = controls.zoom_anchor(cursor);
+            view.camera
+                .zoom(controls.drag_zoom_factor(delta.y), at, aspect);
+        }
+        _ => {}
     }
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta().y);
         let pinch = ui.input(|i| i.zoom_delta());
-        let at = response.hover_pos().map(ndc).unwrap_or(Vec2::ZERO);
+        let at = controls.zoom_anchor(cursor);
         if scroll != 0.0 {
-            view.camera.zoom((-scroll * 0.0015).exp(), at, aspect);
+            view.camera
+                .zoom(controls.wheel_zoom_factor(scroll), at, aspect);
         }
         if pinch != 1.0 {
-            view.camera.zoom(1.0 / pinch, at, aspect);
+            view.camera
+                .zoom(controls.pinch_zoom_factor(pinch), at, aspect);
         }
-    }
-    if !ui.ctx().egui_wants_keyboard_input() {
-        ui.input(|i| {
-            if i.modifiers.command {
-                for (k, v) in [
-                    Key::Num1,
-                    Key::Num2,
-                    Key::Num3,
-                    Key::Num4,
-                    Key::Num5,
-                    Key::Num6,
-                    Key::Num7,
-                ]
-                .into_iter()
-                .zip(StandardView::SHORTCUT_ORDER)
-                {
-                    if i.key_pressed(k) && !view.flat {
-                        view.show_view(v);
-                    }
-                }
-            } else if i.key_pressed(Key::F) {
-                view.zoom_to_fit();
-            }
-        });
     }
 
     // Hover and click.
@@ -349,8 +334,8 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     if response.clicked_by(PointerButton::Primary) {
-        let add = ui.input(|i| i.modifiers.command);
-        let hide = ui.input(|i| i.modifiers.alt);
+        let add = view.controls.adds_to_selection(modifiers);
+        let hide = modifiers.alt;
         if view.results.is_some() {
             if let Some(p) = response.interact_pointer_pos()
                 && let Some(hit) = view.probe(ndc(p), aspect)

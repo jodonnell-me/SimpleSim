@@ -7,10 +7,17 @@
 //! (green arrows along the set directions), an elastic support (green spring), a torque
 //! (red double arrow along the axis) and a bearing load (red arrows across the half of the
 //! hole facing the force, longest in the middle).
+//!
+//! 0.9.2 adds: a centrifugal load (a purple curved arrow round the dashed spin axis, drawn
+//! at the middle of the part) and a cylindrical fixture (green cones for a held direction
+//! and green arrows for a given movement, in the radial, round and axial directions of the
+//! round face; a free direction draws nothing).
 
 use glam::Vec3;
+use simplesim_core::coords;
 use simplesim_core::{
-    FaceId, FixtureKind, ForceDirection, LoadKind, PartId, Project, Study, Target,
+    AreaDirection, FaceId, FixtureKind, ForceDirection, LoadKind, Movement, PartId, Project,
+    SpinAxis, Study, Target,
 };
 
 /// A material direction arrow stands clear of the part so its whole shaft shows: it starts
@@ -59,6 +66,14 @@ pub enum SymbolKind {
     Bearing,
     /// A remote load / mass: a purple point with a line to a picked face.
     Remote,
+    /// A centrifugal load: a purple curved arrow round the dashed spin axis.
+    Centrifugal,
+    /// A cylindrical fixture, radial direction: four marks round the hole.
+    CylinderRadial,
+    /// A cylindrical fixture, round the axis: four marks along the hole's circle.
+    CylinderRound,
+    /// A cylindrical fixture, along the axis: two marks on the hole's axis line.
+    CylinderAxial,
     /// One of the material directions 1, 2, 3 (an arrow from the part's centre).
     MaterialDirection,
 }
@@ -90,6 +105,9 @@ pub struct Symbol {
     pub to: Option<Vec3>,
     /// A colour to use instead of the kind's usual one.
     pub color: Option<[f32; 3]>,
+    /// A cylindrical fixture's direction: 0 when it is held (cones), +1 or -1 for a given
+    /// movement (arrows, along the positive or negative way).
+    pub sign: f32,
     /// Set for the preview of a suggestion (see `view3d::ghost`): drawn light or faded.
     pub ghost: Option<GhostKind>,
 }
@@ -133,6 +151,7 @@ impl Symbol {
             label: None,
             to: None,
             color: None,
+            sign: 0.0,
             ghost: None,
         }
     }
@@ -359,8 +378,23 @@ pub fn symbols_for_only(
                     FixtureKind::Roller => {
                         out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
                     }
-                    // Its symbol comes with its editor (issue #304).
-                    FixtureKind::Cylindrical { .. } => {}
+                    FixtureKind::Cylindrical {
+                        radial,
+                        tangential,
+                        axial,
+                    } => {
+                        let Some((axis, radius, extent, end)) =
+                            face.and_then(|face| round_geometry(project, part, face))
+                        else {
+                            continue;
+                        };
+                        out.extend(cylindrical_symbols(
+                            project,
+                            [*radial, *tangential, *axial],
+                            (axis, radius, extent, end),
+                            normal,
+                        ));
+                    }
                     FixtureKind::Fixed => {
                         out.push(Symbol::new(SymbolKind::Fixture, anchor, normal, normal));
                     }
@@ -385,6 +419,24 @@ pub fn symbols_for_only(
                         direction,
                     ));
                 }
+                continue;
+            }
+            if let (
+                Target::Body,
+                LoadKind::Centrifugal {
+                    rpm,
+                    axis,
+                    angular_acceleration,
+                },
+            ) = (&load.target, &load.kind)
+            {
+                out.extend(centrifugal_symbol(
+                    project,
+                    axis,
+                    *rpm,
+                    *angular_acceleration,
+                    display,
+                ));
                 continue;
             }
             for face in target_faces(project, &load.target, part) {
@@ -456,6 +508,26 @@ pub fn symbols_for_only(
                         direction: ForceDirection::Normal { magnitude },
                         ..
                     } => (SymbolKind::Force, -normal * magnitude.signum() as f32),
+                    // A force per area: arrows into the face, or along its direction. An
+                    // equation's sign is not known here: drawn as a positive value.
+                    LoadKind::ForcePerArea {
+                        value,
+                        direction: AreaDirection::Normal,
+                    } => (
+                        SymbolKind::Pressure,
+                        -normal * value.constant().unwrap_or(1.0).signum() as f32,
+                    ),
+                    LoadKind::ForcePerArea {
+                        value,
+                        direction: AreaDirection::Vector { direction, system },
+                    } => {
+                        let world = coords::frame_of(project, *system)
+                            .map_or(*direction, |f| f.vector_to_global(*direction));
+                        (
+                            SymbolKind::Force,
+                            to_vec3(world) * value.constant().unwrap_or(1.0).signum() as f32,
+                        )
+                    }
                     // An equation's sign is not known here: drawn as pushing in.
                     LoadKind::Pressure { value } => (
                         SymbolKind::Pressure,
@@ -471,6 +543,94 @@ pub fn symbols_for_only(
         }
     }
     out
+}
+
+/// The symbols of a cylindrical fixture on a round face: for each of radial, round the
+/// axis and along the axis, nothing when it is free, cones when it is held, arrows when it
+/// is a given movement. The first given movement carries the text of all of them.
+fn cylindrical_symbols(
+    project: &Project,
+    movements: [Movement; 3],
+    (axis, radius, extent, end): (Vec3, f32, f32, Vec3),
+    normal: Vec3,
+) -> Vec<Symbol> {
+    let units = project.display_units;
+    let length_text = |v: f64| {
+        format!(
+            "{} {}",
+            crate::summary::fmt_number(units.to_display(simplesim_core::Quantity::Length, v)),
+            units.unit_label(simplesim_core::Quantity::Length)
+        )
+    };
+    let words = ["radial", "round", "axial"];
+    let mut parts = Vec::new();
+    for (i, m) in movements.iter().enumerate() {
+        if let Movement::Given { value } = m {
+            let text = if i == 1 {
+                format!("{} degrees", crate::summary::fmt_number(*value))
+            } else {
+                length_text(*value)
+            };
+            parts.push(format!("{} {text}", words[i]));
+        }
+    }
+    let kinds = [
+        SymbolKind::CylinderRadial,
+        SymbolKind::CylinderRound,
+        SymbolKind::CylinderAxial,
+    ];
+    let mut label = (!parts.is_empty()).then(|| parts.join(", "));
+    let mut out = Vec::new();
+    for (kind, m) in kinds.into_iter().zip(movements) {
+        let sign = match m {
+            Movement::Free => continue,
+            Movement::Fixed => 0.0,
+            Movement::Given { value: 0.0 } => 0.0,
+            Movement::Given { value } => value.signum() as f32,
+        };
+        out.push(Symbol {
+            axis,
+            radius,
+            extent,
+            sign,
+            label: label.take(),
+            ..Symbol::new(kind, end, axis, normal)
+        });
+    }
+    out
+}
+
+/// The symbol of a centrifugal load: a curved arrow round the spin axis at the middle of
+/// the part, turning the way the speed (or, from rest, the acceleration) turns. `None`
+/// when the axis cannot be worked out or nothing turns.
+fn centrifugal_symbol(
+    project: &Project,
+    axis: &SpinAxis,
+    rpm: f64,
+    angular_acceleration: f64,
+    display: &PartDisplay,
+) -> Option<Symbol> {
+    let ax = coords::spin_axis(project, axis).ok()?;
+    let dir = to_vec3(ax.direction).normalize_or_zero();
+    let turning = if rpm != 0.0 {
+        rpm
+    } else {
+        angular_acceleration
+    };
+    if dir == Vec3::ZERO || turning == 0.0 {
+        return None;
+    }
+    let origin = to_vec3(ax.origin);
+    // The point on the axis nearest the middle of the part.
+    let centre = origin + dir * (display.center - origin).dot(dir);
+    let way = if turning < 0.0 { -dir } else { dir };
+    Some(Symbol {
+        axis: way,
+        radius: display.radius * 0.3,
+        extent: display.radius * 0.85,
+        label: (rpm != 0.0).then(|| format!("{} rpm", crate::summary::fmt_number(rpm))),
+        ..Symbol::new(SymbolKind::Centrifugal, centre, way, way)
+    })
 }
 
 fn push_tri(out: &mut Vec<Vertex>, p: [Vec3; 3], n: [Vec3; 3], color: [f32; 3]) {
@@ -586,6 +746,24 @@ fn arc_arrow(
     }
 }
 
+/// A dashed line through `centre` along `axis`, `reach` each way, `dash` per dash.
+fn dashed_axis(
+    out: &mut Vec<Vertex>,
+    centre: Vec3,
+    axis: Vec3,
+    reach: f32,
+    dash: f32,
+    tube: f32,
+    color: [f32; 3],
+) {
+    let mut at = -reach;
+    while at < reach {
+        let end = (at + dash).min(reach);
+        shaft(out, centre + axis * at, centre + axis * end, tube, color);
+        at += dash * 1.8;
+    }
+}
+
 /// A hinge: a dashed axis through the hole, and a curved arrow round it.
 fn hinge(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
     let axis = s.axis.normalize_or_zero();
@@ -595,21 +773,72 @@ fn hinge(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
     let r = symbol_radius(s, length);
     let tube = (r * 0.06).max(length * 0.012);
     // Dashed axis, a little longer than the hole.
-    let dash = r * 0.5;
-    let reach = r * 1.8;
-    let mut at = -reach;
-    while at < reach {
-        let end = (at + dash).min(reach);
-        shaft(
-            out,
-            s.anchor + axis * at,
-            s.anchor + axis * end,
-            tube,
-            FIXTURE_COLOR,
-        );
-        at += dash * 1.8;
-    }
+    dashed_axis(out, s.anchor, axis, r * 1.8, r * 0.5, tube, FIXTURE_COLOR);
     arc_arrow(out, s.anchor, axis, r * 1.35, tube, false, FIXTURE_COLOR);
+}
+
+/// A centrifugal load: a dashed spin axis through the part and, at its end beyond the part
+/// (so the part does not hide it), a curved arrow round it.
+fn centrifugal(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let axis = s.axis.normalize_or_zero();
+    if axis == Vec3::ZERO {
+        return;
+    }
+    let r = symbol_radius(s, length);
+    let tube = (r * 0.05).max(length * 0.012);
+    let reach = if s.extent > 0.0 { s.extent } else { r * 3.0 };
+    dashed_axis(out, s.anchor, axis, reach, r * 0.6, tube, GRAVITY_COLOR);
+    arc_arrow(
+        out,
+        s.anchor + axis * reach,
+        axis,
+        r,
+        tube * 1.4,
+        false,
+        GRAVITY_COLOR,
+    );
+}
+
+/// One direction of a cylindrical fixture: four cones (held) or four arrows (a given
+/// movement) round the hole for radial and round the axis, two on its axis for axial.
+fn cylindrical(out: &mut Vec<Vertex>, s: &Symbol, length: f32) {
+    let axis = s.axis.normalize_or_zero();
+    if axis == Vec3::ZERO {
+        return;
+    }
+    let r = symbol_radius(s, length);
+    let tube = (r * 0.06).max(length * 0.012);
+    dashed_axis(out, s.anchor, axis, r * 1.8, r * 0.5, tube, FIXTURE_COLOR);
+    let (u, _) = axis.any_orthonormal_pair();
+    let v = axis.cross(u);
+    let size = length * 0.35;
+    let spots = if s.kind == SymbolKind::CylinderAxial {
+        2
+    } else {
+        4
+    };
+    for k in 0..spots {
+        let a = std::f32::consts::TAU * k as f32 / spots as f32;
+        let radial = u * a.cos() + v * a.sin();
+        let tangent = axis.cross(radial);
+        let at = s.anchor + radial * r;
+        // `way` is the direction the mark points; a cone's tip is on the hole's surface.
+        let way = match s.kind {
+            SymbolKind::CylinderRadial => -radial,
+            SymbolKind::CylinderRound => tangent,
+            _ => axis,
+        };
+        if s.sign == 0.0 {
+            cone(out, at, way, size * 0.9, size * 0.4, FIXTURE_COLOR);
+        } else {
+            let way = match s.kind {
+                SymbolKind::CylinderRadial => radial * s.sign,
+                SymbolKind::CylinderRound => tangent * s.sign,
+                _ => axis * s.sign,
+            };
+            arrow(out, at + way * size, way, size, FIXTURE_COLOR);
+        }
+    }
 }
 
 /// An elastic support: a zig-zag spring standing on the face, with a short plate at the end.
@@ -719,6 +948,8 @@ fn label_position(s: &Symbol, length: f32) -> Vec3 {
         SymbolKind::MaterialDirection => {
             s.anchor + s.direction * length * (DIRECTION_START + DIRECTION_LENGTH + 0.3)
         }
+        // Beside the curved arrow at the end of the spin axis.
+        SymbolKind::Centrifugal => s.anchor + s.axis * s.extent,
         _ => s.anchor + s.normal * length * 0.55,
     }
 }
@@ -813,6 +1044,10 @@ pub fn symbol_vertices(symbols: &[Symbol], size: f32) -> Vec<Vertex> {
                 }
             }
             SymbolKind::Hinge => hinge(&mut out, s, length),
+            SymbolKind::Centrifugal => centrifugal(&mut out, s, length),
+            SymbolKind::CylinderRadial | SymbolKind::CylinderRound | SymbolKind::CylinderAxial => {
+                cylindrical(&mut out, s, length);
+            }
             SymbolKind::Spring => spring(&mut out, s, length),
             SymbolKind::Torque => {
                 // A ring round the axis with two heads, turning right-handed about the
@@ -850,7 +1085,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use simplesim_core::{
-        Command, Dimension, FaceKind, FixtureKind, ForceDistribution, Session, StepFile, Vec3 as V3,
+        Command, Dimension, FaceKind, FixtureKind, ForceDistribution, Movement, Session, StepFile,
+        Vec3 as V3,
     };
     use std::sync::Arc;
 
@@ -1153,6 +1389,115 @@ mod tests {
         .unwrap();
         let project = s.project();
         assert!(symbols_for(project, &project.studies[0], part, &display).is_empty());
+    }
+
+    #[test]
+    fn a_cylindrical_fixture_draws_only_the_directions_that_are_not_free() {
+        let (mut s, part, display) = project_with_box();
+        let study = s.project().studies[0].id;
+        s.apply(Command::AddFixture {
+            study,
+            name: "Cyl".into(),
+            target: Target::Faces {
+                part,
+                faces: vec![FaceId(7)],
+            },
+            kind: FixtureKind::Cylindrical {
+                radial: Movement::Fixed,
+                tangential: Movement::Given { value: 5.0 },
+                axial: Movement::Free,
+            },
+        })
+        .unwrap();
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], part, &display);
+        let kinds: Vec<SymbolKind> = syms.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![SymbolKind::CylinderRadial, SymbolKind::CylinderRound]
+        );
+        // Held: no sign (cones). Given: a sign (arrows), and the text of the movement.
+        assert_eq!(syms[0].sign, 0.0);
+        assert_eq!(syms[1].sign, 1.0);
+        assert_eq!(syms[0].label.as_deref(), Some("round 5 degrees"));
+        assert_eq!(syms[1].label, None);
+        assert_eq!(syms[0].axis, Vec3::new(0.0, 1.0, 0.0));
+        // Each has something to draw, and a given movement draws arrows, not cones.
+        let held = symbol_vertices(&syms[..1], 40.0);
+        let given = symbol_vertices(&syms[1..], 40.0);
+        assert!(!held.is_empty() && !given.is_empty());
+    }
+
+    #[test]
+    fn a_centrifugal_load_is_one_curved_arrow_round_its_axis_at_the_middle_of_the_part() {
+        let (mut s, part, display) = project_with_box();
+        let study = s.project().studies[0].id;
+        s.apply(Command::AddLoad {
+            study,
+            name: "Spin".into(),
+            target: Target::Body,
+            kind: LoadKind::Centrifugal {
+                rpm: -3000.0,
+                axis: simplesim_core::SpinAxis::Global {
+                    axis: simplesim_core::PartAxis::Z,
+                },
+                angular_acceleration: 0.0,
+            },
+        })
+        .unwrap();
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], part, &display);
+        assert_eq!(syms.len(), 1);
+        let sym = &syms[0];
+        assert_eq!(sym.kind, SymbolKind::Centrifugal);
+        // A negative speed turns the other way: the arrow follows -Z.
+        assert_eq!(sym.axis, Vec3::new(0.0, 0.0, -1.0));
+        // The arrow stands on the axis, level with the middle of the part.
+        assert_eq!((sym.anchor.x, sym.anchor.y), (0.0, 0.0));
+        assert_eq!(sym.anchor.z, display.center.z);
+        assert_eq!(sym.label.as_deref(), Some("-3000 rpm"));
+        assert!(!symbol_vertices(&syms, display.radius).is_empty());
+    }
+
+    #[test]
+    fn a_force_per_area_draws_arrows_like_a_pressure_or_along_its_direction() {
+        let (mut s, part, display) = project_with_box();
+        let study = s.project().studies[0].id;
+        for (name, face, direction) in [
+            ("Into", 6, simplesim_core::AreaDirection::Normal),
+            (
+                "Along",
+                2,
+                simplesim_core::AreaDirection::Vector {
+                    direction: V3::new(0.0, 0.0, -3.0),
+                    system: None,
+                },
+            ),
+        ] {
+            s.apply(Command::AddLoad {
+                study,
+                name: name.into(),
+                target: Target::Faces {
+                    part,
+                    faces: vec![FaceId(face)],
+                },
+                kind: LoadKind::ForcePerArea {
+                    value: simplesim_core::Magnitude::Equation {
+                        text: "z".into(),
+                        system: None,
+                    },
+                    direction,
+                },
+            })
+            .unwrap();
+        }
+        let project = s.project();
+        let syms = symbols_for(project, &project.studies[0], part, &display);
+        assert_eq!(syms.len(), 2);
+        assert_eq!(syms[0].kind, SymbolKind::Pressure);
+        assert_eq!(syms[0].direction, Vec3::new(0.0, 0.0, -1.0));
+        assert_eq!(syms[1].kind, SymbolKind::Force);
+        assert_eq!(syms[1].direction, Vec3::new(0.0, 0.0, -1.0));
     }
 }
 

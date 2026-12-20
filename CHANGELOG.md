@@ -3,6 +3,22 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Editors for load by equation, the centrifugal load and the cylindrical fixture (#304).**
+  The Pressure editor and the new **Force per area** (in the Load menu) take a **formula**
+  such as `0.1 + 0.02*z` as well as a number, in 3D and 2D. A typing mistake shows at once
+  under the box ("Unknown name 'q'. Use x, y, z or r. (character 7)"), with the smallest and
+  largest value on the picked faces or edges, and the picked faces or edges are coloured by
+  the formula while the editor is open. In Advanced mode a drop-down chooses the axes the
+  formula uses (global, or a coordinate system). The new **Centrifugal load** (Load menu,
+  Simple mode, 3D and 2D) takes the speed in rpm (rad/s shown beside it) and the axis from a
+  round face or round edge, or global X, Y or Z; the angular acceleration is Advanced only.
+  In a 2D study an axisymmetric part spins about its symmetry axis (no acceleration) and a
+  plane study spins about an axis square to the shape through a point you type (it starts in
+  the middle of the shape); a curved arrow or the axis line shows it in the flat view. The new
+  **Cylindrical fixture** (Fixture menu, Advanced mode, 3D) holds a round face radially,
+  round the axis and along the axis, each Free, Fixed or a set movement. Each has its own
+  icon in the menus and the work tree, a symbol in the 3D view, and tooltips. Until the
+  solver learns these kinds (#300, #301) a run stops with a plain message, as before.
 - **Load by equation and spinning parts are solved (#300).** A pressure or a force per area
   whose size is an equation of the position (for example `0.1 + 0.02*z`), and the new
   centrifugal load (a part spinning at so many rpm), now run in 3D, plane stress, plane strain

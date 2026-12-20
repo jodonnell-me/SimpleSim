@@ -3,6 +3,11 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **View cube names are printed on the faces like stickers** (issue #272). On the corner cube
+  and the Space popup cube, "Front", "Top" and the other names now lie on their faces: they
+  tilt, turn and shrink with the face as the cube turns, instead of floating flat on top. A
+  name fades out as its face turns edge-on and is gone when the face is nearly edge-on.
+  Picture: `docs/screenshots/0.9.1-cube-stickers.png`.
 
 ## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim

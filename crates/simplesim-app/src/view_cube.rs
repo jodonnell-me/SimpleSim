@@ -13,8 +13,8 @@
 //! place under the pointer instead. All of it is in [`interact`].
 
 use egui::{
-    Align2, Area, Color32, Context, FontId, Frame, Id, Key, Modifiers, Order, Painter, Pos2,
-    RichText, Sense, Shape, Stroke, Vec2, vec2,
+    Area, Color32, Context, Frame, Id, Key, Modifiers, Order, Painter, Pos2, RichText, Sense,
+    Shape, Stroke, Vec2, vec2,
 };
 use glam::{Mat3, Quat, Vec3};
 
@@ -221,11 +221,15 @@ fn draw(
         };
         let points: Vec<Pos2> = face_corners(pick).into_iter().map(at).collect();
         painter.add(Shape::convex_polygon(points, fill, Stroke::new(1.0, line)));
-        painter.text(
-            at(pick.anchor()),
-            Align2::CENTER_CENTER,
+        // The name is printed on the face like a sticker and fades as the face turns
+        // edge-on (issue #272).
+        crate::view_cube_sticker::draw_sticker(
+            painter,
+            centre,
+            rot,
+            half,
+            pick.anchor(),
             pick.label(),
-            FontId::proportional((half * 0.19).clamp(7.0, 10.5)),
             text,
         );
     }

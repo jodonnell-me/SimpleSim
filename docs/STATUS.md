@@ -11,6 +11,13 @@ the owner on 2026-12-20 and are recorded in `docs/UI.md` ("0.9.1 — owner decis
 coordinate systems, cylindrical fixtures and the error estimate plot moved to 0.9.2. No git
 release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest" build.
 
+- **#272 view cube stickers (done, PR open).** Face names on the corner cube and the Space
+  popup are printed on the faces (`view_cube_sticker.rs`): the name's glyph mesh is carried
+  onto the face by the cube's own parallel projection, so it is the exact projected sticker,
+  never mirrored on a visible face. Fades between cos 0.5 and 0.15 (face normal · view),
+  hidden below 0.15. Picking and camera code unchanged. Screenshot hook
+  `SIMPLESIM_CUBE=stickers`; picture `docs/screenshots/0.9.1-cube-stickers.png`.
+
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
 M9 stays open.

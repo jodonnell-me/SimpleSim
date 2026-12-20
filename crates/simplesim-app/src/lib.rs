@@ -47,6 +47,7 @@ pub mod ui_help;
 pub mod user_materials;
 pub mod view3d;
 pub mod view_cube;
+pub mod view_cube_sticker;
 
 #[cfg(test)]
 mod testing;

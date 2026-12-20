@@ -3,7 +3,9 @@
 //!
 //! * `corner`: the corner cube at the top right,
 //! * `popup`: the Space popup cube,
-//! * `section`: the Section panel open at the top right; the corner cube is hidden.
+//! * `section`: the Section panel open at the top right; the corner cube is hidden,
+//! * `stickers`: three corner cubes in a row at the top right, turned to three angles, to
+//!   show the face names printed on the faces (issue #272).
 //!
 //! The cubes and the panel are drawn by the same code as the window.
 
@@ -21,9 +23,9 @@ use crate::view3d::{PartDisplay, ViewState};
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> {
     let mode = text.trim();
-    if !matches!(mode, "corner" | "popup" | "section") {
+    if !matches!(mode, "corner" | "popup" | "section" | "stickers") {
         return Err(format!(
-            "'{mode}' is not understood. Use corner, popup or section."
+            "'{mode}' is not understood. Use corner, popup, section or stickers."
         ));
     }
     let display = loaded
@@ -73,6 +75,34 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
                         ui.label(egui::RichText::new("Esc closes").weak());
                     });
                 });
+            }
+            "stickers" => {
+                // Three angles: the default view, a view turned and tilted further, and a
+                // view from below with some roll, so the names tilt, turn and fade.
+                let rotations = [
+                    view.camera.rot,
+                    glam::Quat::from_rotation_z(0.9) * glam::Quat::from_rotation_x(1.05),
+                    glam::Quat::from_rotation_z(-0.5) * glam::Quat::from_rotation_x(2.05),
+                ];
+                let base = corner_cube::rect(screen);
+                for (i, rot) in rotations.into_iter().enumerate() {
+                    let rect = base.translate(egui::vec2(
+                        -(2.0 - i as f32) * (corner_cube::SIZE + 8.0),
+                        0.0,
+                    ));
+                    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                        let mut camera = view.camera;
+                        camera.rot = rot.normalize();
+                        interact(
+                            ui,
+                            Vec2::splat(corner_cube::SIZE),
+                            corner_cube::HALF,
+                            &mut camera,
+                            false,
+                            false,
+                        );
+                    });
+                }
             }
             _ => {
                 if corner_cube::hidden_for(&view) {

@@ -13,8 +13,8 @@ use super::{PaneSettings, RUN_TO_COMPARE, can_compare, layout, scale};
 use crate::app::SimpleSimApp;
 use crate::results::plots::Plot;
 use crate::results::{legend, plots, probe};
+use crate::view3d::ViewEvent;
 use crate::view3d::widget::{self, ViewInput};
-use crate::view3d::{StandardView, ViewEvent};
 
 /// Height of the bar above the panes (points).
 const BAR_HEIGHT: f32 = 34.0;
@@ -49,34 +49,14 @@ pub fn toggle(app: &mut SimpleSimApp) {
     app.status_note = "Comparing studies side by side".into();
 }
 
-/// Keys while Compare is on: Esc leaves; F fits every pane; Ctrl+1 to Ctrl+7 turn the 3D
-/// panes to a standard view. Taken before the panes see them, so each pane does not act
-/// on its own.
+/// Esc leaves Compare. F and the standard views reach every pane through the binding
+/// table (`crate::keys::dispatch`), so each pane does not act on its own.
 pub fn handle_keys(app: &mut SimpleSimApp, ctx: &Context) {
     if !app.compare.is_on() || ctx.egui_wants_keyboard_input() {
         return;
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         toggle(app);
-        return;
-    }
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F)) {
-        app.compare.fit_pending = true;
-    }
-    let keys = [
-        Key::Num1,
-        Key::Num2,
-        Key::Num3,
-        Key::Num4,
-        Key::Num5,
-        Key::Num6,
-        Key::Num7,
-    ];
-    for (key, view) in keys.into_iter().zip(StandardView::SHORTCUT_ORDER) {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
-            app.compare.cameras.show_view(view);
-            app.compare.fit_pending = true;
-        }
     }
 }
 
@@ -334,6 +314,7 @@ fn draw_panes(app: &mut SimpleSimApp, ui: &mut Ui, rects: &[Rect]) {
         let flat = pane.is_flat();
         let before = app.compare.cameras.camera(pane.study, flat);
         pane.view.camera = before;
+        pane.view.controls = app.view.controls.clone();
         // The cameras are fitted by `fit_cameras`, not by each pane.
         pane.view.fit_done();
         let message = pane

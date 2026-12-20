@@ -245,7 +245,11 @@ fn flat_view(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if picking && response.clicked_by(egui::PointerButton::Primary) {
-        let (add, behind) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+        let modifiers = ui.input(|i| i.modifiers);
+        let (add, behind) = (
+            app.view.controls.adds_to_selection(modifiers),
+            modifiers.alt,
+        );
         app.view.push_event(crate::view3d::ViewEvent::EdgeClick {
             edges: candidates,
             add,

@@ -524,7 +524,17 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
                         let text = RichText::new(format!("{} {}", item.icon, item.label));
                         // 3D-only items are greyed in a 2D study.
                         let usable = item_usable(item, two_d);
-                        let response = ui.add_enabled(usable, Button::new(text));
+                        // The item's current key, at the right (from the binding table).
+                        let key = item.action.and_then(|a| {
+                            app.settings
+                                .bindings
+                                .label_for(crate::keys::ActionId::from_action(a))
+                        });
+                        let button = match key {
+                            Some(key) => Button::new(text).shortcut_text(key),
+                            None => Button::new(text),
+                        };
+                        let response = ui.add_enabled(usable, button);
                         let response = match item.action {
                             Some(action) => ui_help::meta(ui, response, ui_help::action_id(action)),
                             None => response,

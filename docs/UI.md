@@ -559,6 +559,44 @@ not project data, so they are not undoable Commands.
   are you used to?" with the four profiles.
 - **Profile sources:** _(filled in by the profiles issue)_.
 
+#### Default keys (SimpleSim profile, built in #278)
+Today's keys stay; T and M and five SolidWorks-like keys are new. Every key works only outside a
+text box, except the Ctrl and F-key bindings of New, Open, Save, Undo, Redo, Help and Run (as
+before). Modifiers must match exactly (Shift+T is not T; the shortcut box keeps Shift+S as its second
+key).
+
+| Action | Main | Second | Note |
+|---|---|---|---|
+| Rotate the view | Right drag | Middle drag | as before |
+| Pan the view | Ctrl+Middle drag | | as before |
+| Zoom the view (drag) | – | | new action, no default; the wheel zooms |
+| Add a face to the selection | Ctrl+click | | as before |
+| Undo / Redo | Ctrl+Z / Ctrl+Y | | as before |
+| Save / Open / New project | Ctrl+S / Ctrl+O / Ctrl+N | | as before |
+| Zoom to fit | F | | as before (every pane in Compare) |
+| View cube | Space | | as before |
+| Shortcut box | S | Shift+S | as before (Shift+S kept as a second key) |
+| Run | F5 | | as before |
+| Measure | Ctrl+M | | new |
+| Fixed support ("Add fixture") | Ctrl+Shift+F | | new |
+| Force ("Add load") | Ctrl+Shift+L | | new |
+| Mesh | Ctrl+Shift+M | | new |
+| Next plot / Previous plot | Right arrow / Left arrow | | as before |
+| Fold or unfold the work tree | T | | new |
+| Fold or unfold the study manager | M | | new |
+| Help | F1 | | as before |
+| Front, Back, Left, Right, Top, Bottom, Isometric view | Ctrl+1 … Ctrl+7 | | as before |
+| Every other toolbar command and plot | – | | can be given a key |
+
+Fixed, never bindable: Esc (close or cancel), Enter (confirm), Tab (next box), the mouse wheel
+(zoom; Reverse wheel and the speed apply), a plain click (pick a face), right-click (face
+menu), Alt+click (hide a face while picking, or pick the face behind).
+
+Why these new keys: SimpleSim already uses the plain letters S, F, T, M and Space, and
+SolidWorks itself has Ctrl+letter keys for its common commands. SolidWorks Simulation ships no
+default keys for fixtures, loads or meshing as far as we know (to be checked), so the new ones
+follow the same Ctrl / Ctrl+Shift pattern and keep the plain letters free.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

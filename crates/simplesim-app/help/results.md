@@ -19,7 +19,7 @@ Choose **Viridis** or **Rainbow** under **Colours**. SimpleSim remembers your ch
 ## The lists below the plots
 
 - **Reactions**: the force that each support carries. The table adds up the reactions and the applied loads and shows the balance error. It should be near zero. Click a row and the faces of that support flash.
-- **Hot spots**: the places with the highest values (or the lowest, for a factor of safety). Click one to pin it and turn to it. **More** shows 5 more, up to 20.
+- **Hot spots**: the places with the highest values (or the lowest, for a factor of safety). For a plot that can be negative (a stress or strain component, a displacement) choose **Largest values** or **Most negative values** above the list. Click one to pin it and turn to it. **More** shows 5 more, up to 20.
 - **Picked points**: click the part, then click **Keep this point**. The table follows the plot. **Copy** puts it on the clipboard for a spreadsheet. **Export CSV…** saves it. **Clear** empties it.
 - **Notes about this run**: shows when SimpleSim kept the mesh coarser than thin walls need.
 

@@ -16,21 +16,23 @@ use std::collections::BTreeSet;
 
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::{
-    Command, Dimension, EdgeGroup, EdgeGroupId, EdgeId, EdgeKind, Fixture, FixtureId, FixtureKind,
-    ForceDirection, ForceDistribution, Load, LoadId, LoadKind, Project, Quantity, Section,
-    SectionId, Study, Target, Vec3,
+    AreaDirection, Command, CsId, Dimension, EdgeGroup, EdgeGroupId, EdgeId, EdgeKind, Fixture,
+    FixtureId, FixtureKind, ForceDirection, ForceDistribution, Load, LoadId, LoadKind, Project,
+    Quantity, Section, SectionId, Study, Target, Vec3,
 };
 
 use super::fixture::SupportType;
 use super::fixture_kinds::{EdgeFixtureKindEditor, FixtureChoice};
 use super::gravity::one_g;
 use super::load::LoadChoice;
+use super::magnitude::{self, RangeNote};
 use super::{
     Click, Editor, HelpArea, Verdict, fixture_names, header, input_text, load_names, next_name,
     value_of,
 };
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
+use crate::settings::UiMode;
 use crate::summary::fmt_number;
 use crate::view3d::ViewEvent;
 
@@ -397,21 +399,23 @@ pub struct EdgeLoadEditor {
     /// Whether the value is shared between the edges or applies to each edge. (Core calls
     /// the per-item choice `PerFace`; for edges it means "per edge".)
     pub distribution: ForceDistribution,
+    /// The coordinate system the formula's x, y, z and r are measured in; `None` = global.
+    pub system: Option<CsId>,
+    /// The smallest and largest value of the formula on the picked edges, or why there is
+    /// none. Set each frame by [`super::preview`]; not saved.
+    pub range: Option<RangeNote>,
 }
 
 impl EdgeLoadEditor {
-    /// A new force or pressure on the study's section, with the next free default name.
+    /// A new force, pressure or force per area on the study's section, with the next free
+    /// default name.
     pub fn new(project: &Project, study: &Study, choice: LoadChoice) -> Self {
-        let base = match choice {
-            LoadChoice::Force => "Force",
-            LoadChoice::Pressure => "Pressure",
-        };
         let taken = load_names(project);
         Self {
             edit: None,
             section: study.section,
             dimension: study.dimension,
-            name: next_name(base, taken.iter().map(String::as_str)),
+            name: next_name(choice.base_name(), taken.iter().map(String::as_str)),
             edges: BTreeSet::new(),
             group: None,
             choice,
@@ -419,10 +423,13 @@ impl EdgeLoadEditor {
             value: String::new(),
             components: [String::new(), String::new()],
             distribution: ForceDistribution::Total,
+            system: None,
+            range: None,
         }
     }
 
-    /// The editor for an existing force or pressure on edges; `None` for other loads.
+    /// The editor for an existing force, pressure or force per area on edges; `None` for
+    /// other loads.
     pub fn edit(project: &Project, study: &Study, load: &Load) -> Option<Self> {
         let (section, edges, group) = match &load.target {
             Target::Edges { section, edges } => (*section, edges.iter().copied().collect(), None),
@@ -448,6 +455,8 @@ impl EdgeLoadEditor {
             value: String::new(),
             components: [String::new(), String::new()],
             distribution: ForceDistribution::Total,
+            system: None,
+            range: None,
         };
         match &load.kind {
             // A force along a local coordinate system has no editor yet (issue #303):
@@ -477,12 +486,32 @@ impl EdgeLoadEditor {
                     }
                 }
             }
-            // A pressure by equation has no editor yet (issue #304).
-            LoadKind::Pressure {
-                value: simplesim_core::Magnitude::Value(value),
-            } => {
+            LoadKind::Pressure { value } => {
                 editor.choice = LoadChoice::Pressure;
-                editor.value = input_text(units.to_display(Quantity::Stress, *value));
+                editor.value = magnitude::text_of(value, units, Quantity::Stress);
+                editor.system = value.system();
+            }
+            // A direction along a local coordinate system has no 2D editor yet (issue
+            // #303): opening it here would save it back along the global axes.
+            LoadKind::ForcePerArea {
+                direction:
+                    AreaDirection::Vector {
+                        system: Some(_), ..
+                    },
+                ..
+            } => return None,
+            LoadKind::ForcePerArea { value, direction } => {
+                editor.choice = LoadChoice::ForcePerArea;
+                editor.value = magnitude::text_of(value, units, Quantity::Stress);
+                editor.system = value.system();
+                match direction {
+                    AreaDirection::Normal => editor.direction = EdgeDirection::Normal,
+                    AreaDirection::Vector { direction, .. } => {
+                        editor.direction = EdgeDirection::InPlane;
+                        editor.components =
+                            [input_text(direction.dot(u)), input_text(direction.dot(v))];
+                    }
+                }
             }
             _ => return None,
         }
@@ -503,18 +532,51 @@ impl EdgeLoadEditor {
         let (u, v) = plane_axes(sec);
         let units = project.display_units;
         let kind = match self.choice {
-            LoadChoice::Pressure => {
-                let shown = value_of(&self.value).filter(|x| *x != 0.0).ok_or_else(|| {
-                    format!(
-                        "Enter a pressure in {} that is not zero.",
-                        units.unit_label(Quantity::Stress)
-                    )
-                })?;
-                LoadKind::Pressure {
-                    value: simplesim_core::Magnitude::Value(
-                        units.from_display(Quantity::Stress, shown),
-                    ),
-                }
+            LoadChoice::Pressure => LoadKind::Pressure {
+                value: magnitude::magnitude(
+                    &self.value,
+                    self.system,
+                    units,
+                    Quantity::Stress,
+                    "pressure",
+                )?,
+            },
+            LoadChoice::ForcePerArea => {
+                let value = magnitude::magnitude(
+                    &self.value,
+                    self.system,
+                    units,
+                    Quantity::Stress,
+                    "force per area",
+                )?;
+                let direction = match self.direction {
+                    EdgeDirection::Normal => AreaDirection::Normal,
+                    EdgeDirection::InPlane => {
+                        let mut shown = [0.0; 2];
+                        for (slot, text) in shown.iter_mut().zip(&self.components) {
+                            *slot = if text.trim().is_empty() {
+                                0.0
+                            } else {
+                                value_of(text)
+                                    .ok_or_else(|| format!("'{}' is not a number.", text.trim()))?
+                            };
+                        }
+                        if shown.iter().all(|x| *x == 0.0) {
+                            return Err(
+                                "Enter a direction in at least one of the two boxes.".into()
+                            );
+                        }
+                        AreaDirection::Vector {
+                            direction: Vec3::new(
+                                u.x * shown[0] + v.x * shown[1],
+                                u.y * shown[0] + v.y * shown[1],
+                                u.z * shown[0] + v.z * shown[1],
+                            ),
+                            system: None,
+                        }
+                    }
+                };
+                LoadKind::ForcePerArea { value, direction }
             }
             LoadChoice::Force => {
                 let direction = match self.direction {
@@ -588,18 +650,21 @@ fn draw_load(
     editor: &mut EdgeLoadEditor,
     project: &Project,
     ui: &mut Ui,
+    mode: UiMode,
     verdict: &Verdict,
 ) -> Click {
-    let title = match editor.choice {
-        LoadChoice::Force => "Force",
-        LoadChoice::Pressure => "Pressure",
-    };
-    let click = header(ui, title, verdict, HelpArea::Loads);
+    let click = header(ui, editor.choice.title(), verdict, HelpArea::Loads);
     let units = project.display_units;
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.radio_value(&mut editor.choice, LoadChoice::Force, "Force");
         ui.radio_value(&mut editor.choice, LoadChoice::Pressure, "Pressure");
+        let area = ui.radio_value(
+            &mut editor.choice,
+            LoadChoice::ForcePerArea,
+            "Force per area",
+        );
+        crate::ui_help::meta(ui, area, crate::ui_help::more::ids::EDITOR_FORCE_PER_AREA);
     });
     ui.horizontal(|ui| {
         ui.label("Name");
@@ -656,12 +721,45 @@ fn draw_load(
         }
         LoadChoice::Pressure => {
             ui.add_space(4.0);
-            value_row(
+            let label = magnitude::box_label("Pressure", units, Quantity::Stress);
+            magnitude::draw_box(ui, &label, &mut editor.value, editor.range.as_ref());
+            magnitude::system_choice(
                 ui,
-                &format!("Pressure ({})", units.unit_label(Quantity::Stress)),
-                &mut editor.value,
+                project,
+                &mut editor.system,
+                mode,
+                "edge_pressure_system",
             );
             ui.label("Positive pushes into the edge.");
+        }
+        LoadChoice::ForcePerArea => {
+            ui.add_space(4.0);
+            let label = magnitude::box_label("Force per area", units, Quantity::Stress);
+            magnitude::draw_box(ui, &label, &mut editor.value, editor.range.as_ref());
+            magnitude::system_choice(ui, project, &mut editor.system, mode, "edge_area_system");
+            ui.add_space(4.0);
+            ui.label("Direction");
+            ui.radio_value(
+                &mut editor.direction,
+                EdgeDirection::Normal,
+                "Into the edge (like a pressure)",
+            );
+            ui.radio_value(
+                &mut editor.direction,
+                EdgeDirection::InPlane,
+                "Along a direction in the plane of the shape",
+            );
+            if editor.direction == EdgeDirection::InPlane {
+                let labels = editor
+                    .section
+                    .and_then(|s| project.section(s))
+                    .map(|s| direction_labels(&editor.dimension, s))
+                    .unwrap_or_else(|| ["u".to_owned(), "v".to_owned()]);
+                for (text, label) in editor.components.iter_mut().zip(&labels) {
+                    value_row(ui, label, text);
+                }
+                ui.label(RichText::new("Only the way it points matters, not the size.").weak());
+            }
         }
     }
     edge_target_choice(
@@ -1032,10 +1130,7 @@ impl EdgeEditor {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Fixture(e) => e.support.title(),
-            Self::Load(e) => match e.choice {
-                LoadChoice::Force => "Force",
-                LoadChoice::Pressure => "Pressure",
-            },
+            Self::Load(e) => e.choice.title(),
             Self::FixtureKind(e) => e.choice.title(),
             Self::Gravity(_) => "Gravity",
             Self::Group(_) => "Edge group",
@@ -1096,11 +1191,12 @@ impl EdgeEditor {
         project: &Project,
         study: Option<&Study>,
         ui: &mut Ui,
+        mode: UiMode,
         v: &Verdict,
     ) -> Click {
         match self {
             Self::Fixture(e) => draw_fixture(e, project, ui, v),
-            Self::Load(e) => draw_load(e, project, ui, v),
+            Self::Load(e) => draw_load(e, project, ui, mode, v),
             Self::FixtureKind(e) => super::fixture_kinds::draw_edges(e, project, study, ui, v),
             Self::Gravity(e) => draw_gravity(e, project, study, ui, v),
             Self::Group(e) => draw_group(e, project, ui, v),
@@ -1148,6 +1244,13 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
                 LoadChoice::Pressure,
             )))
         },
+        Action::AddForcePerArea => |p, s| {
+            Editor::Edge(EdgeEditor::Load(EdgeLoadEditor::new(
+                p,
+                s,
+                LoadChoice::ForcePerArea,
+            )))
+        },
         Action::AddDisplacement => |p, s| {
             Editor::Edge(EdgeEditor::FixtureKind(EdgeFixtureKindEditor::new(
                 p,
@@ -1163,7 +1266,11 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
             )))
         },
         // Greyed in the toolbar; this only guards against a stray action.
-        Action::AddHinge | Action::AddTorque | Action::AddBearing | Action::AddRemote => {
+        Action::AddHinge
+        | Action::AddTorque
+        | Action::AddBearing
+        | Action::AddRemote
+        | Action::AddCylindrical => {
             app.status_note = format!("{}: {}", action.label(), THREE_D_ONLY);
             return true;
         }
@@ -1214,6 +1321,8 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) -> bool {
             LoadKind::Gravity { .. } => {
                 EdgeGravityEditor::edit(project, study, l).map(EdgeEditor::Gravity)
             }
+            // The centrifugal load has its own editor in 2D as well.
+            LoadKind::Centrifugal { .. } => return false,
             _ => EdgeLoadEditor::edit(project, study, l).map(EdgeEditor::Load),
         }
     } else {
@@ -1816,5 +1925,87 @@ mod tests {
         });
         frame(&mut app);
         assert!(app.view.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_pressure_formula_on_edges_is_stored_as_an_equation() {
+        let mut doc = doc_2d(Dimension::PlaneStrain);
+        let study = study(&doc);
+        let mut editor = EdgeLoadEditor::new(doc.project(), &study, LoadChoice::Pressure);
+        editor.edges.insert(EdgeId(2));
+        editor.value = "0.5 - 0.01*x".into();
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        let load = loads_of(&doc)[0].clone();
+        assert_eq!(
+            load.kind,
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Equation {
+                    text: "0.5 - 0.01*x".into(),
+                    system: None
+                }
+            }
+        );
+        let again = EdgeLoadEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(again.value, "0.5 - 0.01*x");
+        editor.value = "0.5 - ".into();
+        assert!(editor.command(doc.project(), &study).is_err());
+    }
+
+    #[test]
+    fn force_per_area_on_edges_goes_along_the_edge_or_a_direction_in_the_plane() {
+        let mut doc = doc_2d(Dimension::PlaneStress { thickness: 5.0 });
+        let study = study(&doc);
+        let mut editor = EdgeLoadEditor::new(doc.project(), &study, LoadChoice::ForcePerArea);
+        assert_eq!(editor.name, "Force per area 1");
+        editor.edges.insert(EdgeId(1));
+        editor.value = "z".into();
+        editor.direction = EdgeDirection::Normal;
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        // A direction in the plane: u = +X, v = +Z.
+        editor.direction = EdgeDirection::InPlane;
+        assert!(editor.command(doc.project(), &study).is_err());
+        editor.components = ["0".into(), "-2".into()];
+        doc.apply(editor.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        let loads = loads_of(&doc);
+        assert_eq!(
+            loads[1].kind,
+            LoadKind::ForcePerArea {
+                value: simplesim_core::Magnitude::Equation {
+                    text: "z".into(),
+                    system: None
+                },
+                direction: AreaDirection::Vector {
+                    direction: Vec3::new(0.0, 0.0, -2.0),
+                    system: None
+                },
+            }
+        );
+        let again = EdgeLoadEditor::edit(doc.project(), &study, &loads[1]).unwrap();
+        assert_eq!(again.choice, LoadChoice::ForcePerArea);
+        assert_eq!(value_of(&again.components[1]), Some(-2.0));
+        let first = EdgeLoadEditor::edit(doc.project(), &study, &loads[0]).unwrap();
+        assert_eq!(first.direction, EdgeDirection::Normal);
+    }
+
+    #[test]
+    fn the_range_of_a_formula_on_edges_comes_from_the_ends_and_middles() {
+        let doc = doc_2d(Dimension::PlaneStrain);
+        let section = section_id(&doc);
+        let points = crate::editors::preview::edge_points(
+            doc.project(),
+            section,
+            &BTreeSet::from([EdgeId(1), EdgeId(2)]),
+        );
+        // Edge 1 runs x = 1 to 2, edge 2 from 2 to 3.
+        let m = simplesim_core::Magnitude::Equation {
+            text: "x".into(),
+            system: None,
+        };
+        let field = m.compile(doc.project()).unwrap();
+        let r = crate::editors::magnitude::range_of(&field, points).unwrap();
+        assert_eq!((r.min, r.max), (1.0, 3.0));
     }
 }

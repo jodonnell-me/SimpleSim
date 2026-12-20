@@ -22,6 +22,24 @@ pub mod ids {
     pub const EDITOR_OK_TWO_D: UiId = "editor.ok.two-d";
     /// `editor.cancel`.
     pub const EDITOR_CANCEL: UiId = "editor.cancel";
+    /// `editor.formula`.
+    pub const EDITOR_FORMULA: UiId = "editor.formula";
+    /// `editor.formula-system`.
+    pub const EDITOR_FORMULA_SYSTEM: UiId = "editor.formula-system";
+    /// `editor.force-per-area`.
+    pub const EDITOR_FORCE_PER_AREA: UiId = "editor.force-per-area";
+    /// `editor.rpm`.
+    pub const EDITOR_RPM: UiId = "editor.rpm";
+    /// `editor.spin-axis`.
+    pub const EDITOR_SPIN_AXIS: UiId = "editor.spin-axis";
+    /// `editor.angular-acceleration`.
+    pub const EDITOR_ANGULAR_ACCEL: UiId = "editor.angular-acceleration";
+    /// `editor.cylindrical.radial`.
+    pub const EDITOR_CYL_RADIAL: UiId = "editor.cylindrical.radial";
+    /// `editor.cylindrical.round`.
+    pub const EDITOR_CYL_ROUND: UiId = "editor.cylindrical.round";
+    /// `editor.cylindrical.axial`.
+    pub const EDITOR_CYL_AXIAL: UiId = "editor.cylindrical.axial";
     /// `editor.remove-face`.
     pub const EDITOR_REMOVE_FACE: UiId = "editor.remove-face";
     /// `editor.remove-edge`.
@@ -116,6 +134,51 @@ const fn e(id: UiId, tooltip: &'static str, help_page: Option<&'static str>) -> 
 
 /// The entries.
 pub const TABLE: &[UiInfo] = &[
+    e(
+        EDITOR_FORMULA,
+        "A number, or a formula of x, y, z and r in mm. Example: 0.1 + 0.02*z gets stronger higher up.",
+        Some("formulas"),
+    ),
+    e(
+        EDITOR_FORMULA_SYSTEM,
+        "The axes the formula's x, y, z and r use: the global axes, or a coordinate system. r is the distance from its Z axis.",
+        Some("formulas"),
+    ),
+    e(
+        EDITOR_FORCE_PER_AREA,
+        "Force per area: a force spread over the faces that can change with position, along the face or a direction you give.",
+        Some("loads"),
+    ),
+    e(
+        EDITOR_RPM,
+        "Revolutions per minute. The same speed in rad/s is shown beside it. A negative speed turns the other way.",
+        Some("loads"),
+    ),
+    e(
+        EDITOR_SPIN_AXIS,
+        "The axis the part spins about: the axis of a round face or edge you click, or the global X, Y or Z.",
+        Some("loads"),
+    ),
+    e(
+        EDITOR_ANGULAR_ACCEL,
+        "How fast the speed changes, in rad/s². Positive speeds up, negative slows down. Empty means a steady speed.",
+        Some("loads"),
+    ),
+    e(
+        EDITOR_CYL_RADIAL,
+        "Radial: away from the axis, into or out of the hole. Free, Fixed, or move by a set amount.",
+        Some("supports"),
+    ),
+    e(
+        EDITOR_CYL_ROUND,
+        "Round the axis: turning about the axis. Free, Fixed, or turn by a set angle in degrees.",
+        Some("supports"),
+    ),
+    e(
+        EDITOR_CYL_AXIAL,
+        "Along the axis: sliding in or out of the hole. Free, Fixed, or move by a set amount.",
+        Some("supports"),
+    ),
     e(
         EDITOR_OK_SUPPORTS,
         "Keep these settings and close the editor. Undo takes them back.",

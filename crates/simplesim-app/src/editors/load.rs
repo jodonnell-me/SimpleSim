@@ -1,19 +1,23 @@
-//! The Force and Pressure editors: pick faces, type a value, then OK adds a load to the
-//! study (`AddLoad`) or updates the load being edited (`UpdateLoad`).
+//! The Force, Pressure and Force per area editors: pick faces, type a value, then OK adds
+//! a load to the study (`AddLoad`) or updates the load being edited (`UpdateLoad`).
 //!
 //! Values are typed in the project's display units and converted to mm, N, MPa on the
-//! way into the command.
+//! way into the command. The pressure and the force per area can also be a formula of
+//! position (`0.1 + 0.02*z`, see [`super::magnitude`]); the picked faces are then coloured
+//! by it while the editor is open ([`super::preview`]).
 
 use std::collections::BTreeSet;
 
-use egui::Ui;
+use egui::{RichText, Ui};
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, ForceDirection, ForceDistribution, Load, LoadId, LoadKind,
-    PartId, Project, Quantity, Study, Target, Vec3,
+    AreaDirection, Command, CsId, FaceGroupId, FaceId, ForceDirection, ForceDistribution, Load,
+    LoadId, LoadKind, PartId, Project, Quantity, Study, Target, Vec3,
 };
 
 use super::face_group;
+use super::magnitude::{self, RangeNote};
 use super::{Click, HelpArea, Verdict, header, input_text, load_names, next_name, value_of};
+use crate::settings::UiMode;
 
 /// Which load the editor makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,29 @@ pub enum LoadChoice {
     Force,
     /// A pressure.
     Pressure,
+    /// A force spread over the faces whose size per area may change with position.
+    ForcePerArea,
+}
+
+impl LoadChoice {
+    /// The heading of the editor.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Force => "Force",
+            Self::Pressure => "Pressure",
+            Self::ForcePerArea => "Force per area",
+        }
+    }
+
+    /// The word used for default names.
+    pub fn base_name(self) -> &'static str {
+        self.title()
+    }
+
+    /// True for the loads that can take a formula in the value box.
+    pub fn takes_formula(self) -> bool {
+        matches!(self, Self::Pressure | Self::ForcePerArea)
+    }
 }
 
 /// How a force points.
@@ -33,8 +60,8 @@ pub enum Direction {
     Components,
 }
 
-/// The state of the Force or Pressure editor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The state of the Force, Pressure or Force per area editor.
+#[derive(Debug, Clone, PartialEq)]
 pub struct LoadEditor {
     /// The load being edited, or `None` for a new one.
     pub edit: Option<LoadId>,
@@ -56,20 +83,24 @@ pub struct LoadEditor {
     pub distribution: ForceDistribution,
     /// A face group of the part to use instead of the picked faces, if chosen.
     pub group: Option<FaceGroupId>,
+    /// The coordinate system the formula's x, y, z and r are measured in; `None` = the
+    /// global axes. Chosen in Advanced mode.
+    pub system: Option<CsId>,
+    /// The coordinate system of a force per area's X, Y, Z direction; `None` = global.
+    pub direction_system: Option<CsId>,
+    /// The smallest and largest value of the formula on the picked faces, or why there is
+    /// none. Set each frame by [`super::preview`]; not saved.
+    pub range: Option<RangeNote>,
 }
 
 impl LoadEditor {
     /// A new load of the given kind on the study's part, with the next free default name.
     pub fn new(project: &Project, study: &Study, choice: LoadChoice) -> Self {
-        let base = match choice {
-            LoadChoice::Force => "Force",
-            LoadChoice::Pressure => "Pressure",
-        };
         let taken = load_names(project);
         Self {
             edit: None,
             part: study.part,
-            name: next_name(base, taken.iter().map(String::as_str)),
+            name: next_name(choice.base_name(), taken.iter().map(String::as_str)),
             faces: BTreeSet::new(),
             choice,
             direction: Direction::Normal,
@@ -77,11 +108,14 @@ impl LoadEditor {
             components: [String::new(), String::new(), String::new()],
             distribution: ForceDistribution::Total,
             group: None,
+            system: None,
+            direction_system: None,
+            range: None,
         }
     }
 
-    /// The editor for an existing load. `None` if the load is not a force or pressure on
-    /// faces (those are edited in a later version).
+    /// The editor for an existing load. `None` if the load is not a force, pressure or
+    /// force per area on faces.
     pub fn edit(project: &Project, _study: &Study, load: &Load) -> Option<Self> {
         let (part, faces, group) = match &load.target {
             Target::Faces { part, faces } => (*part, faces.iter().copied().collect(), None),
@@ -103,6 +137,9 @@ impl LoadEditor {
             components: [String::new(), String::new(), String::new()],
             distribution: ForceDistribution::Total,
             group,
+            system: None,
+            direction_system: None,
+            range: None,
         };
         match &load.kind {
             // A force along a local coordinate system has no editor yet (issue #303):
@@ -135,12 +172,27 @@ impl LoadEditor {
                     }
                 }
             }
-            // A pressure by equation has no editor yet (issue #304).
-            LoadKind::Pressure {
-                value: simplesim_core::Magnitude::Value(value),
-            } => {
+            LoadKind::Pressure { value } => {
                 editor.choice = LoadChoice::Pressure;
-                editor.value = input_text(units.to_display(Quantity::Stress, *value));
+                editor.value = magnitude::text_of(value, units, Quantity::Stress);
+                editor.system = value.system();
+            }
+            LoadKind::ForcePerArea { value, direction } => {
+                editor.choice = LoadChoice::ForcePerArea;
+                editor.value = magnitude::text_of(value, units, Quantity::Stress);
+                editor.system = value.system();
+                match direction {
+                    AreaDirection::Normal => editor.direction = Direction::Normal,
+                    AreaDirection::Vector { direction, system } => {
+                        editor.direction = Direction::Components;
+                        editor.components = [
+                            input_text(direction.x),
+                            input_text(direction.y),
+                            input_text(direction.z),
+                        ];
+                        editor.direction_system = *system;
+                    }
+                }
             }
             _ => return None,
         }
@@ -157,18 +209,45 @@ impl LoadEditor {
         }
         let units = project.display_units;
         let kind = match self.choice {
-            LoadChoice::Pressure => {
-                let shown = value_of(&self.value).filter(|v| *v != 0.0).ok_or_else(|| {
-                    format!(
-                        "Enter a pressure in {} that is not zero.",
-                        units.unit_label(Quantity::Stress)
-                    )
-                })?;
-                LoadKind::Pressure {
-                    value: simplesim_core::Magnitude::Value(
-                        units.from_display(Quantity::Stress, shown),
-                    ),
-                }
+            LoadChoice::Pressure => LoadKind::Pressure {
+                value: magnitude::magnitude(
+                    &self.value,
+                    self.system,
+                    units,
+                    Quantity::Stress,
+                    "pressure",
+                )?,
+            },
+            LoadChoice::ForcePerArea => {
+                let value = magnitude::magnitude(
+                    &self.value,
+                    self.system,
+                    units,
+                    Quantity::Stress,
+                    "force per area",
+                )?;
+                let direction = match self.direction {
+                    Direction::Normal => AreaDirection::Normal,
+                    Direction::Components => {
+                        let mut v = [0.0; 3];
+                        for (slot, text) in v.iter_mut().zip(&self.components) {
+                            *slot = if text.trim().is_empty() {
+                                0.0
+                            } else {
+                                value_of(text)
+                                    .ok_or_else(|| format!("'{}' is not a number.", text.trim()))?
+                            };
+                        }
+                        if v.iter().all(|x| *x == 0.0) {
+                            return Err("Enter a direction: X, Y or Z must not all be zero.".into());
+                        }
+                        AreaDirection::Vector {
+                            direction: Vec3::new(v[0], v[1], v[2]),
+                            system: self.direction_system,
+                        }
+                    }
+                };
+                LoadKind::ForcePerArea { value, direction }
             }
             LoadChoice::Force => {
                 let direction = match self.direction {
@@ -235,17 +314,25 @@ impl LoadEditor {
 }
 
 /// Draws the editor: the OK / Cancel row, the kind, the value, the faces.
-pub fn draw(editor: &mut LoadEditor, project: &Project, ui: &mut Ui, verdict: &Verdict) -> Click {
-    let title = match editor.choice {
-        LoadChoice::Force => "Force",
-        LoadChoice::Pressure => "Pressure",
-    };
-    let click = header(ui, title, verdict, HelpArea::Loads);
+pub fn draw(
+    editor: &mut LoadEditor,
+    project: &Project,
+    ui: &mut Ui,
+    mode: UiMode,
+    verdict: &Verdict,
+) -> Click {
+    let click = header(ui, editor.choice.title(), verdict, HelpArea::Loads);
     let units = project.display_units;
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.radio_value(&mut editor.choice, LoadChoice::Force, "Force");
         ui.radio_value(&mut editor.choice, LoadChoice::Pressure, "Pressure");
+        let area = ui.radio_value(
+            &mut editor.choice,
+            LoadChoice::ForcePerArea,
+            "Force per area",
+        );
+        crate::ui_help::meta(ui, area, crate::ui_help::more::ids::EDITOR_FORCE_PER_AREA);
     });
     ui.horizontal(|ui| {
         ui.label("Name");
@@ -294,12 +381,42 @@ pub fn draw(editor: &mut LoadEditor, project: &Project, ui: &mut Ui, verdict: &V
         }
         LoadChoice::Pressure => {
             ui.add_space(4.0);
-            value_row(
-                ui,
-                &format!("Pressure ({})", units.unit_label(Quantity::Stress)),
-                &mut editor.value,
-            );
+            let label = magnitude::box_label("Pressure", units, Quantity::Stress);
+            magnitude::draw_box(ui, &label, &mut editor.value, editor.range.as_ref());
+            magnitude::system_choice(ui, project, &mut editor.system, mode, "pressure_system");
             ui.label("Positive pushes into the face.");
+        }
+        LoadChoice::ForcePerArea => {
+            ui.add_space(4.0);
+            let label = magnitude::box_label("Force per area", units, Quantity::Stress);
+            magnitude::draw_box(ui, &label, &mut editor.value, editor.range.as_ref());
+            magnitude::system_choice(ui, project, &mut editor.system, mode, "area_system");
+            ui.add_space(4.0);
+            ui.label("Direction");
+            ui.radio_value(
+                &mut editor.direction,
+                Direction::Normal,
+                "Into the face (like a pressure)",
+            );
+            ui.radio_value(
+                &mut editor.direction,
+                Direction::Components,
+                "Along a direction (X, Y, Z)",
+            );
+            if editor.direction == Direction::Components {
+                for (text, axis) in editor.components.iter_mut().zip(["X", "Y", "Z"]) {
+                    value_row(ui, &format!("Direction {axis}"), text);
+                }
+                ui.label(RichText::new("Only the way it points matters, not the size.").weak());
+                magnitude::system_choice(
+                    ui,
+                    project,
+                    &mut editor.direction_system,
+                    mode,
+                    "area_direction_system",
+                );
+            }
+            ui.label("A positive value pushes the way the direction says.");
         }
     }
     face_group::target_choice(
@@ -325,7 +442,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::document::Document;
-    use simplesim_core::{Face, FaceKind};
+    use simplesim_core::{Face, FaceKind, Magnitude};
 
     fn face(id: u32) -> Face {
         Face {
@@ -517,5 +634,176 @@ mod tests {
         );
         doc.undo().unwrap();
         assert_eq!(doc.project(), &before);
+    }
+
+    fn study_of(doc: &Document) -> Study {
+        doc.active_study().unwrap().clone()
+    }
+
+    #[test]
+    fn a_pressure_formula_is_stored_as_an_equation_and_comes_back_on_edit() {
+        let mut doc = doc_with_part();
+        let study = study_of(&doc);
+        let mut e = LoadEditor::new(doc.project(), &study, LoadChoice::Pressure);
+        e.faces.insert(FaceId(1));
+        e.value = "0.1 + 0.02*z".into();
+        doc.apply(e.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        let load = doc.project().load_cells[0].loads[0].clone();
+        assert_eq!(
+            load.kind,
+            LoadKind::Pressure {
+                value: Magnitude::Equation {
+                    text: "0.1 + 0.02*z".into(),
+                    system: None
+                }
+            }
+        );
+        let again = LoadEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(again.choice, LoadChoice::Pressure);
+        assert_eq!(again.value, "0.1 + 0.02*z");
+        // A plain number still gives the fixed value, as before.
+        let mut plain = again;
+        plain.value = "2.5".into();
+        assert!(matches!(
+            plain.command(doc.project(), &study).unwrap(),
+            Some(Command::UpdateLoad {
+                kind: LoadKind::Pressure {
+                    value: Magnitude::Value(v)
+                },
+                ..
+            }) if v == 2.5
+        ));
+    }
+
+    #[test]
+    fn a_formula_mistake_stops_ok_with_the_plain_message() {
+        let doc = doc_with_part();
+        let study = study_of(&doc);
+        let mut e = LoadEditor::new(doc.project(), &study, LoadChoice::Pressure);
+        e.faces.insert(FaceId(1));
+        e.value = "0.1 + q".into();
+        let err = e.command(doc.project(), &study).unwrap_err();
+        assert!(err.starts_with("Unknown name 'q'"), "{err}");
+        e.value = "0".into();
+        assert!(
+            e.command(doc.project(), &study)
+                .unwrap_err()
+                .starts_with("Enter a pressure in MPa that is not zero")
+        );
+    }
+
+    #[test]
+    fn the_formula_keeps_its_coordinate_system() {
+        let doc = doc_with_part();
+        let study = study_of(&doc);
+        let mut e = LoadEditor::new(doc.project(), &study, LoadChoice::Pressure);
+        e.faces.insert(FaceId(1));
+        e.value = "r".into();
+        e.system = Some(CsId(3));
+        let Some(Command::AddLoad { kind, .. }) = e.command(doc.project(), &study).unwrap() else {
+            panic!("no add");
+        };
+        assert_eq!(
+            kind,
+            LoadKind::Pressure {
+                value: Magnitude::Equation {
+                    text: "r".into(),
+                    system: Some(CsId(3))
+                }
+            }
+        );
+    }
+
+    #[test]
+    fn force_per_area_into_the_face_and_along_a_direction() {
+        let mut doc = doc_with_part();
+        let study = study_of(&doc);
+        let mut e = LoadEditor::new(doc.project(), &study, LoadChoice::ForcePerArea);
+        assert_eq!(e.name, "Force per area 1");
+        e.faces.insert(FaceId(1));
+        e.value = "0.3*x".into();
+        doc.apply(e.command(doc.project(), &study).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(
+            force_kind(&doc),
+            LoadKind::ForcePerArea {
+                value: Magnitude::Equation {
+                    text: "0.3*x".into(),
+                    system: None
+                },
+                direction: AreaDirection::Normal,
+            }
+        );
+        // A direction: all zero is refused, otherwise it is stored as typed.
+        e.direction = Direction::Components;
+        assert!(
+            e.command(doc.project(), &study)
+                .unwrap_err()
+                .starts_with("Enter a direction")
+        );
+        e.components = ["0".into(), "".into(), "-1".into()];
+        e.value = "2".into();
+        let Some(Command::AddLoad { kind, .. }) = e.command(doc.project(), &study).unwrap() else {
+            panic!("no add");
+        };
+        assert_eq!(
+            kind,
+            LoadKind::ForcePerArea {
+                value: Magnitude::Value(2.0),
+                direction: AreaDirection::Vector {
+                    direction: Vec3::new(0.0, 0.0, -1.0),
+                    system: None
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn force_per_area_edits_back_to_what_was_saved() {
+        let doc = doc_with_part();
+        let study = study_of(&doc);
+        // A load made by another route (the AI connection) with a direction in a local
+        // coordinate system: the editor shows it and keeps the system.
+        let load = Load {
+            id: LoadId(900),
+            name: "Area".into(),
+            suppressed: false,
+            target: Target::Faces {
+                part: study.part.unwrap(),
+                faces: vec![FaceId(2)],
+            },
+            kind: LoadKind::ForcePerArea {
+                value: Magnitude::Equation {
+                    text: "1 + z/100".into(),
+                    system: Some(CsId(4)),
+                },
+                direction: AreaDirection::Vector {
+                    direction: Vec3::new(1.0, 0.0, 0.0),
+                    system: Some(CsId(5)),
+                },
+            },
+        };
+        let again = LoadEditor::edit(doc.project(), &study, &load).unwrap();
+        assert_eq!(again.choice, LoadChoice::ForcePerArea);
+        assert_eq!(again.value, "1 + z/100");
+        assert_eq!(again.system, Some(CsId(4)));
+        assert_eq!(again.direction, Direction::Components);
+        assert_eq!(again.direction_system, Some(CsId(5)));
+        assert_eq!(again.components[0], "1");
+        // OK gives the same load back (an update of the same one).
+        let Some(Command::UpdateLoad { kind, .. }) = again.command(doc.project(), &study).unwrap()
+        else {
+            panic!("no update");
+        };
+        assert_eq!(kind, load.kind);
+    }
+
+    #[test]
+    fn only_pressure_and_force_per_area_take_a_formula() {
+        assert!(!LoadChoice::Force.takes_formula());
+        assert!(LoadChoice::Pressure.takes_formula());
+        assert!(LoadChoice::ForcePerArea.takes_formula());
+        assert_eq!(LoadChoice::ForcePerArea.title(), "Force per area");
     }
 }

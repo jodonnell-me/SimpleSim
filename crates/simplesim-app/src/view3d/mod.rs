@@ -28,6 +28,7 @@ pub mod glide;
 mod glide_tests;
 pub mod iso;
 pub mod parts;
+pub mod preview;
 pub mod render;
 pub mod scene;
 pub mod section2d;
@@ -131,6 +132,9 @@ pub struct ViewState {
     pub section: SectionPlane,
     /// Faces drawn as selected (a stronger blue). The editors set this.
     pub selected_faces: BTreeSet<FaceId>,
+    /// While a Pressure or Force per area editor holds a formula: the picked faces or
+    /// edges, coloured by it. The editors set this each frame; never saved.
+    pub preview: Option<preview::LoadPreview>,
     /// How far from the view's left edge the work tree overlay reaches (points); the axis
     /// triad is drawn right of it. 0 when nothing covers the left edge.
     pub triad_inset: f32,
@@ -224,6 +228,7 @@ impl ViewState {
                 flip: false,
             },
             selected_faces: BTreeSet::new(),
+            preview: None,
             triad_inset: 0.0,
             hover_face: None,
             menu_face: None,
@@ -530,6 +535,7 @@ impl ViewState {
     /// frames the new part. Keeps the display switches (symbols, style).
     pub fn reset(&mut self) {
         self.selected_faces.clear();
+        self.preview = None;
         self.hover_face = None;
         self.hidden_faces.clear();
         self.menu_face = None;

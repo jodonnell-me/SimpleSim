@@ -260,25 +260,36 @@ impl PartDisplay {
         tint: impl Fn(FaceId) -> [f32; 4],
         hidden: &BTreeSet<FaceId>,
     ) -> Vec<Vertex> {
+        self.vertices_at(|face, _| tint(face), hidden)
+    }
+
+    /// Like [`Self::vertices_except`], but the overlay colour is asked for each corner
+    /// of a triangle: `tint(face, position)`. A load by equation is previewed this way,
+    /// the colour following the formula across the face.
+    pub fn vertices_at(
+        &self,
+        tint: impl Fn(FaceId, [f32; 3]) -> [f32; 4],
+        hidden: &BTreeSet<FaceId>,
+    ) -> Vec<Vertex> {
         let mut out = Vec::with_capacity(self.mesh.triangles.len() * 3);
         for (i, t) in self.mesh.triangles.iter().enumerate() {
             let face = self.mesh.triangle_faces.get(i).copied();
             if face.is_some_and(|f| hidden.contains(&f)) {
                 continue;
             }
-            let tint = face.map_or(NO_TINT, &tint);
             for &v in t {
                 let n = self.mesh.normals.get(v as usize).map_or(Vec3::Z, to_vec3);
+                let pos = self
+                    .pos
+                    .get(v as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO)
+                    .to_array();
                 out.push(Vertex {
-                    pos: self
-                        .pos
-                        .get(v as usize)
-                        .copied()
-                        .unwrap_or(Vec3::ZERO)
-                        .to_array(),
+                    pos,
                     normal: n.to_array(),
                     value: 0.0,
-                    tint,
+                    tint: face.map_or(NO_TINT, |f| tint(f, pos)),
                 });
             }
         }

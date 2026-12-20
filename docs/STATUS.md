@@ -55,10 +55,22 @@ heading has 4 points of room above it (`study_manager::show`). Tests: `layout/to
 a margin (the cut shows only with the real window's layout), not the cut itself.
 
 **Next: M9 — Release 1.0** (polish pass, performance pass, autosave and crash recovery
-verified, portable Windows zip, tag v1.0). Before building, ask the owner multiple-choice
-questions and record them in docs/OPEN_QUESTIONS.md. Performance note from the owner's question
+verified, portable Windows zip; this milestone ends with a 0.9.0 test release, and the v1.0 tag
+comes later, after the owner's fixes). GitHub milestone "M9 Release 1.0" (number 6). Owner
+decisions 2026-12-19 (open question 12, `docs/UI.md` "M9"): polish = menus and hover texts,
+result extras (negative hot spots, 2D iso lines, moment balance check), 3D view details (pins
+under the section, mesh lines and cap on the cut face, 2D symmetry axis); citations wait.
+Performance: everyday models (up to ~500 000 unknowns) faster, best effort, on one core, results
+unchanged; no multi-core changes; no change for very big models. Zip: as now plus "Read me
+first.txt", release notes, Gmsh source inside, `THIRD-PARTY-LICENSES.txt` (made by a script) and
+an update script that asks "newest release or latest build" each time. Settings stay in
+`%APPDATA%\SimpleSim`. Recovery verified by automated tests plus a hand-check list (never-saved
+and saved projects; "Don't restore", clean close, no changes → no copy). About window in Help
+plus the version in the title bar. User-first README and plain-English release notes. Release
+0.9.0 first, then stop: the owner tries it and expects many things to work on after 0.9.0, so
+1.0.0 is not prepared now; it follows the owner's list of fixes. Performance note
 (2026-12-19): the solve (sparse Cholesky, faer) already uses all cores; meshing (Gmsh), building
-the equations and stress recovery use one core — candidates for the M9 performance pass.
+the equations and stress recovery use one core and stay so for 1.0 (owner decision).
 
 M8 #235 (stress component and displacement X/Y/Z plots): nine new `results::Plot` variants
 (`StressX|Y|Z`, `StressXY|YZ|ZX`, `DisplacementX|Y|Z`), listed in `Plot::ALL` (now 37). Values come

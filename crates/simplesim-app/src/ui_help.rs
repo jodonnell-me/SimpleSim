@@ -270,6 +270,21 @@ pub const TABLE: &[UiInfo] = &[
         Some("loads"),
     ),
     e(
+        "action.add-force-per-area",
+        "Force per area: a force spread over the faces. It can change with position, for example 0.1 + 0.02*z.",
+        Some("loads"),
+    ),
+    e(
+        "action.add-centrifugal",
+        "Centrifugal load: the whole part spinning about an axis. Give the speed in rpm.",
+        Some("loads"),
+    ),
+    e(
+        "action.add-cylindrical",
+        "Cylindrical fixture: hold a round face in or along its radial, round and axial directions. 3D only.",
+        Some("supports"),
+    ),
+    e(
         "action.add-gravity",
         "Gravity: the weight of the whole part.",
         Some("loads"),
@@ -827,6 +842,9 @@ pub fn action_id(action: Action) -> UiId {
         Action::AddElastic => "action.add-elastic",
         Action::AddForce => "action.add-force",
         Action::AddPressure => "action.add-pressure",
+        Action::AddForcePerArea => "action.add-force-per-area",
+        Action::AddCentrifugal => "action.add-centrifugal",
+        Action::AddCylindrical => "action.add-cylindrical",
         Action::AddGravity => "action.add-gravity",
         Action::AddTorque => "action.add-torque",
         Action::AddBearing => "action.add-bearing",

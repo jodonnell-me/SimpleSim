@@ -22,6 +22,12 @@ pub enum Action {
     AddForce,
     /// Add a pressure load.
     AddPressure,
+    /// Add a force per area load (a force spread over the faces; may change with position).
+    AddForcePerArea,
+    /// Add a centrifugal load: the whole part spinning about an axis (3D).
+    AddCentrifugal,
+    /// Add a cylindrical fixture: a round face held radially, round and along its axis (3D).
+    AddCylindrical,
     /// Add gravity on the whole part.
     AddGravity,
     /// Add a torque (3D).
@@ -95,6 +101,9 @@ impl Action {
             Self::AddRemote => "Remote load / mass",
             Self::AddForce => "Force",
             Self::AddPressure => "Pressure",
+            Self::AddForcePerArea => "Force per area",
+            Self::AddCentrifugal => "Centrifugal load",
+            Self::AddCylindrical => "Cylindrical fixture",
             Self::AddGravity => "Gravity",
             Self::Mesh => "Mesh",
             Self::FaceGroup => "Face group",
@@ -140,7 +149,7 @@ impl Action {
     }
 
     /// True for the actions that Simple mode hides: hinge, prescribed displacement, elastic
-    /// support, torque, bearing, remote load, and the advanced plots (see
+    /// support, cylindrical fixture, torque, bearing, remote load, and the advanced plots (see
     /// [`Plot::is_advanced`](crate::results::Plot::is_advanced)). Advanced mode shows
     /// everything. Every menu (toolbar, shortcut box, command search) asks this one
     /// function, so a new entry cannot be forgotten in one place.
@@ -152,6 +161,7 @@ impl Action {
                 Self::AddHinge
                     | Self::AddDisplacement
                     | Self::AddElastic
+                    | Self::AddCylindrical
                     | Self::AddTorque
                     | Self::AddBearing
                     | Self::AddRemote
@@ -182,6 +192,7 @@ mod tests {
             Action::AddHinge,
             Action::AddDisplacement,
             Action::AddElastic,
+            Action::AddCylindrical,
             Action::AddTorque,
             Action::AddBearing,
             Action::AddRemote,
@@ -197,6 +208,8 @@ mod tests {
             Action::AddRoller,
             Action::AddForce,
             Action::AddPressure,
+            Action::AddForcePerArea,
+            Action::AddCentrifugal,
             Action::AddGravity,
             Action::Mesh,
             Action::FaceGroup,

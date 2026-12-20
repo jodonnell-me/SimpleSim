@@ -3,6 +3,19 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Editors for load by equation, the centrifugal load and the cylindrical fixture (#304).**
+  The Pressure editor and the new **Force per area** (in the Load menu) take a **formula**
+  such as `0.1 + 0.02*z` as well as a number, in 3D and 2D. A typing mistake shows at once
+  under the box ("Unknown name 'q'. Use x, y, z or r. (character 7)"), with the smallest and
+  largest value on the picked faces or edges, and the picked faces or edges are coloured by
+  the formula while the editor is open. In Advanced mode a drop-down chooses the axes the
+  formula uses (global, or a coordinate system). The new **Centrifugal load** (Load menu,
+  Simple mode, 3D) takes the speed in rpm (rad/s shown beside it) and the axis from a round
+  face or round edge, or global X, Y or Z; the angular acceleration is Advanced only. The new
+  **Cylindrical fixture** (Fixture menu, Advanced mode, 3D) holds a round face radially,
+  round the axis and along the axis, each Free, Fixed or a set movement. Each has its own
+  icon in the menus and the work tree, a symbol in the 3D view, and tooltips. Until the
+  solver learns these kinds (#300, #301) a run stops with a plain message, as before.
 - **0.9.2 file format 7 (#299).** Projects can now hold the set-up for the 0.9.2 features:
   your own coordinate systems (made from three points, a face and an edge, or a typed origin
   and angles), a pressure or a new "force per area" load whose size is an equation of the

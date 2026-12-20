@@ -105,6 +105,8 @@ pub struct Marks<'a> {
     pub selected: Option<&'a BTreeSet<EdgeId>>,
     /// Leave the inside of the shape unpainted (result colours are drawn there).
     pub clear: bool,
+    /// A load by equation being set up: its edges are coloured by the formula.
+    pub preview: Option<&'a super::preview::LoadPreview>,
 }
 
 const SELECTED: Color32 = Color32::from_rgb(235, 120, 20);
@@ -179,9 +181,42 @@ pub fn draw_flat(
             Stroke::new(1.5, line)
         };
         painter.add(Shape::line(screen, stroke));
+        if let Some(preview) = marks.preview.filter(|p| p.edges.contains(&edge.id)) {
+            draw_preview_edge(painter, &proj, points, preview);
+        }
     }
     if computed.axis.is_some() {
         draw_axis(painter, &proj, computed);
+    }
+}
+
+/// An edge of a load by equation, drawn heavy in the colours of the formula, piece by
+/// piece along the edge.
+fn draw_preview_edge(
+    painter: &Painter,
+    proj: &Projector,
+    points: &[[f64; 3]],
+    preview: &super::preview::LoadPreview,
+) {
+    for pair in points.windows(2) {
+        let (Some((a, _)), Some((b, _))) = (
+            proj.project(to_vec3(pair[0])),
+            proj.project(to_vec3(pair[1])),
+        ) else {
+            continue;
+        };
+        let mid = [
+            ((pair[0][0] + pair[1][0]) * 0.5) as f32,
+            ((pair[0][1] + pair[1][1]) * 0.5) as f32,
+            ((pair[0][2] + pair[1][2]) * 0.5) as f32,
+        ];
+        let [r, g, b_] = preview.rgb_at(mid);
+        let color = Color32::from_rgb(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b_ * 255.0).round() as u8,
+        );
+        painter.line_segment([a, b], Stroke::new(5.0, color));
     }
 }
 

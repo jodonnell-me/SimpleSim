@@ -108,6 +108,57 @@ report. App: only placeholders (icons reuse hinge/pressure/torque; summaries; no
 opens for the new kinds, an equation pressure, or a force/movement along a local system, so
 the existing editors never save them back as something else); editors are #303/#304.
 
+**0.9.2 load and fixture editors (#304).** App only (no core change; no file-format change).
+- `editors/magnitude.rs`: the formula box shared by pressure and force per area, 3D and 2D.
+  `read(text) -> Result<Typed::{Number, Equation}, String>` (plain message plus
+  "(character N)"), `magnitude(text, system, units, quantity, what) -> Result<Magnitude, String>`
+  (a fixed 0 is refused, a formula is not), `text_of`, `varies`, `range_of(&CompiledMagnitude,
+  points) -> RangeNote = Result<Range { min, max, bad }, RangeProblem>`, `range_text`, `color_of`
+  (Viridis), `box_label`, `draw_box`, `system_choice` (the coordinate-system drop-down;
+  `shows_system_choice(mode)` is Advanced only; in Simple mode a formula keeps its stored
+  system and says so). A formula is always MPa with x, y, z in mm, whatever the display units
+  (its text is stored as typed); plain numbers still use the display units.
+- `editors/load.rs`: `LoadChoice::ForcePerArea` (+ `title()`, `base_name()`, `takes_formula()`);
+  `LoadEditor` gains `system`, `direction_system`, `range` (no longer `Eq`); force per area is
+  "into the face" (`AreaDirection::Normal`) or X/Y/Z (`Vector`, optional system). Same for the
+  2D `EdgeLoadEditor` (`editors/edges.rs`; direction along u/v of the section; a force per area
+  along a local system has no 2D editor yet, so it does not open). `Editor::draw` and
+  `EdgeEditor::draw` take the mode.
+- `editors/centrifugal.rs`: `CentrifugalEditor` (rpm, `SpinChoice::{Picked, X, Y, Z}`, picked
+  round face or CAD edge through the same edge reader as the fixed support
+  (`Editor::edge_picks`), angular acceleration box Advanced only, `kept: Option<SpinAxis>` for a
+  stored coordinate-system or typed-line axis so editing never changes it). `Target::Body`.
+  3D only.
+- `editors/cylindrical.rs`: `CylindricalEditor` (faces or face group; three `MoveRow`s Free /
+  Fixed / Move by; radial and axial in display length, round the axis in degrees). New default
+  radial Fixed, others Free. Round faces on one axis are checked as the core does.
+- `editors/preview.rs` + `view3d/preview.rs`: colour preview. Each frame `editors::frame` calls
+  `preview::update`, which works out the range of a formula on the picked faces (corners of the
+  display triangles) or edges (ends and middles of the section edges), caches it
+  (`Setup::preview`), tells the editor (`range`) and sets `ViewState::preview` (`LoadPreview`).
+  3D: `PartDisplay::vertices_at` gives each triangle corner its colour; 2D:
+  `section2d::Marks::preview` draws the edges in colour piece by piece. Nothing is saved.
+- Actions `AddForcePerArea` (Simple), `AddCentrifugal` (Simple, 3D only), `AddCylindrical`
+  (Advanced, 3D only); `kind_icons::{FORCE_PER_AREA (wave-sawtooth), CENTRIFUGAL (fan),
+  CYLINDRICAL (cylinder)}`; tooltips in `ui_help` (+ `more.rs` for the editor fields); help pages
+  Loads and Supports (both were at the 400-word limit, so the details are in the new help page
+  "Formulas", id `formulas`; `help::PAGES` has 23 pages). The Simple-mode menu tests in
+  `simple_mode.rs` now list Force per area and Centrifugal load (Simple) and Cylindrical fixture
+  (Advanced). `THREE_D_ITEMS` lists the two new 3D-only buttons.
+- Symbols (`view3d/symbols.rs`): `SymbolKind::{Centrifugal, CylinderRadial, CylinderRound,
+  CylinderAxial}` and `Symbol::sign`. Centrifugal: dashed axis and a purple curved arrow
+  at the middle of the part, turning the way the speed turns, label "3000 rpm". Cylindrical:
+  green cones for a held direction, arrows for a given movement; a free direction draws
+  nothing; one label lists the given movements. Force per area reuses the pressure and force
+  arrows (a formula is drawn as a positive value).
+- Screenshot hooks `SIMPLESIM_EDITOR=pressure-equation|centrifugal|cylindrical` ->
+  `docs/screenshots/0.9.2-load-equation.png`, `0.9.2-centrifugal.png`,
+  `0.9.2-cylindrical-fixture.png`.
+- Open: until #300/#301 merge a run with these kinds stops with the plain message of
+  `run::not_solved_yet`. Centrifugal is 3D only here (the spec does not say 2D). A formula
+  in a non-metric project is MPa; if the owner wants the formula in display units that needs a
+  decision (it would change what the stored text means).
+
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
 the solved fields). Core module `simplesim_core::error_estimate`: `ErrorEstimate {

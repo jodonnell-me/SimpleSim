@@ -8,6 +8,7 @@ use egui_wgpu::wgpu;
 use glam::{Vec2, Vec3};
 use simplesim_core::{FaceId, PartId};
 
+use super::preview::LoadPreview;
 use super::render::{ContourParams, Renderer, Uniforms};
 use super::scene::{
     HOVER_TINT, NO_TINT, PartDisplay, ResultsSurface, SELECTED_TINT, wireframe_fill,
@@ -45,6 +46,7 @@ struct SceneKey {
     results_rev: u64,
     deformed: bool,
     scale_bits: u64,
+    preview: Option<LoadPreview>,
 }
 
 /// The section plane as last cut into the results surface (axis, flip, offset bits).
@@ -114,6 +116,7 @@ impl ViewState {
             results_rev: self.results_revision(),
             deformed: self.drawn_scale().is_some(),
             scale_bits: self.drawn_scale().unwrap_or(0.0).to_bits(),
+            preview: self.preview.clone(),
         };
         let cut_key: CutKey = self
             .results
@@ -154,9 +157,12 @@ impl ViewState {
                 if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
-                    tris = part.vertices_except(
-                        |f| {
-                            if selected.contains(&f) {
+                    let preview = self.preview.as_ref();
+                    tris = part.vertices_at(
+                        |f, pos| {
+                            if let Some(p) = preview.filter(|p| p.faces.contains(&f)) {
+                                p.tint_at(pos)
+                            } else if selected.contains(&f) {
                                 SELECTED_TINT
                             } else if hover == Some(f) {
                                 HOVER_TINT

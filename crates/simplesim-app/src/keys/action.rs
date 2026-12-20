@@ -83,7 +83,7 @@ pub const FIXED_CONTROLS: &[(&str, &str)] = &[
 ];
 
 /// The toolbar commands that are not plots, in toolbar order.
-const TOOLS: [Action; 27] = [
+const TOOLS: [Action; 30] = [
     Action::ImportPart,
     Action::NewStudy3d,
     Action::NewStudyPlaneStress,
@@ -95,8 +95,11 @@ const TOOLS: [Action; 27] = [
     Action::AddHinge,
     Action::AddDisplacement,
     Action::AddElastic,
+    Action::AddCylindrical,
     Action::AddForce,
     Action::AddPressure,
+    Action::AddForcePerArea,
+    Action::AddCentrifugal,
     Action::AddGravity,
     Action::AddTorque,
     Action::AddBearing,

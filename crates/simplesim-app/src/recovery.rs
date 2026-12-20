@@ -22,6 +22,23 @@ use crate::document::Document;
 /// How often a project with unsaved changes is autosaved.
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
 
+/// Test-only override of the autosave interval, in seconds (for example `1` or `0.5`).
+/// When it is not set, or is not a number above zero, the interval is two minutes.
+pub const INTERVAL_ENV: &str = "SIMPLESIM_AUTOSAVE_SECONDS";
+
+/// The autosave interval: [`AUTOSAVE_INTERVAL`], unless [`INTERVAL_ENV`] sets another one.
+pub fn configured_interval() -> Duration {
+    interval_from(std::env::var(INTERVAL_ENV).ok().as_deref())
+}
+
+/// The interval for the text of [`INTERVAL_ENV`] (`None` when it is not set).
+fn interval_from(text: Option<&str>) -> Duration {
+    text.and_then(|t| t.trim().parse::<f64>().ok())
+        .filter(|secs| secs.is_finite() && *secs > 0.0 && *secs <= 86_400.0)
+        .map(Duration::from_secs_f64)
+        .unwrap_or(AUTOSAVE_INTERVAL)
+}
+
 /// Name of the recovery folder inside the settings folder.
 const FOLDER: &str = "recovery";
 
@@ -67,6 +84,12 @@ pub fn recovery_file_name(project_name: &str, key: &str) -> String {
         safe
     };
     format!("{safe}-{:016x}.ssim", hash64(key))
+}
+
+/// `Name-<hash>.ssim` as `Name-<hash>-<number>.ssim`.
+fn numbered(base: &str, number: u32) -> String {
+    let stem = base.strip_suffix(".ssim").unwrap_or(base);
+    format!("{stem}-{number}.ssim")
 }
 
 /// The project name part of a recovery file name (the name without the hash).
@@ -140,9 +163,9 @@ impl Recovery {
         }
     }
 
-    /// Autosave in the settings folder every two minutes.
+    /// Autosave in the settings folder every two minutes (see [`INTERVAL_ENV`]).
     pub fn at_default_location() -> Self {
-        Self::new(default_dir(), AUTOSAVE_INTERVAL)
+        Self::new(default_dir(), configured_interval())
     }
 
     /// No autosave at all.
@@ -209,7 +232,15 @@ impl Recovery {
             Some(path) => path.to_string_lossy().into_owned(),
             None => self.token.clone(),
         };
-        let path = dir.join(recovery_file_name(&doc.project().name, &key));
+        let base = recovery_file_name(&doc.project().name, &key);
+        // A copy this session did not write is still waiting for an answer from a crash
+        // (Restore, Discard or Later). Never write over it: use a numbered name.
+        let mut path = dir.join(&base);
+        let mut number = 2;
+        while path.exists() && self.written.as_deref() != Some(path.as_path()) {
+            path = dir.join(numbered(&base, number));
+            number += 1;
+        }
         fs::create_dir_all(&dir).map_err(|e| {
             format!(
                 "Could not autosave: the folder '{}' could not be made ({e}).",
@@ -302,8 +333,14 @@ pub fn find(dir: &Path) -> Vec<Found> {
         .map(|path| {
             let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok();
             let project = file::open(&path).map(Box::new).map_err(|e| e.to_string());
+            // The project's own name reads better than the file name, where "(" and ")"
+            // were replaced by "_".
+            let name = match &project {
+                Ok(p) if !p.name.trim().is_empty() => p.name.clone(),
+                _ => name_from_file(&path),
+            };
             Found {
-                name: name_from_file(&path),
+                name,
                 path,
                 saved_at,
                 project,
@@ -494,6 +531,86 @@ mod tests {
             question.starts_with("SimpleSim closed unexpectedly. Restore your work"),
             "{question}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_interval_is_two_minutes_unless_a_test_sets_it() {
+        assert_eq!(interval_from(None), AUTOSAVE_INTERVAL);
+        assert_eq!(interval_from(Some("abc")), AUTOSAVE_INTERVAL);
+        assert_eq!(interval_from(Some("0")), AUTOSAVE_INTERVAL);
+        assert_eq!(interval_from(Some("-3")), AUTOSAVE_INTERVAL);
+        assert_eq!(interval_from(Some("NaN")), AUTOSAVE_INTERVAL);
+        assert_eq!(interval_from(Some("0.5")), Duration::from_millis(500));
+        assert_eq!(interval_from(Some(" 2 ")), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_new_copy_never_overwrites_a_copy_that_waits_for_an_answer() {
+        let dir = test_dir("no-overwrite");
+        fs::create_dir_all(&dir).unwrap();
+        // The same saved project (same file) in two sessions has the same copy name.
+        let file = dir.join("My part.ssim");
+        // Same project name (so the same copy name), different content.
+        let edited = |study: &str| {
+            let mut doc = Document::new();
+            doc.save_to(&file).unwrap();
+            doc.apply(Command::NewStudy {
+                name: study.into(),
+                dimension: simplesim_core::Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+            doc
+        };
+        let copies = dir.join("copies");
+        // A crash leaves a copy.
+        {
+            let mut rec = Recovery::new(Some(copies.clone()), Duration::from_secs(1));
+            rec.request_write();
+            assert!(rec.check(&edited("Crashed study"), Instant::now()).unwrap());
+        }
+        let old = find(&copies);
+        assert_eq!(old.len(), 1);
+        let old_bytes = fs::read(&old[0].path).unwrap();
+        // The next session opens the same file and edits it; the old copy is unanswered.
+        let mut rec = Recovery::new(Some(copies.clone()), Duration::from_secs(1));
+        let doc = edited("New study");
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        assert_eq!(
+            fs::read(&old[0].path).unwrap(),
+            old_bytes,
+            "old copy intact"
+        );
+        assert_eq!(find(&copies).len(), 2);
+        // Further autosaves replace only the new copy.
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        assert_eq!(find(&copies).len(), 2);
+        // Discarding the old copy leaves the new one; a clean close removes the new one.
+        discard(&old[0].path).unwrap();
+        assert_eq!(find(&copies).len(), 1);
+        rec.close();
+        assert_eq!(find(&copies).len(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_question_uses_the_project_name_with_brackets_intact() {
+        let dir = test_dir("brackets");
+        let mut rec = Recovery::new(Some(dir.clone()), Duration::from_secs(1));
+        let mut doc = Document::new();
+        doc.apply(Command::SetProjectName {
+            name: "Plate with a hole (flat)".into(),
+        })
+        .unwrap();
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        let found = find(&dir);
+        assert_eq!(found[0].name, "Plate with a hole (flat)");
+        assert!(found[0].question(SystemTime::now()).contains("(flat)"));
         let _ = fs::remove_dir_all(&dir);
     }
 

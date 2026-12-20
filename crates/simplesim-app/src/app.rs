@@ -165,14 +165,20 @@ impl SimpleSimApp {
         let mut app = Self::with_settings(settings);
         app.setup.user_library = crate::user_materials::UserLibrary::load_default();
         app.render_state = cc.wgpu_render_state.clone();
-        app.recovery = crate::recovery::Recovery::at_default_location();
-        app.recovered = crate::recovery::find_default();
+        app.start_recovery();
         if let Some(path) = startup {
             app.open_path(&path);
         }
         crate::tour::start_from_env(&mut app);
         app.start_agent_server(Some(cc.egui_ctx.clone()));
         app
+    }
+
+    /// Turns autosave on in the settings folder and looks for copies a crash left behind
+    /// (they are offered for restoring). Called once at start.
+    pub fn start_recovery(&mut self) {
+        self.recovery = crate::recovery::Recovery::at_default_location();
+        self.recovered = crate::recovery::find_default();
     }
 
     /// An app with a new, empty project and the given settings (no window needed).
@@ -435,13 +441,14 @@ impl SimpleSimApp {
     }
 
     /// Writes the recovery copy when it is due, and asks again soon while there are
-    /// unsaved changes (the window sleeps when nothing happens).
-    fn autosave(&mut self, ctx: &egui::Context) {
+    /// unsaved changes (the window sleeps when nothing happens). Called once per frame.
+    pub fn autosave(&mut self, ctx: &egui::Context) {
         if let Err(message) = self.recovery.check(&self.doc, std::time::Instant::now()) {
             self.status_note = message;
         }
         if self.doc.is_modified() {
-            ctx.request_repaint_after(std::time::Duration::from_secs(15));
+            let wait = std::time::Duration::from_secs(15).min(self.recovery.interval());
+            ctx.request_repaint_after(wait);
         }
     }
 

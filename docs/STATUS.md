@@ -3,6 +3,17 @@
 _Last updated: 2026-12-20_
 
 ## Now
+**Recovery verified (#248).** `crates/simplesim-app/tests/recovery_process.rs`: the test program
+starts itself as a child that runs `SimpleSimApp` (no window) and is killed (`Child::kill`);
+cases: never saved, saved (user file bytes and mtime unchanged), Discard, Later, normal close
+(`eframe::App::on_exit`), save, no changes. Runs on Windows and Linux in CI; the real window is
+covered only by the hand-check list `docs/RECOVERY_CHECKS.md` (walked on Linux under Xvfb). New
+API: `SimpleSimApp::start_recovery`, `SimpleSimApp::autosave` (now `pub`),
+`recovery::configured_interval`; test-only env `SIMPLESIM_SETTINGS_DIR` (moves the settings
+folder) and `SIMPLESIM_AUTOSAVE_SECONDS`. Fix: the restore question uses the project name.
+Autosave never writes over a copy it did not write itself (numbered name `…-<hash>-2.ssim`).
+Open: a restored project shows as "Untitled*" in the title.
+
 **M8 — Examples and help is done** (version 0.8.0). The owner makes the git tag `v0.8.0` on
 the GitHub Releases page (and `v0.7.0` … `v0.3.1` if still missing); the Release workflow then
 builds the Windows download (now with the `examples` folder).
@@ -630,6 +641,17 @@ Known follow-ups (not blocking):
   are done, see "M9 #246" below.)
 
 ## Done
+- **Portable zip (#249).** `scripts/package.ps1` (params `-GmshVersion`, `-GmshSource`) now adds
+  `Read me first.txt`, `Update SimpleSim.cmd` and `update.ps1` (from `packaging/`),
+  `RELEASE-NOTES.md` (stub until #251), `THIRD-PARTY-LICENSES.txt` (only a warning while the file
+  is missing; make it required once #250 has merged: add it to `$required` in `package.ps1` and
+  `$files` in `scripts/smoke-zip.ps1`) and `gmsh\gmsh-<ver>-source.tgz` (downloaded from
+  gmsh.info into `dist\`, also attached to the release). It fails on a missing required file.
+  `scripts/smoke-zip.ps1` unzips into a new folder and checks files, `--version` of all three
+  programs, `simplesim-cli gmsh`, a solve of `plate-2d.ssim`, STEP import, a `--screenshot --run`
+  picture, `update.ps1` parse, the choice prompt (piped input, `-DryRun`) and a real replace with
+  `-FromFile`. Run by `.github/workflows/package.yml` (pull requests touching packaging) and by
+  `latest.yml` and `release.yml` (same script). The repo-root `Update SimpleSim.cmd` is unchanged.
 - M7 — AI assistant (0.7.0): M7 was GitHub milestone "M7 AI assistant": issues #189–#196, #204, #205; PRs #188, #197–#203,
   #206–#211 (and the release PR). Owner decisions (open question 10, `docs/UI.md` "M7", mock-ups
   `docs/ui/m7-*-mockup.png`): bridge program + private local pipe, no network port; the AI reads

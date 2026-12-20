@@ -50,11 +50,22 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
 shortcut box's default second key, so the old habit still works).
 
+**0.9.1 Study manager fold (#274).** New module `layout::study_fold`: `Summary::of(columns, active)` (count, active study number/name/results mark, `needs_rerun`) and `text()`; `fold_button` (caret at the left of the Studies heading, hover names the current key from the binding table), `folded_bar` (click to unfold). The folded manager is drawn in a separate bottom panel id (`study_manager_folded`, fixed `BAR_HEIGHT`) so the saved open height is not disturbed. Fold state is `SimpleSimApp::study_manager_folded` (not saved), toggled by `toggle_study_manager()` (key M from #278). Picture `docs/screenshots/0.9.1-studies-folded.png` (hook `SIMPLESIM_STUDIES=folded`).
+
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 
 **0.9.1 Triad and plot buttons (#271).** `view3d::widget::triad_origin(rect, inset)` puts the triad `inset + 50` pt from the left edge; `ViewState::triad_inset` is set each frame from `layout::work_tree::right_inset(app)` (gap + current overlay width + frame, so folded, unfolded and editor/Measure open are all right; Compare panes keep inset 0). New `results::plot_buttons`: `step_plot(app, forward)` is the one code path for the arrow keys (`keys::dispatch`) and the ◀ ▶ buttons (single view: `ResultsPanel::step`; Compare: new `CompareState::step_plot`, same `cycle_order`, over the plots every ticked study has); `show` draws the pair right-aligned under the colour bar, hover text from `bindings.label_for(PreviousPlot/NextPlot)`. The colour bar now uses `legend::bar_area(area)` (a `BUTTON_STRIP` of 30 pt freed at the bottom) in the window and in Compare; exported pictures keep their old place. Screenshot: `SIMPLESIM_RESULTS_TAB=buttons` (with `--run`) also draws the tree, triad and buttons; picture `docs/screenshots/0.9.1-legend-buttons.png`.
 
 **0.9.1 Top row and tree fold (#269).** The quick-access row shows `layout::quick_access::title_text` (file name plus `*`, no version; `document::window_title` still has it). `TreeStyle` and the `tree_style` setting are removed (old saved files still load: unknown fields are ignored; test in `settings.rs`). `layout::work_tree::overlay` is the only tree; a caret in its header and a `FOLDED_WIDTH` (18 pt) strip with a caret read and toggle `SimpleSimApp::work_tree_folded` through `toggle_work_tree()` (key T is in the binding table). An open editor or Measure always shows the full width. Screenshot hook `SIMPLESIM_TREE=folded|open` (`screenshot_tree.rs`); pictures `docs/screenshots/0.9.1-tree-folded.png` and `0.9.1-tree-open.png`.
+**0.9.1 View cube stickers (#272).** Face names on the corner cube and the Space popup are
+printed on the faces (`view_cube_sticker.rs`): the name's glyph mesh is carried onto the face
+by the cube's own parallel projection, so it is the exact projected sticker, never mirrored on
+a visible face. Fades between cos 0.5 and 0.15 (face normal · view), hidden below 0.15.
+One font size for all six names, laid out at the final on-screen size so the widest fills 72 %
+of the face width (crisp at any pixels-per-point), with a slight faux-bold second copy.
+Picking and camera code unchanged. Screenshot hook `SIMPLESIM_CUBE=stickers` (drawn at two
+pixels per point through the new `screenshot::draw_overlay_scaled`); picture
+`docs/screenshots/0.9.1-cube-stickers.png`.
 
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`

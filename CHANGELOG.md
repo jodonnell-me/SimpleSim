@@ -11,6 +11,10 @@ All notable user-visible changes. Newest first.
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to
   a narrow strip at the left edge, and the strip brings it back (key T).
+- **Study manager folds to a summary bar (#274).** A small down-arrow at the left of the
+  "Studies" heading folds the manager to a thin bar such as "Studies (3) - Active: 2 Bracket
+  heavy load" with the active study's status mark, plus an amber mark when any study needs a
+  re-run. Click the bar (or press M) to bring it back. The fold is not saved.
 - **One table for every key and mouse control.** All keys now come from one list (the Settings
   tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
   manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**
@@ -19,6 +23,12 @@ All notable user-visible changes. Newest first.
   be pressed exactly (Shift+S still opens the shortcut box, as a second key). Ctrl+right-drag
   no longer turns the view (right-drag and middle-drag still do).
 - **Materials tab: alternating category backgrounds (#277).** Each starter-material category (Steel, Aluminium, ...) now sits on its own grey band, alternating light and dark grey, so it is clear where a category starts and ends. Text stays easy to read in light and dark mode.
+- **View cube names are printed on the faces like stickers** (issue #272). On the corner cube
+  and the Space popup cube, "Front", "Top" and the other names now lie on their faces: they
+  tilt, turn and shrink with the face as the cube turns, instead of floating flat on top. A
+  name fades out as its face turns edge-on and is gone when the face is nearly edge-on. The
+  names are larger (the longest fills about three quarters of its face), sharper and darker
+  than before. Picture: `docs/screenshots/0.9.1-cube-stickers.png`.
 - **Results tab: four fixed plots and folding groups (#276).** Von Mises, Total displacement,
   Factor of safety (with the Safety criterion) and Mesh quality are always listed first and
   ticked at first, in both modes; the cycle runs in that order. Mesh quality now shows in

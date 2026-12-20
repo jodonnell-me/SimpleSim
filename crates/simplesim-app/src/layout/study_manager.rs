@@ -398,6 +398,13 @@ fn draw_cell(
     if let Some(t) = tint {
         painter.rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), 0.0, t);
     }
+    if let Some(strength) = crate::layout::tree_clicks::cell_flash(ui.ctx(), col.id, cell.kind) {
+        painter.rect_filled(
+            rect.shrink2(Vec2::new(0.0, 1.0)),
+            0.0,
+            crate::layout::tree_clicks::flash_colour(strength),
+        );
+    }
     if let Some(c) = outline {
         painter.rect_stroke(
             rect.shrink2(Vec2::new(0.0, 1.0)),

@@ -251,6 +251,8 @@ impl SimpleSimApp {
     /// says it is not connected yet.
     pub fn handle_pending_action(&mut self) {
         if let Some(action) = self.pending_action.take() {
+            // Every route (toolbar, key, S box) ends here, so this is where "used" counts.
+            self.shortcut_box.recent.record(action);
             match action {
                 Action::Run
                 | Action::Stop

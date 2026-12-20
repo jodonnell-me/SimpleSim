@@ -96,6 +96,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if let Some(shape) = &shape {
         crate::view3d::section2d::apply_fit(&mut app.view, area, shape);
     }
+    app.view.triad_inset = work_tree::right_inset(app);
     let response = widget::show(&mut app.view, ui, app.render_state.as_ref(), area, &input);
     if let Some(shape) = &shape {
         flat_view(app, ui, &response, area, shape);
@@ -120,6 +121,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
     crate::results::draw_overlays(app, ui, area);
+    if crate::results::legend_rect(app, ui, area).is_some() {
+        crate::results::plot_buttons::show(app, ui, area);
+    }
     if let Some(rect) = crate::results::legend_rect(app, ui, area) {
         // Right-click the colour bar: "Ask AI about this".
         let legend = ui.interact(

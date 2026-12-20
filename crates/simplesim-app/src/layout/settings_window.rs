@@ -26,6 +26,15 @@ pub(crate) fn select_keys_tab(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("simplesim_settings_tab"), Tab::Keys));
 }
 
+/// True while the "Keys and mouse" tab is on screen (a key button may wait for a key only
+/// then).
+pub(crate) fn keys_tab_visible(app: &SimpleSimApp, ctx: &Context) -> bool {
+    let tab = ctx
+        .data(|d| d.get_temp::<Tab>(Id::unique("simplesim_settings_tab")))
+        .unwrap_or_default();
+    app.settings_open && tab == Tab::Keys
+}
+
 /// Draws the window while `app.settings_open` is true.
 pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     if !app.settings_open {
@@ -33,11 +42,13 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     }
     let tab_id = Id::unique("simplesim_settings_tab");
     let mut tab = ctx.data(|d| d.get_temp::<Tab>(tab_id)).unwrap_or_default();
+    let height = (ctx.content_rect().height() - 60.0).clamp(240.0, 640.0);
     let mut open = true;
     Window::new("Settings")
         .open(&mut open)
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
+        .default_size(egui::vec2(640.0, height))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut tab, Tab::General, GENERAL_TAB);

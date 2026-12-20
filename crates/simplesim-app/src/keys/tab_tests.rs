@@ -2,7 +2,7 @@
 
 use egui::{Event, Key, Modifiers};
 
-use super::capture::{KeysTabState, capture_events, matches, rows};
+use super::capture::{self, KeysTabState, capture_events, matches, rows};
 use super::print;
 use super::*;
 
@@ -166,4 +166,30 @@ fn the_page_is_written_to_a_file() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("SimpleSim key list"));
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_waiting_key_button_is_dropped_when_the_tab_is_not_shown() {
+    let ctx = egui::Context::default();
+    let mut app = crate::app::SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    let before = app.settings.bindings.clone();
+    // Window closed: the pending capture is cancelled and the key is not bound.
+    capture::set_state(&ctx, capturing(ActionId::Save, Slot::Main));
+    app.settings_open = false;
+    let input = egui::RawInput {
+        events: vec![press(Key::F9, Modifiers::NONE)],
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| capture::run(&mut app, ui.ctx()));
+    out.textures_delta.clear();
+    assert_eq!(capture::state(&ctx).capturing, None);
+    assert_eq!(app.settings.bindings, before);
+}
+
+#[test]
+fn the_page_lists_the_mouse_settings_before_the_keyboard() {
+    let page = print::html(&Bindings::default());
+    let settings = page.find("Mouse settings").unwrap();
+    assert!(settings < page.find("<h2>Keyboard").unwrap());
+    assert!(settings > page.find("<h2>Mouse</h2>").unwrap());
 }

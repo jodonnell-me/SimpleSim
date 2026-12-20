@@ -368,3 +368,28 @@ fn the_toolbar_switch_needs_two_studies_and_leaves_again() {
     // Compare changes nothing in the project: no undo step.
     assert_eq!(app.doc.undo_description().map(str::to_owned), undo);
 }
+
+#[test]
+fn one_step_moves_every_pane_to_the_same_next_plot_and_back() {
+    let (mut app, ids) = app_with_studies(2);
+    let mesh = Arc::new(two_tets());
+    store_result(&mut app, ids[0], &mesh, 1.0);
+    store_result(&mut app, ids[1], &mesh, 2.0);
+    app.compare.enter(
+        app.doc.project(),
+        &app.store,
+        Some(ids[0]),
+        (Plot::VonMises, FosCriterion::VonMises),
+        crate::view3d::Camera::default(),
+    );
+    assert!(app.compare.is_on());
+    let before = app.compare.plot();
+    crate::results::plot_buttons::step_plot(&mut app, true);
+    let next = app.compare.plot();
+    assert_ne!(next, before, "the arrow key / button steps Compare's plot");
+    app.compare
+        .sync(app.doc.project(), &app.store, &PaneSettings::default());
+    assert_eq!(app.compare.panes.len(), 2, "both panes follow the one plot");
+    crate::results::plot_buttons::step_plot(&mut app, false);
+    assert_eq!(app.compare.plot(), before, "the left button goes back");
+}

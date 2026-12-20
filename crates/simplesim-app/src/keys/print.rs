@@ -60,7 +60,24 @@ pub fn html(bindings: &Bindings) -> String {
             );
         }
         out.push_str("</table>\n");
+        if !kind_is_key {
+            mouse_settings(&mut out, bindings);
+        }
     }
+    out.push_str("<h2>Fixed (cannot be changed)</h2>\n<table>\n");
+    for (control, what) in FIXED_CONTROLS {
+        let _ = writeln!(
+            out,
+            "<tr><td>{}</td><td>{}</td></tr>",
+            escape(control),
+            escape(what)
+        );
+    }
+    out.push_str("</table>\n</body>\n</html>\n");
+    out
+}
+
+fn mouse_settings(out: &mut String, bindings: &Bindings) {
     let x = bindings.extras();
     let on = |b: bool| if b { "on" } else { "off" };
     let _ = writeln!(
@@ -77,17 +94,6 @@ pub fn html(bindings: &Bindings) -> String {
         x.pan_speed,
         x.zoom_speed
     );
-    out.push_str("<h2>Fixed (cannot be changed)</h2>\n<table>\n");
-    for (control, what) in FIXED_CONTROLS {
-        let _ = writeln!(
-            out,
-            "<tr><td>{}</td><td>{}</td></tr>",
-            escape(control),
-            escape(what)
-        );
-    }
-    out.push_str("</table>\n</body>\n</html>\n");
-    out
 }
 
 /// Where the page is written.
@@ -106,8 +112,8 @@ pub fn write(bindings: &Bindings, path: &Path) -> Result<(), String> {
 pub fn open_file(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]).arg(path);
+        let mut c = std::process::Command::new("explorer");
+        c.arg(path);
         c
     };
     #[cfg(target_os = "macos")]

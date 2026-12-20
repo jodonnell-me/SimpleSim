@@ -349,6 +349,25 @@ impl CompareState {
         }
     }
 
+    /// Steps the plot every pane shows to the next (or previous) one in the same order the
+    /// Results tab cycles, among the `available` plots. Does nothing when none applies.
+    pub fn step_plot(&mut self, forward: bool, available: &[Plot]) {
+        let list: Vec<Plot> = crate::results::groups::cycle_order()
+            .into_iter()
+            .filter(|p| available.contains(p))
+            .collect();
+        let n = list.len();
+        if n == 0 {
+            return;
+        }
+        let next = match list.iter().position(|p| *p == self.plot) {
+            Some(i) if forward => list[(i + 1) % n],
+            Some(i) => list[(i + n - 1) % n],
+            None => list[0],
+        };
+        self.set_plot(next);
+    }
+
     /// Removes the probe.
     pub fn clear_probe(&mut self) {
         self.probe = None;

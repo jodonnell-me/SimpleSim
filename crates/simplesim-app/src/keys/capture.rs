@@ -105,6 +105,12 @@ pub fn run(app: &mut SimpleSimApp, ctx: &Context) {
     if state.capturing.is_none() {
         return;
     }
+    // A key may only be bound while the tab that asks for it is on screen.
+    if !crate::layout::settings_window::keys_tab_visible(app, ctx) {
+        state.capturing = None;
+        set_state(ctx, state);
+        return;
+    }
     let before = state.clone();
     ctx.input_mut(|i| capture_events(&mut app.settings.bindings, &mut state, &mut i.events));
     if state != before {

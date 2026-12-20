@@ -41,39 +41,35 @@ pub fn show(ui: &mut Ui, bindings: &mut Bindings) {
     }
     ui.separator();
     egui::ScrollArea::vertical()
-        .max_height(380.0)
-        .auto_shrink([false, true])
+        .max_height(ui.available_height())
+        .auto_shrink([false, false])
         .show(ui, |ui| list(ui, bindings, &mut state));
     capture::set_state(&ctx, state);
 }
 
 fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {
     let query = state.search.clone();
-    let rows = capture::rows(bindings, &query);
-    let mut last_kind_is_key = None;
-    egui::Grid::new("keys_grid")
-        .num_columns(4)
-        .striped(true)
-        .spacing([12.0, 4.0])
-        .show(ui, |ui| {
-            for action in rows {
-                let is_key = action.kind() == ActionKind::Key;
-                if last_kind_is_key != Some(is_key) {
-                    last_kind_is_key = Some(is_key);
-                    ui.label(RichText::new(if is_key { "Keyboard" } else { "Mouse" }).strong());
-                    ui.end_row();
-                }
-                row(ui, bindings, state, action);
-                ui.end_row();
-            }
-        });
-    if !state.search.trim().is_empty() && last_kind_is_key.is_none() {
+    let (mouse, keys): (Vec<ActionId>, Vec<ActionId>) = capture::rows(bindings, &query)
+        .into_iter()
+        .partition(|a| a.kind() != ActionKind::Key);
+    let searching = !query.trim().is_empty();
+    if !mouse.is_empty() {
+        ui.label(RichText::new("Mouse").strong());
+        action_grid(ui, "keys_grid_mouse", bindings, state, &mouse);
+    }
+    if !searching {
+        ui.add_space(4.0);
+        extras(ui, bindings);
+        ui.add_space(8.0);
+    }
+    if !keys.is_empty() {
+        ui.label(RichText::new("Keyboard").strong());
+        action_grid(ui, "keys_grid_keys", bindings, state, &keys);
+    }
+    if searching && mouse.is_empty() && keys.is_empty() {
         ui.label("No command or key matches that.");
     }
-    if state.search.trim().is_empty() {
-        ui.add_space(8.0);
-        ui.label(RichText::new("Mouse settings").strong());
-        extras(ui, bindings);
+    if !searching {
         ui.add_space(8.0);
         ui.label(RichText::new("Fixed (cannot be changed)").strong());
         egui::Grid::new("keys_fixed").num_columns(2).show(ui, |ui| {
@@ -84,6 +80,25 @@ fn list(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState) {
             }
         });
     }
+}
+
+fn action_grid(
+    ui: &mut Ui,
+    id: &str,
+    bindings: &mut Bindings,
+    state: &mut KeysTabState,
+    actions: &[ActionId],
+) {
+    egui::Grid::new(id)
+        .num_columns(4)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for &action in actions {
+                row(ui, bindings, state, action);
+                ui.end_row();
+            }
+        });
 }
 
 fn row(ui: &mut Ui, bindings: &mut Bindings, state: &mut KeysTabState, action: ActionId) {

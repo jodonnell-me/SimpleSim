@@ -3,6 +3,25 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Load by equation and spinning parts are solved (#300).** A pressure or a force per area
+  whose size is an equation of the position (for example `0.1 + 0.02*z`), and the new
+  centrifugal load (a part spinning at so many rpm), now run in 3D, plane stress, plane strain
+  and axisymmetric studies instead of stopping with a message. The equation is worked out at
+  many points over every loaded face or edge, and the spinning load in every element with the
+  part's density. A plain number typed as an equation gives exactly the same result as the
+  number. In a 2D study the spin axis must be square to the plane (or, axisymmetric, the axis
+  of symmetry, without speeding up); otherwise the run stops with a plain message. Five new
+  benchmarks compare against textbook answers: a bar bent by a pressure that grows across its
+  end (exact), and a spinning disc in plane stress, axisymmetric and 3D (within 0.4 % on every
+  mesh).
+- **Error estimate plot and "refine here" hint (#305).** Advanced mode has a new plot,
+  "Error estimate (%)" (Results tab, under Mesh quality, and the Plot menu), drawn per element
+  with the line "Estimated overall error: N %". When the overall error is above 5 % (Simple
+  mode: above 10 %) the Results tab says "The mesh may be too coarse near the highlighted
+  faces (estimated error 12 %)." Pointing at it or at the button highlights those faces (edges
+  in a 2D study) in the 3D view. The button "Refine the mesh here" adds a finer local mesh
+  size on them (one undo step); run again to see the effect. A run from an older version
+  says "Run again to see the error estimate." The estimate is a guide; it changes no result.
 - **Error estimate: element values relative to the part's stress level (#302).** Each
   element's error is now its stress error as a percentage of the part's overall stress
   level, so it no longer depends on how many elements there are or how the mesh is graded

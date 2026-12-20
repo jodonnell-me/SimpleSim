@@ -5,7 +5,8 @@
 
 use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
 use crate::model::{
-    Dimension, Fixture, FixtureKind, Load, LoadKind, Magnitude, Project, Section, Target,
+    Dimension, Fixture, FixtureKind, ForceDirection, Load, LoadKind, Magnitude, Project, Section,
+    Target,
 };
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -1095,7 +1096,8 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
 }
 
 /// The first unsuppressed fixture or load that uses a part of file format 7 the solver
-/// cannot solve yet, as a plain-English message (issues #300 and #301 add them). The
+/// cannot solve yet, as a plain-English message (issue #301 adds them; equation
+/// pressures, force per area and centrifugal loads are solved since issue #300). The
 /// solver refuses such a run with this message, so a study never runs with a load or
 /// fixture silently left out or changed. `None` when everything can be solved.
 pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
@@ -1119,11 +1121,6 @@ pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
     }
     for l in loads.iter().filter(|l| !l.suppressed) {
         let why = match &l.kind {
-            LoadKind::Centrifugal { .. } => Some("centrifugal loads are not solved yet"),
-            LoadKind::ForcePerArea { .. } => Some("force per area loads are not solved yet"),
-            LoadKind::Pressure {
-                value: Magnitude::Equation { .. },
-            } => Some("a pressure given by an equation is not solved yet"),
             _ => None,
         };
         if let Some(why) = why {

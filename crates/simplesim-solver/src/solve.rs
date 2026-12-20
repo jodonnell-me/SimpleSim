@@ -10,6 +10,7 @@ use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
 use crate::coupling::RigidCoupling;
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
+use crate::field_loads;
 use crate::free_parts::{self, FreePartsUsed};
 use crate::hinge::{self, HingeAxis};
 use crate::loads::{self, EdgeMap, FaceLoad};
@@ -25,9 +26,9 @@ use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
 use simplesim_core::timing;
 use simplesim_core::{
-    CoordinateSystem, Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture, FixtureKind,
-    ForceDirection, ForceDistribution, FreeParts, Load, LoadKind, Material, MaterialOrientation,
-    Target,
+    CompiledMagnitude, CoordinateSystem, Dimension, EdgeGroup, Face, FaceGroup, FaceId, Fixture,
+    FixtureKind, ForceDirection, ForceDistribution, FreeParts, Load, LoadKind, Material,
+    MaterialOrientation, Target,
 };
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -59,8 +60,9 @@ pub struct SolveInput<'a> {
     /// The part's CAD faces (3D), for facts the mesh does not carry: a hinge reads the
     /// axis of its cylinder faces here. May be empty when no hinge is used.
     pub part_faces: &'a [Face],
-    /// The project's coordinate systems, for forces and set movements along a local
-    /// system's axes (`system: Some(..)`). May be empty when none is used.
+    /// The project's coordinate systems, for loads given in a local system (an
+    /// equation's x, y, z and r, a force per area's direction, a spin axis) and for forces
+    /// and set movements along a local system's axes. May be empty when none is used.
     pub coordinate_systems: &'a [CoordinateSystem],
 }
 
@@ -804,6 +806,40 @@ pub(crate) fn solve_inner(
             loads::add_body_force(&mesh.nodes, &conn, nn, b, &mut f)?;
             continue;
         }
+        if let LoadKind::Centrifugal {
+            rpm,
+            axis,
+            angular_acceleration,
+        } = &load.kind
+        {
+            // Body force rho (w^2 r_perp - alpha a x r_perp) at the quadrature points of
+            // every element (see `field_loads`).
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': a centrifugal load acts on the whole part, not on faces.",
+                    load.name
+                )));
+            }
+            let (omega, alpha) =
+                field_loads::spin_values(*rpm, *angular_acceleration, m.density, &load.name)?;
+            let line = field_loads::spin_line(
+                axis,
+                input.part_faces,
+                input.coordinate_systems,
+                &load.name,
+            )?;
+            let rho = m.density;
+            let b = |x: [f64; 3]| field_loads::centrifugal_force(&line, rho, omega, alpha, x);
+            loads::add_body_force_field(&mesh.nodes, &conn, nn, &b, &mut f)?;
+            continue;
+        }
+        // An equation's compiled form, borrowed by `FaceLoad::Field` below.
+        let compiled = match &load.kind {
+            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => Some(
+                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?,
+            ),
+            _ => None,
+        };
         let (load_of, per_face) = match &load.kind {
             LoadKind::Force {
                 direction,
@@ -822,16 +858,31 @@ pub(crate) fn solve_inner(
                 };
                 (l, *distribution == ForceDistribution::PerFace)
             }
-            LoadKind::Pressure { value } => match value.constant() {
-                Some(v) => (FaceLoad::Pressure(v), false),
-                // Refused before (not_solved_yet); kept so nothing is solved wrongly.
-                None => {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': a pressure given by an equation is not solved yet.",
-                        load.name
-                    )));
+            LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
+                let direction = match &load.kind {
+                    LoadKind::ForcePerArea { direction, .. } => field_loads::area_direction(
+                        direction,
+                        input.coordinate_systems,
+                        &load.name,
+                    )?,
+                    _ => None,
+                };
+                match (&compiled, direction) {
+                    // A plain pressure (or an equation that uses no position) keeps the
+                    // uniform pressure's rule, so it is solved exactly as before.
+                    (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
+                    (Some(c), direction) => (
+                        FaceLoad::Field {
+                            value: c,
+                            direction,
+                        },
+                        false,
+                    ),
+                    (None, _) => {
+                        return Err(SolveError::Numerical("a load was not prepared".into()));
+                    }
                 }
-            },
+            }
             LoadKind::Torque { value, axis } => {
                 let d = [axis.direction.x, axis.direction.y, axis.direction.z];
                 let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -879,7 +930,8 @@ pub(crate) fn solve_inner(
             return Err(SolveError::EmptyTarget(load.name.clone()));
         }
         for tris in groups.iter().filter(|g| !g.is_empty()) {
-            loads::add_face_load(&mesh.nodes, tris, edges.as_ref(), load_of, &mut f)?;
+            loads::add_face_load(&mesh.nodes, tris, edges.as_ref(), load_of, &mut f)
+                .map_err(field_loads::named(&load.name))?;
         }
     }
     let mut applied_total = [0.0; 3];

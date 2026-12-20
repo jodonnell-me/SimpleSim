@@ -458,7 +458,10 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
     }
     for l in &case.loads {
         // Gravity acts on the whole part; every other load acts on faces.
-        let target = if matches!(l.kind, simplesim_core::LoadKind::Gravity { .. }) {
+        let target = if matches!(
+            l.kind,
+            simplesim_core::LoadKind::Gravity { .. } | simplesim_core::LoadKind::Centrifugal { .. }
+        ) {
             Target::Body
         } else {
             let faces = resolve_faces(&imported.faces, &l.faces)
@@ -633,7 +636,10 @@ fn prepare_2d(
         )?;
     }
     for l in &two_d.loads {
-        let target = if matches!(l.kind, simplesim_core::LoadKind::Gravity { .. }) {
+        let target = if matches!(
+            l.kind,
+            simplesim_core::LoadKind::Gravity { .. } | simplesim_core::LoadKind::Centrifugal { .. }
+        ) {
             Target::Body
         } else {
             let edges = resolve_edges(&shape.edges, &l.edges)

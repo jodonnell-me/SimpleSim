@@ -136,6 +136,42 @@ largest) and `solve` prints reactions in their own directions. Benchmarks: docs/
 section 11 (`tests/cylindrical_lcs.rs`, bench case `cylindrical-lame`). Open: the app still
 has no editor or plot menu entry for these (#303/#304 and the results GUI builder use
 `component_values` / `component_label`); probes and path graphs stay in global axes (UI.md).
+**0.9.2 load by equation and centrifugal load, solver (#300).** The solver now solves
+pressures given by an equation, force per area (`LoadKind::ForcePerArea`, along the normal or
+a fixed direction, global or along a coordinate system's axes) and the centrifugal load
+(`LoadKind::Centrifugal`), in 3D, plane stress, plane strain and axisymmetric; their lines are
+gone from `run::not_solved_yet` (cylindrical fixtures and forces/movements along a local
+system stay there for #301). New field `SolveInput::coordinate_systems: &[CoordinateSystem]`
+(the project's systems, for an equation's x, y, z, r, a force per area's direction and a spin
+axis; `&[]` when none is used; `run_study` passes `&project.coordinate_systems`). New solver
+module `field_loads` (crate-private): `tri_rule_degree6` (16-point collapsed Gauss rule,
+exact to degree 6, checked on all monomials), `tet_rule_degree5` (64 points), `gauss_5`
+(5-point Gauss–Legendre, checked to degree 9), `compile_magnitude` (an equation that uses no
+position is folded to its number, so it is solved exactly like the plain value, bit for bit),
+`value_at` (plain refusal where an equation has no value, e.g. a division by zero),
+`area_direction`, `spin_line`, `spin_values`, `centrifugal_force`. Faces:
+`loads::FaceLoad::Field { value, direction }` with the 16-point rule (a plain pressure keeps
+the 6-point rule); edges: `loads2d::add_edge_field_load` with 5-point Gauss; bodies:
+`loads::add_body_force_field` (3D) and `element2d::body_field_2d` (2D), at the element Gauss
+points with the material density (never lumped). Centrifugal body force ρ(ω² r⊥ − α a × r⊥),
+ω = rpm·2π/60: the inertia (d'Alembert) load, so a positive α (speeding up, right-handed
+about the axis direction) gives a load that resists it. 2D: plane studies need the axis square
+to the plane; axisymmetric needs the symmetry axis and α = 0 (a twist cannot be shown); plain
+refusals otherwise. `run_study` resolves face, edge and system spin axes to `SpinAxis::Line`
+from the project before solving (`study::resolve_spin_axes`); a direct `solve` call reads face
+axes from `part_faces`. The force and moment balances include the new loads (they are nodal
+loads like the others; axisymmetric radial ring loads are left out of the totals as before).
+Tests `crates/simplesim-solver/tests/field_loads.rs` (closed-form resultants and moments of
+linear pressures to 1e-10 in 3D, plane stress and axisymmetric; constant equation = plain value
+bit for bit and to 1e-12; local-system equation; centrifugal totals and moment to 1e-10 in 3D
+and 2D; spin axis from face, system and line agree; refusals; rotating disc in 3D, plane
+stress, plane strain and axisymmetric within 0.2 %). Benchmarks (docs/BENCHMARKS.md section
+11): `linear-pressure-bending` (3D) and `linear-pressure-bending-2d` (exact), `spinning-disc-2d`,
+`spinning-disc-axisym` (pull request) and `spinning-disc-3d` (nightly). Open: the
+Timoshenko & Goodier section numbers and the disc formulas are from memory (to be checked;
+unit tests check they satisfy equilibrium, compatibility and the free rim, and the solver
+agrees to 0.05 %); the issue text wrote "+ α × r" for the angular acceleration, the solver uses
+the d'Alembert sign − α a × r⊥ (see above).
 
 **0.9.2 error estimate (#302).** Zienkiewicz–Zhu estimate (IJNME 24 (1987) 337–357), a
 guide that changes no result (the solve is untouched; `run_with` works it out afterwards from
@@ -156,8 +192,7 @@ and `elements_above_target` use the plotted %, so the hint points where the plot
 Bracket example (Tet10, 9664 elements): overall 3.9 %, largest element 50 %.
 `RunResults::error_estimate: Option<ErrorEstimate>`; new `ResultField::ErrorEstimate` (key
 `error_estimate`, label "Error estimate (%)", no unit, nodal values) for MCP, the CLI and the
-path diagram list; not in the app's Plot menu yet (the plot, hint and one-click mesh control
-are #305 — for a flat per-element plot like Mesh quality use `element_percent`). Solver:
+path diagram list; the app plot, hint and one-click mesh control are #305 (below). Solver:
 `simplesim_solver::error_estimate(&SolveInput, &SolvedFields)` and, for verification,
 `energy_error_against(&SolveInput, &SolvedFields, &dyn Fn(Point) -> [f64; 6])`. Recovery:
 Tet4/Tri3 the averaged nodal stress (what the plots show); Tet10/Tri6 superconvergent patch
@@ -170,6 +205,26 @@ axisymmetric and 3D: estimate falls over three meshes, effectivity in [0.8, 1.25
 docs/BENCHMARKS.md section 10. Open: very coarse quadratic meshes over-estimate (effectivity
 about 2 at 48 Tet10 on the Lamé tube), and a strip one element thick, where no patch can be
 fitted, falls back to averaging and under-estimates (0.4).
+
+**0.9.2 error estimate GUI (#305).** `Plot::ErrorEstimate` ("Error estimate (%)", unit `%`,
+Advanced only, `is_advanced`), per element from `element_percent` (nodal values for the probe
+from `nodal_percent`), colour range 0 to the largest; listed as an extra tick under Mesh
+quality (`groups::EXTRA`, not in a folding group) and as "Error estimate" in the Plot menu
+(`Action::Plot2d`). A run without an estimate: `unavailable_reason` says "Run again to see the
+error estimate." Module `results::refine` holds the rules: `shows_hint(mode, overall)`
+(Advanced above `DEFAULT_TARGET_PERCENT`, Simple above `SIMPLE_MODE_THRESHOLD` = 10 %),
+`hint_text`, `refine_size` (median of the worst elements' `suggested_size` above the target,
+3 figures), `refine_command` / `apply_refine` (one `SetMeshSettings` that adds a local size,
+growth 1.3, on the hint's faces (3D) or edges (2D); a size already on exactly those faces is
+made finer, not listed twice) and `highlight_shape`. The hint and the "Refine the mesh here"
+button are drawn by `layout::error_estimate` in the Results tab (both modes, any plot); pointing at
+the hint or the button (hover only, nothing persistent) marks the faces (`ResultsPanel::show_hint_faces`) and `results::draw_overlays` tints
+them. Hint worked out once per results (`ResultsPanel::refine_hint`, 5 worst elements). The
+one-line status strip is not used for the hint. Picture:
+`SIMPLESIM_RESULTS_TAB=advanced SIMPLESIM_PLOT=error-estimate` (docs/screenshots/
+0.9.2-error-estimate.png; add `hint` to tint the faces as on hover; `behind` or `below` turn the camera to see far-side or underside faces). The tint
+(`reactions::draw_focus`) now skips triangles facing away (`reactions::faces_viewer`: a front face has a negative cross product on the y-down screen; tested with a real `Camera::view_proj`): it has no
+depth test, so far-side faces showed through the part. `draw_overlays` also draws the tints before the colour bar, so a tinted face no longer paints over the bar (that was the stray triangle at the bar's edge).
 
 **0.9.1 Study manager link arrows (#275), file format 6.** New core module
 `simplesim_core::links`: `CellLink { cell, from, to, colour }` (re-exported), stored in

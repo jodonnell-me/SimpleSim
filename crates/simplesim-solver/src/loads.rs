@@ -22,7 +22,7 @@ type QuadPoint = (f64, [f64; 6], [f64; 3], [f64; 3]);
 
 /// What is applied to a set of triangles.
 #[derive(Clone, Copy)]
-pub(crate) enum FaceLoad {
+pub(crate) enum FaceLoad<'a> {
     /// A force vector (N) spread uniformly over the triangles.
     Vector([f64; 3]),
     /// A force (N) along the face normal; positive pushes into the face.
@@ -43,6 +43,16 @@ pub(crate) enum FaceLoad {
         axis: [f64; 3],
         /// The torque (N·mm).
         value: f64,
+    },
+    /// A force per area (MPa) whose size may change with position (an equation), at
+    /// each quadrature point: along `direction` (unit, global) when given, else along
+    /// the face normal, positive pushing into the face (a pressure). Integrated with
+    /// the higher rule [`crate::field_loads::tri_rule_degree6`] (see `field_loads`).
+    Field {
+        /// The size at each point.
+        value: &'a simplesim_core::CompiledMagnitude,
+        /// The unit direction, or `None` along the normal.
+        direction: Option<[f64; 3]>,
     },
 }
 
@@ -125,7 +135,10 @@ pub(crate) fn add_face_load(
     f: &mut [f64],
 ) -> Result<f64, SolveError> {
     let nn = if edges.is_some() { 6 } else { 3 };
-    let rule = tri_rule();
+    let rule: Vec<([f64; 3], f64)> = match load {
+        FaceLoad::Field { .. } => crate::field_loads::tri_rule_degree6(),
+        _ => tri_rule().to_vec(),
+    };
     // Per quadrature point: weight × N_i and the area vector, for one triangle.
     let eval = |tri_nodes: &[usize]| -> Vec<QuadPoint> {
         rule.iter()
@@ -184,6 +197,14 @@ pub(crate) fn add_face_load(
             // Force per unit of the area vector c (N per mm², signed):
             // traction t = (that) · c/|c|; force = w N t |c|.
             let per_c: [f64; 3] = match load {
+                // pushes into the face like a pressure: −q c; along d: q d |c|
+                FaceLoad::Field { value, direction } => {
+                    let q = crate::field_loads::value_at(value, *x)?;
+                    match direction {
+                        None => std::array::from_fn(|k| -q * c[k]),
+                        Some(d) => std::array::from_fn(|k| q * d[k] * cl),
+                    }
+                }
                 // uniform traction F/A: force = w N (F/A) |c|
                 FaceLoad::Vector(v) => std::array::from_fn(|k| v[k] / area * cl),
                 // pushes into the face: traction = −(mag/A) n, so force = −w N (mag/A) c
@@ -279,6 +300,51 @@ pub(crate) fn add_body_force(
             for (i, &node) in el.iter().enumerate() {
                 for k in 0..3 {
                     f[3 * node + k] += w * det * n[i] * b[k];
+                }
+            }
+        }
+    }
+    Ok(volume)
+}
+
+/// Adds the consistent nodal forces of a body force per unit volume that changes with
+/// position, `b(x)` (N/mm³, x the global point), over every element: f_i = ∫ N_i b(x) dV
+/// (Zienkiewicz & Taylor, 7th ed., ch. 2, "body forces"), evaluated at the points of
+/// [`crate::field_loads::tet_rule_degree5`] for Tet4 and Tet10 alike, so a linear b (the
+/// centrifugal load) is integrated exactly on straight elements. Returns the volume
+/// (mm³).
+pub(crate) fn add_body_force_field(
+    nodes: &[Point],
+    conn: &[usize],
+    nn: usize,
+    b: &dyn Fn([f64; 3]) -> [f64; 3],
+    f: &mut [f64],
+) -> Result<f64, SolveError> {
+    let rule = crate::field_loads::tet_rule_degree5();
+    let mut volume = 0.0;
+    for el in conn.chunks_exact(nn) {
+        let mut x = [[0.0; 3]; MAX_NN];
+        for (i, &n) in el.iter().enumerate() {
+            x[i] = nodes[n];
+        }
+        for (l, w) in &rule {
+            let (det, _) = element::gradients(nn, &x, l).ok_or_else(|| {
+                SolveError::Numerical(
+                    "An element is inverted, so its weight cannot be found.".into(),
+                )
+            })?;
+            let n = element::shape_values(nn, l);
+            let mut xq = [0.0; 3];
+            for i in 0..nn {
+                for k in 0..3 {
+                    xq[k] += n[i] * x[i][k];
+                }
+            }
+            let bq = b(xq);
+            volume += w * det;
+            for (i, &node) in el.iter().enumerate() {
+                for k in 0..3 {
+                    f[3 * node + k] += w * det * n[i] * bq[k];
                 }
             }
         }

@@ -15,6 +15,7 @@ pub mod plot_buttons;
 pub mod plots;
 pub mod probe;
 pub mod reactions;
+pub mod refine;
 pub mod spin;
 pub mod store;
 pub mod strain;
@@ -198,6 +199,11 @@ pub struct ResultsPanel {
     hot_rows: Option<HotCache>,
     /// The points kept with "Keep this point" (this session, not saved).
     picked: picked::PickedPoints,
+    /// The "refine here" hint of the shown results, worked out once per results revision.
+    hint_cache: Option<(u64, Option<simplesim_core::error_estimate::RefineHint>)>,
+    /// The last frame in which the pointer was on the hint (or the hint was kept on by a
+    /// click), so the overlay draws its faces for as long as that holds.
+    hint_frame: Option<u64>,
 }
 
 /// The hot spots found for one plot and row count.
@@ -225,6 +231,46 @@ impl ResultsPanel {
     /// Forgets the results and the probe (another project was opened or started).
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// The "refine here" hint of the shown results ([`refine::WORST_COUNT`] worst elements,
+    /// target [`simplesim_core::error_estimate::DEFAULT_TARGET_PERCENT`]); `None` without
+    /// an error estimate or when no face or edge is near the worst elements. Worked out
+    /// once per set of results. Whether to show it is [`refine::shows_hint`].
+    pub fn refine_hint(&mut self) -> Option<&simplesim_core::error_estimate::RefineHint> {
+        let revision = self.revision;
+        if self.hint_cache.as_ref().is_none_or(|(r, _)| *r != revision) {
+            let hint = self.results.as_deref().and_then(|r| {
+                let estimate = r.error_estimate.as_ref()?;
+                let hint = estimate.refine_hint(
+                    &r.mesh,
+                    refine::WORST_COUNT,
+                    simplesim_core::error_estimate::DEFAULT_TARGET_PERCENT,
+                );
+                (!hint.faces.is_empty() || !hint.edges.is_empty()).then_some(hint)
+            });
+            self.hint_cache = Some((revision, hint));
+        }
+        self.hint_cache.as_ref().and_then(|(_, h)| h.as_ref())
+    }
+
+    /// The hint worked out by [`Self::refine_hint`] for the shown results, if any (for the
+    /// overlay, which only reads).
+    pub fn cached_refine_hint(&self) -> Option<&simplesim_core::error_estimate::RefineHint> {
+        match &self.hint_cache {
+            Some((r, h)) if *r == self.revision => h.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Marks the hint's faces to be drawn in the 3D view in frame `frame` (and the next).
+    pub fn show_hint_faces(&mut self, frame: u64) {
+        self.hint_frame = Some(frame);
+    }
+
+    /// True if the hint's faces are to be drawn in frame `frame`.
+    pub fn hint_faces_shown(&self, frame: u64) -> bool {
+        self.hint_frame.is_some_and(|f| frame <= f + 1)
     }
 
     /// The Reactions table's state.
@@ -367,6 +413,7 @@ impl ResultsPanel {
             p if p.is_strain() => {
                 self.applies(p) && self.results.as_deref().is_some_and(strain::has_strain)
             }
+            Plot::ErrorEstimate => self.unavailable_reason(plot).is_none(),
             _ => self.applies(plot),
         }
     }
@@ -416,6 +463,10 @@ impl ResultsPanel {
                 .err()
                 .map(|e| e.to_string()),
             (Plot::FactorOfSafety, None) => Some("Run the study first.".into()),
+            (Plot::ErrorEstimate, Some(r)) if r.error_estimate.is_none() => {
+                Some(refine::NO_ESTIMATE.into())
+            }
+            (Plot::ErrorEstimate, None) => Some("Run the study first.".into()),
             (Plot::HoopStress | Plot::RadialStress | Plot::AxialStress, _)
                 if !self.applies(plot) =>
             {
@@ -712,6 +763,33 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
             );
         }
         Freshness::Current => {
+            // The face tints go first so the colour bar is drawn over them, not under.
+            if let Some(focus) = &app.results.reactions().focus
+                && let Some(shape) = &focus.shape
+            {
+                let now = ui.ctx().input(|i| i.time);
+                let age = now - focus.since;
+                reactions::draw_focus(&painter, area, &app.view, shape, &focus.label, age, dark);
+                if age < reactions::FLASH_SECONDS {
+                    ui.ctx().request_repaint();
+                }
+            }
+            if let Some(hint) = app.results.cached_refine_hint()
+                && let Some(results) = app.results.results()
+                && app.results.hint_faces_shown(ui.ctx().cumulative_frame_nr())
+            {
+                // The steady light tint, no arrow.
+                let shape = refine::highlight_shape(results, hint);
+                reactions::draw_focus(
+                    &painter,
+                    area,
+                    &app.view,
+                    &shape,
+                    "",
+                    reactions::FLASH_SECONDS,
+                    dark,
+                );
+            }
             if app.results.results().is_some() {
                 let plot = app.results.plots().current();
                 let deform = app
@@ -733,16 +811,6 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                 && let Some(pins) = app.results.extremes()
             {
                 maxmin::draw(&painter, area, &app.view, pins, dark);
-            }
-            if let Some(focus) = &app.results.reactions().focus
-                && let Some(shape) = &focus.shape
-            {
-                let now = ui.ctx().input(|i| i.time);
-                let age = now - focus.since;
-                reactions::draw_focus(&painter, area, &app.view, shape, &focus.label, age, dark);
-                if age < reactions::FLASH_SECONDS {
-                    ui.ctx().request_repaint();
-                }
             }
             if let Some(rank) = app.results.hot().pin
                 && let Ok(rows) = app.results.hot_rows()

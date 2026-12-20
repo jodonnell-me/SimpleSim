@@ -433,8 +433,12 @@ fn point_conditions(
 ///
 /// Fixtures of kind `Fixed` hold every node of their faces (mid-edge nodes too) in all
 /// three directions; on CAD edges of the part (`Target::PartEdges`) a fixed support or
-/// a prescribed movement holds every node on those edges the same way; a hinge holds the radial and axial movement of its cylinder faces
-/// (see `hinge`); an elastic support adds springs along the face normal (see `springs`).
+/// a prescribed movement holds every node on those edges the same way (a movement along a
+/// local coordinate system's axes when it names one, see `local_axes`); a hinge holds the
+/// radial and axial movement of its cylinder faces (see `hinge`); a cylindrical fixture
+/// holds or moves each of its radial, round-the-axis and axial directions (see
+/// `local_axes`); an elastic support adds springs along the face normal (see `springs`).
+/// A force along a local coordinate system is turned into world components.
 /// Forces and pressures become consistent nodal loads. Checks the
 /// Cancel flag between stages and while assembling.
 pub fn solve(input: &SolveInput, control: &RunControl) -> Result<SolvedFields, SolveError> {

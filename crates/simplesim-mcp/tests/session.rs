@@ -541,6 +541,8 @@ fn a_cantilever_from_import_to_results() {
         )
         .contains("no shear")
     );
+    // Take the coordinate system away again, so the undo steps below are unchanged.
+    c.ok("undo", json!({}));
 
     // The same numbers as the solver gives for the saved project (what `simplesim-cli
     // solve` prints).

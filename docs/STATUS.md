@@ -55,6 +55,15 @@ shortcut box's default second key, so the old habit still works).
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 
 **0.9.1 Top row and tree fold (#269).** The quick-access row shows `layout::quick_access::title_text` (file name plus `*`, no version; `document::window_title` still has it). `TreeStyle` and the `tree_style` setting are removed (old saved files still load: unknown fields are ignored; test in `settings.rs`). `layout::work_tree::overlay` is the only tree; a caret in its header and a `FOLDED_WIDTH` (18 pt) strip with a caret read and toggle `SimpleSimApp::work_tree_folded` through `toggle_work_tree()` (key T is in the binding table). An open editor or Measure always shows the full width. Screenshot hook `SIMPLESIM_TREE=folded|open` (`screenshot_tree.rs`); pictures `docs/screenshots/0.9.1-tree-folded.png` and `0.9.1-tree-open.png`.
+**0.9.1 View cube stickers (#272).** Face names on the corner cube and the Space popup are
+printed on the faces (`view_cube_sticker.rs`): the name's glyph mesh is carried onto the face
+by the cube's own parallel projection, so it is the exact projected sticker, never mirrored on
+a visible face. Fades between cos 0.5 and 0.15 (face normal · view), hidden below 0.15.
+One font size for all six names, laid out at the final on-screen size so the widest fills 72 %
+of the face width (crisp at any pixels-per-point), with a slight faux-bold second copy.
+Picking and camera code unchanged. Screenshot hook `SIMPLESIM_CUBE=stickers` (drawn at two
+pixels per point through the new `screenshot::draw_overlay_scaled`); picture
+`docs/screenshots/0.9.1-cube-stickers.png`.
 
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`

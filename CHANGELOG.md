@@ -3,6 +3,12 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Moment balance check.** After a run, the checks also say whether the moments balance:
+  "✓ Moments balance (0.000 %)", or a warning such as "⚠ Moments do not balance (1.000 % off).
+  Check the loads that turn the part (torques, remote loads, bearing loads) and the supports."
+  The moments are taken about the centre of the box around the part. 2D plane studies check the turn in their
+  plane; axisymmetric studies have no moment check (round loads cannot turn the part). The
+  "Forces balance" line is unchanged, and no result values change.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

@@ -131,6 +131,7 @@ fn a_bar_held_by_edges_matches_the_hand_result_and_the_face_supports() {
             assert!(r.iter().all(|v| v.abs() < 1e-6 * pull), "{r:?}");
         }
         assert!(b.checks.balance_ok(), "{:?}", b.checks);
+        moments_balance(&b.checks);
     }
 }
 
@@ -175,6 +176,7 @@ fn a_fixed_edge_holds_only_the_nodes_on_that_edge() {
         // The two lines carry the whole push: 1 MPa on 100 x 20 mm = 2000 N down.
         assert!((r.support_reactions[0][2] - 2000.0).abs() < 1e-6 * 2000.0);
         assert!(r.checks.balance_ok());
+        moments_balance(&r.checks);
     }
 }
 

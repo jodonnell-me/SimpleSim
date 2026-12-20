@@ -575,6 +575,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // `screenshot_results`).
         return crate::screenshot_results::run(out, loaded, &text, solve);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_MATERIALS") {
+        // For checks: the Materials tab alone (see `screenshot_materials`).
+        return crate::screenshot_materials::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_STUDIES") {
         // For checks: the study manager under the 3D view (see `screenshot_studies`).
         return crate::screenshot_studies::run(out, loaded, &text, solve);

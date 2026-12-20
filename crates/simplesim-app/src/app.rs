@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, RichText, Theme, ViewportCommand};
+use egui::{Id, Modal, RichText, Theme, ViewportCommand};
 
 use crate::actions::Action;
 use crate::document::Document;
@@ -135,6 +135,10 @@ pub struct SimpleSimApp {
     pub tour: crate::tour::TourState,
     /// True while the Settings window is open.
     pub settings_open: bool,
+    /// The work tree is folded to a strip at the left edge (T; not saved).
+    pub work_tree_folded: bool,
+    /// The study manager is folded (M; not saved).
+    pub study_manager_folded: bool,
     /// Set once the user has chosen to close without saving.
     allow_close: bool,
     /// The window title last sent to the window.
@@ -214,6 +218,8 @@ impl SimpleSimApp {
             help: Default::default(),
             tour: Default::default(),
             settings_open: false,
+            work_tree_folded: false,
+            study_manager_folded: false,
             allow_close: false,
             last_title: String::new(),
         }
@@ -393,39 +399,18 @@ impl SimpleSimApp {
         }
     }
 
-    /// Keyboard shortcuts: Ctrl+N/O/S/Z/Y, and the view cube (Space) and shortcut box (S).
+    /// Keyboard shortcuts, from the binding table (`crate::keys`): the popups first (with
+    /// their Esc), then every key action, then Esc for the results probe.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         // While a question or message is on screen, the shortcuts must not act behind it.
         if self.confirm.is_some() || self.error.is_some() {
             return;
         }
-        let take = |key: Key| {
-            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)))
-        };
-        if take(Key::N) {
-            self.request_new();
-        }
-        if take(Key::O) {
-            self.request_open();
-        }
-        if take(Key::S) {
-            self.save();
-        }
-        if take(Key::Z) {
-            self.undo();
-        }
-        if take(Key::Y) {
-            self.redo();
-        }
         self.start_page_keys(ctx);
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
-            // F1 over a button opens that button's page, otherwise Getting started.
-            let page = crate::ui_help::hovered_help_page(ctx).unwrap_or(crate::help::FIRST_PAGE);
-            self.open_help(page);
-        }
         crate::view_cube::handle_keys(self, ctx);
         crate::shortcut_box::handle_keys(self, ctx);
         crate::compare::view::handle_keys(self, ctx);
+        crate::keys::dispatch::handle(self, ctx);
         self.run_shortcuts(ctx);
     }
 
@@ -609,6 +594,8 @@ impl eframe::App for SimpleSimApp {
         crate::ui_help::set_tooltips(&ctx, self.settings.show_tooltips);
         crate::tour::keys(self, &ctx);
         self.shortcuts(&ctx);
+        self.view.controls = self.settings.bindings.camera_controls();
+        crate::ui_help::set_bindings(&ctx, &self.settings.bindings);
         self.sync_title(&ctx);
         self.autosave(&ctx);
         self.parts.sync(self.doc.project(), &ctx);
@@ -705,6 +692,7 @@ fn pick_save_path(suggested: &str) -> Option<PathBuf> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use egui::{Key, Modifiers};
     use simplesim_core::Command;
 
     fn temp_file(name: &str) -> PathBuf {

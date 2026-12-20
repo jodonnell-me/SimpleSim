@@ -322,24 +322,11 @@ impl SimpleSimApp {
         self.results.select(plot);
     }
 
-    /// Keyboard shortcuts for runs and results: F5 runs, the arrow keys step through the
-    /// ticked plots, Esc clears the probe. Called after the dialog check.
+    /// Esc clears the probe. (F5 and the arrow keys are in the binding table,
+    /// `crate::keys`.) Called after the dialog check.
     pub fn run_shortcuts(&mut self, ctx: &Context) {
-        let f5 = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5));
-        if f5 {
-            self.start_run();
-        }
         if ctx.egui_wants_keyboard_input() {
             return;
-        }
-        let right = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight));
-        let left = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft));
-        if (right || left) && self.results.is_showing() {
-            let available = crate::simple_mode::visible_plots(
-                self.settings.mode,
-                &self.results.available_plots(),
-            );
-            self.results.step(right, &available);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.results.clear_probe();

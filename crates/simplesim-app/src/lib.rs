@@ -20,6 +20,7 @@ pub mod fonts;
 pub mod glyphs;
 pub mod help;
 pub mod import;
+pub mod keys;
 pub mod layout;
 pub mod measure;
 pub mod png_picture;

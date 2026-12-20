@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **One table for every key and mouse control.** All keys now come from one list (the Settings
+  tab to change them follows). New keys: **T** folds or unfolds the work tree, **M** the study
+  manager (neither works while you type in a box), **Ctrl+M** opens Measure, **Ctrl+Shift+F**
+  adds a fixed support, **Ctrl+Shift+L** a force and **Ctrl+Shift+M** makes the mesh. Toolbar
+  menus show each command's key at the right, and tooltips name the current key. Keys must now
+  be pressed exactly: Shift+S no longer opens the shortcut box. Ctrl+right-drag no longer turns
+  the view (right-drag and middle-drag still do).
 
 ## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim

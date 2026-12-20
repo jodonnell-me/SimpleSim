@@ -139,6 +139,9 @@ pub struct ViewState {
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
     results_rev: u64,
+    /// The mouse controls (rotate, pan, zoom, add to the selection, wheel and speeds),
+    /// copied from the binding table (`crate::keys`) each frame by the app.
+    pub controls: crate::keys::CameraControls,
     /// The Iso / clip panel is open.
     pub iso_open: bool,
     /// While iso / clip is on: the whole result that `results` was cut from.
@@ -209,6 +212,7 @@ impl ViewState {
             measure: None,
             results: None,
             results_rev: 0,
+            controls: crate::keys::CameraControls::default(),
             iso_open: false,
             iso_source: None,
             iso: iso::IsoState::default(),

@@ -187,7 +187,10 @@ fn build(model: &Model) -> Result<Built, String> {
         || model.name.to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let imported = simplesim_mesh::import_cad(&file_name, &bytes).map_err(|e| e.to_string())?;
+    let imported = simplesim_core::timing::time("set-up: read the part and its faces", || {
+        simplesim_mesh::import_cad(&file_name, &bytes)
+    })
+    .map_err(|e| e.to_string())?;
     let fixed = resolve_faces(&imported.faces, std::slice::from_ref(&model.fixed))?;
     let loaded = resolve_faces(&imported.faces, std::slice::from_ref(&model.loaded))?;
 

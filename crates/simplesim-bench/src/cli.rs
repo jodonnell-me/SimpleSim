@@ -21,6 +21,9 @@ Usage:
   simplesim-bench fieldcraft --cli PATH-TO-fieldcraft-cli [--commit HASH] [--model NAME]
                              [--merge results.json] [--json comparison.json]
   simplesim-bench save --case NAME --out case.ssim [--draft] [--size coarse|medium|fine|auto]
+  simplesim-bench stages [--model NAME --index N | --case NAME --size coarse|medium|fine|auto
+                         [--draft]] [--repeat N]
+  simplesim-bench compare before.json after.json
   simplesim-bench list
   simplesim-bench --version | help
 
@@ -74,6 +77,14 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
         },
         // Used by `speed`: one model at one size, its result as one JSON line.
         "speed-one" => match cmd_speed_one(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
+        "compare" => match cmd_compare(rest, out) {
+            Ok(code) => code,
+            Err(e) => failure(e, err),
+        },
+        "stages" => match cmd_stages(rest, out) {
             Ok(code) => code,
             Err(e) => failure(e, err),
         },
@@ -269,6 +280,88 @@ fn cmd_speed_one(args: &[String], out: &mut impl Write) -> Result<i32, Failure> 
     let line = serde_json::to_string(&record)
         .map_err(|e| Failure::Other(format!("Could not write the result: {e}")))?;
     let _ = writeln!(out, "{line}");
+    Ok(0)
+}
+
+/// `compare`: every quantity of two reports side by side. Exit code 0 when the same runs,
+/// counts and gate results are in both (numbers may differ: the text lists them), else 1.
+fn cmd_compare(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let [before, after] = args else {
+        return Err(Failure::Usage(
+            "compare needs two results files: before.json after.json.".into(),
+        ));
+    };
+    let before = read_json(Path::new(before)).map_err(Failure::Other)?;
+    let after = read_json(Path::new(after)).map_err(Failure::Other)?;
+    let c = crate::compare::compare(&before, &after);
+    let _ = write!(out, "{}", c.text(20));
+    Ok(if c.problems.is_empty() { 0 } else { 1 })
+}
+
+/// `stages`: the stage timings of one speed model or benchmark case, best of `--repeat`
+/// runs (default 1), as a Markdown table.
+fn cmd_stages(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
+    let (mut model, mut index, mut case) = (None, 0usize, None);
+    let mut size = crate::run::SizeLabel::Medium;
+    let mut order = simplesim_core::ElementOrder::Quadratic;
+    let mut repeat = 1usize;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))
+        };
+        match a.as_str() {
+            "--model" => model = Some(value("--model")?),
+            "--case" => case = Some(value("--case")?),
+            "--draft" => order = simplesim_core::ElementOrder::Linear,
+            "--index" => {
+                let v = value("--index")?;
+                index = v
+                    .parse()
+                    .map_err(|_| Failure::Usage(format!("'{v}' is not a size index.")))?;
+            }
+            "--repeat" => {
+                let v = value("--repeat")?;
+                repeat = v
+                    .parse()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| Failure::Usage(format!("'{v}' is not a number of runs.")))?;
+            }
+            "--size" => {
+                let v = value("--size")?;
+                size = crate::run::SizeLabel::ALL
+                    .into_iter()
+                    .find(|s| s.name() == v)
+                    .ok_or_else(|| Failure::Usage(format!("'{v}' is not a size.")))?;
+            }
+            other => return Err(Failure::Usage(format!("Unknown option '{other}'."))),
+        }
+    }
+    if model.is_some() == case.is_some() {
+        return Err(Failure::Usage(
+            "stages needs either --model NAME or --case NAME.".into(),
+        ));
+    }
+    if !simplesim_mesh::is_available() {
+        return Err(Failure::Other(
+            "Gmsh could not be loaded, so nothing can be meshed. Run scripts/fetch-gmsh first."
+                .into(),
+        ));
+    }
+    let once = || match (&model, &case) {
+        (Some(m), _) => crate::stages::speed_model(m, index),
+        (_, Some(c)) => crate::stages::case(c, size, order),
+        _ => Err("nothing to run".into()),
+    };
+    let mut best = once().map_err(Failure::Other)?;
+    for _ in 1..repeat {
+        let next = once().map_err(Failure::Other)?;
+        best = best.best_of(&next);
+    }
+    let _ = write!(out, "{}", crate::stages::table(&[best]));
     Ok(0)
 }
 

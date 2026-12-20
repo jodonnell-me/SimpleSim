@@ -2,6 +2,13 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased
+- **Where the time goes (for checking speed work):** `simplesim-bench stages --model bracket
+  --index 1` (or `--case NAME --size coarse|medium|fine|auto`) lists the time of every step of
+  one run: reading the part, each Gmsh meshing step, building and solving the equations and the
+  stresses. `simplesim-bench compare before.json after.json` puts every result of two benchmark
+  runs side by side, to show that a change leaves the results the same. No result changes.
+
 ## v0.8.0 — M8 Examples and help (2026-12-19)
 A Start page, eight ready-to-run examples with guided tours, a help window, tooltips, a simpler
 Simple mode, supports along a line, and more plots.

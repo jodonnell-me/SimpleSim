@@ -123,6 +123,7 @@ pub(crate) fn solve_2d(
     free: FreeParts,
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
+    let setup = simplesim_core::timing::Stage::begin("solve 2D: supports and loads");
     let mesh = input.mesh;
     let kind = Kind2d::from_dimension(input.dimension).ok_or_else(|| {
         SolveError::NotSupported(
@@ -416,6 +417,7 @@ pub(crate) fn solve_2d(
         }
     }
 
+    setup.end();
     // Element matrices: the 2D (u, v) matrix spread into the (u, v, n) layout.
     let (u, residual) = solve_linear(
         &LinearSystem {
@@ -452,6 +454,7 @@ pub(crate) fn solve_2d(
     set_stage(control, Stage::Stresses, 0.85);
 
     // Stresses at nodes (averaged over the elements around each node) and K u.
+    let _recover = simplesim_core::timing::Stage::begin("recover 2D: stresses and reactions");
     let mut sum = vec![[0.0; 4]; n_nodes];
     let mut strain_sum = vec![[0.0; 4]; n_nodes];
     let mut count = vec![0u32; n_nodes];

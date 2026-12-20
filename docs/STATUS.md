@@ -54,6 +54,8 @@ shortcut box's default second key, so the old habit still works).
 
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
 
+**0.9.1 Top row and tree fold (#269).** The quick-access row shows `layout::quick_access::title_text` (file name plus `*`, no version; `document::window_title` still has it). `TreeStyle` and the `tree_style` setting are removed (old saved files still load: unknown fields are ignored; test in `settings.rs`). `layout::work_tree::overlay` is the only tree; a caret in its header and a `FOLDED_WIDTH` (18 pt) strip with a caret read and toggle `SimpleSimApp::work_tree_folded` through `toggle_work_tree()` (key T is in the binding table). An open editor or Measure always shows the full width. Screenshot hook `SIMPLESIM_TREE=folded|open` (`screenshot_tree.rs`); pictures `docs/screenshots/0.9.1-tree-folded.png` and `0.9.1-tree-open.png`.
+
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
 list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
 M9 stays open.
@@ -84,6 +86,8 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
   restored project shows "Untitled*" in the title; the Recent list does not follow
   `SIMPLESIM_SETTINGS_DIR` (test-only setting); pins behind material on the kept side of a
   section are still drawn.
+
+0.9.1 #276 (Results tab): new `results::groups` (`TOP_FOUR`, `PlotGroup` Stress/Displacement/Strain with `plots(dimension)` and `shown_in(mode)`, `cycle_order()`); `PlotCycle` now steps in `cycle_order` (von Mises, displacement, factor of safety, mesh quality, then the rest) and ticks mesh quality at first. `Plot::MeshQuality` is no longer advanced (Simple mode shows it in the tab, Plot menu, search and S box). The tab (`layout::results_tab`) draws ◀ ▶ before the plot name, the top four (criterion under factor of safety, poor-element count under mesh quality), then folded groups; Simple mode: Displacement group plus "More in Advanced mode". `layout::results_extra` sections Notes, Reactions, Hot spots start folded (Picked points open; folding is not remembered); `open_all_sections(ctx)` opens them for tests and the screenshot hook (`SIMPLESIM_RESULTS_TAB=…,open` and `…,advanced`). Pictures `docs/screenshots/0.9.1-results-tab-{simple,advanced}.png`. No file-format change. Simple mode shows no stress group at all (spec), so the 2D-only hoop/u/v stress plots are ticked only through the Plot menu there.
 
 **README and release notes (#251).** `README.md` is written for users first (what SimpleSim does,
 download, first steps, accuracy, AI assistant, updating, settings, licence); developer notes are at the

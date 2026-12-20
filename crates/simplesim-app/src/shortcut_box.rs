@@ -437,7 +437,6 @@ mod tests {
             "Principal stress P1",
             "Principal stress P2",
             "Principal stress P3",
-            "Mesh quality",
         ];
         let simple: Vec<&str> = commands_in(UiMode::Simple, Dimension::Solid3d)
             .iter()
@@ -464,12 +463,12 @@ mod tests {
         ] {
             assert!(simple.contains(&label), "{label} missing in Simple mode");
         }
-        // Search: "mesh" finds only Mesh in Simple mode; "hinge" finds nothing.
+        // Search: "mesh" finds Mesh and Mesh quality in Simple mode; "hinge" finds nothing.
         let mesh: Vec<&str> = matches("mesh", UiMode::Simple, Dimension::Solid3d)
             .iter()
             .map(|c| c.label)
             .collect();
-        assert_eq!(mesh, vec!["Mesh"]);
+        assert_eq!(mesh, vec!["Mesh", "Mesh quality"]);
         assert!(matches("hinge", UiMode::Simple, Dimension::Solid3d).is_empty());
         assert_eq!(
             matches("hinge", UiMode::Advanced, Dimension::Solid3d).len(),

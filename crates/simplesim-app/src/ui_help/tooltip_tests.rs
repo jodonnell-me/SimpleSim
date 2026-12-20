@@ -264,6 +264,7 @@ fn hovering_more_in_the_results_tab_shows_its_tooltip_and_f1_opens_the_results_p
     app.results.set_results(results(), &mut app.view);
     app.results.refresh_hot_spots();
     let ctx = quick_context();
+    crate::layout::results_extra::open_all_sections(&ctx);
     let mut body = |ui: &mut egui::Ui| crate::layout::results_extra::show(&mut app, ui);
     let shown = hover(&ctx, ids::RESULTS_MORE_SPOTS, &mut body);
     assert!(shown.contains("Show 5 more, up to 20."), "{shown}");

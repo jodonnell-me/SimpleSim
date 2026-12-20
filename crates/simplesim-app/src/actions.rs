@@ -185,7 +185,6 @@ mod tests {
             Action::AddTorque,
             Action::AddBearing,
             Action::AddRemote,
-            Action::PlotMeshQuality,
             Action::PlotPrincipalP1,
             Action::PlotPrincipalP2,
             Action::PlotPrincipalP3,
@@ -212,6 +211,7 @@ mod tests {
             Action::PlotVonMises,
             Action::PlotDisplacement,
             Action::PlotFactorOfSafety,
+            Action::PlotMeshQuality,
             Action::ToggleSection,
             Action::DiagramShearMoment,
             Action::DiagramPath,
@@ -223,7 +223,7 @@ mod tests {
         for a in kept {
             assert!(!a.is_advanced(), "{a:?} should stay in Simple mode");
         }
-        // Plots: exactly the principal stresses, Tresca, mesh quality and every strain plot.
+        // Plots: exactly the principal stresses, Tresca, the stress components and every strain plot.
         let advanced: Vec<Plot> = Plot::ALL.into_iter().filter(|p| p.is_advanced()).collect();
         for p in Plot::ALL {
             let expect = matches!(
@@ -232,7 +232,6 @@ mod tests {
                     | Plot::PrincipalP2
                     | Plot::PrincipalP3
                     | Plot::Tresca
-                    | Plot::MeshQuality
                     | Plot::StressX
                     | Plot::StressY
                     | Plot::StressZ
@@ -258,7 +257,7 @@ mod tests {
             assert_eq!(p.is_advanced(), expect, "{p:?}");
             assert_eq!(Action::Plot2d(p).is_advanced(), expect, "{p:?}");
         }
-        assert_eq!(advanced.len(), 26);
+        assert_eq!(advanced.len(), 25);
         // Kept plots.
         for p in [
             Plot::VonMises,

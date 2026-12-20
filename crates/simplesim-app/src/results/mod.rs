@@ -5,6 +5,7 @@
 //! are in [`plots`], the colour bar in [`legend`] and the probe label in [`probe`], the max/min pins in [`maxmin`].
 //! [`ResultsPanel::sync`] decides what the 3D view draws each frame.
 
+pub mod groups;
 pub mod hot_spots;
 pub mod legend;
 pub mod maxmin;
@@ -66,10 +67,11 @@ pub fn freshness(run_hash: &str, current_hash: Option<&str>) -> Freshness {
 
 /// The plots in the cycle, which of them are ticked and which one is shown.
 ///
-/// Von Mises is always ticked. Displacement and the factor of safety are ticked at
-/// first; the principal stress and Tresca plots are not, so the cycle stays short until
-/// the user adds them. The cycle runs in the order of [`Plot::ALL`], wrapping
-/// round; the arrow keys and ◀ ▶ step through the ticked plots.
+/// Von Mises is always ticked. The other three of the top four (displacement, factor of
+/// safety, mesh quality) are ticked at first; the rest are not, so the cycle stays short
+/// until the user adds them. The cycle runs in the order of [`groups::cycle_order`] (the top
+/// four, then the others), wrapping round; the arrow keys and ◀ ▶ step through the ticked
+/// plots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotCycle {
     ticked: [bool; Plot::ALL.len()],
@@ -79,12 +81,7 @@ pub struct PlotCycle {
 impl Default for PlotCycle {
     fn default() -> Self {
         Self {
-            ticked: Plot::ALL.map(|p| {
-                matches!(
-                    p,
-                    Plot::VonMises | Plot::Displacement | Plot::FactorOfSafety
-                )
-            }),
+            ticked: Plot::ALL.map(|p| groups::TOP_FOUR.contains(&p)),
             current: Plot::VonMises,
         }
     }
@@ -119,7 +116,7 @@ impl PlotCycle {
 
     /// The ticked plots, in cycle order.
     pub fn ticked_plots(&self) -> Vec<Plot> {
-        Plot::ALL
+        groups::cycle_order()
             .into_iter()
             .filter(|p| self.is_ticked(*p))
             .collect()
@@ -139,7 +136,7 @@ impl PlotCycle {
     /// Steps to the next (or previous) plot that is ticked and in `available`, wrapping
     /// round. If the shown plot is not in that list, shows the first one.
     pub fn step(&mut self, forward: bool, available: &[Plot]) {
-        let list: Vec<Plot> = Plot::ALL
+        let list: Vec<Plot> = groups::cycle_order()
             .into_iter()
             .filter(|p| self.is_ticked(*p) && available.contains(p))
             .collect();
@@ -800,9 +797,11 @@ mod tests {
         cycle.step(true, &all);
         assert_eq!(cycle.current(), Plot::FactorOfSafety);
         cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::MeshQuality);
+        cycle.step(true, &all);
         assert_eq!(cycle.current(), Plot::VonMises, "wraps round");
         cycle.step(false, &all);
-        assert_eq!(cycle.current(), Plot::FactorOfSafety, "left goes back");
+        assert_eq!(cycle.current(), Plot::MeshQuality, "left goes back");
     }
 
     #[test]
@@ -814,6 +813,8 @@ mod tests {
         let all = Plot::ALL.to_vec();
         cycle.step(true, &all);
         assert_eq!(cycle.current(), Plot::FactorOfSafety);
+        cycle.step(true, &all);
+        assert_eq!(cycle.current(), Plot::MeshQuality);
         cycle.step(true, &all);
         assert_eq!(cycle.current(), Plot::VonMises);
     }
@@ -914,19 +915,32 @@ mod tests {
     }
 
     #[test]
-    fn mesh_quality_is_in_the_list_but_not_in_the_cycle_until_ticked() {
+    fn the_default_cycle_is_the_top_four_then_the_ticked_extras() {
         let mut cycle = PlotCycle::default();
-        assert!(!cycle.is_ticked(Plot::MeshQuality));
         let all = Plot::ALL.to_vec();
-        for _ in 0..4 {
-            cycle.step(true, &all);
-            assert_ne!(cycle.current(), Plot::MeshQuality);
+        for p in groups::TOP_FOUR {
+            assert!(cycle.is_ticked(p), "{p:?}");
         }
-        cycle.select(Plot::MeshQuality);
-        assert_eq!(cycle.current(), Plot::MeshQuality);
-        assert!(cycle.is_ticked(Plot::MeshQuality));
+        assert_eq!(cycle.ticked_plots(), groups::TOP_FOUR.to_vec());
+        let mut seen = vec![cycle.current()];
+        for _ in 0..3 {
+            cycle.step(true, &all);
+            seen.push(cycle.current());
+        }
+        assert_eq!(seen, groups::TOP_FOUR.to_vec());
         cycle.step(true, &all);
         assert_eq!(cycle.current(), Plot::VonMises, "wraps round");
+        // An extra plot joins after the top four.
+        cycle.select(Plot::Tresca);
+        cycle.select(Plot::VonMises);
+        cycle.step(false, &all);
+        assert_eq!(
+            cycle.current(),
+            Plot::Tresca,
+            "extras come after mesh quality"
+        );
+        cycle.step(false, &all);
+        assert_eq!(cycle.current(), Plot::MeshQuality);
     }
 
     #[test]

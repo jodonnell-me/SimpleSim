@@ -2,7 +2,7 @@
 //! and minimum, the draft-mesh note, the deformed shape, and the colour scale.
 //! Plots themselves are drawn by the 3D view and [`crate::results`].
 
-use egui::{Button, Checkbox, ComboBox, RichText, Ui};
+use egui::{Button, Checkbox, CollapsingHeader, ComboBox, RichText, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::stress::FosCriterion;
 
@@ -10,6 +10,7 @@ use crate::actions::Action;
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
 use crate::results::Freshness;
+use crate::results::groups::PlotGroup;
 use crate::results::plots::{self, Plot};
 use crate::settings::UiMode;
 use crate::view3d::ColorMap;
@@ -47,6 +48,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let draft = app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
     let dimension = results.dimension;
+    let is_2d = dimension.is_2d();
     let current = app.results.plots().current();
     let criterion = app.results.criterion();
     let data = plots::plot_data(results, current, criterion);
@@ -55,11 +57,16 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let fos_problem = app.results.unavailable_reason(Plot::FactorOfSafety);
 
     ui.horizontal(|ui| {
+        // The arrows come first so they never move when the plot name changes length.
         let can_step = available.len() > 1;
         let previous = ui.add_enabled(can_step, Button::new(icons::CARET_LEFT));
         if crate::ui_help::meta(ui, previous, crate::ui_help::more::ids::RESULTS_PREVIOUS).clicked()
         {
             app.results.step(false, &available);
+        }
+        let next = ui.add_enabled(can_step, Button::new(icons::CARET_RIGHT));
+        if crate::ui_help::meta(ui, next, crate::ui_help::more::ids::RESULTS_NEXT).clicked() {
+            app.results.step(true, &available);
         }
         let name = ui.add(
             egui::Label::new(RichText::new(current.label()).strong()).sense(egui::Sense::click()),
@@ -70,10 +77,6 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 app.ask_ai_entry(ui, subject);
             }
         });
-        let next = ui.add_enabled(can_step, Button::new(icons::CARET_RIGHT));
-        if crate::ui_help::meta(ui, next, crate::ui_help::more::ids::RESULTS_NEXT).clicked() {
-            app.results.step(true, &available);
-        }
     });
     if let Some(data) = &data {
         ui.label(plots::summary(current, data));
@@ -87,51 +90,46 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.separator();
 
     ui.label("Plots in the cycle");
-    let mut on = true;
-    ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
-    // Only the plots of this kind of study (the 2D stress plots only for 2D results).
-    let is_2d = dimension.is_2d();
-    for plot in tick_list(dimension, mode) {
-        let mut ticked = app.results.plots().is_ticked(plot);
-        let problem = app.results.unavailable_reason(plot);
-        let enabled = problem.is_none();
-        let response = ui.add_enabled(enabled, Checkbox::new(&mut ticked, plot.label()));
-        let response = match &problem {
-            Some(reason) => response.on_disabled_hover_text(reason.as_str()),
-            None => response,
-        };
-        if response.changed() {
-            app.results.plots_mut().set_ticked(plot, ticked);
+    top_four(app, ui, criterion, fos_problem.as_deref());
+    for group in PlotGroup::ALL {
+        if !group.shown_in(mode) {
+            continue;
         }
+        let plots = group.plots(dimension);
+        if plots.is_empty() {
+            continue;
+        }
+        plot_group(app, ui, group, &plots);
     }
-    if shows_strain_group(mode) {
-        strain_ticks(app, ui, dimension);
+    if mode == UiMode::Simple {
+        ui.label(RichText::new(crate::simple_mode::MORE_HINT).weak());
     }
-    if let Some(count) = app.results.poor_elements() {
-        ui.label(plots::quality_line(count));
-    }
-    criterion_choice(app, ui, criterion, fos_problem.as_deref());
     ui.separator();
 
-    let mut deformed = app.view.show_deformed;
-    if ui.checkbox(&mut deformed, "Deformed shape").changed() {
-        app.view.show_deformed = deformed;
-    }
-    if app.view.show_deformed {
-        ui.horizontal(|ui| {
-            ui.label(plots::deform_label(app.view.deform_scale));
-            let true_scale = ui.button("True scale");
-            if crate::ui_help::meta(
-                ui,
-                true_scale,
-                crate::ui_help::more::ids::RESULTS_TRUE_SCALE,
-            )
-            .clicked()
-            {
-                app.view.deform_scale = 1.0;
+    CollapsingHeader::new("Deformed shape")
+        .id_salt("results_deformed")
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut deformed = app.view.show_deformed;
+            if ui.checkbox(&mut deformed, "Deformed shape").changed() {
+                app.view.show_deformed = deformed;
+            }
+            if app.view.show_deformed {
+                ui.horizontal(|ui| {
+                    ui.label(plots::deform_label(app.view.deform_scale));
+                    let true_scale = ui.button("True scale");
+                    if crate::ui_help::meta(
+                        ui,
+                        true_scale,
+                        crate::ui_help::more::ids::RESULTS_TRUE_SCALE,
+                    )
+                    .clicked()
+                    {
+                        app.view.deform_scale = 1.0;
+                    }
+                });
             }
         });
-    }
     ui.separator();
 
     if draft {
@@ -172,29 +170,73 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     } else {
         ui.label(RichText::new("Click the model to read a value.").weak());
     }
-    colour_choice(app, ui);
+    CollapsingHeader::new("Colour scale")
+        .id_salt("results_colour_scale")
+        .default_open(false)
+        .show(ui, |ui| colour_choice(app, ui));
     ui.separator();
     crate::layout::results_extra::show(app, ui);
 }
 
-/// The plots with a tick box in the cycle list (strain plots have their own group): the
-/// plots of this kind of study, without von Mises (always on) and, in Simple mode, without
-/// the advanced plots.
+/// The plots in the folding groups for this kind of study and mode (the top four and the
+/// strain group are not part of it): Stress and Displacement; Simple mode has only
+/// Displacement.
 pub fn tick_list(dimension: simplesim_core::Dimension, mode: UiMode) -> Vec<Plot> {
-    Plot::ALL
+    [PlotGroup::Stress, PlotGroup::Displacement]
         .into_iter()
-        .filter(|p| {
-            *p != Plot::VonMises
-                && p.applies_to(dimension)
-                && !p.is_strain()
-                && (mode == UiMode::Advanced || !p.is_advanced())
-        })
+        .filter(|g| g.shown_in(mode))
+        .flat_map(|g| g.plots(dimension))
         .collect()
 }
 
 /// Whether the strain plots' group is drawn: strain plots are advanced plots.
 pub fn shows_strain_group(mode: UiMode) -> bool {
-    mode == UiMode::Advanced
+    PlotGroup::Strain.shown_in(mode)
+}
+
+/// One tick box. A plot the results cannot show is greyed out with the reason on hover.
+fn plot_tick(app: &mut SimpleSimApp, ui: &mut Ui, plot: Plot) {
+    let mut ticked = app.results.plots().is_ticked(plot);
+    let problem = app.results.unavailable_reason(plot);
+    let response = ui.add_enabled(problem.is_none(), Checkbox::new(&mut ticked, plot.label()));
+    let response = match &problem {
+        Some(reason) => response.on_disabled_hover_text(reason.as_str()),
+        None => response,
+    };
+    if response.changed() {
+        app.results.plots_mut().set_ticked(plot, ticked);
+    }
+}
+
+/// The four fixed plots, always first: von Mises (locked on), displacement, factor of
+/// safety with its criterion, mesh quality with its count of poor elements.
+fn top_four(
+    app: &mut SimpleSimApp,
+    ui: &mut Ui,
+    criterion: FosCriterion,
+    fos_problem: Option<&str>,
+) {
+    let mut on = true;
+    ui.add_enabled(false, Checkbox::new(&mut on, "Von Mises stress (always)"));
+    plot_tick(app, ui, Plot::Displacement);
+    plot_tick(app, ui, Plot::FactorOfSafety);
+    criterion_choice(app, ui, criterion, fos_problem);
+    plot_tick(app, ui, Plot::MeshQuality);
+    if let Some(count) = app.results.poor_elements() {
+        ui.label(plots::quality_line(count));
+    }
+}
+
+/// A folding group of tick boxes, folded at the start.
+fn plot_group(app: &mut SimpleSimApp, ui: &mut Ui, group: PlotGroup, plots: &[Plot]) {
+    CollapsingHeader::new(group.title())
+        .id_salt(("plot_group", group.title()))
+        .default_open(false)
+        .show(ui, |ui| {
+            for plot in plots {
+                plot_tick(app, ui, *plot);
+            }
+        });
 }
 
 /// The factor-of-safety criterion (a display choice, not saved in the project). When the
@@ -241,37 +283,13 @@ fn colour_choice(app: &mut SimpleSimApp, ui: &mut Ui) {
     });
 }
 
-/// The strain plots' ticks, in a folding group of their own so the list of plots stays
-/// short. Strain has no unit.
-fn strain_ticks(app: &mut SimpleSimApp, ui: &mut Ui, dimension: simplesim_core::Dimension) {
-    let plots = crate::results::strain::plots_for(dimension);
-    egui::CollapsingHeader::new("Strain plots (no unit)")
-        .id_salt("strain_ticks")
-        .default_open(false)
-        .show(ui, |ui| {
-            for plot in plots {
-                let mut ticked = app.results.plots().is_ticked(plot);
-                let problem = app.results.unavailable_reason(plot);
-                let response =
-                    ui.add_enabled(problem.is_none(), Checkbox::new(&mut ticked, plot.label()));
-                let response = match &problem {
-                    Some(reason) => response.on_disabled_hover_text(reason.as_str()),
-                    None => response,
-                };
-                if response.changed() {
-                    app.results.plots_mut().set_ticked(plot, ticked);
-                }
-            }
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use simplesim_core::Dimension;
 
     #[test]
-    fn simple_mode_ticks_leave_out_the_advanced_plots() {
+    fn simple_mode_lists_only_the_displacement_group() {
         for dimension in [
             Dimension::Solid3d,
             Dimension::PlaneStress { thickness: 1.0 },
@@ -279,46 +297,29 @@ mod tests {
         ] {
             let simple = tick_list(dimension, UiMode::Simple);
             assert!(simple.iter().all(|p| !p.is_advanced()), "{simple:?}");
-            assert!(simple.contains(&Plot::Displacement));
-            assert!(simple.contains(&Plot::FactorOfSafety));
+            assert!(
+                simple
+                    .iter()
+                    .all(|p| PlotGroup::Displacement.plots(dimension).contains(p))
+            );
         }
+        let simple = tick_list(Dimension::Solid3d, UiMode::Simple);
+        assert_eq!(simple.len(), 3);
         let advanced = tick_list(Dimension::Solid3d, UiMode::Advanced);
         for p in [
             Plot::PrincipalP1,
             Plot::PrincipalP2,
             Plot::PrincipalP3,
             Plot::Tresca,
-            Plot::MeshQuality,
+            Plot::DisplacementX,
         ] {
             assert!(advanced.contains(&p), "{p:?}");
-            assert!(!tick_list(Dimension::Solid3d, UiMode::Simple).contains(&p));
+        }
+        // The top four are never in the groups.
+        for p in crate::results::groups::TOP_FOUR {
+            assert!(!advanced.contains(&p) && !simple.contains(&p), "{p:?}");
         }
         assert!(shows_strain_group(UiMode::Advanced));
         assert!(!shows_strain_group(UiMode::Simple));
-    }
-
-    /// The Results tab list is exactly the plots `Plot::applies_to` allows for the kind of
-    /// study (strain plots and von Mises have their own place), for every kind and mode.
-    #[test]
-    fn the_tick_list_is_the_plots_that_fit_the_study() {
-        for dimension in [
-            Dimension::Solid3d,
-            Dimension::PlaneStress { thickness: 1.0 },
-            Dimension::PlaneStrain,
-            Dimension::Axisymmetric,
-        ] {
-            for mode in [UiMode::Simple, UiMode::Advanced] {
-                let list = tick_list(dimension, mode);
-                for plot in Plot::ALL {
-                    let expected = plot != Plot::VonMises
-                        && plot.applies_to(dimension)
-                        && !plot.is_strain()
-                        && (mode == UiMode::Advanced || !plot.is_advanced());
-                    assert_eq!(list.contains(&plot), expected, "{plot:?} {dimension:?}");
-                }
-            }
-        }
-        assert!(!tick_list(Dimension::Solid3d, UiMode::Advanced).contains(&Plot::HoopStress));
-        assert!(!tick_list(Dimension::PlaneStrain, UiMode::Advanced).contains(&Plot::StressX));
     }
 }

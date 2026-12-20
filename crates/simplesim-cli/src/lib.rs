@@ -935,6 +935,7 @@ fn summary(project: &Project) -> String {
         );
         text.push_str(&cells::info_lines(project, study.id));
     }
+    text.push_str(&format7_lines(project));
 
     let problems = project.validate();
     if problems.is_empty() {
@@ -953,6 +954,98 @@ fn summary(project: &Project) -> String {
         }
     }
     text
+}
+
+/// The `info` lines for coordinate systems, design studies and the report (file
+/// format 7). Nothing when the project has none of them and the report is untouched.
+fn format7_lines(project: &Project) -> String {
+    use simplesim_core::design::{DesignValue, RowState};
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    if !project.coordinate_systems.is_empty() {
+        let _ = writeln!(text, "Coordinate systems:");
+        for c in &project.coordinate_systems {
+            let f = &c.frame;
+            let v = |v: simplesim_core::Vec3| format!("({}, {}, {})", num(v.x), num(v.y), num(v.z));
+            let _ = writeln!(
+                text,
+                "  {}: {} (origin {} mm, X {}, Y {}, Z {})",
+                c.id,
+                c.name,
+                v(f.origin),
+                v(f.x),
+                v(f.y),
+                v(f.z)
+            );
+        }
+    }
+    if !project.design_studies.is_empty() {
+        let _ = writeln!(text, "Design studies:");
+        for d in &project.design_studies {
+            let study = project
+                .study(d.study)
+                .map_or_else(|| format!("study {}", d.study), |s| format!("'{}'", s.name));
+            let done = d.table.iter().filter(|r| r.state == RowState::Done).count();
+            let _ = writeln!(
+                text,
+                "  {}: {} (varies a setting of {study}; {} runs, {done} done)",
+                d.id,
+                d.name,
+                d.table.len()
+            );
+            for (i, r) in d.table.iter().enumerate() {
+                let value = match r.value {
+                    DesignValue::Number { value } => num(value),
+                    DesignValue::Material { material } => project
+                        .material(material)
+                        .map_or_else(|| format!("material {material}"), |m| m.name.clone()),
+                };
+                let state = match &r.state {
+                    RowState::NotRun => "not run".to_string(),
+                    RowState::Done => {
+                        let o = |v: Option<f64>| v.map_or_else(|| "-".to_string(), num);
+                        format!(
+                            "max von Mises {} MPa, max displacement {} mm, min factor of safety {}{}",
+                            o(r.max_von_mises),
+                            o(r.max_displacement),
+                            o(r.min_factor_of_safety),
+                            match r.pass {
+                                Some(true) => ", pass",
+                                Some(false) => ", fail",
+                                None => "",
+                            }
+                        )
+                    }
+                    RowState::Failed { message } => format!("failed: {message}"),
+                    RowState::Cancelled => "cancelled".to_string(),
+                };
+                let _ = writeln!(text, "     run {}: {value}: {state}", i + 1);
+            }
+        }
+    }
+    let r = &project.report;
+    if *r != simplesim_core::ReportSettings::default() {
+        let _ = writeln!(
+            text,
+            "Report: title '{}', author '{}', company '{}', {} plots",
+            r.title,
+            r.author,
+            r.company,
+            r.plots.len()
+        );
+    }
+    text
+}
+
+/// A number with up to 6 decimals and no trailing zeros.
+fn num(v: f64) -> String {
+    let s = format!("{v:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 fn units_name(units: DisplayUnits) -> &'static str {

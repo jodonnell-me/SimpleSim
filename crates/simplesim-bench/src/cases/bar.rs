@@ -48,6 +48,7 @@ pub fn bar() -> Case {
             kind: LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: Vec3::new(10_000.0, 0.0, 0.0),
+                    system: None,
                 },
                 distribution: ForceDistribution::Total,
             },

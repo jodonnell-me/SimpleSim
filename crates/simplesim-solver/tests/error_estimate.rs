@@ -154,7 +154,9 @@ fn pressure(target: Target, p: f64) -> Load {
         name: "Pressure".into(),
         suppressed: false,
         target,
-        kind: LoadKind::Pressure { value: p },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(p),
+        },
     }
 }
 
@@ -405,7 +407,9 @@ fn lame_3d_estimate_converges() {
                     part: PART,
                     faces: vec![FaceId(1)],
                 },
-                kind: LoadKind::Pressure { value: P },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(P),
+                },
             }];
             let inp = input(&mesh, &m, &fixtures, &loads, Dimension::Solid3d);
             levels.push(level(&inp, &lame_world));
@@ -436,7 +440,9 @@ fn the_estimate_changes_no_result() {
             part: PART,
             faces: vec![FaceId(1)],
         },
-        kind: LoadKind::Pressure { value: P },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(P),
+        },
     }];
     let inp = input(&mesh, &m, &fixtures, &loads, Dimension::Solid3d);
     let r = solve(&inp, &RunControl::new()).unwrap();

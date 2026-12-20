@@ -117,7 +117,9 @@ pub fn orthotropic_hole_2d() -> Case {
                     normal: [1.0, 0.0, 0.0],
                     offset: half,
                 }],
-                kind: LoadKind::Pressure { value: -sigma },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(-sigma),
+                },
             }],
         }),
     }

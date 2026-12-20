@@ -310,7 +310,12 @@ pub fn symbols_for_only(
                             ..Symbol::new(SymbolKind::Hinge, end, axis, normal)
                         });
                     }
-                    FixtureKind::Displacement { x, y, z } => {
+                    // Along a local coordinate system: its arrows come with issue #303
+                    // (drawing them along the global axes would point the wrong way).
+                    FixtureKind::Displacement {
+                        system: Some(_), ..
+                    } => {}
+                    FixtureKind::Displacement { x, y, z, .. } => {
                         let units = project.display_units;
                         let set: Vec<(Vec3, f64)> = [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)]
                             .into_iter()
@@ -354,6 +359,8 @@ pub fn symbols_for_only(
                     FixtureKind::Roller => {
                         out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
                     }
+                    // Its symbol comes with its editor (issue #304).
+                    FixtureKind::Cylindrical { .. } => {}
                     FixtureKind::Fixed => {
                         out.push(Symbol::new(SymbolKind::Fixture, anchor, normal, normal));
                     }
@@ -438,7 +445,7 @@ pub fn symbols_for_only(
                 }
                 let (kind, direction) = match &load.kind {
                     LoadKind::Force {
-                        direction: ForceDirection::Vector { force },
+                        direction: ForceDirection::Vector { force, .. },
                         ..
                     } => (
                         SymbolKind::Force,
@@ -449,9 +456,11 @@ pub fn symbols_for_only(
                         direction: ForceDirection::Normal { magnitude },
                         ..
                     } => (SymbolKind::Force, -normal * magnitude.signum() as f32),
-                    LoadKind::Pressure { value } => {
-                        (SymbolKind::Pressure, -normal * value.signum() as f32)
-                    }
+                    // An equation's sign is not known here: drawn as pushing in.
+                    LoadKind::Pressure { value } => (
+                        SymbolKind::Pressure,
+                        -normal * value.constant().unwrap_or(1.0).signum() as f32,
+                    ),
                     _ => continue,
                 };
                 let direction = direction.normalize_or_zero();
@@ -926,6 +935,7 @@ mod tests {
             kind: LoadKind::Force {
                 direction: ForceDirection::Vector {
                     force: V3::new(0.0, 0.0, -50.0),
+                    system: None,
                 },
                 distribution: ForceDistribution::Total,
             },
@@ -938,7 +948,9 @@ mod tests {
                 part,
                 faces: vec![FaceId(6)],
             },
-            kind: LoadKind::Pressure { value: 2.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(2.0),
+            },
         })
         .unwrap();
         let project = s.project();
@@ -981,6 +993,7 @@ mod tests {
                     x: Some(0.5),
                     y: None,
                     z: Some(0.0),
+                    system: None,
                 },
                 2,
             ),

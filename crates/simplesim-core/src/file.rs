@@ -46,6 +46,13 @@
 //!   [`crate::links`]). A v5 file has none; its shared cells get links by the stable rule
 //!   (in study order, each study linked from the study before it), see
 //!   `docs/DATA_MODEL.md`.
+//! - 7: SimpleSim 0.9.2. Local coordinate systems (`Project::coordinate_systems`),
+//!   design studies (`Project::design_studies`) and report settings
+//!   (`Project::report`); a v6 file has none (empty lists, default report). New kinds
+//!   (force per area, centrifugal load, cylindrical fixture), a pressure or force per
+//!   area may be an equation, and forces and set movements may name a coordinate system
+//!   (left out of the file while global, so a v6 load reads and hashes the same). Round
+//!   CAD edges may store their circle (`PartEdge::circle`, left out when not known).
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -293,6 +300,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         3 => migrate_v3_to_v4(value),
         4 => migrate_v4_to_v5(value),
         5 => migrate_v5_to_v6(value),
+        6 => migrate_v6_to_v7(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -418,5 +426,25 @@ fn migrate_v5_to_v6(mut value: Value) -> Result<Value, FileError> {
     obj.entry("links")
         .or_insert_with(|| Value::Array(Vec::new()));
     obj.insert("format_version".into(), Value::from(6u32));
+    Ok(value)
+}
+
+/// Version 7 (SimpleSim 0.9.2) adds local coordinate systems, design studies and report
+/// settings to the project. A version 6 file had none, so it gets empty lists and the
+/// default report settings (no texts; von Mises, displacement and factor of safety).
+/// Everything a version 6 file holds keeps its meaning: a pressure's number stays a
+/// plain number (a [`crate::model::Magnitude::Value`]), forces and set movements without
+/// a coordinate system are along the global axes, as before. So results are the same.
+fn migrate_v6_to_v7(mut value: Value) -> Result<Value, FileError> {
+    let report = serde_json::to_value(crate::report::ReportSettings::default())?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.entry("coordinate_systems")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    obj.entry("design_studies")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    obj.entry("report").or_insert(report);
+    obj.insert("format_version".into(), Value::from(7u32));
     Ok(value)
 }

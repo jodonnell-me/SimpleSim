@@ -12,7 +12,8 @@ use crate::cells::cell_summary;
 use crate::command::CellKind;
 use crate::ids::{EdgeId, FaceId, FixtureId, LoadId, StudyId};
 use crate::model::{
-    Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind, Project, Study, Target,
+    AreaDirection, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind,
+    Magnitude, Movement, Project, Study, Target,
 };
 use crate::units::Quantity;
 use crate::{Assistant, QuestionId};
@@ -215,6 +216,19 @@ impl Ctx<'_> {
         json!({ "value": u.to_display(q, internal), "unit": u.unit_label(q) })
     }
 
+    /// A pressure or force per area: a number in display units, or an equation (its
+    /// text works in mm and MPa, whatever the display units).
+    fn magnitude_json(&self, m: &Magnitude) -> Value {
+        match m {
+            Magnitude::Value(v) => self.amount_json(Quantity::Stress, *v),
+            Magnitude::Equation { text, system } => json!({
+                "equation": text,
+                "unit": "MPa (x, y, z, r in mm)",
+                "coordinate_system": system.map(|s| s.0),
+            }),
+        }
+    }
+
     fn fixtures(&self) -> Vec<&Fixture> {
         self.p
             .fixture_cell(self.s.fixture_cell)
@@ -295,7 +309,7 @@ impl Ctx<'_> {
             FixtureKind::Fixed => "fixed".to_owned(),
             FixtureKind::Roller => "roller (slides in the face plane)".to_owned(),
             FixtureKind::Hinge => "hinge (turns about the axis)".to_owned(),
-            FixtureKind::Displacement { x, y, z } => {
+            FixtureKind::Displacement { x, y, z, .. } => {
                 let part = |name: &str, v: &Option<f64>| match v {
                     Some(v) => format!("{name} {}", self.amount(Quantity::Length, *v)),
                     None => format!("{name} free"),
@@ -306,6 +320,26 @@ impl Ctx<'_> {
                 format!(
                     "spring support, {}",
                     self.stiffness_text(*stiffness_per_area)
+                )
+            }
+            FixtureKind::Cylindrical {
+                radial,
+                tangential,
+                axial,
+            } => {
+                let m = |name: &str, mv: &Movement, length: bool| match mv {
+                    Movement::Free => format!("{name} free"),
+                    Movement::Fixed => format!("{name} fixed"),
+                    Movement::Given { value } if length => {
+                        format!("{name} {}", self.amount(Quantity::Length, *value))
+                    }
+                    Movement::Given { value } => format!("{name} {} degrees", plain(*value)),
+                };
+                format!(
+                    "cylindrical fixture ({}, {}, {})",
+                    m("radial", radial, true),
+                    m("round the axis", tangential, false),
+                    m("axial", axial, true)
                 )
             }
         };
@@ -329,7 +363,7 @@ impl Ctx<'_> {
     fn load_text(&self, l: &Load) -> String {
         match &l.kind {
             LoadKind::Force { direction, .. } => match direction {
-                ForceDirection::Vector { force } => {
+                ForceDirection::Vector { force, .. } => {
                     let n = force.length();
                     format!(
                         "{} {}",
@@ -347,7 +381,11 @@ impl Ctx<'_> {
                     }
                 ),
             },
-            LoadKind::Pressure { value } => self.amount(Quantity::Stress, *value),
+            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => match value {
+                Magnitude::Value(v) => self.amount(Quantity::Stress, *v),
+                Magnitude::Equation { text, .. } => format!("by the equation {text}"),
+            },
+            LoadKind::Centrifugal { rpm, .. } => format!("spinning at {} rpm", plain(*rpm)),
             LoadKind::Gravity { acceleration } => {
                 let g = acceleration.length() / crate::geom::STANDARD_GRAVITY.length();
                 format!(
@@ -458,7 +496,7 @@ impl Ctx<'_> {
             FixtureKind::Fixed => ("fixed", Value::Null),
             FixtureKind::Roller => ("roller", Value::Null),
             FixtureKind::Hinge => ("hinge", Value::Null),
-            FixtureKind::Displacement { x, y, z } => (
+            FixtureKind::Displacement { x, y, z, .. } => (
                 "displacement",
                 json!({
                     "x": x.map(|v| self.amount_json(Quantity::Length, v)),
@@ -469,6 +507,18 @@ impl Ctx<'_> {
             FixtureKind::Elastic { stiffness_per_area } => (
                 "elastic",
                 json!({ "stiffness_per_area": { "value": stiffness_per_area, "unit": "N/mm^3" } }),
+            ),
+            FixtureKind::Cylindrical {
+                radial,
+                tangential,
+                axial,
+            } => (
+                "cylindrical",
+                json!({
+                    "radial": movement_json(radial, "mm"),
+                    "tangential": movement_json(tangential, "degrees"),
+                    "axial": movement_json(axial, "mm"),
+                }),
             ),
         };
         json!({
@@ -501,7 +551,7 @@ impl Ctx<'_> {
                     ForceDistribution::PerFace => "per_face",
                 };
                 let dir = match direction {
-                    ForceDirection::Vector { force } => json!({
+                    ForceDirection::Vector { force, .. } => json!({
                         "direction": "vector",
                         "force": vector(force, Quantity::Force),
                         "magnitude": self.amount_json(Quantity::Force, force.length()),
@@ -516,7 +566,32 @@ impl Ctx<'_> {
             }
             LoadKind::Pressure { value } => (
                 "pressure",
-                json!({ "pressure": self.amount_json(Quantity::Stress, *value) }),
+                json!({ "pressure": self.magnitude_json(value) }),
+            ),
+            LoadKind::ForcePerArea { value, direction } => (
+                "force_per_area",
+                json!({
+                    "force_per_area": self.magnitude_json(value),
+                    "direction": match direction {
+                        AreaDirection::Normal => json!("face_normal"),
+                        AreaDirection::Vector { direction, system } => json!({
+                            "x": direction.x, "y": direction.y, "z": direction.z,
+                            "coordinate_system": system.map(|s| s.0),
+                        }),
+                    },
+                }),
+            ),
+            LoadKind::Centrifugal {
+                rpm,
+                axis,
+                angular_acceleration,
+            } => (
+                "centrifugal",
+                json!({
+                    "rpm": rpm,
+                    "axis": serde_json::to_value(axis).unwrap_or(Value::Null),
+                    "angular_acceleration_rad_per_s2": angular_acceleration,
+                }),
             ),
             LoadKind::Gravity { acceleration } => (
                 "gravity",
@@ -1031,5 +1106,14 @@ fn lower_first(text: &str) -> String {
             a.to_lowercase().collect::<String>() + &text[a.len_utf8()..]
         }
         _ => text.to_owned(),
+    }
+}
+
+/// A cylindrical fixture's movement in one direction as JSON.
+fn movement_json(m: &Movement, unit: &str) -> Value {
+    match m {
+        Movement::Free => json!("free"),
+        Movement::Fixed => json!("fixed"),
+        Movement::Given { value } => json!({ "value": value, "unit": unit }),
     }
 }

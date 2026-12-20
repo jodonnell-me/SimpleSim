@@ -70,7 +70,7 @@ pub fn sphere() -> Case {
                 radius: Some(a),
                 ..FacePick::default()
             }],
-            kind: LoadKind::Pressure { value: p },
+            kind: LoadKind::Pressure { value: simplesim_core::Magnitude::Value(p) },
         }],
         measures: vec![
             Measure {

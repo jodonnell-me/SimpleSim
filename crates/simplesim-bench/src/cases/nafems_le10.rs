@@ -104,13 +104,16 @@ pub fn nafems_le10() -> Case {
                     x: Some(0.0),
                     y: Some(0.0),
                     z: None,
+                    system: None,
                 },
             },
         ],
         loads: vec![LoadSpec {
             name: "Pressure on the top".into(),
             faces: vec![FacePick::plane([0.0, 0.0, 1.0], 300.0)],
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         }],
         measures: vec![Measure {
             name: "stress in Y at D (SY)".into(),
@@ -137,6 +140,7 @@ pub fn nafems_le10() -> Case {
                 x: None,
                 y: None,
                 z: Some(0.0),
+                system: None,
             },
         }],
         two_d: None,
@@ -199,7 +203,8 @@ mod tests {
             FixtureKind::Displacement {
                 x: None,
                 y: None,
-                z: Some(0.0)
+                z: Some(0.0),
+                system: None
             }
         );
         let l = crate::cases::nafems_le1();

@@ -226,7 +226,7 @@ fn a_suggestion_waits_for_apply_and_units_arrive_in_newtons() {
         .cloned()
         .unwrap();
     let LoadKind::Force {
-        direction: ForceDirection::Vector { force },
+        direction: ForceDirection::Vector { force, .. },
         ..
     } = load.kind
     else {

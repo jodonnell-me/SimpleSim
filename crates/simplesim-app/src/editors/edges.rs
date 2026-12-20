@@ -450,6 +450,15 @@ impl EdgeLoadEditor {
             distribution: ForceDistribution::Total,
         };
         match &load.kind {
+            // A force along a local coordinate system has no editor yet (issue #303):
+            // opening it here would save it back along the global axes.
+            LoadKind::Force {
+                direction:
+                    ForceDirection::Vector {
+                        system: Some(_), ..
+                    },
+                ..
+            } => return None,
             LoadKind::Force {
                 direction,
                 distribution,
@@ -460,7 +469,7 @@ impl EdgeLoadEditor {
                         editor.direction = EdgeDirection::Normal;
                         editor.value = input_text(units.to_display(Quantity::Force, *magnitude));
                     }
-                    ForceDirection::Vector { force } => {
+                    ForceDirection::Vector { force, .. } => {
                         editor.components = [
                             input_text(units.to_display(Quantity::Force, force.dot(u))),
                             input_text(units.to_display(Quantity::Force, force.dot(v))),
@@ -468,7 +477,10 @@ impl EdgeLoadEditor {
                     }
                 }
             }
-            LoadKind::Pressure { value } => {
+            // A pressure by equation has no editor yet (issue #304).
+            LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(value),
+            } => {
                 editor.choice = LoadChoice::Pressure;
                 editor.value = input_text(units.to_display(Quantity::Stress, *value));
             }
@@ -499,7 +511,9 @@ impl EdgeLoadEditor {
                     )
                 })?;
                 LoadKind::Pressure {
-                    value: units.from_display(Quantity::Stress, shown),
+                    value: simplesim_core::Magnitude::Value(
+                        units.from_display(Quantity::Stress, shown),
+                    ),
                 }
             }
             LoadChoice::Force => {
@@ -542,6 +556,7 @@ impl EdgeLoadEditor {
                                 u.y * fu + v.y * fv,
                                 u.z * fu + v.z * fv,
                             ),
+                            system: None,
                         }
                     }
                 };
@@ -1498,7 +1513,8 @@ mod tests {
             load.kind,
             LoadKind::Force {
                 direction: ForceDirection::Vector {
-                    force: Vec3::new(100.0, 0.0, -250.0)
+                    force: Vec3::new(100.0, 0.0, -250.0),
+                    system: None
                 },
                 distribution: ForceDistribution::Total
             }
@@ -1557,7 +1573,9 @@ mod tests {
         assert!(matches!(
             command,
             Command::AddLoad {
-                kind: LoadKind::Pressure { value },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(value)
+                },
                 target: Target::Edges { .. },
                 ..
             } if value == doc.project().display_units.from_display(Quantity::Stress, 12.5)

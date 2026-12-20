@@ -57,7 +57,9 @@ fn hash_ignores_renames_but_sees_loads() {
             part,
             faces: vec![FaceId(1)],
         },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     let h1 = study_inputs_hash(s.project(), study).unwrap();
@@ -184,7 +186,9 @@ fn hash_follows_used_face_groups_only() {
         study,
         name: "Push".into(),
         target: Target::FaceGroup { group: used },
-        kind: LoadKind::Pressure { value: 1.0 },
+        kind: LoadKind::Pressure {
+            value: simplesim_core::Magnitude::Value(1.0),
+        },
     })
     .unwrap();
     let h0 = study_inputs_hash(s.project(), study).unwrap();

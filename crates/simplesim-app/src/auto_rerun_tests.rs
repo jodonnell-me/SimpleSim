@@ -427,6 +427,7 @@ fn force(newtons: f64) -> LoadKind {
     LoadKind::Force {
         direction: ForceDirection::Vector {
             force: Vec3::new(newtons, 0.0, 0.0),
+            system: None,
         },
         distribution: ForceDistribution::Total,
     }

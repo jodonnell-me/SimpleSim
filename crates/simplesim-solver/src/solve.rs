@@ -401,7 +401,7 @@ fn point_conditions(kind: &FixtureKind) -> Vec<([f64; 3], f64)> {
     };
     match kind {
         FixtureKind::Fixed => (0..3).map(|k| (axis(k), 0.0)).collect(),
-        FixtureKind::Displacement { x, y, z } => [x, y, z]
+        FixtureKind::Displacement { x, y, z, .. } => [x, y, z]
             .into_iter()
             .enumerate()
             .filter_map(|(k, v)| v.map(|v| (axis(k), v)))
@@ -443,6 +443,9 @@ pub(crate) fn solve_inner(
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
     check_cancel(control)?;
+    if let Some(why) = simplesim_core::run::not_solved_yet(input.fixtures, input.loads) {
+        return Err(SolveError::NotSupported(why));
+    }
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
     if let Some(frame) = &mesh.plane {
@@ -558,6 +561,13 @@ pub(crate) fn solve_inner(
                     )));
                 }
                 elastic = Some(k);
+            }
+            // Refused before (not_solved_yet), so it is never solved as something else.
+            FixtureKind::Cylindrical { .. } => {
+                return Err(SolveError::NotSupported(format!(
+                    "Fixture '{}': cylindrical fixtures are not solved yet.",
+                    fx.name
+                )));
             }
         }
         let mut touched = false;
@@ -754,14 +764,23 @@ pub(crate) fn solve_inner(
                 distribution,
             } => {
                 let l = match direction {
-                    ForceDirection::Vector { force } => {
+                    ForceDirection::Vector { force, .. } => {
                         FaceLoad::Vector([force.x, force.y, force.z])
                     }
                     ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
                 };
                 (l, *distribution == ForceDistribution::PerFace)
             }
-            LoadKind::Pressure { value } => (FaceLoad::Pressure(*value), false),
+            LoadKind::Pressure { value } => match value.constant() {
+                Some(v) => (FaceLoad::Pressure(v), false),
+                // Refused before (not_solved_yet); kept so nothing is solved wrongly.
+                None => {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': a pressure given by an equation is not solved yet.",
+                        load.name
+                    )));
+                }
+            },
             LoadKind::Torque { value, axis } => {
                 let d = [axis.direction.x, axis.direction.y, axis.direction.z];
                 let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

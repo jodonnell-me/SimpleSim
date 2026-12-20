@@ -211,7 +211,9 @@ fn pressure_total_and_direction() {
                 part: PART,
                 faces: vec![X1],
             },
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         }];
         let input = SolveInput {
             material_orientation: None,
@@ -383,6 +385,7 @@ fn bar_project(with_material: bool) -> (Session, StudyId) {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(10_000.0, 0.0, 0.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },

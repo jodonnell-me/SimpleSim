@@ -201,8 +201,8 @@ pub(crate) fn definitions() -> Vec<Value> {
     merge(
         &mut fixture,
         json!({
-            "kind": {"type": "string", "enum": ["fixed", "roller", "hinge", "displacement", "elastic"],
-                "description": "Fixed holds the faces still; roller lets them slide in their plane; hinge lets a round face turn about its axis (3D, round faces only); displacement moves them by a set amount; elastic is a spring support."},
+            "kind": {"type": "string", "enum": ["fixed", "roller", "hinge", "displacement", "elastic", "cylindrical"],
+                "description": "Fixed holds the faces still; roller lets them slide in their plane; hinge lets a round face turn about its axis (3D, round faces only); displacement moves them by a set amount; elastic is a spring support; cylindrical holds a round face radially, round its axis and along it, each free, fixed or a given movement (3D)."},
             "stiffness_per_area": {"type": "object",
                 "description": "Spring stiffness per area (kind elastic), with a unit: {\"value\": 2, \"unit\": \"N/mm3\"}. Units: N/mm3, lbf/in3, N/m3.",
                 "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
@@ -218,11 +218,12 @@ pub(crate) fn definitions() -> Vec<Value> {
             "z": quantity_schema("Displacement in Z (kind displacement only)"),
         }),
     );
+    merge(&mut fixture, crate::format7::fixture_properties());
     let mut load = target_properties();
     merge(
         &mut load,
         json!({
-            "kind": {"type": "string", "enum": ["force", "pressure", "gravity", "torque", "bearing", "remote"]},
+            "kind": {"type": "string", "enum": ["force", "pressure", "gravity", "torque", "bearing", "remote", "force_per_area", "centrifugal"]},
             "torque": quantity_schema("The torque value (kind torque), positive; use reverse to turn it the other way. Units: N*mm, N*m, lbf*in"),
             "axis": json!({"type": "object",
                 "description": "The torque axis (kind torque): {\"from_face\": true} takes the axis of the picked round face; or {\"direction\": \"x\"|\"y\"|\"z\", \"point\": {\"x\": 0, \"y\": 0, \"z\": 0, \"unit\": \"mm\"}} for a line along X, Y or Z through the point."}),
@@ -241,6 +242,7 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "description": "Kind remote: how the point is joined to the faces. Rigid (default) keeps the faces from deforming; flexible lets them deform."},
         }),
     );
+    merge(&mut load, crate::format7::load_properties());
     let material_properties = json!({
         "name": {"type": "string"},
         "youngs_modulus": quantity_schema("Young's modulus (not needed with orthotropic: E1 is used)"),
@@ -411,6 +413,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             &[],
         ),
     ];
+    defs.extend(crate::format7::definitions());
     defs.extend(crate::query::definitions());
     defs
 }
@@ -445,6 +448,18 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
         "duplicate_study" => duplicate_study(state, args),
         "run_study" => run_study(state, args),
         "results_summary" => results_summary(&*state, args),
+        "add_coordinate_system" => {
+            let c = crate::format7::coordinate_system_command(state.project(), args)?;
+            applied(state, c)
+        }
+        "add_design_study" => {
+            let c = crate::format7::design_study_command(state.project(), args)?;
+            applied(state, c)
+        }
+        "set_report_settings" => {
+            let c = crate::format7::report_command(state.project(), args)?;
+            applied(state, c)
+        }
         other => crate::query::call(&*state, other, args)
             .unwrap_or_else(|| Err(format!("Unknown tool '{other}'."))),
     }
@@ -461,7 +476,7 @@ fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, Strin
     }
 }
 
-fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     optional_str(args, key)?.ok_or_else(|| format!("\"{key}\" is missing."))
 }
 
@@ -967,8 +982,14 @@ pub(crate) fn fixture_command(project: &Project, args: &Value) -> Result<Command
             if x.is_none() && y.is_none() && z.is_none() {
                 return Err("A displacement needs at least one of x, y or z.".into());
             }
-            FixtureKind::Displacement { x, y, z }
+            FixtureKind::Displacement {
+                x,
+                y,
+                z,
+                system: crate::format7::system_arg(project, args)?,
+            }
         }
+        "cylindrical" => crate::format7::cylindrical(args)?,
         "elastic" => {
             match (
                 present(args, "stiffness_per_area"),
@@ -1004,7 +1025,7 @@ pub(crate) fn fixture_command(project: &Project, args: &Value) -> Result<Command
         }
         other => {
             return Err(format!(
-                "Unknown fixture kind '{other}'. Use fixed, roller, hinge, displacement or elastic."
+                "Unknown fixture kind '{other}'. Use fixed, roller, hinge, displacement, elastic or cylindrical."
             ));
         }
     };
@@ -1031,6 +1052,7 @@ fn default_fixture_name(kind: &str) -> &'static str {
         "hinge" => "Hinge",
         "displacement" => "Set movement",
         "elastic" => "Spring",
+        "cylindrical" => "Cylindrical fixture",
         _ => "Fixed support",
     }
 }
@@ -1047,6 +1069,7 @@ pub(crate) fn load_command(project: &Project, args: &Value) -> Result<Command, S
                 }
                 (Some(v), None) => ForceDirection::Vector {
                     force: vector(v, Quantity::Force, "the force")?,
+                    system: crate::format7::system_arg(project, args)?,
                 },
                 (None, Some(v)) => ForceDirection::Normal {
                     magnitude: quantity(v, Quantity::Force, "the normal force")?,
@@ -1073,15 +1096,49 @@ pub(crate) fn load_command(project: &Project, args: &Value) -> Result<Command, S
                 "Force",
             )
         }
-        "pressure" => {
-            let v = present(args, "pressure")
-                .ok_or_else(|| "A pressure load needs \"pressure\" (value, unit).".to_string())?;
+        "pressure" => (
+            face_target(project, study, args)?,
+            LoadKind::Pressure {
+                value: crate::format7::magnitude_arg(project, args, "pressure", "pressure")?,
+            },
+            "Pressure",
+        ),
+        "force_per_area" => {
+            let value =
+                crate::format7::magnitude_arg(project, args, "force_per_area", "force per area")?;
+            let direction = match crate::format7::direction_arg(args, "direction")? {
+                None => simplesim_core::AreaDirection::Normal,
+                Some(direction) => simplesim_core::AreaDirection::Vector {
+                    direction,
+                    system: crate::format7::system_arg(project, args)?,
+                },
+            };
             (
                 face_target(project, study, args)?,
-                LoadKind::Pressure {
-                    value: quantity(v, Quantity::Stress, "the pressure")?,
+                LoadKind::ForcePerArea { value, direction },
+                "Force per area",
+            )
+        }
+        "centrifugal" => {
+            let rpm = args
+                .get("rpm")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| "A centrifugal load needs \"rpm\" (a number).".to_string())?;
+            let angular_acceleration = match present(args, "angular_acceleration") {
+                None => 0.0,
+                Some(v) => v.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                    "\"angular_acceleration\" must be a number (rad/s²).".to_string()
+                })?,
+            };
+            (
+                Target::Body,
+                LoadKind::Centrifugal {
+                    rpm,
+                    axis: crate::format7::spin_axis(project, study, args)?,
+                    angular_acceleration,
                 },
-                "Pressure",
+                "Spinning",
             )
         }
         "gravity" => {
@@ -1163,7 +1220,7 @@ pub(crate) fn load_command(project: &Project, args: &Value) -> Result<Command, S
         }
         other => {
             return Err(format!(
-                "Unknown load kind '{other}'. Use force, pressure, gravity, torque, bearing or remote \
+                "Unknown load kind '{other}'. Use force, pressure, gravity, torque, bearing, remote, force_per_area or centrifugal \
                  (other loads: use apply_command)."
             ));
         }

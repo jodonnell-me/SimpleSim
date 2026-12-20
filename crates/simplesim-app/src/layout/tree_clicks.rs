@@ -329,7 +329,9 @@ mod tests {
                     part: PartId(part),
                     faces: vec![FaceId(2)],
                 },
-                kind: LoadKind::Pressure { value: 1.0 },
+                kind: LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(1.0),
+                },
             })
             .unwrap()
             .created[0];
@@ -360,6 +362,7 @@ mod tests {
                     x: None,
                     y: None,
                     z: None,
+                    system: None,
                 },
                 Action::AddDisplacement,
             ),
@@ -374,7 +377,12 @@ mod tests {
             assert_eq!(kind_icons::fixture_icon(&kind), toolbar_icon(action));
         }
         let loads = [
-            (LoadKind::Pressure { value: 1.0 }, Action::AddPressure),
+            (
+                LoadKind::Pressure {
+                    value: simplesim_core::Magnitude::Value(1.0),
+                },
+                Action::AddPressure,
+            ),
             (
                 LoadKind::Gravity {
                     acceleration: Vec3::new(0.0, 0.0, -9810.0),

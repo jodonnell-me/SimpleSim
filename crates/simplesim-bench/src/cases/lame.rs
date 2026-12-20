@@ -79,7 +79,7 @@ pub fn lame() -> Case {
         loads: vec![LoadSpec {
             name: "Bore pressure".into(),
             faces: vec![FacePick::cylinder(a)],
-            kind: LoadKind::Pressure { value: p },
+            kind: LoadKind::Pressure { value: simplesim_core::Magnitude::Value(p) },
         }],
         measures: vec![
             Measure {

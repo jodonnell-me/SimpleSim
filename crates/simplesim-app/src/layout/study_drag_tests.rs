@@ -93,7 +93,9 @@ fn world() -> World {
                 part: PartId(part),
                 faces: vec![FaceId(2)],
             },
-            kind: LoadKind::Pressure { value: 1.0 },
+            kind: LoadKind::Pressure {
+                value: simplesim_core::Magnitude::Value(1.0),
+            },
         })
         .unwrap();
     let tube = StudyId(

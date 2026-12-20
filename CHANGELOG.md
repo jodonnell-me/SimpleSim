@@ -3,6 +3,22 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **0.9.2 file format 7 (#299).** Projects can now hold the set-up for the 0.9.2 features:
+  your own coordinate systems (made from three points, a face and an edge, or a typed origin
+  and angles), a pressure or a new "force per area" load whose size is an equation of the
+  position (for example `0.1 + 0.02*z`; a typing mistake gives a plain message such as
+  "Unknown name 'q'. Use x, y, z or r."), a centrifugal load (a spinning part, in rpm, about a
+  round face or edge, a global axis or a coordinate system), a cylindrical fixture (radial,
+  round the axis and along the axis, each free, fixed or a given movement), forces and set
+  movements along a coordinate system's axes, design studies (one setting run over a range
+  of values, with a results table) and the PDF report's title, author, company, notes and
+  plots. All are undoable and reachable from the AI connection (new tools
+  `add_coordinate_system`, `add_design_study`, `set_report_settings`, new kinds in
+  `add_load` and `add_fixture`) and the command line (`run` scripts; `info` lists them).
+  The editors and the solving come in the next 0.9.2 changes: until then a run with an
+  equation, force per area, centrifugal load, cylindrical fixture or a direction along a
+  coordinate system stops with a plain message, so no result changes silently. Projects
+  are saved in file version 7; 0.9.1 files open unchanged in meaning.
 - **Error estimate, behind the scenes (#302).** Every run now also works out how far the
   stresses are from a smoothed stress field (the Zienkiewicz–Zhu method), element by element,
   with one overall figure ("Estimated overall error: 4 %"). It is a guide to where the mesh

@@ -70,6 +70,7 @@ fn project() -> (Project, StudyId) {
         kind: LoadKind::Force {
             direction: ForceDirection::Vector {
                 force: Vec3::new(0.0, 0.0, -750.0),
+                system: None,
             },
             distribution: ForceDistribution::Total,
         },
@@ -288,6 +289,7 @@ fn a_tiny_value_is_never_written_as_zero() {
                 l.kind = LoadKind::Force {
                     direction: ForceDirection::Vector {
                         force: Vec3::new(0.0, 0.0, -1e-6),
+                        system: None,
                     },
                     distribution: ForceDistribution::Total,
                 };

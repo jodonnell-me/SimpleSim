@@ -342,6 +342,8 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
 - Performance (#247): stage timings and a bit-for-bit compare tool (#257), faster ordering,
   pattern and assembly with identical results (#259), faster curved-element smoothing (#263).
 - Autosave and crash recovery verified (#248/#262; hand checks `docs/RECOVERY_CHECKS.md`).
+  A half-written autosave temporary file left by a kill is never offered and is deleted at
+  the next start once 10 minutes old (#315).
 - Portable zip with a Windows CI smoke test (#249/#264); About window, version in the title
   bar, third-party licences, new font (#250/#265); README and release notes (#251/#266).
 - Checked by hand in the real window under Xvfb (release build of main): Start page with 8

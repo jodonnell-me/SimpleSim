@@ -196,11 +196,22 @@ fn turn_and_tilt(rot: Quat) -> Option<(f32, f32)> {
     // Undo the turn: what is left is a tilt about X, which takes screen up from +Y towards
     // +Z.
     let up_local = Quat::from_rotation_z(-yaw) * up;
-    let tilt = up_local
-        .z
-        .atan2(up_local.y)
-        .clamp(0.0, std::f32::consts::PI);
-    Some((yaw, tilt))
+    let tilt = up_local.z.atan2(up_local.y);
+    Some((yaw, tilt_in_range(tilt)))
+}
+
+/// Puts a tilt from `atan2` (−π to π) into 0 to π. A slightly negative tilt is float noise
+/// on a view that is nearly straight down (0) or straight up (π): it goes to the nearer end,
+/// so a view from below never becomes a view from above.
+fn tilt_in_range(tilt: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    if tilt >= 0.0 {
+        tilt.min(PI)
+    } else if tilt < -FRAC_PI_2 {
+        PI
+    } else {
+        0.0
+    }
 }
 
 fn from_turn_and_tilt(yaw: f32, tilt: f32) -> Quat {
@@ -240,6 +251,38 @@ mod tests {
         // A rolled view is not "Z up".
         let rolled = Quat::from_rotation_y(0.5) * looking(StandardView::Front).rot;
         assert!(turn_and_tilt(rolled).is_none());
+    }
+
+    #[test]
+    fn a_bottom_view_with_float_noise_stays_a_view_from_below() {
+        // A tiny tilt either way about the screen-right axis gives up_local ≈ (0, −1, ∓ε):
+        // atan2 is then just below −π or just below π; both must read as π (from below),
+        // never as 0 (from above).
+        let bottom = looking(StandardView::Bottom).rot;
+        for eps in [1e-4_f32, -1e-4, 1e-6, -1e-6] {
+            let rot = (bottom * Quat::from_rotation_x(eps)).normalize();
+            let (_, tilt) = turn_and_tilt(rot).unwrap_or_else(|| panic!("{eps}"));
+            assert!(
+                (tilt - std::f32::consts::PI).abs() < 1e-3,
+                "{eps}: tilt {tilt}"
+            );
+            // A glide from it to the front view never passes over the top.
+            let front = looking(StandardView::Front).rot;
+            for i in 0..=10 {
+                let r = turn_between(rot, front, i as f32 / 10.0);
+                assert!((r * Vec3::Z).z < 1e-3, "{eps}: looks from above at {i}");
+            }
+        }
+        // And a top view with noise stays a view from above.
+        let top = looking(StandardView::Top).rot;
+        for eps in [1e-4_f32, -1e-4] {
+            let rot = (top * Quat::from_rotation_x(eps)).normalize();
+            let (_, tilt) = turn_and_tilt(rot).unwrap_or_else(|| panic!("{eps}"));
+            assert!(tilt.abs() < 1e-3, "{eps}: tilt {tilt}");
+        }
+        assert_eq!(tilt_in_range(-3.1), std::f32::consts::PI);
+        assert_eq!(tilt_in_range(-0.1), 0.0);
+        assert_eq!(tilt_in_range(1.0), 1.0);
     }
 
     #[test]

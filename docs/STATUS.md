@@ -92,9 +92,13 @@ pattern, factorisation, recovery) and the app's first picture (`SIMPLESIM_TIMING
 --screenshot out.bmp --run file.ssim` writes the table to the error output).
 `simplesim-bench stages [--model NAME --index N | --case NAME --size S [--draft]] [--repeat N]`
 prints one run's stages (best of N) as a Markdown table (`simplesim_bench::stages`);
-`simplesim-bench compare before.json after.json` compares every number of two reports
-(`simplesim_bench::compare::compare`; exit 1 when runs, counts or gate results differ). The PR
-benchmark run before and after this change: 332 numbers, all equal to the bit.
+`simplesim-bench compare before.json after.json [--max-relative X]` compares two reports
+(`simplesim_bench::compare::compare`, `Comparison::passes`): runs, counts, failures, force
+balance, every measure's value, error, reference, source and component, every gate (gated,
+passed, each check's band name, result and detail), and the draft-against-high-quality rows;
+runs or gates missing or twice are reported. Not compared: `info` and `speed` (date, machine,
+times). Exit 1 on any problem, or when a number differs (beyond X if given; default bit for
+bit). The PR benchmark run before and after this change: 530 numbers, all equal to the bit.
 
 Measured here (4 cores shared with two other builds, best of 2), bracket Tet10 medium (475 155
 unknowns) and the 2D Kirsch plate Tri6 fine (60 300 unknowns):

@@ -13,8 +13,8 @@ All notable user-visible changes. Newest first.
 - **Where the time goes (for checking speed work):** `simplesim-bench stages --model bracket
   --index 1` (or `--case NAME --size coarse|medium|fine|auto`) lists the time of every step of
   one run: reading the part, each Gmsh meshing step, building and solving the equations and the
-  stresses. `simplesim-bench compare before.json after.json` puts every result of two benchmark
-  runs side by side, to show that a change leaves the results the same. No result changes.
+  stresses. `simplesim-bench compare before.json after.json` puts every result, reference value and
+  accuracy band of two benchmark runs side by side, to show that a change leaves the results the same. No result changes.
 - **Section view details.** With the **Mesh** style, the cut face now shows the mesh lines where
   the plane cuts the elements. With **Wireframe**, a section view now draws the flat blue-grey
   cut face too (the part stays see-through). A **Max/min** pin, or a **Hot spots** pin, whose

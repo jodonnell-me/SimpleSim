@@ -3,6 +3,8 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+
+## v0.9.0 — M9 test release (2026-12-20)
 - **README rewritten for users; release notes.** The README now starts with what SimpleSim
   does, how to download and try it, how accurate it is, the AI assistant, updating and
   settings; developer notes are at the end. `RELEASE-NOTES.md` has the plain-English notes

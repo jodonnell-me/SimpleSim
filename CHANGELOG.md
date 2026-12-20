@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## Unreleased
+- **Smooth view changes (#273).** Clicking a face, edge or corner of the view cube (corner
+  cube or Space popup) and Ctrl+1 to Ctrl+7 now turn to that view and zoom to fit the whole
+  part, like F. Every view change (view cube, Ctrl+1 to Ctrl+7, F, the Isometric and Fit
+  buttons, a hot spot's "fly to", and Ctrl+1 to Ctrl+7 or F in Compare, where all 3D panes
+  move together) glides there in about 0.3 s, keeping Z up. Any click or drag in the view or
+  on the cube stops it at once. New setting "Smooth view changes" in Settings (on by default;
+  off jumps at once; older settings load with it on).
 - **Top row and work tree.** The title in the top row shows the file name only (with * for
   unsaved changes); the window title keeps the version. The work tree is always the see-through
   overlay (the Overlay/Panel choice is gone; old settings still load). A small arrow folds it to

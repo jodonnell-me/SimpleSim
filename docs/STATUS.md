@@ -50,6 +50,24 @@ tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Be
 changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
 shortcut box's default second key, so the old habit still works).
 
+**0.9.1 Smooth view changes (#273).** New module `view3d::glide`: `CameraGlide` (`begin`,
+`hold`, `release`, `start`, `advance`, `stop`, `gliding`), `GLIDE_SECONDS` = 0.3, `between`,
+`turn_between`. Z-up ends (screen-right level, as every standard view, cube pick and orbit)
+glide as a turn about world Z plus a tilt about the level right axis, each the short way
+(no horizon roll); other ends use the short-way slerp. Target moves linearly and the zoom
+geometrically, with smoothstep easing. `ViewState`: `show_view` (now glides), `look_from(rot)`
+(cube click: turn + fit, same end as F), `glide_to_fit` (F, Fit button; `zoom_to_fit` stays an
+instant fit for new parts and section shapes), `glide_with(change)` (hot spot fly to),
+`stop_glide`, `gliding`, `set_motion(smooth, now)` (set by the app each frame; views the app
+does not drive, such as screenshots and tests, jump). `prepare` calls `update_camera(bounds,
+aspect)` (fit, then glide). A pressed button, drag, wheel or pinch on the view
+(`widget::stops_glide`) or a press on either cube (`CubeEvent::pressed`) stops the glide where
+it is shown. Compare: `CompareState::show_view` / `glide_to_fit` / `stop_glide` /
+`set_motion`; the shared 3D camera glides (`LinkedCameras::glide`, `advance_glide`), flat 2D
+panes are refitted at once. Setting `UiSettings::smooth_view_changes` (serde default true) with
+the switch "Smooth view changes" in the Settings window. Request-view (2D result face-on), new
+parts and the section editor's alignment still jump.
+
 **0.9.1 Study manager fold (#274).** New module `layout::study_fold`: `Summary::of(columns, active)` (count, active study number/name/results mark, `needs_rerun`) and `text()`; `fold_button` (caret at the left of the Studies heading, hover names the current key from the binding table), `folded_bar` (click to unfold). The folded manager is drawn in a separate bottom panel id (`study_manager_folded`, fixed `BAR_HEIGHT`) so the saved open height is not disturbed. Fold state is `SimpleSimApp::study_manager_folded` (not saved), toggled by `toggle_study_manager()` (key M from #278). Picture `docs/screenshots/0.9.1-studies-folded.png` (hook `SIMPLESIM_STUDIES=folded`).
 
 **0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).

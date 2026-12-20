@@ -82,6 +82,9 @@ fn axis_range(computed: &Computed) -> Option<(f32, f32)> {
 
 /// Frames the shape when the view has asked for it (F, or the Fit button).
 pub fn apply_fit(view: &mut ViewState, rect: Rect, computed: &Computed) {
+    // A change kept aside for a glide comes back before the fit (the glide itself starts
+    // when the view is drawn).
+    view.glide.release(&mut view.camera);
     if !view.fit_requested() {
         return;
     }

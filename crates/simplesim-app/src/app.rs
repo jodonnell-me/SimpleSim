@@ -595,6 +595,10 @@ impl eframe::App for SimpleSimApp {
         crate::tour::keys(self, &ctx);
         self.shortcuts(&ctx);
         self.view.controls = self.settings.bindings.camera_controls();
+        let now = ctx.input(|i| i.time);
+        self.view.set_motion(self.settings.smooth_view_changes, now);
+        self.compare
+            .set_motion(self.settings.smooth_view_changes, now);
         crate::ui_help::set_bindings(&ctx, &self.settings.bindings);
         self.sync_title(&ctx);
         self.autosave(&ctx);

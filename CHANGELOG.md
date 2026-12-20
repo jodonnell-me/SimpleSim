@@ -14,6 +14,10 @@ All notable user-visible changes. Newest first.
   benchmarks compare against textbook answers: a bar bent by a pressure that grows across its
   end (exact), and a spinning disc in plane stress, axisymmetric and 3D (within 0.4 % on every
   mesh).
+- **Error estimate: element values relative to the part's stress level (#302).** Each
+  element's error is now its stress error as a percentage of the part's overall stress
+  level, so it no longer depends on how many elements there are or how the mesh is graded
+  (it could read over 100 % before). The overall figure is unchanged.
 - **0.9.2 file format 7 (#299).** Projects can now hold the set-up for the 0.9.2 features:
   your own coordinate systems (made from three points, a face and an edge, or a typed origin
   and angles), a pressure or a new "force per area" load whose size is an equation of the

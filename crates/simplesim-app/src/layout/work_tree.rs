@@ -22,6 +22,22 @@ pub fn overlay_width(folded: bool) -> f32 {
     if folded { FOLDED_WIDTH } else { OVERLAY_WIDTH }
 }
 
+/// Is the overlay a narrow strip now? (Folded, and no editor or the measure box needs room.)
+fn is_folded(app: &SimpleSimApp) -> bool {
+    app.work_tree_folded && !crate::measure::is_open(app) && !editors::is_open(app)
+}
+
+/// Gap between the viewport's left edge and the overlay (points).
+pub const LEFT_GAP: f32 = 8.0;
+
+/// How far the overlay reaches from the viewport's left edge (points), as drawn now:
+/// the gap, the frame and the content width. The axis triad sits right of this.
+pub fn right_inset(app: &SimpleSimApp) -> f32 {
+    let folded = is_folded(app);
+    let margin = if folded { 1.0 } else { 8.0 };
+    LEFT_GAP + overlay_width(folded) + 2.0 * margin
+}
+
 /// Draws the work tree as an overlay whose top-left corner is at `anchor`.
 pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
     let fill = translucent(ctx.global_style().visuals.panel_fill);
@@ -30,7 +46,7 @@ pub fn overlay(app: &mut SimpleSimApp, ctx: &Context, anchor: Pos2) {
         (ctx.content_rect().bottom() - app.settings.study_height - STATUS_BAR - anchor.y)
             .max(120.0);
     // A folded tree is a strip, unless an editor or the measure box needs the room.
-    let folded = app.work_tree_folded && !crate::measure::is_open(app) && !editors::is_open(app);
+    let folded = is_folded(app);
     // `Id::unique` hashes its text, so this id is the same every frame.
     Area::new(Id::unique("work_tree_overlay"))
         .fixed_pos(anchor)

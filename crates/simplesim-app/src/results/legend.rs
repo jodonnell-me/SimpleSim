@@ -16,6 +16,15 @@ const BAR_WIDTH: f32 = 18.0;
 /// Number of colour slices in the bar.
 const SLICES: usize = 64;
 
+/// Height of the strip under the colour bar that holds the ◀ ▶ plot buttons (points).
+pub const BUTTON_STRIP: f32 = 30.0;
+
+/// The part of `area` the colour bar may use in the window: `area` without the strip at
+/// the bottom for the plot buttons (`results::plot_buttons`).
+pub fn bar_area(area: Rect) -> Rect {
+    Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - BUTTON_STRIP))
+}
+
 /// Where [`draw`] puts the legend's panel in `area`: the bottom-right corner, 190 points
 /// wide or wider for a title `title_width` points long, taller when the deformed-shape
 /// label is shown.

@@ -117,6 +117,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
 
     let painter = ui.painter_at(area);
     let dark = app.settings.dark;
+    if app.compare.shared_range.is_some() {
+        crate::results::plot_buttons::show(app, ui, legend_area);
+    }
     if let Some(range) = app.compare.shared_range {
         let plot = app.compare.plot();
         let deform = app
@@ -127,7 +130,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
             .then(|| plots::deform_label(app.compare.deform_scale));
         legend::draw(
             &painter,
-            legend_area,
+            legend::bar_area(legend_area),
             plot,
             &plots::legend_title(plot, settings.criterion),
             range,

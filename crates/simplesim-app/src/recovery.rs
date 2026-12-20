@@ -320,6 +320,38 @@ impl Found {
     }
 }
 
+/// How old a leftover temporary file must be before the start deletes it. A younger one may
+/// belong to another SimpleSim that is writing right now.
+pub const LEFTOVER_MIN_AGE: Duration = Duration::from_secs(600);
+
+/// True for the temporary file of a crash-safe save (`.<name>.tmp-<process id>`, see
+/// `simplesim_core::file::save`). If the program is killed in the middle of an autosave,
+/// this half-written file stays next to the recovery copy. It is never a recovery copy:
+/// [`find`] skips it, and [`remove_leftovers`] deletes it once it is old enough.
+pub fn is_leftover_temp(path: &Path) -> bool {
+    path.file_name()
+        .map(|n| n.to_string_lossy())
+        .is_some_and(|n| n.starts_with('.') && n.contains(".tmp-"))
+}
+
+/// Deletes leftover temporary files in `dir` that are at least `min_age` old. Returns how
+/// many were deleted. Errors are ignored: a file that stays is skipped by [`find`] anyway.
+pub fn remove_leftovers(dir: &Path, min_age: Duration, now: SystemTime) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| is_leftover_temp(p))
+        .filter(|p| {
+            let modified = fs::metadata(p).and_then(|m| m.modified()).ok();
+            modified.is_none_or(|m| now.duration_since(m).unwrap_or_default() >= min_age)
+        })
+        .filter(|p| fs::remove_file(p).is_ok())
+        .count()
+}
+
 /// Lists the recovery copies in `dir`, newest first. Files that cannot be read are listed
 /// with the reason, so the user can discard them. A missing folder gives an empty list.
 pub fn find(dir: &Path) -> Vec<Found> {
@@ -329,6 +361,7 @@ pub fn find(dir: &Path) -> Vec<Found> {
     let mut found: Vec<Found> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
+        .filter(|p| !is_leftover_temp(p))
         .filter(|p| p.extension().is_some_and(|x| x == "ssim"))
         .map(|path| {
             let saved_at = fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -353,7 +386,12 @@ pub fn find(dir: &Path) -> Vec<Found> {
 
 /// Lists the recovery copies in the settings folder.
 pub fn find_default() -> Vec<Found> {
-    default_dir().map(|dir| find(&dir)).unwrap_or_default()
+    default_dir()
+        .map(|dir| {
+            remove_leftovers(&dir, LEFTOVER_MIN_AGE, SystemTime::now());
+            find(&dir)
+        })
+        .unwrap_or_default()
 }
 
 /// Deletes a recovery file the user chose to discard. A file that is already gone is fine.
@@ -393,6 +431,38 @@ mod tests {
 
     fn files_in(dir: &Path) -> usize {
         fs::read_dir(dir).map(|d| d.count()).unwrap_or(0)
+    }
+
+    #[test]
+    fn a_leftover_temporary_file_is_not_offered_and_is_cleaned_up() {
+        let dir = test_dir("leftover");
+        let mut rec = Recovery::new(Some(dir.clone()), Duration::from_secs(120));
+        let doc = changed_doc();
+        rec.request_write();
+        assert!(rec.check(&doc, Instant::now()).unwrap());
+        // A kill in the middle of an autosave leaves this next to the real copy, even
+        // with a name that ends in ".ssim"-like text.
+        let name = recovery_file_name("Bracket test", "x");
+        let half = dir.join(format!(".{name}.tmp-4242"));
+        fs::write(&half, b"PK half written").unwrap();
+        assert!(is_leftover_temp(&half));
+        assert!(!is_leftover_temp(rec.written_path().unwrap()));
+        let found = find(&dir);
+        assert_eq!(found.len(), 1, "only the real copy is offered");
+        assert!(found[0].project.is_ok());
+        // A young one may belong to another running SimpleSim: kept, still not offered.
+        assert_eq!(
+            remove_leftovers(&dir, Duration::from_secs(600), SystemTime::now()),
+            0
+        );
+        assert!(half.exists());
+        // An old one is deleted; the real copy stays.
+        let later = SystemTime::now() + Duration::from_secs(1200);
+        assert_eq!(remove_leftovers(&dir, Duration::from_secs(600), later), 1);
+        assert!(!half.exists());
+        assert_eq!(find(&dir).len(), 1);
+        rec.close();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

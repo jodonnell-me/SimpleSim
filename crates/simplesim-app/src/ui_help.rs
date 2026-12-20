@@ -901,6 +901,8 @@ struct Registry {
     hovered_before: Option<UiId>,
     /// Settings > "Show tooltips" (see [`set_tooltips`]); off until set means on.
     tooltips_off: bool,
+    /// The current key bindings (see [`set_bindings`]); `None` means the defaults.
+    bindings: Option<crate::keys::Bindings>,
 }
 
 fn registry_id() -> Id {
@@ -925,6 +927,75 @@ fn with_registry<R>(ctx: &Context, f: impl FnOnce(&mut Registry) -> R) -> R {
 /// the anchors work either way.
 pub fn set_tooltips(ctx: &Context, on: bool) {
     with_registry(ctx, |r| r.tooltips_off = !on);
+}
+
+/// Tells the helper the current key bindings, so that tooltips name the current keys
+/// (see [`with_current_key`]). The window calls it once per frame.
+pub fn set_bindings(ctx: &Context, bindings: &crate::keys::Bindings) {
+    with_registry(ctx, |r| {
+        if r.bindings.as_ref() != Some(bindings) {
+            r.bindings = Some(bindings.clone());
+        }
+    });
+}
+
+/// The binding table action whose key a button's tooltip names: the toolbar commands and
+/// plots, and the quick-access and heads-up buttons that have a key.
+pub fn key_action(id: &str) -> Option<crate::keys::ActionId> {
+    use crate::keys::ActionId;
+    Some(match id {
+        QA_NEW => ActionId::New,
+        QA_OPEN => ActionId::Open,
+        QA_SAVE => ActionId::Save,
+        QA_UNDO => ActionId::Undo,
+        QA_REDO => ActionId::Redo,
+        QA_HELP => ActionId::Help,
+        HU_FIT | more::ids::COMPARE_FIT => ActionId::Fit,
+        HU_ISOMETRIC => ActionId::View(crate::view3d::StandardView::Isometric),
+        HU_VIEW_CUBE => ActionId::ViewCube,
+        RUN_ACTIVE => ActionId::Tool(Action::Run),
+        other => return ActionId::from_name(other),
+    })
+}
+
+/// `text` naming the current key instead of the default one: "(Ctrl+Z)" becomes
+/// "(Ctrl+U)" when Undo was moved to Ctrl+U, and goes away when Undo has no key. A text
+/// that names no key gets the current one added before its last full stop.
+pub fn with_current_key(text: &str, default: Option<&str>, current: Option<&str>) -> String {
+    if let Some(default) = default {
+        let old = format!(" ({default})");
+        if text.contains(&old) {
+            return match current {
+                Some(c) => text.replace(&old, &format!(" ({c})")),
+                None => text.replace(&old, ""),
+            };
+        }
+    }
+    let Some(current) = current else {
+        return text.to_owned();
+    };
+    let new = format!(" ({current})");
+    if text.contains(&new) {
+        return text.to_owned();
+    }
+    match text.strip_suffix('.') {
+        Some(body) => format!("{body}{new}."),
+        None => format!("{text}{new}"),
+    }
+}
+
+/// The tooltip text of `id` with the keys of `bindings` (see [`with_current_key`]).
+fn text_with_keys(id: &str, text: &str, bindings: Option<&crate::keys::Bindings>) -> String {
+    let Some(action) = key_action(id) else {
+        return text.to_owned();
+    };
+    let defaults = crate::keys::Bindings::default();
+    let current = bindings.unwrap_or(&defaults).label_for(action);
+    with_current_key(
+        text,
+        defaults.label_for(action).as_deref(),
+        current.as_deref(),
+    )
 }
 
 /// Remembers that `id` is drawn at `rect` in this pass, for areas that are not one button
@@ -976,19 +1047,26 @@ pub fn meta(ui: &Ui, response: Response, id: UiId) -> Response {
 pub fn meta_text(ui: &Ui, response: Response, id: UiId, text: Option<&str>) -> Response {
     let ctx = ui.ctx();
     let hovered = response.contains_pointer();
-    let tooltips_on = with_registry(ctx, |r| {
+    let (tooltips_on, bindings) = with_registry(ctx, |r| {
         r.anchors.retain(|(i, _)| *i != id);
         r.anchors.push((id, response.rect));
         if hovered {
             r.hovered_now = Some(id);
         }
-        !r.tooltips_off
+        // Only a hovered button needs the keys for its tooltip.
+        (!r.tooltips_off, r.bindings.clone().filter(|_| hovered))
     });
     // A disabled button keeps the hint its caller gave it (why it is disabled).
     if !response.enabled() {
         return response;
     }
-    match tooltip_text(id, text, tooltips_on) {
+    let keyed = hovered.then(|| {
+        let base = text
+            .or_else(|| info(id).map(|e| e.tooltip))
+            .unwrap_or_default();
+        text_with_keys(id, base, bindings.as_ref())
+    });
+    match tooltip_text(id, keyed.as_deref().or(text), tooltips_on) {
         Some(shown) => response.on_hover_text(shown),
         None => response,
     }

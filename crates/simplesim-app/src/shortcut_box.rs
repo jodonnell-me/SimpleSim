@@ -172,28 +172,32 @@ fn open_box(app: &mut SimpleSimApp, ctx: &Context) {
     app.shortcut_box.open(at, ctx.cumulative_frame_nr());
 }
 
-/// S toggles the box at the pointer; Esc closes it. S is ignored while a text field has
-/// the keyboard, so typing "s" in the search does nothing special.
+/// Esc closes the box; the shortcut box key (S by default, from the binding table)
+/// toggles it at the pointer. The key is ignored while a text field has the keyboard, so
+/// typing "s" in the search does nothing special.
 pub fn handle_keys(app: &mut SimpleSimApp, ctx: &Context) {
     if app.shortcut_box.is_open() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
     {
         app.shortcut_box.close();
         return;
     }
-    if ctx.egui_wants_keyboard_input() {
-        return;
+    let mode = app.settings.mode;
+    if crate::keys::dispatch::take(
+        ctx,
+        &app.settings.bindings,
+        crate::keys::ActionId::ShortcutBox,
+        mode,
+    ) {
+        toggle_at_pointer(app, ctx);
     }
-    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) {
-        // The letter must not also be typed into the search box that opens now.
-        ctx.input_mut(|i| {
-            i.events
-                .retain(|e| !matches!(e, egui::Event::Text(t) if t.eq_ignore_ascii_case("s")));
-        });
-        if app.shortcut_box.is_open() {
-            app.shortcut_box.close();
-        } else {
-            open_box(app, ctx);
-        }
+}
+
+/// Opens the box at the pointer, or closes it when it is open.
+pub fn toggle_at_pointer(app: &mut SimpleSimApp, ctx: &Context) {
+    if app.shortcut_box.is_open() {
+        app.shortcut_box.close();
+    } else {
+        open_box(app, ctx);
     }
 }
 

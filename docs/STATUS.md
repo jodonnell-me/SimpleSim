@@ -3,12 +3,58 @@
 _Last updated: 2026-12-20_
 
 ## Now
-**M9 — 0.9.0 test release is ready** (version 0.9.0). The owner makes the git tag `v0.9.0` on
-the GitHub Releases page (and `v0.8.0` … `v0.3.1` if still missing); the Release workflow then
-builds the Windows zip (with Read me first.txt, the release notes, the Gmsh source, the update
-script and THIRD-PARTY-LICENSES.txt). Then **stop**: the owner tries 0.9.0 and sends a list of
-fixes. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in
-`docs/ROADMAP.md` M9 stays open.
+
+**0.9.1 — the owner's fix list from trying 0.9.0 (in progress).** All decisions were taken by
+the owner on 2026-12-20 and are recorded in `docs/UI.md` ("0.9.1 — owner decisions
+2026-12-20"); do not ask them again. GitHub milestone "0.9.1" (number 9): issues #268–#282, one per piece.
+`docs/ROADMAP.md`: 0.9.1 is these fixes only; load by equation, centrifugal load, local
+coordinate systems, cylindrical fixtures and the error estimate plot moved to 0.9.2. No git
+release tags until 1.0 (owner decision 2026-12-20): the owner tests the rolling "latest" build.
+
+**Key and mouse binding table (#278).** New module `simplesim_app::keys`. `ActionId`
+(mouse: `Rotate`, `Pan`, `ZoomDrag`, `SelectAdd`; app: `New`, `Open`, `Save`, `Undo`, `Redo`,
+`Help`, `Fit`, `View(StandardView)`, `ViewCube`, `ShortcutBox`, `NextPlot`, `PreviousPlot`,
+`FoldWorkTree`, `FoldStudyManager`; `Tool(Action)` for every non-plot toolbar command and
+`Plot(Plot)` for every plot). `ActionId::ordered()` is the fixed Settings-tab order (mouse
+first, then the most-used keys, then the rest in toolbar order); `name()`/`from_name()`
+(stored names; toolbar ones equal their `ui_help` ids), `label()`, `kind()` (`ActionKind::Key
+| Drag | Click`), `is_advanced()`, `works_in(mode)`, `works_while_typing()`,
+`default_slots()`. `KeyCombo { key, mods }` and `MouseCombo { button, mods }` with
+`Mods::{None, Ctrl, Shift, CtrlShift}` (no Alt); `KeyCombo::from_egui(key, modifiers)` /
+`MouseCombo::from_egui(button, modifiers)` capture a press and return `Err(plain message)`
+for Alt (`ALT_REFUSED`) and Esc/Enter/Tab (`FIXED_REFUSED`); `Combo::{Key, Mouse}`;
+`Slot::{Main, Second}`. `Bindings` (in `UiSettings::bindings`, stored as the differences from
+the defaults; old files load with the defaults): `get`, `slots`, `keys`, `mouse`,
+`label_for(action) -> Option<String>` (main binding, "Ctrl+Z" / "Right drag"),
+`action_for(combo)`, `check(action, combo)` and `assign(action, slot, combo) -> Result<(),
+String>` ("Ctrl+M is already used by 'Measure'. Change that one first."; nothing changes on
+`Err`), `clear`, `reset(action) -> Result`, `reset_all`, `is_default`, `extras` /
+`set_extras(MouseExtras)` (reverse wheel, zoom at cursor, speeds clamped to `SPEED_RANGE`
+0.5–2.0), `camera_controls()`. A whole `Bindings` value can be swapped (profiles, #280).
+`FIXED_CONTROLS` lists Esc, Enter, Tab, wheel, click, right-click and Alt+click for the
+Settings tab (#279). Dispatch: `keys::dispatch::handle` (called from
+`SimpleSimApp::shortcuts`) runs every key action; `dispatch::take(ctx, bindings, action,
+mode)` consumes one action's key; `dispatch::allowed` holds the rules (exact modifiers; while
+typing only Ctrl/F-key bindings of New/Open/Save/Undo/Redo/Help/Run; Space not while a widget
+has focus; Advanced-only actions not in Simple mode). `view_cube::handle_keys` and
+`shortcut_box::handle_keys` keep Esc and use `take`; `compare::view::handle_keys` keeps only
+Esc. `ViewState::controls: CameraControls` (copied from the table each frame, also into each
+Compare pane) drives rotate/pan/zoom drags, wheel and pinch, zoom anchor and Ctrl-click add in
+`view3d::widget` and the 2D section edge picking. New app fields `work_tree_folded`,
+`study_manager_folded` (not saved) with `toggle_work_tree()` / `toggle_study_manager()` (T and
+M); the fold UIs (#269, #274) read them. Tooltips name the current key
+(`ui_help::set_bindings`, `key_action`, `with_current_key`); toolbar menu items show the key at
+the right; the quick-access search hint follows the S box key. S box rows are left to #281
+(`label_for`). Source-scan test: no `Key::` outside `src/keys/` except Esc/Enter/Tab and the
+tour's page keys (`tour/view.rs`). Default keys: `docs/UI.md` "Default keys". Behaviour
+changes: modifiers must match exactly (Ctrl+right-drag no longer rotates; Shift+S is the
+shortcut box's default second key, so the old habit still works).
+
+**0.9.1 Materials bands (#277).** New `layout::material_bands`: each starter-material category in the Materials tab is drawn on a full-width grey band, two greys that alternate (light and dark mode), square corners. A test checks that neighbouring bands differ and that normal, strong and weak text keep a contrast of at least 4.5:1 on both greys. Screenshot hook `SIMPLESIM_MATERIALS=light|dark` (`screenshot_materials.rs`) draws the tab alone; picture `docs/screenshots/0.9.1-materials-bands.png` (light left, dark right).
+
+**M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix
+list. 1.0.0 is not prepared (owner decision 2026-12-19); the v1.0 tag box in `docs/ROADMAP.md`
+M9 stays open.
 
 M9 was GitHub milestone "M9 Release 1.0" (number 6): issues #241–#252; PRs #240, #253 (in #255),
 #254–#259, #261–#266 (and this release PR). Owner decisions: open question 12 (2026-12-19), plus
@@ -36,10 +82,6 @@ first), and egui's built-in Ubuntu font is replaced by Roboto (Apache-2.0).
   restored project shows "Untitled*" in the title; the Recent list does not follow
   `SIMPLESIM_SETTINGS_DIR` (test-only setting); pins behind material on the kept side of a
   section are still drawn.
-
-**Next: 0.9.1** (docs/ROADMAP.md "After 0.9.0"): the owner's fix list from trying 0.9.0 comes
-first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and
-an error estimate plot. Before building, ask the owner multiple-choice questions.
 
 0.9.1 #276 (Results tab): new `results::groups` (`TOP_FOUR`, `PlotGroup` Stress/Displacement/Strain with `plots(dimension)` and `shown_in(mode)`, `cycle_order()`); `PlotCycle` now steps in `cycle_order` (von Mises, displacement, factor of safety, mesh quality, then the rest) and ticks mesh quality at first. `Plot::MeshQuality` is no longer advanced (Simple mode shows it in the tab, Plot menu, search and S box). The tab (`layout::results_tab`) draws ◀ ▶ before the plot name, the top four (criterion under factor of safety, poor-element count under mesh quality), then folded groups; Simple mode: Displacement group plus "More in Advanced mode". `layout::results_extra` sections Notes, Reactions, Hot spots start folded (Picked points open; folding is not remembered); `open_all_sections(ctx)` opens them for tests and the screenshot hook (`SIMPLESIM_RESULTS_TAB=…,open` and `…,advanced`). Pictures `docs/screenshots/0.9.1-results-tab-{simple,advanced}.png`. No file-format change. Simple mode shows no stress group at all (spec), so the 2D-only hoop/u/v stress plots are ticked only through the Plot menu there.
 
@@ -924,6 +966,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-20 | Owner (0.9.1 question session): 0.9.1 = the owner's fix list from trying 0.9.0 only (top row, work tree, 3D view, view cube, study manager, Results tab, Materials tab, S box, keys and mouse with profiles); load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and the error estimate move to 0.9.2. No release tags until 1.0. Details: docs/UI.md "0.9.1 — owner decisions 2026-12-20". |
 | 2026-12-20 | Owner: no built-in AI chat (the MCP assistant stays). After 0.9.0: 0.9.1 = the owner's 0.9.0 fix list first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures, error estimate plot; 0.9.2 = design study, PDF report; 0.9.3 = adaptive meshing, split lines; 0.9.4 = multibody (bonded) + connectors; 0.9.5 = submodelling; 0.9.6 = shells and beams; then stop and ask the owner. Later: frequency, buckling, thermal, nonlinear and contact, CFD. Details: docs/ROADMAP.md. |
 | 2026-12-18 | Owner (M4): 2D shape from a plane through the part or a flat face; axisymmetric axis always picked by the user, far half dropped automatically (with a note when the part is not symmetric); results flat plus Spin into 3D (Off / Full 360° / ¾ cut-away), Show thickness for plane stress; Tri3 draft / Tri6 high quality; M4 ships as 0.4.0; new agent team (Opus builder, Sonnet builders, Haiku scribe, Sonnet reviewers). Roadmap: M6 gains principal stresses / brittle safety factors, path graphs, animation, soft springs, orthotropic materials; other SolidWorks gaps on an Ideas list; assemblies, connectors and thermal stress stay after 1.0. Early start of M6/M7/M9 items in parallel with M4. |
 | 2026-12-18 | Owner (M2): M2 releases as 0.3.1 (after 0.3.0; version numbers only go up). Face picking in editors works like SolidWorks: a click adds a face, clicking a picked face removes it (Ctrl-click the same); outside editors a click selects one face. |

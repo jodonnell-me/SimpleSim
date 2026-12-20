@@ -2,7 +2,7 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased
+## v0.9.2 — extra loads and fixtures, design study and report (2026-12-20)
 - **Coordinate systems in the window (#303), Advanced mode.** The work tree has a new folder
   "Coordinate systems" (double-click it, or right-click, to make one; double-click a system to
   change it; right-click for Rename and Delete, which says plainly what still uses it). A system

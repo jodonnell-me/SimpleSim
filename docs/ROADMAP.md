@@ -132,23 +132,23 @@ decisions 2026-12-20"; GitHub milestone "0.9.1"):
 - [x] 8. [S] S box: Recent commands, keys shown
 - [x] 9. [L] Keys and mouse: one binding table, a Settings tab, profiles
 
-### 0.9.2 — Extra loads and fixtures, design study and report
+### 0.9.2 — Extra loads and fixtures, design study and report (done, version 0.9.2)
 Moved here from 0.9.1 (owner decision 2026-12-20). Details decided by the owner on 2026-12-20
 (`docs/UI.md`, "0.9.2 — owner decisions 2026-12-20"): all seven items in 0.9.2; GitHub
 milestone "0.9.2".
-- [ ] 1. [S] Load by equation: pressure and force per area; x, y, z, r (global or a local
+- [x] 1. [S] Load by equation: pressure and force per area; x, y, z, r (global or a local
       system); formula box with a colour preview on the faces
-- [ ] 2. [S] Centrifugal load: rpm; axis from a round face/edge or global X/Y/Z; angular
+- [x] 2. [S] Centrifugal load: rpm; axis from a round face/edge or global X/Y/Z; angular
       acceleration in Advanced mode; the load in Simple mode
-- [ ] 3. [S] Local coordinate systems: 3 points, face + edge or typed; used by loads, fixtures
+- [x] 3. [S] Local coordinate systems: 3 points, face + edge or typed; used by loads, fixtures
       and results; work tree folder and triad; Advanced mode
-- [ ] 4. [M] Cylindrical fixture: radial / round the axis / along the axis, each free, fixed or
+- [x] 4. [M] Cylindrical fixture: radial / round the axis / along the axis, each free, fixed or
       a given movement; axis from the round face; Advanced mode
-- [ ] 5. [M] Error estimate plot: Zienkiewicz–Zhu, % plot plus an overall %, "refine here" hint
+- [x] 5. [M] Error estimate plot: Zienkiewicz–Zhu, % plot plus an overall %, "refine here" hint
       with a one-click local mesh control; plot Advanced, hint in both modes when over 10 %
-- [ ] 6. [M] Design study: one load/fixture value, material or mesh size; from/to/steps or a
+- [x] 6. [M] Design study: one load/fixture value, material or mesh size; from/to/steps or a
       list; table, graph and Compare view; runs one by one; only the table is saved
-- [ ] 7. [M] PDF report: new library krilla (MIT OR Apache-2.0, owner OK 2026-12-20); title
+- [x] 7. [M] PDF report: new library krilla (MIT OR Apache-2.0, owner OK 2026-12-20); title
       page with optional logo; set-up, mesh, chosen results, checks, design study, notes
 
 ### 0.9.3 — Better meshes, loads on part of a face

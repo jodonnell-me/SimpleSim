@@ -23,7 +23,7 @@ Usage:
   simplesim-bench save --case NAME --out case.ssim [--draft] [--size coarse|medium|fine|auto]
   simplesim-bench stages [--model NAME --index N | --case NAME --size coarse|medium|fine|auto
                          [--draft]] [--repeat N]
-  simplesim-bench compare before.json after.json
+  simplesim-bench compare before.json after.json [--max-relative X]
   simplesim-bench list
   simplesim-bench --version | help
 
@@ -283,10 +283,30 @@ fn cmd_speed_one(args: &[String], out: &mut impl Write) -> Result<i32, Failure> 
     Ok(0)
 }
 
-/// `compare`: every quantity of two reports side by side. Exit code 0 when the same runs,
-/// counts and gate results are in both (numbers may differ: the text lists them), else 1.
+/// `compare`: every quantity of two reports side by side (see [`crate::compare`]). Exit
+/// code 0 when there is no problem (same runs, counts, references, bands, gate results) and
+/// every number is equal to the bit, or within `--max-relative X` when given; else 1.
 fn cmd_compare(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
-    let [before, after] = args else {
+    let mut files = Vec::new();
+    let mut max_relative = 0.0;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--max-relative" {
+            let v = it
+                .next()
+                .ok_or_else(|| Failure::Usage("--max-relative needs a value.".into()))?;
+            max_relative = v
+                .parse::<f64>()
+                .ok()
+                .filter(|x| *x >= 0.0 && x.is_finite())
+                .ok_or_else(|| Failure::Usage(format!("'{v}' is not a relative change.")))?;
+        } else if a.starts_with("--") {
+            return Err(Failure::Usage(format!("Unknown option '{a}'.")));
+        } else {
+            files.push(a);
+        }
+    }
+    let [before, after] = files.as_slice() else {
         return Err(Failure::Usage(
             "compare needs two results files: before.json after.json.".into(),
         ));
@@ -294,8 +314,8 @@ fn cmd_compare(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
     let before = read_json(Path::new(before)).map_err(Failure::Other)?;
     let after = read_json(Path::new(after)).map_err(Failure::Other)?;
     let c = crate::compare::compare(&before, &after);
-    let _ = write!(out, "{}", c.text(20));
-    Ok(if c.problems.is_empty() { 0 } else { 1 })
+    let _ = write!(out, "{}", c.text(usize::MAX));
+    Ok(if c.passes(max_relative) { 0 } else { 1 })
 }
 
 /// `stages`: the stage timings of one speed model or benchmark case, best of `--repeat`

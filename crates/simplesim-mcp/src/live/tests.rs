@@ -21,6 +21,7 @@ const ALLOWED: [&str; 29] = [
     "sample_path",
     "section_forces",
     "hot_spots",
+    "result_component",
     "list_questions",
     "read_question",
     "list_suggestions",

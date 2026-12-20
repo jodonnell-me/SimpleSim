@@ -29,6 +29,7 @@ fn run(mesh: &FeMesh, fixtures: &[Fixture], loads: &[Load]) -> Result<SolvedFiel
             dimension: Dimension::Solid3d,
             edge_groups: &[],
             part_faces: &[],
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )

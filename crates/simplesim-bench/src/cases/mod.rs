@@ -5,6 +5,7 @@
 mod bar;
 mod cantilever;
 mod cook;
+mod cylindrical;
 mod elastic;
 mod gravity_bar;
 mod hinge;
@@ -13,6 +14,7 @@ mod kirsch_2d;
 mod lame;
 mod lame_axisym;
 mod lame_plane_strain;
+mod linear_pressure;
 mod macneal_harder;
 mod nafems_le1;
 mod nafems_le10;
@@ -22,11 +24,13 @@ mod nafems_le5;
 mod orthotropic_hole;
 mod remote;
 mod sphere;
+mod spinning_disc;
 mod torsion;
 
 pub use bar::bar;
 pub use cantilever::{cantilever, cantilever_stress};
 pub use cook::cook;
+pub use cylindrical::cylindrical_lame;
 pub use elastic::{elastic_bar, elastic_bar_2d, elastic_rod_axisym};
 pub use gravity_bar::gravity_bar;
 pub use hinge::{hinge_lame, hinge_torsion};
@@ -35,6 +39,7 @@ pub use kirsch_2d::kirsch_2d;
 pub use lame::lame;
 pub use lame_axisym::lame_axisym;
 pub use lame_plane_strain::lame_plane_strain;
+pub use linear_pressure::{linear_pressure_bending, linear_pressure_bending_2d};
 pub use macneal_harder::{
     macneal_harder_curved_in_plane, macneal_harder_curved_out_of_plane,
     macneal_harder_cylinder_049, macneal_harder_cylinder_0499, macneal_harder_cylinder_04999,
@@ -49,6 +54,7 @@ pub use nafems_le10::{line_ee, line_support, nafems_le10};
 pub use orthotropic_hole::orthotropic_hole_2d;
 pub use remote::{bearing_plate, remote_cantilever, torsion_remote};
 pub use sphere::sphere;
+pub use spinning_disc::{spinning_disc_2d, spinning_disc_3d, spinning_disc_axisym};
 pub use torsion::torsion;
 
 use crate::case::Case;
@@ -89,10 +95,16 @@ pub fn all() -> Vec<Case> {
         elastic_rod_axisym(),
         hinge_torsion(),
         hinge_lame(),
+        cylindrical_lame(),
         torsion_remote(),
         remote_cantilever(),
         bearing_plate(),
         orthotropic_hole_2d(),
+        linear_pressure_bending(),
+        linear_pressure_bending_2d(),
+        spinning_disc_2d(),
+        spinning_disc_axisym(),
+        spinning_disc_3d(),
     ]
 }
 

@@ -4,10 +4,7 @@
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
 use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
-use crate::model::{
-    Dimension, Fixture, FixtureKind, ForceDirection, Load, LoadKind, Magnitude, Project, Section,
-    Target,
-};
+use crate::model::{Dimension, Fixture, FixtureKind, Load, LoadKind, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -718,6 +715,38 @@ pub struct FixtureReaction {
     pub force: Point,
     /// Reaction moment about the origin (N·mm, world axes).
     pub moment: Point,
+    /// The same reaction in the fixture's own directions, for a fixture that has them (a
+    /// set movement along a local coordinate system, or a cylindrical fixture); `None`
+    /// for the others, whose directions are the world axes.
+    pub own: Option<OwnReaction>,
+}
+
+/// A fixture's reaction in its own directions (see [`FixtureReaction::own`]).
+///
+/// Each part is the sum over the fixture's nodes of the nodal reaction force taken along
+/// that node's direction, so it is exact wherever the world reaction is: for a coordinate
+/// system it is the world force turned into the system's axes; for a cylindrical fixture
+/// the radial part is Σ r̂·F (r̂ the unit direction from the axis to the node), the
+/// tangential part is the moment about the axis Σ ((x − o) × F)·â, and the axial part
+/// Σ â·F, with â the fixture's axis direction (see `coords::round_faces_axis`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OwnReaction {
+    /// Along the x, y and z axes of a coordinate system (N).
+    Axes {
+        /// The coordinate system.
+        system: crate::ids::CsId,
+        /// Force along its x, y and z axes (N).
+        force: Point,
+    },
+    /// About the axis of a cylindrical fixture.
+    Cylindrical {
+        /// Sum of the radial forces (N; outward positive).
+        radial: f64,
+        /// Moment about the axis (N·mm; right-handed about the axis direction).
+        torque: f64,
+        /// Force along the axis (N).
+        axial: f64,
+    },
 }
 
 /// Results of one run of a study. Per-node values are indexed like `mesh.nodes`.
@@ -1064,17 +1093,21 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
 }
 
 /// The first unsuppressed fixture or load that uses a part of file format 7 the solver
-/// cannot solve yet, as a plain-English message (issues #300 and #301 add them). The
+/// cannot solve yet, as a plain-English message (every kind is solved since issues #300
+/// and #301; the exhaustive matches make a new kind decide here). The
 /// solver refuses such a run with this message, so a study never runs with a load or
 /// fixture silently left out or changed. `None` when everything can be solved.
 pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
     for f in fixtures.iter().filter(|f| !f.suppressed) {
-        let why = match &f.kind {
-            FixtureKind::Cylindrical { .. } => Some("cylindrical fixtures are not solved yet"),
-            FixtureKind::Displacement {
-                system: Some(_), ..
-            } => Some("a set movement along a local coordinate system is not solved yet"),
-            _ => None,
+        // Every fixture kind is solved (cylindrical fixtures and set movements along a
+        // local coordinate system since issue #301).
+        let why: Option<&str> = match &f.kind {
+            FixtureKind::Fixed
+            | FixtureKind::Roller
+            | FixtureKind::Hinge
+            | FixtureKind::Displacement { .. }
+            | FixtureKind::Elastic { .. }
+            | FixtureKind::Cylindrical { .. } => None,
         };
         if let Some(why) = why {
             return Some(format!(
@@ -1084,20 +1117,17 @@ pub fn not_solved_yet(fixtures: &[Fixture], loads: &[Load]) -> Option<String> {
         }
     }
     for l in loads.iter().filter(|l| !l.suppressed) {
-        let why = match &l.kind {
-            LoadKind::Centrifugal { .. } => Some("centrifugal loads are not solved yet"),
-            LoadKind::ForcePerArea { .. } => Some("force per area loads are not solved yet"),
-            LoadKind::Pressure {
-                value: Magnitude::Equation { .. },
-            } => Some("a pressure given by an equation is not solved yet"),
-            LoadKind::Force {
-                direction:
-                    ForceDirection::Vector {
-                        system: Some(_), ..
-                    },
-                ..
-            } => Some("a force along a local coordinate system is not solved yet"),
-            _ => None,
+        // Every load kind is solved (equations, force per area and centrifugal loads since
+        // issue #300; forces along a local coordinate system since issue #301).
+        let why: Option<&str> = match &l.kind {
+            LoadKind::Force { .. }
+            | LoadKind::Pressure { .. }
+            | LoadKind::Gravity { .. }
+            | LoadKind::Torque { .. }
+            | LoadKind::Bearing { .. }
+            | LoadKind::Remote { .. }
+            | LoadKind::ForcePerArea { .. }
+            | LoadKind::Centrifugal { .. } => None,
         };
         if let Some(why) = why {
             return Some(format!(

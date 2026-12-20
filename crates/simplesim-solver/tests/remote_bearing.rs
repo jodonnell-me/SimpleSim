@@ -60,6 +60,7 @@ fn run(
             dimension: Dimension::Solid3d,
             edge_groups: &[],
             part_faces,
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )
@@ -528,6 +529,7 @@ fn remote_loads_with_parts_without_enough_fixtures() {
         dimension: Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &[],
+        coordinate_systems: &[],
     };
     let soft = SolverSettings {
         free_parts: FreeParts::SoftSprings,

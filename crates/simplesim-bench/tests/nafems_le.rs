@@ -182,6 +182,7 @@ fn le10_solve(
         dimension: simplesim_core::Dimension::Solid3d,
         edge_groups: &[],
         part_faces: &part.faces,
+        coordinate_systems: &[],
     };
     let extra = if old_line_constraints {
         cases::line_support(mesh)

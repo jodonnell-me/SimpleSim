@@ -167,6 +167,7 @@ fn run(
             dimension,
             edge_groups: &[],
             part_faces: &[],
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )
@@ -692,6 +693,7 @@ fn run_study_2d_pipeline() {
             dimension: st.dimension,
             edge_groups: &p.edge_groups,
             part_faces: &[],
+            coordinate_systems: &[],
         },
         &RunControl::new(),
     )
@@ -1221,4 +1223,107 @@ fn reaction_moments_in_2d() {
             r.support_moments
         );
     }
+}
+
+/// Set movements and a force along a local coordinate system in a 2D study (issue #301).
+/// Plane stress square 10 × 10 mm, 2 mm thick, in a tilted plane; a coordinate system
+/// with x along the plane's u and y along its v (z the normal). Edge s = 0 set to 0 along
+/// local x, edge t = 0 set to 0 along local y, 1000 N along local x on s = 1. Uniaxial
+/// stress σ_uu = F/(t h) = 50 MPa, a linear field the elements reproduce exactly
+/// (displacement u_u = σ s/E, u_v = −ν σ t/E): stress, displacement and the reaction in
+/// the system's axes to 1e-9.
+#[test]
+fn local_system_in_a_tilted_plane() {
+    let (l, th, f) = (10.0, 2.0, 1000.0);
+    let frame = PlaneFrame {
+        origin: [5.0, -3.0, 2.0],
+        u: unit([1.0, 2.0, 2.0]),
+        v: unit([2.0, -2.0, 1.0]),
+    };
+    let n = frame.normal();
+    let cs = CoordinateSystem {
+        id: CsId(3),
+        name: "Plane axes".into(),
+        definition: CsDefinition::Typed {
+            origin: v3(0.0, 0.0, 0.0),
+            angles_deg: [0.0; 3],
+        },
+        frame: simplesim_core::coords::Frame {
+            origin: v3(0.0, 0.0, 0.0),
+            x: v3(frame.u[0], frame.u[1], frame.u[2]),
+            y: v3(frame.v[0], frame.v[1], frame.v[2]),
+            z: v3(n[0], n[1], n[2]),
+        },
+    };
+    let system = Some(cs.id);
+    let mesh = mesh2d([4, 4], true, frame, |s, t| [s * l, t * l]);
+    let fixtures = [
+        fixture(
+            "Left",
+            &[S0],
+            FixtureKind::Displacement {
+                x: Some(0.0),
+                y: None,
+                z: None,
+                system,
+            },
+        ),
+        fixture(
+            "Bottom",
+            &[T0],
+            FixtureKind::Displacement {
+                x: None,
+                y: Some(0.0),
+                z: None,
+                system,
+            },
+        ),
+    ];
+    let loads = [load(
+        "Pull",
+        edges(&[S1]),
+        LoadKind::Force {
+            direction: ForceDirection::Vector {
+                force: v3(f, 0.0, 0.0),
+                system,
+            },
+            distribution: ForceDistribution::Total,
+        },
+    )];
+    let r = solve(
+        &SolveInput {
+            material_orientation: None,
+            mesh: &mesh,
+            material: &steel(),
+            fixtures: &fixtures,
+            loads: &loads,
+            face_groups: &[],
+            dimension: Dimension::PlaneStress { thickness: th },
+            edge_groups: &[],
+            part_faces: &[],
+            coordinate_systems: std::slice::from_ref(&cs),
+        },
+        &RunControl::new(),
+    )
+    .unwrap();
+    let sigma = f / (th * l);
+    for (i, p) in mesh.nodes.iter().enumerate() {
+        let s = frame.stress_to_section(&r.stress[i]);
+        assert!((s[0] - sigma).abs() < 1e-9 * sigma, "{s:?}");
+        for k in 1..4 {
+            assert!(s[k].abs() < 1e-9 * sigma, "{s:?}");
+        }
+        let [su, sv] = frame.to_local(*p);
+        let want: Point =
+            std::array::from_fn(|k| sigma / E * (su * frame.u[k] - NU * sv * frame.v[k]));
+        for k in 0..3 {
+            assert!((r.displacement[i][k] - want[k]).abs() < 1e-9 * sigma / E * l);
+        }
+    }
+    let own = r.support_own[0].unwrap();
+    assert!(
+        (own[0] + f).abs() < 1e-9 * f && own[1].abs() < 1e-9 * f,
+        "{own:?}"
+    );
+    assert!(own[2].abs() < 1e-9 * f, "{own:?}");
 }

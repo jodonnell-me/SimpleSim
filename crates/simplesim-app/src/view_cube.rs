@@ -197,14 +197,15 @@ fn draw(
             Color32::from_rgb(70, 80, 95),
             Color32::from_rgb(70, 130, 220),
             Color32::from_rgb(170, 180, 195),
-            Color32::from_rgb(235, 238, 242),
+            // Face names: strong contrast so they read at small sizes (#272).
+            Color32::from_rgb(250, 251, 253),
         )
     } else {
         (
             Color32::from_rgb(214, 222, 234),
             Color32::from_rgb(70, 130, 220),
             Color32::from_rgb(90, 100, 115),
-            Color32::from_rgb(30, 35, 45),
+            Color32::from_rgb(12, 16, 24),
         )
     };
     let picks = CubePick::all();

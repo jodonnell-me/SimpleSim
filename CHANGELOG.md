@@ -14,8 +14,9 @@ All notable user-visible changes. Newest first.
 - **View cube names are printed on the faces like stickers** (issue #272). On the corner cube
   and the Space popup cube, "Front", "Top" and the other names now lie on their faces: they
   tilt, turn and shrink with the face as the cube turns, instead of floating flat on top. A
-  name fades out as its face turns edge-on and is gone when the face is nearly edge-on.
-  Picture: `docs/screenshots/0.9.1-cube-stickers.png`.
+  name fades out as its face turns edge-on and is gone when the face is nearly edge-on. The
+  names are larger (the longest fills about three quarters of its face), sharper and darker
+  than before. Picture: `docs/screenshots/0.9.1-cube-stickers.png`.
 - **Results tab: four fixed plots and folding groups (#276).** Von Mises, Total displacement,
   Factor of safety (with the Safety criterion) and Mesh quality are always listed first and
   ticked at first, in both modes; the cycle runs in that order. Mesh quality now shows in

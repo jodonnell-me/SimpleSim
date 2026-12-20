@@ -56,7 +56,10 @@ shortcut box's default second key, so the old habit still works).
 printed on the faces (`view_cube_sticker.rs`): the name's glyph mesh is carried onto the face
 by the cube's own parallel projection, so it is the exact projected sticker, never mirrored on
 a visible face. Fades between cos 0.5 and 0.15 (face normal · view), hidden below 0.15.
-Picking and camera code unchanged. Screenshot hook `SIMPLESIM_CUBE=stickers`; picture
+One font size for all six names, laid out at the final on-screen size so the widest fills 72 %
+of the face width (crisp at any pixels-per-point), with a slight faux-bold second copy.
+Picking and camera code unchanged. Screenshot hook `SIMPLESIM_CUBE=stickers` (drawn at two
+pixels per point through the new `screenshot::draw_overlay_scaled`); picture
 `docs/screenshots/0.9.1-cube-stickers.png`.
 
 **M9 — 0.9.0 test release** (version 0.9.0) is done. The owner tried it and sent the 0.9.1 fix

@@ -426,6 +426,7 @@ mod tests {
                 values: vec![4.0, 2.0],
             },
             table,
+            adaptive_in_each_run: true,
         }
     }
 

@@ -1122,6 +1122,8 @@ mod tests {
             step: simplesim_core::StepFile::new("p.step", Vec::new()),
             faces: std::sync::Arc::new(Vec::new()),
             edges: Default::default(),
+            division: None,
+            split_lines: Vec::new(),
         };
         let plane = |n: Vec3| SectionSource::Plane {
             origin: Vec3::default(),

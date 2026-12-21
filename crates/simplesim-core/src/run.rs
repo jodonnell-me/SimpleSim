@@ -987,7 +987,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension (with the
 /// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values
 /// (with the orthotropic values), the material directions (orthotropic materials only), mesh settings and the
-/// unsuppressed fixtures and loads (face and edge groups resolved to their members). Names do not
+/// unsuppressed fixtures and loads (face and edge groups resolved to their members), and the
+/// part's split lines and their pieces (3D studies). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
@@ -1010,6 +1011,17 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         // version 7), so changing a system changes the hash. Left out when none.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         systems: Vec<(u64, crate::coords::Frame)>,
+        // The split lines of the part and the pieces they make (format version 9; 3D
+        // studies only: a 2D study is cut from the undivided part, and its own split
+        // points are in `section`). Left out when the part has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        splits: Option<Splits<'a>>,
+    }
+    #[derive(Serialize)]
+    struct Splits<'a> {
+        lines: Vec<&'a crate::split::SplitLineKind>,
+        faces: Vec<(crate::ids::FaceId, &'a str)>,
+        edges: Vec<(crate::ids::PartEdgeId, &'a str)>,
     }
     let s = project.study(study)?;
     let material_cell = project.material_cell(s.material_cell);
@@ -1038,6 +1050,10 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     let section = s.section.and_then(|id| project.section(id)).map(|sec| {
         let mut sec = sec.clone();
         sec.name.clear();
+        for s in &mut sec.split_points {
+            s.id = crate::ids::SplitId(0);
+            s.name.clear();
+        }
         sec
     });
     let mut used: Vec<crate::ids::CsId> = Vec::new();
@@ -1060,15 +1076,29 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         .into_iter()
         .filter_map(|id| project.coordinate_system(id).map(|c| (id.0, c.frame)))
         .collect();
+    let part = s.part.and_then(|p| project.part(p));
+    let splits = part
+        .filter(|p| !s.dimension.is_2d() && !p.split_lines.is_empty())
+        .map(|p| Splits {
+            lines: p.split_lines.iter().map(|x| &x.kind).collect(),
+            faces: p
+                .faces
+                .iter()
+                .map(|f| (f.id, f.fingerprint.as_str()))
+                .collect(),
+            edges: p
+                .edges
+                .iter()
+                .map(|e| (e.id, e.fingerprint.as_str()))
+                .collect(),
+        });
     let inputs = Inputs {
         systems,
+        splits,
         dimension: &s.dimension,
         section: section.as_ref(),
         solver: &s.solver_settings,
-        part_sha256: s
-            .part
-            .and_then(|p| project.part(p))
-            .map(|p| p.step.sha256.as_str()),
+        part_sha256: part.map(|p| p.step.sha256.as_str()),
         material,
         orthotropic,
         orientation,

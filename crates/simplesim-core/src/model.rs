@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +103,14 @@ pub struct Part {
     /// has none until the part's CAD file is next imported or replaced.
     #[serde(default)]
     pub edges: Arc<Vec<PartEdge>>,
+    /// The part's split lines (file format version 9, see [`crate::split`]). While it has
+    /// any, `faces` and `edges` are the divided lists. Left out of the file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub split_lines: Vec<crate::split::SplitLine>,
+    /// How the split lines divide the part: the whole faces and edges of the CAD file
+    /// and their pieces. `None` when there are no split lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<Arc<crate::split::PartDivision>>,
 }
 
 impl Part {
@@ -496,6 +504,66 @@ pub struct MeshSettings {
     pub curvature: Option<u32>,
     /// Local refinements.
     pub controls: Vec<MeshControl>,
+    /// Adaptive meshing: run, make the mesh finer where the error is large, run again
+    /// (file format version 9). `None` = off (left out of the file). The other settings
+    /// are the mesh the first pass starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<AdaptiveSettings>,
+}
+
+/// When adaptive meshing stops: at the target error, or at a limit, whichever comes
+/// first (owner decision 2026-12-21, `docs/UI.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AdaptiveSettings {
+    /// Stop when the estimated error of the whole model is at most this (%).
+    pub target_percent: f64,
+    /// Most passes (runs), the first one included.
+    pub max_passes: u32,
+    /// Most nodes in the mesh of a pass.
+    pub max_nodes: u64,
+}
+
+impl Default for AdaptiveSettings {
+    fn default() -> Self {
+        Self {
+            target_percent: 5.0,
+            max_passes: 5,
+            max_nodes: 300_000,
+        }
+    }
+}
+
+impl AdaptiveSettings {
+    /// Largest target error that can be asked for (%).
+    pub const MAX_TARGET_PERCENT: f64 = 50.0;
+    /// Largest number of passes that can be asked for.
+    pub const MAX_PASSES: u32 = 20;
+    /// Range of the node limit that can be asked for.
+    pub const NODE_RANGE: (u64, u64) = (1_000, 10_000_000);
+
+    /// What is wrong with the values, in plain English (one entry each); empty = fine.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !(self.target_percent > 0.0 && self.target_percent <= Self::MAX_TARGET_PERCENT) {
+            out.push(format!(
+                "the target error of adaptive meshing must be above 0 % and at most {} %",
+                Self::MAX_TARGET_PERCENT
+            ));
+        }
+        if !(1..=Self::MAX_PASSES).contains(&self.max_passes) {
+            out.push(format!(
+                "the most passes of adaptive meshing must be from 1 to {}",
+                Self::MAX_PASSES
+            ));
+        }
+        let (lo, hi) = Self::NODE_RANGE;
+        if !(lo..=hi).contains(&self.max_nodes) {
+            out.push(format!(
+                "the most nodes of adaptive meshing must be from {lo} to {hi}"
+            ));
+        }
+        out
+    }
 }
 
 /// A cell holding mesh settings.
@@ -1027,6 +1095,14 @@ pub struct Section {
     /// Edges of the 2D shape (shared cheaply between undo states). Empty when not
     /// known (for example in a file from before format version 2).
     pub edges: Arc<Vec<SectionEdge>>,
+    /// The section's split points (file format version 9, see [`crate::split`]). While it
+    /// has any, `edges` is the divided list. Left out of the file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub split_points: Vec<crate::split::SplitPoint>,
+    /// How the split points divide the shape: its whole edges and their pieces. `None`
+    /// when there are no split points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<Arc<crate::split::SectionDivision>>,
 }
 
 impl Section {
@@ -1250,6 +1326,9 @@ impl Project {
                 return Some(&l.name);
             }
         }
-        None
+        self.split_names()
+            .into_iter()
+            .find(|(i, _)| i.0 == id)
+            .map(|(_, name)| name)
     }
 }

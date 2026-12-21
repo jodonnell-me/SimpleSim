@@ -872,6 +872,7 @@ pub fn run_once(
         min_size: None,
         curvature: None,
         controls: Vec::new(),
+        adaptive: None,
     };
     let solved = match solve_prepared(case, prep, settings) {
         Ok(s) => s,

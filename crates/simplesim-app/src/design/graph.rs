@@ -211,6 +211,7 @@ mod tests {
             parameter: DesignParameter::MeshSize,
             values: DesignValues::List { values: vec![] },
             table: rows,
+            adaptive_in_each_run: true,
         }
     }
 

@@ -15,11 +15,15 @@ use crate::model::{MeshControl, MeshRegion, MeshSettings, Project, Target};
 /// A control needs an element size above zero, a growth rate above 1, a sphere radius
 /// above zero and a box whose minimum corner is below its maximum corner in X, Y and Z.
 /// A control cannot be on edges of a 3D part (`Target::PartEdges`, a fixture target).
+/// The limits of adaptive meshing are checked too ([`crate::AdaptiveSettings::problems`]).
 pub fn mesh_control_problems(settings: &MeshSettings, who: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, c) in settings.controls.iter().enumerate() {
         let name = format!("{who}: mesh control {}", i + 1);
         out.extend(control_problems(c, &name));
+    }
+    if let Some(a) = &settings.adaptive {
+        out.extend(a.problems().iter().map(|why| format!("{who}: {why}.")));
     }
     out
 }

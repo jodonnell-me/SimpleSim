@@ -16,7 +16,8 @@
 
 ```
 Project { format_version, name, display_units }
-├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[] }
+├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[],
+│                            split_lines[], division? }               (file version 9)
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 │                     PartEdge { id, kind (line | arc | other), length,
@@ -32,13 +33,15 @@ Project { format_version, name, display_units }
 ├─ sections[]        Section { id, name, part, source, axes, axis?, edges[] }  (2D studies)
 │                     SectionEdge { id, kind (line | arc | other), length,
 │                                   start, end, midpoint, fingerprint }
+│                     + split_points[], division?                       (file version 9)
 ├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
 ├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status }
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
 ├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7;
-│                                row.inputs_hash = base study inputs fingerprint, file version 8)
+│                                row.inputs_hash = base study inputs fingerprint, file version 8;
+│                                adaptive_in_each_run, file version 9)
 └─ report            ReportSettings { title, author, company, notes, plots[] } (file version 7)
 ```
 
@@ -53,6 +56,41 @@ Project { format_version, name, display_units }
   its parameter range and a fingerprint. Its id is the CAD reader's curve number, like a
   face id. Supports along a line use them. A part from a version 4 file has no edge facts
   (an empty list) until its CAD file is replaced; its edge ids are then not checked.
+
+### Split lines and split points (file version 9)
+```
+SplitLine  { id, name, kind }          on a part
+kind = plane  { faces[], plane: axis { axis: x|y|z, position } | parallel { to (flat face),
+                                                    distance (positive into the part) } }
+     | circle { face, centre, diameter }                 flat face
+     | line   { face, from, to }                         flat face; runs on to its edges
+     | offset { face, edge, distance }                   flat face; straight or round edge
+SplitPoint { id, name, place { edge, from: start|end, at: distance { distance } |
+                               percent { percent } } }   on a 2D section
+```
+Code: `simplesim_core::split` (its module text has the full rules). A split divides a face
+into pieces that loads, fixtures, mesh controls and groups can use; the shape stays the same.
+- **Whole faces and pieces.** A split always names whole faces and edges of the CAD file, so
+  the order in which splits are made does not matter. Whole ids never change. Pieces have ids
+  above all of them. While a part has splits, `faces` and `edges` are the divided lists and
+  `division` keeps the whole ones and which piece belongs to which; without splits nothing
+  extra is stored. `Section` works the same way with its edges.
+- **Who works out the pieces.** The core never calls the CAD library: `simplesim-mesh` works
+  the pieces out and the command carries them (`DividedPart`, `DividedSection`). The core
+  checks them (areas and lengths add up, faces that are not split did not change, no number
+  is given to another face) and refuses pieces that do not fit.
+- **Loads, fixtures, mesh controls and groups** keep exactly the area they had: on a split
+  face they stay on all the pieces; when a split is deleted or moved, an item that was on all
+  the pieces goes back to the whole face (or to all the new pieces). An item that was on only
+  some of them keeps no faces and "needs faces" (`Project::warnings`; a run stops until
+  faces are picked). `split::plan` lists these items before the command is applied.
+- Spin axes, material directions, coordinate systems and the flat face of a 2D shape may name
+  a whole face or a piece: the plane or axis is the same.
+- **2D shapes are cut from the whole part.** Split lines of the part do not change its
+  sections; a section has its own split points.
+- **A changed CAD file removes all splits** of the part and of its sections (owner decision
+  2026-12-21), in the undo step of the replacement and listed in its report. The identical
+  file changes nothing.
 
 ### Re-importing a changed CAD file
 `ReplacePartGeometry { part, step, faces, sections }` replaces a part's embedded file and
@@ -380,6 +418,9 @@ deleting the base study, the load, fixture or a listed material is refused while
 study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
 `RecordDesignRow { id, index, row }` (undoable; a runner may group a whole run of rows),
 `ClearDesignTable`; `Rename`/`Delete` as for any object.
+`adaptive_in_each_run` (file version 9, on unless turned off, left out of the file while on;
+`SetDesignStudyAdaptive`): off means that each run leaves out the study's adaptive meshing and
+uses its starting mesh. Changing it clears the table when the study uses adaptive meshing.
 
 ### Report settings (file version 7)
 `ReportSettings { title, author, company, notes, plots[] }` (`simplesim_core::report`),
@@ -393,8 +434,15 @@ setting, not stored in the project.
 MeshSettings { element: tet4 (draft, default) | tet10 (high quality)
                         (2D: tri3 draft | tri6 high quality),
                size: auto | value, min_size, curvature (elements per circle),
-               controls[]: { faces | sphere | box, size, growth } }
+               controls[]: { faces | sphere | box, size, growth },
+               adaptive?: { target_percent (5), max_passes (5), max_nodes (300 000) } }
 ```
+`adaptive` (file version 9, 3D and 2D; absent = off): run, make the mesh finer where the error
+is large, run again, until the estimated error of the whole model is at most `target_percent`
+or a limit is reached. The other settings are the mesh the first pass starts from.
+`SetAdaptiveMeshing` turns it on or off; turning it on also sets high-quality elements in the
+same undo step (draft can be chosen afterwards). Allowed: target above 0 and up to 50 %, 1 to
+20 passes, 1000 to 10 000 000 nodes.
 A control finer than the overall size lowers the smallest allowed element size for the whole
 mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
 with a note on the mesh).
@@ -455,12 +503,13 @@ that would leave the project invalid is refused and changes nothing.
 |---|---|
 | Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
 | Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
+| Splits (v9) | `AddSplitLine`, `UpdateSplitLine`, `DeleteSplitLine`, `AddSplitPoint`, `UpdateSplitPoint`, `DeleteSplitPoint` (`Delete` works for the last split of a part or section) |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial`, `SetMaterialOrientation` |
-| Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetSolverSettings` |
+| Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetAdaptiveMeshing` (v9), `SetSolverSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
 | Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
 | Coordinate systems (v7) | `AddCoordinateSystem`, `UpdateCoordinateSystem` |
-| Design studies (v7) | `AddDesignStudy`, `UpdateDesignStudy`, `RecordDesignRow`, `ClearDesignTable` |
+| Design studies (v7) | `AddDesignStudy`, `UpdateDesignStudy`, `RecordDesignRow`, `ClearDesignTable`, `SetDesignStudyAdaptive` (v9) |
 | Report (v7) | `SetReportSettings` |
 
 Any command that changes something a study uses sets that study to "needs re-run"; renames do not.
@@ -492,6 +541,10 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   opening a version 6 file gives empty lists and the default report, and every load and
   fixture of it is written exactly as before (same JSON, same inputs hash). Frozen sample
   `crates/simplesim-core/tests/data/format_v6_sample.ssim`, tests `tests/format_v7.rs`.
+  Version 9 (0.9.3) adds split lines, split points, adaptive mesh settings and the design
+  study switch for them; opening a version 8 file gives none of them (adaptive meshing off,
+  switch on), so its studies keep their fingerprints. Frozen sample
+  `crates/simplesim-core/tests/data/format_v8_sample.ssim`, tests `tests/format_v9.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
 

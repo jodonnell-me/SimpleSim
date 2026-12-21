@@ -29,6 +29,8 @@ fn part_of(solid: &Solid) -> Part {
         step: StepFile::new("part.step", bytes),
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 

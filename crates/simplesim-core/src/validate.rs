@@ -57,13 +57,16 @@ impl Project {
             self.check_study(s, &mut out);
         }
         self.check_format7(&mut out);
+        crate::split::check_splits(self, &mut out);
         out.into_iter().map(|message| Problem { message }).collect()
     }
 
     /// Lists things that do not make the project invalid but must be fixed before a
     /// study that uses them can run (empty = none). Today: every face group, fixture,
     /// load and mesh control whose face list is empty "needs faces" (for example after a
-    /// re-imported CAD file lost all its faces; see `crate::reimport`). Suppressed
+    /// re-imported CAD file lost all its faces; see `crate::reimport`; or after a split
+    /// line it was on only one side of is changed; see `crate::split`). An item or edge
+    /// group with an empty edge list "needs edges" likewise. Suppressed
     /// fixtures and loads are skipped, as in the app's checks before a run. Also every
     /// material cell whose material direction came from a face that is gone (its
     /// direction is kept as it was).
@@ -74,30 +77,44 @@ impl Project {
                 out.push(needs_faces(&format!("Face group '{}'", g.name)));
             }
         }
+        for g in &self.edge_groups {
+            if g.edges.is_empty() {
+                out.push(needs_edges(&format!("Edge group '{}'", g.name)));
+            }
+        }
         let empty = |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.is_empty());
+        let no_edges = |t: &Target| match t {
+            Target::PartEdges { edges, .. } => edges.is_empty(),
+            Target::Edges { edges, .. } => edges.is_empty(),
+            _ => false,
+        };
         for c in &self.fixture_cells {
             for f in c.fixtures.iter().filter(|f| !f.suppressed) {
                 if empty(&f.target) {
                     out.push(needs_faces(&format!("Fixture '{}'", f.name)));
-                } else if matches!(&f.target, Target::PartEdges { edges, .. } if edges.is_empty()) {
-                    out.push(format!(
-                        "Fixture '{}' needs edges: it has none. Pick its edges again, or delete it.",
-                        f.name
-                    ));
+                } else if no_edges(&f.target) {
+                    out.push(needs_edges(&format!("Fixture '{}'", f.name)));
                 }
             }
         }
         for c in &self.load_cells {
-            for l in c.loads.iter().filter(|l| !l.suppressed && empty(&l.target)) {
-                out.push(needs_faces(&format!("Load '{}'", l.name)));
+            for l in c.loads.iter().filter(|l| !l.suppressed) {
+                if empty(&l.target) {
+                    out.push(needs_faces(&format!("Load '{}'", l.name)));
+                } else if no_edges(&l.target) {
+                    out.push(needs_edges(&format!("Load '{}'", l.name)));
+                }
             }
         }
         for c in &self.mesh_cells {
             for m in &c.settings.controls {
-                if let MeshRegion::Target { target } = &m.region
-                    && empty(target)
-                {
-                    out.push(needs_faces(&format!("A mesh control in '{}'", c.name)));
+                if let MeshRegion::Target { target } = &m.region {
+                    let who = format!("A mesh control in '{}'", c.name);
+                    if empty(target) {
+                        out.push(needs_faces(&who));
+                    } else if no_edges(target) {
+                        out.push(needs_edges(&who));
+                    }
                 }
             }
         }
@@ -160,6 +177,7 @@ impl Project {
         for c in &self.load_cells {
             all.extend(c.loads.iter().map(|l| (l.id.0, l.name.as_str())));
         }
+        all.extend(self.split_names().into_iter().map(|(id, n)| (id.0, n)));
         let mut seen = HashSet::new();
         for (id, name) in all {
             if !seen.insert(id) {
@@ -232,7 +250,7 @@ impl Project {
                 Some(p) => {
                     if let SectionSource::FlatFace { face } = &s.source
                         && !p.faces.is_empty()
-                        && !p.faces.iter().any(|f| f.id == *face)
+                        && p.find_face(*face).is_none()
                     {
                         out.push(format!(
                             "Section '{}' uses face {}, which is not on part '{}'.",
@@ -340,7 +358,7 @@ impl Project {
         match &s.source {
             SectionSource::Plane { origin, normal } => Some((*origin, normal.normalized()?)),
             SectionSource::FlatFace { face } => {
-                let f = self.part(s.part)?.faces.iter().find(|f| f.id == *face)?;
+                let f = self.part(s.part)?.find_face(*face)?;
                 Some((f.centroid, f.normal?.normalized()?))
             }
         }
@@ -647,6 +665,11 @@ fn needs_faces(who: &str) -> String {
     format!("{who} needs faces: it has none. Pick its faces again, or delete it.")
 }
 
+/// The "needs edges" message, likewise.
+fn needs_edges(who: &str) -> String {
+    format!("{who} needs edges: it has none. Pick its edges again, or delete it.")
+}
+
 /// Edge ids in `edges` that are not edges of `sec`. Empty when the section's edges are
 /// not known.
 fn unknown_edges(sec: &Section, edges: &[EdgeId]) -> Vec<u32> {
@@ -726,13 +749,13 @@ impl Project {
                         c.name
                     )),
                     Some(p) => {
-                        if !p.faces.is_empty() && !p.faces.iter().any(|f| f.id == *face) {
+                        if !p.faces.is_empty() && p.find_face(*face).is_none() {
                             out.push(format!(
                                 "Coordinate system '{}' uses face {}, which is not on part '{}'.",
                                 c.name, face.0, p.name
                             ));
                         }
-                        if !p.edges.is_empty() && p.edge(*edge).is_none() {
+                        if !p.edges.is_empty() && p.find_edge(*edge).is_none() {
                             out.push(format!(
                                 "Coordinate system '{}' uses edge {}, which is not on part '{}'.",
                                 c.name, edge.0, p.name

@@ -2,6 +2,12 @@
 
 All notable user-visible changes. Newest first.
 
+## Unreleased 0.9.3
+- **Project files are now format 9 (#326).** They can hold split lines (a face divided into
+  areas), split points on the edges of a 2D shape, and the adaptive meshing settings. Files
+  from older versions open as before, and their results stay up to date. A file saved by
+  0.9.3 cannot be opened by 0.9.2.
+
 ## v0.9.2 — extra loads and fixtures, design study and report (2026-12-20)
 - **Coordinate systems in the window (#303), Advanced mode.** The work tree has a new folder
   "Coordinate systems" (double-click it, or right-click, to make one; double-click a system to

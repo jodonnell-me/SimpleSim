@@ -192,6 +192,19 @@ pub struct DesignStudy {
     pub values: DesignValues,
     /// One row per value, in the order of [`expand`].
     pub table: Vec<DesignRow>,
+    /// Use adaptive meshing in each run, when the study uses it (file format version 9;
+    /// on unless turned off, and left out of the file while on). Off: each run uses the
+    /// study's starting mesh.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub adaptive_in_each_run: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(on: &bool) -> bool {
+    *on
 }
 
 /// The values of a design study, in run order. A range gives `steps` evenly spaced
@@ -342,6 +355,11 @@ pub fn apply(project: &mut Project, ds: &DesignStudy, value: &DesignValue) -> Re
         .study(ds.study)
         .ok_or_else(|| format!("Design study '{}': its study is gone.", ds.name))?
         .clone();
+    if !ds.adaptive_in_each_run
+        && let Some(c) = project.mesh_cell_mut(study.mesh_cell)
+    {
+        c.settings.adaptive = None;
+    }
     let number = |v: &DesignValue| match v {
         DesignValue::Number { value } => Ok(*value),
         DesignValue::Material { .. } => {

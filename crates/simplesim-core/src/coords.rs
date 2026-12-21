@@ -271,12 +271,10 @@ pub fn resolve(project: &Project, def: &CsDefinition) -> Result<Frame, String> {
                 .part(*part)
                 .ok_or_else(|| format!("There is no part with id {part}."))?;
             let f = p
-                .faces
-                .iter()
-                .find(|f| f.id == *face)
+                .find_face(*face)
                 .ok_or_else(|| format!("Part '{}' has no face {}.", p.name, face.0))?;
             let e = p
-                .edge(*edge)
+                .find_edge(*edge)
                 .ok_or_else(|| format!("Part '{}' has no edge {}.", p.name, edge.0))?;
             face_edge_frame(f, e)
         }
@@ -436,9 +434,7 @@ pub fn spin_axis(project: &Project, axis: &SpinAxis) -> Result<Axis, String> {
                 .part(*part)
                 .ok_or_else(|| format!("There is no part with id {part}."))?;
             let f = p
-                .faces
-                .iter()
-                .find(|f| f.id == *face)
+                .find_face(*face)
                 .ok_or_else(|| format!("Part '{}' has no face {}.", p.name, face.0))?;
             face_axis(f)
         }
@@ -447,7 +443,7 @@ pub fn spin_axis(project: &Project, axis: &SpinAxis) -> Result<Axis, String> {
                 .part(*part)
                 .ok_or_else(|| format!("There is no part with id {part}."))?;
             let e = p
-                .edge(*edge)
+                .find_edge(*edge)
                 .ok_or_else(|| format!("Part '{}' has no edge {}.", p.name, edge.0))?;
             edge_axis(e)
         }

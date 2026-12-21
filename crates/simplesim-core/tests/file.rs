@@ -40,6 +40,8 @@ fn full() -> Project {
         ),
         faces: Arc::new(vec![face(1), face(2)]),
         edges: Default::default(),
+        division: None,
+        split_lines: Vec::new(),
     });
     let part2 = PartId(p.allocate_id());
     p.parts.push(Part {
@@ -48,6 +50,8 @@ fn full() -> Project {
         step: StepFile::new("b.step", (0..=255u8).cycle().take(5000).collect()),
         faces: Arc::new(vec![face(1)]),
         edges: Default::default(),
+        division: None,
+        split_lines: Vec::new(),
     });
     let fg = FaceGroupId(p.allocate_id());
     p.face_groups.push(FaceGroup {
@@ -114,6 +118,8 @@ fn full() -> Project {
             direction: UP,
         }),
         edges: Default::default(),
+        division: None,
+        split_points: Vec::new(),
     });
     let eg = EdgeGroupId(p.allocate_id());
     p.edge_groups.push(EdgeGroup {

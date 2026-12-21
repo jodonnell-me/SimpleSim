@@ -37,6 +37,8 @@ fn part_from(name: &str, bytes: Vec<u8>) -> Part {
         },
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 

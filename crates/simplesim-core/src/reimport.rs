@@ -29,6 +29,12 @@
 //! the old edges are not known (a part from a version 4 file), an edge keeps its id only
 //! if the CAD file is identical; otherwise it is lost.
 //!
+//! # Split lines
+//! A changed file removes every split line of the part and every split point of its
+//! sections before the match (owner decision 2026-12-21, [`crate::split`]): items on all
+//! the pieces go back to the whole face or edge, items on only some keep none ("needs
+//! faces"). The identical file keeps the splits.
+//!
 //! An old face with no match is "lost". [`plan`] turns the match into a
 //! [`ReimportReport`] for the user before anything changes; the command
 //! `ReplacePartGeometry` applies the same match.
@@ -421,6 +427,12 @@ pub struct ReimportReport {
     pub faces_after: usize,
     /// How the old faces were found.
     pub matching: FaceMatch,
+    /// Split lines of the part and split points of its sections that are removed because
+    /// the file changed (their names).
+    pub splits_removed: Vec<String>,
+    /// What removing them does to items that were on only some of the pieces: one
+    /// plain-English line each.
+    pub split_items: Vec<String>,
     /// Items that lose at least one face, in project order (face groups, fixtures,
     /// loads, mesh controls).
     pub changed: Vec<ItemChange>,
@@ -449,6 +461,7 @@ impl ReimportReport {
     /// True when re-importing changes nothing that uses the faces.
     pub fn nothing_lost(&self) -> bool {
         self.changed.is_empty()
+            && self.splits_removed.is_empty()
             && self.edges_changed.is_empty()
             && self.sections_to_plane.is_empty()
             && self.orientations_kept.is_empty()
@@ -471,6 +484,23 @@ impl ReimportReport {
             m.by_fingerprint(),
             m.by_position(),
         )];
+        if !self.splits_removed.is_empty() {
+            let names: Vec<String> = self
+                .splits_removed
+                .iter()
+                .map(|n| format!("'{n}'"))
+                .collect();
+            let (what, them) = if names.len() == 1 {
+                ("split", "it")
+            } else {
+                ("splits", "them")
+            };
+            out.push(format!(
+                "The CAD file changed, so the {what} {} will be removed. Make {them} again                  on the new part if you need {them}.",
+                names.join(", ")
+            ));
+        }
+        out.extend(self.split_items.iter().cloned());
         for c in &self.changed {
             let was = match c.lost_descriptions.as_slice() {
                 [one] => format!(" (was {one})"),
@@ -621,7 +651,39 @@ pub fn plan(
     new_edges: &[PartEdge],
     sections_updated: &[SectionId],
 ) -> Option<ReimportReport> {
+    let changed_file = project.part(part)?.step.sha256 != new_step.sha256;
+    let splits = splits_on(project, part);
+    let mut split_items = Vec::new();
+    let undivided;
+    let project = if changed_file && !splits.is_empty() {
+        let mut p = project.clone();
+        // It cannot fail for a valid project; if it did, the command would say why.
+        split_items = crate::split::remove_all_splits(&mut p, part).ok()?.1.lines;
+        undivided = p;
+        &undivided
+    } else {
+        project
+    };
     let old = project.part(part)?;
+    if old.division.is_some() {
+        // The identical file keeps the split lines and everything on their pieces.
+        let whole = old.whole_faces();
+        return Some(ReimportReport {
+            part_name: old.name.clone(),
+            faces_before: whole.len(),
+            faces_after: whole.len(),
+            matching: match_faces(whole, whole),
+            splits_removed: Vec::new(),
+            split_items: Vec::new(),
+            changed: Vec::new(),
+            edges_changed: Vec::new(),
+            sections_to_plane: Vec::new(),
+            sections_kept: Vec::new(),
+            orientations_kept: Vec::new(),
+            kept_reasons: Vec::new(),
+            picks_kept: Vec::new(),
+        });
+    }
     let matching = match_faces(&old.faces, new_faces);
     let lists = edge_lists(project, part);
     let mut used: Vec<PartEdgeId> = lists.iter().flat_map(|(_, e)| e.iter().copied()).collect();
@@ -691,6 +753,8 @@ pub fn plan(
         faces_before: old.faces.len(),
         faces_after: new_faces.len(),
         matching,
+        splits_removed: if changed_file { splits } else { Vec::new() },
+        split_items,
         changed,
         edges_changed,
         sections_to_plane,
@@ -698,6 +762,21 @@ pub fn plan(
         kept_reasons: Vec::new(),
         picks_kept,
     })
+}
+
+/// The names of the split lines of `part` and of the split points of its sections.
+fn splits_on(p: &Project, part: PartId) -> Vec<String> {
+    let lines = p
+        .parts
+        .iter()
+        .filter(|x| x.id == part)
+        .flat_map(|x| x.split_lines.iter().map(|s| s.name.clone()));
+    let points = p
+        .sections
+        .iter()
+        .filter(|s| s.part == part)
+        .flat_map(|s| s.split_points.iter().map(|x| x.name.clone()));
+    lines.chain(points).collect()
 }
 
 /// Where section `s` (of `old`) is cut after the part's faces become `new_faces`, given
@@ -767,24 +846,26 @@ pub fn section_source_after(
     let old = project
         .part(s.part)
         .ok_or_else(|| format!("Section '{}' uses a part that does not exist.", s.name))?;
-    let m = match_faces(&old.faces, new_faces);
-    source_after(old, new_faces, &m, s)
+    // A section is cut from the whole part: its flat face is a whole face.
+    let m = match_faces(old.whole_faces(), new_faces);
+    source_after(&old.without_splits(), new_faces, &m, s)
 }
 
 /// Checks new edges for a section with the `UpdateSection` rules, without changing
 /// anything: `Err` names every fixture, load, mesh control and edge group that uses an
 /// edge the new shape does not have. A caller can then leave that section out of
 /// `ReplacePartGeometry` (it keeps its old edges) instead of the whole command being
-/// refused.
+/// refused. The section's split points do not count: a changed CAD file removes them.
 pub fn check_section_edges(project: &Project, new: &SectionEdges) -> Result<(), String> {
     let old = project
         .section(new.section)
         .ok_or_else(|| format!("There is no section with id {}.", new.section))?
-        .clone();
+        .without_splits();
     if new.edges.is_empty() {
         return Ok(());
     }
     let mut trial = project.clone();
+    crate::split::remove_split_points(&mut trial, new.section).map_err(|e| e.to_string())?;
     crate::command::remap_section_edges(&mut trial, &old, &new.edges).map_err(|e| e.to_string())
 }
 
@@ -816,6 +897,24 @@ pub(crate) fn replace_part_geometry(
                 s.name, old.name
             )));
         }
+    }
+    let mut split_studies = Vec::new();
+    if old.step.sha256 != step.sha256 {
+        split_studies = crate::split::remove_all_splits(p, part)?.0;
+    }
+    let old = p.part(part).cloned().unwrap_or(old);
+    if old.division.is_some() {
+        // Only the identical file gets here with split lines: they stay, with their
+        // pieces and everything on them.
+        for se in sections {
+            crate::split::update_section_edges(p, se.section, &se.edges)?;
+        }
+        return Ok(p
+            .studies
+            .iter()
+            .filter(|s| sections.iter().any(|se| s.section == Some(se.section)))
+            .map(|s| s.id)
+            .collect());
     }
     let changed = old.step.sha256 != step.sha256
         || old.faces.as_slice() != faces
@@ -863,19 +962,7 @@ pub(crate) fn replace_part_geometry(
 
     // New section edges, with the UpdateSection rules.
     for se in sections {
-        let old_section = p
-            .section(se.section)
-            .ok_or(CommandError::NotFound {
-                kind: "section",
-                id: se.section.0,
-            })?
-            .clone();
-        if !se.edges.is_empty() {
-            crate::command::remap_section_edges(p, &old_section, &se.edges)?;
-        }
-        if let Some(s) = p.section_mut(se.section) {
-            s.edges = Arc::new(se.edges.clone());
-        }
+        crate::split::update_section_edges(p, se.section, &se.edges)?;
     }
 
     // Spin axes picked on the part, as they are before the change (a lost face or edge
@@ -1006,6 +1093,7 @@ pub(crate) fn replace_part_geometry(
         .iter()
         .filter(|s| {
             s.part == Some(part)
+                || split_studies.contains(&s.id)
                 || s.section.is_some_and(|x| part_sections.contains(&x))
                 || direction_cells.contains(&s.material_cell)
                 || moved_systems
@@ -1057,7 +1145,7 @@ fn spin_loads(p: &Project, part: PartId) -> Vec<(LoadId, SpinAxis)> {
 }
 
 /// A three-point definition that gives exactly `frame` (origin, origin + x, origin + y).
-fn three_points(frame: &crate::coords::Frame) -> CsDefinition {
+pub(crate) fn three_points(frame: &crate::coords::Frame) -> CsDefinition {
     let plus = |a: Vec3, b: Vec3| Vec3::new(a.x + b.x, a.y + b.y, a.z + b.z);
     CsDefinition::ThreePoints {
         origin: frame.origin,

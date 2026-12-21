@@ -206,6 +206,7 @@ fn a_design_study_table_and_graph_are_in_the_report() {
             values: vec![100.0, 200.0, 300.0],
         },
         table,
+        adaptive_in_each_run: true,
     });
     let document = build(&ReportInput {
         project: &project,
@@ -308,6 +309,7 @@ fn a_non_si_project_is_reported_in_its_display_units() {
             pass: Some(true),
             inputs_hash: None,
         }],
+        adaptive_in_each_run: true,
     });
     // The design table needs no results: 4448.2215 N is 1000 lbf.
     let text = text_of(&project, None, FosCriterion::default(), false);
@@ -357,6 +359,7 @@ fn a_design_table_from_before_a_change_is_marked_out_of_date() {
             values: vec![100.0],
         },
         table: vec![row(inputs_hash)],
+        adaptive_in_each_run: true,
     };
     // Current: no mark.
     project.design_studies.push(make(hash));

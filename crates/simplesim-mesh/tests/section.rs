@@ -43,6 +43,8 @@ fn part_from(name: &str, solid: &Solid) -> Part {
         },
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 
@@ -119,6 +121,8 @@ fn section(part: &Part, source: SectionSource, axes: InPlaneAxes, axis: Option<A
         axes,
         axis,
         edges: Arc::new(Vec::new()),
+        division: None,
+        split_points: Vec::new(),
     }
 }
 

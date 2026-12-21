@@ -32,6 +32,7 @@ pub mod results_sampling;
 pub mod run;
 pub mod section_forces;
 pub mod session;
+pub mod split;
 pub mod strain;
 pub mod stress;
 #[cfg(test)]
@@ -58,6 +59,11 @@ pub use mesh_controls::mesh_control_problems;
 pub use model::*;
 pub use report::{ReportPlot, ReportSettings, ResultComponent};
 pub use session::{Group, Session};
+pub use split::{
+    DividedPart, DividedSection, EdgeEnd, EdgePieces, FacePiece, FacePieces, PartDivision,
+    SectionDivision, SectionEdgePieces, SplitAt, SplitLine, SplitLineKind, SplitPlane, SplitPoint,
+    SplitPointPlace,
+};
 pub use units::{DisplayUnits, Quantity};
 pub use validate::Problem;
 

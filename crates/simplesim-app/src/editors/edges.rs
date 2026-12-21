@@ -190,6 +190,10 @@ pub fn edge_target_choice(
     }
     if group.is_none() {
         edge_box(project, section, edges, ui);
+        let one = (edges.len() == 1)
+            .then(|| edges.iter().next().copied())
+            .flatten();
+        super::splits::button(ui, one.map(super::splits::Request::Edge));
     }
 }
 
@@ -1418,6 +1422,7 @@ pub fn frame(app: &mut SimpleSimApp) {
                     toggle_pick(picks, edge);
                 }
             }
+            Some(Editor::SplitPoint(editor)) => editor.edge_clicked(edge, app.doc.project()),
             Some(_) => {}
         }
     }
@@ -1426,6 +1431,7 @@ pub fn frame(app: &mut SimpleSimApp) {
         Some(Editor::Mesh(editor)) if app.settings.mode == crate::settings::UiMode::Advanced => {
             editor.all_edges()
         }
+        Some(Editor::SplitPoint(editor)) => editor.shown_edges(app.doc.project()),
         Some(_) => BTreeSet::new(),
         None => app.section.idle_edges.clone(),
     };

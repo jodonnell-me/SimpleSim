@@ -9,7 +9,12 @@ All notable user-visible changes. Newest first.
   a percentage. The shape of the part does not change, and a part without splits gives
   exactly the same mesh as before. The mesh, the 3D view, the 2D shape, the pictures of the
   report and the Measure tool all see the pieces. A split that does not divide a face is
-  refused with the reason. (The buttons for it come with the next update.)
+  refused with the reason.
+- **Split lines in the window (#330).** Right-click the Part row ("Split a face…", or "Split an
+  edge…" in a 2D study), or use "Split this face…" in a load or support editor (what you have
+  typed there is kept). The 3D view draws the new lines as you type. A "Split lines" folder
+  below the part lists them (Edit, Rename, Delete, all undoable); it shows only when there is a
+  split. Loads and supports that would be left without faces are named before you confirm.
 - **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
   spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
   error on a known-answer case); it is now within 5 % of the true error on those cases. The

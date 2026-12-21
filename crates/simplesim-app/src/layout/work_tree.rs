@@ -181,6 +181,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             }
             if row.title == "Part" {
                 crate::reimport::part_menu(app, ui);
+                editors::splits::part_menu(app, ui);
             }
             if row.title == "Results" {
                 if let Some(subject) = app.results_subject() {
@@ -235,6 +236,10 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             state.store(ui.ctx());
         }
         header_response.context_menu(|ui| {
+            if row.title == editors::splits::FOLDER && ui.button("New split").clicked() {
+                ui.close();
+                editors::splits::open_new(app, &Default::default(), None);
+            }
             if row.title == editors::coord_system::FOLDER
                 && ui.button("New coordinate system").clicked()
             {

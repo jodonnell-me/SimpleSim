@@ -126,6 +126,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.doc.project().display_units,
         );
     }
+    if let Some(editors::Editor::SplitLine(e)) = app.setup.editor.as_ref()
+        && !app.view.showing_results()
+    {
+        let painter = ui.painter_at(area);
+        e.draw_lines(&painter, &app.view.camera, area, app.doc.project());
+    }
     if app.view.menu_face.is_some() {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
@@ -282,6 +288,17 @@ fn flat_view(
         marks,
         app.settings.dark,
     );
+    if let Some(editors::Editor::SplitPoint(e)) = app.setup.editor.as_ref()
+        && picking
+    {
+        e.draw_marks(
+            &painter,
+            &app.view.camera,
+            area,
+            app.doc.project(),
+            app.settings.dark,
+        );
+    }
     if app.settings.show_symbols
         && let Some(study) = app.doc.active_study()
     {

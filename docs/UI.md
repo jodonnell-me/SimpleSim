@@ -890,6 +890,14 @@ Section settings are per session (display settings, not saved with the project).
   described in docs/STATUS.md (PR #29); `SIMPLESIM_STYLE=wireframe|mesh|shaded|edges` sets
   the display style the same way.
 
+**As built (#330; details chosen by Claude).** The editor is "Split line" (3D) or "Split
+point" (2D), in Simple and Advanced mode, with a live preview and the names of items that
+would need faces above OK. Entry points: the Part row's right-click menu and "Split this
+face… / edge…" under the picks of a load or support editor (that editor comes back after OK or
+Cancel, with every piece of the split face picked). The plane cut takes several faces; the
+other ways take one. 2D points default to 50 % from the "Start" end; the view labels Start and
+End. The folder is called "Split lines" in 2D studies too.
+
 ## Gravity
 Load ▾ → Gravity: straight down (−Z) at 1 g by default; ±X/±Y/±Z or "opposite to a picked
 face's normal"; size as a multiple of g.

@@ -1,0 +1,351 @@
+//! Tests of the split editors: a 40 x 30 x 10 plate read with Gmsh. Skipped with a note
+//! when Gmsh is missing, unless `SIMPLESIM_REQUIRE_GMSH=1`.
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use simplesim_core::run::study_inputs_hash;
+use simplesim_core::{DisplayUnits, FaceId, FaceKind, LoadKind, SplitId, Target};
+use simplesim_mesh::{Solid, build_step};
+
+use super::*;
+use crate::editors::load::{LoadChoice, LoadEditor};
+use crate::editors::section::{SectionPanel, StudyType, compute};
+use crate::editors::split_line::{PlaneWay, Way};
+
+fn gmsh_ready() -> bool {
+    if simplesim_mesh::is_available() {
+        return true;
+    }
+    assert!(
+        std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
+        "Gmsh is required (SIMPLESIM_REQUIRE_GMSH) but could not be loaded"
+    );
+    eprintln!("SKIPPED: the Gmsh library is not available");
+    false
+}
+
+fn app_with_plate() -> SimpleSimApp {
+    let bytes = build_step(&Solid::cuboid([0.0; 3], [40.0, 30.0, 10.0])).unwrap();
+    let cad = simplesim_mesh::import_cad("plate.step", &bytes).unwrap();
+    let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    crate::import::add_part_with_edges(&mut app.doc, "plate.step", bytes, cad.faces, cad.edges)
+        .unwrap();
+    app
+}
+
+fn top_face(app: &SimpleSimApp) -> FaceId {
+    let part = &app.doc.project().parts[0];
+    part.whole_faces()
+        .iter()
+        .find(|f| f.kind == FaceKind::Plane && f.normal.is_some_and(|n| n.z > 0.9))
+        .unwrap()
+        .id
+}
+
+/// Waits for the open editor's preview, then returns the commands OK would apply.
+fn wait(app: &SimpleSimApp, editor: &mut Editor) -> Result<Vec<Command>, String> {
+    let project = app.doc.project();
+    for _ in 0..600 {
+        let busy = match editor {
+            Editor::SplitLine(e) => e.sync(project),
+            Editor::SplitPoint(e) => e.sync(project),
+            _ => false,
+        };
+        if !busy {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    editor.commands(project, app.doc.active_study())
+}
+
+fn apply(app: &mut SimpleSimApp, commands: Vec<Command>) {
+    app.doc
+        .apply_group("test", |g| {
+            for c in commands {
+                g.apply(c)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn line_editor(app: &SimpleSimApp, face: FaceId) -> Editor {
+    let part = app.doc.project().parts[0].id;
+    Editor::SplitLine(Box::new(SplitLineEditor::new(
+        app.doc.project(),
+        part,
+        &BTreeSet::from([face]),
+    )))
+}
+
+#[test]
+fn each_way_reads_the_typed_values_in_the_display_units() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    app.doc
+        .apply(Command::SetDisplayUnits {
+            units: DisplayUnits::Ips,
+        })
+        .unwrap();
+    let top = top_face(&app);
+    let mut editor = line_editor(&app, top);
+    let Editor::SplitLine(e) = &mut editor else {
+        unreachable!()
+    };
+    e.way = Way::Circle;
+    e.centre = ["1".into(), "0.5".into(), "0.3937".into()];
+    e.diameter = "0.5".into();
+    let kind = e.kind(app.doc.project()).unwrap();
+    let simplesim_core::split::SplitLineKind::Circle {
+        centre, diameter, ..
+    } = kind
+    else {
+        panic!("{kind:?}")
+    };
+    assert!((centre.x - 25.4).abs() < 1e-9 && (centre.y - 12.7).abs() < 1e-9);
+    assert!((diameter - 12.7).abs() < 1e-9);
+    e.way = Way::Plane;
+    e.plane = PlaneWay::Axis(simplesim_core::PartAxis::X);
+    e.position = String::new();
+    assert!(e.kind(app.doc.project()).unwrap_err().contains("in in"));
+}
+
+#[test]
+fn a_new_line_is_one_command_that_makes_results_out_of_date_and_undoes() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    let study = app.doc.active_study().unwrap().id;
+    let before = study_inputs_hash(app.doc.project(), study);
+    let top = top_face(&app);
+    let mut editor = line_editor(&app, top);
+    let Editor::SplitLine(e) = &mut editor else {
+        unreachable!()
+    };
+    e.position = "15".into();
+    assert_eq!(
+        editor.commands(app.doc.project(), None),
+        Err("Working out the split…".into())
+    );
+    let commands = wait(&app, &mut editor).unwrap();
+    assert!(matches!(commands[..], [Command::AddSplitLine { .. }]));
+    apply(&mut app, commands);
+    let part = &app.doc.project().parts[0];
+    assert_eq!(part.split_lines.len(), 1);
+    assert_eq!(part.pieces_of(top).unwrap().len(), 2);
+    assert_ne!(study_inputs_hash(app.doc.project(), study), before);
+
+    // Editing: only a new name is a rename; a new position is an update.
+    let id = part.split_lines[0].id;
+    let mut editor = Editor::SplitLine(Box::new(
+        SplitLineEditor::edit(app.doc.project(), id).unwrap(),
+    ));
+    assert_eq!(wait(&app, &mut editor).unwrap(), Vec::new());
+    let Editor::SplitLine(e) = &mut editor else {
+        unreachable!()
+    };
+    e.name = "Cut".into();
+    assert!(matches!(
+        wait(&app, &mut editor).unwrap()[..],
+        [Command::Rename { .. }]
+    ));
+    let Editor::SplitLine(e) = &mut editor else {
+        unreachable!()
+    };
+    e.position = "20".into();
+    let commands = wait(&app, &mut editor).unwrap();
+    assert!(matches!(
+        commands[..],
+        [Command::UpdateSplitLine { .. }, Command::Rename { .. }]
+    ));
+
+    // Deleting puts the whole face back; undo brings the split back.
+    delete(&mut app, id);
+    let ctx = egui::Context::default();
+    for _ in 0..600 {
+        delete_frame(&mut app, &ctx);
+        if app.setup.split_delete.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(app.doc.project().parts[0].split_lines.is_empty());
+    app.doc.undo().unwrap();
+    assert_eq!(app.doc.project().parts[0].split_lines.len(), 1);
+}
+
+#[test]
+fn a_line_that_divides_nothing_is_refused_in_plain_words() {
+    if !gmsh_ready() {
+        return;
+    }
+    let app = app_with_plate();
+    let mut editor = line_editor(&app, top_face(&app));
+    let Editor::SplitLine(e) = &mut editor else {
+        unreachable!()
+    };
+    e.position = "500".into();
+    let message = wait(&app, &mut editor).unwrap_err();
+    assert!(message.len() > 20, "{message}");
+    assert_eq!(app.doc.project().parts[0].split_lines.len(), 0);
+}
+
+#[test]
+fn splitting_from_a_load_editor_keeps_what_was_typed_and_picks_the_pieces() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    let top = top_face(&app);
+    let mut load = LoadEditor::new(
+        app.doc.project(),
+        app.doc.active_study().unwrap(),
+        LoadChoice::Pressure,
+    );
+    load.faces.insert(top);
+    load.value = "2.5".into();
+    load.name = "Clamp".into();
+    let request = Request::Faces(load.faces.clone());
+    start_from_editor(&mut app, Editor::Load(load), request);
+    assert!(app.setup.suspended.is_some());
+    let mut editor = app.setup.editor.take().unwrap();
+    let Editor::SplitLine(e) = &mut editor else {
+        panic!("the split editor opens")
+    };
+    assert_eq!(e.faces, BTreeSet::from([top]));
+    e.position = "10".into();
+    let commands = wait(&app, &mut editor).unwrap();
+    apply(&mut app, commands);
+    resume(&mut app);
+    let Some(Editor::Load(load)) = &app.setup.editor else {
+        panic!("the load editor comes back")
+    };
+    assert_eq!((load.value.as_str(), load.name.as_str()), ("2.5", "Clamp"));
+    let pieces = app.doc.project().parts[0].pieces_of(top).unwrap();
+    assert_eq!(load.faces, pieces.into_iter().collect());
+}
+
+#[test]
+fn an_item_left_without_faces_is_listed_before_ok() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    let top = top_face(&app);
+    let mut editor = line_editor(&app, top);
+    if let Editor::SplitLine(e) = &mut editor {
+        e.position = "10".into();
+    }
+    let commands = wait(&app, &mut editor).unwrap();
+    apply(&mut app, commands);
+    let part = app.doc.project().parts[0].clone();
+    let piece = part.pieces_of(top).unwrap()[0];
+    let study = app.doc.active_study().unwrap().id;
+    app.doc
+        .apply(Command::AddLoad {
+            study,
+            name: "On one piece".into(),
+            target: Target::Faces {
+                part: part.id,
+                faces: vec![piece],
+            },
+            kind: LoadKind::Pressure { value: 1.0.into() },
+        })
+        .unwrap();
+    let id: SplitId = part.split_lines[0].id;
+    let mut editor = Editor::SplitLine(Box::new(
+        SplitLineEditor::edit(app.doc.project(), id).unwrap(),
+    ));
+    if let Editor::SplitLine(e) = &mut editor {
+        e.position = "20".into();
+    }
+    wait(&app, &mut editor).unwrap();
+    let Editor::SplitLine(e) = &editor else {
+        unreachable!()
+    };
+    assert!(
+        e.notes.iter().any(|l| l.contains("On one piece")),
+        "{:?}",
+        e.notes
+    );
+}
+
+/// The plate with a 2D plane-stress shape across Z.
+fn app_with_shape() -> SimpleSimApp {
+    let mut app = app_with_plate();
+    let part = app.doc.project().parts[0].clone();
+    let bounds = Some((
+        simplesim_core::Vec3::new(0.0, 0.0, 0.0),
+        simplesim_core::Vec3::new(40.0, 30.0, 10.0),
+    ));
+    let panel = SectionPanel::new(app.doc.project(), part.id, StudyType::PlaneStress, bounds);
+    let request = panel.request(app.doc.project()).unwrap();
+    let computed = compute(&part, &request).unwrap();
+    for command in panel.commands(app.doc.project(), &computed).unwrap() {
+        let outcome = app.doc.apply(command).unwrap();
+        if let Some(study) = outcome.created.get(1) {
+            app.doc.set_active_study(simplesim_core::StudyId(*study));
+        }
+    }
+    app
+}
+
+#[test]
+fn a_split_point_takes_a_distance_or_a_share_from_either_end() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_shape();
+    let section = app.doc.project().sections[0].clone();
+    let edge = section.edges.iter().find(|e| e.length > 39.0).unwrap().id;
+    let mut editor = Editor::SplitPoint(Box::new(SplitPointEditor::new(
+        app.doc.project(),
+        section.id,
+        Some(edge),
+    )));
+    let Editor::SplitPoint(e) = &mut editor else {
+        unreachable!()
+    };
+    e.percent = false;
+    e.from = simplesim_core::split::EdgeEnd::End;
+    e.amount = "10".into();
+    let commands = wait(&app, &mut editor).unwrap();
+    assert!(matches!(commands[..], [Command::AddSplitPoint { .. }]));
+    apply(&mut app, commands);
+    let section = app.doc.project().sections[0].clone();
+    let mut lengths: Vec<f64> = section
+        .pieces_of(edge)
+        .unwrap()
+        .iter()
+        .map(|id| section.edge(*id).unwrap().length)
+        .collect();
+    lengths.sort_by(f64::total_cmp);
+    assert!((lengths[0] - 10.0).abs() < 1e-6 && (lengths[1] - 30.0).abs() < 1e-6);
+    // The work tree lists it under "Split lines".
+    let study = app.doc.active_study();
+    let rows = crate::status::tree_rows(app.doc.project(), study, &app.run, &app.store);
+    let row = rows.iter().position(|r| r.title == FOLDER).unwrap();
+    assert_eq!(rows[row - 1].title, "2D shape");
+    assert_eq!(rows[row].children[0].name, "Split point 1");
+}
+
+#[test]
+fn the_folder_shows_only_when_there_is_a_split() {
+    if !gmsh_ready() {
+        return;
+    }
+    let app = app_with_plate();
+    let rows = crate::status::tree_rows(
+        app.doc.project(),
+        app.doc.active_study(),
+        &app.run,
+        &app.store,
+    );
+    assert!(rows.iter().all(|r| r.title != FOLDER));
+}

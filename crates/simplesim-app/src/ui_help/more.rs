@@ -44,6 +44,10 @@ pub mod ids {
     pub const EDITOR_REMOVE_FACE: UiId = "editor.remove-face";
     /// `editor.remove-edge`.
     pub const EDITOR_REMOVE_EDGE: UiId = "editor.remove-edge";
+    /// `editor.split-this`.
+    pub const EDITOR_SPLIT_THIS: UiId = "editor.split-this";
+    /// `tree.split-part`.
+    pub const TREE_SPLIT_PART: UiId = "tree.split-part";
     /// `editor.section.through-axis`.
     pub const EDITOR_THROUGH_AXIS: UiId = "editor.section.through-axis";
     /// `editor.section.position`.
@@ -212,6 +216,16 @@ pub const TABLE: &[UiInfo] = &[
     e(EDITOR_CANCEL, "Close without changing anything.", None),
     e(EDITOR_REMOVE_FACE, "Take this face out of the list.", None),
     e(EDITOR_REMOVE_EDGE, "Take this edge out of the list.", None),
+    e(
+        EDITOR_SPLIT_THIS,
+        "Divide it first. What you have typed here is kept.",
+        None,
+    ),
+    e(
+        TREE_SPLIT_PART,
+        "Divide a face or edge, so that a load or fixture can act on a piece.",
+        None,
+    ),
     e(
         EDITOR_THROUGH_AXIS,
         "The plane that holds the axis.",

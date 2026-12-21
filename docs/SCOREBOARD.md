@@ -8,11 +8,11 @@ SimpleSim is checked against known answers: textbook formulas and published benc
 
 | Level | Day (UTC) | Commit | Machine | SimpleSim |
 |---|---|---|---|---|
-| nightly | 2026-12-20 | ccf6c8a38515 | linux x86_64, 4 processors | 0.9.0 |
+| nightly | 2026-12-21 | d5656c8526c8 | linux x86_64, 4 processors | 0.9.2 |
 
 ## Summary
 
-Gated quantities that pass their bands: 42 of 42.
+Gated quantities that pass their bands: 59 of 59.
 
 ## Accuracy
 
@@ -26,6 +26,8 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | cantilever | tip deflection (UZ) | -1.007650 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., beam bending term, plus the shear term with the Cowper (1966) shear coefficient, J. Appl. Mech. 33(2), 335-340 | 0.94 % | 0.78 % | 0.75 % | 0.86 % | ✓ |
 | cantilever-stress | bending stress at L/2 (SX) | 75.000000 MPa | Gere & Goodno, Mechanics of Materials, 8th ed., flexure formula (eq. 5-13), sigma = M c / I = 75 MPa | 0.65 % | 0.15 % | 0.14 % | 0.14 % | ✓ |
 | cook-membrane | right edge midpoint, vertical movement (UY) | 23.960000 mm | R. D. Cook, Concepts and Applications of Finite Element Analysis, Cook's membrane (converged movement of the loaded edge midpoint 23.96; from memory, to be checked against the book and a second source) | 0.16 % | 0.06 % | 0.01 % | 0.02 % | ✓ |
+| cylindrical-lame | hoop stress at bore (SY) | 147.552448 MPa | Lame thick cylinder (Timoshenko & Goodier, Theory of Elasticity, 3rd ed., thick cylinder, section 33 per issue #301; Roark 8th ed., Table 13.5; section and table to be checked): sigma_r = A - B/r^2, sigma_theta = A + B/r^2, u_r = (1+nu)/E ((1-2nu) A r + B/r) (eps_z = 0), with A and B from sigma_r(b) = -q and u_r(a) = delta: sigma_theta(a) = 147.552 MPa | 0.31 % | 0.06 % | 0.22 % | 0.00 % | ✓ |
+| cylindrical-lame | outside movement (UX) | 0.004591 mm | Lame thick cylinder (Timoshenko & Goodier, Theory of Elasticity, 3rd ed., thick cylinder, section 33 per issue #301; Roark 8th ed., Table 13.5; section and table to be checked): sigma_r = A - B/r^2, sigma_theta = A + B/r^2, u_r = (1+nu)/E ((1-2nu) A r + B/r) (eps_z = 0), with A and B from sigma_r(b) = -q and u_r(a) = delta: u_r(b) = 4.5909e-3 mm | 0.02 % | 0.01 % | 0.00 % | 0.00 % | ✓ |
 | elastic-bar | end movement (UX) | 0.100000 mm | Statics and Hooke's law (Gere & Goodno, Mechanics of Materials, 8th ed., section 2.2): springs and bar in series, F/(k A) + F L/(E A) = 0.1 mm | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
 | gravity-bar | free end sinks (UZ) | -0.000002 mm | Gere & Goodno, Mechanics of Materials, 8th ed., sec. 2.3 (bar hanging under its own weight): delta = rho g L^2 / (2 E) = 1.9246e-6 mm (downward) | 0.05 % | 0.05 % | 0.05 % | 0.05 % | ✓ |
 | gravity-bar | stress at middle (SZ) | 0.003849 MPa | Gere & Goodno, Mechanics of Materials, 8th ed., sec. 2.3 (bar hanging under its own weight): sigma = rho g z with z up from the free end, with rho = 7.85e-9 t/mm3 and g = 9806.65 mm/s2 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
@@ -36,6 +38,9 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | kirsch | stress at hole edge (SX) | 300.000000 MPa | Kirsch (1898) via Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 35 (section number from memory, to be checked against the book), sigma_max = 3 sigma = 300 MPa (infinite plate); width check: Peterson, Stress Concentration Factors, chart 4.1 (chart number and polynomial from memory, to be checked against the book), 3.003 at d/W = 0.05 (0.1 % effect) | 16.86 % | 4.04 % | 1.03 % | 1.86 % | ✓ |
 | lame | bore growth (UX) | 0.009533 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book), radial displacement of a thick cylinder, with the plane-strain substitution, chapter 2 (eps_z = 0): 0.009533 mm | 0.10 % | 0.06 % | 0.01 % | 0.01 % | ✓ |
 | lame | hoop stress at bore (SY) | 166.666667 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book) (thick-walled cylinder), sigma_t = p (b^2 + a^2) / (b^2 - a^2) at r = a = 166.67 MPa; Roark 8th ed., Table 13.5 | 0.36 % | 0.60 % | 0.39 % | 0.04 % | ✓ |
+| linear-pressure-bending | stress below the middle (SX) | 25.000000 MPa | Flexure formula of pure bending, sigma = -M y / I with M = k I (Gere & Goodno, Mechanics of Materials, 8th ed., sec. 5.5; Timoshenko & Goodier, Theory of Elasticity, 3rd ed., pure bending of prismatic bars; sections to be checked): sigma_xx = -k y, exact with nu = 0 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
+| linear-pressure-bending | tip deflection (UY) | 0.250000 mm | Pure bending deflection u_y = M x^2 / (2 E I) = k x^2 / (2 E) (Gere & Goodno, Mechanics of Materials, 8th ed., ch. 9, cantilever with an end moment; to be checked) = 0.25 mm at x = 100 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
+| linear-pressure-bending | top fibre stress at mid-length (SX) | -50.000000 MPa | Flexure formula of pure bending, sigma = -M y / I with M = k I (Gere & Goodno, Mechanics of Materials, 8th ed., sec. 5.5; Timoshenko & Goodier, Theory of Elasticity, 3rd ed., pure bending of prismatic bars; sections to be checked): sigma_xx = -k y, exact with nu = 0 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
 | mh-curved-in-plane | tip deflection, in-plane (UY) | 8.855560 mm | Closed-form curved-bar deflection (Castigliano with Winkler bending, axial, coupling and shear terms), S. P. Timoshenko, Strength of Materials Part I, curved bars, or Roark's Formulas for Stress and Strain, curved beams (section to be checked); MacNeal & Harder (1985) value 0.08734 remembered, unverified, 1.3 % lower, not used | 0.08 % | 0.06 % | 0.06 % | 0.07 % | ✓ |
 | mh-curved-out-of-plane | tip deflection, out-of-plane (UZ) | 50.220000 mm | MacNeal & Harder (1985), FEAD 1, 3-20, curved beam, unit tip load (value from memory, to be checked against the source) | 2.15 % | 1.36 % | 0.95 % | 1.53 % | ✓ |
 | mh-cylinder-nu-0.49 | bore radial movement (UX) | 0.005040 mm | Lame thick-walled cylinder in plane strain, Timoshenko & Goodier, Theory of Elasticity, 3rd ed. (closed form rebuilt from the Lame stresses; article number to be checked). MacNeal & Harder (1985) give published numbers for this problem that were not available here | 0.40 % | 0.06 % | 0.01 % | 0.02 % | ✓ |
@@ -55,6 +60,9 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | remote-cantilever | tip deflection (UZ) | -1.382650 mm | Timoshenko beam: F L^3/(3EI) + F d L^2/(2EI) + F L/(kappa G A), Cowper (1966) J. Appl. Mech. 33(2) 335-340 for kappa; end-moment term from Gere & Goodno, Mechanics of Materials (to be checked) | 0.85 % | 0.72 % | 0.68 % | 0.78 % | tracked |
 | sphere | bore growth (UX) | 0.004000 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 (section number from memory, to be checked against the book), radial displacement of a spherical shell at r = a: 0.004000 mm | 0.44 % | 0.13 % | 0.04 % | 0.04 % | ✓ |
 | sphere | hoop stress at bore (SY) | 71.428571 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 141 (section number from memory, to be checked against the book) (spherical shell), sigma_t = p (b^3 + 2 a^3) / (2 (b^3 - a^3)) at r = a = 71.43 MPa | 4.34 % | 1.66 % | 0.65 % | 0.65 % | ✓ |
+| spinning-disc-3d | hoop stress at r = 50 (SY) | 30.744601 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers) | 0.25 % | 0.14 % | 0.05 % | 0.03 % | ✓ |
+| spinning-disc-3d | radial stress at r = 50 (SX) | 27.670141 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers) | 0.22 % | 0.11 % | 0.01 % | 0.03 % | ✓ |
+| spinning-disc-3d | rim grows (UX) | 0.005596 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers); u = r (sigma_t - nu sigma_r) / E | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
 | torsion | rim movement at the end (UY) | 0.082761 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101 (section number from memory, to be checked against the book), twist phi = T L / (G J), rim movement phi R = 0.08276 mm; Gere & Goodno, Mechanics of Materials, 8th ed., eq. 3-15 | 0.02 % | 0.01 % | 0.00 % | 0.01 % | ✓ |
 | torsion | shear stress at the surface (SYZ) | 63.661977 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101 (section number from memory, to be checked against the book), tau = T R / J = 63.66 MPa; Gere & Goodno, Mechanics of Materials, 8th ed., eq. 3-11 | 1.45 % | 0.03 % | 0.40 % | 1.00 % | ✓ |
 | torsion-remote | rim movement at the end (UY) | 0.082761 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 101 (section number from memory, to be checked against the book), twist phi = T L / (G J), rim movement phi R = 0.08276 mm; Gere & Goodno, Mechanics of Materials, 8th ed., eq. 3-15 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
@@ -73,8 +81,17 @@ Flat models: plane stress, plane strain and axisymmetric. Errors are against the
 | lame-axisym | hoop stress at bore (SY) | 166.666667 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book) (thick-walled cylinder), sigma_t = p (b^2 + a^2) / (b^2 - a^2) at r = a = 166.67 MPa; Roark 8th ed., Table 13.5 | 0.99 % | 0.46 % | 0.17 % | 0.05 % | ✓ |
 | lame-plane-strain | bore growth (UX) | 0.009533 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 and chapter 2 (section numbers from memory, to be checked against the book), radial displacement of a thick cylinder with the plane strain substitution (eps_z = 0): 0.009533 mm | 0.02 % | 0.02 % | 0.00 % | 0.00 % | ✓ |
 | lame-plane-strain | hoop stress at bore (SY) | 166.666667 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., section 28 (section number from memory, to be checked against the book) (thick-walled cylinder), sigma_t = p (b^2 + a^2) / (b^2 - a^2) at r = a = 166.67 MPa; Roark 8th ed., Table 13.5 | 1.86 % | 1.19 % | 0.33 % | 0.34 % | ✓ |
+| linear-pressure-bending-2d | stress below the middle (SX) | 25.000000 MPa | Flexure formula of pure bending, sigma = -M y / I with M = k I (Gere & Goodno, Mechanics of Materials, 8th ed., sec. 5.5; Timoshenko & Goodier, Theory of Elasticity, 3rd ed., pure bending of prismatic bars; sections to be checked): sigma_xx = -k y, exact with nu = 0 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
+| linear-pressure-bending-2d | tip deflection (UY) | 0.250000 mm | Pure bending deflection u_y = M x^2 / (2 E I) = k x^2 / (2 E) (Gere & Goodno, Mechanics of Materials, 8th ed., ch. 9, cantilever with an end moment; to be checked) = 0.25 mm at x = 100 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
+| linear-pressure-bending-2d | top fibre stress at mid-length (SX) | -50.000000 MPa | Flexure formula of pure bending, sigma = -M y / I with M = k I (Gere & Goodno, Mechanics of Materials, 8th ed., sec. 5.5; Timoshenko & Goodier, Theory of Elasticity, 3rd ed., pure bending of prismatic bars; sections to be checked): sigma_xx = -k y, exact with nu = 0 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
 | nafems-le1-2d | stress in Y at D (SY) | 92.700000 MPa | NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target 92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct verification OS-V 0010 (section numbers from secondary listings) | 9.00 % | 3.91 % | 1.05 % | 1.53 % | ✓ |
 | orthotropic-hole-2d | stress at hole edge (SX) | 439.116499 MPa | Lekhnitskii, Anisotropic Plates (1968), infinite orthotropic plate with a circular hole, K = 1 + sqrt(2 (sqrt(E1/E2) - nu12) + E1/G12) = 4.391 (formula and section from memory, to be checked; the plate is 20 hole diameters wide, finite-width effect not known) | 19.23 % | 6.89 % | 3.57 % | 9.27 % | tracked |
+| spinning-disc-2d | hoop stress at r = 50 (SY) | 30.398724 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk of uniform thickness; section and formulas from memory, to be checked; they are checked to satisfy equilibrium, compatibility and the free rim by a unit test), plane stress | 0.31 % | 0.23 % | 0.06 % | 0.07 % | ✓ |
+| spinning-disc-2d | radial stress at r = 50 (SX) | 26.632511 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk of uniform thickness; section and formulas from memory, to be checked; they are checked to satisfy equilibrium, compatibility and the free rim by a unit test), plane stress | 0.38 % | 0.27 % | 0.07 % | 0.08 % | ✓ |
+| spinning-disc-2d | rim grows (UX) | 0.007532 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk of uniform thickness; section and formulas from memory, to be checked; they are checked to satisfy equilibrium, compatibility and the free rim by a unit test), plane stress; u = r (sigma_t - nu sigma_r) / E | 0.00 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
+| spinning-disc-axisym | hoop stress at r = 50 (SY) | 30.744601 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers) | 0.02 % | 0.02 % | 0.01 % | 0.01 % | ✓ |
+| spinning-disc-axisym | radial stress at r = 50 (SX) | 27.670141 MPa | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers) | 0.06 % | 0.05 % | 0.02 % | 0.03 % | ✓ |
+| spinning-disc-axisym | rim grows (UX) | 0.005596 mm | Timoshenko & Goodier, Theory of Elasticity, 3rd ed., sec. 32 (rotating disk; to be checked) with the plane strain substitution E/(1 - nu^2), nu/(1 - nu) for eps_z = 0 (ends on rollers); u = r (sigma_t - nu sigma_r) / E | 0.01 % | 0.00 % | 0.00 % | 0.00 % | ✓ |
 
 ## Draft mesh (Tet4): recorded, not gated
 
@@ -88,6 +105,8 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 | cantilever | tip deflection (UZ) | 53.18 % | 21.00 % | 12.48 % | 32.27 % |
 | cantilever-stress | bending stress at L/2 (SX) | 71.18 % | 40.91 % | 25.09 % | 39.81 % |
 | cook-membrane | right edge midpoint, vertical movement (UY) | 10.73 % | 3.65 % | 1.00 % | 0.20 % |
+| cylindrical-lame | hoop stress at bore (SY) | 28.36 % | 24.97 % | 11.27 % | 2.15 % |
+| cylindrical-lame | outside movement (UX) | 1.05 % | 1.18 % | 0.39 % | 0.38 % |
 | elastic-bar | end movement (UX) | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 | gravity-bar | free end sinks (UZ) | 0.12 % | 0.08 % | 0.05 % | 0.03 % |
 | gravity-bar | stress at middle (SZ) | 1.68 % | 0.76 % | 0.04 % | 0.23 % |
@@ -98,6 +117,9 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 | kirsch | stress at hole edge (SX) | 41.23 % | 24.43 % | 22.10 % | 24.09 % |
 | lame | bore growth (UX) | 2.18 % | 1.91 % | 1.10 % | 0.67 % |
 | lame | hoop stress at bore (SY) | 10.13 % | 8.43 % | 11.14 % | 1.17 % |
+| linear-pressure-bending | stress below the middle (SX) | 84.56 % | 83.68 % | 54.96 % | 62.05 % |
+| linear-pressure-bending | tip deflection (UY) | 61.26 % | 55.69 % | 41.61 % | 31.05 % |
+| linear-pressure-bending | top fibre stress at mid-length (SX) | 72.32 % | 83.73 % | 60.67 % | 43.01 % |
 | mh-curved-in-plane | tip deflection, in-plane (UY) | 39.68 % | 15.87 % | 7.61 % | 25.62 % |
 | mh-curved-out-of-plane | tip deflection, out-of-plane (UZ) | 71.78 % | 65.62 % | 31.40 % | 69.33 % |
 | mh-cylinder-nu-0.49 | bore radial movement (UX) | 26.96 % | 12.95 % | 6.79 % | 2.68 % |
@@ -117,6 +139,9 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 | remote-cantilever | tip deflection (UZ) | 53.67 % | 21.00 % | 12.44 % | 32.31 % |
 | sphere | bore growth (UX) | 9.59 % | 3.30 % | 3.20 % | 3.18 % |
 | sphere | hoop stress at bore (SY) | 10.63 % | 7.18 % | 2.44 % | 1.34 % |
+| spinning-disc-3d | hoop stress at r = 50 (SY) | 0.70 % | 0.17 % | 0.22 % | 0.04 % |
+| spinning-disc-3d | radial stress at r = 50 (SX) | 0.69 % | 0.09 % | 0.21 % | 0.05 % |
+| spinning-disc-3d | rim grows (UX) | 0.27 % | 0.18 % | 0.09 % | 0.06 % |
 | torsion | rim movement at the end (UY) | 22.39 % | 18.33 % | 7.44 % | 16.98 % |
 | torsion | shear stress at the surface (SYZ) | 41.47 % | 37.46 % | 13.66 % | 27.17 % |
 | torsion-remote | rim movement at the end (UY) | 22.24 % | 18.43 % | 7.35 % | 17.10 % |
@@ -135,8 +160,17 @@ The draft mesh is faster and less accurate. Its errors are shown for information
 | lame-axisym | hoop stress at bore (SY) | 12.08 % | 9.06 % | 4.76 % | 2.66 % |
 | lame-plane-strain | bore growth (UX) | 3.46 % | 2.09 % | 0.46 % | 0.65 % |
 | lame-plane-strain | hoop stress at bore (SY) | 11.99 % | 7.45 % | 4.11 % | 3.39 % |
+| linear-pressure-bending-2d | stress below the middle (SX) | 56.71 % | 10.66 % | 3.22 % | 37.29 % |
+| linear-pressure-bending-2d | tip deflection (UY) | 34.07 % | 9.25 % | 2.55 % | 21.70 % |
+| linear-pressure-bending-2d | top fibre stress at mid-length (SX) | 57.10 % | 21.45 % | 10.23 % | 38.09 % |
 | nafems-le1-2d | stress in Y at D (SY) | 35.92 % | 22.02 % | 10.44 % | 13.01 % |
 | orthotropic-hole-2d | stress at hole edge (SX) | 43.49 % | 23.89 % | 17.57 % | 29.50 % |
+| spinning-disc-2d | hoop stress at r = 50 (SY) | 0.76 % | 0.70 % | 0.15 % | 0.18 % |
+| spinning-disc-2d | radial stress at r = 50 (SX) | 1.20 % | 0.97 % | 0.16 % | 0.21 % |
+| spinning-disc-2d | rim grows (UX) | 0.15 % | 0.08 % | 0.02 % | 0.03 % |
+| spinning-disc-axisym | hoop stress at r = 50 (SY) | 0.56 % | 0.19 % | 0.11 % | 0.05 % |
+| spinning-disc-axisym | radial stress at r = 50 (SX) | 0.72 % | 0.30 % | 0.17 % | 0.07 % |
+| spinning-disc-axisym | rim grows (UX) | 0.00 % | 0.00 % | 0.02 % | 0.00 % |
 
 ## Speed
 
@@ -148,11 +182,11 @@ A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory ye
 
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|
-| bracket | Tet10 | coarse | 51456 | 0.25 | 0.46 | 206 MB | -40 % |
-| bracket | Tet10 | medium | 475155 | 2.76 | 11.69 | 3655 MB | -50 % |
-| bracket | Tet10 | fine | 879156 | 6.59 | 34.11 | 8747 MB | -54 % |
-| nafems-le10 | Tet10 | coarse | 48684 | 0.36 | 0.66 | 288 MB | -41 % |
-| nafems-le10 | Tet10 | medium | 480372 | 3.56 | 24.04 | 5970 MB | -56 % |
+| bracket | Tet10 | coarse | 51456 | 0.40 | 0.79 | 206 MB | ⚠ slower than last night (+71 %) |
+| bracket | Tet10 | medium | 475155 | 4.93 | 23.89 | 3657 MB | ⚠ slower than last night (+104 %) |
+| bracket | Tet10 | fine | 879156 | 9.96 | 75.78 | 8744 MB | ⚠ slower than last night (+122 %) |
+| nafems-le10 | Tet10 | coarse | 48684 | 0.58 | 1.54 | 288 MB | ⚠ slower than last night (+134 %) |
+| nafems-le10 | Tet10 | medium | 480372 | 5.52 | 55.17 | 5974 MB | ⚠ slower than last night (+129 %) |
 
 ## Draft mesh against high quality
 
@@ -168,12 +202,12 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Quantity | Reference | Error target | SimpleSim | FieldCraft | FieldCraft / SimpleSim |
 |---|---|---|---|---|---|---|
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.03 s | at most 0.14 s | - |
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.04 s | 0.57 s | 15.8 x |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.15 s | at most 1.37 s | - |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.15 s | not reached | - |
-| bracket | top corner displacement (UX) | 0.144666 mm | 5 % | at most 0.20 s | at most 8.28 s | - |
-| bracket | top corner displacement (UX) | 0.144666 mm | 1 % | 0.22 s | at most 8.28 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.05 s | at most 0.21 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.06 s | 0.85 s | 15.3 x |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.29 s | at most 2.04 s | - |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.29 s | not reached | - |
+| bracket | top corner displacement (UX) | 0.144666 mm | 5 % | at most 0.33 s | at most 12.10 s | - |
+| bracket | top corner displacement (UX) | 0.144666 mm | 1 % | 0.35 s | at most 12.10 s | - |
 
 ### How each model was run
 
@@ -185,34 +219,34 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Program | Element size (mm) | Unknowns | Mesh (s) | Solve (s) | Value | Error |
 |---|---|---|---|---|---|---|---|
-| cantilever | SimpleSim | 14 | 2166 | 0.02 | 0.01 | -0.996303 | 1.13 % |
-| cantilever | SimpleSim | 10 | 2994 | 0.03 | 0.01 | -0.998254 | 0.93 % |
-| cantilever | SimpleSim | 7 | 9606 | 0.05 | 0.06 | -0.999134 | 0.85 % |
-| cantilever | SimpleSim | 5 | 19794 | 0.09 | 0.16 | -0.999804 | 0.78 % |
-| cantilever | SimpleSim | 3.5 | 50172 | 0.21 | 0.55 | -1.000340 | 0.73 % |
-| cantilever | FieldCraft | 14 | 1668 | 0.38 | 0.02 | -0.993719 | 1.38 % |
-| cantilever | FieldCraft | 10 | 3177 | 0.12 | 0.02 | -0.996664 | 1.09 % |
-| cantilever | FieldCraft | 7 | 8517 | 0.60 | 0.09 | -0.999190 | 0.84 % |
-| cantilever | FieldCraft | 5 | 19329 | 0.80 | 0.33 | -0.999729 | 0.79 % |
-| cantilever | FieldCraft | 3.5 | 54363 | 1.30 | 1.57 | -1.000415 | 0.72 % |
-| nafems-le10 | SimpleSim | 700 | 2235 | 0.15 | 0.01 | -5.424811 | 0.83 % |
-| nafems-le10 | SimpleSim | 500 | 2844 | 0.22 | 0.01 | -5.429906 | 0.93 % |
-| nafems-le10 | SimpleSim | 280 | 6798 | 0.11 | 0.03 | -5.337972 | 0.78 % |
-| nafems-le10 | SimpleSim | 200 | 14391 | 0.15 | 0.10 | -5.422987 | 0.80 % |
-| nafems-le10 | SimpleSim | 140 | 33585 | 0.27 | 0.32 | -5.332835 | 0.88 % |
-| nafems-le10 | FieldCraft | 700 | 4737 | 1.31 | 0.06 | -5.569959 | 3.53 % |
-| nafems-le10 | FieldCraft | 500 | 4743 | 1.59 | 0.08 | -5.540445 | 2.98 % |
-| nafems-le10 | FieldCraft | 280 | 9675 | 2.28 | 0.12 | -5.679923 | 5.57 % |
-| nafems-le10 | FieldCraft | 200 | 15846 | 1.13 | 0.28 | -5.444335 | 1.20 % |
-| nafems-le10 | FieldCraft | 140 | 37032 | 1.23 | 1.15 | -5.607020 | 4.22 % |
-| bracket | SimpleSim | 12 | 17706 | 0.10 | 0.11 | 0.142947 | 1.19 % |
-| bracket | SimpleSim | 8 | 20115 | 0.11 | 0.12 | 0.143369 | 0.90 % |
-| bracket | SimpleSim | 5.7 | 27384 | 0.14 | 0.19 | 0.143662 | 0.69 % |
-| bracket | SimpleSim | 4 | 37629 | 0.18 | 0.28 | 0.143913 | 0.52 % |
-| bracket | SimpleSim | 2.8 | 68358 | 0.30 | 0.68 | 0.144292 | 0.26 % |
-| bracket | FieldCraft | 12 | 38025 | 7.47 | 0.87 | 0.144177 | 0.34 % |
-| bracket | FieldCraft | 8 | 38367 | 10.01 | 0.68 | 0.144186 | 0.33 % |
-| bracket | FieldCraft | 5.7 | 40401 | 11.14 | 1.09 | 0.144273 | 0.27 % |
-| bracket | FieldCraft | 4 | 44886 | 8.41 | 0.91 | 0.144366 | 0.21 % |
-| bracket | FieldCraft | 2.8 | 76029 | 6.02 | 2.26 | 0.144507 | 0.11 % |
+| cantilever | SimpleSim | 14 | 2166 | 0.03 | 0.02 | -0.996303 | 1.13 % |
+| cantilever | SimpleSim | 10 | 2994 | 0.04 | 0.02 | -0.998254 | 0.93 % |
+| cantilever | SimpleSim | 7 | 9606 | 0.08 | 0.10 | -0.999134 | 0.85 % |
+| cantilever | SimpleSim | 5 | 19794 | 0.14 | 0.26 | -0.999804 | 0.78 % |
+| cantilever | SimpleSim | 3.5 | 50172 | 0.32 | 0.94 | -1.000340 | 0.73 % |
+| cantilever | FieldCraft | 14 | 1668 | 0.56 | 0.02 | -0.993719 | 1.38 % |
+| cantilever | FieldCraft | 10 | 3177 | 0.17 | 0.04 | -0.996664 | 1.09 % |
+| cantilever | FieldCraft | 7 | 8517 | 0.90 | 0.16 | -0.999190 | 0.84 % |
+| cantilever | FieldCraft | 5 | 19329 | 1.22 | 0.47 | -0.999729 | 0.79 % |
+| cantilever | FieldCraft | 3.5 | 54363 | 2.01 | 3.25 | -1.000415 | 0.72 % |
+| nafems-le10 | SimpleSim | 700 | 2235 | 0.27 | 0.02 | -5.424814 | 0.83 % |
+| nafems-le10 | SimpleSim | 500 | 2844 | 0.39 | 0.02 | -5.429906 | 0.93 % |
+| nafems-le10 | SimpleSim | 280 | 6798 | 0.20 | 0.09 | -5.337972 | 0.78 % |
+| nafems-le10 | SimpleSim | 200 | 14391 | 0.26 | 0.26 | -5.422987 | 0.80 % |
+| nafems-le10 | SimpleSim | 140 | 33585 | 0.45 | 0.81 | -5.332835 | 0.88 % |
+| nafems-le10 | FieldCraft | 700 | 4737 | 1.94 | 0.10 | -5.569959 | 3.53 % |
+| nafems-le10 | FieldCraft | 500 | 4743 | 2.33 | 0.11 | -5.540445 | 2.98 % |
+| nafems-le10 | FieldCraft | 280 | 9675 | 3.34 | 0.23 | -5.679923 | 5.57 % |
+| nafems-le10 | FieldCraft | 200 | 15846 | 1.64 | 0.46 | -5.444335 | 1.20 % |
+| nafems-le10 | FieldCraft | 140 | 37032 | 1.84 | 1.83 | -5.607020 | 4.22 % |
+| bracket | SimpleSim | 12 | 17706 | 0.15 | 0.18 | 0.142947 | 1.19 % |
+| bracket | SimpleSim | 8 | 20115 | 0.16 | 0.21 | 0.143369 | 0.90 % |
+| bracket | SimpleSim | 5.7 | 27384 | 0.21 | 0.30 | 0.143662 | 0.69 % |
+| bracket | SimpleSim | 4 | 37629 | 0.27 | 0.49 | 0.143913 | 0.52 % |
+| bracket | SimpleSim | 2.8 | 68358 | 0.48 | 1.12 | 0.144292 | 0.26 % |
+| bracket | FieldCraft | 12 | 38025 | 11.01 | 1.10 | 0.144177 | 0.34 % |
+| bracket | FieldCraft | 8 | 38367 | 14.39 | 1.00 | 0.144186 | 0.33 % |
+| bracket | FieldCraft | 5.7 | 40401 | 16.20 | 1.23 | 0.144273 | 0.27 % |
+| bracket | FieldCraft | 4 | 44886 | 11.87 | 1.38 | 0.144366 | 0.21 % |
+| bracket | FieldCraft | 2.8 | 76029 | 8.57 | 3.52 | 0.144507 | 0.11 % |
 

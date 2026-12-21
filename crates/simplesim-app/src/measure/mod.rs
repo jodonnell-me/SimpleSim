@@ -23,7 +23,7 @@ use simplesim_mesh::{CadTopology, Measurement, Pick, Section};
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
-use crate::view3d::{ViewEvent, shown_part};
+use crate::view3d::{DrawnFrom, ViewEvent, shown_part};
 
 use overlay::{Overlay, PairLine};
 
@@ -90,7 +90,8 @@ pub struct MeasureState {
     pub open: bool,
     /// What is picked, in the order it was picked.
     pub picks: Vec<Pick>,
-    part: Option<PartId>,
+    /// The part whose edges are held, and the file and splits they were read from.
+    part: Option<(PartId, DrawnFrom)>,
     topology: Topology,
     measuring: Option<(Request, Job<Result<Measurement, String>>)>,
     shown: Option<Shown>,
@@ -210,9 +211,10 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         return;
     };
 
-    // A different part: start again.
-    if app.measure.part != Some(part_id) {
-        app.measure.part = Some(part_id);
+    // A different part, or its faces are divided in another way: start again.
+    let held = |(id, from): &(PartId, DrawnFrom)| *id == part_id && from.fits(&part);
+    if !app.measure.part.as_ref().is_some_and(held) {
+        app.measure.part = Some((part_id, DrawnFrom::of(&part)));
         app.measure.picks.clear();
         app.measure.shown = None;
         app.measure.measuring = None;

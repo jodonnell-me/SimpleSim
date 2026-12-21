@@ -17,6 +17,7 @@ use simplesim_mesh::{CadTopology, Pick};
 use super::{Editor, face_group};
 use crate::app::SimpleSimApp;
 use crate::measure::overlay::Overlay;
+use crate::view3d::DrawnFrom;
 
 /// The hint shown in the editors that can pick edges.
 pub const HINT: &str = "Click faces or edges";
@@ -124,7 +125,8 @@ enum State {
 /// The CAD edges of the part being picked on, read once per part and kept while editors
 /// that pick edges open and close. Not saved; not part of the project.
 pub struct EdgeReader {
-    part: Option<(PartId, String)>,
+    /// The part, and the file and splits its edges were read from.
+    part: Option<(PartId, DrawnFrom)>,
     state: State,
 }
 
@@ -153,11 +155,11 @@ impl EdgeReader {
     }
 
     /// Starts reading the edges of `part` (or keeps the edges already read for the same
-    /// CAD file), takes the answer when it is ready, and returns the overlay to draw.
+    /// CAD file and splits), takes the answer when it is ready, and returns the overlay to draw.
     fn overlay(&mut self, project: &Project, part: PartId, radius: f32) -> Option<&Overlay> {
         let p = project.part(part)?;
-        let key = (part, p.step.sha256.clone());
-        if self.part.as_ref() != Some(&key) {
+        let held = |(id, from): &(PartId, DrawnFrom)| *id == part && from.fits(p);
+        if !self.part.as_ref().is_some_and(held) {
             let copy = p.clone();
             let (tx, rx) = channel();
             let spawned = std::thread::Builder::new()
@@ -170,7 +172,7 @@ impl EdgeReader {
                 Ok(_) => State::Loading(rx),
                 Err(_) => State::Failed("Could not start reading the part's edges.".into()),
             };
-            self.part = Some(key);
+            self.part = Some((part, DrawnFrom::of(p)));
         }
         if let State::Loading(rx) = &self.state {
             match rx.try_recv() {

@@ -46,7 +46,7 @@ use simplesim_core::{FaceId, PartId};
 
 pub use camera::{Camera, StandardView};
 pub use colormap::ColorMap;
-pub use parts::{PartDisplays, PartState, shown_part};
+pub use parts::{DrawnFrom, PartDisplays, PartState, shown_part};
 pub use scene::{PartDisplay, ResultsSurface, ResultsView};
 pub use slice::{Axis, SectionPlane};
 pub use style::DisplayStyle;

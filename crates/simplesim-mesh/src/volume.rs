@@ -199,7 +199,7 @@ pub fn mesh_part_sized(
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;
-    let result = mesh_in_session(&mut s, file.path(), part.id, settings, sizes, control);
+    let result = mesh_in_session(&mut s, file.path(), part, settings, sizes, control);
     let log = s.logger_take();
     if timing::is_on() {
         for (stage, seconds) in gmsh_log_stages(&log) {
@@ -240,7 +240,7 @@ pub fn mesh_part_sized(
 fn mesh_in_session(
     s: &mut Session,
     path: &std::path::Path,
-    part_id: simplesim_core::PartId,
+    part: &Part,
     settings: &MeshSettings,
     sizes: Option<&SizeField>,
     control: &RunControl,
@@ -286,9 +286,23 @@ fn mesh_in_session(
     }
     let (size, min_size) = controls::sizes_with_field(settings, size, sizes);
     let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
-    let surfaces: Vec<i32> = s.entities(2)?.into_iter().map(|(_, t)| t).collect();
+    // The size above belongs to the whole part; split lines do not change it.
+    let split = timing::time("mesh: split faces", || {
+        crate::split::divide_opened(s, part, volume)
+    })?;
+    let (volume, surfaces, curves) = match split {
+        None => {
+            let faces = s.entities(2)?;
+            let one = |(_, t): (i32, i32)| (FaceId(t as u32), vec![t]);
+            (volume, faces.into_iter().map(one).collect(), None)
+        }
+        Some(t) => {
+            let faces: Vec<(FaceId, Vec<i32>)> = t.faces.into_iter().collect();
+            (t.volume, faces, Some(t.edges))
+        }
+    };
     let scope = controls::Scope::Volume {
-        part: part_id,
+        part: part.id,
         surfaces: surfaces.clone(),
     };
     let mut fields =
@@ -335,9 +349,13 @@ fn mesh_in_session(
     } else {
         (GMSH_TRI3, 3)
     };
-    let mut raw_tris: Vec<(i32, Vec<usize>)> = Vec::with_capacity(surfaces.len());
-    for &tag in &surfaces {
-        raw_tris.push((tag, s.element_nodes(tri_type, tag)?));
+    let mut raw_tris: Vec<(FaceId, Vec<usize>)> = Vec::with_capacity(surfaces.len());
+    for (id, tags) in &surfaces {
+        let mut nodes = Vec::new();
+        for &tag in tags {
+            nodes.append(&mut s.element_nodes(tri_type, tag)?);
+        }
+        raw_tris.push((*id, nodes));
     }
     let (line_type, line_n) = if quadratic {
         (GMSH_LINE3, 3)
@@ -346,9 +364,18 @@ fn mesh_in_session(
     };
     // Only the curves of the solid: a STEP file may hold free curves too (see
     // `solid_curves`), whose line elements share no node with the tetrahedra.
-    let mut raw_lines: Vec<(i32, Vec<usize>)> = Vec::new();
-    for tag in crate::import::solid_curves(s, volume)? {
-        raw_lines.push((tag, s.element_nodes(line_type, tag)?));
+    let curves: Vec<(PartEdgeId, i32)> = match curves {
+        Some(ids) => ids.into_iter().collect(),
+        None => {
+            let tags = crate::import::solid_curves(s, volume)?;
+            tags.into_iter()
+                .map(|t| (PartEdgeId(t as u32), t))
+                .collect()
+        }
+    };
+    let mut raw_lines: Vec<(PartEdgeId, Vec<usize>)> = Vec::with_capacity(curves.len());
+    for (id, tag) in curves {
+        raw_lines.push((id, s.element_nodes(line_type, tag)?));
     }
     fetch.end();
     check_cancel(control)?;
@@ -496,7 +523,7 @@ fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
 /// is never dropped silently.
 fn edge_lines(
     mesh: &FeMesh,
-    raw_lines: &[(i32, Vec<usize>)],
+    raw_lines: &[(PartEdgeId, Vec<usize>)],
     line_n: usize,
     index: &HashMap<usize, usize>,
 ) -> BTreeMap<PartEdgeId, Vec<[usize; 2]>> {
@@ -507,7 +534,7 @@ fn edge_lines(
         }
     }
     let mut out = BTreeMap::new();
-    for (tag, flat) in raw_lines {
+    for (id, flat) in raw_lines {
         let list: Option<Vec<[usize; 2]>> = flat
             .chunks_exact(line_n)
             .map(|c| {
@@ -516,7 +543,7 @@ fn edge_lines(
             })
             .collect();
         if let Some(list) = list.filter(|l| !l.is_empty()) {
-            out.insert(PartEdgeId(*tag as u32), list);
+            out.insert(*id, list);
         }
     }
     out
@@ -529,7 +556,7 @@ fn build_mesh(
     xyz: &HashMap<usize, Point>,
     raw_tets: &[usize],
     tet_n: usize,
-    raw_tris: &[(i32, Vec<usize>)],
+    raw_tris: &[(FaceId, Vec<usize>)],
     tri_n: usize,
     quadratic: bool,
 ) -> Result<FeMesh, MeshError> {
@@ -587,7 +614,7 @@ fn build_mesh(
         }
     }
     let mut face_tris: BTreeMap<FaceId, Vec<[usize; 3]>> = BTreeMap::new();
-    for (tag, flat) in raw_tris {
+    for (id, flat) in raw_tris {
         let mut list = Vec::with_capacity(flat.len() / tri_n.max(1));
         for c in flat.chunks_exact(tri_n) {
             let mut tri = [node(c[0])?, node(c[1])?, node(c[2])?];
@@ -606,7 +633,7 @@ fn build_mesh(
             }
             list.push(tri);
         }
-        face_tris.insert(FaceId(*tag as u32), list);
+        face_tris.insert(*id, list);
     }
     Ok(FeMesh {
         nodes,
@@ -679,15 +706,15 @@ mod tests {
     fn edge_lines_keep_good_curves_and_leave_out_odd_ones_without_failing() {
         let (mesh, index) = one_tet();
         let raw = vec![
-            (1, vec![10, 11]),         // a tetrahedron edge
-            (2, vec![10, 11, 11, 99]), // node 99 is in no element
-            (3, Vec::new()),           // no segments at all
+            (PartEdgeId(1), vec![10, 11]),         // a tetrahedron edge
+            (PartEdgeId(2), vec![10, 11, 11, 99]), // node 99 is in no element
+            (PartEdgeId(3), Vec::new()),           // no segments at all
         ];
         let lines = edge_lines(&mesh, &raw, 2, &index);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[&PartEdgeId(1)], vec![[0, 1]]);
         // Second order lines: corners first, the mid node is ignored here.
-        let lines = edge_lines(&mesh, &[(4, vec![12, 13, 77])], 3, &index);
+        let lines = edge_lines(&mesh, &[(PartEdgeId(4), vec![12, 13, 77])], 3, &index);
         assert_eq!(lines[&PartEdgeId(4)], vec![[2, 3]]);
     }
 }

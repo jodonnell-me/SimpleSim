@@ -496,7 +496,7 @@ impl ReimportReport {
                 ("splits", "them")
             };
             out.push(format!(
-                "The CAD file changed, so the {what} {} will be removed. Make {them} again                  on the new part if you need {them}.",
+                "The CAD file changed, so the {what} {} will be removed. Make {them} again on the new part if you need {them}.",
                 names.join(", ")
             ));
         }

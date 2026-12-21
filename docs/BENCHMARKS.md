@@ -268,6 +268,24 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    from σ_r(b) = −q and u_r(a) = δ, solved and checked in its unit test). The bore point
    lies on the edge where the fixture meets a cut-plane roller, where the Tet10 nodal
    stress moves by a few tenths of a percent between meshes (as in `hinge-lame`).
+13. **Loads on part of a face** (0.9.3, issue #327;
+   `crates/simplesim-bench/tests/split_reactions.rs`), every pull request. A pressure
+   p = 2.5 MPa on one piece of a split face or edge; the force the supports carry must be
+   the pressure times the area. Real CAD parts, meshed by Gmsh (Tet10 / Tri6) and run as a
+   study. The areas are elementary geometry, derived in the test file. Straight borders are
+   followed exactly by the mesh, so those cases allow 1e-8; the circle is followed by
+   parabolas and is allowed 0.05 %.
+
+   | Test | Model | Closed form | When added |
+   |---|---|---|---|
+   | Circle on a flat face | Plate 40 × 30 × 10 mm, bottom fixed; circle Ø 16 mm on the top | p π d²/4 = 502.655 N | 0.011 % |
+   | Plane cut on a flat face | The same plate, top cut at x = 13 mm | p · 13 · 30 = 975 N | < 1e-12 |
+   | Plane cut on a cylinder | Rod r = 10, L = 50 mm, one end fixed; side cut by the plane x = a = 6 mm | p · 2√(r² − a²) · L = 2000 N across the rod | < 1e-12 |
+   | Whole face, then split | The plate with the whole top loaded and the bottom fixed, before and after a circle and a cut through both | 3000 N both times | < 1e-12 |
+   | Edge in 2D | Plane stress, 6 mm thick; the top edge split at 7 mm from one end and at 45 % from the other | p · 15 · 6 = 225 N | < 1e-12 |
+
+   The pieces themselves (areas adding up to the whole face, volume and outer box
+   unchanged, ids kept) are checked in `crates/simplesim-mesh/tests/split.rs`.
 
 13. **Adaptive meshing** (0.9.3, issue #328; `crates/simplesim-bench/tests/adaptive.rs`), every
    pull request, on Gmsh meshes. The study runs, each area gets the element size its

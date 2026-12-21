@@ -24,6 +24,7 @@ use std::path::Path;
 
 use simplesim_core::adaptive::SizeField;
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, tri_area};
+use simplesim_core::split::SplitPoint;
 use simplesim_core::timing;
 use simplesim_core::{
     Axis, EdgeId, EdgeKind, ElementOrder, InPlaneAxes, MeshSettings, MeshSize, Part, Section,
@@ -38,6 +39,7 @@ use crate::fit::{
 use crate::import::{TempFile, cad_extension, open_solid};
 use crate::section_size::{COARSE_NOTE_2D, EdgeLine, GRADING, Spot, auto_size_2d};
 use crate::session::Session;
+use crate::split_points::{self, LiveSection};
 use crate::volume::{DEFAULT_CURVATURE, MESHING_SHARE, check_cancel, check_settings, set_progress};
 
 /// The message for an axisymmetric shape that does not lie on one side of its axis.
@@ -82,25 +84,36 @@ pub struct SectionShape {
 }
 
 /// An edge of the cut found in Gmsh: its curve tag and facts.
-struct CutEdge {
-    tag: i32,
-    edge: SectionEdge,
-    outline: Vec<Point>,
+pub(crate) struct CutEdge {
+    pub tag: i32,
+    pub edge: SectionEdge,
+    pub outline: Vec<Point>,
 }
 
 /// The cut, left alone in the Gmsh model.
-struct Cut {
+pub(crate) struct Cut {
     frame: PlaneFrame,
-    faces: Vec<i32>,
-    edges: Vec<CutEdge>,
+    pub faces: Vec<i32>,
+    pub edges: Vec<CutEdge>,
     /// Bounding-box diagonal of the part (mm).
-    part_diag: f64,
+    pub part_diag: f64,
     /// Plain-English notes about the cut.
     notes: Vec<String>,
 }
 
 fn v3(p: V) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
+}
+
+/// `source` with a piece of a split face replaced by its whole face: split lines of the
+/// part do not act in 2D.
+fn on_whole_face(part: &Part, source: &SectionSource) -> SectionSource {
+    match source {
+        SectionSource::FlatFace { face } => SectionSource::FlatFace {
+            face: part.whole_face_of(*face).unwrap_or(*face),
+        },
+        other => other.clone(),
+    }
 }
 
 /// The plane (point, unit normal) of a section source. Flat faces are looked up in the
@@ -114,7 +127,8 @@ fn plane_of(part: &Part, source: &SectionSource) -> Result<(V, V), MeshError> {
             Ok((origin.to_array(), n))
         }
         SectionSource::FlatFace { face } => {
-            let f = part.faces.iter().find(|f| f.id == *face).ok_or_else(|| {
+            let mut whole = part.whole_faces().iter();
+            let f = whole.find(|f| f.id == *face).ok_or_else(|| {
                 MeshError::Input(format!(
                     "Face {} is not on the part '{}'.",
                     face.0, part.name
@@ -132,7 +146,7 @@ fn plane_of(part: &Part, source: &SectionSource) -> Result<(V, V), MeshError> {
 }
 
 /// A unit vector at right angles to `n`.
-fn perpendicular(n: V) -> V {
+pub(crate) fn perpendicular(n: V) -> V {
     let helper = if n[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {
@@ -216,7 +230,7 @@ fn open_part(s: &mut Session, path: &Path) -> Result<(i32, f64), MeshError> {
 }
 
 /// A square of half-size `half` on the plane through `centre` spanned by `a` and `b`.
-fn square(s: &mut Session, centre: V, a: V, b: V, half: f64) -> Result<i32, MeshError> {
+pub(crate) fn square(s: &mut Session, centre: V, a: V, b: V, half: f64) -> Result<i32, MeshError> {
     let corner = |i: f64, j: f64| add(centre, add(scale(a, i * half), scale(b, j * half)));
     s.occ_add_polygon_surface(&[
         corner(-1.0, -1.0),
@@ -409,7 +423,11 @@ fn cut_faces(
 
 /// Facts of curve `tag`: kind, length, ends (in a direction-free order), midpoint by
 /// arc length, and a polyline.
-fn curve_facts(s: &mut Session, tag: i32, q: f64) -> Result<(SectionEdge, Vec<Point>), MeshError> {
+pub(crate) fn curve_facts(
+    s: &mut Session,
+    tag: i32,
+    q: f64,
+) -> Result<(SectionEdge, Vec<Point>), MeshError> {
     let kind = match s.entity_type(1, tag)?.to_ascii_lowercase().as_str() {
         "line" => EdgeKind::Line,
         "circle" => EdgeKind::Arc,
@@ -554,6 +572,7 @@ fn make_cut(
     axes: &InPlaneAxes,
     axis: Option<&Axis>,
 ) -> Result<Cut, MeshError> {
+    let source = &on_whole_face(part, source);
     let (point, n) = plane_of(part, source)?;
     let (volume, part_diag) = open_part(s, path)?;
     let axis_dir = match axis {
@@ -620,6 +639,51 @@ pub fn section_shape(
     axes: &InPlaneAxes,
     axis: Option<&Axis>,
 ) -> Result<SectionShape, MeshError> {
+    let nothing = |_: &mut Session, _: &Cut| Ok(None);
+    Ok(shape_and(part, source, axes, axis, nothing)?.0)
+}
+
+/// The shape of `section` before its edges are divided, its edges divided by `points`
+/// (`None` without points), and the part's diagonal.
+pub(crate) fn shape_with_points(
+    part: &Part,
+    section: &Section,
+    points: &[SplitPoint],
+) -> Result<(SectionShape, Option<LiveSection>, f64), MeshError> {
+    shape_and(
+        part,
+        &section.source,
+        &section.axes,
+        section.axis.as_ref(),
+        |s, cut| {
+            check_stored_edges(section, &cut.edges)?;
+            split_points::divide(s, cut, points)
+        },
+    )
+}
+
+/// Like [`shape_with_points`], without the shape.
+pub(crate) fn edges_with_points(
+    part: &Part,
+    section: &Section,
+    points: &[SplitPoint],
+) -> Result<(Option<LiveSection>, f64), MeshError> {
+    with_part(part, |s, path| {
+        let axis = section.axis.as_ref();
+        let cut = make_cut(s, path, part, &section.source, &section.axes, axis)?;
+        check_stored_edges(section, &cut.edges)?;
+        Ok((split_points::divide(s, &cut, points)?, cut.part_diag))
+    })
+}
+
+/// The 2D shape, and what `after` makes of the cut once the shape is read.
+fn shape_and(
+    part: &Part,
+    source: &SectionSource,
+    axes: &InPlaneAxes,
+    axis: Option<&Axis>,
+    after: impl FnOnce(&mut Session, &Cut) -> Result<Option<LiveSection>, MeshError>,
+) -> Result<(SectionShape, Option<LiveSection>, f64), MeshError> {
     with_part(part, |s, path| {
         let cut = make_cut(s, path, part, source, axes, axis)?;
         let area = total_area(s, &cut.faces)?;
@@ -659,8 +723,10 @@ pub fn section_shape(
                 triangles.push(t);
             }
         }
+        let live = after(s, &cut)?;
+        let part_diag = cut.part_diag;
         let (edges, outline) = cut.edges.into_iter().map(|e| (e.edge, e.outline)).unzip();
-        Ok(SectionShape {
+        let shape = SectionShape {
             frame: cut.frame,
             area,
             edges,
@@ -668,7 +734,8 @@ pub fn section_shape(
             positions,
             triangles,
             notes: cut.notes,
-        })
+        };
+        Ok((shape, live, part_diag))
     })
 }
 
@@ -696,6 +763,7 @@ pub fn suggest_axes(
     source: &SectionSource,
     axis: Option<&Axis>,
 ) -> Result<InPlaneAxes, MeshError> {
+    let source = &on_whole_face(part, source);
     let (point, n) = plane_of(part, source)?;
     let Some(axis) = axis else {
         let up = [0.0, 0.0, 1.0];
@@ -812,15 +880,7 @@ pub fn mesh_section_sized(
         cut_stage.end();
         check_cancel(control)?;
         set_progress(control, 0.1);
-        let mut mesh = mesh_cut(
-            s,
-            &cut,
-            section.id,
-            settings,
-            sizes,
-            section.axis.is_some(),
-            control,
-        )?;
+        let mut mesh = mesh_cut(s, &cut, section, settings, sizes, control)?;
         let mut notes = cut.notes;
         notes.append(&mut mesh.notes);
         mesh.notes = notes;
@@ -841,7 +901,7 @@ pub fn mesh_section_sized(
 /// are not the edges the cut gives now, so a load can never land on another edge. An
 /// empty stored list means "not known yet" and is accepted.
 fn check_stored_edges(section: &Section, found: &[CutEdge]) -> Result<(), MeshError> {
-    let same = section.edges.iter().all(|stored| {
+    let same = section.whole_edges().iter().all(|stored| {
         found
             .iter()
             .any(|f| f.edge.id == stored.id && f.edge.fingerprint == stored.fingerprint)
@@ -860,10 +920,9 @@ fn check_stored_edges(section: &Section, found: &[CutEdge]) -> Result<(), MeshEr
 fn mesh_cut(
     s: &mut Session,
     cut: &Cut,
-    section_id: simplesim_core::SectionId,
+    section: &Section,
     settings: &MeshSettings,
     sizes: Option<&SizeField>,
-    axisymmetric: bool,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
@@ -889,6 +948,18 @@ fn mesh_cut(
         }
         MeshSize::Value { size } => (size, Vec::new()),
     };
+    // The size above belongs to the whole shape; split points do not change it.
+    let (faces, edges) = match split_points::divide(s, cut, &section.split_points)? {
+        None => {
+            let edges: Vec<(EdgeId, i32)> = cut.edges.iter().map(|e| (e.edge.id, e.tag)).collect();
+            (cut.faces.clone(), edges)
+        }
+        Some(live) => {
+            let ids = split_points::stored_ids(section, &live, cut.part_diag)?;
+            let tags = live.edges.iter().map(|e| e.edge.tag);
+            (live.faces, ids.into_iter().zip(tags).collect())
+        }
+    };
     if sizes.is_some() {
         // The adaptive sizes make the mesh finer where it matters.
         notes.retain(|n| n != COARSE_NOTE_2D);
@@ -896,8 +967,8 @@ fn mesh_cut(
     let (size, min_size) = controls::sizes_with_field(settings, size, sizes);
     let mut fields = spot_fields(s, &cut.frame, &spots, size, min_size)?;
     let scope = controls::Scope::Section {
-        section: section_id,
-        edges: cut.edges.iter().map(|e| (e.edge.id, e.tag)).collect(),
+        section: section.id,
+        edges: edges.clone(),
     };
     fields.extend(controls::add_fields(
         s,
@@ -942,16 +1013,16 @@ fn mesh_cut(
         (GMSH_TRI3, 3, GMSH_LINE2, 2)
     };
     let mut raw_tris: Vec<usize> = Vec::new();
-    for &f in &cut.faces {
+    for &f in &faces {
         raw_tris.extend(s.element_nodes(tri_type, f)?);
     }
-    let mut raw_lines: Vec<(EdgeId, Vec<usize>)> = Vec::with_capacity(cut.edges.len());
-    for e in &cut.edges {
-        raw_lines.push((e.edge.id, s.element_nodes(line_type, e.tag)?));
+    let mut raw_lines: Vec<(EdgeId, Vec<usize>)> = Vec::with_capacity(edges.len());
+    for (id, tag) in edges {
+        raw_lines.push((id, s.element_nodes(line_type, tag)?));
     }
     fetch.end();
     check_cancel(control)?;
-    let snap = axisymmetric.then_some(1e-9 * diag);
+    let snap = section.axis.is_some().then_some(1e-9 * diag);
     let _convert = timing::Stage::begin("mesh 2D: convert to our mesh");
     let mut mesh = build_mesh(&xyz, &raw_tris, tri_n, &raw_lines, line_n, cut.frame, snap)?;
     mesh.notes = notes;

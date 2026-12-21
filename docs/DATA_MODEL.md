@@ -75,10 +75,17 @@ into pieces that loads, fixtures, mesh controls and groups can use; the shape st
   above all of them. While a part has splits, `faces` and `edges` are the divided lists and
   `division` keeps the whole ones and which piece belongs to which; without splits nothing
   extra is stored. `Section` works the same way with its edges.
-- **Who works out the pieces.** The core never calls the CAD library: `simplesim-mesh` works
-  the pieces out and the command carries them (`DividedPart`, `DividedSection`). The core
+- **Who works out the pieces.** The core never calls the CAD library: `simplesim_mesh::split`
+  works the pieces out (`add_line`, `update_line`, `delete_line`, `add_point`, … build the
+  command; `preview_line` and `preview_point` serve a preview) and the command carries them
+  (`DividedPart`, `DividedSection`). To draw or pick, read a part with `split::import_part`
+  and a section with `split::divided_section_shape`, never the CAD file alone. The core
   checks them (areas and lengths add up, faces that are not split did not change, no number
   is given to another face) and refuses pieces that do not fit.
+- **Found again by geometry.** The pieces are cut again each time a part is drawn or meshed
+  and matched to the stored ones by kind, area, centre and border. Pieces that do not match
+  are an error, never a guess. Two tiny limits apply: a piece thinner than 1/10 000 of the
+  part's diagonal, and a split point that close to a corner, are refused.
 - **Loads, fixtures, mesh controls and groups** keep exactly the area they had: on a split
   face they stay on all the pieces; when a split is deleted or moved, an item that was on all
   the pieces goes back to the whole face (or to all the new pieces). An item that was on only

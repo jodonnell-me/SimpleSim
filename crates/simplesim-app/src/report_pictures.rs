@@ -144,7 +144,7 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
         .flatten();
     let display = part_id
         .and_then(|id| project.part(id))
-        .and_then(|p| simplesim_mesh::import_cad(&p.step.file_name, &p.step.bytes).ok())
+        .and_then(|p| simplesim_mesh::split::import_part(p).ok())
         .map(|i| PartDisplay::new(Arc::new(i.display)));
     if let (Some(id), Some(display)) = (part_id, &display) {
         let shot = |symbols: &[crate::view3d::Symbol], facing: bool, skipped: &mut bool| {

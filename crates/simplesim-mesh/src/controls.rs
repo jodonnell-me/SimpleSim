@@ -30,8 +30,12 @@ use crate::session::Session;
 
 /// What the controls may refer to.
 pub(crate) enum Scope {
-    /// A 3D part: its id and the Gmsh surface tags (a face's id is its tag).
-    Volume { part: PartId, surfaces: Vec<i32> },
+    /// A 3D part: its id and its faces' ids with their Gmsh surface tags (one tag each,
+    /// except for a piece of a split round face).
+    Volume {
+        part: PartId,
+        surfaces: Vec<(FaceId, Vec<i32>)>,
+    },
     /// A 2D section: its id and its edges' ids with their Gmsh curve tags.
     Section {
         section: simplesim_core::SectionId,
@@ -226,14 +230,14 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
                 )));
             }
             let mut tags = Vec::with_capacity(faces.len());
-            for FaceId(f) in faces {
-                let tag = i32::try_from(*f).unwrap_or(-1);
-                if !surfaces.contains(&tag) {
+            for f in faces {
+                let Some((_, list)) = surfaces.iter().find(|(id, _)| id == f) else {
                     return Err(MeshError::Input(format!(
-                        "{label} uses face {f}, which is not on this part."
+                        "{label} uses face {}, which is not on this part.",
+                        f.0
                     )));
-                }
-                tags.push(tag);
+                };
+                tags.extend(list);
             }
             Ok((2, tags))
         }

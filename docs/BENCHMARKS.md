@@ -338,6 +338,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Rounding 0.5 and 3 mm in 2D, 3 mm in 3D | not reported; the stress settles (3 mm: 161, 170 MPa in Tri6) |
    | Rounding 0.5 and 1 mm in 3D (nightly) | not reported |
    | Fixed end face, 2D | both ends of the border found; rollers (cuts through symmetry) are not |
+   | Fixture on a piece of a split face (3D) or edge (2D) | every new mesh keeps the piece; its border inside the flat side is reported |
    | First mesh already meets 5 % | the corner is named from its shape, nothing is left out |
 
    *Estimated error at the highest stress*: √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) over the elements that

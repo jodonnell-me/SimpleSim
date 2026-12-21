@@ -17,8 +17,9 @@ use simplesim_core::adaptive::{
 };
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults};
 use simplesim_core::{
-    AdaptiveSettings, ElementOrder, FaceKind, FixtureKind, LoadKind, Magnitude, MeshSettings,
-    MeshSize, Part, Section,
+    AdaptiveSettings, Command, EdgeEnd, EdgeId, ElementOrder, FaceId, FaceKind, FixtureKind,
+    LoadKind, Magnitude, MeshSettings, MeshSize, Part, Section, Session, SplitAt, SplitLineKind,
+    SplitPointPlace, Target, Vec3,
 };
 use simplesim_mesh::{GmshMesher, Solid};
 use simplesim_solver::{RunError, SolveInput, SolvedFields, energy_error_against};
@@ -864,5 +865,144 @@ fn a_size_field_is_followed_on_a_tilted_plane_and_in_3d() {
         println!("2D {two_d}: mean edge {near:.3} mm near (0.5 asked), {far:.3} mm far (4 asked)");
         assert!((0.4..=0.7).contains(&near), "{near}");
         assert!((2.4..=5.6).contains(&far), "{far}");
+    }
+}
+
+/// Split lines and split points (issue #327) together with adaptive meshing: the L-part
+/// held on the piece y > 40 mm of its long flat side only. The new meshes keep the pieces,
+/// and the border of the fixture inside the flat side is a place where the stress has no
+/// limit (a held face next to a free one, 180° of material).
+#[test]
+fn a_fixture_on_part_of_a_face_works_with_adaptive_meshing() {
+    let _g = alone();
+    for two_d in [true, false] {
+        let case = l_part(Some(3.0), two_d, true);
+        let prep = prepare(&case).unwrap();
+        let mut s = Session::new(prep.project().clone());
+        let study = s.project().studies[0].clone();
+        let part = s.project().parts[0].clone();
+        let (split, whole) = if two_d {
+            let section = study.section.unwrap();
+            let edges = &s.project().section(section).unwrap().edges;
+            let on_side =
+                |e: &&simplesim_core::SectionEdge| e.start.x.abs() < 1e-9 && e.end.x.abs() < 1e-9;
+            let side = edges.iter().find(on_side).unwrap();
+            let place = SplitPointPlace {
+                edge: side.id,
+                from: if side.start.y > 30.0 {
+                    EdgeEnd::Start
+                } else {
+                    EdgeEnd::End
+                },
+                at: SplitAt::Distance { distance: 20.0 },
+            };
+            let side = side.id;
+            let cmd = simplesim_mesh::split::add_point(s.project(), section, "S", place);
+            (cmd, side.0)
+        } else {
+            let side = FacePick::plane([-1.0, 0.0, 0.0], 0.0);
+            let side = part.faces.iter().find(|f| side.matches(f)).unwrap().id;
+            let line = SplitLineKind::Line {
+                face: side,
+                from: Vec3::new(0.0, 40.0, 0.0),
+                to: Vec3::new(0.0, 40.0, 10.0),
+            };
+            let cmd = simplesim_mesh::split::add_line(s.project(), part.id, "S", line);
+            (cmd, side.0)
+        };
+        s.apply(split.unwrap()).unwrap();
+        // Hold the upper piece only.
+        let old = s
+            .project()
+            .fixture_cell(study.fixture_cell)
+            .unwrap()
+            .fixtures[0]
+            .clone();
+        let target = if two_d {
+            let section = s.project().section(study.section.unwrap()).unwrap();
+            let pieces = section.pieces_of(EdgeId(whole)).unwrap();
+            let top = pieces
+                .into_iter()
+                .find(|id| {
+                    let e = section.edges.iter().find(|e| e.id == *id).unwrap();
+                    e.start.y.max(e.end.y) > 50.0
+                })
+                .unwrap();
+            Target::Edges {
+                section: section.id,
+                edges: vec![top],
+            }
+        } else {
+            let part = &s.project().parts[0];
+            let pieces = part.pieces_of(FaceId(whole)).unwrap();
+            let top = pieces
+                .into_iter()
+                .find(|id| {
+                    part.faces
+                        .iter()
+                        .any(|f| f.id == *id && f.centroid.y > 40.0)
+                })
+                .unwrap();
+            Target::Faces {
+                part: part.id,
+                faces: vec![top],
+            }
+        };
+        s.apply(Command::UpdateFixture {
+            id: old.id,
+            name: old.name,
+            target: target.clone(),
+            kind: FixtureKind::Fixed,
+        })
+        .unwrap();
+        let mut mesh = settings(ElementOrder::Quadratic, None, 1.0, 4);
+        mesh.adaptive.as_mut().unwrap().max_nodes = 40_000;
+        s.apply(Command::SetMeshSettings {
+            study: study.id,
+            settings: mesh,
+        })
+        .unwrap();
+        let control = RunControl::new();
+        let r =
+            simplesim_solver::adaptive::run(s.project(), study.id, &GmshMesher, &control).unwrap();
+        let a = outcome(&r);
+        println!(
+            "2D {two_d}: {:?} {}",
+            a.passes.iter().map(|p| p.nodes).collect::<Vec<_>>(),
+            a.stop_text()
+        );
+        assert!(a.passes.len() >= 2);
+        // The held piece has the right size in the last mesh, and only it is held.
+        let held: Vec<usize> = match &target {
+            Target::Edges { edges, .. } => r.mesh.edge_segs[&edges[0]]
+                .iter()
+                .flatten()
+                .copied()
+                .collect(),
+            Target::Faces { faces, .. } => r.mesh.face_tris[&faces[0]]
+                .iter()
+                .flatten()
+                .copied()
+                .collect(),
+            _ => unreachable!(),
+        };
+        let y = held.iter().map(|&n| r.mesh.nodes[n][1]);
+        let (low, high) = y.fold((f64::INFINITY, 0.0_f64), |(l, h), y| (l.min(y), h.max(y)));
+        assert!(
+            (low - 40.0).abs() < 1e-6 && (high - 60.0).abs() < 1e-6,
+            "{low} {high}"
+        );
+        assert!(
+            a.sharp_corners
+                .iter()
+                .any(|c| c.kind == SharpKind::FixtureBorder && is_near(c.position, 0.0, 40.0, 1e-6)),
+            "{:?}",
+            a.sharp_corners
+        );
+        assert!(
+            a.sharp_corners
+                .iter()
+                .all(|c| c.kind != SharpKind::InsideCorner)
+        );
     }
 }

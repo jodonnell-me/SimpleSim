@@ -2,6 +2,12 @@
 
 All notable user-visible changes. Newest first.
 
+## v0.9.3 — better meshes, loads on part of a face (in progress)
+- **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
+  spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
+  error on a known-answer case); it is now within 5 % of the true error on those cases. The
+  percentages you see may change a little. No stress, displacement or other result changes.
+
 ## v0.9.2 — extra loads and fixtures, design study and report (2026-12-20)
 - **Coordinate systems in the window (#303), Advanced mode.** The work tree has a new folder
   "Coordinate systems" (double-click it, or right-click, to make one; double-click a system to

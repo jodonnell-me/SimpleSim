@@ -149,7 +149,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Lamé 3D | Quarter tube r 50–100 mm, 10 mm long, rollers on the cuts and ends (ε_z = 0); Tet10 with curved faces | same |
    | Element percentages | Lamé 3D quarter tube (Tet10) and axisymmetric strip (Tri3, Tri6) | element % = √(‖e‖²_K/V_K) / √((‖u‖²+‖e‖²)/V) × 100; its volume-weighted RMS equals the overall estimate (1e-10); element volumes add up to the part's (axisymmetric 2πr·A exact to 1e-12, curved Tet10 within 0.1 %) |
 
-   When added (estimate / θ per mesh):
+   | Gmsh meshes (0.9.3, issue #329; `crates/simplesim-bench/tests/error_estimate_gmsh.rs`) | The `lame-plane-strain`, `lame-axisym`, `lame` and `sphere` cases, Tri6 / Tet10, meshed as in the app | 0.9 ≤ θ ≤ 1.1 at every size |
+
+   When added (estimate / θ per mesh; the quadratic rows are the 0.9.2 numbers, see below
+   for the 0.9.3 ones):
 
    | Case | Mesh 1 | Mesh 2 | Mesh 3 |
    |---|---|---|---|
@@ -166,6 +169,39 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    under-estimates (θ 0.41 at 8 Tri6). With plain averaging the quadratic elements gave θ
    falling from 0.61 to 0.43 (Tri6) and 0.74 to 0.47 (Tet10) as the mesh was refined, which
    is why they use patch recovery.
+
+   **The high reading, examined (0.9.3, issue #329).** Two separate causes, found by giving
+   the recovery the exact stress at its sampling points instead of the solved one:
+
+   1. *Regular, very coarse, strongly curved meshes* (each element spanning 15° to 30° of
+      the ring): the estimate is the same with the exact stress (θ 4.17 / 3.10 / 1.84 at 16 /
+      24 / 48 Tri6 with exact stress, 4.16 / 3.09 / 1.84 with solved stress). So it is not
+      solver error: one quadratic in x, y cannot follow a stress that turns with the ring
+      over a whole patch, while the curved elements themselves can. The same wall as a
+      straight-sided axisymmetric strip reads 1.04 at 8 elements. No cited change removes
+      this; it dies out as the mesh is refined and reads too high, not too low. It was not
+      seen on the coarsest Gmsh meshes of the same shapes (θ 1.00 to 1.02).
+   2. *Gmsh meshes*: a few surface patches have few, one-sided points and extrapolate badly.
+      With the exact stress θ was 0.98 to 1.00, with the solved stress up to 1.24 (`sphere`,
+      1.4 mm). **Fixed:** the patches that meet at a node are now averaged with
+      inverse-variance weights (least-squares prediction variance; source in
+      `error_estimate.rs`, to be checked) instead of a plain mean.
+
+   | Case | θ in 0.9.2 | θ in 0.9.3 |
+   |---|---|---|
+   | `sphere` on Gmsh meshes, 658 / 2591 / 4832 / 7273 / 11 488 Tet10 | 0.95 / 0.96 / 1.11 / 1.24 / 1.11 | 1.00 / 0.96 / 0.96 / 0.96 / 0.96 |
+   | `lame` on Gmsh meshes, 697 / 1597 / 5920 / 11 461 Tet10 | 0.95 / 0.95 / 0.98 / 0.97 | 1.00 / 0.97 / 0.97 / 0.97 |
+   | Regular ring, 24 / 48 Tri6 | 3.09 / 1.84 | 2.94 / 1.72 |
+   | Regular quarter tube 20 mm long, 48 / 96 / 324 / 768 Tet10 | 2.17 / 1.54 / 1.25 / 1.15 | 1.78 / 1.55 / 1.12 / 1.00 |
+   | Plane strain Tri6 (192 / 768 / 3072), gated | 1.149 / 1.030 / 1.022 | 1.110 / 1.010 / 0.999 |
+   | Axisymmetric Tri6 (32 / 128 / 512), gated | 0.960 / 0.992 / 1.010 | 0.960 / 0.984 / 0.995 |
+   | 3D Tet10 (384 / 1296 / 3072), gated | 1.138 / 0.994 / 0.961 | 0.986 / 0.919 / 0.914 |
+
+   The last row moved a little below 1 on the regular mesh; it stays inside the band. On a
+   regular thick tube (r 25 to 100 mm) the lowest reading rose from 0.73 to 0.80. Using only
+   the patch of the node itself, only patches inside the part (Zienkiewicz & Zhu 1992), or
+   mid-side sampling points were tried too; each was worse on some of these meshes.
+   Tet4 and Tri3 are unchanged, and no stress or displacement changes.
 
 11. **Load by equation and centrifugal load** (0.9.2, issue #300; `cases/linear_pressure.rs`,
    `cases/spinning_disc.rs`), gated (Tet10 / Tri6; Tet4 / Tri3 recorded), same pass bands.

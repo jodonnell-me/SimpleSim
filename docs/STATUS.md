@@ -58,8 +58,11 @@ convergence graph, split lines and three small open points. Owner decisions 2026
   plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,
   each fixture's own reaction is approximate (the total is exact).
-- Error estimate: on very coarse high-quality meshes it over-estimates (up to about 2×); a part
-  one element thick falls back to averaging and under-estimates.
+- Error estimate (examined in 0.9.3, #329, numbers in `docs/BENCHMARKS.md` section 10): on the
+  app's own meshes it is now within 5 % of the true error on the known-answer cases. Still
+  open: a very coarse regular mesh of a strongly curved part reads high (1.7× at 48
+  elements), because one quadratic cannot follow the turning stress; a part one element thick
+  falls back to averaging and under-estimates.
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;
   component plots are not in the report; 2D studies get result pictures only.

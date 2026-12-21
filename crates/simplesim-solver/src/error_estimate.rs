@@ -285,11 +285,21 @@ fn solve_small<const C: usize>(
 /// to the element stresses at the elements' sampling points (the interior Gauss points of
 /// the stiffness rule), in coordinates centred on the node and scaled by the patch size.
 /// Every node of the patch's elements (mid-edge and boundary nodes too) takes the value
-/// of that quadratic at its position; a node in several patches takes their mean (the
-/// "conjoint" use of the patch polynomials, N. Blacker, T. Belytschko, Int. J. Numer.
-/// Meth. Eng. 37 (1994) 517–536 — to be checked). A patch with fewer than twice as many
-/// points as terms (a corner of the part) is not fitted; a node no patch reaches keeps
-/// its `fallback` (the averaged nodal stress).
+/// of that quadratic at its position; a node in several patches takes their weighted mean
+/// (the "conjoint" use of the patch polynomials, N. Blacker, T. Belytschko, Int. J.
+/// Numer. Meth. Eng. 37 (1994) 517–536 — to be checked). A patch with fewer than twice as
+/// many points as terms (a corner of the part) is not fitted; a node no patch reaches
+/// keeps its `fallback` (the averaged nodal stress).
+///
+/// The weight of a patch at a node is 1/ℓ with ℓ = pᵀ (PᵀP)⁻¹ p, p the monomials at the
+/// node and P those of the sampling points: ℓ is the variance of the fitted value there
+/// for unit scatter in the samples, so the mean is the inverse-variance one (least-squares
+/// prediction variance and minimum-variance weighting: e.g. N. R. Draper, H. Smith,
+/// *Applied Regression Analysis*, 3rd ed. — section to be checked). A patch with few,
+/// one-sided points that has to extrapolate far to a node counts little there. With a
+/// plain mean, single badly placed patches on the surface of a Gmsh mesh raised the whole
+/// estimate (issue #329; numbers in docs/BENCHMARKS.md, section 10). Every patch that
+/// holds a quadratic exactly gives the same value, so exact cases stay exact.
 ///
 /// `conn` holds `nn` nodes per element with the `corners` corner nodes first;
 /// `samples` holds `q` (position, stress) pairs per element; positions are in `dim`
@@ -326,7 +336,10 @@ fn patch_recovery<const C: usize>(
         }
     }
     let mut sum = vec![[0.0; C]; n_nodes];
-    let mut count = vec![0u32; n_nodes];
+    let mut weight = vec![0.0_f64; n_nodes];
+    // The right-hand sides that give the inverse of the normal matrix.
+    let identity: [[f64; 10]; 10] =
+        std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }));
     let mut touched: Vec<usize> = Vec::new();
     for v in 0..n_nodes {
         let elems = &list[start[v]..start[v + 1]];
@@ -363,9 +376,14 @@ fn patch_recovery<const C: usize>(
                 }
             }
         }
-        let Some(coef) = solve_small(terms, a, b) else {
+        let (Some(coef), Some(inverse)) =
+            (solve_small(terms, a, b), solve_small(terms, a, identity))
+        else {
             continue;
         };
+        // With a constant term ℓ is at least 1 / (number of points); the bound only
+        // guards against round-off.
+        let least = 1.0 / (elems.len() * q) as f64;
         touched.clear();
         for &e in elems {
             touched.extend_from_slice(&conn[e * nn..(e + 1) * nn]);
@@ -374,17 +392,20 @@ fn patch_recovery<const C: usize>(
         touched.dedup();
         for &node in &touched {
             let (p, n) = quadratic_basis(dim, local(nodes[node]));
+            let spread: f64 = (0..n)
+                .map(|i| p[i] * (0..n).map(|j| inverse[i][j] * p[j]).sum::<f64>())
+                .sum();
+            let w = 1.0 / spread.max(least);
             for k in 0..C {
-                sum[node][k] += (0..n).map(|i| p[i] * coef[i][k]).sum::<f64>();
+                sum[node][k] += w * (0..n).map(|i| p[i] * coef[i][k]).sum::<f64>();
             }
-            count[node] += 1;
+            weight[node] += w;
         }
     }
     (0..n_nodes)
         .map(|i| {
-            if count[i] > 0 {
-                let c = f64::from(count[i]);
-                std::array::from_fn(|k| sum[i][k] / c)
+            if weight[i] > 0.0 {
+                std::array::from_fn(|k| sum[i][k] / weight[i])
             } else {
                 fallback[i]
             }

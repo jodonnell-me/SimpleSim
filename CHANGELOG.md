@@ -2,7 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
-## Unreleased 0.9.3
+## v0.9.3 — better meshes, loads on part of a face (in progress)
+- **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
+  spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
+  error on a known-answer case); it is now within 5 % of the true error on those cases. The
+  percentages you see may change a little. No stress, displacement or other result changes.
 - **Project files are now format 9 (#326).** They can hold split lines (a face divided into
   areas), split points on the edges of a 2D shape, and the adaptive meshing settings. Files
   from older versions open as before, and their results stay up to date. A file saved by

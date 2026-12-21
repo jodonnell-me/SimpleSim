@@ -20,6 +20,8 @@ mod reimport;
 mod section;
 mod section_size;
 mod session;
+pub mod split;
+mod split_points;
 mod stdio;
 mod thickness;
 mod volume;

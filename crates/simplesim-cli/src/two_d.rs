@@ -77,7 +77,7 @@ fn resolve_axis(spec: &AxisSpec, part: &Part) -> Result<Axis, String> {
             Ok(line(Vec3::new(0.0, 0.0, 0.0), direction))
         }
         AxisSpec::Face { face } => {
-            let found = part.faces.iter().find(|f| f.id == FaceId(*face));
+            let found = part.find_face(FaceId(*face));
             let found = found.ok_or_else(|| format!("This part has no face number {face}."))?;
             found.axis.ok_or_else(|| {
                 format!("Face {face} is not round, so it has no axis to spin around.")

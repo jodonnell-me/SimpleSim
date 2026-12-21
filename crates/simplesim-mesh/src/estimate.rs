@@ -91,6 +91,13 @@ pub fn estimate_element_count(part: &Part, settings: &MeshSettings) -> Result<us
                 } => {
                     let mut a = 0.0;
                     for f in faces {
+                        // The CAD file does not hold the pieces of split faces.
+                        if part.division.is_some()
+                            && let Some(face) = part.faces.iter().find(|x| x.id == *f)
+                        {
+                            a += face.area;
+                            continue;
+                        }
                         let tag = i32::try_from(f.0).unwrap_or(-1);
                         a += s.occ_mass(2, tag).map_err(|_| {
                             MeshError::Input(format!(

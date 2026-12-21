@@ -163,7 +163,7 @@ fn load(input: Option<&Path>) -> Result<Loaded, String> {
         let part = shown_part(project, doc.active_study())
             .and_then(|id| project.part(id))
             .map(|p| {
-                simplesim_mesh::import_cad(&p.step.file_name, &p.step.bytes)
+                simplesim_mesh::split::import_part(p)
                     .map(|i| (p.id, Arc::new(i.display)))
                     .map_err(|e| format!("Could not read the part in '{name}'. {e}"))
             })

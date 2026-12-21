@@ -152,6 +152,10 @@ fn cstr(s: &str) -> Result<CString, MeshError> {
     CString::new(s).map_err(|_| MeshError::Input(format!("text contains a NUL byte: {s:?}")))
 }
 
+/// The result of [`Session::occ_fragment`]: every (dim, tag) pair, and what each input
+/// became.
+pub type Mapped = (Vec<(i32, i32)>, Vec<Vec<(i32, i32)>>);
+
 /// Exclusive access to the (global) Gmsh model. Dropping it releases the lock.
 pub struct Session {
     api: &'static Api,
@@ -643,6 +647,29 @@ impl Session {
         remove_object: bool,
         remove_tool: bool,
     ) -> Result<Vec<(i32, i32)>, MeshError> {
+        let out = self.occ_boolean_mapped(kind, objects, tools, remove_object, remove_tool)?;
+        Ok(out.0)
+    }
+
+    /// Every piece of `objects` and `tools` when they cut each other (Gmsh's fragment;
+    /// both are removed): the resulting (dim, tag) pairs, and for each input, in order,
+    /// what it became. Gmsh's list is only reliable for inputs that really were cut.
+    pub fn occ_fragment(
+        &mut self,
+        objects: &[(i32, i32)],
+        tools: &[(i32, i32)],
+    ) -> Result<Mapped, MeshError> {
+        self.occ_boolean_mapped(3, objects, tools, true, true)
+    }
+
+    fn occ_boolean_mapped(
+        &mut self,
+        kind: u8,
+        objects: &[(i32, i32)],
+        tools: &[(i32, i32)],
+        remove_object: bool,
+        remove_tool: bool,
+    ) -> Result<Mapped, MeshError> {
         let op = match kind {
             0 => self.api.occ_cut,
             1 => self.api.occ_fuse,
@@ -676,28 +703,36 @@ impl Session {
                 &mut ierr,
             )
         };
-        // Release the map first: `map` holds `map_nn` arrays of ints.
-        if !map.is_null() {
-            for i in 0..map_nn {
-                // SAFETY: Gmsh allocated each of the `map_nn` inner arrays.
-                unsafe { (self.api.free)((*map.add(i)).cast()) };
-            }
-            // SAFETY: `map` itself came from Gmsh.
-            unsafe { (self.api.free)(map.cast()) };
-        }
-        if !map_n.is_null() {
-            // SAFETY: `map_n` came from Gmsh.
-            unsafe { (self.api.free)(map_n.cast()) };
+        let pairs_of = |flat: Vec<c_int>| -> Vec<(i32, i32)> {
+            flat.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect()
+        };
+        // Copy and release the map first: `map` holds `map_nn` arrays of ints, whose
+        // lengths are in `map_n`.
+        // SAFETY: Gmsh allocated both arrays with `map_nn` entries (or left them null).
+        let (inner, lengths) =
+            unsafe { (self.take_vec(map, map_nn), self.take_vec(map_n, map_nn)) };
+        let mut became = Vec::with_capacity(inner.len());
+        for (p, n) in inner.into_iter().zip(lengths) {
+            // SAFETY: Gmsh allocated each inner array with that length.
+            became.push(pairs_of(unsafe { self.take_vec(p, n) }));
         }
         // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
         let pairs = unsafe { self.take_vec(out, out_n) };
         self.check(ierr)?;
-        Ok(pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| (c[0], c[1]))
-            .collect())
+        Ok((pairs_of(pairs), became))
+    }
+
+    /// Add an OpenCASCADE point (mm); returns its tag.
+    pub fn occ_add_point(&mut self, p: [f64; 3]) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        let t = unsafe { (self.api.occ_add_point)(p[0], p[1], p[2], 0.0, -1, &mut ierr) };
+        self.check(ierr)?;
+        Ok(t)
     }
 
     /// Remove OpenCASCADE entities (and, with `recursive`, everything on their boundary
@@ -768,10 +803,7 @@ impl Session {
         let mut ierr = 0;
         let mut ids = Vec::with_capacity(points.len());
         for p in points {
-            // SAFETY: plain call with an error out-parameter.
-            let t = unsafe { (self.api.occ_add_point)(p[0], p[1], p[2], 0.0, -1, &mut ierr) };
-            self.check(ierr)?;
-            ids.push(t);
+            ids.push(self.occ_add_point(*p)?);
         }
         let mut lines = Vec::with_capacity(points.len());
         for i in 0..ids.len() {

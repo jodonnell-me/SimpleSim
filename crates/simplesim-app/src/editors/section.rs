@@ -24,7 +24,7 @@ use egui::{Button, RichText, Slider, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::{
     Axis, Command, Dimension, EdgeId, FaceId, FaceKind, InPlaneAxes, Part, PartId, Project,
-    Quantity, SectionId, SectionSource, Study, StudyId, Vec3,
+    Quantity, Section, SectionId, SectionSource, Study, StudyId, Vec3,
 };
 use simplesim_mesh::SectionShape;
 
@@ -223,6 +223,10 @@ pub struct ShapeRequest {
     pub axis: Option<Axis>,
     /// In-plane axes when they are known (an existing section); `None` finds them.
     pub axes: Option<InPlaneAxes>,
+    /// The stored section when it has split points, so that its edges come back as their
+    /// pieces; `None` for a shape without them (and for the shape panel, which works with
+    /// whole edges).
+    pub split: Option<Section>,
 }
 
 /// A finished cut: everything `NewStudy2d` and `UpdateSection` need, and the drawing.
@@ -246,8 +250,11 @@ pub fn compute(part: &Part, request: &ShapeRequest) -> Result<Computed, String> 
         None => simplesim_mesh::suggest_axes(part, &request.source, request.axis.as_ref())
             .map_err(|e| e.to_string())?,
     };
-    let shape = simplesim_mesh::section_shape(part, &request.source, &axes, request.axis.as_ref())
-        .map_err(|e| e.to_string())?;
+    let shape = match &request.split {
+        Some(section) => simplesim_mesh::split::divided_section_shape(part, section),
+        None => simplesim_mesh::section_shape(part, &request.source, &axes, request.axis.as_ref()),
+    }
+    .map_err(|e| e.to_string())?;
     Ok(Computed {
         source: request.source.clone(),
         axes,
@@ -548,7 +555,7 @@ impl SectionPanel {
                 let face = self
                     .face
                     .ok_or_else(|| "Click a flat face in the view.".to_owned())?;
-                let known = part.faces.iter().find(|f| f.id == face);
+                let known = part.find_face(face);
                 if known.is_some_and(|f| f.kind != FaceKind::Plane) {
                     return Err("That face is not flat. Click a flat face.".into());
                 }
@@ -583,6 +590,7 @@ impl SectionPanel {
             source,
             axis,
             axes: None,
+            split: None,
         })
     }
 
@@ -697,6 +705,11 @@ pub fn display_request(project: &Project, study: &Study) -> Option<ShapeRequest>
         source: section.source.clone(),
         axis: section.axis,
         axes: Some(section.axes),
+        // The name does not change the shape.
+        split: section.division.is_some().then(|| Section {
+            name: String::new(),
+            ..section.clone()
+        }),
     })
 }
 
@@ -956,7 +969,7 @@ fn panel_clicks(app: &mut SimpleSimApp) {
             } if clicked == panel.part
                 && (panel.source == SourceChoice::FlatFace || axis_picking(panel)) =>
             {
-                let kind = part.and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));
+                let kind = part.and_then(|p| p.find_face(face).map(|f| f.kind));
                 if panel.source == SourceChoice::FlatFace && kind == Some(FaceKind::Plane) {
                     panel.face = Some(face);
                 } else if axis_picking(panel) {
@@ -1004,7 +1017,7 @@ fn axis_from_pick(
     match pick {
         simplesim_mesh::Pick::Face(id) => {
             let face = part
-                .and_then(|p| p.faces.iter().find(|f| f.id == id))
+                .and_then(|p| p.find_face(id))
                 .ok_or("That face is not known.")?;
             let axis = match (face.kind, face.axis) {
                 (FaceKind::Cylinder | FaceKind::Cone, Some(axis)) => axis,
@@ -1181,6 +1194,8 @@ fn apply_ok(app: &mut SimpleSimApp, panel: SectionPanel, computed: Arc<Computed>
                 .doc
                 .active_study()
                 .and_then(|s| display_request(app.doc.project(), s))
+                // The panel cut the whole edges; pieces are worked out again.
+                && section.split.is_none()
             {
                 app.section.display.set_ready(section, computed);
             }
@@ -1254,7 +1269,7 @@ fn draw_body(
                 Some(face) => {
                     let kind = project
                         .part(panel.part)
-                        .and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));
+                        .and_then(|p| p.find_face(face).map(|f| f.kind));
                     format!("{} picked.", editors::face_label(face, kind))
                 }
                 None => "Click a flat face in the view.".to_owned(),
@@ -1938,6 +1953,77 @@ mod tests {
         assert!(app.doc.undo().is_some());
         assert_eq!(app.doc.project().studies.len(), studies_before);
         assert!(app.doc.project().sections.is_empty());
+    }
+
+    #[test]
+    fn pieces_of_faces_and_edges_are_what_the_views_draw() {
+        use simplesim_core::{PartAxis, SplitAt, SplitLineKind, SplitPlane, SplitPointPlace};
+        use simplesim_mesh::{Solid, split};
+        let _idle = WaitForGmsh;
+        let plate = Solid::cuboid([0.0; 3], [100.0, 50.0, 10.0]);
+        let Some((mut app, part)) = app_with_part(&plate) else {
+            return;
+        };
+        let ctx = egui::Context::default();
+        app.pending_action = Some(Action::NewStudyPlaneStress);
+        app.handle_pending_action();
+        settle(&mut app, &ctx);
+        let panel = app.section.panel.take().unwrap();
+        let computed = panel.check(app.doc.project()).unwrap();
+        apply_ok(&mut app, panel, computed);
+
+        // A split point: the drawing is worked out again, with the edge as two pieces.
+        let study = app.doc.active_study().unwrap().clone();
+        let section = study.section.unwrap();
+        let edge = app.doc.project().section(section).unwrap().edges[0].id;
+        let place = SplitPointPlace {
+            edge,
+            from: simplesim_core::EdgeEnd::Start,
+            at: SplitAt::Percent { percent: 30.0 },
+        };
+        let command = split::add_point(app.doc.project(), section, "Split", place).unwrap();
+        app.doc.apply(command).unwrap();
+        let stored = app.doc.project().section(section).unwrap().clone();
+        assert_eq!(stored.edges.len(), 5);
+        let request = display_request(app.doc.project(), &study).unwrap();
+        let shape = compute(app.doc.project().part(part).unwrap(), &request)
+            .unwrap()
+            .shape;
+        assert_eq!(shape.edges.len(), shape.outline.len());
+        let ids = |edges: &[simplesim_core::SectionEdge]| -> BTreeSet<EdgeId> {
+            edges.iter().map(|e| e.id).collect()
+        };
+        assert_eq!(ids(&shape.edges), ids(&stored.edges));
+
+        // A split line: the held drawing no longer fits, and the new one has the pieces.
+        let faces = app.doc.project().part(part).unwrap().faces.clone();
+        let top = faces
+            .iter()
+            .max_by(|a, b| a.centroid.z.total_cmp(&b.centroid.z));
+        let kind = SplitLineKind::Plane {
+            faces: vec![top.unwrap().id],
+            plane: SplitPlane::Axis {
+                axis: PartAxis::X,
+                position: 25.0,
+            },
+        };
+        let command = split::add_line(app.doc.project(), part, "Split", kind).unwrap();
+        app.doc.apply(command).unwrap();
+        for _ in 0..1500 {
+            app.parts.sync(app.doc.project(), &ctx);
+            app.parts.poll();
+            if !app.parts.is_loading() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let Some(crate::view3d::PartState::Ready(drawn)) = app.parts.get(part) else {
+            panic!("the split part was never drawn");
+        };
+        let drawn: BTreeSet<FaceId> = drawn.mesh.triangle_faces.iter().copied().collect();
+        let now = app.doc.project().part(part).unwrap();
+        assert_eq!(now.faces.len(), 7);
+        assert_eq!(drawn, now.faces.iter().map(|f| f.id).collect());
     }
 
     #[test]

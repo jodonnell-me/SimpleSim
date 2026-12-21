@@ -191,17 +191,7 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
         return Err(MeshError::Input("This part has no faces.".into()));
     }
 
-    // Coarse surface mesh for display: about diagonal/50, finer on curves.
-    let size = diag / 50.0;
-    s.set_number("Mesh.MeshSizeMax", size)?;
-    s.set_number("Mesh.MeshSizeMin", size / 20.0)?;
-    s.set_number("Mesh.MeshSizeFactor", 1.0)?;
-    s.set_number("Mesh.MeshSizeFromCurvature", 24.0)?;
-    s.set_number("Mesh.MeshSizeExtendFromBoundary", 1.0)?;
-    s.set_number("Mesh.ElementOrder", 1.0)?;
-    s.generate(2)?;
-    let (node_tags, coords) = s.nodes()?;
-    let node_xyz: HashMap<usize, V> = node_tags.into_iter().zip(coords).collect();
+    let node_xyz = coarse_mesh(s, diag)?;
 
     let mut faces = Vec::with_capacity(surfaces.len());
     let mut display = DisplayMesh::default();
@@ -213,6 +203,55 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
         faces.push(face);
     }
     let edges = part_edge_facts(s, volume, diag)?;
+    add_curves_to_display(s, &node_xyz, &mut display)?;
+    Ok(ImportedPart {
+        faces,
+        edges,
+        display,
+    })
+}
+
+/// Coarse surface mesh for display: about diagonal/50, finer on curves. Returns the nodes.
+fn coarse_mesh(s: &mut Session, diag: f64) -> Result<HashMap<usize, V>, MeshError> {
+    let size = diag / 50.0;
+    s.set_number("Mesh.MeshSizeMax", size)?;
+    s.set_number("Mesh.MeshSizeMin", size / 20.0)?;
+    s.set_number("Mesh.MeshSizeFactor", 1.0)?;
+    s.set_number("Mesh.MeshSizeFromCurvature", 24.0)?;
+    s.set_number("Mesh.MeshSizeExtendFromBoundary", 1.0)?;
+    s.set_number("Mesh.ElementOrder", 1.0)?;
+    s.generate(2)?;
+    let (node_tags, coords) = s.nodes()?;
+    Ok(node_tags.into_iter().zip(coords).collect())
+}
+
+/// The drawing of the solid `volume` open in `s`, whose faces are the given Gmsh surfaces
+/// (a piece of a split round face can be several).
+pub(crate) fn display_of(
+    s: &mut Session,
+    volume: i32,
+    diag: f64,
+    faces: &[(FaceId, Vec<i32>)],
+) -> Result<DisplayMesh, MeshError> {
+    let node_xyz = coarse_mesh(s, diag)?;
+    let mut display = DisplayMesh::default();
+    for (id, tags) in faces {
+        let mut all = Vec::new();
+        for &tag in tags {
+            all.append(&mut face_triangles(s, tag, volume, diag, &node_xyz)?.0);
+        }
+        add_face_to_display(&mut display, *id, &all);
+    }
+    add_curves_to_display(s, &node_xyz, &mut display)?;
+    Ok(display)
+}
+
+/// Adds the lines of every curve in the model to the drawing.
+fn add_curves_to_display(
+    s: &mut Session,
+    node_xyz: &HashMap<usize, V>,
+    display: &mut DisplayMesh,
+) -> Result<(), MeshError> {
     for (_, curve) in s.entities(1)? {
         let seg: Vec<[usize; 2]> = s
             .element_nodes(1, curve)?
@@ -231,11 +270,7 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
             }
         }
     }
-    Ok(ImportedPart {
-        faces,
-        edges,
-        display,
-    })
+    Ok(())
 }
 
 /// The CAD edges (curves) of the solid `volume` open in `s` (see [`solid_curves`]), with

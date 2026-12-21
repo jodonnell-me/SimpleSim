@@ -3,6 +3,13 @@
 All notable user-visible changes. Newest first.
 
 ## v0.9.3 — better meshes, loads on part of a face (in progress)
+- **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be
+  divided by a plane cut (flat and round faces), a circle, a line between two points or an
+  offset from an edge (flat faces), and an edge of a 2D shape by a point at a distance or at
+  a percentage. The shape of the part does not change, and a part without splits gives
+  exactly the same mesh as before. The mesh, the 3D view, the 2D shape, the pictures of the
+  report and the Measure tool all see the pieces. A split that does not divide a face is
+  refused with the reason. (The buttons for it come with the next update.)
 - **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
   spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
   error on a known-answer case); it is now within 5 % of the true error on those cases. The

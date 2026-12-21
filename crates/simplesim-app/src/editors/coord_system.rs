@@ -455,7 +455,7 @@ pub fn draw(
         let face = project
             .part(editor.part.unwrap_or(PartId(0)))
             .zip(editor.face)
-            .map(|(p, id)| face_label(id, p.faces.iter().find(|f| f.id == id).map(|f| f.kind)));
+            .map(|(p, id)| face_label(id, p.find_face(id).map(|f| f.kind)));
         ui.label(face.unwrap_or_else(|| "No face picked yet.".to_owned()));
         match editor.edge {
             Some(e) => ui.label(format!("Edge {} picked.", e.0)),

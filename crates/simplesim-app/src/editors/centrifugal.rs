@@ -293,9 +293,7 @@ impl CentrifugalEditor {
             .ok_or_else(|| "Import a part first.".to_owned())?;
         if let Some(face) = self.faces.iter().next() {
             let f = shown
-                .faces
-                .iter()
-                .find(|f| f.id == *face)
+                .find_face(*face)
                 .ok_or_else(|| "The picked face is not on this part.".to_owned())?;
             face_axis(f).map_err(|why| format!("Face {} has no axis. {why}", face.0))?;
             return Ok(SpinAxis::Face { part, face: *face });

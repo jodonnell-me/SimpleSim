@@ -27,6 +27,19 @@ merge_method=squash -f sha=<head sha>`). A branch that conflicts with `main` get
 run: merge `origin/main` first. Git tags cannot be pushed from a cloud session: the owner
 makes milestone tags on the GitHub Releases page.
 
+## Two PRs per release (owner decision 2026-12-20)
+In 0.9.2, sixteen small PRs spent most of the time in "merge main, wait for CI, merge" loops.
+From 0.9.3 each 0.9.x release has two PRs:
+1. **Engine PR** (`feat/<version>-engine`): the owner decisions in `docs/UI.md`, `docs/ROADMAP.md`
+   and `docs/STATUS.md`, core data and commands, the file format, solver maths and benchmarks.
+   Opus builder. Sonnet reviewer **and** the orchestrator.
+2. **Screens and release PR** (`feat/<version>-screens`): GUI, MCP and CLI, screenshots, help,
+   `CHANGELOG.md`, `RELEASE-NOTES.md`, the version number. Sonnet builder, started when the
+   engine PR is merged (or earlier, on top of its branch). One Sonnet reviewer.
+Inside each PR the builder makes one commit per piece (one per issue), so the history stays
+readable and the reviewer can go piece by piece. A very small release may be one PR. Issues
+still track each piece; the PR closes all of them.
+
 ## The loop
 1. **Issue.** Opus writes a GitHub issue: what, why, acceptance tests, files likely touched,
    who builds it (Sonnet builder, Opus builder for accuracy work, Haiku scribe for docs), and
@@ -56,8 +69,8 @@ dependencies or licences, or a blocker. Everything else Claude decides and recor
 `docs/STATUS.md`.
 
 ## When the owner hears from us
-Small PRs merge to `main` continuously (easier to review, problems found early). The
-owner is told at the **end of each milestone**: the milestone is tagged (v0.1, v0.2, …),
+Each release merges to `main` in two PRs (above). The owner is told at the **end of each
+milestone**: the latest build (no git tags until 1.0, owner decision 2026-12-20),
 and Claude sends a short plain-English summary of what's new and what to try. The rolling
 "latest" build exists for curiosity only.
 

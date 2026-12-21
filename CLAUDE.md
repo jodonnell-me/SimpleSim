@@ -22,8 +22,9 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
 - **Ask before assuming.** The owner prefers many clear, multiple-choice questions when
   defining something new (a feature, a screen, a milestone) over a finished plan built on
   guesses. Keep each question self-contained and plain English.
-- **Report at milestones, not per PR.** Small PRs still merge to `main` continuously. The
-  owner hears from you at the end of each milestone: a tagged build plus a short
+- **Report at milestones, not per PR.** Each 0.9.x release has **two PRs** (owner decision
+  2026-12-20; see [docs/WORKFLOW.md](docs/WORKFLOW.md)). The owner hears from you at the end
+  of each milestone: the latest build (no tags until 1.0) plus a short
   plain-English summary of what's new and what to try. Between milestones, only raise the
   three escalation items above, or a blocker.
 - **The owner's PC may be off.** Don't rely on it for testing; CI and cloud sessions do
@@ -58,7 +59,8 @@ Read [docs/STATUS.md](docs/STATUS.md) first: it says what is done and what is ne
 
 ## Git
 - Never commit straight to `main`. Branch `feat/…`, `fix/…`, `docs/…`, `chore/…`.
-- Conventional Commit titles (`feat: add pressure load`). One topic per PR.
+- Conventional Commit titles (`feat: add pressure load`). One commit per piece of work; two
+  PRs per release (engine, then screens and release).
 - After merging, sync the owner's local copy at `c:\dev\SimpleSim` (`git pull`).
 
 ## Porting from FEASolver

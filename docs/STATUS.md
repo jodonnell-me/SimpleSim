@@ -50,6 +50,11 @@ Decisions taken by Claude during 0.9.2 (recorded for the owner):
 convergence graph, split lines and three small open points. Owner decisions 2026-12-21 in
 `docs/UI.md` ("0.9.3 — owner decisions 2026-12-21"). GitHub milestone "0.9.3". Two PRs:
 `feat/0.9.3-engine`, then `feat/0.9.3-screens`.
+- Adaptive meshing engine (#328): done, in 3D and 2D, used by the app, CLI, MCP, report and
+  design study through `simplesim_solver::adaptive::run`; numbers in `docs/BENCHMARKS.md`
+  section 13. The screens (settings in the Mesh editor, table and graph of passes, mark at a
+  sharp corner, pass in the progress strip, section in the PDF) are the next pull request;
+  until then the app window does not show the sharp-corner messages.
 
 ## Open points (small follow-ups)
 - Local systems: the 2D edge editors have no coordinate-system drop-down (items that use one
@@ -63,6 +68,9 @@ convergence graph, split lines and three small open points. Owner decisions 2026
   open: a very coarse regular mesh of a strongly curved part reads high (1.7× at 48
   elements), because one quadratic cannot follow the turning stress; a part one element thick
   falls back to averaging and under-estimates.
+- Adaptive meshing: load borders, borders between two sliding faces, and corners on the axis of
+  an axisymmetric shape are not looked at as sharp corners; the errors of earlier passes are
+  not worked out again after a sharp corner is found.
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;
   component plots are not in the report; 2D studies get result pictures only.

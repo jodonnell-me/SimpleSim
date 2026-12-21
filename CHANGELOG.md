@@ -7,6 +7,17 @@ All notable user-visible changes. Newest first.
   spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
   error on a known-answer case); it is now within 5 % of the true error on those cases. The
   percentages you see may change a little. No stress, displacement or other result changes.
+- **Adaptive meshing, the calculation part (#328).** A study can improve its own mesh: it runs,
+  makes the mesh finer where the estimated error is large (a little coarser where it is
+  small), and runs again until the target error, the pass limit or the node limit, in 3D and
+  2D, with draft or high-quality elements. On a known answer with a stress peak it reached
+  0.17 % true error with 4 200 nodes, where an even mesh of 23 800 nodes still had 1 %. Sharp
+  inside corners and the borders of fixtures, where the stress never settles, are found,
+  named and left out of the target; the maximum is still shown and marked as not reliable.
+  The command line and MCP show the passes and these messages; the settings, graph and marks
+  in the window come next. Studies with adaptive meshing do not re-run automatically. With
+  adaptive meshing off, results are exactly as before.
+- **MCP `run_study` and `simplesim-cli export` now also run 2D studies (#328).**
 - **Project files are now format 9 (#326).** They can hold split lines (a face divided into
   areas), split points on the edges of a 2D shape, and the adaptive meshing settings. Files
   from older versions open as before, and their results stay up to date. A file saved by

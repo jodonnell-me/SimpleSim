@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use simplesim_core::adaptive::SizeField;
 use simplesim_core::run::{FeMesh, PlaneFrame, Point, RunControl, Stage, tri_area};
 use simplesim_core::timing;
 use simplesim_core::{
@@ -781,6 +782,19 @@ pub fn mesh_section(
     settings: &MeshSettings,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    mesh_section_sized(part, section, settings, None, control)
+}
+
+/// [`mesh_section`] with the element sizes of an adaptive pass on top, as in
+/// [`mesh_part_sized`](crate::mesh_part_sized). With `None` this is exactly
+/// [`mesh_section`].
+pub fn mesh_section_sized(
+    part: &Part,
+    section: &Section,
+    settings: &MeshSettings,
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
     check_cancel(control)?;
     set_progress(control, 0.0);
     check_settings(settings)?;
@@ -803,6 +817,7 @@ pub fn mesh_section(
             &cut,
             section.id,
             settings,
+            sizes,
             section.axis.is_some(),
             control,
         )?;
@@ -847,6 +862,7 @@ fn mesh_cut(
     cut: &Cut,
     section_id: simplesim_core::SectionId,
     settings: &MeshSettings,
+    sizes: Option<&SizeField>,
     axisymmetric: bool,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
@@ -873,7 +889,11 @@ fn mesh_cut(
         }
         MeshSize::Value { size } => (size, Vec::new()),
     };
-    let min_size = controls::effective_min_size(settings, size);
+    if sizes.is_some() {
+        // The adaptive sizes make the mesh finer where it matters.
+        notes.retain(|n| n != COARSE_NOTE_2D);
+    }
+    let (size, min_size) = controls::sizes_with_field(settings, size, sizes);
     let mut fields = spot_fields(s, &cut.frame, &spots, size, min_size)?;
     let scope = controls::Scope::Section {
         section: section_id,
@@ -887,6 +907,9 @@ fn mesh_cut(
         min_size,
         &mut notes,
     )?);
+    if let Some(f) = sizes {
+        fields.push(controls::add_size_field(s, f)?);
+    }
     controls::set_background(s, &fields)?;
     // Gmsh options persist between runs, so set every one we rely on.
     s.set_number("Mesh.MeshSizeMax", size)?;

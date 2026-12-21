@@ -35,28 +35,8 @@ pub fn app_exe() -> Option<PathBuf> {
 /// Meshes and solves `study` of `project` (3D or 2D).
 pub fn solve(project: &Project, study: StudyId) -> Result<RunResults, String> {
     let control = RunControl::new();
-    let is_2d = project.study(study).is_some_and(|s| s.dimension.is_2d());
-    if is_2d {
-        simplesim_solver::run_study_2d(
-            project,
-            study,
-            |part, section, settings, ctl| {
-                simplesim_mesh::mesh_section(part, section, settings, ctl)
-                    .map_err(|e| e.to_string())
-            },
-            &control,
-        )
-    } else {
-        simplesim_solver::run_study(
-            project,
-            study,
-            |part, settings, ctl| {
-                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-            },
-            &control,
-        )
-    }
-    .map_err(|e| e.to_string())
+    simplesim_solver::adaptive::run(project, study, &simplesim_mesh::GmshMesher, &control)
+        .map_err(|e| e.to_string())
 }
 
 /// The report without pictures: the same text and tables. Solves the study when `results`

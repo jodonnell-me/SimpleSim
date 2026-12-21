@@ -50,6 +50,7 @@ fn tet(dimension: Dimension) -> RunResults {
         .collect();
     RunResults {
         error_estimate: None,
+        adaptive: None,
         study: StudyId(1),
         dimension,
         inputs_hash: String::new(),

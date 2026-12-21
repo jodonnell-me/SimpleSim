@@ -5,6 +5,7 @@
 //! stresses; [`run_study`] gathers those from a project, calls the mesher and then
 //! [`solve`]. Units: mm, N, MPa; Z is up.
 
+pub mod adaptive;
 mod bearing;
 mod checks;
 mod constraints;

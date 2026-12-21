@@ -29,6 +29,7 @@ fn app_with_2d_results() -> SimpleSimApp {
         .collect();
     let results = RunResults {
         error_estimate: None,
+        adaptive: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: Dimension::PlaneStress { thickness: 1.0 },

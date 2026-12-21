@@ -2,6 +2,7 @@
 //!
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
+pub mod adaptive;
 pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;

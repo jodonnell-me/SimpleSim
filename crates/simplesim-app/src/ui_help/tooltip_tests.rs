@@ -225,6 +225,7 @@ fn with_tooltips_off_the_compare_bar_shows_nothing_but_f1_still_knows_the_page()
 fn results() -> RunResults {
     RunResults {
         error_estimate: None,
+        adaptive: None,
         study: simplesim_core::StudyId(1),
         dimension: Dimension::Solid3d,
         inputs_hash: String::new(),

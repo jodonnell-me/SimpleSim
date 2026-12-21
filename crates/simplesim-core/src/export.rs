@@ -525,6 +525,7 @@ mod tests {
         let von_mises = [100.0, 200.0, 50.0, 25.0, 40.0];
         RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: vec![[0.0; 6]; n],
             reactions: Vec::new(),
             study: StudyId(1),

@@ -97,6 +97,7 @@ mod tests {
         let n = strain.len();
         RunResults {
             error_estimate: None,
+            adaptive: None,
             study: simplesim_core::StudyId(1),
             dimension,
             inputs_hash: String::new(),

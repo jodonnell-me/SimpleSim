@@ -374,7 +374,7 @@ fn mesh_in_session(
         }
     };
     let mut raw_lines: Vec<(PartEdgeId, Vec<usize>)> = Vec::with_capacity(curves.len());
-    for (id, tag) in curves {
+    for &(id, tag) in &curves {
         raw_lines.push((id, s.element_nodes(line_type, tag)?));
     }
     fetch.end();
@@ -385,6 +385,15 @@ fn mesh_in_session(
     mesh.edge_lines = timing::time("mesh: edge lines", || {
         edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))
     });
+    if settings.adaptive.is_some() {
+        let (angles, unread) = timing::time("mesh: CAD angles at the edges", || {
+            crate::angles::of_solid(s, &mesh, &surfaces, &curves)
+        })?;
+        mesh.cad_angles = angles;
+        if unread {
+            notes.push(crate::angles::UNREAD_NOTE.to_owned());
+        }
+    }
     mesh.notes = notes;
     Ok(mesh)
 }

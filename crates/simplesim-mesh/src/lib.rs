@@ -8,6 +8,7 @@
 //! Gmsh keeps global state and is not thread-safe, so every call goes through one
 //! process-wide lock.
 
+mod angles;
 mod build;
 mod controls;
 mod estimate;

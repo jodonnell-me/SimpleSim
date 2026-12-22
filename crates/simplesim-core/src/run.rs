@@ -225,6 +225,21 @@ pub struct FeMesh {
     /// 2D: the section plane. Nodes stay in world coordinates (on this plane). `None`
     /// for 3D meshes.
     pub plane: Option<PlaneFrame>,
+    /// The angle of the material at the edges and corners of the CAD shape. Only a mesh
+    /// made for adaptive meshing has it (it tells a sharp corner from a rounding).
+    pub cad_angles: CadAngles,
+}
+
+/// The angle that the material fills at the edges (3D) and corners (2D) of the shape, in
+/// degrees, from the exact CAD geometry and not from the mesh: 90 at the edge of a box, 270
+/// at its inside corner, 180 where a rounding meets its neighbour or a split line runs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CadAngles {
+    /// 3D: one entry per piece of [`FeMesh::edge_lines`], in the same order; `None` where
+    /// it is not known (for example on the seam of a round face).
+    pub lines: BTreeMap<PartEdgeId, Vec<Option<f64>>>,
+    /// 2D: by corner node, where two different edges of the shape meet.
+    pub corners: BTreeMap<usize, f64>,
 }
 
 impl FeMesh {

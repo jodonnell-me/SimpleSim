@@ -13,13 +13,13 @@ use std::sync::Mutex;
 use simplesim_bench::case::{Case, EdgePick, FacePick, FixtureSpec, Geometry, LoadSpec};
 use simplesim_bench::{cases, run::prepare};
 use simplesim_core::adaptive::{
-    AdaptiveOutcome, AdaptiveStop, SharpEvidence, SharpKind, SizeField, StudyMesher,
+    AdaptiveOutcome, AdaptiveStop, SharpCorner, SharpEvidence, SharpKind, SizeField, StudyMesher,
 };
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults};
 use simplesim_core::{
-    AdaptiveSettings, Command, EdgeEnd, EdgeId, ElementOrder, FaceId, FaceKind, FixtureKind,
-    LoadKind, Magnitude, MeshSettings, MeshSize, Part, Section, Session, SplitAt, SplitLineKind,
-    SplitPointPlace, Target, Vec3,
+    AdaptiveSettings, Command, DisplayUnits, EdgeEnd, EdgeId, ElementOrder, FaceId, FaceKind,
+    FixtureKind, LoadKind, Magnitude, MeshSettings, MeshSize, Part, Section, Session, SplitAt,
+    SplitLineKind, SplitPointPlace, Target, Vec3,
 };
 use simplesim_mesh::{GmshMesher, Solid};
 use simplesim_solver::{RunError, SolveInput, SolvedFields, energy_error_against};
@@ -434,7 +434,7 @@ fn check_sharp(r: &RunResults) {
     assert_eq!(last.max_von_mises, highest);
     assert!(last.max_von_mises_elsewhere < highest);
     assert!(a.maximum_is_unreliable());
-    let text = a.messages(simplesim_core::DisplayUnits::MmNMpa).join("\n");
+    let text = a.messages(DisplayUnits::MmNMpa).join("\n");
     assert!(text.contains("sharp inside corner (X 20, Y 20"), "{text}");
     assert!(text.contains("Left out of the target error"), "{text}");
     println!(
@@ -494,7 +494,7 @@ fn rounded_is_quiet(
             .map(|p| p.max_von_mises.round())
             .collect::<Vec<_>>()
     );
-    assert!(a.passes.len() >= 2, "{}", a.stop_text());
+    assert!(a.passes.len() >= 2, "{}", a.stop_text(DisplayUnits::MmNMpa));
     assert!(a.sharp_corners.is_empty(), "{:?}", a.sharp_corners);
     assert!(!a.maximum_is_unreliable());
 }
@@ -608,7 +608,11 @@ fn starts_from_the_studys_own_mesh_and_repeats_exactly() {
     let q = ElementOrder::Quadratic;
     let plain = run(&case, settings(q, Some(8.0), 0.0, 1));
     let first = run(&case, settings(q, Some(8.0), 0.2, 1));
-    assert_eq!(plain.mesh, first.mesh);
+    // Only the angles of the CAD shape, which adaptive meshing reads, are extra.
+    let mut mesh = FeMesh::clone(&first.mesh);
+    assert!(!mesh.cad_angles.corners.is_empty() && plain.mesh.cad_angles.corners.is_empty());
+    mesh.cad_angles = Default::default();
+    assert_eq!(*plain.mesh, mesh);
     assert_eq!(plain.stress, first.stress);
     let one = run(&case, settings(q, Some(8.0), 0.2, 3));
     let two = run(&case, settings(q, Some(8.0), 0.2, 3));
@@ -637,7 +641,7 @@ fn the_node_limit_is_never_passed() {
         println!(
             "{:?} {}",
             a.passes.iter().map(|p| p.nodes).collect::<Vec<_>>(),
-            a.stop_text()
+            a.stop_text(DisplayUnits::MmNMpa)
         );
         assert_eq!(a.stop, AdaptiveStop::NodeLimit);
         assert!(a.passes.len() >= 2);
@@ -646,7 +650,10 @@ fn the_node_limit_is_never_passed() {
             a.last().unwrap().nodes as u64 > limit / 2,
             "most of the limit is used"
         );
-        assert!(a.stop_text().contains("above the target of 0.5 %"));
+        assert!(
+            a.stop_text(DisplayUnits::MmNMpa)
+                .contains("above the target of 0.5 %")
+        );
     }
 }
 
@@ -657,9 +664,13 @@ fn the_users_own_smallest_size_is_kept_and_named() {
     mesh.min_size = Some(1.0);
     let r = run(&small_bore_2d(), mesh);
     let a = outcome(&r);
-    println!("{} {:?}", a.stop_text(), a.notes);
+    println!(
+        "{} {:?}",
+        a.stop_text(DisplayUnits::MmNMpa),
+        a.held_by_min_size
+    );
     assert!(!a.reached_target());
-    let text = a.messages(simplesim_core::DisplayUnits::MmNMpa).join(" ");
+    let text = a.messages(DisplayUnits::MmNMpa).join(" ");
     assert!(
         text.contains("mallest element size in the mesh settings (1 mm)"),
         "{text}"
@@ -716,7 +727,7 @@ fn a_later_pass_that_fails_leaves_the_pass_before() {
     );
     assert_eq!(a.passes.len(), 1);
     assert_eq!(r.stress, first.stress);
-    let text = a.stop_text();
+    let text = a.stop_text(DisplayUnits::MmNMpa);
     assert!(text.contains("Pass 2 did not finish"), "{text}");
     assert!(text.contains("results of pass 1"), "{text}");
 }
@@ -969,7 +980,7 @@ fn a_fixture_on_part_of_a_face_works_with_adaptive_meshing() {
         println!(
             "2D {two_d}: {:?} {}",
             a.passes.iter().map(|p| p.nodes).collect::<Vec<_>>(),
-            a.stop_text()
+            a.stop_text(DisplayUnits::MmNMpa)
         );
         assert!(a.passes.len() >= 2);
         // The held piece has the right size in the last mesh, and only it is held.
@@ -1005,4 +1016,123 @@ fn a_fixture_on_part_of_a_face_works_with_adaptive_meshing() {
                 .all(|c| c.kind != SharpKind::InsideCorner)
         );
     }
+}
+
+/// A plate 60 x 60 x 10 mm with a round boss (radius 10, height 20 mm), fixed at the
+/// bottom, 10 MPa pull on top of the boss. The junction at z = 10 is sharp, or has a
+/// fillet: a ring-shaped (torus) face.
+fn boss(fillet: Option<f64>) -> Case {
+    let mut solid = Solid::cuboid([-30.0, -30.0, 0.0], [60.0, 60.0, 10.0]).fuse(Solid::cylinder(
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, 20.0],
+        10.0,
+    ));
+    if let Some(r) = fillet {
+        solid = solid.fillet([10.0, 0.0, 10.0], r);
+    }
+    let mut c = l_part(None, false, true);
+    c.name = format!("boss {fillet:?}");
+    c.geometry = Geometry::Built(solid);
+    c.fixtures[0].faces = vec![FacePick::plane([0.0, 0.0, -1.0], 0.0)];
+    c.loads[0].faces = vec![FacePick::plane([0.0, 0.0, 1.0], 30.0)];
+    c.loads[0].kind = LoadKind::Pressure {
+        value: Magnitude::Value(-10.0),
+    };
+    c
+}
+
+/// The findings at the junction of the boss (found in the review of issue #328): every element near the
+/// ring at z = 10 mm that is called an inside corner.
+fn boss_corners(fillet: Option<f64>, element: ElementOrder, size: f64) -> Vec<SharpCorner> {
+    let mut mesh = settings(element, Some(size), 1.0, 3);
+    if let Some(a) = &mut mesh.adaptive {
+        a.max_nodes = 100_000;
+    }
+    let r = run(&boss(fillet), mesh);
+    let a = outcome(&r);
+    println!(
+        "boss {fillet:?} {element:?} size {size}: {:?} nodes, highest {:.2?} MPa",
+        a.passes.iter().map(|p| p.nodes).collect::<Vec<_>>(),
+        a.passes.iter().map(|p| p.max_von_mises).collect::<Vec<_>>()
+    );
+    for c in &a.sharp_corners {
+        println!("  {:?} {:?} {:.2?}", c.kind, c.evidence, c.position);
+    }
+    assert!(a.passes.len() >= 2);
+    assert!(r.mesh.notes.is_empty(), "{:?}", r.mesh.notes);
+    let mut found = a.sharp_corners.clone();
+    found.retain(|c| c.kind == SharpKind::InsideCorner);
+    found
+}
+
+/// A small ring-shaped fillet with one element across it looks like a corner in the mesh
+/// (it was reported as one at size 5, rate 0.31), but the CAD faces meet smoothly.
+#[test]
+fn a_small_fillet_round_a_boss_is_not_a_sharp_corner_and_a_sharp_boss_is() {
+    let _g = alone();
+    let found = boss_corners(Some(1.0), ElementOrder::Quadratic, 5.0);
+    assert!(found.is_empty(), "{found:?}");
+    let found = boss_corners(None, ElementOrder::Quadratic, 8.0);
+    assert!(!found.is_empty());
+    for c in found {
+        let p = c.position;
+        assert!(
+            (p[2] - 10.0).abs() < 1e-6 && (p[0].hypot(p[1]) - 10.0).abs() < 1e-6,
+            "{p:?}"
+        );
+    }
+}
+
+/// Nightly: the same for more sizes.
+#[test]
+#[ignore = "nightly: larger 3D meshes"]
+fn fillets_round_a_boss_are_not_sharp_corners() {
+    let _g = alone();
+    for element in [ElementOrder::Quadratic, ElementOrder::Linear] {
+        for radius in [0.5, 1.0, 2.0] {
+            for size in [8.0, 5.0] {
+                let found = boss_corners(Some(radius), element, size);
+                assert!(found.is_empty(), "{found:?}");
+            }
+        }
+        assert!(!boss_corners(None, element, 5.0).is_empty());
+    }
+}
+
+/// Faces are numbered within their part, so another part in the project (here round, with
+/// the same face numbers) must not matter.
+#[test]
+fn another_part_in_the_project_changes_nothing() {
+    let _g = alone();
+    let mut prep = prepare(&l_part(None, false, true)).unwrap();
+    let mut mesh = settings(ElementOrder::Quadratic, None, 1.0, 3);
+    if let Some(a) = &mut mesh.adaptive {
+        a.max_nodes = 40_000;
+    }
+    prep.set_mesh_settings(mesh).unwrap();
+    let mut s = Session::new(prep.project().clone());
+    let study = s.project().studies[0].id;
+    let control = RunControl::new();
+    let solve = |p: &simplesim_core::Project| {
+        simplesim_solver::adaptive::run(p, study, &GmshMesher, &control).unwrap()
+    };
+    let alone = solve(s.project());
+    let Geometry::Built(solid) = boss(Some(1.0)).geometry else {
+        unreachable!()
+    };
+    let bytes = simplesim_mesh::build_step(&solid).unwrap();
+    let other = simplesim_mesh::import_cad("other.step", &bytes).unwrap();
+    s.apply(Command::AddPart {
+        name: "Other".into(),
+        step: simplesim_core::StepFile::new("other.step", bytes),
+        faces: other.faces,
+        edges: other.edges,
+    })
+    .unwrap();
+    let both = solve(s.project());
+    assert_eq!(alone.stress, both.stress);
+    let (a, b) = (outcome(&alone), outcome(&both));
+    assert!(!a.sharp_corners.is_empty());
+    assert_eq!(a.sharp_corners, b.sharp_corners);
+    assert_eq!((&a.stop, &a.left_out), (&b.stop, &b.left_out));
 }

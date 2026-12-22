@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::design_table::number_text;
 use crate::ids::{EdgeId, PartEdgeId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Section};
 use crate::run::{FeMesh, Point, RunControl};
@@ -98,10 +99,10 @@ pub enum AdaptiveStop {
     PassLimit,
     /// A finer mesh would have more nodes than the limit.
     NodeLimit,
-    /// A finer mesh is not possible or does not lower the error any more; the text says why.
+    /// A finer mesh is not possible or does not lower the error any more.
     NoImprovement {
-        /// One plain-English sentence.
-        why: String,
+        /// Why not.
+        why: NoGain,
     },
     /// A later pass could not be meshed or solved; the results are those of the pass before.
     PassFailed {
@@ -110,6 +111,42 @@ pub enum AdaptiveStop {
         /// Its message.
         why: String,
     },
+}
+
+/// Why another pass would not help.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NoGain {
+    /// The error of the result could not be estimated.
+    NoEstimate,
+    /// Two finer meshes in a row did not lower the estimated error.
+    ErrorStays,
+    /// No area is left that a finer mesh would improve.
+    NothingLeft,
+    /// The smallest element size of the mesh settings (mm) does not allow a finer mesh.
+    SmallestSize(f64),
+}
+
+impl NoGain {
+    fn is_size(self) -> bool {
+        matches!(self, NoGain::SmallestSize(_))
+    }
+
+    /// One plain-English sentence, with a size in `units`; it starts with a small letter.
+    pub fn text(self, units: DisplayUnits) -> String {
+        match self {
+            NoGain::NoEstimate => "the error of this result could not be estimated.".into(),
+            NoGain::ErrorStays => {
+                "two finer meshes in a row did not lower the estimated error.".into()
+            }
+            NoGain::NothingLeft => "no area is left that a finer mesh would improve.".into(),
+            NoGain::SmallestSize(size) => format!(
+                "the smallest element size in the mesh settings ({} {}) does not allow the \
+                 finer mesh that some areas need.",
+                number_text(units.to_display(Quantity::Length, size)),
+                units.unit_label(Quantity::Length)
+            ),
+        }
+    }
 }
 
 /// What makes a place a sharp corner.
@@ -249,9 +286,9 @@ pub struct AdaptiveOutcome {
     /// The elements of the last mesh left out of the target error (indices into `tets` or
     /// `tris`), in order.
     pub left_out: Vec<usize>,
-    /// Other plain-English notes (for example that the smallest element size of the mesh
-    /// settings held the refinement back).
-    pub notes: Vec<String>,
+    /// The smallest element size of the mesh settings (mm), when it held the refinement
+    /// back in some areas.
+    pub held_by_min_size: Option<f64>,
 }
 
 impl AdaptiveOutcome {
@@ -277,7 +314,7 @@ impl AdaptiveOutcome {
     }
 
     /// Why it stopped, as one or two plain-English sentences with the numbers.
-    pub fn stop_text(&self) -> String {
+    pub fn stop_text(&self, units: DisplayUnits) -> String {
         let passes = match self.passes.len() {
             1 => "1 pass".to_string(),
             n => format!("{n} passes"),
@@ -301,7 +338,7 @@ impl AdaptiveOutcome {
                 self.settings.max_nodes
             ),
             AdaptiveStop::NoImprovement { why } => {
-                format!("Stopped after {passes}: {why} {missed}")
+                format!("Stopped after {passes}: {} {missed}", why.text(units))
             }
             AdaptiveStop::PassFailed { pass, why } => format!(
                 "Pass {pass} did not finish ({}), so these are the results of pass {}. {missed}",
@@ -344,11 +381,22 @@ impl AdaptiveOutcome {
     /// Everything the user must be told, one entry each: why it stopped, the sharp corners,
     /// what was left out, the error at the highest stress and the other notes.
     pub fn messages(&self, units: DisplayUnits) -> Vec<String> {
-        let mut out = vec![self.stop_text()];
-        out.extend(self.sharp_corners.iter().map(|c| c.message(units)));
+        let mut out = vec![self.stop_text(units)];
+        for c in &self.sharp_corners {
+            // Two places so near each other that their positions read the same.
+            let text = c.message(units);
+            if !out.contains(&text) {
+                out.push(text);
+            }
+        }
         out.extend(self.left_out_text());
         out.extend(self.peak_warning());
-        out.extend(self.notes.iter().cloned());
+        let already = matches!(self.stop, AdaptiveStop::NoImprovement { why } if why.is_size());
+        if let Some(size) = self.held_by_min_size.filter(|_| !already) {
+            let mut text = NoGain::SmallestSize(size).text(units);
+            text.replace_range(..1, "T");
+            out.push(text);
+        }
         out
     }
 }
@@ -400,13 +448,13 @@ mod tests {
             stop,
             sharp_corners: Vec::new(),
             left_out: Vec::new(),
-            notes: Vec::new(),
+            held_by_min_size: None,
         }
     }
 
     #[test]
     fn the_stop_text_names_the_rule_and_the_numbers() {
-        let t = outcome(AdaptiveStop::NodeLimit).stop_text();
+        let t = outcome(AdaptiveStop::NodeLimit).stop_text(DisplayUnits::MmNMpa);
         assert_eq!(
             t,
             "Stopped after 2 passes at the limit of 300000 nodes. The estimated overall error \
@@ -416,7 +464,7 @@ mod tests {
             pass: 3,
             why: "Not enough memory.".into(),
         })
-        .stop_text();
+        .stop_text(DisplayUnits::MmNMpa);
         assert!(
             t.starts_with(
                 "Pass 3 did not finish (Not enough memory), so these are the results of pass 2."
@@ -426,10 +474,47 @@ mod tests {
         let mut o = outcome(AdaptiveStop::TargetReached);
         o.passes = vec![pass(1, 4.0)];
         assert_eq!(
-            o.stop_text(),
+            o.stop_text(DisplayUnits::MmNMpa),
             "Target reached after 1 pass: the estimated overall error is 4.0 % (target 5 %)."
         );
         assert_eq!(o.messages(DisplayUnits::MmNMpa).len(), 1);
+    }
+
+    #[test]
+    fn the_smallest_element_size_is_in_display_units_and_said_once() {
+        let mut o = outcome(AdaptiveStop::PassLimit);
+        o.held_by_min_size = Some(2.54);
+        let last = |o: &AdaptiveOutcome, units| o.messages(units).pop().unwrap();
+        assert_eq!(
+            last(&o, DisplayUnits::MmNMpa),
+            "The smallest element size in the mesh settings (2.54 mm) does not allow the \
+             finer mesh that some areas need."
+        );
+        assert!(last(&o, DisplayUnits::Ips).contains("(0.1 in)"));
+        o.stop = AdaptiveStop::NoImprovement {
+            why: NoGain::SmallestSize(2.54),
+        };
+        assert!(o.stop_text(DisplayUnits::Ips).starts_with(
+            "Stopped after 2 passes: the smallest element size in the mesh settings (0.1 in)"
+        ));
+        assert_eq!(o.messages(DisplayUnits::Ips).len(), 1);
+    }
+
+    #[test]
+    fn corners_whose_messages_read_the_same_are_said_once() {
+        let mut o = outcome(AdaptiveStop::TargetReached);
+        for x in [20.0, 20.001] {
+            o.sharp_corners.push(SharpCorner {
+                kind: SharpKind::FixtureBorder,
+                evidence: SharpEvidence::Passes { rate: 0.2 },
+                position: [x, 0.0, 0.0],
+                pieces: Vec::new(),
+                radius: 0.5,
+                part_edges: Vec::new(),
+                edges: Vec::new(),
+            });
+        }
+        assert_eq!(o.messages(DisplayUnits::MmNMpa).len(), 2);
     }
 
     #[test]

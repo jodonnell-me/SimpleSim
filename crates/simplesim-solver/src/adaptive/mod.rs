@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use simplesim_core::adaptive::{
-    AdaptiveOutcome, AdaptivePass, AdaptiveStop, SizeField, StudyMesher,
+    AdaptiveOutcome, AdaptivePass, AdaptiveStop, NoGain, SizeField, StudyMesher,
 };
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults, Stage, bounds_of};
@@ -118,7 +118,7 @@ fn run_adaptive(
     let mut passes: Vec<AdaptivePass> = Vec::new();
     let mut traces: Vec<sharp::Trace> = Vec::new();
     let mut zones: Vec<sharp::Zone> = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
+    let mut held_by_min_size = None;
     let mut fitted_to_limit = false;
     let mut left_out;
     let stop = loop {
@@ -128,7 +128,7 @@ fn run_adaptive(
         let Some(est) = results.error_estimate.as_ref() else {
             left_out = Vec::new();
             break AdaptiveStop::NoImprovement {
-                why: "the error of this result could not be estimated.".into(),
+                why: NoGain::NoEstimate,
             };
         };
         let diagonal = bounds_of(&mesh.nodes).map_or(0.0, |(a, b)| sizes::distance(a, b));
@@ -168,7 +168,7 @@ fn run_adaptive(
             && c.error_percent > NO_BETTER * b.error_percent
         {
             break AdaptiveStop::NoImprovement {
-                why: "two finer meshes in a row did not lower the estimated error.".into(),
+                why: NoGain::ErrorStays,
             };
         }
         let plan = sizes::plan(
@@ -183,35 +183,19 @@ fn run_adaptive(
         );
         let Some(plan) = plan else {
             break AdaptiveStop::NoImprovement {
-                why: "no area is left that a finer mesh would improve.".into(),
+                why: NoGain::NothingLeft,
             };
         };
-        let min_size_text = mesh_settings.min_size.map(|m| {
-            format!(
-                "the smallest element size in the mesh settings ({m} mm) does not allow the \
-                 finer mesh that some areas need."
-            )
-        });
+        let too_small = mesh_settings.min_size.filter(|_| plan.held_by_min_size);
         if plan.error_ratio > NO_BETTER && plan.limited_by_nodes {
             break AdaptiveStop::NodeLimit;
         }
         if plan.error_ratio > NO_BETTER {
             break AdaptiveStop::NoImprovement {
-                why: match min_size_text {
-                    Some(t) if plan.held_by_min_size => t,
-                    _ => "no area is left that a finer mesh would improve.".into(),
-                },
+                why: too_small.map_or(NoGain::NothingLeft, NoGain::SmallestSize),
             };
         }
-        if plan.held_by_min_size
-            && let Some(t) = min_size_text
-        {
-            let mut t = t;
-            t.replace_range(..1, "T");
-            if !notes.contains(&t) {
-                notes.push(t);
-            }
-        }
+        held_by_min_size = held_by_min_size.or(too_small);
         fitted_to_limit = plan.limited_by_nodes;
 
         // The next pass.
@@ -270,6 +254,7 @@ fn run_adaptive(
             last.max_von_mises_elsewhere_at,
         ));
     }
+    let sharp_corners = sharp::merged(sharp_corners);
     control.update(|p| {
         p.stage = Stage::Done;
         p.fraction = 1.0;
@@ -284,7 +269,7 @@ fn run_adaptive(
             .enumerate()
             .filter_map(|(e, &out)| out.then_some(e))
             .collect(),
-        notes,
+        held_by_min_size,
     }));
     Ok(results)
 }

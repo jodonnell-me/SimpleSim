@@ -79,6 +79,15 @@ pub enum Solid {
     /// cut by a tool with the part inside the tool, and the face keeps the tool's outline
     /// as an edge, so a load can be put on the patch alone.
     Join(Box<Solid>, Box<Solid>),
+    /// The solid with one edge rounded (a fillet).
+    Fillet {
+        /// The solid.
+        of: Box<Solid>,
+        /// A point on the edge (mm): the nearest edge is rounded.
+        edge: [f64; 3],
+        /// Radius (mm).
+        radius: f64,
+    },
 }
 
 impl Solid {
@@ -144,6 +153,15 @@ impl Solid {
         Solid::Join(Box::new(self), Box::new(other))
     }
 
+    /// This solid with the edge through the point `edge` rounded.
+    pub fn fillet(self, edge: [f64; 3], radius: f64) -> Solid {
+        Solid::Fillet {
+            of: Box::new(self),
+            edge,
+            radius,
+        }
+    }
+
     /// This solid with the part of its surface inside `tool` split off as faces of their
     /// own (an "imprint"; the shape is unchanged). A load or support can then be put on
     /// just that patch. The tool must cut right through the wall where the patch is.
@@ -197,7 +215,33 @@ fn add(s: &mut Session, solid: &Solid) -> Result<i32, MeshError> {
         Solid::Fuse(a, b) => boolean(s, 1, a, b),
         Solid::Intersect(a, b) => boolean(s, 2, a, b),
         Solid::Join(a, b) => join(s, a, b),
+        Solid::Fillet { of, edge, radius } => {
+            let volume = add(s, of)?;
+            s.occ_synchronize()?;
+            let curve = nearest_curve(s, volume, *edge)?;
+            s.occ_fillet(volume, &[curve], *radius)
+        }
     }
+}
+
+/// The edge of `volume` that comes nearest to `p`, from points along each edge.
+fn nearest_curve(s: &mut Session, volume: i32, p: [f64; 3]) -> Result<i32, MeshError> {
+    const POINTS: usize = 64;
+    let mut best: Option<(f64, i32)> = None;
+    for c in crate::import::solid_curves(s, volume)? {
+        let (a, b) = s.curve_bounds(c)?;
+        let t: Vec<f64> = (0..=POINTS)
+            .map(|i| a + (b - a) * i as f64 / POINTS as f64)
+            .collect();
+        for q in s.curve_points(c, &t)? {
+            let d = (0..3).map(|i| (q[i] - p[i]).powi(2)).sum::<f64>();
+            if best.is_none_or(|(least, _)| d < least) {
+                best = Some((d, c));
+            }
+        }
+    }
+    best.map(|b| b.1)
+        .ok_or_else(|| MeshError::Input("The solid has no edges to round.".into()))
 }
 
 /// A fuse that keeps the seam faces. By default Gmsh merges faces of a fuse that lie on
@@ -305,6 +349,12 @@ fn check_dimensions(solid: &Solid) -> Result<(), MeshError> {
                 || *sections < 2
             {
                 return bad("twisted bar");
+            }
+        }
+        Solid::Fillet { of, edge, radius } => {
+            check_dimensions(of)?;
+            if !finite(edge) || !positive(*radius) {
+                return bad("rounding");
             }
         }
         Solid::Cut(a, b) | Solid::Fuse(a, b) | Solid::Intersect(a, b) | Solid::Join(a, b) => {

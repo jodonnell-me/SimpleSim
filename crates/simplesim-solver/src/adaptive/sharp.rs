@@ -15,11 +15,11 @@
 //! 1. *Shape:* the place is an edge of the part (a corner of the 2D shape) where the
 //!    material turns by more than 180°, or the border of a fixture where one side is held
 //!    and the other free in a way that has a singular solution, or an edge that a fixture
-//!    holds by itself. The angle is measured on the mesh as the sum of the angles of the
-//!    elements round the edge; [`FACET_SHARE`] of the bend of the neighbouring mesh facets
-//!    (and of the CAD face's radius) is taken off, so that a rounding made of flat facets does
-//!    not look like a corner. In
-//!    3D the place is the whole line, not a point. A hole or a rounding has no such edge.
+//!    holds by itself. The angle is that of the CAD shape, which the mesher reads
+//!    ([`simplesim_core::run::CadAngles`]), not that of the mesh: a rounding made of one flat
+//!    facet looks like a corner in the mesh, but its CAD faces meet at 180°. Where the CAD
+//!    angle is not known, nothing is reported. In 3D the place is the whole line, not a
+//!    point. A hole or a rounding has no such edge.
 //! 2. *Rising stress:* between two passes with elements there at least [`REFINED`] times
 //!    smaller, ln(σ₂/σ₁) / ln(h₁/h₂) is at least [`RATE`]. For an inside corner one such
 //!    comparison is enough, because the shape alone proves that the exact stress has no
@@ -36,18 +36,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use simplesim_core::adaptive::{SharpCorner, SharpEvidence, SharpKind};
 use simplesim_core::error_estimate::ErrorEstimate;
-use simplesim_core::run::{FeMesh, Point, TET_EDGES};
-use simplesim_core::{
-    EdgeId, EdgeKind, FaceId, FaceKind, FixtureKind, Movement, PartEdgeId, Project, Study, Target,
-    Vec3,
-};
+use simplesim_core::run::{FeMesh, Point};
+use simplesim_core::{EdgeId, FaceId, FixtureKind, Movement, PartEdgeId, Project, Study, Target};
 
 use super::sizes::{corners, distance};
 
-/// Share of the neighbouring facets' bend taken off a measured angle.
-const FACET_SHARE: f64 = 0.75;
-/// The bend (degrees) taken for a curved face of which one triangle is all there is.
-const UNKNOWN_BEND: f64 = 180.0;
 /// Material angle (degrees) from which an edge is an inside corner.
 const INSIDE_ANGLE: f64 = 190.0;
 /// Material angle from which the border of a face held in every direction is singular. For
@@ -84,68 +77,20 @@ enum Hold {
     Held,
 }
 
-/// What the fixtures of a study hold, and which of its faces and edges are round.
+/// What the fixtures of a study hold.
 #[derive(Debug, Default)]
 pub(crate) struct Held {
     faces: BTreeMap<FaceId, Hold>,
     edges: BTreeMap<EdgeId, Hold>,
     part_edges: BTreeSet<PartEdgeId>,
-    curved: BTreeMap<FaceId, Round>,
-    arcs: BTreeMap<EdgeId, f64>,
-}
-
-/// A face that is not flat.
-#[derive(Debug, Clone, Copy)]
-enum Round {
-    /// A cylinder of this radius along this direction (unit vector).
-    Cylinder(f64, Point),
-    /// A ball of this radius.
-    Ball(f64),
-    /// Any other shape.
-    Other,
-}
-
-/// The turn (degrees) of a circle of `radius` over a chord.
-fn turn(chord: f64, radius: f64) -> f64 {
-    2.0 * (chord / (2.0 * radius)).clamp(0.0, 1.0).asin().to_degrees()
-}
-
-/// The radius of the circle through three points; `None` when they lie on a line.
-fn circle(a: Point, b: Point, c: Point) -> Option<f64> {
-    let (u, v, w) = (sub(b, a), sub(c, b), sub(c, a));
-    let n = cross(u, w);
-    let twice_area = dot(n, n).sqrt();
-    let r = (dot(u, u) * dot(v, v) * dot(w, w)).sqrt() / (2.0 * twice_area);
-    (r > 0.0 && r.is_finite()).then_some(r)
 }
 
 impl Held {
     /// Reads the unsuppressed fixtures of `study`. Springs are left out: they do not force
-    /// a movement, so their border has no such corner.
+    /// a movement, so their border has no such corner. Faces and edges are numbered within
+    /// their part or section, so only those of this study's own are read.
     pub(crate) fn of(project: &Project, study: &Study) -> Held {
         let mut out = Held::default();
-        let xyz = |v: &Vec3| [v.x, v.y, v.z];
-        for f in project.parts.iter().flat_map(|p| p.faces.iter()) {
-            let round = match (f.kind, f.radius, &f.axis) {
-                (FaceKind::Plane, ..) => continue,
-                (FaceKind::Cylinder, Some(r), Some(a)) if r > 0.0 => {
-                    let d = xyz(&a.direction);
-                    let l = dot(d, d).sqrt().max(f64::MIN_POSITIVE);
-                    Round::Cylinder(r, d.map(|v| v / l))
-                }
-                (FaceKind::Sphere, Some(r), _) if r > 0.0 => Round::Ball(r),
-                _ => Round::Other,
-            };
-            out.curved.insert(f.id, round);
-        }
-        let section = study.section.and_then(|id| project.section(id));
-        for e in section.iter().flat_map(|s| s.edges.iter()) {
-            if e.kind == EdgeKind::Arc
-                && let Some(r) = circle(xyz(&e.start), xyz(&e.midpoint), xyz(&e.end))
-            {
-                out.arcs.insert(e.id, r);
-            }
-        }
         let Some(cell) = project.fixture_cell(study.fixture_cell) else {
             return out;
         };
@@ -153,35 +98,29 @@ impl Held {
             let Some(hold) = hold_of(&f.kind, study.dimension.is_2d()) else {
                 continue;
             };
-            let (faces, edges) = match &f.target {
-                Target::Faces { faces, .. } => (faces.clone(), Vec::new()),
-                Target::FaceGroup { group } => (
-                    project
-                        .face_group(*group)
-                        .map(|g| g.faces.clone())
-                        .unwrap_or_default(),
-                    Vec::new(),
-                ),
-                Target::Edges { edges, .. } => (Vec::new(), edges.clone()),
-                Target::EdgeGroup { group } => (
-                    Vec::new(),
-                    project
-                        .edge_group(*group)
-                        .map(|g| g.edges.clone())
-                        .unwrap_or_default(),
-                ),
-                Target::PartEdges { edges, .. } => {
+            let (faces, edges): (&[FaceId], &[EdgeId]) = match &f.target {
+                Target::Faces { part, faces } if Some(*part) == study.part => (faces, &[]),
+                Target::FaceGroup { group } => match project.face_group(*group) {
+                    Some(g) if Some(g.part) == study.part => (&g.faces, &[]),
+                    _ => continue,
+                },
+                Target::Edges { section, edges } if Some(*section) == study.section => (&[], edges),
+                Target::EdgeGroup { group } => match project.edge_group(*group) {
+                    Some(g) if Some(g.section) == study.section => (&[], &g.edges),
+                    _ => continue,
+                },
+                Target::PartEdges { part, edges } if Some(*part) == study.part => {
                     out.part_edges.extend(edges.iter().copied());
                     continue;
                 }
-                Target::Body => continue,
+                _ => continue,
             };
             for id in faces {
-                let h = out.faces.entry(id).or_insert(hold);
+                let h = out.faces.entry(*id).or_insert(hold);
                 *h = (*h).max(hold);
             }
             for id in edges {
-                let h = out.edges.entry(id).or_insert(hold);
+                let h = out.edges.entry(*id).or_insert(hold);
                 *h = (*h).max(hold);
             }
         }
@@ -254,35 +193,17 @@ fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// The angle between two directions (degrees); 0 when one has no length.
-fn angle(a: Point, b: Point) -> f64 {
-    let l = (dot(a, a) * dot(b, b)).sqrt();
-    if l > 0.0 {
-        (dot(a, b) / l).clamp(-1.0, 1.0).acos().to_degrees()
-    } else {
-        0.0
-    }
-}
-
-fn cross(a: Point, b: Point) -> Point {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 fn pair(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
-/// Whether the border between two sides held as `a` and `b` is singular at `angle` (the
-/// measured material angle) with `less` the angle after the facet correction.
-fn border_is_singular(a: Option<Hold>, b: Option<Hold>, angle: f64, less: f64) -> bool {
+/// Whether the border between two sides held as `a` and `b` is singular at this angle of the
+/// material.
+fn border_is_singular(a: Option<Hold>, b: Option<Hold>, angle: f64) -> bool {
     match (a.max(b), a.min(b)) {
         (Some(Hold::Held), None) => angle >= HELD_ANGLE,
         (Some(Hold::Slides), None) | (Some(Hold::Held), Some(Hold::Slides)) => {
-            less >= SLIDING_ANGLE
+            angle >= SLIDING_ANGLE
         }
         _ => false,
     }
@@ -355,103 +276,43 @@ pub(crate) fn trace(
     out
 }
 
-/// A boundary triangle and its CAD face.
-type FaceTri = (FaceId, [usize; 3]);
-
 type Found = Vec<(Key, SharpKind, [usize; 2])>;
 
 /// 3D: the pieces of CAD edges that are inside corners, fixture borders or held edges.
 fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
-    let mut angles: HashMap<(usize, usize), f64> = HashMap::new();
+    // The CAD faces at each piece.
+    let mut sides: HashMap<(usize, usize), Vec<FaceId>> = HashMap::new();
     for &[a, b] in mesh.edge_lines.values().flatten() {
-        angles.insert(pair(a, b), 0.0);
+        sides.insert(pair(a, b), Vec::new());
     }
-    for t in &mesh.tets {
-        for (k, &[i, j]) in TET_EDGES.iter().enumerate() {
-            let Some(sum) = angles.get_mut(&pair(t[i], t[j])) else {
-                continue;
-            };
-            // The other two corners: the opposite edge of the tetrahedron.
-            let [m, n] = [[2, 3], [0, 3], [1, 3], [1, 2], [0, 2], [0, 1]][k];
-            let along = sub(mesh.nodes[t[j]], mesh.nodes[t[i]]);
-            let l2 = dot(along, along);
-            let across = |v: usize| {
-                let d = sub(mesh.nodes[t[v]], mesh.nodes[t[i]]);
-                let f = if l2 > 0.0 { dot(d, along) / l2 } else { 0.0 };
-                [
-                    d[0] - f * along[0],
-                    d[1] - f * along[1],
-                    d[2] - f * along[2],
-                ]
-            };
-            *sum += angle(across(m), across(n));
-        }
-    }
-    // The boundary triangles on every link of the surface mesh.
-    let mut sides: HashMap<(usize, usize), Vec<FaceTri>> = HashMap::new();
     for (&face, tris) in &mesh.face_tris {
         for t in tris {
             for [i, j] in [[0, 1], [1, 2], [2, 0]] {
-                sides.entry(pair(t[i], t[j])).or_default().push((face, *t));
-            }
-        }
-    }
-    let normal = |t: &[usize; 3]| {
-        cross(
-            sub(mesh.nodes[t[1]], mesh.nodes[t[0]]),
-            sub(mesh.nodes[t[2]], mesh.nodes[t[0]]),
-        )
-    };
-    // The bend from a triangle to its neighbours in the same face.
-    let bend = |face: FaceId, t: &[usize; 3]| -> f64 {
-        let n = normal(t);
-        let mut most: f64 = 0.0;
-        let mut alone = true;
-        for [i, j] in [[0, 1], [1, 2], [2, 0]] {
-            for (f, other) in sides.get(&pair(t[i], t[j])).into_iter().flatten() {
-                if *f == face && other != t {
-                    most = most.max(angle(n, normal(other)));
-                    alone = false;
+                if let Some(v) = sides.get_mut(&pair(t[i], t[j])) {
+                    v.push(face);
                 }
             }
         }
-        // One or two triangles over a round face do not show its turn: ask the CAD shape.
-        let sides = [[0, 1], [1, 2], [2, 0]].map(|[i, j]| sub(mesh.nodes[t[j]], mesh.nodes[t[i]]));
-        let longest = |s: [Point; 3]| s.iter().map(|d| dot(*d, *d).sqrt()).fold(0.0, f64::max);
-        match held.curved.get(&face) {
-            None => most,
-            Some(Round::Ball(r)) => most.max(turn(longest(sides), *r)),
-            Some(Round::Cylinder(r, axis)) => {
-                most.max(turn(longest(sides.map(|d| cross(d, *axis))), *r))
-            }
-            Some(Round::Other) if alone => UNKNOWN_BEND,
-            Some(Round::Other) => most,
-        }
-    };
+    }
     let mut out = Vec::new();
     for (&edge, pieces) in &mesh.edge_lines {
-        for &[a, b] in pieces {
+        let angles = mesh.cad_angles.lines.get(&edge);
+        for (i, &[a, b]) in pieces.iter().enumerate() {
             let key = Key::Line(edge);
             if held.part_edges.contains(&edge) {
                 out.push((key, SharpKind::HeldEdge, [a, b]));
                 continue;
             }
-            let link = pair(a, b);
-            let Some([(fa, ta), (fb, tb)]) = sides.get(&link).map(Vec::as_slice) else {
+            let (Some(angle), Some(&[fa, fb])) = (
+                angles.and_then(|v| v.get(i).copied().flatten()),
+                sides.get(&pair(a, b)).map(Vec::as_slice),
+            ) else {
                 continue;
             };
-            let full = angles.get(&link).copied().unwrap_or(0.0);
-            let less = full - FACET_SHARE * (bend(*fa, ta) + bend(*fb, tb));
-            if less >= INSIDE_ANGLE {
+            let hold = |f: FaceId| held.faces.get(&f).copied();
+            if angle >= INSIDE_ANGLE {
                 out.push((key, SharpKind::InsideCorner, [a, b]));
-            } else if fa != fb
-                && border_is_singular(
-                    held.faces.get(fa).copied(),
-                    held.faces.get(fb).copied(),
-                    full,
-                    less,
-                )
-            {
+            } else if border_is_singular(hold(fa), hold(fb), angle) {
                 out.push((key, SharpKind::FixtureBorder, [a, b]));
             }
         }
@@ -463,67 +324,29 @@ fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
 /// borders. A corner on the axis of an axisymmetric study is a point of the full shape,
 /// not a ring, and is not looked at.
 fn corners_2d(mesh: &FeMesh, held: &Held) -> Found {
-    let mut at: BTreeMap<usize, Vec<(EdgeId, usize)>> = BTreeMap::new();
+    let mut at: BTreeMap<usize, BTreeSet<EdgeId>> = BTreeMap::new();
     for (&edge, segs) in &mesh.edge_segs {
-        for &[a, b] in segs {
-            at.entry(a).or_default().push((edge, b));
-            at.entry(b).or_default().push((edge, a));
-        }
-    }
-    let mut angles: HashMap<usize, f64> = at
-        .iter()
-        .filter(|(_, v)| matches!(v.as_slice(), [(a, _), (b, _)] if a != b))
-        .map(|(&n, _)| (n, 0.0))
-        .collect();
-    for t in &mesh.tris {
-        for i in 0..3 {
-            if let Some(sum) = angles.get_mut(&t[i]) {
-                let (o, p, q) = (
-                    mesh.nodes[t[i]],
-                    mesh.nodes[t[(i + 1) % 3]],
-                    mesh.nodes[t[(i + 2) % 3]],
-                );
-                *sum += angle(sub(p, o), sub(q, o));
+        for &n in segs.iter().flatten() {
+            if mesh.cad_angles.corners.contains_key(&n) {
+                at.entry(n).or_default().insert(edge);
             }
         }
     }
     let mut out = Vec::new();
-    for (&node, ends) in &at {
-        let (Some(&full), [(ea, na), (eb, nb)]) = (angles.get(&node), ends.as_slice()) else {
+    for (node, edges) in at {
+        let edges: Vec<EdgeId> = edges.into_iter().collect();
+        let (Some(&angle), &[ea, eb]) = (mesh.cad_angles.corners.get(&node), edges.as_slice())
+        else {
             continue;
         };
-        // The bend to the next piece of the same edge.
-        let bend = |edge: EdgeId, next: usize| -> f64 {
-            at.get(&next)
-                .into_iter()
-                .flatten()
-                .filter(|(e, n)| *e == edge && *n != node)
-                .map(|(_, n)| {
-                    angle(
-                        sub(mesh.nodes[next], mesh.nodes[node]),
-                        sub(mesh.nodes[*n], mesh.nodes[next]),
-                    )
-                })
-                .fold(0.0, f64::max)
-                .max(held.arcs.get(&edge).map_or(0.0, |&r| {
-                    turn(distance(mesh.nodes[node], mesh.nodes[next]), r)
-                }))
-        };
-        let less = full - FACET_SHARE * (bend(*ea, *na) + bend(*eb, *nb));
-        let kind = if less >= INSIDE_ANGLE {
+        let hold = |e: EdgeId| held.edges.get(&e).copied();
+        let kind = if angle >= INSIDE_ANGLE {
             SharpKind::InsideCorner
-        } else if border_is_singular(
-            held.edges.get(ea).copied(),
-            held.edges.get(eb).copied(),
-            full,
-            less,
-        ) {
+        } else if border_is_singular(hold(ea), hold(eb), angle) {
             SharpKind::FixtureBorder
         } else {
             continue;
         };
-        let mut edges = vec![*ea, *eb];
-        edges.sort();
         out.push((Key::Corner(edges), kind, [node, node]));
     }
     out
@@ -678,6 +501,32 @@ pub(crate) fn find(
     }
 }
 
+/// The findings with those of one kind that have their mark at the same node put
+/// together: the user sees one place where, for example, two held edges meet.
+pub(crate) fn merged(found: Vec<SharpCorner>) -> Vec<SharpCorner> {
+    fn join<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
+        for v in from {
+            if !into.contains(&v) {
+                into.push(v);
+            }
+        }
+    }
+    let mut out: Vec<SharpCorner> = Vec::new();
+    for c in found {
+        let same = |o: &&mut SharpCorner| o.kind == c.kind && o.position == c.position;
+        match out.iter_mut().find(same) {
+            Some(o) => {
+                o.radius = o.radius.max(c.radius);
+                join(&mut o.pieces, c.pieces);
+                join(&mut o.part_edges, c.part_edges);
+                join(&mut o.edges, c.edges);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
 /// Puts each corner's mark at the node with the highest stress on it now.
 pub(crate) fn move_marks(trace_now: &Trace, zones: &mut [Zone]) {
     for z in zones {
@@ -794,4 +643,33 @@ pub(crate) fn by_shape(
         }
     }
     None
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn findings_of_one_kind_at_one_node_become_one() {
+        let at = |kind, x: f64, edge: u32| SharpCorner {
+            kind,
+            evidence: SharpEvidence::Passes { rate: 0.2 },
+            position: [x, 0.0, 0.0],
+            pieces: vec![[[x, 0.0, 0.0], [x, f64::from(edge), 0.0]]],
+            radius: f64::from(edge),
+            part_edges: vec![PartEdgeId(edge)],
+            edges: Vec::new(),
+        };
+        let border = SharpKind::FixtureBorder;
+        let found = merged(vec![
+            at(border, 1.0, 1),
+            at(border, 1.0, 2),
+            at(border, 5.0, 3),
+            at(SharpKind::InsideCorner, 1.0, 4),
+        ]);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].part_edges, vec![PartEdgeId(1), PartEdgeId(2)]);
+        assert_eq!((found[0].pieces.len(), found[0].radius), (2, 2.0));
+    }
 }

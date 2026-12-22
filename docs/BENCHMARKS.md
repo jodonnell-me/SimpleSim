@@ -330,13 +330,18 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    stress and 3D, draft and high quality. Near a sharp 90° inside corner the exact stress
    rises as h^-0.4555 (Williams 1952, to be checked), at a rounding it settles. A place is
    reported when its shape allows such a stress **and** the passes show a rate of at least 0.1
-   with an error that does not fall as h^0.5.
+   with an error that does not fall as h^0.5. The shape is the angle between the CAD faces
+   (in 2D the CAD edges) themselves, not between mesh facets, so a rounding with one element
+   across it is still smooth (`crates/simplesim-mesh/tests/cad_angles.rs`: 90°, 270° and 180°
+   at plain, sharp and rounded junctions, ring-shaped and free-form fillets too).
 
    | Case | Result |
    |---|---|
    | Sharp, 2D / 3D | found in all four; rate 0.46 and 0.26 (Tri6, Tri3), 0.25 and 0.33 (Tet10, Tet4); 0.33–0.47 % of the volume left out |
    | Rounding 0.5 and 3 mm in 2D, 3 mm in 3D | not reported; the stress settles (3 mm: 161, 170 MPa in Tri6) |
    | Rounding 0.5 and 1 mm in 3D (nightly) | not reported |
+   | Boss (r 10, 20 mm high) on a 60 x 60 x 10 plate, 1 mm fillet, Tet10, 5 mm | not reported (up to the review of #328 it was, with rate 0.31); 0.5, 1 and 2 mm at 8 and 5 mm, Tet10 and Tet4: nightly, not reported |
+   | The same boss without a fillet | reported at the junction, rate 0.35 (Tet10, 8 mm) |
    | Fixed end face, 2D | both ends of the border found; rollers (cuts through symmetry) are not |
    | Fixture on a piece of a split face (3D) or edge (2D) | every new mesh keeps the piece; its border inside the flat side is reported |
    | First mesh already meets 5 % | the corner is named from its shape, nothing is left out |

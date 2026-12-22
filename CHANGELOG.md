@@ -15,6 +15,13 @@ All notable user-visible changes. Newest first.
   typed there is kept). The 3D view draws the new lines as you type. A "Split lines" folder
   below the part lists them (Edit, Rename, Delete, all undoable); it shows only when there is a
   split. Loads and supports that would be left without faces are named before you confirm.
+- **Coordinate systems in the 2D editors, component plots in more places (#332).** In
+  Advanced mode, a 2D force, force per area or prescribed displacement can follow a coordinate
+  system (one that lies flat on the shape). The Plot menu has "Component in a coordinate
+  system", and the report can include component plots, including radial and hoop ones.
+  Fixed: in an axisymmetric study, an "axial" movement typed in the window was saved as a
+  movement in Y. A value of 0 then held nothing, and any other value was refused at Run. It
+  is now saved as Z. Open such a support, tick axial again and click OK, then re-run.
 - **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
   spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
   error on a known-answer case); it is now within 5 % of the true error on those cases. The

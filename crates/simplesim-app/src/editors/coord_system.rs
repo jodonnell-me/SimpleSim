@@ -595,6 +595,14 @@ pub fn editor_systems(editor: &Editor) -> Vec<CsId> {
         Editor::Centrifugal(e) if e.axis == super::centrifugal::SpinChoice::System => {
             e.system.into_iter().collect()
         }
+        Editor::Edge(super::edges::EdgeEditor::Load(e)) => e
+            .force_system
+            .into_iter()
+            .chain(e.direction_system)
+            .collect(),
+        Editor::Edge(super::edges::EdgeEditor::FixtureKind(e)) => {
+            e.displacement.system.into_iter().collect()
+        }
         _ => Vec::new(),
     }
 }

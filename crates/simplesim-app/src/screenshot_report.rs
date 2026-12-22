@@ -9,7 +9,7 @@ use crate::app::SimpleSimApp;
 use crate::screenshot::{self, Image, Loaded};
 
 /// Picture size (pixels).
-const SIZE: [u32; 2] = [560, 560];
+const SIZE: [u32; 2] = [560, 640];
 
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, loaded: Loaded, _text: &str) -> Result<(), String> {
@@ -26,6 +26,22 @@ pub(crate) fn run(out: &Path, loaded: Loaded, _text: &str) -> Result<(), String>
     app.doc
         .apply(Command::SetReportSettings { settings })
         .map_err(|e| e.to_string())?;
+    if std::env::var_os("SIMPLESIM_COMPONENT").is_some() {
+        // With a component plot ticked: the example coordinate system is added.
+        app.settings.mode = crate::settings::UiMode::Advanced;
+        if app.doc.project().coordinate_systems.is_empty() {
+            crate::screenshot_editor::add_example_system(&mut app.doc)?;
+        }
+        let project = app.doc.project();
+        let component = crate::results::component::default_choice(project);
+        let mut settings = project.report.clone();
+        settings
+            .plots
+            .push(simplesim_core::ReportPlot::Component { component });
+        app.doc
+            .apply(Command::SetReportSettings { settings })
+            .map_err(|e| e.to_string())?;
+    }
     app.report.open = true;
     let (device, queue) = screenshot::headless_device()?;
     let mut image = Image {

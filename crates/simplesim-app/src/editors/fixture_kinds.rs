@@ -19,7 +19,8 @@ use simplesim_core::{
     FixtureId, FixtureKind, PartEdgeId, PartId, Project, Quantity, SectionId, Study, Target,
 };
 
-use super::edges::{direction_labels, edge_target_choice, edge_target_of};
+use super::edges::{edge_target_choice, edge_target_of};
+use super::plane_axes;
 use super::{Click, HelpArea, Verdict, fixture_names, header, input_text, next_name, value_of};
 use super::{face_group, part_edges};
 use crate::settings::UiMode;
@@ -159,8 +160,7 @@ pub fn round_problem(faces: &[&Face]) -> Option<String> {
 /// The ticks and values of a prescribed displacement, as typed (display units).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DisplacementFields {
-    /// The coordinate system the three directions follow (`None` = the global axes). Only
-    /// the editors on faces of a 3D part let the user choose one.
+    /// The coordinate system the directions follow (`None` = the global axes).
     pub system: Option<CsId>,
     /// Whether each direction is set (X or right / radial, Y or up / axial, Z).
     pub on: [bool; 3],
@@ -577,6 +577,9 @@ pub struct EdgeFixtureKindEditor {
     pub displacement: DisplacementFields,
     /// The stiffness entries (per area only).
     pub spring: SpringFields,
+    /// The stored movement had a value out of the plane of the shape, which holds nothing
+    /// (saved by an earlier version or typed outside the window). OK drops it.
+    pub out_of_plane: bool,
 }
 
 impl EdgeFixtureKindEditor {
@@ -592,23 +595,13 @@ impl EdgeFixtureKindEditor {
             group: None,
             displacement: DisplacementFields::default(),
             spring: SpringFields::default(),
+            out_of_plane: false,
         }
     }
 
     /// The editor for an existing Displacement or Elastic fixture on edges. `None` for
     /// other fixtures.
     pub fn edit(project: &Project, fixture: &Fixture) -> Option<Self> {
-        // A movement along a coordinate system is set in a 3D study's editor; opening it
-        // here would save it back along the global axes.
-        if matches!(
-            fixture.kind,
-            FixtureKind::Displacement {
-                system: Some(_),
-                ..
-            }
-        ) {
-            return None;
-        }
         let choice =
             FixtureChoice::from_kind(&fixture.kind).filter(|c| *c != FixtureChoice::Hinge)?;
         let (section, edges, group) = match &fixture.target {
@@ -630,10 +623,22 @@ impl EdgeFixtureKindEditor {
             group,
             displacement: DisplacementFields::default(),
             spring: SpringFields::default(),
+            out_of_plane: false,
         };
         match &fixture.kind {
-            FixtureKind::Displacement { x, y, z, .. } => {
-                editor.displacement = DisplacementFields::from_values(units, *x, *y, *z, None);
+            FixtureKind::Displacement { x, y, z, system } => {
+                // Box k shows the stored value of the direction it stands for. A system
+                // that is tilted (made outside the window) opens too; OK says why not.
+                let boxes = project
+                    .section(section)
+                    .and_then(|s| plane_axes::boxes(project, s, *system).ok())
+                    .unwrap_or([(0, 1.0), (1, 1.0)]);
+                let stored = [*x, *y, *z];
+                let shown = boxes.map(|(k, sign)| stored[k].map(|v| sign * v + 0.0));
+                editor.displacement =
+                    DisplacementFields::from_values(units, shown[0], shown[1], None, *system);
+                editor.out_of_plane =
+                    (0..3).any(|k| stored[k].is_some() && !boxes.iter().any(|b| b.0 == k));
             }
             FixtureKind::Elastic { stiffness_per_area } => {
                 editor.spring = SpringFields::from_value(units, *stiffness_per_area);
@@ -655,7 +660,26 @@ impl EdgeFixtureKindEditor {
         }
         let units = project.display_units;
         let kind = match self.choice {
-            FixtureChoice::Displacement => self.displacement.kind(units, 2)?,
+            FixtureChoice::Displacement => {
+                let FixtureKind::Displacement { x, y, .. } = self.displacement.kind(units, 2)?
+                else {
+                    return Err("Tick at least one direction to set a movement.".into());
+                };
+                let shape = project
+                    .section(section)
+                    .ok_or_else(|| "Pick the 2D shape for this study first.".to_owned())?;
+                let boxes = plane_axes::boxes(project, shape, self.displacement.system)?;
+                let mut stored = [None; 3];
+                for ((k, sign), value) in boxes.into_iter().zip([x, y]) {
+                    stored[k] = value.map(|v| sign * v + 0.0);
+                }
+                FixtureKind::Displacement {
+                    x: stored[0],
+                    y: stored[1],
+                    z: stored[2],
+                    system: self.displacement.system,
+                }
+            }
             FixtureChoice::Elastic => {
                 let mut spring = self.spring.clone();
                 spring.basis = SpringBasis::PerArea;
@@ -679,6 +703,7 @@ pub fn draw_edges(
     project: &Project,
     study: Option<&Study>,
     ui: &mut Ui,
+    mode: UiMode,
     verdict: &Verdict,
 ) -> Click {
     let click = header(ui, editor.choice.title(), verdict, HelpArea::Supports);
@@ -691,10 +716,25 @@ pub fn draw_edges(
     ui.add_space(4.0);
     match editor.choice {
         FixtureChoice::Displacement => {
+            super::coord_system::system_choice(
+                ui,
+                "edge_displacement_system",
+                mode,
+                project,
+                &mut editor.displacement.system,
+                "The two movements",
+            );
             let labels = match (study, editor.section.and_then(|id| project.section(id))) {
                 (Some(study), Some(section)) => {
-                    let [a, b] = direction_labels(&study.dimension, section);
-                    vec![format!("Displacement {a}"), format!("Displacement {b}")]
+                    let system = editor.displacement.system;
+                    let [a, b] = plane_axes::labels(project, &study.dimension, section, system);
+                    if system.is_some() {
+                        // The title says "displacement"; the shorter label keeps the
+                        // number box wide enough.
+                        vec![a, b]
+                    } else {
+                        vec![format!("Displacement {a}"), format!("Displacement {b}")]
+                    }
                 }
                 _ => vec![
                     "Displacement right".to_owned(),
@@ -702,6 +742,18 @@ pub fn draw_edges(
                 ],
             };
             draw_displacement(ui, &mut editor.displacement, &labels, units);
+            if editor.displacement.system.is_some() {
+                ui.label(egui::RichText::new(plane_axes::ANGLE_NOTE).weak());
+            }
+            if editor.out_of_plane {
+                ui.label(
+                    egui::RichText::new(
+                        "This support has a movement saved out of the plane of the shape, \
+                         which holds nothing. Tick the directions you want and click OK.",
+                    )
+                    .color(ui.visuals().warn_fg_color),
+                );
+            }
         }
         FixtureChoice::Elastic => draw_spring(ui, &mut editor.spring, units, None, false),
         FixtureChoice::Hinge => {
@@ -987,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn the_2d_edge_editor_refuses_a_movement_along_a_system_instead_of_dropping_it() {
+    fn the_2d_edge_editor_opens_a_movement_along_a_system_and_keeps_the_system() {
         let (doc, id) = doc_with_system();
         let fixture = Fixture {
             id: FixtureId(9_999),
@@ -1004,6 +1056,7 @@ mod tests {
             },
             suppressed: false,
         };
-        assert!(EdgeFixtureKindEditor::edit(doc.project(), &fixture).is_none());
+        let editor = EdgeFixtureKindEditor::edit(doc.project(), &fixture).unwrap();
+        assert_eq!(editor.displacement.system, Some(id));
     }
 }

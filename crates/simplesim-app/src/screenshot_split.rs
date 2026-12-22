@@ -15,10 +15,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use simplesim_core::split::EdgeEnd;
-use simplesim_core::{FaceId, FaceKind, PartId, Project};
+use simplesim_core::{EdgeId, FaceId, FaceKind, PartId, Project};
 
 use crate::app::SimpleSimApp;
-use crate::editors::section::{self, compute};
+use crate::editors::edges::{EdgeEditor, EdgeLoadEditor};
+use crate::editors::fixture_kinds::{EdgeFixtureKindEditor, FixtureChoice};
+use crate::editors::section::{self, Computed, compute};
 use crate::editors::split_line::{PlaneWay, Way};
 use crate::editors::{Editor, LoadChoice, LoadEditor, SplitLineEditor, SplitPointEditor};
 use crate::screenshot::{self, HEIGHT, Loaded, WIDTH};
@@ -210,29 +212,13 @@ fn write(out: &Path, image: &screenshot::Image) -> Result<(), String> {
 }
 
 fn point(out: &Path, mut app: SimpleSimApp, part: PartId) -> Result<(), String> {
-    if !app
+    let (shape, edge) = longest_edge(&app, part)?;
+    let project = app.doc.project();
+    let section = app
         .doc
         .active_study()
-        .is_some_and(|s| s.dimension.is_2d() && s.section.is_some())
-    {
-        return Err("The point picture needs a project whose study is 2D.".into());
-    }
-    let project = app.doc.project();
-    let data = project.part(part).ok_or("The part is gone.")?.clone();
-    let study = app.doc.active_study().ok_or("The file has no study.")?;
-    let request = section::display_request(project, study).ok_or("The study has no 2D shape.")?;
-    let shape = compute(&data, &request)?;
-    let section = study.section.ok_or("The study has no 2D shape.")?;
-    let edge = project
-        .section(section)
-        .and_then(|s| {
-            s.edges
-                .iter()
-                .filter(|e| e.kind == simplesim_core::EdgeKind::Line)
-                .max_by(|a, b| a.length.total_cmp(&b.length))
-        })
-        .ok_or("The shape has no straight edge.")?
-        .id;
+        .and_then(|s| s.section)
+        .ok_or("The study has no 2D shape.")?;
     let mut e = SplitPointEditor::new(project, section, Some(edge));
     e.from = EdgeEnd::End;
     e.amount = "30".into();
@@ -244,11 +230,94 @@ fn point(out: &Path, mut app: SimpleSimApp, part: PartId) -> Result<(), String> 
     };
     app.setup.editor = Some(editor);
 
+    flat(out, &mut app, &shape, &selected)
+}
+
+/// The 2D editors along a local system turned 30 degrees about Z: `force` or `movement`,
+/// on the longest straight edge of the file's 2D shape (`SIMPLESIM_EDITOR=edge-force-system`
+/// and `edge-movement-system`).
+pub(crate) fn edge_system(out: &Path, loaded: Loaded, which: &str) -> Result<(), String> {
+    let Loaded { doc, part } = loaded;
+    let (part_id, _) = part.ok_or("The picture needs a part.")?;
+    let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    app.settings.mode = crate::settings::UiMode::Advanced;
+    app.doc = doc;
+    let definition = simplesim_core::coords::CsDefinition::Typed {
+        origin: simplesim_core::Vec3::new(0.0, 0.0, 0.0),
+        angles_deg: [0.0, 0.0, 30.0],
+    };
+    let added = app
+        .doc
+        .apply(simplesim_core::Command::AddCoordinateSystem {
+            name: "Turned".into(),
+            definition,
+        })
+        .map_err(|e| e.to_string())?;
+    let system = added.created.first().map(|id| simplesim_core::CsId(*id));
+    let (shape, edge) = longest_edge(&app, part_id)?;
+    let project = app.doc.project();
+    let study = app.doc.active_study().ok_or("The file has no study.")?;
+    let editor = if which == "force" {
+        let mut e = EdgeLoadEditor::new(project, study, LoadChoice::Force);
+        e.edges.insert(edge);
+        e.force_system = system;
+        e.components = ["300".into(), "-120".into()];
+        EdgeEditor::Load(e)
+    } else {
+        let mut e = EdgeFixtureKindEditor::new(project, study, FixtureChoice::Displacement);
+        e.edges.insert(edge);
+        e.displacement.system = system;
+        e.displacement.on = [true, true, false];
+        e.displacement.text = ["0.02".into(), "0".into(), String::new()];
+        EdgeEditor::FixtureKind(e)
+    };
+    let command = editor
+        .verdict(project, study)?
+        .ok_or("The editor made no command.")?;
+    app.setup.editor = Some(Editor::Edge(editor));
+    // The item itself is added too, so that its symbol is drawn.
+    app.doc.apply(command).map_err(|e| e.to_string())?;
+    flat(out, &mut app, &shape, &BTreeSet::from([edge]))
+}
+
+/// The 2D shape of the file's study and its longest straight edge.
+fn longest_edge(app: &SimpleSimApp, part: PartId) -> Result<(Computed, EdgeId), String> {
+    let project = app.doc.project();
+    let data = project.part(part).ok_or("The part is gone.")?;
+    let study = app
+        .doc
+        .active_study()
+        .filter(|s| s.dimension.is_2d() && s.section.is_some())
+        .ok_or("The picture needs a project whose study is 2D.")?;
+    let request = section::display_request(project, study).ok_or("The study has no 2D shape.")?;
+    let shape = compute(data, &request)?;
+    let edge = study
+        .section
+        .and_then(|id| project.section(id))
+        .and_then(|s| {
+            s.edges
+                .iter()
+                .filter(|e| e.kind == simplesim_core::EdgeKind::Line)
+                .max_by(|a, b| a.length.total_cmp(&b.length))
+        })
+        .ok_or("The shape has no straight edge.")?
+        .id;
+    Ok((shape, edge))
+}
+
+/// The face-on view with the selected edges, the split point editor's marks, the symbols
+/// and the open editor at the left.
+fn flat(
+    out: &Path,
+    app: &mut SimpleSimApp,
+    shape: &Computed,
+    selected: &BTreeSet<EdgeId>,
+) -> Result<(), String> {
     let (device, queue) = screenshot::headless_device()?;
     let mut view = ViewState::new();
     view.flat = true;
     section2d::face_on(&mut view.camera, &shape.shape.frame);
-    if let Some((centre, radius)) = section2d::bounds(&shape) {
+    if let Some((centre, radius)) = section2d::bounds(shape) {
         // Room for the editor on the left.
         view.camera
             .fit(centre, radius * 1.5, WIDTH as f32 / HEIGHT as f32);
@@ -269,15 +338,19 @@ fn point(out: &Path, mut app: SimpleSimApp, part: PartId) -> Result<(), String> 
         let rect = egui::Rect::from_min_max(screen.min, screen.max);
         let marks = section2d::Marks {
             hover: None,
-            selected: Some(&selected),
+            selected: Some(selected),
             clear: false,
             preview: None,
         };
-        section2d::draw_flat(ui.painter(), &view.camera, rect, &shape, marks, false);
+        section2d::draw_flat(ui.painter(), &view.camera, rect, shape, marks, false);
+        let project = app.doc.project();
+        if let Some(study) = app.doc.active_study() {
+            section2d::draw_symbols(ui.painter(), &view.camera, rect, shape, project, study);
+        }
         if let Some(Editor::SplitPoint(e)) = &app.setup.editor {
             e.draw_marks(ui.painter(), &view.camera, rect, app.doc.project(), false);
         }
-        crate::layout::work_tree::overlay(&mut app, ui.ctx(), screen.min + ANCHOR);
+        crate::layout::work_tree::overlay(app, ui.ctx(), screen.min + ANCHOR);
     })?;
     write(out, &image)
 }

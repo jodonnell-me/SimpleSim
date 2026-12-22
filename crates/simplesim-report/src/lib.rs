@@ -20,6 +20,6 @@ pub mod model;
 pub mod pdf;
 pub mod text;
 
-pub use content::{Pictures, ReportInput, build, plot_name, plot_stats};
+pub use content::{Pictures, ReportInput, build, plot_name, plot_stats, plot_title};
 pub use model::{Document, Logo, Picture};
 pub use pdf::write_pdf;

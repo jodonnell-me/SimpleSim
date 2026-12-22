@@ -898,6 +898,14 @@ Cancel, with every piece of the split face picked). The plane cut takes several 
 other ways take one. 2D points default to 50 % from the "Start" end; the view labels Start and
 End. The folder is called "Split lines" in 2D studies too.
 
+**As built (#332; details chosen by Claude).** In Advanced mode the 2D force, force per area
+and prescribed-displacement editors have the "Coordinate system" drop-down of 0.9.2. The two
+boxes then are the two axes of the system that lie in the plane of the shape, each labelled
+with its angle from "right" on screen. A system tilted out of that plane is refused. The Plot
+menu has "Component in a coordinate system" (it shows the Results tab's choice), and in
+Advanced mode the Report window offers that choice as a picture; its name includes the system
+and the unit.
+
 ## Gravity
 Load ▾ → Gravity: straight down (−Z) at 1 g by default; ±X/±Y/±Z or "opposite to a picked
 face's normal"; size as a multiple of g.

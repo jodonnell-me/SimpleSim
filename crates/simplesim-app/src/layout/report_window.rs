@@ -53,6 +53,17 @@ pub fn offered(mode: UiMode) -> Vec<ReportPlot> {
     plots
 }
 
+/// In Advanced mode, the component plot chosen in the Results tab (or its starting
+/// choice), so it can be ticked. Not for axisymmetric studies.
+fn component_offer(app: &SimpleSimApp) -> Option<ReportPlot> {
+    let study = app.doc.active_study()?;
+    (app.settings.mode == UiMode::Advanced
+        && crate::results::component::applies_to(study.dimension))
+    .then(|| ReportPlot::Component {
+        component: app.results.component_draft(app.doc.project()),
+    })
+}
+
 fn file_stem(app: &SimpleSimApp) -> String {
     app.doc.display_name().trim_end_matches(".ssim").to_owned()
 }
@@ -258,6 +269,10 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
             ui.add_space(6.0);
             ui.label(RichText::new("Results to show as pictures").strong());
             let mut shown = offered(mode);
+            let component = component_offer(app);
+            if let Some(plot) = component.filter(|p| !draft.plots.contains(p)) {
+                shown.push(plot);
+            }
             // Plots the project asks for that the window does not offer (set from the AI
             // connection or in Advanced mode) stay listed so they can be unticked.
             for plot in &draft.plots {
@@ -268,7 +283,7 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
             ui.horizontal_wrapped(|ui| {
                 for plot in shown {
                     let mut on = draft.plots.contains(&plot);
-                    let name = simplesim_report::plot_name(&plot);
+                    let name = simplesim_report::plot_title(app.doc.project(), &plot);
                     if ui.checkbox(&mut on, name).changed() {
                         if on {
                             draft.plots.push(plot);
@@ -279,6 +294,16 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
                     }
                 }
             });
+            if component.is_some() {
+                ui.label(
+                    RichText::new(
+                        "For another component, choose it under \"Components in a coordinate \
+                         system\" in the Results tab.",
+                    )
+                    .weak()
+                    .size(11.0),
+                );
+            }
             ui.label(
                 RichText::new("Each picture is drawn from the view you have in the 3D view now.")
                     .weak()

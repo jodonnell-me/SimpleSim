@@ -169,3 +169,22 @@ fn the_component_plot_is_in_the_cycle_only_while_ticked() {
     panel.plots_mut().set_ticked(Plot::Component, false);
     assert_ne!(panel.plots().current(), Plot::Component);
 }
+
+#[test]
+fn the_plot_menu_entry_shows_the_component_the_results_tab_would() {
+    let (doc, id) = doc_with_system();
+    let mut app = crate::app::SimpleSimApp::with_settings(crate::settings::UiSettings::default());
+    app.doc = doc;
+    let action = crate::actions::Action::Plot2d(Plot::Component);
+    app.run_action(action);
+    assert_eq!(app.status_note, "Run the study first.");
+    let mut view = ViewState::new();
+    app.results
+        .set_results(results(Dimension::Solid3d), &mut view);
+    app.run_action(action);
+    assert_eq!(app.results.plots().current(), Plot::Component);
+    assert_eq!(
+        app.results.component_draft(app.doc.project()),
+        hoop(Some(id))
+    );
+}

@@ -25,6 +25,7 @@ pub mod magnitude;
 pub mod mesh;
 pub mod orthotropic;
 pub mod part_edges;
+pub mod plane_axes;
 pub mod preview;
 pub mod remote;
 pub mod section;

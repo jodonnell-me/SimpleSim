@@ -358,6 +358,11 @@ pub fn groups() -> Vec<Group> {
                             icons::WARNING_CIRCLE,
                             Some(Action::Plot2d(Plot::ErrorEstimate)),
                         ),
+                        button(
+                            "Component in a coordinate system",
+                            icons::COMPASS,
+                            Some(Action::Plot2d(Plot::Component)),
+                        ),
                     ],
                 }],
                 vec![Entry::Menu {

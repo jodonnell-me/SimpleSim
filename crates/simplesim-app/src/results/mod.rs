@@ -848,14 +848,14 @@ impl ResultsPanel {
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
+            let component = self.component.as_ref().map(|c| c.rc.quantity);
             if let Some(pins) = &mut self.extremes
-                && self
-                    .results
-                    .as_deref()
-                    .is_some_and(crate::convergence::unreliable_maximum)
-                && crate::convergence::follows_stress(k.plot)
+                && let Some(r) = self.results.as_deref()
+                && crate::convergence::follows_stress(k.plot, component)
             {
-                maxmin::mark_unreliable(pins, k.plot);
+                let maximum = crate::convergence::unreliable_maximum(r);
+                let corner = crate::convergence::at_sharp_corner(r, pins.min.node);
+                maxmin::mark_unreliable(pins, k.plot, maximum, corner);
             }
         }
         view.set_results(built);
@@ -980,7 +980,10 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
             }
             if let Some(results) = app.results.results()
                 && crate::convergence::unreliable_maximum(results)
-                && crate::convergence::follows_stress(app.results.plots().current())
+                && crate::convergence::follows_stress(
+                    app.results.plots().current(),
+                    app.results.component().map(|c| c.rc.quantity),
+                )
             {
                 painter.text(
                     area.center_bottom() - egui::vec2(0.0, 12.0),

@@ -486,7 +486,7 @@ pub fn title_lines(
 
 /// The warning under a pane whose maximum stress a sharp corner makes unreliable.
 fn unreliable_line(plot: crate::results::Plot, pane: &super::Pane) -> Option<(String, bool)> {
-    (crate::convergence::follows_stress(plot)
+    (crate::convergence::follows_stress(plot, None)
         && pane
             .results
             .as_deref()

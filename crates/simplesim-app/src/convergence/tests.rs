@@ -160,8 +160,30 @@ fn the_graph_values_axis_and_target() {
 
 #[test]
 fn stress_plots_are_marked_and_displacement_is_not() {
-    assert!(follows_stress(Plot::VonMises) && follows_stress(Plot::FactorOfSafety));
-    assert!(!follows_stress(Plot::Displacement) && !follows_stress(Plot::MeshQuality));
+    assert!(follows_stress(Plot::VonMises, None) && follows_stress(Plot::FactorOfSafety, None));
+    assert!(!follows_stress(Plot::Displacement, None));
+    assert!(!follows_stress(Plot::MeshQuality, None));
+    use simplesim_core::report::ComponentQuantity::{Displacement, Stress};
+    assert!(follows_stress(Plot::Component, Some(Stress)));
+    assert!(!follows_stress(Plot::Component, Some(Displacement)));
+}
+
+#[test]
+fn the_smallest_value_of_a_signed_stress_at_a_sharp_corner_is_marked() {
+    use crate::results::maxmin::{find, mark_unreliable};
+    let r = results(Some(outcome(true)));
+    // Node 1 is on the corner line, node 3 is 4 mm away.
+    assert!(at_sharp_corner(&r, 1) && !at_sharp_corner(&r, 3));
+    let pins = |plot, at_corner| {
+        let mut pins = find(&[-5.0, 1.0, 2.0, 3.0], plot).unwrap();
+        mark_unreliable(&mut pins, plot, true, at_corner);
+        let marked = |t: &str| t.ends_with(UNRELIABLE_MARK);
+        (marked(&pins.max.text), marked(&pins.min.text))
+    };
+    assert_eq!(pins(Plot::PrincipalP3, true), (true, true));
+    assert_eq!(pins(Plot::PrincipalP3, false), (true, false));
+    assert_eq!(pins(Plot::VonMises, true), (true, false));
+    assert_eq!(pins(Plot::FactorOfSafety, false), (false, true));
 }
 
 #[test]

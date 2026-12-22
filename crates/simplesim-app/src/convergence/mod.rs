@@ -9,6 +9,8 @@ pub mod marks;
 
 use egui::{Context, Grid, RichText, ScrollArea, Ui, Window, vec2};
 use simplesim_core::adaptive::AdaptiveOutcome;
+use simplesim_core::report::ComponentQuantity;
+use simplesim_core::run::RunResults;
 use simplesim_report::convergence as rules;
 
 use crate::app::SimpleSimApp;
@@ -55,19 +57,54 @@ pub struct State {
     pub(crate) marks: marks::Cache,
 }
 
-/// True for the plots whose extreme values follow the stress: everything but displacement,
-/// mesh quality and the error estimate.
-pub fn follows_stress(plot: Plot) -> bool {
-    !matches!(
-        plot,
+/// True for the plots whose extreme values follow the stress: everything but displacement
+/// (also as a component in a coordinate system, `component`), mesh quality and the error
+/// estimate.
+pub fn follows_stress(plot: Plot, component: Option<ComponentQuantity>) -> bool {
+    match plot {
+        Plot::Component => component != Some(ComponentQuantity::Displacement),
         Plot::Displacement
-            | Plot::DisplacementX
-            | Plot::DisplacementY
-            | Plot::DisplacementZ
-            | Plot::MeshQuality
-            | Plot::ErrorEstimate
-    )
+        | Plot::DisplacementX
+        | Plot::DisplacementY
+        | Plot::DisplacementZ
+        | Plot::MeshQuality
+        | Plot::ErrorEstimate => false,
+        _ => true,
+    }
 }
+
+/// True when mesh node `node` of an adaptive result lies at one of its sharp corners:
+/// on it, or closer than the distance left out around it.
+pub fn at_sharp_corner(results: &RunResults, node: usize) -> bool {
+    let (Some(outcome), Some(p)) = (results.adaptive.as_deref(), results.mesh.nodes.get(node))
+    else {
+        return false;
+    };
+    // The distance from the node to the line piece a-b (a point when a = b).
+    let distance = |a: [f64; 3], b: [f64; 3]| {
+        let along: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+        let to: [f64; 3] = std::array::from_fn(|k| p[k] - a[k]);
+        let length2: f64 = along.iter().map(|v| v * v).sum();
+        let t = if length2 > 0.0 {
+            (0..3).map(|k| to[k] * along[k]).sum::<f64>() / length2
+        } else {
+            0.0
+        }
+        .clamp(0.0, 1.0);
+        (0..3)
+            .map(|k| (to[k] - t * along[k]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    outcome.sharp_corners.iter().any(|c| {
+        let reach = c.radius.max(AT_CORNER_MM);
+        c.pieces.iter().any(|[a, b]| distance(*a, *b) <= reach)
+            || distance(c.position, c.position) <= reach
+    })
+}
+
+/// A node this close to a corner line or point (mm) is on it.
+const AT_CORNER_MM: f64 = 1e-6;
 
 /// The warning and the plain result text of an adaptive run, shown high up in the Results
 /// tab in both modes. Nothing for other results.

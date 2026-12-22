@@ -226,6 +226,7 @@ fn results() -> RunResults {
     RunResults {
         error_estimate: None,
         adaptive: None,
+        assembly: None,
         study: simplesim_core::StudyId(1),
         dimension: Dimension::Solid3d,
         inputs_hash: String::new(),

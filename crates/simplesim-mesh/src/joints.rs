@@ -143,7 +143,7 @@ fn grid(lo: [f64; 2], hi: [f64; 2], n: usize) -> Vec<[f64; 2]> {
 
 /// Points of a grid over a face that lie inside its outline: index, parameters, position.
 /// The grid is made finer until some do.
-fn inner_points(
+pub(crate) fn inner_points(
     s: &mut Session,
     tag: i32,
     n: usize,

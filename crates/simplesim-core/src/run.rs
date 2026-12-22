@@ -3,7 +3,7 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, StudyId};
+use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, PartId, StudyId};
 use crate::model::{Dimension, Fixture, FixtureKind, Load, LoadKind, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -228,6 +228,79 @@ pub struct FeMesh {
     /// The angle of the material at the edges and corners of the CAD shape. Only a mesh
     /// made for adaptive meshing has it (it tells a sharp corner from a rounding).
     pub cad_angles: CadAngles,
+    /// Studies with several parts: which nodes, elements, faces and edges belong to which
+    /// part. Empty for a mesh of one part. Face and edge ids repeat from part to part, so
+    /// `face_tris` and `edge_lines` of such a mesh use **keys** (still a [`FaceId`] and a
+    /// [`PartEdgeId`]): see [`FeMesh::face_key`] and [`FeMesh::cad_face`].
+    pub parts: Vec<MeshPart>,
+    /// Studies with several parts: the triangles of joined faces that have the same nodes
+    /// on both sides. Every part has nodes of its own, also there.
+    pub matched: Vec<MatchedFaces>,
+}
+
+/// One part of a mesh of several parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshPart {
+    /// Its number, and what to add to its face and edge ids.
+    pub keys: PartKeys,
+    /// Its nodes.
+    pub nodes: std::ops::Range<usize>,
+    /// Its elements.
+    pub elements: std::ops::Range<usize>,
+}
+
+/// How the faces and edges of a part are numbered in a mesh of several parts: its key is
+/// the id plus a fixed number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartKeys {
+    /// The part.
+    pub part: PartId,
+    /// Added to its face ids.
+    pub faces: u32,
+    /// Added to its edge ids.
+    pub edges: u32,
+}
+
+impl PartKeys {
+    /// The keys of a study's parts, in order (0 is added for the first). The mesher and the
+    /// solver both use this.
+    pub fn of<'a>(parts: impl IntoIterator<Item = &'a crate::model::Part>) -> Vec<PartKeys> {
+        let (mut faces, mut edges) = (0, 0);
+        parts
+            .into_iter()
+            .map(|p| {
+                let keys = PartKeys {
+                    part: p.id,
+                    faces,
+                    edges,
+                };
+                faces += p.faces.iter().map(|f| f.id.0).max().unwrap_or(0);
+                edges += p.edges.iter().map(|e| e.id.0).max().unwrap_or(0);
+                keys
+            })
+            .collect()
+    }
+
+    /// The key of a face of this part.
+    pub fn face(&self, id: FaceId) -> FaceId {
+        FaceId(self.faces + id.0)
+    }
+
+    /// The key of an edge of this part.
+    pub fn edge(&self, id: PartEdgeId) -> PartEdgeId {
+        PartEdgeId(self.edges + id.0)
+    }
+}
+
+/// The triangles of a joint whose two sides have the same mesh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchedFaces {
+    /// The joint.
+    pub joint: crate::ids::JointId,
+    /// For every triangle its corners on the joint's first side and on its second side:
+    /// corner `k` of one lies on corner `k` of the other. The first side's corners run so
+    /// that the normal points out of its part.
+    pub triangles: Vec<[[usize; 3]; 2]>,
 }
 
 /// The angle that the material fills at the edges (3D) and corners (2D) of the shape, in
@@ -243,6 +316,54 @@ pub struct CadAngles {
 }
 
 impl FeMesh {
+    /// The key of a part's face in `face_tris` (the id itself for a mesh of one part).
+    /// `None` when the mesh has several parts and this one is not among them.
+    pub fn face_key(&self, part: PartId, face: FaceId) -> Option<FaceId> {
+        if self.parts.is_empty() {
+            return Some(face);
+        }
+        let p = self.parts.iter().find(|p| p.keys.part == part)?;
+        Some(p.keys.face(face))
+    }
+
+    /// The key of a part's edge in `edge_lines`, as [`FeMesh::face_key`].
+    pub fn edge_key(&self, part: PartId, edge: PartEdgeId) -> Option<PartEdgeId> {
+        if self.parts.is_empty() {
+            return Some(edge);
+        }
+        let p = self.parts.iter().find(|p| p.keys.part == part)?;
+        Some(p.keys.edge(edge))
+    }
+
+    /// The part and the face id behind a key of `face_tris`. The part is `None` for a mesh
+    /// of one part (the key is then the face id).
+    pub fn cad_face(&self, key: FaceId) -> (Option<PartId>, FaceId) {
+        match self.parts.iter().rev().find(|p| p.keys.faces < key.0) {
+            Some(p) => (Some(p.keys.part), FaceId(key.0 - p.keys.faces)),
+            None => (None, key),
+        }
+    }
+
+    /// The part and the edge id behind a key of `edge_lines`, as [`FeMesh::cad_face`].
+    pub fn cad_edge(&self, key: PartEdgeId) -> (Option<PartId>, PartEdgeId) {
+        match self.parts.iter().rev().find(|p| p.keys.edges < key.0) {
+            Some(p) => (Some(p.keys.part), PartEdgeId(key.0 - p.keys.edges)),
+            None => (None, key),
+        }
+    }
+
+    /// The part a node belongs to; `None` for a mesh of one part.
+    pub fn part_of_node(&self, node: usize) -> Option<PartId> {
+        let p = self.parts.iter().find(|p| p.nodes.contains(&node))?;
+        Some(p.keys.part)
+    }
+
+    /// The part an element belongs to; `None` for a mesh of one part.
+    pub fn part_of_element(&self, element: usize) -> Option<PartId> {
+        let p = self.parts.iter().find(|p| p.elements.contains(&element))?;
+        Some(p.keys.part)
+    }
+
     /// True for a 2D (triangle) mesh, i.e. one with a section plane.
     pub fn is_2d(&self) -> bool {
         self.plane.is_some()
@@ -822,6 +943,9 @@ pub struct RunResults {
     /// Adaptive meshing: the numbers of every pass, why it stopped and the sharp corners.
     /// These results are those of the last pass. `None` for a run without it.
     pub adaptive: Option<Box<crate::adaptive::AdaptiveOutcome>>,
+    /// A study with several parts or connectors: the numbers per part, joint and connector,
+    /// the areas where the stress is not reliable, and the notes. `None` for one part.
+    pub assembly: Option<Box<crate::assembly_results::AssemblyResults>>,
 }
 
 impl RunResults {
@@ -876,7 +1000,10 @@ impl RunResults {
         Some(self.section_components()?.iter().map(|c| c[2]).collect())
     }
 
-    /// The material strengths the results were made with.
+    /// The material strengths the results were made with. With several parts: the strengths
+    /// they all share (a value that differs is `None`); each part's own are in
+    /// [`crate::assembly_results::PartResult::strengths`], and the factors of safety use
+    /// those.
     pub fn strengths(&self) -> Strengths {
         Strengths {
             yield_strength: self.yield_strength,
@@ -901,11 +1028,20 @@ impl RunResults {
 
     /// Factor of safety at each node by `criterion`, or the plain-English reason the
     /// material lacks a strength it needs. Where the stress does not count towards
-    /// failure the value is `f64::INFINITY`.
+    /// failure the value is `f64::INFINITY`. With several parts every node uses the
+    /// strengths of its own part, and a strength that any of them lacks is an error (use
+    /// [`RunResults::part_factor_of_safety`] for one part).
     pub fn factor_of_safety_by(
         &self,
         criterion: FosCriterion,
     ) -> Result<Vec<f64>, MissingStrength> {
+        if let Some(a) = self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
+            let mut out = Vec::with_capacity(self.von_mises.len());
+            for p in &a.parts {
+                out.extend(self.part_factor_of_safety(p, criterion)?);
+            }
+            return Ok(out);
+        }
         let strengths = self.strengths();
         criterion.check(&strengths)?;
         // One value per node of `von_mises`. Von Mises needs no principal stresses; a node
@@ -923,10 +1059,35 @@ impl RunResults {
             .collect()
     }
 
+    /// The factor of safety by `criterion` at the nodes of one part (`part.nodes`, in order)
+    /// with that part's own strengths.
+    pub fn part_factor_of_safety(
+        &self,
+        part: &crate::assembly_results::PartResult,
+        criterion: FosCriterion,
+    ) -> Result<Vec<f64>, MissingStrength> {
+        criterion.check(&part.strengths)?;
+        part.nodes
+            .clone()
+            .map(|i| {
+                let vm = self.von_mises.get(i).copied().unwrap_or(f64::NAN);
+                let principal = match criterion {
+                    FosCriterion::VonMises => [0.0; 3],
+                    _ => self.stress.get(i).map_or([f64::NAN; 3], principal_stresses),
+                };
+                criterion.factor_of_safety_from(principal, vm, &part.strengths)
+            })
+            .collect()
+    }
+
     /// Factor of safety at each node: yield strength / von Mises stress (the maximum
     /// von Mises criterion). `None` without a yield strength. Where the stress is zero
-    /// the value is `f64::INFINITY`.
+    /// the value is `f64::INFINITY`. With several parts: each part's own yield strength,
+    /// `None` when one of them has none.
     pub fn factor_of_safety(&self) -> Option<Vec<f64>> {
+        if self.assembly.as_deref().is_some_and(|a| a.parts.len() > 1) {
+            return self.factor_of_safety_by(FosCriterion::VonMises).ok();
+        }
         let sy = self.yield_strength?;
         Some(
             self.von_mises
@@ -1362,6 +1523,7 @@ mod tests {
         let mut r = RunResults {
             error_estimate: None,
             adaptive: None,
+            assembly: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1392,6 +1554,7 @@ mod tests {
         let mut r = RunResults {
             error_estimate: None,
             adaptive: None,
+            assembly: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

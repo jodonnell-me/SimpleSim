@@ -355,6 +355,77 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    peak, 0.3 % overall), which is why the error at the highest stress is shown and warned
    about. The first draft mesh of a very sharp peak reads too low (0.70 above).
 
+14. **Assemblies** (0.9.4, issues #340 to #345; `crates/simplesim-bench/tests/assembly/`),
+   every pull request. Real solids, joints found as in the app, meshed by Gmsh; draft (Tet4)
+   and high quality (Tet10) where both are named. Every reference is statics, Hooke's law or an
+   exact solution that is derived in the text of the test, or the same shape as one solid.
+   "Round-off" is a relative 1e-8. **Every run** of the suite also checks to round-off that
+   loads and reactions balance (forces and moments) and that every connector is in balance by
+   itself.
+
+   *Joints*
+
+   | Case | Reference | Largest difference | Tolerance |
+   |---|---|---|---|
+   | Two bonded blocks, one mesh, Tet4 and Tet10: movement, stress | one solid, same mesh | 0 | round-off |
+   | The same: error estimate | one solid: 41.59 % (Tet4), 3.776 % (Tet10) | 0 | round-off |
+   | The same: force and moment in the joint | statics (200, 70, −100) N, (0, 2500, 1750) N·mm | 3e-10 | round-off |
+   | Bar bonded in a hole; three parts meeting on a line | one solid, same mesh | 0; 6e-15 | round-off |
+   | Patch test: even stress through a tied joint of two meshes, Bonded and Sliding, Tet4 and Tet10 | exact | 2.3e-13 of the stress | round-off |
+   | Tied cantilever, Tet10: movement of the end | the same with one mesh | 0.007 % | 1 % |
+   | Tied round bar in a hole, twisted: turn | the same with one mesh | 0.14 % (torque: 3e-15) | 1 % |
+   | Bar across a gap of 0.005 mm | exact, the gap adds nothing | 2e-14 | 1e-7 |
+   | Bar of two materials, one mesh and tied, Tet4 and Tet10 | Hooke's law | 2e-15 | round-off |
+   | Beam of steel and aluminium in bending, Tet10, one mesh and tied: all stresses | transformed-section theory (exact here, one Poisson's ratio) | 4e-12; 6e-12 | round-off |
+   | The same with Tet4: turn of the ends, size 4 and 2 mm | the same theory | −21.8, −5.5 %; tied −29.5, −6.4 % | falls by 2.5 or more when the size is halved (theory: 4) |
+   | Two materials pressed together, Sliding | exact | 6e-15 | round-off |
+   | Bar twisted in a sliding hole, Tet4 and Tet10 | the bar alone; the hole takes no torque | 0.016, 0.010 %; 2e-11 | 0.1 %; round-off |
+   | Sliding joint that is pulled | 10 MPa on 100 mm² reported | 2e-12 | round-off |
+   | Own weight, a density for each part | statics | 1e-16 | round-off |
+
+   *Connectors*
+
+   | Case | Reference | Largest difference | Tolerance |
+   |---|---|---|---|
+   | Rigid link, Tet4 and Tet10: force, moment, shape kept | statics; no change of length between any two points | 3e-8 N·mm; 1e-16 | 1e-4 N·mm; round-off |
+   | Rigid link in a pulled bar, also with rollers on its faces | F L/(E A) | 5e-14 | round-off |
+   | Spring between two parts, starting force | Δ = (F − N₀)/k | 1e-12 | 1e-9 mm |
+   | Spring to the ground as the only support | statics, Hooke's law | 5e-9 N·mm; 2e-13 mm | 1e-4 N·mm; 1e-9 mm |
+   | Two springs that share a load 1 : 3 | Hooke's law | 6e-6 | 1e-5 |
+   | Pin in a fork of stiff parts: shear, bending F S/4, movement, combined stress | beam theory with shear, by hand | 6e-8, 1.1e-4, 1.4e-4, 8e-5 | 1e-3 |
+   | The same, "fully stiff": shear; movement over the real pin's | F/2; 0 | 4e-5; 3e-5 | 1e-3 |
+   | Pin in a steel fork, Tet4 and Tet10: shear in each half | F/2 by symmetry | 0.05, 0.003 % | 1 % |
+   | Pin with "stops turning" and "stops sliding"; part held by pin and spring only | statics | 2e-8 N·mm; 7e-9 N | 1e-3 N·mm; 1e-6 N |
+   | Four bolts tightened to 10, 14, 6 and 0 kN, nothing else: force in each (Sliding Tet4 and Tet10, Bonded Tet10) | the typed force | 1e-15 | round-off |
+   | Bolt through a sleeve between stiff plates, F₀ = 12 kN, then pulled with P = 9 kN: extra force in the bolt | P k_b/(k_b + k_s) = 3572.7 N | 7e-6 | 1e-3 |
+   | The same: force left in the sleeve | bolt force − P | 3e-6 N | 1e-3 N |
+   | Bolt without a joint, pushed sideways: movement, bending, combined stress | cantilever with shear | 3.3e-5, 1e-8, 1e-8 | 1e-3 |
+   | Bolt in a threaded hole, torque 24 N·m, K = 0.2 | T/(K d) = 15 kN; statics for a sideways load | 3e-15; 5e-10 N | 1e-4 N |
+
+   *Adaptive meshing.* L of two bonded blocks to 5 % against one solid with an even 3 mm mesh:
+   work of the load −0.47 % (asked: 1 %; −0.85 % against a 2 mm mesh); the edge of the joint is
+   left out and named. Two lugs with a pin and a sliding joint, one mesh and tied: the target is
+   met, both parts get finer, the pin's area is left out, the tied joint is not.
+
+   *How the pin and bolt cases reach beam theory.* Their parts are 1 000 to 10 000 times stiffer
+   than steel, so that only the pin or bolt gives way. In real parts the hole gives way too, and
+   the bolt or pin is a beam on it; without contact that part is not proven here.
+
+   *Sources still to be checked:* Nitsche 1971 and Becker, Hansbo & Stenberg 2003 (tied joints),
+   Warburton & Hesthaven 2003 (a constant, also checked by a test), Cowper 1966 (shear in a round
+   bar), Shigley chapters 3, 5 and 8 (combined stress, bolted joints).
+
+   *Cost* (2 blocks of 50 × 40 × 40 mm, 2.2 mm Tet10, one cloud machine, one or two runs each,
+   ±10 %):
+
+   | | Nodes | Mesh | Solve | Peak memory |
+   |---|---|---|---|---|
+   | One solid | 104 400 | 2.5 s | 18.0–20.0 s | 3.96 GB |
+   | Two bonded parts | 111 579 | 2.9 s | 21.5–22.5 s | 4.21 GB |
+   | Two meshes, tied | 111 800 | 2.5 s | 22.1 s | 4.30 GB |
+   | Sliding, and a rigid link | 111 579 | 2.8 s | 20.2 s | 4.11 GB |
+   | Bonded, and two springs | 111 579 | 2.2 s | 23.8 s | 4.24 GB |
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

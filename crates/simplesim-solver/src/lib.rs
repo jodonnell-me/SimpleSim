@@ -6,8 +6,11 @@
 //! [`solve`]. Units: mm, N, MPa; Z is up.
 
 pub mod adaptive;
+mod assembly;
+mod assembly_report;
 mod bearing;
 mod checks;
+mod connectors;
 mod constraints;
 mod coupling;
 pub mod design_run;
@@ -22,13 +25,17 @@ mod loads2d;
 mod local_axes;
 pub mod ordering;
 mod orthotropic;
+mod patches;
 mod reactions;
+mod rigid;
 mod solve;
 mod solve2d;
 mod springs;
 mod study;
+mod surface;
 #[cfg(test)]
 mod tests2d;
+mod ties;
 
 pub use error_estimate::{energy_error_against, error_estimate};
 pub use free_parts::solve_with_settings;

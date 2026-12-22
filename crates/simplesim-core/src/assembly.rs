@@ -1104,36 +1104,18 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
     }
 }
 
-fn check_study(p: &Project, s: &Study, out: &mut Vec<String>) {
-    let a = &s.assembly;
-    if a.is_empty() {
-        return;
-    }
+/// What does not work yet in a study with several parts or connectors: 2D, split lines and
+/// design studies (docs/UI.md, 0.9.4).
+fn not_working_yet(p: &Project, s: &Study) -> Vec<String> {
+    let mut out = Vec::new();
     let name = &s.name;
-    if s.part.is_none() && s.is_assembly() {
-        out.push(format!("Study '{name}' has parts but no first part."));
-    }
-    let mut seen = BTreeSet::new();
-    for id in s.parts() {
-        if !seen.insert(id) {
-            out.push(format!(
-                "Study '{name}' has part '{}' twice.",
-                p.part_name(id)
-            ));
-        }
-    }
-    for id in a.more_parts.iter().filter(|id| p.part(**id).is_none()) {
-        out.push(format!(
-            "Study '{name}' uses part {id}, which does not exist."
-        ));
-    }
     if s.dimension.is_2d() && s.is_assembly() {
         out.push(format!(
             "Study '{name}' is 2D, and a 2D study works with one part only. Use a 3D study for \
              several parts."
         ));
     }
-    if s.dimension.is_2d() && !a.connectors.is_empty() {
+    if s.dimension.is_2d() && !s.assembly.connectors.is_empty() {
         out.push(format!(
             "Study '{name}' is 2D, and connectors only work in 3D."
         ));
@@ -1157,6 +1139,33 @@ fn check_study(p: &Project, s: &Study, out: &mut Vec<String>) {
             ));
         }
     }
+    out
+}
+
+fn check_study(p: &Project, s: &Study, out: &mut Vec<String>) {
+    let a = &s.assembly;
+    if a.is_empty() {
+        return;
+    }
+    let name = &s.name;
+    if s.part.is_none() && s.is_assembly() {
+        out.push(format!("Study '{name}' has parts but no first part."));
+    }
+    let mut seen = BTreeSet::new();
+    for id in s.parts() {
+        if !seen.insert(id) {
+            out.push(format!(
+                "Study '{name}' has part '{}' twice.",
+                p.part_name(id)
+            ));
+        }
+    }
+    for id in a.more_parts.iter().filter(|id| p.part(**id).is_none()) {
+        out.push(format!(
+            "Study '{name}' uses part {id}, which does not exist."
+        ));
+    }
+    out.extend(not_working_yet(p, s));
     if a.gap_limit.is_some_and(|g| !positive(g)) {
         out.push(format!(
             "Study '{name}': the gap that counts as touching must be above zero."
@@ -1328,7 +1337,10 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
             out.push(format!("Connector '{}': {why}.", c.name));
         }
     }
-    if !s.is_assembly() {
+    // The commands refuse these already; a project made another way is stopped here.
+    let early = not_working_yet(p, s);
+    if !s.is_assembly() || !early.is_empty() {
+        out.extend(early);
         return out;
     }
     if !joints_current(p, study) {

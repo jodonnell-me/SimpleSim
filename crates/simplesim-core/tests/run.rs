@@ -312,6 +312,7 @@ fn results(dimension: Dimension, frame: PlaneFrame, states: &[[f64; 4]]) -> RunR
     RunResults {
         error_estimate: None,
         adaptive: None,
+        assembly: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         study: StudyId(1),

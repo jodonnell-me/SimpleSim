@@ -610,6 +610,8 @@ pub(crate) fn solve_2d(
             springs: &springs,
             couplings: &[],
             slave_of: &[],
+            ties: None,
+            held: &[],
         },
         |e, nodes, ke| {
             let mut k2 = [0.0; MAX_ND2 * MAX_ND2];

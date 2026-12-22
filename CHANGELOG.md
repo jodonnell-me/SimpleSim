@@ -18,7 +18,19 @@ All notable user-visible changes. Newest first.
   face on face) or give it its own material (or drop a material on it). An exploded view slider
   moves the parts apart on screen only. Replacing the file of an assembly shows which body
   becomes which part and asks where that is not clear. A part that nothing holds is named, and
-  a click selects it. A study with several parts cannot be run yet.
+  a click selects it.
+- **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
+  own material. Bonded parts share one mesh where they touch and then give the same result as one
+  solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.
+  Sliding joints have no friction and say where they pull.
+- **Rigid links, springs, pins and tightened bolts (#341, #342, #343, engine only).** Results give
+  the forces in each, and for pins and bolts a factor of safety against yield with its formula. The
+  force typed for a bolt is the force in it when all bolts are tightened and nothing else loads
+  the parts. Contact is not calculated; the results say what that leaves out.
+- **Adaptive meshing with several parts (#344).** All parts are refined together; the edges of
+  joints and the areas at connectors are left out of the target and named. 2D, split lines and
+  design studies with several parts are refused with a clear message.
+- **The bracket example of the command line is solved in a test (#68).**
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

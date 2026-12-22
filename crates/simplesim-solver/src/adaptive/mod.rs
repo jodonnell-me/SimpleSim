@@ -9,6 +9,8 @@
 //! error, at the pass limit, at the node limit (no mesh with more nodes is solved), or when
 //! a finer mesh does not help; [`AdaptiveOutcome`] says which. Places where the stress does
 //! not settle are found (`sharp`), reported, no longer refined and left out of the target.
+//! So are, from the first pass on, the edges of joints and the areas at connectors
+//! ([`outside_the_target`]); the other elements at a tied joint count and are refined.
 //!
 //! The solve of each pass is exactly the solve of a normal run on that mesh.
 
@@ -21,6 +23,7 @@ use std::time::Instant;
 use simplesim_core::adaptive::{
     AdaptiveOutcome, AdaptivePass, AdaptiveStop, NoGain, SizeField, StudyMesher,
 };
+use simplesim_core::assembly_results::{AreaCause, UnreliableArea};
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults, Stage, bounds_of};
 use simplesim_core::{AdaptiveSettings, Project, StudyId};
@@ -121,6 +124,7 @@ fn run_adaptive(
     let mut held_by_min_size = None;
     let mut fitted_to_limit = false;
     let mut left_out;
+    let mut areas_left_out = false;
     let stop = loop {
         let pass = passes.len() as u32 + 1;
         let mesh = Arc::clone(&results.mesh);
@@ -145,6 +149,20 @@ fn run_adaptive(
         );
         sharp::move_marks(&now, &mut zones);
         left_out = sharp::left_out(&mesh, &zones, diagonal);
+        let corners_only = left_out.clone();
+        for area in outside_the_target(&results) {
+            for &e in &area.elements {
+                if let Some(out) = left_out.get_mut(e) {
+                    *out = true;
+                }
+            }
+        }
+        areas_left_out = left_out.iter().any(|out| !out);
+        if !areas_left_out {
+            // The mesh is too coarse to tell these areas from the rest: all of it counts
+            // (an error of 0 % would be false) and becomes finer.
+            left_out = corners_only;
+        }
         traces.push(now);
         passes.push(numbers(
             pass,
@@ -255,6 +273,10 @@ fn run_adaptive(
         ));
     }
     let sharp_corners = sharp::merged(sharp_corners);
+    let left_out_areas = outside_the_target(&results)
+        .filter(|_| areas_left_out)
+        .map(|a| a.text.clone())
+        .collect();
     control.update(|p| {
         p.stage = Stage::Done;
         p.fraction = 1.0;
@@ -269,9 +291,18 @@ fn run_adaptive(
             .enumerate()
             .filter_map(|(e, &out)| out.then_some(e))
             .collect(),
+        left_out_areas,
         held_by_min_size,
     }));
     Ok(results)
+}
+
+/// The areas of a study with several parts or connectors that the target error does not
+/// count: the edges of joints and the areas at connectors (docs/UI.md, 0.9.4). Tied joints
+/// themselves stay in: a finer mesh makes the stress there better.
+fn outside_the_target(results: &RunResults) -> impl Iterator<Item = &UnreliableArea> {
+    let areas = results.assembly.iter().flat_map(|a| &a.unreliable);
+    areas.filter(|a| !matches!(a.cause, AreaCause::TiedJoint(_)))
 }
 
 /// The mesh check of a pass: refuses a mesh above the node limit and remembers its count.

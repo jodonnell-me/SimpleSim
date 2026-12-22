@@ -92,6 +92,34 @@ impl NodeGraph {
         Self { xadj, adj }
     }
 
+    /// The graph with every two nodes of each of `groups` made neighbours too. Every index
+    /// must be below the number of nodes.
+    pub fn joined<'a>(self, groups: impl Iterator<Item = &'a [usize]>) -> Self {
+        let n = self.len();
+        let mut more: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for group in groups {
+            for &v in group {
+                more[v].extend_from_slice(group);
+            }
+        }
+        let mut out = Self {
+            xadj: vec![0],
+            adj: Vec::with_capacity(self.adj.len()),
+        };
+        for (v, mut list) in more.into_iter().enumerate() {
+            if list.is_empty() {
+                out.adj.extend_from_slice(self.neighbours(v));
+            } else {
+                list.extend_from_slice(self.neighbours(v));
+                list.sort_unstable();
+                list.dedup();
+                out.adj.extend(list.into_iter().filter(|w| *w != v));
+            }
+            out.xadj.push(out.adj.len());
+        }
+        out
+    }
+
     /// Number of nodes.
     pub fn len(&self) -> usize {
         self.xadj.len().saturating_sub(1)

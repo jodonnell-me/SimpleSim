@@ -9,6 +9,7 @@
 //! process-wide lock.
 
 mod angles;
+mod assembly;
 pub mod bodies;
 mod build;
 mod controls;
@@ -34,6 +35,7 @@ mod volume;
 #[doc(hidden)]
 pub mod testing;
 
+pub use assembly::mesh_assembly;
 pub use bodies::{BodiesUpdate, CadBody, new_bodies, parts_of_file, read_bodies, replace_file};
 pub use build::{Solid, build_step, build_step_bodies};
 pub use estimate::estimate_element_count;

@@ -526,6 +526,7 @@ mod tests {
         RunResults {
             error_estimate: None,
             adaptive: None,
+            assembly: None,
             strain: vec![[0.0; 6]; n],
             reactions: Vec::new(),
             study: StudyId(1),

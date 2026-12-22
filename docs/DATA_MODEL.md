@@ -205,6 +205,15 @@ Values that make no sense are refused. Whether holes line up can change when a p
 that is a warning and stops the run, but does not stop the edit. Sizes and strength classes:
 `fasteners` (sources there; several values are still marked "to be checked").
 
+**Results of a study with several parts or connectors.** One mesh holds all parts, each with its
+own nodes: `FeMesh.parts` gives their ranges, and faces and edges have mesh keys
+(`FeMesh::face_key(part, face)`, `edge_key`; the ids themselves with one part).
+`RunResults.assembly` (`simplesim_core::assembly_results::AssemblyResults`, never saved) has the
+numbers per part, joint and connector, the areas where the stress is not reliable and the notes,
+which are in `FeMesh.notes` too. With different materials `RunResults` has a strength for the
+whole study only when all parts share it; each `PartResult` has its own. Fingerprints of
+one-part studies without connectors are those of 0.9.3.
+
 ### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
   controls target a face group or a plain list of faces.

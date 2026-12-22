@@ -8,7 +8,7 @@
 
 use crate::checks;
 use crate::constraints::{self, Constraints, NodeFrame};
-use crate::coupling::RigidCoupling;
+use crate::coupling::{RefFrame, RigidCoupling};
 use crate::element::{self, MAX_ND, MAX_NN, Mat6};
 use crate::field_loads;
 use crate::free_parts::{self, FreePartsUsed};
@@ -20,7 +20,9 @@ use crate::springs::{self, Spring};
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::llt::factor::LltError;
 use faer::sparse::linalg::LltError as SparseLltError;
-use faer::sparse::linalg::cholesky::{SymmetricOrdering, factorize_symbolic_cholesky};
+use faer::sparse::linalg::cholesky::{
+    LltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+};
 use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
 use simplesim_core::run::{FeMesh, Point, RunControl, SolveChecks, Stage, TET_EDGES, von_mises};
@@ -497,172 +499,20 @@ pub(crate) fn solve_inner(
     let d: Mat6 = crate::orthotropic::elasticity_3d(m, input.material_orientation)?;
 
     let setup = timing::Stage::begin("solve: connectivity and edge map");
-    // Element connectivity (corners, then mid-edge nodes) and the edge -> mid-node map.
-    let mut conn = Vec::with_capacity(mesh.tets.len() * nn);
-    let mut edges: Option<EdgeMap> = None;
-    for (e, t) in mesh.tets.iter().enumerate() {
-        conn.extend_from_slice(t);
-        if quadratic {
-            conn.extend_from_slice(&mesh.mid[e]);
-        }
-    }
-    if quadratic {
-        let mut map = EdgeMap::new();
-        for (t, mid) in mesh.tets.iter().zip(&mesh.mid) {
-            for (k, [a, b]) in TET_EDGES.iter().enumerate() {
-                let (p, q) = (t[*a].min(t[*b]), t[*a].max(t[*b]));
-                map.insert((p, q), mid[k]);
-            }
-        }
-        edges = Some(map);
-    }
+    let (conn, edges) = connectivity(mesh);
     setup.end();
 
     let supports_and_loads = timing::Stage::begin("solve: supports and loads");
-    // Supports, as constraints n . u = g per node (see `constraints`), springs of
-    // elastic supports (see `springs`) and hinge axes (see `hinge`).
-    let mut cons = Constraints::new(n_nodes);
-    let mut springs: Vec<Spring> = Vec::new();
-    let mut hinges: Vec<HingeAxis> = Vec::new();
-    // Cylindrical fixtures (fixture index, axis), for their reactions about the axis.
-    let mut cylinders: Vec<(usize, CylAxis)> = Vec::new();
     let part_size = simplesim_core::run::bounds_of(&mesh.nodes)
         .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max))
         .unwrap_or(1.0);
-    let mut any_fixture = false;
-    for (fi, fx) in input
-        .fixtures
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| !f.suppressed)
-    {
-        if let Target::PartEdges { edges: ids, .. } = &fx.target {
-            // A support along a line: every mesh node on the CAD edges (mid-edge nodes
-            // too) gets the same conditions a fixed support or a prescribed movement
-            // gives a face's nodes (see `constraints::edge_nodes`).
-            if let Some(why) = simplesim_core::validate::edge_kind_problem(&fx.kind) {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}' is on edges, but {why}",
-                    fx.name
-                )));
-            }
-            let nodes = constraints::edge_nodes(mesh, &fx.name, ids, edges.as_ref())?;
-            if nodes.is_empty() {
-                return Err(SolveError::EmptyTarget(fx.name.clone()));
-            }
-            let per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
-            for &node in &nodes {
-                for (e, v) in &per_node {
-                    cons.add(node, *e, *v, Some(fi))?;
-                }
-            }
-            any_fixture = true;
-            continue;
-        }
-        let mut faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
-        // A face picked twice counts once (an elastic support would otherwise add its
-        // springs twice).
-        faces.sort_unstable();
-        faces.dedup();
-        // (direction, value) applied to every node of the faces.
-        let mut per_node: Vec<([f64; 3], f64)> = Vec::new();
-        let mut roller = false;
-        let mut hinge_axis: Option<HingeAxis> = None;
-        let mut cylinder: Option<(CylAxis, CylMovements)> = None;
-        let mut elastic: Option<f64> = None;
-        match &fx.kind {
-            FixtureKind::Fixed | FixtureKind::Displacement { .. } => {
-                per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
-            }
-            FixtureKind::Roller => roller = true,
-            FixtureKind::Hinge => {
-                let axis = hinge::hinge_axis(&fx.name, &faces, input.part_faces, part_size)?;
-                hinges.push(axis);
-                hinge_axis = Some(axis);
-            }
-            FixtureKind::Elastic { stiffness_per_area } => {
-                let k = *stiffness_per_area;
-                if !(k > 0.0 && k.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': an elastic support needs a stiffness above zero.",
-                        fx.name
-                    )));
-                }
-                elastic = Some(k);
-            }
-            FixtureKind::Cylindrical {
-                radial,
-                tangential,
-                axial,
-            } => {
-                let axis =
-                    local_axes::cylinder_axis(&fx.name, &faces, input.part_faces, part_size)?;
-                cylinders.push((fi, axis));
-                cylinder = Some((
-                    axis,
-                    CylMovements {
-                        radial: *radial,
-                        tangential: *tangential,
-                        axial: *axial,
-                    },
-                ));
-            }
-        }
-        let mut touched = false;
-        for fid in faces {
-            let tris = mesh.face_tris.get(&fid).map(Vec::as_slice).unwrap_or(&[]);
-            if tris.is_empty() {
-                continue;
-            }
-            touched = true;
-            if let Some(k) = elastic {
-                springs.extend(springs::face_springs(
-                    &mesh.nodes,
-                    tris,
-                    edges.as_ref(),
-                    k,
-                    fi,
-                )?);
-                continue;
-            }
-            let mut face_nodes = Vec::new();
-            for tri in tris {
-                face_nodes.extend(loads::tri_nodes(tri, edges.as_ref())?);
-            }
-            face_nodes.sort_unstable();
-            face_nodes.dedup();
-            if let Some(axis) = &hinge_axis {
-                hinge::add_hinge(&mut cons, &mesh.nodes, &face_nodes, axis, fi)?;
-            } else if let Some((axis, m)) = &cylinder {
-                local_axes::add_cylindrical(
-                    &mut cons,
-                    &mesh.nodes,
-                    &face_nodes,
-                    axis,
-                    *m,
-                    &fx.name,
-                    fi,
-                )?;
-            } else if roller {
-                let n = constraints::flat_face_normal(mesh, fid).ok_or_else(|| {
-                    SolveError::NotSupported(format!("'{}': a roller needs flat faces.", fx.name))
-                })?;
-                for &node in &face_nodes {
-                    cons.add(node, n, 0.0, Some(fi))?;
-                }
-            } else {
-                for &node in &face_nodes {
-                    for (e, v) in &per_node {
-                        cons.add(node, *e, *v, Some(fi))?;
-                    }
-                }
-            }
-        }
-        if !touched {
-            return Err(SolveError::EmptyTarget(fx.name.clone()));
-        }
-        any_fixture = true;
-    }
+    let Supports {
+        mut cons,
+        mut springs,
+        hinges,
+        cylinders,
+        any: mut any_fixture,
+    } = supports(input, edges.as_ref(), part_size)?;
     for &(node, dir) in extra {
         if node >= n_nodes || dir > 2 {
             return Err(SolveError::Numerical("bad extra constraint".into()));
@@ -681,259 +531,17 @@ pub(crate) fn solve_inner(
         return Err(refusal);
     }
 
-    // Loads.
-    let mut f = vec![0.0; n_dof];
-    // Gravity of the load list, for remote masses (m a at the remote point).
-    let mut gravity = [0.0; 3];
-    for load in input.loads.iter().filter(|l| !l.suppressed) {
-        if let LoadKind::Gravity { acceleration } = &load.kind {
-            gravity[0] += acceleration.x;
-            gravity[1] += acceleration.y;
-            gravity[2] += acceleration.z;
-        }
-    }
-    let mut couplings: Vec<RigidCoupling> = Vec::new();
-    let mut coupling_names: Vec<String> = Vec::new();
-    for load in input.loads.iter().filter(|l| !l.suppressed) {
-        let face_tris = |load: &Load| -> Result<Vec<[usize; 3]>, SolveError> {
-            let faces: BTreeSet<FaceId> =
-                target_faces(&load.target, input.face_groups, &load.name)?
-                    .into_iter()
-                    .collect();
-            let tris: Vec<[usize; 3]> = faces
-                .iter()
-                .filter_map(|id| mesh.face_tris.get(id))
-                .flatten()
-                .copied()
-                .collect();
-            if tris.is_empty() {
-                return Err(SolveError::EmptyTarget(load.name.clone()));
-            }
-            Ok(tris)
-        };
-        match &load.kind {
-            LoadKind::Bearing { force } => {
-                let faces = target_faces(&load.target, input.face_groups, &load.name)?;
-                let (origin, axis) =
-                    crate::bearing::bearing_axis(&load.name, &faces, input.part_faces, part_size)?;
-                let fv = crate::bearing::across(&load.name, [force.x, force.y, force.z], axis)?;
-                let tris = face_tris(load)?;
-                crate::bearing::add_bearing(
-                    &load.name,
-                    &mesh.nodes,
-                    &tris,
-                    edges.as_ref(),
-                    origin,
-                    axis,
-                    fv,
-                    &mut f,
-                )?;
-                continue;
-            }
-            LoadKind::Remote {
-                point,
-                force,
-                moment,
-                mass,
-                connection,
-            } => {
-                let p = [point.x, point.y, point.z];
-                let mut fv = [force.x, force.y, force.z];
-                let mv = [moment.x, moment.y, moment.z];
-                if let Some(m_remote) = mass {
-                    if !(*m_remote >= 0.0 && m_remote.is_finite()) {
-                        return Err(SolveError::NotSupported(format!(
-                            "'{}': the remote mass must be zero or more.",
-                            load.name
-                        )));
-                    }
-                    for k in 0..3 {
-                        fv[k] += m_remote * gravity[k];
-                    }
-                }
-                if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the remote load has a value that is not a number.",
-                        load.name
-                    )));
-                }
-                let tris = face_tris(load)?;
-                if connection.is_rigid() {
-                    let mut nodes = Vec::new();
-                    for tri in &tris {
-                        nodes.extend(loads::tri_nodes(tri, edges.as_ref())?);
-                    }
-                    nodes.sort_unstable();
-                    nodes.dedup();
-                    couplings.push(RigidCoupling {
-                        point: p,
-                        force: fv,
-                        moment: mv,
-                        nodes,
-                    });
-                    coupling_names.push(load.name.clone());
-                } else {
-                    let w = crate::coupling::nodal_weights(&mesh.nodes, &tris, edges.as_ref())?;
-                    crate::coupling::add_flexible(&load.name, &mesh.nodes, &w, p, fv, mv, &mut f)?;
-                }
-                continue;
-            }
-            _ => {}
-        }
-        if let LoadKind::Gravity { acceleration } = &load.kind {
-            // Body force per unit volume b = rho a (t/mm^3 x mm/s^2 = N/mm^3).
-            if !matches!(load.target, Target::Body) {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': gravity acts on the whole part, not on faces.",
-                    load.name
-                )));
-            }
-            if !(m.density > 0.0 && m.density.is_finite()) {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': the material has no density, so gravity has no weight to apply. \
-                     Enter a density for the material.",
-                    load.name
-                )));
-            }
-            let a = [acceleration.x, acceleration.y, acceleration.z];
-            if !a.iter().all(|v| v.is_finite()) {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': the gravity direction is not a number.",
-                    load.name
-                )));
-            }
-            let b = a.map(|v| m.density * v);
-            loads::add_body_force(&mesh.nodes, &conn, nn, b, &mut f)?;
-            continue;
-        }
-        if let LoadKind::Centrifugal {
-            rpm,
-            axis,
-            angular_acceleration,
-        } = &load.kind
-        {
-            // Body force rho (w^2 r_perp - alpha a x r_perp) at the quadrature points of
-            // every element (see `field_loads`).
-            if !matches!(load.target, Target::Body) {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': a centrifugal load acts on the whole part, not on faces.",
-                    load.name
-                )));
-            }
-            let (omega, alpha) =
-                field_loads::spin_values(*rpm, *angular_acceleration, m.density, &load.name)?;
-            let line = field_loads::spin_line(
-                axis,
-                input.part_faces,
-                input.coordinate_systems,
-                &load.name,
-            )?;
-            let rho = m.density;
-            let b = |x: [f64; 3]| field_loads::centrifugal_force(&line, rho, omega, alpha, x);
-            loads::add_body_force_field(&mesh.nodes, &conn, nn, &b, &mut f)?;
-            continue;
-        }
-        // An equation's compiled form, borrowed by `FaceLoad::Field` below.
-        let compiled = match &load.kind {
-            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => Some(
-                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?,
-            ),
-            _ => None,
-        };
-        let (load_of, per_face) = match &load.kind {
-            LoadKind::Force {
-                direction,
-                distribution,
-            } => {
-                let l = match direction {
-                    ForceDirection::Vector { force, system } => {
-                        let frame = local_axes::system_frame(
-                            input.coordinate_systems,
-                            *system,
-                            &load.name,
-                        )?;
-                        FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
-                    }
-                    ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
-                };
-                (l, *distribution == ForceDistribution::PerFace)
-            }
-            LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
-                let direction = match &load.kind {
-                    LoadKind::ForcePerArea { direction, .. } => field_loads::area_direction(
-                        direction,
-                        input.coordinate_systems,
-                        &load.name,
-                    )?,
-                    _ => None,
-                };
-                match (&compiled, direction) {
-                    // A plain pressure (or an equation that uses no position) keeps the
-                    // uniform pressure's rule, so it is solved exactly as before.
-                    (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
-                    (Some(c), direction) => (
-                        FaceLoad::Field {
-                            value: c,
-                            direction,
-                        },
-                        false,
-                    ),
-                    (None, _) => {
-                        return Err(SolveError::Numerical("a load was not prepared".into()));
-                    }
-                }
-            }
-            LoadKind::Torque { value, axis } => {
-                let d = [axis.direction.x, axis.direction.y, axis.direction.z];
-                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                if !(len > 0.0 && len.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the torque axis has no direction.",
-                        load.name
-                    )));
-                }
-                (
-                    FaceLoad::Torque {
-                        origin: [axis.origin.x, axis.origin.y, axis.origin.z],
-                        axis: [d[0] / len, d[1] / len, d[2] / len],
-                        value: *value,
-                    },
-                    false,
-                )
-            }
-            _ => {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': this kind of load cannot be solved in this version.",
-                    load.name
-                )));
-            }
-        };
-        let faces = target_faces(&load.target, input.face_groups, &load.name)?;
-        let faces: BTreeSet<FaceId> = faces.into_iter().collect();
-        let groups: Vec<Vec<[usize; 3]>> = if per_face {
-            faces
-                .iter()
-                .filter_map(|id| mesh.face_tris.get(id))
-                .cloned()
-                .collect()
-        } else {
-            vec![
-                faces
-                    .iter()
-                    .filter_map(|id| mesh.face_tris.get(id))
-                    .flatten()
-                    .copied()
-                    .collect(),
-            ]
-        };
-        if groups.iter().all(|g| g.is_empty()) {
-            return Err(SolveError::EmptyTarget(load.name.clone()));
-        }
-        for tris in groups.iter().filter(|g| !g.is_empty()) {
-            loads::add_face_load(&mesh.nodes, tris, edges.as_ref(), load_of, &mut f)
-                .map_err(field_loads::named(&load.name))?;
-        }
-    }
+    let whole = [Body {
+        elements: 0..mesh.tets.len(),
+        material: m,
+        d,
+        part: None,
+    }];
+    let Loads {
+        mut f,
+        couplings,
+        coupling_names,
+    } = nodal_loads(input, &whole, &conn, nn, edges.as_ref(), part_size)?;
     let mut applied_total = [0.0; 3];
     for n in 0..n_nodes {
         for k in 0..3 {
@@ -963,7 +571,7 @@ pub(crate) fn solve_inner(
                      Make the remote load flexible, or add fixtures."
                 )));
             }
-            let r = free_parts::inertia_relief_3d(&mesh.nodes, &conn, nn, m.density, &f)?;
+            let r = free_parts::inertia_relief_3d(&mesh.nodes, &[(&conn, m.density)], nn, &f)?;
             for (v, add) in f.iter_mut().zip(&r.loads) {
                 *v += add;
             }
@@ -1018,6 +626,8 @@ pub(crate) fn solve_inner(
             springs: &springs,
             couplings: &couplings,
             slave_of: &slave_of,
+            ties: None,
+            held: &[],
         },
         |e, nodes, ke| {
             element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
@@ -1196,6 +806,513 @@ pub(crate) fn solve_inner(
     })
 }
 
+/// Some of the elements, with one material.
+pub(crate) struct Body<'a> {
+    /// The elements (a stretch of `FeMesh::tets`).
+    pub elements: std::ops::Range<usize>,
+    pub material: &'a Material,
+    /// Its elasticity matrix, world axes.
+    pub d: Mat6,
+    /// The name of the part, for messages, in a study with several.
+    pub part: Option<&'a str>,
+}
+
+impl Body<'_> {
+    /// Its share of the element connectivity.
+    pub fn conn<'c>(&self, conn: &'c [usize], nn: usize) -> &'c [usize] {
+        &conn[self.elements.start * nn..self.elements.end * nn]
+    }
+
+    /// The error with the part's name in front.
+    fn named(&self, e: SolveError) -> SolveError {
+        match (e, self.part) {
+            (SolveError::NotSupported(why), Some(part)) => {
+                SolveError::NotSupported(format!("Part '{part}': {why}"))
+            }
+            (e, _) => e,
+        }
+    }
+}
+
+/// The nodes of every element of a tetrahedron mesh (corners, then mid-edge nodes), and
+/// for Tet10 the mid node of every edge.
+pub(crate) fn connectivity(mesh: &FeMesh) -> (Vec<usize>, Option<EdgeMap>) {
+    let quadratic = mesh.is_quadratic();
+    let nn = if quadratic { 10 } else { 4 };
+    // Element connectivity (corners, then mid-edge nodes) and the edge -> mid-node map.
+    let mut conn = Vec::with_capacity(mesh.tets.len() * nn);
+    let mut edges: Option<EdgeMap> = None;
+    for (e, t) in mesh.tets.iter().enumerate() {
+        conn.extend_from_slice(t);
+        if quadratic {
+            conn.extend_from_slice(&mesh.mid[e]);
+        }
+    }
+    if quadratic {
+        let mut map = EdgeMap::new();
+        for (t, mid) in mesh.tets.iter().zip(&mesh.mid) {
+            for (k, [a, b]) in TET_EDGES.iter().enumerate() {
+                let (p, q) = (t[*a].min(t[*b]), t[*a].max(t[*b]));
+                map.insert((p, q), mid[k]);
+            }
+        }
+        edges = Some(map);
+    }
+    (conn, edges)
+}
+
+/// What the fixtures of a 3D study do.
+pub(crate) struct Supports {
+    /// Conditions n . u = g per node (see `constraints`).
+    pub cons: Constraints,
+    /// Springs of elastic supports (see `springs`).
+    pub springs: Vec<Spring>,
+    /// Hinge axes (see `hinge`).
+    pub hinges: Vec<HingeAxis>,
+    /// Cylindrical fixtures (fixture index, axis), for their reactions about the axis.
+    pub cylinders: Vec<(usize, CylAxis)>,
+    /// Whether there is any fixture.
+    pub any: bool,
+}
+
+/// Works out what the unsuppressed fixtures of `input` do. `part_size` is the longest side
+/// of the model's bounding box.
+pub(crate) fn supports(
+    input: &SolveInput,
+    edges: Option<&EdgeMap>,
+    part_size: f64,
+) -> Result<Supports, SolveError> {
+    let mesh = input.mesh;
+    let mut cons = Constraints::new(mesh.nodes.len());
+    let mut springs: Vec<Spring> = Vec::new();
+    let mut hinges: Vec<HingeAxis> = Vec::new();
+    let mut cylinders: Vec<(usize, CylAxis)> = Vec::new();
+    let mut any = false;
+    for (fi, fx) in input
+        .fixtures
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.suppressed)
+    {
+        if let Target::PartEdges { edges: ids, .. } = &fx.target {
+            // A support along a line: every mesh node on the CAD edges (mid-edge nodes
+            // too) gets the same conditions a fixed support or a prescribed movement
+            // gives a face's nodes (see `constraints::edge_nodes`).
+            if let Some(why) = simplesim_core::validate::edge_kind_problem(&fx.kind) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}' is on edges, but {why}",
+                    fx.name
+                )));
+            }
+            let nodes = constraints::edge_nodes(mesh, &fx.name, ids, edges)?;
+            if nodes.is_empty() {
+                return Err(SolveError::EmptyTarget(fx.name.clone()));
+            }
+            let per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
+            for &node in &nodes {
+                for (e, v) in &per_node {
+                    cons.add(node, *e, *v, Some(fi))?;
+                }
+            }
+            any = true;
+            continue;
+        }
+        let mut faces = target_faces(&fx.target, input.face_groups, &fx.name)?;
+        // A face picked twice counts once (an elastic support would otherwise add its
+        // springs twice).
+        faces.sort_unstable();
+        faces.dedup();
+        // (direction, value) applied to every node of the faces.
+        let mut per_node: Vec<([f64; 3], f64)> = Vec::new();
+        let mut roller = false;
+        let mut hinge_axis: Option<HingeAxis> = None;
+        let mut cylinder: Option<(CylAxis, CylMovements)> = None;
+        let mut elastic: Option<f64> = None;
+        match &fx.kind {
+            FixtureKind::Fixed | FixtureKind::Displacement { .. } => {
+                per_node = point_conditions(&fx.kind, input.coordinate_systems, &fx.name)?;
+            }
+            FixtureKind::Roller => roller = true,
+            FixtureKind::Hinge => {
+                let axis = hinge::hinge_axis(&fx.name, &faces, input.part_faces, part_size)?;
+                hinges.push(axis);
+                hinge_axis = Some(axis);
+            }
+            FixtureKind::Elastic { stiffness_per_area } => {
+                let k = *stiffness_per_area;
+                if !(k > 0.0 && k.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': an elastic support needs a stiffness above zero.",
+                        fx.name
+                    )));
+                }
+                elastic = Some(k);
+            }
+            FixtureKind::Cylindrical {
+                radial,
+                tangential,
+                axial,
+            } => {
+                let axis =
+                    local_axes::cylinder_axis(&fx.name, &faces, input.part_faces, part_size)?;
+                cylinders.push((fi, axis));
+                cylinder = Some((
+                    axis,
+                    CylMovements {
+                        radial: *radial,
+                        tangential: *tangential,
+                        axial: *axial,
+                    },
+                ));
+            }
+        }
+        let mut touched = false;
+        for fid in faces {
+            let tris = mesh.face_tris.get(&fid).map(Vec::as_slice).unwrap_or(&[]);
+            if tris.is_empty() {
+                continue;
+            }
+            touched = true;
+            if let Some(k) = elastic {
+                springs.extend(springs::face_springs(&mesh.nodes, tris, edges, k, fi)?);
+                continue;
+            }
+            let mut face_nodes = Vec::new();
+            for tri in tris {
+                face_nodes.extend(loads::tri_nodes(tri, edges)?);
+            }
+            face_nodes.sort_unstable();
+            face_nodes.dedup();
+            if let Some(axis) = &hinge_axis {
+                hinge::add_hinge(&mut cons, &mesh.nodes, &face_nodes, axis, fi)?;
+            } else if let Some((axis, m)) = &cylinder {
+                local_axes::add_cylindrical(
+                    &mut cons,
+                    &mesh.nodes,
+                    &face_nodes,
+                    axis,
+                    *m,
+                    &fx.name,
+                    fi,
+                )?;
+            } else if roller {
+                let n = constraints::flat_face_normal(mesh, fid).ok_or_else(|| {
+                    SolveError::NotSupported(format!("'{}': a roller needs flat faces.", fx.name))
+                })?;
+                for &node in &face_nodes {
+                    cons.add(node, n, 0.0, Some(fi))?;
+                }
+            } else {
+                for &node in &face_nodes {
+                    for (e, v) in &per_node {
+                        cons.add(node, *e, *v, Some(fi))?;
+                    }
+                }
+            }
+        }
+        if !touched {
+            return Err(SolveError::EmptyTarget(fx.name.clone()));
+        }
+        any = true;
+    }
+    Ok(Supports {
+        cons,
+        springs,
+        hinges,
+        cylinders,
+        any,
+    })
+}
+
+/// What the loads of a 3D study do.
+pub(crate) struct Loads {
+    /// Nodal forces (N), 3 per node.
+    pub f: Vec<f64>,
+    /// Rigid remote loads, which act on their points instead, and their names.
+    pub couplings: Vec<RigidCoupling>,
+    pub coupling_names: Vec<String>,
+}
+
+/// Works out what the unsuppressed loads of `input` do; gravity and spinning act on every
+/// one of `bodies` with its own density.
+pub(crate) fn nodal_loads(
+    input: &SolveInput,
+    bodies: &[Body],
+    conn: &[usize],
+    nn: usize,
+    edges: Option<&EdgeMap>,
+    part_size: f64,
+) -> Result<Loads, SolveError> {
+    let mesh = input.mesh;
+    let mut f = vec![0.0; 3 * mesh.nodes.len()];
+    // Gravity of the load list, for remote masses (m a at the remote point).
+    let mut gravity = [0.0; 3];
+    for load in input.loads.iter().filter(|l| !l.suppressed) {
+        if let LoadKind::Gravity { acceleration } = &load.kind {
+            gravity[0] += acceleration.x;
+            gravity[1] += acceleration.y;
+            gravity[2] += acceleration.z;
+        }
+    }
+    let mut couplings: Vec<RigidCoupling> = Vec::new();
+    let mut coupling_names: Vec<String> = Vec::new();
+    for load in input.loads.iter().filter(|l| !l.suppressed) {
+        let face_tris = |load: &Load| -> Result<Vec<[usize; 3]>, SolveError> {
+            let faces: BTreeSet<FaceId> =
+                target_faces(&load.target, input.face_groups, &load.name)?
+                    .into_iter()
+                    .collect();
+            let tris: Vec<[usize; 3]> = faces
+                .iter()
+                .filter_map(|id| mesh.face_tris.get(id))
+                .flatten()
+                .copied()
+                .collect();
+            if tris.is_empty() {
+                return Err(SolveError::EmptyTarget(load.name.clone()));
+            }
+            Ok(tris)
+        };
+        match &load.kind {
+            LoadKind::Bearing { force } => {
+                let faces = target_faces(&load.target, input.face_groups, &load.name)?;
+                let (origin, axis) =
+                    crate::bearing::bearing_axis(&load.name, &faces, input.part_faces, part_size)?;
+                let fv = crate::bearing::across(&load.name, [force.x, force.y, force.z], axis)?;
+                let tris = face_tris(load)?;
+                crate::bearing::add_bearing(
+                    &load.name,
+                    &mesh.nodes,
+                    &tris,
+                    edges,
+                    origin,
+                    axis,
+                    fv,
+                    &mut f,
+                )?;
+                continue;
+            }
+            LoadKind::Remote {
+                point,
+                force,
+                moment,
+                mass,
+                connection,
+            } => {
+                let p = [point.x, point.y, point.z];
+                let mut fv = [force.x, force.y, force.z];
+                let mv = [moment.x, moment.y, moment.z];
+                if let Some(m_remote) = mass {
+                    if !(*m_remote >= 0.0 && m_remote.is_finite()) {
+                        return Err(SolveError::NotSupported(format!(
+                            "'{}': the remote mass must be zero or more.",
+                            load.name
+                        )));
+                    }
+                    for k in 0..3 {
+                        fv[k] += m_remote * gravity[k];
+                    }
+                }
+                if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': the remote load has a value that is not a number.",
+                        load.name
+                    )));
+                }
+                let tris = face_tris(load)?;
+                if connection.is_rigid() {
+                    let mut nodes = Vec::new();
+                    for tri in &tris {
+                        nodes.extend(loads::tri_nodes(tri, edges)?);
+                    }
+                    nodes.sort_unstable();
+                    nodes.dedup();
+                    couplings.push(RigidCoupling {
+                        point: p,
+                        force: fv,
+                        moment: mv,
+                        nodes,
+                    });
+                    coupling_names.push(load.name.clone());
+                } else {
+                    let w = crate::coupling::nodal_weights(&mesh.nodes, &tris, edges)?;
+                    crate::coupling::add_flexible(&load.name, &mesh.nodes, &w, p, fv, mv, &mut f)?;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if let LoadKind::Gravity { acceleration } = &load.kind {
+            // Body force per unit volume b = rho a (t/mm^3 x mm/s^2 = N/mm^3).
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': gravity acts on the whole part, not on faces.",
+                    load.name
+                )));
+            }
+            let a = [acceleration.x, acceleration.y, acceleration.z];
+            if !a.iter().all(|v| v.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the gravity direction is not a number.",
+                    load.name
+                )));
+            }
+            for body in bodies {
+                let m = body.material;
+                if !(m.density > 0.0 && m.density.is_finite()) {
+                    let whose = body.part.map_or("the material".to_owned(), |p| {
+                        format!("the material of part '{p}'")
+                    });
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': {whose} has no density, so gravity has no weight to apply. \
+                         Enter a density for the material.",
+                        load.name
+                    )));
+                }
+                let b = a.map(|v| m.density * v);
+                loads::add_body_force(&mesh.nodes, body.conn(conn, nn), nn, b, &mut f)?;
+            }
+            continue;
+        }
+        if let LoadKind::Centrifugal {
+            rpm,
+            axis,
+            angular_acceleration,
+        } = &load.kind
+        {
+            // Body force rho (w^2 r_perp - alpha a x r_perp) at the quadrature points of
+            // every element (see `field_loads`).
+            if !matches!(load.target, Target::Body) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': a centrifugal load acts on the whole part, not on faces.",
+                    load.name
+                )));
+            }
+            let line = field_loads::spin_line(
+                axis,
+                input.part_faces,
+                input.coordinate_systems,
+                &load.name,
+            )?;
+            for body in bodies {
+                let rho = body.material.density;
+                let (omega, alpha) =
+                    field_loads::spin_values(*rpm, *angular_acceleration, rho, &load.name)
+                        .map_err(|e| body.named(e))?;
+                let b = |x: [f64; 3]| field_loads::centrifugal_force(&line, rho, omega, alpha, x);
+                let own = body.conn(conn, nn);
+                loads::add_body_force_field(&mesh.nodes, own, nn, &b, &mut f)?;
+            }
+            continue;
+        }
+        // An equation's compiled form, borrowed by `FaceLoad::Field` below.
+        let compiled = match &load.kind {
+            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => Some(
+                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?,
+            ),
+            _ => None,
+        };
+        let (load_of, per_face) = match &load.kind {
+            LoadKind::Force {
+                direction,
+                distribution,
+            } => {
+                let l = match direction {
+                    ForceDirection::Vector { force, system } => {
+                        let frame = local_axes::system_frame(
+                            input.coordinate_systems,
+                            *system,
+                            &load.name,
+                        )?;
+                        FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
+                    }
+                    ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
+                };
+                (l, *distribution == ForceDistribution::PerFace)
+            }
+            LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
+                let direction = match &load.kind {
+                    LoadKind::ForcePerArea { direction, .. } => field_loads::area_direction(
+                        direction,
+                        input.coordinate_systems,
+                        &load.name,
+                    )?,
+                    _ => None,
+                };
+                match (&compiled, direction) {
+                    // A plain pressure (or an equation that uses no position) keeps the
+                    // uniform pressure's rule, so it is solved exactly as before.
+                    (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
+                    (Some(c), direction) => (
+                        FaceLoad::Field {
+                            value: c,
+                            direction,
+                        },
+                        false,
+                    ),
+                    (None, _) => {
+                        return Err(SolveError::Numerical("a load was not prepared".into()));
+                    }
+                }
+            }
+            LoadKind::Torque { value, axis } => {
+                let d = [axis.direction.x, axis.direction.y, axis.direction.z];
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if !(len > 0.0 && len.is_finite()) {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}': the torque axis has no direction.",
+                        load.name
+                    )));
+                }
+                (
+                    FaceLoad::Torque {
+                        origin: [axis.origin.x, axis.origin.y, axis.origin.z],
+                        axis: [d[0] / len, d[1] / len, d[2] / len],
+                        value: *value,
+                    },
+                    false,
+                )
+            }
+            _ => {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': this kind of load cannot be solved in this version.",
+                    load.name
+                )));
+            }
+        };
+        let faces = target_faces(&load.target, input.face_groups, &load.name)?;
+        let faces: BTreeSet<FaceId> = faces.into_iter().collect();
+        let groups: Vec<Vec<[usize; 3]>> = if per_face {
+            faces
+                .iter()
+                .filter_map(|id| mesh.face_tris.get(id))
+                .cloned()
+                .collect()
+        } else {
+            vec![
+                faces
+                    .iter()
+                    .filter_map(|id| mesh.face_tris.get(id))
+                    .flatten()
+                    .copied()
+                    .collect(),
+            ]
+        };
+        if groups.iter().all(|g| g.is_empty()) {
+            return Err(SolveError::EmptyTarget(load.name.clone()));
+        }
+        for tris in groups.iter().filter(|g| !g.is_empty()) {
+            loads::add_face_load(&mesh.nodes, tris, edges, load_of, &mut f)
+                .map_err(field_loads::named(&load.name))?;
+        }
+    }
+    Ok(Loads {
+        f,
+        couplings,
+        coupling_names,
+    })
+}
+
 /// The reaction of each set movement along a local coordinate system in that system's
 /// axes (the world reaction turned by the system's unit axes: exact); `None` for every
 /// other fixture, for suppressed ones and where the system is missing. Indexed like
@@ -1244,13 +1361,79 @@ pub(crate) struct LinearSystem<'a> {
     pub couplings: &'a [RigidCoupling],
     /// For every node, the rigid remote load it follows, if any (empty: none).
     pub slave_of: &'a [Option<usize>],
+    /// More matrices to add to K, each over any nodes (the ties of a study with several
+    /// parts, see `ties`).
+    pub ties: Option<&'a dyn MoreStiffness>,
+    /// For every entry of `couplings` which of its movements a fixture stops (see
+    /// `coupling::RefFrame`); empty: none.
+    pub held: &'a [RefFrame],
 }
 
-/// Numbers the free equations, assembles K (element matrices from `element_matrix`,
-/// `3·nn` square, row-major), solves by sparse Cholesky and returns the nodal
-/// displacements (3 per node) and the relative residual. Also rejects absurd movements
-/// (a part that can move freely).
-pub(crate) fn solve_linear(
+/// Takes the nodes of a matrix and the matrix, by rows.
+pub(crate) type TakeMatrix<'a> = &'a mut dyn FnMut(&[usize], &[f64]) -> Result<(), SolveError>;
+
+/// Stiffness besides that of the elements and springs: symmetric matrices, each over any
+/// nodes (3 rows per node).
+pub(crate) trait MoreStiffness {
+    /// The nodes of every matrix.
+    fn groups(&self) -> Vec<Vec<usize>>;
+    /// Hands over every matrix.
+    fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError>;
+}
+
+impl LinearSystem<'_> {
+    /// The rigid coupling a node follows.
+    fn slave(&self, node: usize) -> Option<usize> {
+        self.slave_of.get(node).copied().flatten()
+    }
+
+    /// Movement of `node` for a unit value of each of the six unknowns of coupling `c`, and
+    /// its movement when they are all zero.
+    fn columns(&self, c: usize, node: usize) -> ([[f64; 3]; 6], [f64; 3]) {
+        let cols = crate::coupling::columns(&self.couplings[c], self.positions[node]);
+        match self.held.get(c) {
+            Some(frame) => frame.apply(&cols),
+            None => (cols, [0.0; 3]),
+        }
+    }
+
+    /// How many of the six unknowns of coupling `c` are free (the first ones).
+    fn free_of(&self, c: usize) -> usize {
+        self.held.get(c).map_or(6, |h| h.n_free)
+    }
+
+    /// The force and moment of coupling `c` on its unknowns.
+    fn coupling_load(&self, c: usize) -> [f64; 6] {
+        let rc = &self.couplings[c];
+        let g = [
+            rc.force[0],
+            rc.force[1],
+            rc.force[2],
+            rc.moment[0],
+            rc.moment[1],
+            rc.moment[2],
+        ];
+        match self.held.get(c) {
+            Some(frame) => frame.t.map(|t| (0..6).map(|i| t[i] * g[i]).sum()),
+            None => g,
+        }
+    }
+}
+
+/// The equations of a [`LinearSystem`], ready to be solved.
+pub(crate) struct Assembled {
+    k: SymCsc,
+    /// Right-hand side: `f`, the loads of the couplings and the prescribed movements.
+    pub rhs: Vec<f64>,
+    /// The equation of every degree of freedom.
+    eq: Vec<Option<usize>>,
+    /// Number of equations of nodes; those of the couplings follow, six each.
+    n_own: usize,
+}
+
+/// Numbers the free equations and assembles K (element matrices from `element_matrix`,
+/// `3·nn` square, row-major) and the right-hand side.
+pub(crate) fn assemble(
     sys: &LinearSystem,
     mut element_matrix: impl FnMut(
         usize,
@@ -1258,15 +1441,14 @@ pub(crate) fn solve_linear(
         &mut [f64; MAX_ND * MAX_ND],
     ) -> Result<(), SolveError>,
     control: &RunControl,
-) -> Result<(Vec<f64>, f64), SolveError> {
-    let (conn, nn, frames, f) = (sys.conn, sys.nn, sys.frames, sys.f);
+) -> Result<Assembled, SolveError> {
+    let (conn, nn, frames) = (sys.conn, sys.nn, sys.frames);
     let nd = 3 * nn;
     let n_nodes = sys.positions.len();
-    let n_dof = 3 * n_nodes;
     // Equation numbering: the free local columns of every node's frame, node after node
     // in the fill-reducing elimination order (see `ordering`), so K is assembled in the
     // order it is factorised and is never copied into another order.
-    let slave = |node: usize| sys.slave_of.get(node).copied().flatten();
+    let slave = |node: usize| sys.slave(node);
     let n_free: Vec<usize> = frames
         .iter()
         .enumerate()
@@ -1281,7 +1463,11 @@ pub(crate) fn solve_linear(
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
     let order_stage = timing::Stage::begin("solve: equation order (nested dissection)");
     // The node graph orders the equations and then gives the matrix pattern.
-    let graph = NodeGraph::from_elements(conn, nn, n_nodes);
+    let mut graph = NodeGraph::from_elements(conn, nn, n_nodes);
+    let tied = sys.ties.map_or_else(Vec::new, MoreStiffness::groups);
+    if !tied.is_empty() {
+        graph = graph.joined(tied.iter().map(Vec::as_slice));
+    }
     let node_order = ordering::nested_dissection(&graph, sys.positions, &active);
     let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
         SolveError::Numerical("internal error: the equation order is incomplete".into())
@@ -1324,6 +1510,13 @@ pub(crate) fn solve_linear(
         }
         for s in sys.springs {
             add_group(&s.nodes);
+        }
+        for nodes in &tied {
+            add_group(nodes);
+        }
+        for c in 0..sys.couplings.len() {
+            // Also the unknowns that a fixture stops: they get a 1 on the diagonal.
+            extra.extend((0..6).map(|j| (ref_eq(c) + j, ref_eq(c) + j)));
         }
         extra.sort_unstable();
         extra.dedup();
@@ -1378,92 +1571,165 @@ pub(crate) fn solve_linear(
     timing::add("solve: element matrices", t_element);
     timing::add("solve: add element matrices into K", t_scatter);
     let springs_stage = timing::Stage::begin("solve: springs and right-hand side");
-    for s in sys.springs {
-        let snd = 3 * s.nodes.len();
-        if s.nodes.iter().any(|&n| slave(n).is_some()) {
-            scatter_coupled(snd, &s.nodes, &s.k, sys, &eq, n_own, &mut k, &mut rhs)?;
+    let mut sq = Vec::new();
+    let mut add_matrix = |nodes: &[usize], own: &[f64]| {
+        let snd = 3 * nodes.len();
+        if nodes.iter().any(|&n| slave(n).is_some()) {
+            scatter_coupled(snd, nodes, own, sys, &eq, n_own, &mut k, &mut rhs)
         } else {
-            let mut sq = vec![0.0; snd * snd];
-            scatter(snd, &s.nodes, &s.k, frames, &eq, &mut k, &mut rhs, &mut sq)?;
+            sq.resize(snd * snd, 0.0);
+            scatter(snd, nodes, own, frames, &eq, &mut k, &mut rhs, &mut sq)
+        }
+    };
+    for s in sys.springs {
+        add_matrix(&s.nodes, &s.k)?;
+    }
+    if let Some(ties) = sys.ties {
+        ties.matrices(&mut add_matrix)?;
+    }
+
+    // Right-hand side.
+    check_cancel(control)?;
+    set_stage(control, Stage::Solving, 0.50);
+    for c in 0..sys.couplings.len() {
+        for (j, g) in sys.coupling_load(c).into_iter().enumerate() {
+            if j < sys.free_of(c) {
+                rhs[ref_eq(c) + j] += g;
+            } else {
+                k.add(ref_eq(c) + j, ref_eq(c) + j, 1.0)?;
+            }
+        }
+    }
+    let mut out = Assembled {
+        k,
+        rhs: Vec::new(),
+        eq,
+        n_own,
+    };
+    out.add_nodal(sys, sys.f, &mut rhs);
+    out.rhs = rhs;
+    springs_stage.end();
+    Ok(out)
+}
+
+impl Assembled {
+    fn ref_eq(&self, c: usize) -> usize {
+        self.n_own + 6 * c
+    }
+
+    /// Number of equations.
+    pub fn len(&self) -> usize {
+        self.k.n
+    }
+
+    /// Adds nodal forces `f` (3 per node) to a right-hand side.
+    pub fn add_nodal(&self, sys: &LinearSystem, f: &[f64], rhs: &mut [f64]) {
+        for node in 0..sys.positions.len() {
+            let fnode = [f[3 * node], f[3 * node + 1], f[3 * node + 2]];
+            if let Some(c) = sys.slave(node) {
+                let cols = sys.columns(c, node).0;
+                for (j, col) in cols.iter().enumerate().take(sys.free_of(c)) {
+                    rhs[self.ref_eq(c) + j] += dot3(*col, fnode);
+                }
+                continue;
+            }
+            for kk in 0..3 {
+                if let Some(e) = self.eq[3 * node + kk] {
+                    rhs[e] += match &sys.frames[node] {
+                        Some(fr) => dot3(fr.t[kk], fnode),
+                        None => fnode[kk],
+                    };
+                }
+            }
         }
     }
 
-    // Right-hand side and solve.
-    check_cancel(control)?;
-    set_stage(control, Stage::Solving, 0.50);
-    for (c, rc) in sys.couplings.iter().enumerate() {
-        for j in 0..3 {
-            rhs[ref_eq(c) + j] += rc.force[j];
-            rhs[ref_eq(c) + 3 + j] += rc.moment[j];
-        }
+    /// The factor of K.
+    pub fn factor(&self, sys: &LinearSystem) -> Result<Factor, SolveError> {
+        Factor::new(&self.k).map_err(|e| {
+            factor_error(e, |row| {
+                // The equation of a failed pivot -> its node, to say where.
+                let dof = self.eq.iter().position(|&e| e == Some(row))?;
+                sys.positions.get(dof / 3).copied()
+            })
+        })
     }
-    for node in 0..n_nodes {
-        let fnode = [f[3 * node], f[3 * node + 1], f[3 * node + 2]];
-        if let Some(c) = slave(node) {
-            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
-            for (j, col) in cols.iter().enumerate() {
-                rhs[ref_eq(c) + j] += dot3(*col, fnode);
+
+    /// Solver accuracy: |K x - b| / |b| on the free equations.
+    pub fn residual(&self, x: &[f64], rhs: &[f64]) -> f64 {
+        let kx = self.k.mul_vec(x);
+        let r_norm = kx
+            .iter()
+            .zip(rhs)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f64>()
+            .sqrt();
+        let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
+        checks::relative_residual(r_norm, b_norm)
+    }
+
+    /// The nodal displacements (3 per node) of a solution, prescribed movements included.
+    pub fn displacements(&self, sys: &LinearSystem, x: &[f64]) -> Vec<f64> {
+        let n_nodes = sys.positions.len();
+        let mut u = vec![0.0; 3 * n_nodes];
+        for node in 0..n_nodes {
+            if let Some(c) = sys.slave(node) {
+                let (cols, known) = sys.columns(c, node);
+                for kk in 0..3 {
+                    u[3 * node + kk] = (0..sys.free_of(c))
+                        .map(|j| cols[j][kk] * x[self.ref_eq(c) + j])
+                        .sum();
+                    if known[kk] != 0.0 {
+                        u[3 * node + kk] += known[kk];
+                    }
+                }
+                continue;
             }
-            continue;
-        }
-        for kk in 0..3 {
-            if let Some(e) = eq[3 * node + kk] {
-                rhs[e] += match &frames[node] {
-                    Some(fr) => dot3(fr.t[kk], fnode),
-                    None => fnode[kk],
+            let mut q = [0.0; 3];
+            for (kk, qk) in q.iter_mut().enumerate() {
+                *qk = match (self.eq[3 * node + kk], &sys.frames[node]) {
+                    (Some(e), _) => x[e],
+                    (None, Some(fr)) => fr.g[kk],
+                    (None, None) => 0.0,
                 };
             }
-        }
-    }
-    springs_stage.end();
-    let x = solve_cholesky(&k, &rhs).map_err(|e| {
-        factor_error(e, |row| {
-            // The equation of a failed pivot -> its node, to say where.
-            let dof = eq.iter().position(|&e| e == Some(row))?;
-            sys.positions.get(dof / 3).copied()
-        })
-    })?;
-    // Solver accuracy: |K x - b| / |b| on the free equations.
-    let residual_stage = timing::Stage::begin("solve: residual check and displacements");
-    let kx = k.mul_vec(&x);
-    let r_norm = kx
-        .iter()
-        .zip(&rhs)
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum::<f64>()
-        .sqrt();
-    let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
-    let residual = checks::relative_residual(r_norm, b_norm);
-    let mut u = vec![0.0; n_dof];
-    for node in 0..n_nodes {
-        if let Some(c) = slave(node) {
-            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
-            for kk in 0..3 {
-                u[3 * node + kk] = (0..6).map(|j| cols[j][kk] * x[ref_eq(c) + j]).sum();
-            }
-            continue;
-        }
-        let mut q = [0.0; 3];
-        for (kk, qk) in q.iter_mut().enumerate() {
-            *qk = match (eq[3 * node + kk], &frames[node]) {
-                (Some(e), _) => x[e],
-                (None, Some(fr)) => fr.g[kk],
-                (None, None) => 0.0,
-            };
-        }
-        match &frames[node] {
-            Some(fr) => {
-                for c in 0..3 {
-                    u[3 * node + c] = (0..3).map(|kk| fr.t[kk][c] * q[kk]).sum();
+            match &sys.frames[node] {
+                Some(fr) => {
+                    for c in 0..3 {
+                        u[3 * node + c] = (0..3).map(|kk| fr.t[kk][c] * q[kk]).sum();
+                    }
                 }
+                None => u[3 * node..3 * node + 3].copy_from_slice(&q),
             }
-            None => u[3 * node..3 * node + 3].copy_from_slice(&q),
         }
+        u
     }
+}
+
+/// [`assemble`], solved by sparse Cholesky: the nodal displacements (3 per node) and the
+/// relative residual. Also rejects absurd movements (a part that can move freely).
+pub(crate) fn solve_linear(
+    sys: &LinearSystem,
+    element_matrix: impl FnMut(usize, &[usize], &mut [f64; MAX_ND * MAX_ND]) -> Result<(), SolveError>,
+    control: &RunControl,
+) -> Result<(Vec<f64>, f64), SolveError> {
+    let system = assemble(sys, element_matrix, control)?;
+    let factor = system.factor(sys)?;
+    let mut x = system.rhs.clone();
+    factor.solve(&mut x, 1)?;
+    drop(factor);
+    let residual_stage = timing::Stage::begin("solve: residual check and displacements");
+    let residual = system.residual(&x, &system.rhs);
+    let u = system.displacements(sys, &x);
     residual_stage.end();
-    // A part that can move freely gives a (nearly) singular matrix; rounding may let the
-    // factorisation through, so also reject absurd movements (1000 x the part size).
-    let size = simplesim_core::run::bounds_of(sys.positions)
+    check_movements(sys.positions, &u)?;
+    Ok((u, residual))
+}
+
+/// A part that can move freely gives a (nearly) singular matrix; rounding may let the
+/// factorisation through, so also reject absurd movements (1000 x the part size).
+pub(crate) fn check_movements(positions: &[Point], u: &[f64]) -> Result<(), SolveError> {
+    let size = simplesim_core::run::bounds_of(positions)
         .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0_f64, f64::max))
         .unwrap_or(1.0);
     if u.iter()
@@ -1471,7 +1737,7 @@ pub(crate) fn solve_linear(
     {
         return Err(SolveError::FreeToMove);
     }
-    Ok((u, residual))
+    Ok(())
 }
 
 /// Reactions from the internal forces `internal` (K u) and applied forces `f` (3 per
@@ -1784,11 +2050,15 @@ fn scatter_coupled(
     type Col = (Option<usize>, f64, [f64; 3]);
     let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let basis = |node: usize| -> Vec<Col> {
-        if let Some(c) = sys.slave_of.get(node).copied().flatten() {
-            let cols = crate::coupling::columns(&sys.couplings[c], sys.positions[node]);
-            return (0..6)
+        if let Some(c) = sys.slave(node) {
+            let (cols, known) = sys.columns(c, node);
+            let mut out: Vec<Col> = (0..sys.free_of(c))
                 .map(|j| (Some(n_own + 6 * c + j), 0.0, cols[j]))
                 .collect();
+            if known != [0.0; 3] {
+                out.push((None, 1.0, known));
+            }
+            return out;
         }
         match &sys.frames[node] {
             Some(fr) => (0..3)
@@ -1924,62 +2194,79 @@ fn factor_error(e: FactorError, location: impl Fn(usize) -> Option<Point>) -> So
     }
 }
 
-/// Sparse Cholesky (LLᵀ) solve of K x = b with faer, eliminating the equations in their
+/// The sparse Cholesky factor (LLᵀ) of K with faer, eliminating the equations in their
 /// own order (they are numbered in the fill-reducing order, see `ordering`). K is read in
 /// place and never copied: without a permutation faer's numeric factorisation reads the
 /// lower triangle as it is. The symbolic analysis without a permutation reads the upper
 /// triangle (faer 0.24 `factorize_symbolic_cholesky`), so it is given the transposed
 /// pattern, indices only, which is dropped before the factor is allocated.
-fn solve_cholesky(k: &SymCsc, b: &[f64]) -> Result<Vec<f64>, FactorError> {
-    let n = k.n;
-    let symbolic_stage = timing::Stage::begin("solve: symbolic factorisation");
-    let symbolic = {
-        let (col_ptr, row_idx) = k.upper_pattern();
-        let upper = SymbolicSparseColMatRef::new_checked(n, n, &col_ptr, None, &row_idx);
-        factorize_symbolic_cholesky(
-            upper,
-            Side::Upper,
-            SymmetricOrdering::Identity,
-            Default::default(),
-        )?
-    };
-    symbolic_stage.end();
-    let numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
-    let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
-    let mat = SparseColMatRef::new(lower, &k.val);
-    let mut l_values: Vec<f64> = Vec::new();
-    l_values
-        .try_reserve_exact(symbolic.len_val())
-        .map_err(|_| FactorError::OutOfMemory)?;
-    l_values.resize(symbolic.len_val(), 0.0);
-    let par = faer::get_global_parallelism();
-    let llt = {
-        let mut mem = MemBuffer::try_new(
-            symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
-        )
-        .map_err(|_| FactorError::OutOfMemory)?;
-        symbolic.factorize_numeric_llt(
-            &mut l_values,
-            mat,
-            Side::Lower,
-            Default::default(),
+pub(crate) struct Factor {
+    n: usize,
+    symbolic: SymbolicCholesky<usize>,
+    l_values: Vec<f64>,
+}
+
+impl Factor {
+    fn new(k: &SymCsc) -> Result<Self, FactorError> {
+        let n = k.n;
+        let symbolic_stage = timing::Stage::begin("solve: symbolic factorisation");
+        let symbolic = {
+            let (col_ptr, row_idx) = k.upper_pattern();
+            let upper = SymbolicSparseColMatRef::new_checked(n, n, &col_ptr, None, &row_idx);
+            factorize_symbolic_cholesky(
+                upper,
+                Side::Upper,
+                SymmetricOrdering::Identity,
+                Default::default(),
+            )?
+        };
+        symbolic_stage.end();
+        let _numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
+        let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
+        let mat = SparseColMatRef::new(lower, &k.val);
+        let mut l_values: Vec<f64> = Vec::new();
+        l_values
+            .try_reserve_exact(symbolic.len_val())
+            .map_err(|_| FactorError::OutOfMemory)?;
+        l_values.resize(symbolic.len_val(), 0.0);
+        let par = faer::get_global_parallelism();
+        {
+            let mut mem = MemBuffer::try_new(
+                symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
+            )
+            .map_err(|_| FactorError::OutOfMemory)?;
+            symbolic.factorize_numeric_llt(
+                &mut l_values,
+                mat,
+                Side::Lower,
+                Default::default(),
+                par,
+                MemStack::new(&mut mem),
+                Default::default(),
+            )?;
+        }
+        Ok(Self {
+            n,
+            symbolic,
+            l_values,
+        })
+    }
+
+    /// Solves K X = B in place for `columns` right-hand sides, one after another in `x`.
+    pub fn solve(&self, x: &mut [f64], columns: usize) -> Result<(), SolveError> {
+        let _solve_stage = timing::Stage::begin("solve: forward and back substitution");
+        let par = faer::get_global_parallelism();
+        let llt = LltRef::new(&self.symbolic, &self.l_values);
+        let mut mem = MemBuffer::try_new(self.symbolic.solve_in_place_scratch::<f64>(columns, par))
+            .map_err(|_| SolveError::TooBig)?;
+        llt.solve_in_place_with_conj(
+            Conj::No,
+            MatMut::from_column_major_slice_mut(x, self.n, columns),
             par,
             MemStack::new(&mut mem),
-            Default::default(),
-        )?
-    };
-    numeric_stage.end();
-    let _solve_stage = timing::Stage::begin("solve: forward and back substitution");
-    let mut x = b.to_vec();
-    let mut mem = MemBuffer::try_new(symbolic.solve_in_place_scratch::<f64>(1, par))
-        .map_err(|_| FactorError::OutOfMemory)?;
-    llt.solve_in_place_with_conj(
-        Conj::No,
-        MatMut::from_column_major_slice_mut(&mut x, n, 1),
-        par,
-        MemStack::new(&mut mem),
-    );
-    Ok(x)
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2068,7 +2355,9 @@ mod tests {
             for (dof, e) in eq.iter().enumerate() {
                 rhs[e.expect("free")] = b[dof];
             }
-            let x = solve_cholesky(&k, &rhs).expect("solves");
+            let mut x = rhs.clone();
+            let factor = Factor::new(&k).expect("factors");
+            factor.solve(&mut x, 1).expect("solves");
             // It is the solution: K x = b.
             for (p, q) in k.mul_vec(&x).iter().zip(&rhs) {
                 assert!((p - q).abs() < 1e-9, "{p} vs {q}");

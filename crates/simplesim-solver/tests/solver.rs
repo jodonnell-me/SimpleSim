@@ -562,7 +562,7 @@ fn run_refuses_targets_on_another_part() {
     );
 }
 
-/// Until the solver can join parts, a study with several is refused, never solved as one part.
+/// A study with several parts whose joints are not found, or with a loose part, is refused.
 #[test]
 fn run_refuses_a_study_with_several_parts() {
     let (mut s, study) = bar_project(true);

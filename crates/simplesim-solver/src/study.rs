@@ -294,13 +294,6 @@ fn run_with(
     if !problems.is_empty() {
         return Err(RunError::Assembly(problems.join(" ")));
     }
-    let not_yet = |c: &&Connector| matches!(c.kind, ConnectorKind::Bolt(_));
-    if let Some(c) = connectors().find(not_yet) {
-        return Err(RunError::Assembly(format!(
-            "Connector '{}' cannot be run yet in this version.",
-            c.name
-        )));
-    }
     let inputs_hash = simplesim_core::timing::time("run: fingerprint of the inputs", || {
         study_inputs_hash(project, study)
     })

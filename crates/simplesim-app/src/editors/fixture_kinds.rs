@@ -748,8 +748,9 @@ pub fn draw_edges(
             if editor.out_of_plane {
                 ui.label(
                     egui::RichText::new(
-                        "This support has a movement saved out of the plane of the shape, \
-                         which holds nothing. Tick the directions you want and click OK.",
+                        "Check this support: it has a movement saved out of the plane of the \
+                         shape, which holds nothing. Tick the directions it must hold and \
+                         click OK.",
                     )
                     .color(ui.visuals().warn_fg_color),
                 );

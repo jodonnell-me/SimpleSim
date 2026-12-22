@@ -110,6 +110,10 @@ Better meshes, and loads on a part of a face.
 - **Fixed:** in an axisymmetric study, an "axial" movement typed in the window was saved as a
   movement in Y, so it did not hold the part. Open such a support, tick axial again and click
   OK. Every run of such a study now says so.
+- **Check old 2D movements.** If you have a set (prescribed) movement on a 2D shape that is
+  not in the XY plane, made in 0.9.2 or earlier, open it and check it. The window saved "right"
+  and "up" as X and Y, so a direction could be left free or the wrong one held. SimpleSim warns
+  where it can tell; it cannot tell in every case.
 - **Project files:** projects saved by 0.9.3 use file version 9. 0.9.2 and older projects
   open as before. 0.9.2 cannot open a project saved by 0.9.3.
 

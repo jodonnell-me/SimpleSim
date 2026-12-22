@@ -25,7 +25,10 @@ All notable user-visible changes. Newest first.
   "Convergence" group with a graph and a table of the passes; a switch in the design study.
 - **Fixes (#330, #332).** A tall editor scrolls instead of being cut off; split lines have an
   icon in the tree; an axisymmetric support saved by an earlier version that does not hold the
-  part along the axis now says so on every run, not only when it is opened.
+  part along the axis now says so on every run, not only when it is opened. The same is now
+  true of plane stress and plane strain shapes that are not in the XY plane. **Check every
+  prescribed movement on such a shape made in 0.9.2 or earlier:** some cases cannot be told
+  from a movement that was meant.
 - **Coordinate systems in the 2D editors, component plots in more places (#332).** In
   Advanced mode, a 2D force, force per area or prescribed displacement can follow a coordinate
   system (one that lies flat on the shape). The Plot menu has "Component in a coordinate

@@ -26,7 +26,7 @@ use simplesim_core::{DisplayUnits, FaceId, FaceKind, Part, PartEdgeId, Quantity}
 
 use crate::MeshError;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
-use crate::import::{TempFile, cad_extension, open_solid};
+use crate::import::{TempFile, cad_extension, open_part_file};
 use crate::session::Session;
 use crate::split::Tags;
 
@@ -221,13 +221,18 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// A fingerprint of a part's CAD file and its split lines, to tell whether Gmsh already
+/// A fingerprint of a part's CAD file, its body, place and split lines, to tell whether Gmsh already
 /// holds it.
 fn part_key(part: &Part) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     part.step.file_name.hash(&mut h);
     part.step.bytes.hash(&mut h);
+    part.body.as_ref().map(|b| b.index).hash(&mut h);
+    if let Some(p) = &part.placement {
+        let numbers = p.offset.to_array().into_iter().chain(p.angles_deg);
+        numbers.map(f64::to_bits).for_each(|x| x.hash(&mut h));
+    }
     if let Some(d) = &part.division {
         format!(
             "{:?}{:?}{:?}",
@@ -291,10 +296,7 @@ fn with_solid<T>(
     if !cached {
         let file = TempFile::write(&ext, bytes)?;
         count_read(key);
-        volumes = open_solid(&mut s, file.path(), false)?;
-        if volumes.is_empty() {
-            volumes = open_solid(&mut s, file.path(), true)?;
-        }
+        volumes = open_part_file(&mut s, file.path(), part)?;
     }
     let Some(&(_, volume)) = volumes.first() else {
         return Err(MeshError::Input(

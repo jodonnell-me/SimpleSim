@@ -9,6 +9,7 @@
 //! process-wide lock.
 
 mod angles;
+pub mod bodies;
 mod build;
 mod controls;
 mod estimate;
@@ -31,7 +32,8 @@ mod volume;
 #[doc(hidden)]
 pub mod testing;
 
-pub use build::{Solid, build_step};
+pub use bodies::{BodiesUpdate, CadBody, new_bodies, parts_of_file, read_bodies, replace_file};
+pub use build::{Solid, build_step, build_step_bodies};
 pub use estimate::estimate_element_count;
 pub use import::{ImportedPart, import_cad};
 pub use measure::{

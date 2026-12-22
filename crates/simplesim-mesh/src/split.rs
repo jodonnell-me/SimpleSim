@@ -43,7 +43,7 @@ use crate::MeshError;
 use crate::fit::{
     FingerprintInput, V, add, cross, dot, fingerprint, norm, scale, snapped, sub, unit,
 };
-use crate::import::{self, ImportedPart, TempFile, cad_extension, open_solid};
+use crate::import::{self, ImportedPart, TempFile, cad_extension, open_part_file};
 use crate::section::{perpendicular, square};
 use crate::session::Session;
 
@@ -986,7 +986,7 @@ fn with_whole<T>(
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     let result = (|| {
-        let volume = open_one(&mut s, &file)?;
+        let volume = open_one(&mut s, &file, part)?;
         let whole = read_whole(&mut s, volume)?;
         f(&mut s, &whole)
     })();
@@ -998,11 +998,8 @@ fn with_whole<T>(
     result
 }
 
-fn open_one(s: &mut Session, file: &TempFile) -> Result<i32, MeshError> {
-    let mut volumes = open_solid(s, file.path(), false)?;
-    if volumes.is_empty() {
-        volumes = open_solid(s, file.path(), true)?;
-    }
+fn open_one(s: &mut Session, file: &TempFile, part: &Part) -> Result<i32, MeshError> {
+    let volumes = open_part_file(s, file.path(), part)?;
     match volumes.as_slice() {
         [(_, v)] => Ok(*v),
         _ => refuse("Expected exactly one solid body."),
@@ -1015,7 +1012,10 @@ fn open_one(s: &mut Session, file: &TempFile) -> Result<i32, MeshError> {
 /// or picks on a part of a project uses this.
 pub fn import_part(part: &Part) -> Result<ImportedPart, MeshError> {
     if part.split_lines.is_empty() {
-        return crate::import_cad(&part.step.file_name, &part.step.bytes);
+        if part.body.is_none() && part.placement.is_none() {
+            return crate::import_cad(&part.step.file_name, &part.step.bytes);
+        }
+        return crate::bodies::import_placed(part);
     }
     with_whole(part, |s, whole| {
         let cuts = cuts_of(s, whole, part, &part.split_lines)?;

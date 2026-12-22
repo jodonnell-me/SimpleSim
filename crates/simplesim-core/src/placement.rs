@@ -17,6 +17,7 @@
 use crate::coords::Frame;
 use crate::geom::{Axis, Vec3};
 use crate::model::{EdgeCircle, Face, PartEdge};
+use crate::run::DisplayMesh;
 use serde::{Deserialize, Serialize};
 
 /// A rigid motion: a turn about the origin, then a move.
@@ -287,6 +288,43 @@ impl Placement {
             }),
             ..e.clone()
         }
+    }
+
+    /// A drawing of the part at its place in the CAD file, moved to its own.
+    pub fn display(&self, d: &DisplayMesh) -> DisplayMesh {
+        let v = |p: &[f64; 3]| Vec3::new(p[0], p[1], p[2]);
+        let point = |p: &[f64; 3]| self.point(v(p)).to_array();
+        DisplayMesh {
+            positions: d.positions.iter().map(point).collect(),
+            normals: (d.normals.iter())
+                .map(|n| self.direction(v(n)).to_array())
+                .collect(),
+            triangles: d.triangles.clone(),
+            triangle_faces: d.triangle_faces.clone(),
+            edges: (d.edges.iter())
+                .map(|line| line.iter().map(point).collect())
+                .collect(),
+        }
+    }
+
+    /// The placement of a part (now at `self`) after its face `moving` is put against
+    /// `fixed`, a face of another part (both as stored in the project, so where they are
+    /// now). Two flat faces meet as in [`Placement::face_to_face`]; two round ones share
+    /// their axis as in [`Placement::axis_to_axis`] (`same_way` and `gap` are not used).
+    pub fn put_face_on(
+        &self,
+        moving: &Face,
+        fixed: &Face,
+        same_way: bool,
+        gap: f64,
+    ) -> Result<Self, String> {
+        use crate::model::FaceKind::Plane;
+        let motion = match (moving.kind == Plane, fixed.kind == Plane) {
+            (true, true) => Self::face_to_face(moving, fixed, same_way, gap)?,
+            (false, false) => Self::axis_to_axis(moving, fixed)?,
+            _ => return Err("Pick two flat faces, or two round ones.".into()),
+        };
+        Ok(self.then(&motion))
     }
 
     /// The axes of the CAD file at their place.

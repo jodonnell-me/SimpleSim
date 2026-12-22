@@ -18,7 +18,7 @@ use simplesim_core::{MeshRegion, MeshSettings, MeshSize, Part, Target};
 
 use crate::MeshError;
 use crate::fit::{norm, sub};
-use crate::import::{TempFile, cad_extension, open_solid};
+use crate::import::{TempFile, cad_extension, open_part_file};
 use crate::session::Session;
 use crate::volume::auto_size;
 
@@ -64,10 +64,7 @@ pub fn estimate_element_count(part: &Part, settings: &MeshSettings) -> Result<us
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     let result = (|| {
-        let mut volumes = open_solid(&mut s, file.path(), false)?;
-        if volumes.is_empty() {
-            volumes = open_solid(&mut s, file.path(), true)?;
-        }
+        let volumes = open_part_file(&mut s, file.path(), part)?;
         let [(_, volume)] = volumes.as_slice() else {
             return Err(MeshError::Input("Expected exactly one solid body.".into()));
         };

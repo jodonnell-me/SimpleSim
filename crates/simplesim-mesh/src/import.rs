@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Axis, Face, FaceId, FaceKind, PartEdge, PartEdgeId, Vec3};
+use simplesim_core::{Axis, Face, FaceId, FaceKind, Part, PartEdge, PartEdgeId, Vec3};
 
 use crate::MeshError;
 use crate::fit::{
@@ -49,9 +49,16 @@ pub struct ImportedPart {
 pub fn import_cad(file_name: &str, bytes: &[u8]) -> Result<ImportedPart, MeshError> {
     let ext = cad_extension(file_name, bytes)?;
     let file = TempFile::write(&ext, bytes)?;
+    read_logged(|s| import_in_session(s, file.path()))
+}
+
+/// Runs `f` in a Gmsh session, clears the model, and adds what Gmsh logged to its errors.
+pub(crate) fn read_logged<T>(
+    f: impl FnOnce(&mut Session) -> Result<T, MeshError>,
+) -> Result<T, MeshError> {
     let mut s = Session::new()?;
     s.logger_start()?;
-    let result = import_in_session(&mut s, file.path());
+    let result = f(&mut s);
     let log = s.logger_take();
     let _ = s.clear();
     if result.is_err() {
@@ -155,6 +162,121 @@ pub(crate) fn open_solid(
     s.entities(3)
 }
 
+/// Opens `part`'s CAD file and returns its solids. For a part that is one body of a file
+/// with several, or that was moved, only that solid is left in the model, at its place in
+/// the project; its faces and curves are then numbered 1, 2, … in the order of the file, as
+/// `Part::faces` and `Part::edges` are. Every reader of a part's CAD file opens it here.
+///
+/// The faces and edges are compared with the stored ones, so an unexpected order in the
+/// CAD kernel gives an error and never loads on the wrong face.
+pub(crate) fn open_part_file(
+    s: &mut Session,
+    path: &Path,
+    part: &Part,
+) -> Result<Vec<(i32, i32)>, MeshError> {
+    let mut volumes = open_solid(s, path, false)?;
+    if volumes.is_empty() {
+        volumes = open_solid(s, path, true)?;
+    }
+    if part.body.is_none() && part.placement.is_none() {
+        return Ok(volumes);
+    }
+    let volume = match &part.body {
+        Some(b) => volumes.get(b.index as usize).copied(),
+        None => volumes.first().copied().filter(|_| volumes.len() == 1),
+    }
+    .ok_or_else(|| {
+        MeshError::Input(format!(
+            "The body of part '{}' is not in its CAD file. Replace the CAD file.",
+            part.name
+        ))
+    })?;
+    isolate(s, volume)?;
+    if let Some((axis, angle)) = part.placement.and_then(|p| p.axis_angle()) {
+        s.occ_rotate(&[volume], axis.to_array(), angle)?;
+    }
+    // Also a move by nothing gives the faces and edges their final numbers.
+    let by = part.placement.map_or([0.0; 3], |p| p.offset.to_array());
+    s.occ_translate(&[volume], by)?;
+    s.occ_synchronize()?;
+    check_numbers(s, volume.1, part)?;
+    Ok(vec![volume])
+}
+
+/// Removes everything from the model that is not part of `volume`.
+fn isolate(s: &mut Session, volume: (i32, i32)) -> Result<(), MeshError> {
+    for dim in [3, 2, 1, 0] {
+        let own: std::collections::BTreeSet<i32> = match dim {
+            3 => [volume.1].into(),
+            2 => {
+                let faces = s.boundary(3, volume.1, false)?;
+                faces.iter().map(|(_, t)| t.abs()).collect()
+            }
+            1 => solid_curves(s, volume.1)?,
+            _ => {
+                let mut points = std::collections::BTreeSet::new();
+                for c in solid_curves(s, volume.1)? {
+                    points.extend(s.boundary(1, c, false)?.iter().map(|(_, t)| t.abs()));
+                }
+                points
+            }
+        };
+        let mut others = s.entities(dim)?;
+        others.retain(|(_, t)| !own.contains(t));
+        if !others.is_empty() {
+            s.occ_remove(&others, true)?;
+            s.occ_synchronize()?;
+        }
+    }
+    Ok(())
+}
+
+/// Compares the open solid, face by face and edge by edge, with what the project stores.
+fn check_numbers(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshError> {
+    let changed = || {
+        MeshError::Input(format!(
+            "The faces of part '{}' do not match its CAD file. Replace the CAD file.",
+            part.name
+        ))
+    };
+    let (lo, hi) = s.bounding_box(3, volume)?;
+    let tiny = 1e-5 * norm(sub(hi, lo));
+    let same = |s: &mut Session, dim: i32, id: u32, mass: f64, at: Option<Vec3>| {
+        let tag = i32::try_from(id).map_err(|_| changed())?;
+        let now = s.occ_mass(dim, tag)?;
+        let there = match at {
+            Some(p) => norm(sub(s.occ_center_of_mass(dim, tag)?, p.to_array())) <= tiny,
+            None => true,
+        };
+        let size = if dim == 2 { tiny * mass.sqrt() } else { tiny };
+        if there && (now - mass).abs() <= size.max(1e-6 * mass) {
+            Ok(())
+        } else {
+            Err(changed())
+        }
+    };
+    let faces = part.whole_faces();
+    if s.entities(2)?.len() != faces.len() {
+        return Err(changed());
+    }
+    for f in faces.iter() {
+        same(s, 2, f.id.0, f.area, Some(f.centroid))?;
+    }
+    let edges = part.whole_edges();
+    if edges.is_empty() {
+        return Ok(()); // not known (an old project)
+    }
+    if solid_curves(s, volume)?.len() != edges.len() {
+        return Err(changed());
+    }
+    for e in edges.iter() {
+        // The middle of a straight edge is its centre; of others only the length is known.
+        let at = (e.kind == simplesim_core::EdgeKind::Line).then_some(e.midpoint);
+        same(s, 1, e.id.0, e.length, at)?;
+    }
+    Ok(())
+}
+
 fn v3(v: V) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
@@ -178,7 +300,11 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
             volumes.len()
         )));
     }
-    let volume = volumes[0].1;
+    import_opened(s, volumes[0].1)
+}
+
+/// The facts and drawing of the only solid in the open model.
+pub(crate) fn import_opened(s: &mut Session, volume: i32) -> Result<ImportedPart, MeshError> {
     let (lo, hi) = s.bounding_box(-1, -1)?;
     let diag = norm(sub(hi, lo));
     if !(diag > 0.0 && diag.is_finite()) {
@@ -212,7 +338,7 @@ fn import_in_session(s: &mut Session, path: &Path) -> Result<ImportedPart, MeshE
 }
 
 /// Coarse surface mesh for display: about diagonal/50, finer on curves. Returns the nodes.
-fn coarse_mesh(s: &mut Session, diag: f64) -> Result<HashMap<usize, V>, MeshError> {
+pub(crate) fn coarse_mesh(s: &mut Session, diag: f64) -> Result<HashMap<usize, V>, MeshError> {
     let size = diag / 50.0;
     s.set_number("Mesh.MeshSizeMax", size)?;
     s.set_number("Mesh.MeshSizeMin", size / 20.0)?;
@@ -252,7 +378,18 @@ fn add_curves_to_display(
     node_xyz: &HashMap<usize, V>,
     display: &mut DisplayMesh,
 ) -> Result<(), MeshError> {
-    for (_, curve) in s.entities(1)? {
+    let curves = s.entities(1)?.into_iter().map(|(_, t)| t).collect();
+    add_curves(s, &curves, node_xyz, display)
+}
+
+/// Adds the lines of the given curves to the drawing.
+pub(crate) fn add_curves(
+    s: &mut Session,
+    curves: &std::collections::BTreeSet<i32>,
+    node_xyz: &HashMap<usize, V>,
+    display: &mut DisplayMesh,
+) -> Result<(), MeshError> {
+    for &curve in curves {
         let seg: Vec<[usize; 2]> = s
             .element_nodes(1, curve)?
             .as_chunks::<2>()
@@ -288,8 +425,18 @@ pub(crate) fn part_edge_facts(
     volume: i32,
     diag: f64,
 ) -> Result<Vec<PartEdge>, MeshError> {
+    let tags = solid_curves(s, volume)?;
+    part_edge_facts_as(s, tags.into_iter().map(|t| (t as u32, t)), diag)
+}
+
+/// [`part_edge_facts`] of the given curves under the given ids.
+pub(crate) fn part_edge_facts_as(
+    s: &mut Session,
+    curves: impl IntoIterator<Item = (u32, i32)>,
+    diag: f64,
+) -> Result<Vec<PartEdge>, MeshError> {
     let mut out = Vec::new();
-    for tag in solid_curves(s, volume)? {
+    for (id, tag) in curves {
         let cad = crate::measure::read_edge(s, tag)?;
         let (t0, t1) = s.curve_bounds(tag)?;
         let pts = s.curve_points(tag, &[t0, t1, 0.5 * (t0 + t1)])?;
@@ -311,7 +458,7 @@ pub(crate) fn part_edge_facts(
             scale: diag,
         });
         out.push(PartEdge {
-            id: PartEdgeId(tag as u32),
+            id: PartEdgeId(id),
             kind,
             length: cad.length,
             start: v3(*start),
@@ -330,7 +477,7 @@ pub(crate) fn part_edge_facts(
 
 /// The face's surface triangles (corner coordinates), wound counter-clockwise seen from
 /// outside the solid, and the outward unit normal of its largest triangle.
-fn face_triangles(
+pub(crate) fn face_triangles(
     s: &mut Session,
     tag: i32,
     volume: i32,
@@ -370,7 +517,7 @@ fn face_triangles(
     Ok((tris, Some(outward)))
 }
 
-fn add_face_to_display(display: &mut DisplayMesh, id: FaceId, tris: &[[V; 3]]) {
+pub(crate) fn add_face_to_display(display: &mut DisplayMesh, id: FaceId, tris: &[[V; 3]]) {
     // Vertices are not shared between faces, so creases stay sharp. Within a face they
     // are merged by position and get an area-weighted average normal.
     let base = display.positions.len();
@@ -479,7 +626,7 @@ pub(crate) fn sample_uv(lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
     out
 }
 
-fn face_facts(
+pub(crate) fn face_facts(
     s: &mut Session,
     tag: i32,
     id: FaceId,

@@ -50,6 +50,7 @@ pub struct Api {
     pub option_set_string: unsafe extern "C" fn(*const c_char, *const c_char, Ierr),
     pub option_get_string: unsafe extern "C" fn(*const c_char, *mut *mut c_char, Ierr),
     pub get_entities: unsafe extern "C" fn(*mut *mut c_int, *mut usize, c_int, Ierr),
+    pub get_entity_name: unsafe extern "C" fn(c_int, c_int, *mut *mut c_char, Ierr),
     pub get_type: unsafe extern "C" fn(c_int, c_int, *mut *mut c_char, Ierr),
     #[allow(clippy::type_complexity)]
     pub get_bounding_box: unsafe extern "C" fn(
@@ -149,6 +150,12 @@ pub struct Api {
     pub occ_remove: unsafe extern "C" fn(*const c_int, usize, c_int, Ierr),
     /// `gmshModelOccMirror`: (dim, tag) pairs, count, plane a, b, c, d.
     pub occ_mirror: unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, f64, Ierr),
+    /// `gmshModelOccTranslate`: (dim, tag) pairs, count, move x, y, z.
+    pub occ_translate: unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, Ierr),
+    /// `gmshModelOccRotate`: (dim, tag) pairs, count, point on the axis, axis, angle (rad).
+    #[allow(clippy::type_complexity)]
+    pub occ_rotate:
+        unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, f64, f64, f64, f64, Ierr),
     /// `gmshModelOccCopy`: (dim, tag) pairs, count, output pairs, output count.
     pub occ_copy: unsafe extern "C" fn(*const c_int, usize, *mut *mut c_int, *mut usize, Ierr),
     // Profile building blocks (points, lines, wires, surfaces, extrusion, loft); used
@@ -282,6 +289,7 @@ impl Api {
             option_set_string: sym!("gmshOptionSetString"),
             option_get_string: sym!("gmshOptionGetString"),
             get_entities: sym!("gmshModelGetEntities"),
+            get_entity_name: sym!("gmshModelGetEntityName"),
             get_type: sym!("gmshModelGetType"),
             get_bounding_box: sym!("gmshModelGetBoundingBox"),
             mesh_generate: sym!("gmshModelMeshGenerate"),
@@ -305,6 +313,8 @@ impl Api {
             occ_synchronize: sym!("gmshModelOccSynchronize"),
             occ_remove: sym!("gmshModelOccRemove"),
             occ_copy: sym!("gmshModelOccCopy"),
+            occ_translate: sym!("gmshModelOccTranslate"),
+            occ_rotate: sym!("gmshModelOccRotate"),
             occ_mirror: sym!("gmshModelOccMirror"),
             occ_add_point: sym!("gmshModelOccAddPoint"),
             occ_add_line: sym!("gmshModelOccAddLine"),

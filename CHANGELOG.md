@@ -6,6 +6,9 @@ All notable user-visible changes. Newest first.
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
   before, and their results stay valid. Projects saved by this version do not open in 0.9.3.
+- **CAD files with several solid bodies can be read (#338, engine only, no window yet).** Each
+  body becomes a part; parts can be moved, turned and put face on face; a changed file is
+  matched body by body.
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

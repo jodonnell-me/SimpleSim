@@ -27,10 +27,13 @@ pub enum PartState {
     Failed(String),
 }
 
-/// What a part's drawing depends on: its CAD file and how split lines divide its faces.
+/// What a part's drawing depends on: its CAD file, which body of it the part is, where it
+/// was moved to, and how split lines divide its faces.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawnFrom {
     sha256: String,
+    body: Option<u32>,
+    placement: Option<simplesim_core::Placement>,
     division: Option<Arc<PartDivision>>,
 }
 
@@ -39,6 +42,8 @@ impl DrawnFrom {
     pub fn of(part: &Part) -> Self {
         Self {
             sha256: part.step.sha256.clone(),
+            body: part.body.as_ref().map(|b| b.index),
+            placement: part.placement,
             division: part.division.clone(),
         }
     }
@@ -49,7 +54,10 @@ impl DrawnFrom {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             (a, b) => a.is_none() && b.is_none(),
         };
-        self.sha256 == part.step.sha256 && same_division
+        self.sha256 == part.step.sha256
+            && self.body == part.body.as_ref().map(|b| b.index)
+            && self.placement == part.placement
+            && same_division
     }
 }
 

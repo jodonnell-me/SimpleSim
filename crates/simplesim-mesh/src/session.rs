@@ -325,6 +325,17 @@ impl Session {
         Ok(s)
     }
 
+    /// The name the CAD file gives the entity, with the names of what it is part of before
+    /// it ("Shapes/Machine/Plate"); empty when there is none.
+    pub fn entity_name(&mut self, dim: i32, tag: i32) -> Result<String, MeshError> {
+        let (mut p, mut ierr) = (std::ptr::null_mut(), 0);
+        // SAFETY: Gmsh writes a new string into `p`.
+        unsafe { (self.api.get_entity_name)(dim, tag, &mut p, &mut ierr) };
+        let s = self.take_string(p);
+        self.check(ierr)?;
+        Ok(s)
+    }
+
     /// Bounding box (min, max) of an entity, or of the whole model with (-1, -1).
     pub fn bounding_box(&mut self, dim: i32, tag: i32) -> Result<([f64; 3], [f64; 3]), MeshError> {
         let mut b = [0.0f64; 6];
@@ -857,6 +868,51 @@ impl Session {
             .iter()
             .map(|c| (c[0], c[1]))
             .collect())
+    }
+
+    /// Move OpenCASCADE entities in place by `by` (mm). Everything on their boundary gets
+    /// new tags: the next free ones, in the order of the old tags.
+    pub fn occ_translate(
+        &mut self,
+        entities: &[(i32, i32)],
+        by: [f64; 3],
+    ) -> Result<(), MeshError> {
+        let flat: Vec<c_int> = entities.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let mut ierr = 0;
+        // SAFETY: `flat` holds (dim, tag) pairs and outlives the call.
+        unsafe {
+            (self.api.occ_translate)(flat.as_ptr(), flat.len(), by[0], by[1], by[2], &mut ierr)
+        };
+        self.check(ierr)
+    }
+
+    /// Turn OpenCASCADE entities in place about `axis` through the origin by `angle` (rad,
+    /// right-hand rule). Tags change as for [`Session::occ_translate`].
+    pub fn occ_rotate(
+        &mut self,
+        entities: &[(i32, i32)],
+        axis: [f64; 3],
+        angle: f64,
+    ) -> Result<(), MeshError> {
+        let flat: Vec<c_int> = entities.iter().flat_map(|(d, t)| [*d, *t]).collect();
+        let [x, y, z] = axis;
+        let mut ierr = 0;
+        // SAFETY: `flat` holds (dim, tag) pairs and outlives the call.
+        unsafe {
+            (self.api.occ_rotate)(
+                flat.as_ptr(),
+                flat.len(),
+                0.0,
+                0.0,
+                0.0,
+                x,
+                y,
+                z,
+                angle,
+                &mut ierr,
+            )
+        };
+        self.check(ierr)
     }
 
     /// Reflect OpenCASCADE entities in place across the plane a·x + b·y + c·z + d = 0.

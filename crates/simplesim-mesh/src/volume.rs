@@ -19,7 +19,7 @@ use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdg
 use crate::MeshError;
 use crate::controls;
 use crate::fit::{norm, sub};
-use crate::import::{TempFile, cad_extension, open_solid};
+use crate::import::{TempFile, cad_extension, open_part_file, open_solid};
 use crate::session::Session;
 use crate::tet10_mids_from_gmsh;
 use crate::thickness;
@@ -248,10 +248,7 @@ fn mesh_in_session(
     let quadratic = settings.element == ElementOrder::Quadratic;
     let mut notes: Vec<String> = Vec::new();
     let read = timing::Stage::begin("mesh: read the STEP file");
-    let mut volumes = open_solid(s, path, false)?;
-    if volumes.is_empty() {
-        volumes = open_solid(s, path, true)?;
-    }
+    let volumes = open_part_file(s, path, part)?;
     read.end();
     check_cancel(control)?;
     set_progress(control, 0.1);
@@ -491,10 +488,7 @@ pub fn automatic_element_size(part: &Part) -> Result<f64, MeshError> {
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     let result = (|| {
-        let mut volumes = open_solid(&mut s, file.path(), false)?;
-        if volumes.is_empty() {
-            volumes = open_solid(&mut s, file.path(), true)?;
-        }
+        let volumes = open_part_file(&mut s, file.path(), part)?;
         let [(_, volume)] = volumes.as_slice() else {
             return Err(MeshError::Input("Expected exactly one solid body.".into()));
         };

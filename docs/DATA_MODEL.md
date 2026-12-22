@@ -183,6 +183,10 @@ keeps what the user changed on a joint. The gap that counts as touching is the j
 else the study's, else max(0.01 mm, 0.01 % of the diagonal of the box around the study's
 parts). Two parts deeper in each other than that are recorded in `search.overlaps` and stop
 the run.
+Faces that touch only along a line are not joined. The shared area of parallel flat faces is
+exact; of other faces it is measured on a grid of points (a few percent). Front ends change a
+project through `simplesim_mesh::joints::with_joints` (works on a copy, so it can run in the
+background) or `apply_with_joints`, which add the search to the same undo step.
 
 **Connectors.** `Connector { id, name, suppressed, kind }`, forces in N, stiffness in N/mm or
 N·mm/rad, torque in N·mm:

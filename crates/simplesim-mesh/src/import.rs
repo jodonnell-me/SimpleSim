@@ -192,15 +192,36 @@ pub(crate) fn open_part_file(
         ))
     })?;
     isolate(s, volume)?;
-    if let Some((axis, angle)) = part.placement.and_then(|p| p.axis_angle()) {
-        s.occ_rotate(&[volume], axis.to_array(), angle)?;
-    }
-    // Also a move by nothing gives the faces and edges their final numbers.
-    let by = part.placement.map_or([0.0; 3], |p| p.offset.to_array());
-    s.occ_translate(&[volume], by)?;
+    place_volume(s, volume.1, part)?;
     s.occ_synchronize()?;
-    check_numbers(s, volume.1, part)?;
+    let (faces, edges) = solid_tags(s, volume.1)?;
+    let in_order = |tags: &[i32]| tags.iter().zip(1..).all(|(t, n)| *t == n);
+    if !in_order(&faces) || !in_order(&edges) {
+        return Err(MeshError::Gmsh(
+            "the CAD reader numbered the faces of a part in an unexpected way".into(),
+        ));
+    }
+    check_numbers(s, volume.1, part, &faces, &edges)?;
     Ok(vec![volume])
+}
+
+/// Turns and moves the solid `volume` from its place in the file to the part's. Its faces and
+/// edges get new tags, in the order of the old ones; also when the part was not moved.
+pub(crate) fn place_volume(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshError> {
+    if let Some((axis, angle)) = part.placement.and_then(|p| p.axis_angle()) {
+        s.occ_rotate(&[(3, volume)], axis.to_array(), angle)?;
+    }
+    let by = part.placement.map_or([0.0; 3], |p| p.offset.to_array());
+    s.occ_translate(&[(3, volume)], by)
+}
+
+/// The tags of the faces and of the edges of a solid, in order.
+pub(crate) fn solid_tags(s: &mut Session, volume: i32) -> Result<(Vec<i32>, Vec<i32>), MeshError> {
+    let faces: std::collections::BTreeSet<i32> = (s.boundary(3, volume, false)?.iter())
+        .map(|(_, t)| t.abs())
+        .collect();
+    let edges = solid_curves(s, volume)?;
+    Ok((faces.into_iter().collect(), edges.into_iter().collect()))
 }
 
 /// Removes everything from the model that is not part of `volume`.
@@ -231,8 +252,15 @@ fn isolate(s: &mut Session, volume: (i32, i32)) -> Result<(), MeshError> {
     Ok(())
 }
 
-/// Compares the open solid, face by face and edge by edge, with what the project stores.
-fn check_numbers(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshError> {
+/// Compares the open solid, face by face and edge by edge, with what the project stores: face
+/// `n` of the part is `face_tags[n - 1]`, and edges likewise.
+pub(crate) fn check_numbers(
+    s: &mut Session,
+    volume: i32,
+    part: &Part,
+    face_tags: &[i32],
+    edge_tags: &[i32],
+) -> Result<(), MeshError> {
     let changed = || {
         MeshError::Input(format!(
             "The faces of part '{}' do not match its CAD file. Replace the CAD file.",
@@ -242,7 +270,9 @@ fn check_numbers(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshEr
     let (lo, hi) = s.bounding_box(3, volume)?;
     let tiny = 1e-5 * norm(sub(hi, lo));
     let same = |s: &mut Session, dim: i32, id: u32, mass: f64, at: Option<Vec3>| {
-        let tag = i32::try_from(id).map_err(|_| changed())?;
+        let tags = if dim == 2 { face_tags } else { edge_tags };
+        let place = (id as usize).checked_sub(1).ok_or_else(changed)?;
+        let tag = *tags.get(place).ok_or_else(changed)?;
         let now = s.occ_mass(dim, tag)?;
         let there = match at {
             Some(p) => norm(sub(s.occ_center_of_mass(dim, tag)?, p.to_array())) <= tiny,
@@ -256,7 +286,7 @@ fn check_numbers(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshEr
         }
     };
     let faces = part.whole_faces();
-    if s.entities(2)?.len() != faces.len() {
+    if face_tags.len() != faces.len() {
         return Err(changed());
     }
     for f in faces.iter() {
@@ -266,7 +296,7 @@ fn check_numbers(s: &mut Session, volume: i32, part: &Part) -> Result<(), MeshEr
     if edges.is_empty() {
         return Ok(()); // not known (an old project)
     }
-    if solid_curves(s, volume)?.len() != edges.len() {
+    if edge_tags.len() != edges.len() {
         return Err(changed());
     }
     for e in edges.iter() {

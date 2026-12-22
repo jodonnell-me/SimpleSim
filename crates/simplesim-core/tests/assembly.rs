@@ -598,17 +598,73 @@ fn what_was_made_from_a_part_moves_with_it() {
     });
     let frame = w.p().coordinate_system(cs).unwrap().frame;
     assert_eq!(frame.z, v(0.0, -1.0, 0.0));
-    let cell = &w.p().material_cells[0];
-    assert_eq!(cell.own[0].orientation.direction3, v(0.0, -1.0, 0.0));
-    // A direction that would run along the other axis is refused, not kept wrong.
-    let e = w.no(Command::SetPartPlacement {
+    let now = |w: &World| w.p().part_directions(w.st(), w.c).unwrap();
+    assert_eq!(now(&w).direction3, v(0.0, -1.0, 0.0));
+    assert_eq!(now(&w).direction1, v(1.0, 0.0, 0.0));
+    // The direction given by an axis turns with the part as well, so all three stay square.
+    w.ok(Command::SetPartPlacement {
         part: w.c,
         placement: Some(Placement {
             offset: v(0.0, 0.0, 0.0),
             angles_deg: [0.0, 90.0, 0.0],
         }),
     });
-    assert!(e.starts_with("Material cell 'Material':"), "{e}");
+    assert_eq!(now(&w).direction3, v(1.0, 0.0, 0.0));
+    assert_eq!(now(&w).direction1, v(0.0, 0.0, -1.0));
+}
+
+/// Owner decision 2026-12-22: a typed material direction turns with its part, a part that
+/// is only moved or stays keeps its own, and the texts say where it points now.
+#[test]
+fn a_typed_material_direction_turns_with_its_part() {
+    use simplesim_core::orthotropic::describe_orientation_on;
+    let mut w = world();
+    let cell = w.st().material_cell;
+    let typed = OrientationSource::PartAxes {
+        direction1: PartAxis::Y,
+        stacked: PartAxis::Z,
+    };
+    w.ok(Command::SetMaterialOrientation {
+        cell,
+        orientation: typed,
+    });
+    let stored = w.p().material_cells[0].clone();
+    let now = |w: &World, part| w.p().part_directions(w.st(), part).unwrap();
+    let text = |w: &World, part| {
+        let (_, o) = w.p().part_material(w.st(), part).unwrap();
+        describe_orientation_on(o, w.p().part(part))
+    };
+    assert_eq!(now(&w, w.b), stored.orientation);
+    let plain = text(&w, w.b);
+    assert_eq!(plain, "direction 1 along Y, layers stacked in Z");
+    w.ok(Command::SetPartPlacement {
+        part: w.b,
+        placement: Some(Placement::moved(v(3.0, 0.0, 0.0))),
+    });
+    assert_eq!(now(&w, w.b), stored.orientation);
+    assert_eq!(text(&w, w.b), plain);
+    w.ok(Command::SetPartPlacement {
+        part: w.b,
+        placement: Some(Placement {
+            offset: v(3.0, 0.0, 0.0),
+            angles_deg: [0.0, 0.0, 90.0],
+        }),
+    });
+    assert_eq!(now(&w, w.b).direction1, v(-1.0, 0.0, 0.0));
+    assert_eq!(now(&w, w.b).direction3, v(0.0, 0.0, 1.0));
+    // An edge picked where it lies now, back in the part's own axes.
+    let b = w.p().part(w.b).unwrap();
+    assert_eq!(b.own_direction(v(-1.0, 0.0, 0.0)), v(0.0, 1.0, 0.0));
+    assert_eq!(
+        text(&w, w.b),
+        "direction 1 along Y, layers stacked in Z of the part, which is turned: direction 1 \
+         now points along -X, direction 3 along Z"
+    );
+    // The other parts of the same cell, and what is stored, did not change.
+    assert_eq!(now(&w, w.a), stored.orientation);
+    assert_eq!(w.p().material_cells[0], stored);
+    w.s.undo().unwrap();
+    assert_eq!(now(&w, w.b), stored.orientation);
 }
 
 // ---------------------------------------------------------------- materials

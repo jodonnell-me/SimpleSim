@@ -252,9 +252,11 @@ fn run_with(
         .part
         .and_then(|p| project.part(p))
         .ok_or(RunError::NoPart)?;
-    let (material, orientation) = project
+    let (material, stored) = project
         .part_material(s, part.id)
         .ok_or(RunError::NoMaterial)?;
+    // As the material's directions point now: they turn with the part.
+    let orientation = stored.on(part);
     let mesh_cell = project.mesh_cell(s.mesh_cell).ok_or(RunError::NoStudy)?;
     let fixtures = &project
         .fixture_cell(s.fixture_cell)
@@ -370,7 +372,7 @@ fn run_with(
         let input = SolveInput {
             mesh: &mesh,
             material,
-            material_orientation: Some(orientation),
+            material_orientation: Some(&orientation),
             fixtures,
             loads,
             face_groups: &project.face_groups,
@@ -413,6 +415,20 @@ fn run_with(
         // Shown with the solve checks (and their hover) next to the mesh notes; once,
         // even if the mesher hands back a mesh that already has it.
         mesh.notes.push(note.to_string());
+    }
+    for id in s.parts() {
+        // Where the directions of a turned part point now.
+        let (Some(turned), Some((_, stored))) = (project.part(id), project.part_material(s, id))
+        else {
+            continue;
+        };
+        if orthotropic(&id) && turned.placement.is_some_and(|x| x.axis_angle().is_some()) {
+            mesh.notes.push(format!(
+                "Part '{}': {}.",
+                turned.name,
+                simplesim_core::orthotropic::describe_orientation_on(stored, Some(turned))
+            ));
+        }
     }
     for warning in simplesim_core::axis_support::unheld_axis_warnings(project, s) {
         if !mesh.notes.contains(&warning) {

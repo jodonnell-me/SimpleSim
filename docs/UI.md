@@ -887,6 +887,8 @@ this section differs from the older text above, this section wins.
   faces". One undo restores everything.
 - **Materials:** the study's material applies to all parts; any part can have its own (right-click
   the part, or drop a material on it). The factor of safety uses each part's own strength.
+  A material direction (wood, layers), typed or picked, **turns with its part**; the editor and the
+  results show where it points after the turn (owner decision 2026-12-22).
 - **A loose part** (not joined, connected or held) stops the run before it starts, with its name:
   "The part 'Lid' is not held or joined. Add a joint, a connector or a fixture, or remove it from
   this study." A click selects the part. The soft-springs setting works as before.

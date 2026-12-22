@@ -272,7 +272,10 @@ fn direction_row(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     let text = format!(
         "Material direction: {}",
-        simplesim_core::orthotropic::describe_orientation(&cell.orientation)
+        simplesim_core::orthotropic::describe_orientation_on(
+            &cell.orientation,
+            study.part.and_then(|id| project.part(id))
+        )
     );
     ui.horizontal_wrapped(|ui| {
         ui.label(text);

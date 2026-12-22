@@ -55,7 +55,7 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
 ## Open points (small follow-ups)
 - Assemblies: CLI and MCP print the notes, but not yet the forces per joint and connector. The
   sources of the tied joints, the pin and bolt formulas and some bolt sizes are marked "to be
-  checked". Typed material directions stay on the global axes when a part is turned.
+  checked".
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins
   show plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,

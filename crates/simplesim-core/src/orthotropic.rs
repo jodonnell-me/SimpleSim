@@ -37,15 +37,17 @@
 //!
 //! # Material directions
 //! A material cell stores how its directions were chosen ([`OrientationSource`]) and the
-//! resolved unit vectors ([`MaterialOrientation`]). Every source gives one main
+//! resolved unit vectors ([`MaterialOrientation`]), both in the part's own axes. Every source gives one main
 //! direction (direction 1 or 3) and a part axis for the other of the two; that axis is
 //! made square to the main direction (Gram–Schmidt), and direction 2 = direction 3 ×
 //! direction 1, so the three are at right angles and right-handed. The axis must be at
 //! least [`PARALLEL_LIMIT_DEG`] away from the main direction.
 
+use crate::design_table::number_text;
 use crate::geom::Vec3;
 use crate::model::{
-    Material, MaterialOrientation, NormalIs, OrientationSource, Orthotropic, PartAxis, Project,
+    Material, MaterialOrientation, NormalIs, OrientationSource, Orthotropic, Part, PartAxis,
+    Project,
 };
 
 /// Smallest angle (degrees) between the main direction and the part axis that gives the
@@ -173,8 +175,9 @@ pub fn directions_from(
     Ok([d1, d2, d3])
 }
 
-/// Works out the material directions for `source` in `project` (a picked face is looked
-/// up on its part). `Err` in plain English when the source cannot give directions: the
+/// Works out the material directions for `source` in `project`, in the part's own axes (a
+/// picked face is looked up on its part as it is in the CAD file;
+/// [`MaterialOrientation::on`] turns them with the part). `Err` in plain English when the source cannot give directions: the
 /// same axis twice, a zero edge, a missing or curved face, or an axis along the main
 /// direction.
 pub fn resolve_orientation(
@@ -218,7 +221,9 @@ pub fn resolve_orientation(
             let face =
                 face.ok_or_else(|| "Pick a flat face to set the material direction.".to_string())?;
             let f = p
-                .find_face(face)
+                .file_faces()
+                .iter()
+                .find(|f| f.id == face)
                 .ok_or_else(|| format!("There is no face {} on part '{}'.", face.0, p.name))?;
             let normal = f
                 .normal
@@ -311,6 +316,39 @@ pub(crate) fn orientation_problems(
         },
     }
     out
+}
+
+/// [`describe_orientation`] for a part where it stands: on a turned part it also says where
+/// the directions point now.
+pub fn describe_orientation_on(o: &MaterialOrientation, part: Option<&Part>) -> String {
+    let text = describe_orientation(o);
+    let Some(now) = part.map(|p| o.on(p)).filter(|now| {
+        now.direction1.minus(o.direction1).length() > 1e-9
+            || now.direction3.minus(o.direction3).length() > 1e-9
+    }) else {
+        return text;
+    };
+    format!(
+        "{text} of the part, which is turned: direction 1 now points along {}, direction 3 \
+         along {}",
+        direction_text(now.direction1),
+        direction_text(now.direction3)
+    )
+}
+
+/// "X", "-Y" or "(0.5, 0.866, 0)".
+fn direction_text(d: Vec3) -> String {
+    for axis in [PartAxis::X, PartAxis::Y, PartAxis::Z] {
+        let along = d.dot(axis.unit());
+        if along > 1.0 - 1e-9 {
+            return axis.label().into();
+        }
+        if along < -1.0 + 1e-9 {
+            return format!("-{}", axis.label());
+        }
+    }
+    let n = |v: f64| number_text((v * 1000.0).round() / 1000.0 + 0.0);
+    format!("({}, {}, {})", n(d.x), n(d.y), n(d.z))
 }
 
 /// A short description of the material directions, e.g. "direction 1 along X, layers

@@ -1088,6 +1088,47 @@ fn linked_geometry_shares_the_parts_but_not_the_joints() {
 }
 
 #[test]
+fn geometry_of_one_part_replaces_an_assembly_and_undo_brings_it_back() {
+    let mut w = world();
+    w.find_all();
+    let new = Command::NewStudy {
+        name: "One".into(),
+        dimension: Dimension::Solid3d,
+        part: Some(w.b),
+        section: None,
+    };
+    let one = StudyId(w.ok(new).created[0]);
+    let before = w.p().clone();
+    let link = |from_study, to_study| Command::LinkCell {
+        from_study,
+        to_study,
+        cell: CellKind::Geometry,
+    };
+    // One part onto the assembly: no other part and no joint of them stays.
+    w.ok(link(one, w.study));
+    assert_eq!(w.st().parts(), [w.b]);
+    assert!(!w.st().is_assembly());
+    assert!(w.st().assembly.joints.is_empty());
+    assert!(joints_current(w.p(), w.study));
+    w.s.undo().unwrap();
+    assert_eq!(w.p().studies, before.studies);
+    // The assembly onto the one part: all parts, and its joints must be found.
+    w.ok(link(w.study, one));
+    let parts = w.p().study(one).unwrap().parts();
+    assert_eq!(parts, [w.a, w.b, w.c]);
+    assert!(simplesim_core::assembly::stale_studies(w.p()).contains(&one));
+    w.s.undo().unwrap();
+    assert_eq!(w.p().studies, before.studies);
+    // Copying geometry is refused, so no other command gives a study's parts to another.
+    let e = w.no(Command::CopyCell {
+        from_study: w.study,
+        to_study: one,
+        cell: CellKind::Geometry,
+    });
+    assert!(e.contains("shared between studies, not copied"), "{e}");
+}
+
+#[test]
 fn the_fingerprint_sees_every_input_of_an_assembly() {
     let mut w = world();
     w.find_all();

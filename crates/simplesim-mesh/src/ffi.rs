@@ -150,6 +150,16 @@ pub struct Api {
     pub occ_remove: unsafe extern "C" fn(*const c_int, usize, c_int, Ierr),
     /// `gmshModelOccMirror`: (dim, tag) pairs, count, plane a, b, c, d.
     pub occ_mirror: unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, f64, Ierr),
+    /// `gmshModelOccImportShapes`: file, output (dim, tag) pairs, output count, only the
+    /// highest dimension (0/1), format ("" = by extension).
+    pub occ_import_shapes: unsafe extern "C" fn(
+        *const c_char,
+        *mut *mut c_int,
+        *mut usize,
+        c_int,
+        *const c_char,
+        Ierr,
+    ),
     /// `gmshModelOccTranslate`: (dim, tag) pairs, count, move x, y, z.
     pub occ_translate: unsafe extern "C" fn(*const c_int, usize, f64, f64, f64, Ierr),
     /// `gmshModelOccRotate`: (dim, tag) pairs, count, point on the axis, axis, angle (rad).
@@ -313,6 +323,7 @@ impl Api {
             occ_synchronize: sym!("gmshModelOccSynchronize"),
             occ_remove: sym!("gmshModelOccRemove"),
             occ_copy: sym!("gmshModelOccCopy"),
+            occ_import_shapes: sym!("gmshModelOccImportShapes"),
             occ_translate: sym!("gmshModelOccTranslate"),
             occ_rotate: sym!("gmshModelOccRotate"),
             occ_mirror: sym!("gmshModelOccMirror"),

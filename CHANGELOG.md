@@ -9,6 +9,9 @@ All notable user-visible changes. Newest first.
 - **CAD files with several solid bodies can be read (#338, engine only, no window yet).** Each
   body becomes a part; parts can be moved, turned and put face on face; a changed file is
   matched body by body.
+- **Joints are found automatically (#339, engine only, no window yet).** Faces of different
+  parts that touch, or are closer than the gap limit, get a joint; parts that go too deep into
+  each other, and parts that nothing holds, stop the run with their names.
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

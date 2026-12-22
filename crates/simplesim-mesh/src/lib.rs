@@ -16,7 +16,9 @@ mod estimate;
 mod ffi;
 mod fit;
 mod import;
+pub mod joints;
 mod measure;
+mod open_parts;
 mod quality;
 mod reimport;
 mod section;
@@ -36,6 +38,7 @@ pub use bodies::{BodiesUpdate, CadBody, new_bodies, parts_of_file, read_bodies, 
 pub use build::{Solid, build_step, build_step_bodies};
 pub use estimate::estimate_element_count;
 pub use import::{ImportedPart, import_cad};
+pub use joints::{JointUpdate, apply_with_joints, find_joints, with_joints};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, solid_topology, topology,

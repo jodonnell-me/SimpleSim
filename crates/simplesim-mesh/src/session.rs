@@ -591,6 +591,94 @@ impl Session {
         Ok((d, [x1, y1, z1], [x2, y2, z2]))
     }
 
+    /// For each point the nearest one on the surface that face `tag` is a piece of (it can lie
+    /// outside the outline of the face: see [`Session::is_on_surface`]).
+    pub fn closest_on_surface(
+        &mut self,
+        tag: i32,
+        points: &[[f64; 3]],
+    ) -> Result<Vec<[f64; 3]>, MeshError> {
+        let flat = points.as_flattened();
+        let (mut p, mut np) = (std::ptr::null_mut(), 0usize);
+        let (mut t, mut nt, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills both arrays and
+        // their lengths; we free each below.
+        unsafe {
+            (self.api.get_closest_point)(
+                2,
+                tag,
+                flat.as_ptr(),
+                flat.len(),
+                &mut p,
+                &mut np,
+                &mut t,
+                &mut nt,
+                &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let (p, _) = unsafe { (self.take_vec(p, np), self.take_vec(t, nt)) };
+        self.check(ierr)?;
+        let out = p.as_chunks::<3>().0.to_vec();
+        if out.len() != points.len() {
+            return Err(MeshError::Gmsh(
+                "the nearest points on a face could not be found".into(),
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Parameters (u, v) of points on surface `tag`.
+    pub fn surface_parameters(
+        &mut self,
+        tag: i32,
+        points: &[[f64; 3]],
+    ) -> Result<Vec<[f64; 2]>, MeshError> {
+        let flat = points.as_flattened();
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_parametrization)(
+                2,
+                tag,
+                flat.as_ptr(),
+                flat.len(),
+                &mut p,
+                &mut n,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<2>().0.to_vec())
+    }
+
+    /// How much area a unit of parameter area covers at each `uv`: |∂x/∂u × ∂x/∂v|.
+    pub fn surface_stretch(&mut self, tag: i32, uv: &[[f64; 2]]) -> Result<Vec<f64>, MeshError> {
+        let flat = uv.as_flattened();
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_derivative)(2, tag, flat.as_ptr(), flat.len(), &mut p, &mut n, &mut ierr)
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok((v.as_chunks::<6>().0.iter())
+            .map(|d| crate::fit::norm(crate::fit::cross([d[0], d[1], d[2]], [d[3], d[4], d[5]])))
+            .collect())
+    }
+
+    /// Whether `point`, which lies on the surface of face `tag`, is inside its outline.
+    pub fn is_on_surface(&mut self, tag: i32, point: [f64; 3]) -> Result<bool, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: `point` is valid for 3 reads.
+        let r = unsafe { (self.api.is_inside)(2, tag, point.as_ptr(), 3, 0, &mut ierr) };
+        self.check(ierr)?;
+        Ok(r != 0)
+    }
+
     /// Points of surface `tag` at parametric points `uv`.
     pub fn surface_points(
         &mut self,
@@ -868,6 +956,30 @@ impl Session {
             .iter()
             .map(|c| (c[0], c[1]))
             .collect())
+    }
+
+    /// Add the solids of a CAD file to the model (or, in a file without solids, its shapes of
+    /// the highest dimension); returns their (dim, tag) pairs.
+    pub fn occ_import_shapes(&mut self, path: &Path) -> Result<Vec<(i32, i32)>, MeshError> {
+        let name = cstr(&path.to_string_lossy())?;
+        let (mut out, mut out_n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `name` and the empty format outlive the call; Gmsh fills `out`/`out_n`,
+        // released by `take_vec`.
+        unsafe {
+            (self.api.occ_import_shapes)(
+                name.as_ptr(),
+                &mut out,
+                &mut out_n,
+                1,
+                c"".as_ptr(),
+                &mut ierr,
+            )
+        };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        let pairs = pairs.as_chunks::<2>().0;
+        Ok(pairs.iter().map(|c| (c[0], c[1])).collect())
     }
 
     /// Move OpenCASCADE entities in place by `by` (mm). Everything on their boundary gets

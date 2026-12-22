@@ -37,9 +37,12 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   "Assemblies").
 - #338 done (engine branch): `simplesim_mesh::bodies` (`read_bodies`, `new_bodies`,
   `replace_file`), moved parts and single bodies in every reader of a CAD file
-  (`import::open_part_file`), `Placement::put_face_on`. No screens yet. Studies with several
-  parts or connectors cannot run until the solver work
-  (#340 on).
+  (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
+- #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
+  `apply_with_joints`: every front end applies its commands through the last two, so joints
+  stay up to date in the same undo step); `assembly::run_problems` stops a run for loose
+  parts, overlaps and joints that are out of date. Studies with several parts or connectors
+  cannot run until the solver work (#340 on).
 
 ## Open points (small follow-ups)
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins

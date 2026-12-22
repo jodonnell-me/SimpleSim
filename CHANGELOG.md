@@ -21,8 +21,13 @@ All notable user-visible changes. Newest first.
   is a suggestion that waits for Apply.
 - **Adaptive meshing in the window (#331).** A tick box "Improve the mesh automatically" in the Mesh editor
   (limits in Advanced mode); progress shows the pass number; a warning and a mark on the model
-  wherever a sharp corner makes the maximum stress unreliable, also in the PDF report; a
+  wherever a sharp corner makes the maximum stress unreliable (the PDF report gives the place in
+  words, with its coordinates); a
   "Convergence" group with a graph and a table of the passes; a switch in the design study.
+- **Fixes from review (#330, #332).** Hot spots, the design study graph, MCP replies and "Ask
+  AI" also say when a stress is not reliable; a displacement component is not marked. "Split
+  this face" on a face that is already split keeps the right pieces picked. Exported CSV and
+  VTU files carry no mark.
 - **Fixes (#330, #332).** A tall editor scrolls instead of being cut off; split lines have an
   icon in the tree; an axisymmetric support saved by an earlier version that does not hold the
   part along the axis now says so on every run, not only when it is opened. The same is now

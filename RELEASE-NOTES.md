@@ -97,8 +97,9 @@ Better meshes, and loads on a part of a face.
   studies do not run again by themselves after a change.
 - **Sharp corners.** At a perfectly sharp inside corner the stress never settles. SimpleSim
   then says that the maximum stress and the factor of safety are not reliable, marks the place
-  on the model and in the PDF report, and leaves that small area out of the target. Model the
-  rounding of the real part to get a value you can use.
+  on the model, and leaves that small area out of the target. The PDF report gives the place
+  in words, with its coordinates. Model the rounding of the real part to get a value you can
+  use.
 - **Convergence graph** (Advanced mode, Results tab, and in the PDF report): maximum stress,
   maximum displacement and estimated error for each pass, with a table.
 - **Split lines.** Divide a face with a plane cut, a circle, a line between two points or an
@@ -298,6 +299,8 @@ The plan after 0.9.3 is below. The order can change after your comments.
 - **AI setup steps** are not yet checked against the current Claude instructions.
 - **Sharp corners** are not looked for at the borders of loads, at borders between two
   sliding faces, or on the axis of an axisymmetric shape.
+- **Exported files** (CSV and VTU) carry no mark on a stress that is not reliable because of
+  a sharp corner.
 - **Splits** are removed when you import a changed CAD file.
 - **Error estimate** is a guide. On very coarse high-quality meshes it can show a larger
   error than the true one. On a part only one element thick it can show a smaller one.

@@ -99,6 +99,8 @@ pub struct SimpleSimApp {
     pub compare: crate::compare::CompareState,
     /// The Design study window, its runs and their in-memory results.
     pub design: crate::design::DesignState,
+    /// The convergence graph of adaptive meshing.
+    pub convergence: crate::convergence::State,
     /// Automatic re-run and the queue of "Run all studies that need a re-run".
     pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
@@ -211,6 +213,7 @@ impl SimpleSimApp {
             store: ResultsStore::new(),
             compare: Default::default(),
             design: Default::default(),
+            convergence: Default::default(),
             auto: Default::default(),
             parts: PartDisplays::new(),
             setup: editors::Setup::default(),
@@ -673,6 +676,7 @@ impl eframe::App for SimpleSimApp {
         layout::settings_window::show(self, &ctx);
         crate::design::window::show(self, &ctx);
         layout::report_window::show(self, &ctx);
+        crate::convergence::window(self, &ctx);
         layout::profile_question::show(self, &ctx);
 
         self.dialogs(&ctx);

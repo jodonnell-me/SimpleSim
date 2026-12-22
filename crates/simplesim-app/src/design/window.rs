@@ -14,6 +14,8 @@ use crate::app::SimpleSimApp;
 
 /// Name of the window.
 pub const TITLE: &str = "Design study";
+/// The label of the adaptive meshing switch.
+pub const SWITCH: &str = "Adaptive meshing in each run";
 /// The rule for Pass, shown in the window.
 pub const PASS_RULE: &str = "Pass means the smallest von Mises factor of safety \
     (yield strength divided by von Mises stress) is at least 1.";
@@ -54,6 +56,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     }
     summary(app, id, ui);
+    adaptive_switch(app, id, ui);
     run_row(app, id, ui);
     table(app, id, ui);
     graph_ui(app, id, ui);
@@ -306,6 +309,43 @@ fn summary(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
         ui.colored_label(attention, RichText::new(design_table::OUT_OF_DATE).strong());
     }
     ui.weak(PASS_RULE);
+}
+
+/// "Adaptive meshing in each run", only for a study that uses adaptive meshing.
+fn adaptive_switch(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
+    let project = app.doc.project();
+    let Some(ds) = project.design_study(id) else {
+        return;
+    };
+    let adaptive = project
+        .study(ds.study)
+        .and_then(|s| project.mesh_cell(s.mesh_cell))
+        .is_some_and(|m| m.settings.adaptive.is_some());
+    if !adaptive {
+        return;
+    }
+    let mut on = ds.adaptive_in_each_run;
+    let busy = app.design.is_running();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!busy, egui::Checkbox::new(&mut on, SWITCH))
+            .changed()
+            && let Err(e) = app
+                .doc
+                .apply(simplesim_core::Command::SetDesignStudyAdaptive { id, on })
+        {
+            app.design.note = Some(e.to_string());
+        }
+        ui.weak("On takes longer: each run makes several passes. A change empties the table.");
+    });
+    if let Some(note) = app
+        .doc
+        .project()
+        .design_study(id)
+        .and_then(|ds| design_table::adaptive_off_note(app.doc.project(), ds))
+    {
+        ui.label(note);
+    }
 }
 
 fn run_row(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {

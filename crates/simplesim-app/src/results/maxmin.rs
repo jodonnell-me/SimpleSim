@@ -117,6 +117,17 @@ pub fn is_cut_away(
     !plane.keeps(p, CLIP_TOLERANCE)
 }
 
+/// Says on the pin that shows the extreme stress (the lowest factor of safety) that its
+/// value is not reliable (a sharp corner).
+pub fn mark_unreliable(pins: &mut Extremes, plot: Plot) {
+    let pin = if plot == Plot::FactorOfSafety {
+        &mut pins.min
+    } else {
+        &mut pins.max
+    };
+    pin.text = format!("{} {}", pin.text, crate::convergence::UNRELIABLE_MARK);
+}
+
 /// The pins to draw: both pins, less those whose node the section view cuts away.
 pub fn visible_pins<'a>(
     pins: &'a Extremes,

@@ -454,6 +454,7 @@ pub fn title_lines(
                 false,
             ));
         }
+        lines.extend(unreliable_line(compare.plot(), pane));
         return lines;
     }
     let Some(study) = project.study(pane.study) else {
@@ -479,7 +480,18 @@ pub fn title_lines(
     if let Some(note) = crate::results::plane2d::results_note(study.dimension) {
         lines.push((note.to_string(), false));
     }
+    lines.extend(unreliable_line(compare.plot(), pane));
     lines
+}
+
+/// The warning under a pane whose maximum stress a sharp corner makes unreliable.
+fn unreliable_line(plot: crate::results::Plot, pane: &super::Pane) -> Option<(String, bool)> {
+    (crate::convergence::follows_stress(plot)
+        && pane
+            .results
+            .as_deref()
+            .is_some_and(crate::convergence::unreliable_maximum))
+    .then(|| (crate::convergence::UNRELIABLE.to_owned(), true))
 }
 
 /// Text lines on a soft background box (the first line bold when marked).

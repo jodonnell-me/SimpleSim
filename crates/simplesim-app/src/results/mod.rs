@@ -848,6 +848,15 @@ impl ResultsPanel {
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
+            if let Some(pins) = &mut self.extremes
+                && self
+                    .results
+                    .as_deref()
+                    .is_some_and(crate::convergence::unreliable_maximum)
+                && crate::convergence::follows_stress(k.plot)
+            {
+                maxmin::mark_unreliable(pins, k.plot);
+            }
         }
         view.set_results(built);
         // A new plot has other hot spots: a pin from the old list would point at the wrong
@@ -895,7 +904,7 @@ pub fn legend_rect(app: &SimpleSimApp, ui: &Ui, area: Rect) -> Option<Rect> {
 
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
-pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
+pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
     if crate::editors::is_open(app) || app.measure.open {
         return;
     }
@@ -969,9 +978,22 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
             {
                 hot_spots::draw_pin(&painter, area, &app.view, row, dark);
             }
+            if let Some(results) = app.results.results()
+                && crate::convergence::unreliable_maximum(results)
+                && crate::convergence::follows_stress(app.results.plots().current())
+            {
+                painter.text(
+                    area.center_bottom() - egui::vec2(0.0, 12.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    crate::convergence::UNRELIABLE,
+                    egui::FontId::proportional(15.0),
+                    attention_color(dark),
+                );
+            }
             if let Some(probe) = app.results.probe() {
                 probe::draw(&painter, area, &app.view, probe, dark);
             }
+            crate::convergence::marks::draw(app, ui, area);
         }
     }
 }

@@ -454,7 +454,14 @@ impl Layouter<'_> {
         self.y += 3.0;
     }
 
-    fn chart(&mut self, title: &str, x_label: &str, y_label: &str, points: &[(f64, f64)]) {
+    fn chart(
+        &mut self,
+        title: &str,
+        x_label: &str,
+        y_label: &str,
+        points: &[(f64, f64)],
+        limit: Option<&(f64, String)>,
+    ) {
         let full = PAGE_W - 2.0 * MARGIN_X;
         let height = 190.0;
         self.need(height + 40.0);
@@ -475,13 +482,17 @@ impl Layouter<'_> {
             .copied()
             .filter(|(x, y)| x.is_finite() && y.is_finite())
             .collect();
-        if finite.len() >= 2 {
+        if !finite.is_empty() {
             let (x0, x1) = finite
                 .iter()
                 .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
             let (mut y0, mut y1) = finite
                 .iter()
                 .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+            if let Some((v, _)) = limit {
+                y0 = y0.min(*v);
+                y1 = y1.max(*v);
+            }
             if (y1 - y0).abs() < 1e-12 {
                 y0 -= 0.5;
                 y1 += 0.5;
@@ -494,6 +505,23 @@ impl Layouter<'_> {
                 }
             };
             let sy = |y: f64| f64::from(lower) - (y - y0) / (y1 - y0) * f64::from(lower - upper);
+            if let Some((v, label)) = limit {
+                let y = sy(*v) as f32;
+                let mut x = left;
+                while x < right {
+                    self.page().items.push(Item::Line {
+                        x1: x,
+                        y1: y,
+                        x2: (x + 6.0).min(right),
+                        y2: y,
+                        color: AMBER,
+                        width: 1.0,
+                    });
+                    x += 10.0;
+                }
+                let w = self.metrics.width(label, 8.0);
+                self.text(right - w - 4.0, y - 3.0, 8.0, AMBER, label);
+            }
             for pair in finite.windows(2) {
                 self.page().items.push(Item::Line {
                     x1: sx(pair[0].0) as f32,
@@ -632,7 +660,8 @@ pub fn layout(doc: &Document) -> Vec<Page> {
                 x_label,
                 y_label,
                 points,
-            } => l.chart(title, x_label, y_label, points),
+                limit,
+            } => l.chart(title, x_label, y_label, points, limit.as_ref()),
             Block::Spacer(h) => l.y += h,
             Block::PageBreak => {
                 if !l.at_top() {

@@ -221,6 +221,22 @@ pub fn plot_stats(
     }
 }
 
+/// Marks the extreme stress (or the smallest factor of safety) of a plot as not reliable
+/// when a sharp corner makes it so.
+fn mark_unreliable(results: &RunResults, plot: &ReportPlot, stat: &mut PlotStat) {
+    if !crate::convergence::unreliable_maximum(results) {
+        return;
+    }
+    let mark = crate::convergence::UNRELIABLE_MARK;
+    match plot {
+        ReportPlot::Displacement | ReportPlot::ErrorEstimate => {}
+        ReportPlot::Component { component }
+            if component.quantity == ComponentQuantity::Displacement => {}
+        ReportPlot::FactorOfSafety => stat.min = format!("{} {mark}", stat.min),
+        _ => stat.max = format!("{} {mark}", stat.max),
+    }
+}
+
 /// A force whose components are rounding noise next to the largest one (below a billionth
 /// of it) shows as 0, so "3.474e-11 N" does not appear beside "5000 N".
 fn tidy(v: [f64; 3]) -> [f64; 3] {
@@ -642,6 +658,7 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
             x_label: value_title,
             y_label: format!("Von Mises ({su})"),
             points,
+            limit: None,
         });
     }
     blocks
@@ -886,11 +903,23 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 ),
                 ("Reaction (X, Y, Z)".into(), triple(results.reaction_total)),
             ]));
+            if crate::convergence::unreliable_maximum(results) {
+                blocks.push(Block::Check {
+                    ok: false,
+                    text: format!(
+                        "{}. See the Convergence section.",
+                        crate::convergence::UNRELIABLE
+                    ),
+                });
+            }
             let mut stats = Vec::new();
             let mut left_out = Vec::new();
             for plot in &settings.plots {
                 match plot_stats(project, results, plot, input.criterion) {
-                    Ok(s) => stats.push((*plot, s)),
+                    Ok(mut s) => {
+                        mark_unreliable(results, plot, &mut s);
+                        stats.push((*plot, s));
+                    }
                     Err(why) => left_out.push(format!("{}: {why}", plot_title(project, plot))),
                 }
             }
@@ -967,6 +996,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 });
             }
         }
+    }
+
+    if let Some(results) = input.results {
+        blocks.extend(crate::convergence::blocks(project, results));
     }
 
     // 5. Design studies of this study.

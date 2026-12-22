@@ -170,6 +170,8 @@ pub enum Block {
         y_label: String,
         /// The points, in order (x, y).
         points: Vec<(f64, f64)>,
+        /// A dashed horizontal line (value, label), such as a target.
+        limit: Option<(f64, String)>,
     },
     /// Some empty space (points).
     Spacer(f32),

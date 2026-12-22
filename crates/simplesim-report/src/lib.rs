@@ -13,6 +13,7 @@
 //! [`Pictures`]; without them the report has the same text and tables and no pictures.
 
 pub mod content;
+pub mod convergence;
 pub mod font;
 pub mod headless;
 pub mod layout;

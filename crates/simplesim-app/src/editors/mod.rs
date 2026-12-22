@@ -23,6 +23,7 @@ pub mod load;
 pub mod load_kinds;
 pub mod magnitude;
 pub mod mesh;
+pub mod mesh_adaptive;
 pub mod orthotropic;
 pub mod part_edges;
 pub mod plane_axes;

@@ -976,19 +976,22 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
                 && let Ok(rows) = app.results.hot_rows()
                 && let Some(row) = rows.iter().find(|r| r.rank == rank)
             {
-                hot_spots::draw_pin(&painter, area, &app.view, row, dark);
+                // Marked like the max pin: at a sharp corner, or the top of the list
+                // (the watched end) when the maximum is not reliable.
+                let watched = hot_spots::effective_extreme(app.results.plots().current(), None);
+                let top = row.rank == 1 && app.results.hot_extreme() == watched;
+                let marked = crate::convergence::shown_warning(app).is_some()
+                    && (top
+                        || app.results.results().is_some_and(|r| {
+                            crate::convergence::at_sharp_corner(r, row.spot.node)
+                        }));
+                hot_spots::draw_pin(&painter, area, &app.view, row, marked, dark);
             }
-            if let Some(results) = app.results.results()
-                && crate::convergence::unreliable_maximum(results)
-                && crate::convergence::follows_stress(
-                    app.results.plots().current(),
-                    app.results.component().map(|c| c.rc.quantity),
-                )
-            {
+            if let Some(warning) = crate::convergence::shown_warning(app) {
                 painter.text(
                     area.center_bottom() - egui::vec2(0.0, 12.0),
                     egui::Align2::CENTER_BOTTOM,
-                    crate::convergence::UNRELIABLE,
+                    warning,
                     egui::FontId::proportional(15.0),
                     attention_color(dark),
                 );

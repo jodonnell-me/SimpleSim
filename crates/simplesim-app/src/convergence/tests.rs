@@ -249,3 +249,29 @@ fn the_mesh_editor_turns_adaptive_meshing_on_in_one_undo_step() {
     assert_eq!(settings(&app).adaptive, None);
     assert!(!app.doc.can_undo());
 }
+
+#[test]
+fn hot_spots_and_ask_ai_say_when_the_stress_is_not_reliable() {
+    let mut sharp = app(UiMode::Advanced, Some(outcome(true)));
+    // Results that match the study as it is now.
+    let project = sharp.doc.project();
+    let study = sharp.doc.active_study().unwrap().id;
+    let mut current = results(Some(outcome(true)));
+    current.study = study;
+    current.inputs_hash = simplesim_core::run::study_inputs_hash(project, study).unwrap();
+    sharp.results.set_results(current, &mut sharp.view);
+    let project = sharp.doc.project().clone();
+    let color_map = sharp.settings.color_map;
+    sharp
+        .results
+        .sync(&project, &mut sharp.view, color_map, false);
+    assert_eq!(shown_warning(&sharp), Some(UNRELIABLE));
+    let Some(simplesim_core::assistant_ask::AskSubject::Results { warning, .. }) =
+        sharp.results_subject()
+    else {
+        panic!("a results subject");
+    };
+    assert_eq!(warning.as_deref(), Some(UNRELIABLE));
+    let smooth = app(UiMode::Advanced, Some(outcome(false)));
+    assert_eq!(shown_warning(&smooth), None);
+}

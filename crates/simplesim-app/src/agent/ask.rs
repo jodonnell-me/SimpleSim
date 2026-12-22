@@ -92,6 +92,7 @@ impl SimpleSimApp {
             field: plot.label().to_owned(),
             unit: plot.unit().to_owned(),
             spot,
+            warning: crate::convergence::shown_warning(self).map(str::to_owned),
         })
     }
 

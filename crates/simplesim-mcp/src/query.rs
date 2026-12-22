@@ -13,8 +13,10 @@ use simplesim_core::model::Dimension;
 use simplesim_core::results_sampling::{
     PathSpec, PointValue, ResultField, sample_path, sample_points,
 };
+use simplesim_core::run::RunResults;
 use simplesim_core::section_forces::section_forces;
 use simplesim_core::{DisplayUnits, Quantity};
+use simplesim_report::convergence::{UNRELIABLE, unreliable_maximum};
 
 fn field_schema() -> Value {
     let keys: Vec<&str> = ResultField::ALL.iter().map(|f| f.key()).collect();
@@ -184,6 +186,32 @@ fn sample_row(
     row
 }
 
+/// Adds the line about a sharp corner to a reply whose values follow the stress
+/// (`follows`) of a result with a maximum that is not reliable.
+fn with_reliability(
+    (mut message, mut data): (String, Value),
+    results: &RunResults,
+    follows: bool,
+) -> (String, Value) {
+    if follows && unreliable_maximum(results) {
+        message = format!("{message} {UNRELIABLE}.");
+        data["reliability"] = json!(UNRELIABLE);
+    }
+    (message, data)
+}
+
+/// True for the fields that follow the stress: not displacement, not the error estimate.
+fn follows_stress(field: ResultField) -> bool {
+    !matches!(
+        field,
+        ResultField::Displacement
+            | ResultField::DisplacementX
+            | ResultField::DisplacementY
+            | ResultField::DisplacementZ
+            | ResultField::ErrorEstimate
+    )
+}
+
 fn tool_sample_points(state: &dyn Reader, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let field = field_arg(args)?;
@@ -214,10 +242,11 @@ fn tool_sample_points(state: &dyn Reader, args: &Value) -> ToolResult {
         outside,
         near
     );
-    Ok((
+    let reply = (
         message,
         json!({"field": field.key(), "label": field.label(), "samples": samples}),
-    ))
+    );
+    Ok(with_reliability(reply, results, follows_stress(field)))
 }
 
 fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
@@ -261,10 +290,11 @@ fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
         gaps,
         near
     );
-    Ok((
+    let reply = (
         message,
         json!({"field": field.key(), "label": field.label(), "samples": rows}),
-    ))
+    );
+    Ok(with_reliability(reply, results, follows_stress(field)))
 }
 
 fn tool_section_forces(state: &dyn Reader, args: &Value) -> ToolResult {
@@ -363,10 +393,11 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
         if smallest { "lowest" } else { "highest" },
         field.label()
     );
-    Ok((
+    let reply = (
         message,
         json!({"field": field.key(), "label": field.label(), "hot_spots": rows}),
-    ))
+    );
+    Ok(with_reliability(reply, results, follows_stress(field)))
 }
 
 /// The `result_component` reply (issue #301): a component in a coordinate system, read
@@ -463,8 +494,149 @@ fn tool_result_component(state: &dyn Reader, args: &Value) -> ToolResult {
         .collect();
     let (min, max) = (extreme(false), extreme(true));
     let message = format!("{label}: smallest and largest values over the nodes.");
-    Ok((
+    let reply = (
         message,
         json!({"label": label, "min": min, "max": max, "samples": samples}),
+    );
+    Ok(with_reliability(
+        reply,
+        results,
+        quantity != ComponentQuantity::Displacement,
     ))
+}
+
+#[cfg(test)]
+mod reliability_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use simplesim_core::adaptive::{
+        AdaptiveOutcome, AdaptiveStop, SharpCorner, SharpEvidence, SharpKind,
+    };
+    use simplesim_core::run::FeMesh;
+    use simplesim_core::{AdaptiveSettings, Project, StudyId};
+    use std::sync::Arc;
+
+    struct Fake(Project, RunResults);
+
+    impl Reader for Fake {
+        fn project(&self) -> &Project {
+            &self.0
+        }
+        fn fresh_results(&self, _: StudyId) -> Result<&RunResults, String> {
+            Ok(&self.1)
+        }
+        fn has_results(&self, _: StudyId) -> bool {
+            true
+        }
+        fn file(&self) -> Option<String> {
+            None
+        }
+        fn can_undo_redo(&self) -> (bool, bool) {
+            (false, false)
+        }
+    }
+
+    /// One tet with a sharp corner of the shape.
+    fn state() -> Fake {
+        let mut session = simplesim_core::Session::new(Project::new("T"));
+        session
+            .apply(simplesim_core::Command::NewStudy {
+                name: "S".into(),
+                dimension: Dimension::Solid3d,
+                part: None,
+                section: None,
+            })
+            .unwrap();
+        let project = session.project().clone();
+        let study = project.studies[0].id;
+        let nodes = vec![
+            [0.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [0.0, 4.0, 0.0],
+            [0.0, 0.0, 4.0],
+        ];
+        let corner = SharpCorner {
+            kind: SharpKind::InsideCorner,
+            evidence: SharpEvidence::Shape,
+            position: [4.0, 0.0, 0.0],
+            pieces: Vec::new(),
+            radius: 0.5,
+            part_edges: Vec::new(),
+            edges: Vec::new(),
+        };
+        let results = RunResults {
+            adaptive: Some(Box::new(AdaptiveOutcome {
+                settings: AdaptiveSettings::default(),
+                passes: Vec::new(),
+                stop: AdaptiveStop::PassLimit,
+                sharp_corners: vec![corner],
+                left_out: Vec::new(),
+                held_by_min_size: None,
+            })),
+            error_estimate: None,
+            strain: Vec::new(),
+            reactions: Vec::new(),
+            dimension: Dimension::Solid3d,
+            study,
+            inputs_hash: String::new(),
+            mesh: Arc::new(FeMesh {
+                nodes,
+                tets: vec![[0, 1, 2, 3]],
+                ..Default::default()
+            }),
+            displacement: vec![[0.0; 3]; 4],
+            stress: vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]; 4],
+            von_mises: vec![1.0, 2.0, 3.0, 4.0],
+            yield_strength: Some(250.0),
+            ultimate_strength: None,
+            compressive_strength: None,
+            reaction_total: [0.0; 3],
+            applied_total: [0.0; 3],
+            checks: Default::default(),
+            mesh_seconds: 0.0,
+            solve_seconds: 0.0,
+        };
+        Fake(project, results)
+    }
+
+    #[test]
+    fn replies_that_follow_the_stress_say_it_is_not_reliable() {
+        let state = state();
+        let study = state.1.study.0;
+        let point = json!({"x": 0.5, "y": 0.5, "z": 0.5, "unit": "mm"});
+        let end = json!({"x": 1.0, "y": 0.5, "z": 0.5, "unit": "mm"});
+        let ask = |name: &str, mut args: Value| {
+            args["study"] = json!(study);
+            call(&state, name, &args).unwrap().unwrap()
+        };
+        for (name, stress, movement) in [
+            (
+                "sample_points",
+                json!({"field": "von_mises", "points": [point]}),
+                json!({"field": "displacement", "points": [point]}),
+            ),
+            (
+                "sample_path",
+                json!({"field": "von_mises", "start": point, "end": end}),
+                json!({"field": "displacement", "start": point, "end": end}),
+            ),
+            (
+                "hot_spots",
+                json!({"field": "von_mises"}),
+                json!({"field": "displacement"}),
+            ),
+            (
+                "result_component",
+                json!({"component": "x"}),
+                json!({"component": "x", "quantity": "displacement"}),
+            ),
+        ] {
+            let (message, data) = ask(name, stress);
+            assert_eq!(data["reliability"], json!(UNRELIABLE), "{name}");
+            assert!(message.contains(UNRELIABLE), "{name}: {message}");
+            let (message, data) = ask(name, movement);
+            assert!(data["reliability"].is_null(), "{name}");
+            assert!(!message.contains(UNRELIABLE), "{name}: {message}");
+        }
+    }
 }

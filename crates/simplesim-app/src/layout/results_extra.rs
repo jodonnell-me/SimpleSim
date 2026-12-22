@@ -202,6 +202,8 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut ask: Option<usize> = None;
     let mut more = false;
     let mut fewer = false;
+    let warning = crate::convergence::shown_warning(app);
+    let dark = app.settings.dark;
     folded(
         ui,
         format!("Hot spots ({})", short_name(plot)),
@@ -212,6 +214,9 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui.label(RichText::new(reason).weak());
         }
         Ok(rows) => {
+            if let Some(warning) = warning {
+                ui.label(RichText::new(warning).color(crate::layout::attention_color(dark)));
+            }
             let shown = hot_spots::effective_extreme(plot, chosen);
             if hot_spots::offers_choice(plot) {
                 ui.horizontal(|ui| {

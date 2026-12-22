@@ -68,6 +68,9 @@ pub enum AskSubject {
         unit: String,
         /// The value to watch (the lowest factor of safety, the highest stress).
         spot: Option<Spot>,
+        /// Said with the plot when its values cannot be trusted ("… not reliable: sharp
+        /// corner"); `None` otherwise.
+        warning: Option<String>,
     },
     /// A warning shown by the window ("Forces do not balance …").
     Warning {
@@ -812,7 +815,12 @@ impl Ctx<'_> {
                 question: "Can you check my SimpleSim study '{study}'?".into(),
                 sentence: None,
             }),
-            AskSubject::Results { field, unit, spot } => {
+            AskSubject::Results {
+                field,
+                unit,
+                spot,
+                warning,
+            } => {
                 let name = lower_first(field);
                 let (title, question, sentence) = match spot {
                     Some(sp) => {
@@ -848,11 +856,16 @@ impl Ctx<'_> {
                 if let Some(sentence) = &sentence {
                     lines.push(sentence.clone());
                 }
+                let mut data = json!({ "kind": "results", "plot": field, "unit": unit,
+                    "value_to_watch": spot.as_ref().map(|s| self.spot_data(s, unit)) });
+                if let Some(warning) = warning {
+                    lines.push(format!("{warning}."));
+                    data["reliability"] = json!(warning);
+                }
                 Some(Item {
                     title,
                     lines,
-                    data: json!({ "kind": "results", "plot": field, "unit": unit,
-                        "value_to_watch": spot.as_ref().map(|s| self.spot_data(s, unit)) }),
+                    data,
                     question,
                     sentence,
                 })

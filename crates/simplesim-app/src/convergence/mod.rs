@@ -73,6 +73,15 @@ pub fn follows_stress(plot: Plot, component: Option<ComponentQuantity>) -> bool 
     }
 }
 
+/// The line "not reliable: sharp corner" for the shown results, when the shown plot follows
+/// the stress and their maximum is not reliable.
+pub fn shown_warning(app: &SimpleSimApp) -> Option<&'static str> {
+    let component = app.results.component().map(|c| c.rc.quantity);
+    (app.results.results().is_some_and(unreliable_maximum)
+        && follows_stress(app.results.plots().current(), component))
+    .then_some(UNRELIABLE)
+}
+
 /// True when mesh node `node` of an adaptive result lies at one of its sharp corners:
 /// on it, or closer than the distance left out around it.
 pub fn at_sharp_corner(results: &RunResults, node: usize) -> bool {

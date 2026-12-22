@@ -45,6 +45,7 @@ fn outcome(sharp: bool) -> AdaptiveOutcome {
         stop: AdaptiveStop::PassLimit,
         sharp_corners: if sharp { vec![corner] } else { Vec::new() },
         left_out: Vec::new(),
+        left_out_areas: Vec::new(),
         held_by_min_size: None,
     }
 }

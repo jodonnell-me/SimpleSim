@@ -40,10 +40,10 @@ fn bolt(m: &Model, head: Target, end: BoltEnd, force: f64) -> ConnectorKind {
 fn plates(kind: JointKind) -> (Model, Vec<[f64; 2]>) {
     let at = vec![[15.0, 15.0], [45.0, 15.0], [15.0, 45.0], [45.0, 45.0]];
     let plate = |z: f64| {
-        at.iter()
-            .fold(Solid::cuboid([0.0, 0.0, z], [60.0, 60.0, 10.0]), |s, [x, y]| {
-                s.cut(Solid::cylinder([*x, *y, z], [0.0, 0.0, 10.0], 4.5))
-            })
+        at.iter().fold(
+            Solid::cuboid([0.0, 0.0, z], [60.0, 60.0, 10.0]),
+            |s, [x, y]| s.cut(Solid::cylinder([*x, *y, z], [0.0, 0.0, 10.0], 4.5)),
+        )
     };
     let mut m = Model::new(&[plate(0.0), plate(10.0)]);
     m.all_joints(kind);
@@ -81,13 +81,26 @@ fn tightening_alone_gives_the_typed_force_in_every_bolt() {
         let r = m.run();
         let a = assembly(&r);
         for (c, f) in a.connectors.iter().zip(forces) {
-            near(c.pull.unwrap(), f, ROUND_OFF * 14_000.0, "tightening alone: pull (N)");
+            near(
+                c.pull.unwrap(),
+                f,
+                ROUND_OFF * 14_000.0,
+                "tightening alone: pull (N)",
+            );
             near(c.tightening.unwrap(), f, 1e-9, "typed force");
             near(c.ends[0].force[2], -f, 1e-4, "force of the head");
         }
-        near(a.joints[0].force[2].abs(), 30_000.0, 1e-3, "force between the plates");
+        near(
+            a.joints[0].force[2].abs(),
+            30_000.0,
+            1e-3,
+            "force between the plates",
+        );
         near(norm(r.reaction_total), 0.0, 1e-3, "force on the fixture");
-        let glued = a.notes.iter().any(|n| n.contains("carries most of the load"));
+        let glued = a
+            .notes
+            .iter()
+            .any(|n| n.contains("carries most of the load"));
         assert_eq!(glued, kind == JointKind::Bonded);
     }
 }
@@ -102,10 +115,17 @@ fn tightening_alone_gives_the_typed_force_in_every_bolt() {
 /// E_s/E_plate = 3e-5 times a few: tolerance 1e-3.
 fn sleeve() -> Model {
     let ring = |z: f64, h: f64, r: f64| {
-        Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, h], r)
-            .cut(Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, h], 4.5))
+        Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, h], r).cut(Solid::cylinder(
+            [0.0, 0.0, z],
+            [0.0, 0.0, h],
+            4.5,
+        ))
     };
-    let mut m = Model::new(&[ring(0.0, 10.0, 15.0), ring(10.0, 30.0, 8.0), ring(40.0, 10.0, 15.0)]);
+    let mut m = Model::new(&[
+        ring(0.0, 10.0, 15.0),
+        ring(10.0, 30.0, 8.0),
+        ring(40.0, 10.0, 15.0),
+    ]);
     let hard = m.material("Hard", 1e4 * STEEL.0, 0.3);
     let soft = m.material("Soft", 70_000.0, 0.0);
     m.own(0, hard);
@@ -130,7 +150,10 @@ fn a_tightened_joint_shares_a_load_by_stiffness() {
     m.p.fixture_cells[0].fixtures.clear();
     let side = m.faces(0, |f| f.radius.is_some_and(|r| (r - 15.0).abs() < 1e-6));
     m.fix(side, FixtureKind::Fixed);
-    let (head, nut) = (edge(&m, 2, [0.0, 0.0, 50.0], 4.5), edge(&m, 0, [0.0; 3], 4.5));
+    let (head, nut) = (
+        edge(&m, 2, [0.0, 0.0, 50.0], 4.5),
+        edge(&m, 0, [0.0; 3], 4.5),
+    );
     let kind = bolt(&m, head, BoltEnd::Nut { edge: nut }, f0);
     m.connect(kind);
     let on_sleeve = |r: &RunResults| {
@@ -140,20 +163,40 @@ fn a_tightened_joint_shares_a_load_by_stiffness() {
     };
     let r = m.run();
     let c = &assembly(&r).connectors[0];
-    near(c.pull.unwrap(), f0, ROUND_OFF * f0, "sleeve: bolt after tightening");
+    near(
+        c.pull.unwrap(),
+        f0,
+        ROUND_OFF * f0,
+        "sleeve: bolt after tightening",
+    );
     near(on_sleeve(&r), f0, 1e-3, "sleeve: pressed by the bolt");
     m.force(m.plane(2, 2, 40.0), [0.0, 0.0, p]);
     let r = m.run();
     let bolt = assembly(&r).connectors[0].pull.unwrap();
     let share = kb / (kb + ks);
-    near((bolt - f0) / (p * share), 1.0, 1e-3, "sleeve: load that the bolt gets");
-    near(on_sleeve(&r), bolt - p, 1e-3, "sleeve: what is left of its pressure");
+    near(
+        (bolt - f0) / (p * share),
+        1.0,
+        1e-3,
+        "sleeve: load that the bolt gets",
+    );
+    near(
+        on_sleeve(&r),
+        bolt - p,
+        1e-3,
+        "sleeve: what is left of its pressure",
+    );
     // The bolt gets the same extra force whatever its tightening: the two steps are linear.
     if let ConnectorKind::Bolt(b) = &mut m.p.studies[0].assembly.connectors[0].kind {
         b.tightening = Tightening::None;
     }
     let extra = assembly(&m.run()).connectors[0].pull.unwrap();
-    near(extra, bolt - f0, 1e-6 * f0, "sleeve: the same without tightening");
+    near(
+        extra,
+        bolt - f0,
+        1e-6 * f0,
+        "sleeve: the same without tightening",
+    );
 }
 
 /// Two stiff rings with nothing but the bolt between them (no joint), the upper one pushed
@@ -168,15 +211,21 @@ fn a_loose_bolt_bends_like_a_cantilever() {
         return;
     }
     let ring = |z: f64| {
-        Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, 10.0], 15.0)
-            .cut(Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, 10.0], 4.5))
+        Solid::cylinder([0.0, 0.0, z], [0.0, 0.0, 10.0], 15.0).cut(Solid::cylinder(
+            [0.0, 0.0, z],
+            [0.0, 0.0, 10.0],
+            4.5,
+        ))
     };
     let mut m = Model::new(&[ring(0.0), ring(40.0)]);
     let hard = m.material("Hard", 1e3 * STEEL.0, 0.3);
     m.own(0, hard);
     m.own(1, hard);
     m.fix(m.plane(0, 2, 10.0), FixtureKind::Fixed);
-    let (head, nut) = (edge(&m, 1, [0.0, 0.0, 50.0], 4.5), edge(&m, 0, [0.0; 3], 4.5));
+    let (head, nut) = (
+        edge(&m, 1, [0.0, 0.0, 50.0], 4.5),
+        edge(&m, 0, [0.0; 3], 4.5),
+    );
     let kind = bolt(&m, head, BoltEnd::Nut { edge: nut }, 0.0);
     m.connect(kind);
     let f = 500.0;
@@ -197,16 +246,33 @@ fn a_loose_bolt_bends_like_a_cantilever() {
     let key = r.mesh.edge_key(part, edges[0]).unwrap();
     let nodes: Vec<usize> = r.mesh.edge_lines[&key].iter().map(|l| l[0]).collect();
     let mean = nodes.iter().map(|n| r.displacement[*n][0]).sum::<f64>() / nodes.len() as f64;
-    near(mean / moved, 1.0, 1e-3, "loose bolt: movement over a cantilever");
-    let c = &assembly(&r).connectors[0];
-    near(c.shear().unwrap() / f, 1.0, 1e-6, "loose bolt: shear over F");
-    near(c.bending().unwrap() / (f * l), 1.0, 1e-3, "loose bolt: bending over F L");
-    let (sigma, tau) = (
-        32.0 * f * l / (PI * 512.0),
-        4.0 * f / (3.0 * area),
+    near(
+        mean / moved,
+        1.0,
+        1e-3,
+        "loose bolt: movement over a cantilever",
     );
+    let c = &assembly(&r).connectors[0];
+    near(
+        c.shear().unwrap() / f,
+        1.0,
+        1e-6,
+        "loose bolt: shear over F",
+    );
+    near(
+        c.bending().unwrap() / (f * l),
+        1.0,
+        1e-3,
+        "loose bolt: bending over F L",
+    );
+    let (sigma, tau) = (32.0 * f * l / (PI * 512.0), 4.0 * f / (3.0 * area));
     let stress = (sigma * sigma + 3.0 * tau * tau).sqrt();
-    near(c.check.unwrap().stress / stress, 1.0, 1e-3, "loose bolt: combined stress");
+    near(
+        c.check.unwrap().stress / stress,
+        1.0,
+        1e-3,
+        "loose bolt: combined stress",
+    );
     // Tightened, nothing presses back: refused with its name.
     if let ConnectorKind::Bolt(b) = &mut m.p.studies[0].assembly.connectors[0].kind {
         b.tightening = Tightening::Force { force: 100.0 };
@@ -223,10 +289,16 @@ fn a_bolt_in_a_threaded_hole() {
         return;
     }
     let mut m = Model::new(&[
-        Solid::cuboid([-20.0, -20.0, 0.0], [40.0, 40.0, 30.0])
-            .cut(Solid::cylinder([0.0, 0.0, 14.0], [0.0, 0.0, 16.0], 3.4)),
-        Solid::cuboid([-20.0, -20.0, 30.0], [40.0, 40.0, 8.0])
-            .cut(Solid::cylinder([0.0, 0.0, 30.0], [0.0, 0.0, 8.0], 4.5)),
+        Solid::cuboid([-20.0, -20.0, 0.0], [40.0, 40.0, 30.0]).cut(Solid::cylinder(
+            [0.0, 0.0, 14.0],
+            [0.0, 0.0, 16.0],
+            3.4,
+        )),
+        Solid::cuboid([-20.0, -20.0, 30.0], [40.0, 40.0, 8.0]).cut(Solid::cylinder(
+            [0.0, 0.0, 30.0],
+            [0.0, 0.0, 8.0],
+            4.5,
+        )),
     ]);
     m.all_joints(JointKind::Sliding);
     m.fix(m.plane(0, 2, 0.0), FixtureKind::Fixed);
@@ -247,8 +319,18 @@ fn a_bolt_in_a_threaded_hole() {
     let force = 24_000.0 / (0.2 * 8.0);
     let r = m.run();
     let a = assembly(&r);
-    near(a.connectors[0].pull.unwrap(), force, 1e-4, "threaded hole: pull");
-    near(a.joints[0].force[2].abs(), force, 1e-3, "threaded hole: between the parts");
+    near(
+        a.connectors[0].pull.unwrap(),
+        force,
+        1e-4,
+        "threaded hole: pull",
+    );
+    near(
+        a.joints[0].force[2].abs(),
+        force,
+        1e-3,
+        "threaded hole: between the parts",
+    );
     assert!(a.notes.iter().any(|n| n.contains("\u{b1}25 to 30 %")));
     // A sideways load goes through the bolt alone (the joint slides).
     m.force(m.plane(1, 0, 20.0), [900.0, 0.0, 0.0]);
@@ -275,5 +357,8 @@ fn a_head_on_the_wrong_side_is_refused() {
     m.connect(kind);
     m.fix(m.plane(0, 0, 0.0), FixtureKind::Fixed);
     let e = m.try_run().unwrap_err().to_string();
-    assert!(e.contains("no flat face round the edge under its head"), "{e}");
+    assert!(
+        e.contains("no flat face round the edge under its head"),
+        "{e}"
+    );
 }

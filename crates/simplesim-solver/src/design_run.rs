@@ -79,7 +79,8 @@ pub fn run_design_row(
 }
 
 /// Runs every value of design study `id` one after another, calling `on_event` as it
-/// goes. Returns an error only when the design study does not exist.
+/// goes. Returns an error when the design study does not exist or its study has several
+/// parts, which does not work yet.
 pub fn run_design(
     project: &Project,
     id: DesignStudyId,
@@ -91,6 +92,12 @@ pub fn run_design(
         .design_study(id)
         .ok_or("That design study no longer exists.")?
         .clone();
+    if let Some(s) = project.study(ds.study).filter(|s| s.is_assembly()) {
+        return Err(format!(
+            "Study '{}' has several parts. A design study does not work yet with several parts.",
+            s.name
+        ));
+    }
     let values = design::expand(&ds.values);
     let total = values.len();
     for (index, value) in values.into_iter().enumerate() {

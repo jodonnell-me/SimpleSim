@@ -90,6 +90,7 @@ pub fn run_study(
         ));
     }
     if s.is_assembly() {
+        assembly_ready(project, study)?;
         return Err(RunError::WrongMesher(
             "This study has several parts, so it needs a mesher that joins them.".into(),
         ));
@@ -229,6 +230,16 @@ fn resolve_spin_axes<'a>(
     Ok(std::borrow::Cow::Owned(out))
 }
 
+/// What stops a study because of its parts, joints or connectors.
+fn assembly_ready(project: &Project, study: StudyId) -> Result<(), RunError> {
+    let problems = simplesim_core::assembly::run_problems(project, study);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(RunError::Assembly(problems.join(" ")))
+    }
+}
+
 /// The shared body of [`run_study`] and [`run_study_2d`].
 fn run_with(
     project: &Project,
@@ -290,10 +301,7 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
-    let problems = simplesim_core::assembly::run_problems(project, study);
-    if !problems.is_empty() {
-        return Err(RunError::Assembly(problems.join(" ")));
-    }
+    assembly_ready(project, study)?;
     let inputs_hash = simplesim_core::timing::time("run: fingerprint of the inputs", || {
         study_inputs_hash(project, study)
     })

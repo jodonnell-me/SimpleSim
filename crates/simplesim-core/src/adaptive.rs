@@ -271,7 +271,8 @@ pub struct SharpCorner {
     /// Elements within this distance (mm) are left out of the target error and not refined
     /// (0 when nothing is left out).
     pub radius: f64,
-    /// 3D: the CAD edges it lies on.
+    /// 3D: the CAD edges it lies on (as keys of the mesh, see
+    /// [`crate::run::PartKeys`]; with one part these are the part's own ids).
     pub part_edges: Vec<PartEdgeId>,
     /// 2D: the edges that meet there.
     pub edges: Vec<EdgeId>,
@@ -357,6 +358,9 @@ pub struct AdaptiveOutcome {
     /// The elements of the last mesh left out of the target error (indices into `tets` or
     /// `tris`), in order.
     pub left_out: Vec<usize>,
+    /// The joint edges and connectors among the places left out, by name ("bolt 'M8'"),
+    /// in a study with several parts or connectors.
+    pub left_out_areas: Vec<String>,
     /// The smallest element size of the mesh settings (mm), when it held the refinement
     /// back in some areas.
     pub held_by_min_size: Option<f64>,
@@ -425,8 +429,10 @@ impl AdaptiveOutcome {
         (p.peak_error_percent > self.settings.target_percent).then(|| {
             let what = if self.left_out.is_empty() {
                 "at the highest stress"
-            } else {
+            } else if self.left_out_areas.is_empty() {
                 "at the highest stress away from the sharp corners"
+            } else {
+                "at the highest stress away from the areas left out"
             };
             format!(
                 "The estimated error {what} is {} %, above the target of {} % for the whole model.",
@@ -440,8 +446,13 @@ impl AdaptiveOutcome {
     pub fn left_out_text(&self) -> Option<String> {
         let p = self.last()?;
         (!self.left_out.is_empty()).then(|| {
+            let mut places = self.left_out_areas.clone();
+            if places.is_empty() || !self.sharp_corners.is_empty() {
+                places.insert(0, "sharp corners".into());
+            }
+            let places = crate::command::join_and(&places);
             format!(
-                "Left out of the target error at sharp corners: {} % of the volume. With \
+                "Left out of the target error at {places}: {} % of the volume. With \
                  nothing left out the estimated overall error is {} %.",
                 small_percent(p.left_out_percent),
                 percent_text(p.error_percent_all)
@@ -519,6 +530,7 @@ mod tests {
             stop,
             sharp_corners: Vec::new(),
             left_out: Vec::new(),
+            left_out_areas: Vec::new(),
             held_by_min_size: None,
         }
     }

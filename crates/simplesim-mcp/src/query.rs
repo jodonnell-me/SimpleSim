@@ -571,6 +571,7 @@ mod reliability_tests {
                 stop: AdaptiveStop::PassLimit,
                 sharp_corners: vec![corner],
                 left_out: Vec::new(),
+                left_out_areas: Vec::new(),
                 held_by_min_size: None,
             })),
             error_estimate: None,

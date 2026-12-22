@@ -7,6 +7,7 @@
 //! margin of 10.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod adaptive;
 mod bolts;
 mod bonded;
 mod links;

@@ -491,6 +491,56 @@ fn changing_a_load_makes_the_results_fresh_again_without_pressing_run() {
     assert!(!app.auto.rerunning);
 }
 
+/// Adaptive studies are never started by themselves (issue #328), however short the run.
+#[test]
+fn a_study_with_adaptive_meshing_never_runs_by_itself() {
+    let _idle = crate::testing::WaitForGmsh;
+    if !simplesim_mesh::is_available() {
+        assert!(
+            !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
+            "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
+        );
+        eprintln!("SKIPPED: the Gmsh library is not available");
+        return;
+    }
+    let (mut app, study, load, target) = box_app();
+    assert!(may_rerun_by_itself(app.doc.project(), study));
+    let set = |app: &mut SimpleSimApp, adaptive| {
+        app.doc
+            .apply(Command::SetAdaptiveMeshing { study, adaptive })
+            .unwrap();
+    };
+    set(&mut app, Some(simplesim_core::AdaptiveSettings::default()));
+    assert!(!may_rerun_by_itself(app.doc.project(), study));
+    app.start_run();
+    assert!(frames_until(&mut app, |a| a
+        .store
+        .is_fresh(a.doc.project(), study)));
+    let first = app.store.get(study).unwrap().results.clone();
+    assert!(first.adaptive.is_some(), "the Run button does the passes");
+    app.doc
+        .apply(Command::UpdateLoad {
+            id: load,
+            name: "Pull".into(),
+            target,
+            kind: force(2000.0),
+        })
+        .unwrap();
+    // Three times the wait of a normal study: nothing starts, nothing says it will.
+    let start = std::time::Instant::now();
+    frames_until(&mut app, |a| {
+        assert!(!a.run.is_running() && !a.auto.rerunning);
+        start.elapsed() > 3 * DEBOUNCE
+    });
+    assert!(!app.store.is_fresh(app.doc.project(), study));
+    // Off again: a change like any other, so it runs by itself.
+    set(&mut app, None);
+    assert!(frames_until(&mut app, |a| a
+        .store
+        .is_fresh(a.doc.project(), study)));
+    assert!(app.store.get(study).unwrap().results.adaptive.is_none());
+}
+
 #[test]
 fn another_study_does_not_read_as_re_running() {
     let mut w = World::ran(3.0);

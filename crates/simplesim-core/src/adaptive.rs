@@ -1,0 +1,555 @@
+//! Adaptive meshing: what the passes of a run gave, and what the mesher needs to make the
+//! mesh of the next pass (docs/UI.md, "0.9.3 — owner decisions 2026-12-21", part 1).
+//!
+//! The passes themselves are run by `simplesim_solver::adaptive`; the settings (target
+//! error, limits) are [`AdaptiveSettings`]. Everything here belongs to the results: it is
+//! in memory with [`crate::run::RunResults`] and never saved in the project file. Units:
+//! mm, MPa, seconds.
+
+use std::sync::Arc;
+
+use crate::design_table::number_text;
+use crate::ids::{EdgeId, PartEdgeId};
+use crate::model::{AdaptiveSettings, MeshSettings, Part, Section};
+use crate::run::{FeMesh, Point, RunControl};
+use crate::units::{DisplayUnits, Quantity};
+
+/// The element sizes asked for in the next mesh: a size at every corner node of the mesh
+/// of the pass before, linear in between. The mesher takes the smallest of this, the
+/// user's local sizes, the curvature rule and the overall size times `coarsest`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SizeField {
+    /// The mesh the sizes are given on (the pass before).
+    pub mesh: Arc<FeMesh>,
+    /// The element size wanted at each node of `mesh` (mm, as a mesh setting: the length
+    /// of an element edge). Only the corner nodes are read.
+    pub node_size: Vec<f64>,
+    /// How much coarser than the first mesh's overall size an element may be (1 = not).
+    pub coarsest: f64,
+}
+
+/// Makes the meshes of a run. `simplesim_mesh::GmshMesher` is the real one; the solver
+/// takes this trait because it has no mesher of its own.
+pub trait StudyMesher {
+    /// The mesh of a 3D part. `sizes` is `None` for the study's own mesh.
+    fn mesh_part(
+        &self,
+        part: &Part,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String>;
+
+    /// The mesh of a 2D section. `sizes` is `None` for the study's own mesh.
+    fn mesh_section(
+        &self,
+        part: &Part,
+        section: &Section,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String>;
+}
+
+/// The numbers of one pass: one row of the table of passes, one point of the convergence
+/// graph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AdaptivePass {
+    /// 1 for the first pass (the study's own mesh).
+    pub pass: u32,
+    /// Mesh nodes (corner and mid-edge).
+    pub nodes: usize,
+    /// Elements.
+    pub elements: usize,
+    /// Equations solved.
+    pub equations: usize,
+    /// The estimated overall error (%) that the target is compared with: without the
+    /// small areas at sharp corners known at this pass.
+    pub error_percent: f64,
+    /// The estimated overall error (%) with nothing left out.
+    pub error_percent_all: f64,
+    /// Share of the model's volume left out of `error_percent` (%); 0 when nothing is.
+    pub left_out_percent: f64,
+    /// The largest von Mises stress anywhere (MPa), sharp corners included.
+    pub max_von_mises: f64,
+    /// Where it is (mm).
+    pub max_von_mises_at: Point,
+    /// The largest von Mises stress outside the areas at sharp corners (MPa); equal to
+    /// `max_von_mises` when there are none.
+    pub max_von_mises_elsewhere: f64,
+    /// Where that is (mm).
+    pub max_von_mises_elsewhere_at: Point,
+    /// The estimated error at the highest stress (%), at `max_von_mises_elsewhere_at`: the
+    /// Zienkiewicz–Zhu relative error √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) of the elements that touch
+    /// that node only. The stress there may be wrong by about this much, relative to
+    /// itself.
+    pub peak_error_percent: f64,
+    /// The largest displacement (mm).
+    pub max_displacement: f64,
+    /// Time of the pass, meshing included (s).
+    pub seconds: f64,
+}
+
+/// Why the passes stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdaptiveStop {
+    /// The overall error is at or below the target.
+    TargetReached,
+    /// The largest number of passes was run.
+    PassLimit,
+    /// A finer mesh would have more nodes than the limit.
+    NodeLimit,
+    /// A finer mesh is not possible or does not lower the error any more.
+    NoImprovement {
+        /// Why not.
+        why: NoGain,
+    },
+    /// A later pass could not be meshed or solved; the results are those of the pass before.
+    PassFailed {
+        /// The pass that failed.
+        pass: u32,
+        /// Its message.
+        why: String,
+    },
+}
+
+/// Why another pass would not help.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NoGain {
+    /// The error of the result could not be estimated.
+    NoEstimate,
+    /// Two finer meshes in a row did not lower the estimated error.
+    ErrorStays,
+    /// No area is left that a finer mesh would improve.
+    NothingLeft,
+    /// The smallest element size of the mesh settings (mm) does not allow a finer mesh.
+    SmallestSize(f64),
+}
+
+impl NoGain {
+    fn is_size(self) -> bool {
+        matches!(self, NoGain::SmallestSize(_))
+    }
+
+    /// One plain-English sentence, with a size in `units`; it starts with a small letter.
+    pub fn text(self, units: DisplayUnits) -> String {
+        match self {
+            NoGain::NoEstimate => "the error of this result could not be estimated.".into(),
+            NoGain::ErrorStays => {
+                "two finer meshes in a row did not lower the estimated error.".into()
+            }
+            NoGain::NothingLeft => "no area is left that a finer mesh would improve.".into(),
+            NoGain::SmallestSize(size) => format!(
+                "the smallest element size in the mesh settings ({} {}) does not allow the \
+                 finer mesh that some areas need.",
+                number_text(units.to_display(Quantity::Length, size)),
+                units.unit_label(Quantity::Length)
+            ),
+        }
+    }
+}
+
+/// What makes a place a sharp corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharpKind {
+    /// An inside corner of the shape without a rounding.
+    InsideCorner,
+    /// The border of a fixture: the part is held on one side of a line and free on the other.
+    FixtureBorder,
+    /// A fixture that holds the part along a line only.
+    HeldEdge,
+}
+
+impl SharpKind {
+    /// "a sharp inside corner", "the border of a fixture", ...
+    pub fn text(self) -> &'static str {
+        match self {
+            SharpKind::InsideCorner => "a sharp inside corner",
+            SharpKind::FixtureBorder => "the border of a fixture",
+            SharpKind::HeldEdge => "an edge that a fixture holds",
+        }
+    }
+}
+
+/// How sure the finding is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SharpEvidence {
+    /// The passes show it: the stress kept rising as the mesh became finer, by about
+    /// `h^-rate` with h the element size (0 would be a stress that settles), and the error
+    /// there did not fall. The area is left out of the target error and not refined.
+    Passes {
+        /// The measured rate.
+        rate: f64,
+    },
+    /// The run stopped before the passes could show it, but the highest stress is at (or
+    /// one element away from) a place whose shape makes the exact stress infinite. Nothing is left out.
+    Shape,
+}
+
+/// A place where the calculated stress does not settle: a point in 2D, a line in 3D.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharpCorner {
+    /// What it is.
+    pub kind: SharpKind,
+    /// How it was found.
+    pub evidence: SharpEvidence,
+    /// The point with the highest stress on it (mm): where to put a mark.
+    pub position: Point,
+    /// The place itself, as line pieces (mm); in 2D one piece of length zero.
+    pub pieces: Vec<[Point; 2]>,
+    /// Elements within this distance (mm) are left out of the target error and not refined
+    /// (0 when nothing is left out).
+    pub radius: f64,
+    /// 3D: the CAD edges it lies on.
+    pub part_edges: Vec<PartEdgeId>,
+    /// 2D: the edges that meet there.
+    pub edges: Vec<EdgeId>,
+}
+
+impl SharpCorner {
+    /// The message for the user, e.g. "The stress at a sharp inside corner (X 20, Y 10,
+    /// Z 5 mm) does not settle ...".
+    pub fn message(&self, units: DisplayUnits) -> String {
+        let place = format!(
+            "{} ({})",
+            self.kind.text(),
+            position_text(self.position, units)
+        );
+        match self.evidence {
+            SharpEvidence::Passes { .. } => format!(
+                "The stress at {place} does not settle: it rises each time the mesh becomes \
+                 finer, so the maximum stress there is not reliable. SimpleSim stopped making \
+                 the mesh finer at this place and left this small area out of the target error. \
+                 {}",
+                self.remedy()
+            ),
+            SharpEvidence::Shape => format!(
+                "The highest stress is at {place}. The exact stress at such a place has no \
+                 limit, so this maximum is not reliable: a finer mesh gives a higher value. {}",
+                self.remedy()
+            ),
+        }
+    }
+
+    fn remedy(&self) -> &'static str {
+        match self.kind {
+            SharpKind::InsideCorner => {
+                "Add the rounding (fillet) that the real part has to get a true value."
+            }
+            SharpKind::FixtureBorder | SharpKind::HeldEdge => {
+                "Read the stress a little away from the fixture."
+            }
+        }
+    }
+}
+
+/// An error for a message: one decimal below 10 %, so that "2.4 %, above the target of 2 %"
+/// does not read as "2 %, above 2 %".
+fn percent_text(p: f64) -> String {
+    if !p.is_finite() {
+        "?".to_string()
+    } else if p < 9.95 {
+        format!("{p:.1}")
+    } else {
+        format!("{p:.0}")
+    }
+}
+
+/// "X 20, Y 10, Z 5 mm" in display units.
+fn position_text(p: Point, units: DisplayUnits) -> String {
+    let v = p.map(|c| {
+        let shown = units.to_display(Quantity::Length, c);
+        // Two decimals are enough to find a place; no "-0".
+        let r = (shown * 100.0).round() / 100.0;
+        if r == 0.0 { 0.0 } else { r }
+    });
+    format!(
+        "X {}, Y {}, Z {} {}",
+        v[0],
+        v[1],
+        v[2],
+        units.unit_label(Quantity::Length)
+    )
+}
+
+/// What an adaptive run did: kept with the results of its last pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdaptiveOutcome {
+    /// The settings used.
+    pub settings: AdaptiveSettings,
+    /// One entry per solved pass, first to last. The results are those of the last one.
+    pub passes: Vec<AdaptivePass>,
+    /// Why it stopped.
+    pub stop: AdaptiveStop,
+    /// The places where the stress does not settle.
+    pub sharp_corners: Vec<SharpCorner>,
+    /// The elements of the last mesh left out of the target error (indices into `tets` or
+    /// `tris`), in order.
+    pub left_out: Vec<usize>,
+    /// The smallest element size of the mesh settings (mm), when it held the refinement
+    /// back in some areas.
+    pub held_by_min_size: Option<f64>,
+}
+
+impl AdaptiveOutcome {
+    /// The last pass (the one the results belong to).
+    pub fn last(&self) -> Option<&AdaptivePass> {
+        self.passes.last()
+    }
+
+    /// True when the target error was reached.
+    pub fn reached_target(&self) -> bool {
+        self.stop == AdaptiveStop::TargetReached
+    }
+
+    /// True when a sharp corner makes the maximum stress of the results unreliable: one
+    /// was found, and the highest stress is in its area.
+    pub fn maximum_is_unreliable(&self) -> bool {
+        self.sharp_corners
+            .iter()
+            .any(|c| c.evidence == SharpEvidence::Shape)
+            || self
+                .last()
+                .is_some_and(|p| p.max_von_mises > p.max_von_mises_elsewhere)
+    }
+
+    /// Why it stopped, as one or two plain-English sentences with the numbers.
+    pub fn stop_text(&self, units: DisplayUnits) -> String {
+        let passes = match self.passes.len() {
+            1 => "1 pass".to_string(),
+            n => format!("{n} passes"),
+        };
+        let error = self
+            .last()
+            .map_or_else(|| "?".to_string(), |p| percent_text(p.error_percent));
+        let target = number(self.settings.target_percent);
+        let missed =
+            format!("The estimated overall error is {error} %, above the target of {target} %.");
+        match &self.stop {
+            AdaptiveStop::TargetReached => format!(
+                "Target reached after {passes}: the estimated overall error is {error} % \
+                 (target {target} %)."
+            ),
+            AdaptiveStop::PassLimit => {
+                format!("Stopped at the limit of {passes}. {missed}")
+            }
+            AdaptiveStop::NodeLimit => format!(
+                "Stopped after {passes} at the limit of {} nodes. {missed}",
+                self.settings.max_nodes
+            ),
+            AdaptiveStop::NoImprovement { why } => {
+                format!("Stopped after {passes}: {} {missed}", why.text(units))
+            }
+            AdaptiveStop::PassFailed { pass, why } => format!(
+                "Pass {pass} did not finish ({}), so these are the results of pass {}. {missed}",
+                why.trim_end_matches('.'),
+                pass.saturating_sub(1)
+            ),
+        }
+    }
+
+    /// The warning about the error at the highest stress, when it is above the target.
+    pub fn peak_warning(&self) -> Option<String> {
+        let p = self.last()?;
+        (p.peak_error_percent > self.settings.target_percent).then(|| {
+            let what = if self.left_out.is_empty() {
+                "at the highest stress"
+            } else {
+                "at the highest stress away from the sharp corners"
+            };
+            format!(
+                "The estimated error {what} is {} %, above the target of {} % for the whole model.",
+                percent_text(p.peak_error_percent),
+                number(self.settings.target_percent)
+            )
+        })
+    }
+
+    /// What was left out of the target error, when anything was.
+    pub fn left_out_text(&self) -> Option<String> {
+        let p = self.last()?;
+        (!self.left_out.is_empty()).then(|| {
+            format!(
+                "Left out of the target error at sharp corners: {} % of the volume. With \
+                 nothing left out the estimated overall error is {} %.",
+                small_percent(p.left_out_percent),
+                percent_text(p.error_percent_all)
+            )
+        })
+    }
+
+    /// Everything the user must be told, one entry each: why it stopped, the sharp corners,
+    /// what was left out, the error at the highest stress and the other notes.
+    pub fn messages(&self, units: DisplayUnits) -> Vec<String> {
+        let mut out = vec![self.stop_text(units)];
+        for c in &self.sharp_corners {
+            // Two places so near each other that their positions read the same.
+            let text = c.message(units);
+            if !out.contains(&text) {
+                out.push(text);
+            }
+        }
+        out.extend(self.left_out_text());
+        out.extend(self.peak_warning());
+        let already = matches!(self.stop, AdaptiveStop::NoImprovement { why } if why.is_size());
+        if let Some(size) = self.held_by_min_size.filter(|_| !already) {
+            let mut text = NoGain::SmallestSize(size).text(units);
+            text.replace_range(..1, "T");
+            out.push(text);
+        }
+        out
+    }
+}
+
+/// A share as text; a very small one is never shown as 0.
+fn small_percent(p: f64) -> String {
+    if p > 0.0 && p < 0.01 {
+        "less than 0.01".to_string()
+    } else if p < 1.0 {
+        format!("{p:.2}")
+    } else {
+        format!("{p:.1}")
+    }
+}
+
+/// A typed number without needless zeros.
+fn number(v: f64) -> String {
+    format!("{v}")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn pass(n: u32, error: f64) -> AdaptivePass {
+        AdaptivePass {
+            pass: n,
+            nodes: 1000,
+            elements: 500,
+            equations: 3000,
+            error_percent: error,
+            error_percent_all: error,
+            left_out_percent: 0.0,
+            max_von_mises: 100.0,
+            max_von_mises_at: [0.0; 3],
+            max_von_mises_elsewhere: 100.0,
+            max_von_mises_elsewhere_at: [0.0; 3],
+            peak_error_percent: 3.0,
+            max_displacement: 0.1,
+            seconds: 1.0,
+        }
+    }
+
+    fn outcome(stop: AdaptiveStop) -> AdaptiveOutcome {
+        AdaptiveOutcome {
+            settings: AdaptiveSettings::default(),
+            passes: vec![pass(1, 12.0), pass(2, 7.0)],
+            stop,
+            sharp_corners: Vec::new(),
+            left_out: Vec::new(),
+            held_by_min_size: None,
+        }
+    }
+
+    #[test]
+    fn the_stop_text_names_the_rule_and_the_numbers() {
+        let t = outcome(AdaptiveStop::NodeLimit).stop_text(DisplayUnits::MmNMpa);
+        assert_eq!(
+            t,
+            "Stopped after 2 passes at the limit of 300000 nodes. The estimated overall error \
+             is 7.0 %, above the target of 5 %."
+        );
+        let t = outcome(AdaptiveStop::PassFailed {
+            pass: 3,
+            why: "Not enough memory.".into(),
+        })
+        .stop_text(DisplayUnits::MmNMpa);
+        assert!(
+            t.starts_with(
+                "Pass 3 did not finish (Not enough memory), so these are the results of pass 2."
+            ),
+            "{t}"
+        );
+        let mut o = outcome(AdaptiveStop::TargetReached);
+        o.passes = vec![pass(1, 4.0)];
+        assert_eq!(
+            o.stop_text(DisplayUnits::MmNMpa),
+            "Target reached after 1 pass: the estimated overall error is 4.0 % (target 5 %)."
+        );
+        assert_eq!(o.messages(DisplayUnits::MmNMpa).len(), 1);
+    }
+
+    #[test]
+    fn the_smallest_element_size_is_in_display_units_and_said_once() {
+        let mut o = outcome(AdaptiveStop::PassLimit);
+        o.held_by_min_size = Some(2.54);
+        let last = |o: &AdaptiveOutcome, units| o.messages(units).pop().unwrap();
+        assert_eq!(
+            last(&o, DisplayUnits::MmNMpa),
+            "The smallest element size in the mesh settings (2.54 mm) does not allow the \
+             finer mesh that some areas need."
+        );
+        assert!(last(&o, DisplayUnits::Ips).contains("(0.1 in)"));
+        o.stop = AdaptiveStop::NoImprovement {
+            why: NoGain::SmallestSize(2.54),
+        };
+        assert!(o.stop_text(DisplayUnits::Ips).starts_with(
+            "Stopped after 2 passes: the smallest element size in the mesh settings (0.1 in)"
+        ));
+        assert_eq!(o.messages(DisplayUnits::Ips).len(), 1);
+    }
+
+    #[test]
+    fn corners_whose_messages_read_the_same_are_said_once() {
+        let mut o = outcome(AdaptiveStop::TargetReached);
+        for x in [20.0, 20.001] {
+            o.sharp_corners.push(SharpCorner {
+                kind: SharpKind::FixtureBorder,
+                evidence: SharpEvidence::Passes { rate: 0.2 },
+                position: [x, 0.0, 0.0],
+                pieces: Vec::new(),
+                radius: 0.5,
+                part_edges: Vec::new(),
+                edges: Vec::new(),
+            });
+        }
+        assert_eq!(o.messages(DisplayUnits::MmNMpa).len(), 2);
+    }
+
+    #[test]
+    fn a_sharp_corner_makes_the_maximum_unreliable_and_says_so() {
+        let mut o = outcome(AdaptiveStop::TargetReached);
+        assert!(!o.maximum_is_unreliable());
+        o.sharp_corners.push(SharpCorner {
+            kind: SharpKind::InsideCorner,
+            evidence: SharpEvidence::Passes { rate: 0.45 },
+            position: [20.0, 10.004, -0.0001],
+            pieces: vec![[[20.0, 10.0, 0.0]; 2]],
+            radius: 0.5,
+            part_edges: Vec::new(),
+            edges: vec![EdgeId(1), EdgeId(2)],
+        });
+        o.left_out = vec![4, 5];
+        let last = o.passes.last_mut().unwrap();
+        last.max_von_mises_elsewhere = 80.0;
+        last.left_out_percent = 0.002;
+        last.error_percent_all = 9.0;
+        last.peak_error_percent = 8.0;
+        assert!(o.maximum_is_unreliable());
+        let all = o.messages(DisplayUnits::MmNMpa);
+        assert_eq!(all.len(), 4);
+        assert!(all[1].contains("(X 20, Y 10, Z 0 mm)"), "{}", all[1]);
+        assert!(all[1].contains("the maximum stress there is not reliable"));
+        assert!(
+            all[2].contains("less than 0.01 % of the volume"),
+            "{}",
+            all[2]
+        );
+        assert!(
+            all[3].contains("away from the sharp corners is 8.0 %"),
+            "{}",
+            all[3]
+        );
+    }
+}

@@ -134,6 +134,11 @@ pub enum Command {
     /// is gone it keeps its vectors and `Project::warnings` says so. Use
     /// `crate::reimport::plan` first to show the user what will change. Re-importing the
     /// identical file changes nothing.
+    ///
+    /// A changed file first removes every split line of the part and every split point of
+    /// its sections (owner decision 2026-12-21): items on all the pieces go back to the
+    /// whole face, items on only some "need faces". Send the whole faces and edges of the
+    /// new file, as the CAD library reads it.
     ReplacePartGeometry {
         /// The part.
         part: PartId,
@@ -347,7 +352,10 @@ pub enum Command {
     /// of them uses an edge the new shape does not have, the command is refused and names
     /// them. Always send the full edge list of the new shape: an empty `edges` list
     /// means "not known", clears the section's edges and leaves targets as they are
-    /// (they are checked again once edges are known).
+    /// (they are checked again once edges are known). Send the whole edges of the shape,
+    /// as the CAD library cuts it, not split pieces: the section's split points and their
+    /// pieces follow in the same way (refused, naming the split point, when its edge is
+    /// gone; an empty list is refused while the section has split points).
     UpdateSection {
         /// The section.
         id: SectionId,
@@ -471,6 +479,84 @@ pub enum Command {
         /// The design study.
         id: DesignStudyId,
     },
+    /// Turns adaptive meshing of a study on or off, or changes its limits. Turning it on
+    /// (from off) also sets high-quality elements, in the same undo step (owner decision
+    /// 2026-12-21); draft elements can be chosen afterwards with `SetMeshSettings`.
+    /// Changing the limits, or turning it off, leaves the element type as it is.
+    SetAdaptiveMeshing {
+        /// The study.
+        study: StudyId,
+        /// The limits, or `None` for off.
+        adaptive: Option<AdaptiveSettings>,
+    },
+    /// Sets whether each run of a design study uses adaptive meshing (when its study
+    /// does). A change clears the table when its study uses adaptive meshing, as the
+    /// numbers belong to the other setting.
+    SetDesignStudyAdaptive {
+        /// The design study.
+        id: DesignStudyId,
+        /// Use adaptive meshing in each run.
+        on: bool,
+    },
+    /// Adds a split line to a part (see [`crate::split`]). The caller works `divided` out
+    /// with the CAD library (`simplesim_mesh::split`) from the same `kind`. Loads,
+    /// fixtures, mesh controls and groups on a split face stay on all its pieces.
+    AddSplitLine {
+        /// The part.
+        part: PartId,
+        /// Name.
+        name: String,
+        /// How the faces are divided.
+        kind: crate::split::SplitLineKind,
+        /// The part with all its split lines, this one included.
+        divided: crate::split::DividedPart,
+    },
+    /// Changes how a split line divides the faces. Items that were on only some of the
+    /// pieces that change "need faces" afterwards (`crate::split::plan` lists them).
+    UpdateSplitLine {
+        /// The split line.
+        id: SplitId,
+        /// How the faces are divided now.
+        kind: crate::split::SplitLineKind,
+        /// The part with all its split lines, this one changed.
+        divided: crate::split::DividedPart,
+    },
+    /// Deletes a split line. Items on all the pieces go back to the whole face; items on
+    /// only some "need faces" (`crate::split::plan` lists them). `Delete` does the same
+    /// for the last split line of a part.
+    DeleteSplitLine {
+        /// The split line.
+        id: SplitId,
+        /// The part with the split lines that are left.
+        divided: crate::split::DividedPart,
+    },
+    /// Adds a split point to an edge of a 2D section (as `AddSplitLine` for faces).
+    AddSplitPoint {
+        /// The section.
+        section: SectionId,
+        /// Name.
+        name: String,
+        /// Where the edge is divided.
+        place: crate::split::SplitPointPlace,
+        /// The section with all its split points, this one included.
+        divided: crate::split::DividedSection,
+    },
+    /// Moves a split point (as `UpdateSplitLine` for faces).
+    UpdateSplitPoint {
+        /// The split point.
+        id: SplitId,
+        /// Where the edge is divided now.
+        place: crate::split::SplitPointPlace,
+        /// The section with all its split points, this one changed.
+        divided: crate::split::DividedSection,
+    },
+    /// Deletes a split point (as `DeleteSplitLine` for faces).
+    DeleteSplitPoint {
+        /// The split point.
+        id: SplitId,
+        /// The section with the split points that are left.
+        divided: crate::split::DividedSection,
+    },
     /// Replaces the report settings (title page texts, notes, plots).
     SetReportSettings {
         /// The new settings.
@@ -479,6 +565,32 @@ pub enum Command {
 }
 
 impl Command {
+    /// The change of the splits this command makes, if it is a split command.
+    pub(crate) fn split_change(&self) -> Option<crate::split::Change<'_>> {
+        use crate::split::Change;
+        Some(match self {
+            Self::AddSplitLine {
+                part,
+                name,
+                kind,
+                divided,
+            } => Change::AddLine(*part, name, kind, divided),
+            Self::UpdateSplitLine { id, kind, divided } => Change::UpdateLine(*id, kind, divided),
+            Self::DeleteSplitLine { id, divided } => Change::DeleteLine(*id, divided),
+            Self::AddSplitPoint {
+                section,
+                name,
+                place,
+                divided,
+            } => Change::AddPoint(*section, name, *place, divided),
+            Self::UpdateSplitPoint { id, place, divided } => {
+                Change::UpdatePoint(*id, *place, divided)
+            }
+            Self::DeleteSplitPoint { id, divided } => Change::DeletePoint(*id, divided),
+            _ => return None,
+        })
+    }
+
     /// A plain-English label, e.g. "Add fixture 'Base'". Objects named by id only are
     /// shown as "item 12"; a session uses [`Command::describe_in`] to show real names.
     pub fn description(&self) -> String {
@@ -573,6 +685,23 @@ impl Command {
                 format!("Record run {} of {}", index + 1, l(id.0))
             }
             Self::ClearDesignTable { id } => format!("Clear the table of {}", l(id.0)),
+            Self::SetAdaptiveMeshing { study, adaptive } => match adaptive {
+                Some(_) => format!("Set adaptive meshing of {}", l(study.0)),
+                None => format!("Turn off adaptive meshing of {}", l(study.0)),
+            },
+            Self::SetDesignStudyAdaptive { id, on } => format!(
+                "Turn {} adaptive meshing in each run of {}",
+                if *on { "on" } else { "off" },
+                l(id.0)
+            ),
+            Self::AddSplitLine { name, .. } => format!("Add split line '{name}'"),
+            Self::AddSplitPoint { name, .. } => format!("Add split point '{name}'"),
+            Self::UpdateSplitLine { id, .. } | Self::UpdateSplitPoint { id, .. } => {
+                format!("Change {}", l(id.0))
+            }
+            Self::DeleteSplitLine { id, .. } | Self::DeleteSplitPoint { id, .. } => {
+                format!("Delete {}", l(id.0))
+            }
             Self::SetReportSettings { .. } => "Change the report settings".to_string(),
         }
     }
@@ -597,6 +726,8 @@ enum Kind {
     Load,
     CoordinateSystem,
     DesignStudy,
+    SplitLine,
+    SplitPoint,
 }
 
 impl Kind {
@@ -616,6 +747,8 @@ impl Kind {
             Self::Load => "load",
             Self::CoordinateSystem => "coordinate system",
             Self::DesignStudy => "design study",
+            Self::SplitLine => "split line",
+            Self::SplitPoint => "split point",
         }
     }
 }
@@ -649,6 +782,12 @@ fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
         if let Some(l) = c.loads.iter().find(|l| l.id.0 == id) {
             return Some((Kind::Load, l.name.clone()));
         }
+    }
+    if let Some((_, s)) = p.split_line(SplitId(id)) {
+        return Some((Kind::SplitLine, s.name.clone()));
+    }
+    if let Some((_, s)) = p.split_point(SplitId(id)) {
+        return Some((Kind::SplitPoint, s.name.clone()));
     }
     None
 }
@@ -750,15 +889,23 @@ fn study_cell(s: &Study, kind: CellKind) -> Option<u64> {
 // Applying commands.
 
 #[derive(Default)]
-struct Effects {
-    created: Vec<u64>,
-    touched: Vec<StudyId>,
+pub(crate) struct Effects {
+    pub(crate) created: Vec<u64>,
+    pub(crate) touched: Vec<StudyId>,
 }
 
 /// Applies `cmd` to `p`. On `Err` the caller discards `p` (the session works on a copy).
 pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, CommandError> {
     let mut fx = Effects::default();
+    // Looked up before a split is gone, so the undo menu can name it.
+    let deleted = matches!(
+        cmd,
+        Command::DeleteSplitLine { .. } | Command::DeleteSplitPoint { .. }
+    )
+    .then(|| cmd.describe_in(p));
     run(p, cmd, &mut fx)?;
+    // A whole face or edge that is split means all its pieces.
+    crate::split::normalise(p);
     // Keep the recorded link directions in step with what is shared now. `LinkCell`
     // already recorded its own direction in `run`.
     crate::links::reconcile(p);
@@ -769,7 +916,7 @@ pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, C
     }
     Ok(Outcome {
         created: fx.created,
-        description: cmd.describe_in(p),
+        description: deleted.unwrap_or_else(|| cmd.describe_in(p)),
     })
 }
 
@@ -790,6 +937,8 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 step: step.clone(),
                 faces: Arc::new(faces.clone()),
                 edges: Arc::new(edges.clone()),
+                split_lines: Vec::new(),
+                division: None,
             });
             fx.created.push(id.0);
         }
@@ -883,6 +1032,8 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 axes: *axes,
                 axis: *axis,
                 edges: Arc::new(edges.clone()),
+                split_points: Vec::new(),
+                division: None,
             });
             fx.created.push(sec.0);
             new_study(p, name, *dimension, Some(*part), Some(sec), fx);
@@ -1040,6 +1191,8 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 axes: *axes,
                 axis: *axis,
                 edges: Arc::new(edges.clone()),
+                split_points: Vec::new(),
+                division: None,
             });
             fx.created.push(id.0);
         }
@@ -1050,20 +1203,13 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             axis,
             edges,
         } => {
-            let old = p
-                .section(*id)
-                .ok_or_else(|| not_found("section", id.0))?
-                .clone();
-            if !edges.is_empty() {
-                remap_section_edges(p, &old, edges)?;
-            }
+            crate::split::update_section_edges(p, *id, edges)?;
             let s = p
                 .section_mut(*id)
                 .ok_or_else(|| not_found("section", id.0))?;
             s.source = source.clone();
             s.axes = *axes;
             s.axis = *axis;
-            s.edges = Arc::new(edges.clone());
             let sid = *id;
             fx.touched = studies_with(p, |s| s.section == Some(sid));
         }
@@ -1191,6 +1337,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 parameter: parameter.clone(),
                 values: values.clone(),
                 table: crate::design::empty_table(values),
+                adaptive_in_each_run: true,
             });
             fx.created.push(id.0);
         }
@@ -1238,6 +1385,47 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 .design_study_mut(*id)
                 .ok_or_else(|| not_found("design study", id.0))?;
             d.table = crate::design::empty_table(&d.values);
+        }
+        Command::SetAdaptiveMeshing {
+            study: sid,
+            adaptive,
+        } => {
+            let cell = study(p, *sid)?.mesh_cell;
+            let c = p
+                .mesh_cell_mut(cell)
+                .ok_or_else(|| not_found("mesh cell", cell.0))?;
+            if c.settings.adaptive.is_none() && adaptive.is_some() {
+                c.settings.element = ElementOrder::Quadratic;
+            }
+            c.settings.adaptive = *adaptive;
+            fx.touched = cell_users(p, CellKind::Mesh, cell.0);
+        }
+        Command::SetDesignStudyAdaptive { id, on } => {
+            let d = p
+                .design_study(*id)
+                .ok_or_else(|| not_found("design study", id.0))?;
+            let used = p
+                .study(d.study)
+                .and_then(|s| p.mesh_cell(s.mesh_cell))
+                .is_some_and(|c| c.settings.adaptive.is_some());
+            if let Some(d) = p.design_study_mut(*id)
+                && d.adaptive_in_each_run != *on
+            {
+                d.adaptive_in_each_run = *on;
+                if used {
+                    d.table = crate::design::empty_table(&d.values);
+                }
+            }
+        }
+        Command::AddSplitLine { .. }
+        | Command::UpdateSplitLine { .. }
+        | Command::DeleteSplitLine { .. }
+        | Command::AddSplitPoint { .. }
+        | Command::UpdateSplitPoint { .. }
+        | Command::DeleteSplitPoint { .. } => {
+            if let Some(change) = cmd.split_change() {
+                crate::split::apply(p, &change, fx)?;
+            }
         }
         Command::SetReportSettings { settings } => p.report = settings.clone(),
     }
@@ -1333,7 +1521,7 @@ fn new_study(
 /// fingerprint (if several share it, the one with the same id, else the first); or,
 /// when the old edge is not known (old edges empty or missing), the new edge with the
 /// same id. `None` when the new shape has no such edge.
-fn map_edge(old: &Section, new: &[SectionEdge], e: EdgeId) -> Option<EdgeId> {
+pub(crate) fn map_edge(old: &Section, new: &[SectionEdge], e: EdgeId) -> Option<EdgeId> {
     match old.edge(e) {
         Some(o) => {
             let mut same = new.iter().filter(|n| n.fingerprint == o.fingerprint);
@@ -1568,6 +1756,10 @@ fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
             return Ok(());
         }
     }
+    if let Some(n) = p.split_name_mut(id) {
+        *n = name.to_string();
+        return Ok(());
+    }
     Err(not_found("item", id))
 }
 
@@ -1703,7 +1895,7 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                 if load.0 == id)
         }),
         Kind::CoordinateSystem => system_users(p, CsId(id)),
-        Kind::DesignStudy => Vec::new(),
+        Kind::DesignStudy | Kind::SplitLine | Kind::SplitPoint => Vec::new(),
     }
 }
 
@@ -1839,6 +2031,7 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
         Kind::EdgeGroup => p.edge_groups.retain(|o| o.id.0 != id),
         Kind::CoordinateSystem => p.coordinate_systems.retain(|o| o.id.0 != id),
         Kind::DesignStudy => p.design_studies.retain(|o| o.id.0 != id),
+        Kind::SplitLine | Kind::SplitPoint => crate::split::delete_last(p, SplitId(id), fx)?,
         Kind::Study => {
             let Some(s) = p.studies.iter().find(|s| s.id.0 == id).cloned() else {
                 return Err(not_found("study", id));

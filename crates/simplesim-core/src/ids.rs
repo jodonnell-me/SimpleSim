@@ -48,6 +48,8 @@ global_id! {
     CsId,
     /// Id of a design study (file format 7).
     DesignStudyId,
+    /// Id of a split line of a part or a split point of a 2D section (file format 9).
+    SplitId,
 }
 
 /// Id of a CAD face, local to its part.

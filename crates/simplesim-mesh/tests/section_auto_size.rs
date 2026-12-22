@@ -41,6 +41,8 @@ fn part_from(name: &str, solid: &Solid) -> Part {
         },
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 
@@ -63,6 +65,8 @@ fn top_section(part: &Part) -> Section {
         },
         axis: None,
         edges: Arc::new(Vec::new()),
+        division: None,
+        split_points: Vec::new(),
     }
 }
 

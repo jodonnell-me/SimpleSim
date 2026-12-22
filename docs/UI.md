@@ -788,6 +788,76 @@ from the older text above, this section wins.
   table columns (incl. pass/fail) and its CSV export were written in the answer options the
   owner chose; they are recorded as answered.
 
+## 0.9.3 — owner decisions 2026-12-21
+Better meshes and loads on part of a face, decided in a question session on 2026-12-21 (six
+rounds of multiple-choice questions). No mock-ups. Where this section differs from the older
+text above, this section wins.
+
+### 0. Scope and 0.9.2 feedback
+- **Both items are in 0.9.3**: adaptive meshing with a convergence graph, and split lines.
+- **Nothing in 0.9.2 to fix first.** Three small open points ride along: the error estimate on
+  very coarse high-quality meshes (examine, improve if possible), the coordinate-system
+  drop-down in the 2D edge editors, and the component plot in the Plot menu and the PDF report.
+
+### 1. Adaptive meshing (accuracy topic)
+SimpleSim runs the study, finds where the error estimate is large, makes the mesh finer there
+and runs again. It applies to 3D and 2D studies (plane stress, plane strain, axisymmetric).
+- **Stops at a target error** (5 % at the start). It also stops at **5 passes** or **300 000
+  nodes**; all three can be changed per study. When a limit stops the run before the target,
+  SimpleSim says so clearly.
+- **The target is the overall estimated error.** The estimated error **at the highest stress**
+  is shown too, with a warning when it is above the target.
+- **Refines everywhere by error:** each area gets the element size its error needs; areas with
+  a small error may become a little coarser.
+- **Sharp corners** (the stress keeps rising and never settles): SimpleSim says that the
+  stress at this point does not settle and the maximum is not reliable, **marks the point in
+  the 3D view**, **stops refining there**, goes on in the other areas, and leaves that small
+  area out of the target error, with a message that says so.
+- **Kept:** the full 3D result of the **last pass only**, plus the numbers of every pass.
+- **Mode:** Simple mode shows one tick box in the Mesh editor, **"Improve the mesh
+  automatically"**. Advanced mode also shows the target error, the passes and the size limit.
+- **Elements:** turning it on changes the element type to **high quality**, and the editor says
+  so. The user can change back to draft.
+- **Run again:** every run starts from the study's own mesh settings, so the same input always
+  gives the same answer. The **automatic re-run is off** for adaptive studies.
+- **Design study:** a switch **"Adaptive meshing in each run"**, shown only when the study uses
+  adaptive meshing, **on at the start**. Off = one run per row on the normal mesh; the table
+  then says that adaptive meshing was off. The window warns that on takes longer.
+
+### 2. Convergence graph
+- **Values:** maximum von Mises stress, maximum displacement, and estimated error % (with the
+  target as a dashed line). One value at a time, picked from a list.
+- **Horizontal axis:** pass number, with a small switch to the number of elements.
+- **Place:** a **"Convergence" group in the Results tab** with the graph and the table of
+  passes; it opens in a larger window. The **PDF report includes it automatically** when the
+  study used adaptive meshing.
+
+### 3. Split lines (a load or fixture on part of a face)
+The part's shape does not change; a face is only divided into pieces that can be picked.
+- **Four ways to split a 3D face:** a **plane cut** (X, Y or Z at a position, or parallel to a
+  flat face; flat and round faces), a **circle on a flat face** (centre and diameter), a
+  **line between two points** on a flat face (it runs on to the edges of the face), and an
+  **offset from a straight or round edge** (flat faces only).
+- **2D studies:** an edge of the 2D shape is split at a point, given as a distance from one end
+  or a % of its length.
+- **Work tree:** a **"Split lines" folder below the part**, shown only when there is a split.
+  Added from the part's right-click menu or from the load and fixture editors. Simple and
+  Advanced mode.
+- **Existing loads and fixtures** on a face that is then split **stay on all its pieces**, so
+  the physics does not change. Results show as out of date because the mesh changes.
+- **Re-importing a changed CAD file removes all splits** of that part. The import window lists
+  them before the user accepts. A load or fixture that was on **all** the pieces of a face goes
+  back to the full face; one that was on **only some** pieces is kept as **"needs faces"**, so
+  Run stops until a face is picked. One undo restores everything.
+
+### Details chosen by Claude (not asked; change on request)
+- The table of passes belongs to the results: like all results it stays in memory during the
+  session and is not saved in the project file.
+- Re-importing the **identical** CAD file still changes nothing, so splits stay.
+- Areas are not made coarser than the user's own local mesh sizes, and only a little coarser
+  than the first mesh.
+- A pass whose mesh would go over the node limit is made to fit the limit or is not solved.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

@@ -33,6 +33,8 @@ fn part(name: &str, bytes: Vec<u8>) -> Part {
         step: StepFile::new(name, bytes),
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 

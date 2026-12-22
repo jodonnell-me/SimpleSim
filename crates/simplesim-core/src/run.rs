@@ -225,6 +225,21 @@ pub struct FeMesh {
     /// 2D: the section plane. Nodes stay in world coordinates (on this plane). `None`
     /// for 3D meshes.
     pub plane: Option<PlaneFrame>,
+    /// The angle of the material at the edges and corners of the CAD shape. Only a mesh
+    /// made for adaptive meshing has it (it tells a sharp corner from a rounding).
+    pub cad_angles: CadAngles,
+}
+
+/// The angle that the material fills at the edges (3D) and corners (2D) of the shape, in
+/// degrees, from the exact CAD geometry and not from the mesh: 90 at the edge of a box, 270
+/// at its inside corner, 180 where a rounding meets its neighbour or a split line runs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CadAngles {
+    /// 3D: one entry per piece of [`FeMesh::edge_lines`], in the same order; `None` where
+    /// it is not known (for example on the seam of a round face).
+    pub lines: BTreeMap<PartEdgeId, Vec<Option<f64>>>,
+    /// 2D: by corner node, where two different edges of the shape meet.
+    pub corners: BTreeMap<usize, f64>,
 }
 
 impl FeMesh {
@@ -804,6 +819,9 @@ pub struct RunResults {
     /// changes no other result; see [`crate::error_estimate`]. `None` when it was not
     /// worked out.
     pub error_estimate: Option<crate::error_estimate::ErrorEstimate>,
+    /// Adaptive meshing: the numbers of every pass, why it stopped and the sharp corners.
+    /// These results are those of the last pass. `None` for a run without it.
+    pub adaptive: Option<Box<crate::adaptive::AdaptiveOutcome>>,
 }
 
 impl RunResults {
@@ -987,7 +1005,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// Everything a run of `study` depends on, hashed (SHA-256, hex): dimension (with the
 /// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values
 /// (with the orthotropic values), the material directions (orthotropic materials only), mesh settings and the
-/// unsuppressed fixtures and loads (face and edge groups resolved to their members). Names do not
+/// unsuppressed fixtures and loads (face and edge groups resolved to their members), and the
+/// part's split lines and their pieces (3D studies). Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
@@ -1010,6 +1029,17 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         // version 7), so changing a system changes the hash. Left out when none.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         systems: Vec<(u64, crate::coords::Frame)>,
+        // The split lines of the part and the pieces they make (format version 9; 3D
+        // studies only: a 2D study is cut from the undivided part, and its own split
+        // points are in `section`). Left out when the part has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        splits: Option<Splits<'a>>,
+    }
+    #[derive(Serialize)]
+    struct Splits<'a> {
+        lines: Vec<&'a crate::split::SplitLineKind>,
+        faces: Vec<(crate::ids::FaceId, &'a str)>,
+        edges: Vec<(crate::ids::PartEdgeId, &'a str)>,
     }
     let s = project.study(study)?;
     let material_cell = project.material_cell(s.material_cell);
@@ -1038,6 +1068,10 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     let section = s.section.and_then(|id| project.section(id)).map(|sec| {
         let mut sec = sec.clone();
         sec.name.clear();
+        for s in &mut sec.split_points {
+            s.id = crate::ids::SplitId(0);
+            s.name.clear();
+        }
         sec
     });
     let mut used: Vec<crate::ids::CsId> = Vec::new();
@@ -1060,15 +1094,29 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         .into_iter()
         .filter_map(|id| project.coordinate_system(id).map(|c| (id.0, c.frame)))
         .collect();
+    let part = s.part.and_then(|p| project.part(p));
+    let splits = part
+        .filter(|p| !s.dimension.is_2d() && !p.split_lines.is_empty())
+        .map(|p| Splits {
+            lines: p.split_lines.iter().map(|x| &x.kind).collect(),
+            faces: p
+                .faces
+                .iter()
+                .map(|f| (f.id, f.fingerprint.as_str()))
+                .collect(),
+            edges: p
+                .edges
+                .iter()
+                .map(|e| (e.id, e.fingerprint.as_str()))
+                .collect(),
+        });
     let inputs = Inputs {
         systems,
+        splits,
         dimension: &s.dimension,
         section: section.as_ref(),
         solver: &s.solver_settings,
-        part_sha256: s
-            .part
-            .and_then(|p| project.part(p))
-            .map(|p| p.step.sha256.as_str()),
+        part_sha256: part.map(|p| p.step.sha256.as_str()),
         material,
         orthotropic,
         orientation,
@@ -1184,6 +1232,17 @@ pub struct Progress {
     pub elements: Option<usize>,
     /// Number of equations, once known.
     pub equations: Option<usize>,
+    /// Adaptive meshing: the pass that is going (1 = the first) and the most there can
+    /// be. `None` for a run without it. `fraction` is that of the pass.
+    pub pass: Option<(u32, u32)>,
+}
+
+impl Progress {
+    /// "Pass 2 of up to 5" while adaptive meshing is going.
+    pub fn pass_text(&self) -> Option<String> {
+        self.pass
+            .map(|(pass, most)| format!("Pass {pass} of up to {most}"))
+    }
 }
 
 /// Shared between a background run and the window: progress out, Cancel in.
@@ -1285,6 +1344,7 @@ mod tests {
     fn factor_of_safety() {
         let mut r = RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1314,6 +1374,7 @@ mod tests {
     fn principal_tresca_and_fos_per_node() {
         let mut r = RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

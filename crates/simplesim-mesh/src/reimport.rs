@@ -49,6 +49,8 @@ pub fn reimport_sections(
         step: step.clone(),
         faces: Arc::new(faces.to_vec()),
         edges: Default::default(),
+        division: None,
+        split_lines: Vec::new(),
     };
     for s in project.sections.iter().filter(|s| s.part == part) {
         let result = section_source_after(project, s.id, faces)

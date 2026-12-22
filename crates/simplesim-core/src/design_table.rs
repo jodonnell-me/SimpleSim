@@ -16,6 +16,12 @@ use crate::units::{DisplayUnits, Quantity};
 /// by von Mises stress) is at least this.
 pub const PASS_FACTOR_OF_SAFETY: f64 = 1.0;
 
+/// The warning on a row whose largest stress is at a sharp corner
+/// ([`DesignRow::stress_unreliable`]).
+pub const STRESS_UNRELIABLE: &str = "not reliable: the largest stress is at a sharp corner and \
+     rises each time the mesh becomes finer, so do not trust the stress, the factor of safety \
+     or the pass";
+
 /// Shown over a table whose runs were made before the study changed.
 pub const OUT_OF_DATE: &str = "These results are from before a change \u{2014} run again";
 
@@ -103,6 +109,10 @@ pub fn done_row(value: DesignValue, results: &RunResults) -> DesignRow {
         max_displacement: Some(max(&results.displacement_magnitude())),
         min_factor_of_safety: min_fos.filter(|f| f.is_finite()),
         pass,
+        stress_unreliable: results
+            .adaptive
+            .as_ref()
+            .is_some_and(|a| a.maximum_is_unreliable()),
         inputs_hash: None,
     }
 }
@@ -129,6 +139,17 @@ pub fn cancelled_row(value: DesignValue) -> DesignRow {
 /// in `project` (before any value is applied), see [`study_inputs_hash`].
 pub fn current_inputs_hash(project: &Project, ds: &DesignStudy) -> Option<String> {
     study_inputs_hash(project, ds.study)
+}
+
+/// What to say under a table whose runs did not use the adaptive meshing of their study
+/// ([`DesignStudy::adaptive_in_each_run`] is off); `None` when the runs are the study's own.
+pub fn adaptive_off_note(project: &Project, ds: &DesignStudy) -> Option<&'static str> {
+    let study = project.study(ds.study)?;
+    let adaptive = project.mesh_cell(study.mesh_cell)?.settings.adaptive;
+    (adaptive.is_some() && !ds.adaptive_in_each_run).then_some(
+        "Adaptive meshing was off in these runs: each value was run once, on the mesh of the \
+         mesh settings.",
+    )
 }
 
 /// True when a finished row of `ds` was made from other inputs than the base study has
@@ -337,10 +358,11 @@ pub fn parameter_label(project: &Project, ds: &DesignStudy, units: DisplayUnits)
 /// The heading of the pass column.
 pub const PASS_HEADING: &str = "Pass (von Mises)";
 
-/// "Done", "Failed: ...", "Cancelled" or "Not run" for a row.
+/// "Done", "Done (not reliable: ...)", "Failed: ...", "Cancelled" or "Not run" for a row.
 pub fn state_text(row: &DesignRow) -> String {
     match &row.state {
         RowState::NotRun => "Not run".into(),
+        RowState::Done if row.stress_unreliable => format!("Done ({STRESS_UNRELIABLE})"),
         RowState::Done => "Done".into(),
         RowState::Failed { message } => format!("Failed: {message}"),
         RowState::Cancelled => "Cancelled".into(),
@@ -426,6 +448,7 @@ mod tests {
                 values: vec![4.0, 2.0],
             },
             table,
+            adaptive_in_each_run: true,
         }
     }
 
@@ -453,6 +476,23 @@ mod tests {
         assert_eq!(lines[1], "1,4,123.456,0.5,2,Pass,Done (out of date)");
         assert_eq!(lines[2], "2,2,,,,,\"Failed: Bad, \"\"mesh\"\"\"");
         assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn a_row_with_an_unreliable_stress_says_so_in_the_csv() {
+        let mut row = done(4.0);
+        row.stress_unreliable = true;
+        let csv = to_csv(
+            &Project::new("T"),
+            &study_with(vec![row]),
+            DisplayUnits::MmNMpa,
+        );
+        let line = csv.lines().nth(1).unwrap();
+        assert!(
+            line.starts_with("1,4,123.456,0.5,2,Pass,\"Done (not reliable: the largest stress"),
+            "{line}"
+        );
+        assert!(line.ends_with("(out of date)\""), "{line}");
     }
 
     #[test]

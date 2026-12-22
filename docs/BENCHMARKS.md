@@ -149,7 +149,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Lamé 3D | Quarter tube r 50–100 mm, 10 mm long, rollers on the cuts and ends (ε_z = 0); Tet10 with curved faces | same |
    | Element percentages | Lamé 3D quarter tube (Tet10) and axisymmetric strip (Tri3, Tri6) | element % = √(‖e‖²_K/V_K) / √((‖u‖²+‖e‖²)/V) × 100; its volume-weighted RMS equals the overall estimate (1e-10); element volumes add up to the part's (axisymmetric 2πr·A exact to 1e-12, curved Tet10 within 0.1 %) |
 
-   When added (estimate / θ per mesh):
+   | Gmsh meshes (0.9.3, issue #329; `crates/simplesim-bench/tests/error_estimate_gmsh.rs`) | The `lame-plane-strain`, `lame-axisym`, `lame` and `sphere` cases, Tri6 / Tet10, meshed as in the app | 0.9 ≤ θ ≤ 1.1 at every size |
+
+   When added (estimate / θ per mesh; the quadratic rows are the 0.9.2 numbers, see below
+   for the 0.9.3 ones):
 
    | Case | Mesh 1 | Mesh 2 | Mesh 3 |
    |---|---|---|---|
@@ -166,6 +169,39 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    under-estimates (θ 0.41 at 8 Tri6). With plain averaging the quadratic elements gave θ
    falling from 0.61 to 0.43 (Tri6) and 0.74 to 0.47 (Tet10) as the mesh was refined, which
    is why they use patch recovery.
+
+   **The high reading, examined (0.9.3, issue #329).** Two separate causes, found by giving
+   the recovery the exact stress at its sampling points instead of the solved one:
+
+   1. *Regular, very coarse, strongly curved meshes* (each element spanning 15° to 30° of
+      the ring): the estimate is the same with the exact stress (θ 4.17 / 3.10 / 1.84 at 16 /
+      24 / 48 Tri6 with exact stress, 4.16 / 3.09 / 1.84 with solved stress). So it is not
+      solver error: one quadratic in x, y cannot follow a stress that turns with the ring
+      over a whole patch, while the curved elements themselves can. The same wall as a
+      straight-sided axisymmetric strip reads 1.04 at 8 elements. No cited change removes
+      this; it dies out as the mesh is refined and reads too high, not too low. It was not
+      seen on the coarsest Gmsh meshes of the same shapes (θ 1.00 to 1.02).
+   2. *Gmsh meshes*: a few surface patches have few, one-sided points and extrapolate badly.
+      With the exact stress θ was 0.98 to 1.00, with the solved stress up to 1.24 (`sphere`,
+      1.4 mm). **Fixed:** the patches that meet at a node are now averaged with
+      inverse-variance weights (least-squares prediction variance; source in
+      `error_estimate.rs`, to be checked) instead of a plain mean.
+
+   | Case | θ in 0.9.2 | θ in 0.9.3 |
+   |---|---|---|
+   | `sphere` on Gmsh meshes, 658 / 2591 / 4832 / 7273 / 11 488 Tet10 | 0.95 / 0.96 / 1.11 / 1.24 / 1.11 | 1.00 / 0.96 / 0.96 / 0.96 / 0.96 |
+   | `lame` on Gmsh meshes, 697 / 1597 / 5920 / 11 461 Tet10 | 0.95 / 0.95 / 0.98 / 0.97 | 1.00 / 0.97 / 0.97 / 0.97 |
+   | Regular ring, 24 / 48 Tri6 | 3.09 / 1.84 | 2.94 / 1.72 |
+   | Regular quarter tube 20 mm long, 48 / 96 / 324 / 768 Tet10 | 2.17 / 1.54 / 1.25 / 1.15 | 1.78 / 1.55 / 1.12 / 1.00 |
+   | Plane strain Tri6 (192 / 768 / 3072), gated | 1.149 / 1.030 / 1.022 | 1.110 / 1.010 / 0.999 |
+   | Axisymmetric Tri6 (32 / 128 / 512), gated | 0.960 / 0.992 / 1.010 | 0.960 / 0.984 / 0.995 |
+   | 3D Tet10 (384 / 1296 / 3072), gated | 1.138 / 0.994 / 0.961 | 0.986 / 0.919 / 0.914 |
+
+   The last row moved a little below 1 on the regular mesh; it stays inside the band. On a
+   regular thick tube (r 25 to 100 mm) the lowest reading rose from 0.73 to 0.80. Using only
+   the patch of the node itself, only patches inside the part (Zienkiewicz & Zhu 1992), or
+   mid-side sampling points were tried too; each was worse on some of these meshes.
+   Tet4 and Tri3 are unchanged, and no stress or displacement changes.
 
 11. **Load by equation and centrifugal load** (0.9.2, issue #300; `cases/linear_pressure.rs`,
    `cases/spinning_disc.rs`), gated (Tet10 / Tri6; Tet4 / Tri3 recorded), same pass bands.
@@ -232,6 +268,92 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    from σ_r(b) = −q and u_r(a) = δ, solved and checked in its unit test). The bore point
    lies on the edge where the fixture meets a cut-plane roller, where the Tet10 nodal
    stress moves by a few tenths of a percent between meshes (as in `hinge-lame`).
+13. **Loads on part of a face** (0.9.3, issue #327;
+   `crates/simplesim-bench/tests/split_reactions.rs`), every pull request. A pressure
+   p = 2.5 MPa on one piece of a split face or edge; the force the supports carry must be
+   the pressure times the area. Real CAD parts, meshed by Gmsh (Tet10 / Tri6) and run as a
+   study. The areas are elementary geometry, derived in the test file. Straight borders are
+   followed exactly by the mesh, so those cases allow 1e-8; the circle is followed by
+   parabolas and is allowed 0.05 %.
+
+   | Test | Model | Closed form | When added |
+   |---|---|---|---|
+   | Circle on a flat face | Plate 40 × 30 × 10 mm, bottom fixed; circle Ø 16 mm on the top | p π d²/4 = 502.655 N | 0.011 % |
+   | Plane cut on a flat face | The same plate, top cut at x = 13 mm | p · 13 · 30 = 975 N | < 1e-12 |
+   | Plane cut on a cylinder | Rod r = 10, L = 50 mm, one end fixed; side cut by the plane x = a = 6 mm | p · 2√(r² − a²) · L = 2000 N across the rod | < 1e-12 |
+   | Whole face, then split | The plate with the whole top loaded and the bottom fixed, before and after a circle and a cut through both | 3000 N both times | < 1e-12 |
+   | Edge in 2D | Plane stress, 6 mm thick; the top edge split at 7 mm from one end and at 45 % from the other | p · 15 · 6 = 225 N | < 1e-12 |
+
+   The pieces themselves (areas adding up to the whole face, volume and outer box
+   unchanged, ids kept) are checked in `crates/simplesim-mesh/tests/split.rs`.
+
+13. **Adaptive meshing** (0.9.3, issue #328; `crates/simplesim-bench/tests/adaptive.rs`), every
+   pull request, on Gmsh meshes. The study runs, each area gets the element size its
+   estimated error asks for, and it runs again.
+
+   *Size rule.* Zienkiewicz & Zhu 1987 (Int. J. Numer. Meth. Eng. 24, 337–357 — from memory,
+   to be checked): the error of an element falls as h^p (p = 1 draft, 2 high quality) and all
+   elements should have the same error. Applied to the new mesh this gives
+   r = (c / ‖e‖²)^(1/(2p + d)) for the size ratio of each element (d = 2 or 3), with c from
+   the target. SimpleSim's own choices: aim at 0.85 of the target, change a size by 0.3 to
+   1.5 times in one pass, let sizes grow by 0.3 of the distance, at most 12 times the nodes in
+   one pass.
+
+   *Known answers with a stress peak*: a thick cylinder (ε_z = 0, r 2–40 mm) and a thick ball
+   (r 2–20 mm) under inner pressure (Lamé; Timoshenko & Goodier, sections to be checked).
+   First mesh 8 mm. "True error" is the exact error in the energy norm; "effectivity" is
+   estimated over true error, asked to be in 0.8–1.25 (first draft mesh of the ball: 0.65–1.25,
+   it has one or two elements round the bore). The true error must fall in every pass.
+
+   | Case | Pass: nodes, true error, effectivity |
+   |---|---|
+   | Cylinder, Tri6, target 0.2 % | 1: 348, 7.87 %, 1.16 · 2: 3 826, 0.764 %, 1.03 · 3: 4 153, 0.173 %, 1.00 |
+   | Cylinder, Tri3, target 5 % | 1: 96, 40.1 %, 0.87 · 2: 987, 13.2 %, 0.99 · 3: 2 002, 4.29 %, 1.00 |
+   | Cylinder as axisymmetric wall, Tri6, target 0.2 % | 1: 59, 24.0 %, 1.07 · 2: 565, 4.21 %, 0.94 · 3: 5 970, 0.451 %, 0.95 · 4: 3 871, 0.172 %, 0.99 |
+   | Ball, Tet10, target 1 % | 1: 1 868, 12.7 %, 1.15 · 2: 17 991, 1.40 %, 0.98 · 3: 17 538, 0.872 %, 0.99 |
+   | Ball, Tet4, target 10 % | 1: 308, 58.2 %, 0.70 · 2: 2 556, 18.2 %, 0.94 · 3: 6 552, 9.36 %, 0.98 |
+
+   *Against an even mesh* (the test asks: the even mesh has more nodes and still a larger true
+   error):
+
+   | Case | Adaptive | Even mesh |
+   |---|---|---|
+   | Cylinder, Tri6 | 4 153 nodes, 0.173 % | 23 844 nodes (0.5 mm), 0.963 % |
+   | Cylinder, Tri3 | 2 002 nodes, 4.29 % | 6 033 nodes (0.5 mm), 15.4 % |
+   | Ball, Tet10 | 17 538 nodes, 0.872 % | 30 921 nodes (1 mm), 7.18 % |
+   | Ball, Tet4 | 6 552 nodes, 9.36 % | 7 936 nodes (0.8 mm), 39.9 % |
+
+   *Peak stress*: `kirsch-2d` from 8 mm, Tri6: SX at the hole is off by 15.4, 2.03 and 0.11 %
+   (432, 4 792 and 2 514 nodes); estimated error at the highest stress 14, 2.3 and 0.6 %.
+
+   *Sharp corners.* An L-shaped part (60 mm legs, 20 mm wide, 10 mm thick, pulled) in plane
+   stress and 3D, draft and high quality. Near a sharp 90° inside corner the exact stress
+   rises as h^-0.4555 (Williams 1952, to be checked), at a rounding it settles. A place is
+   reported when its shape allows such a stress **and** the passes show a rate of at least 0.1
+   with an error that does not fall as h^0.5. The shape is the angle between the CAD faces
+   (in 2D the CAD edges) themselves, not between mesh facets, so a rounding with one element
+   across it is still smooth (`crates/simplesim-mesh/tests/cad_angles.rs`: 90°, 270° and 180°
+   at plain, sharp and rounded junctions, ring-shaped and free-form fillets too).
+
+   | Case | Result |
+   |---|---|
+   | Sharp, 2D / 3D | found in all four; rate 0.46 and 0.26 (Tri6, Tri3), 0.25 and 0.33 (Tet10, Tet4); 0.33–0.47 % of the volume left out |
+   | Rounding 0.5 and 3 mm in 2D, 3 mm in 3D | not reported; the stress settles (3 mm: 161, 170 MPa in Tri6) |
+   | Rounding 0.5 and 1 mm in 3D (nightly) | not reported |
+   | Boss (r 10, 20 mm high) on a 60 x 60 x 10 plate, 1 mm fillet, Tet10, 5 mm | not reported (up to the review of #328 it was, with rate 0.31); 0.5, 1 and 2 mm at 8 and 5 mm, Tet10 and Tet4: nightly, not reported |
+   | The same boss without a fillet | reported at the junction, rate 0.35 (Tet10, 8 mm) |
+   | Fixed end face, 2D | both ends of the border found; rollers (cuts through symmetry) are not |
+   | Fixture on a piece of a split face (3D) or edge (2D) | every new mesh keeps the piece; its border inside the flat side is reported |
+   | First mesh already meets 5 % | the corner is named from its shape, nothing is left out |
+
+   *Estimated error at the highest stress*: √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) over the elements that
+   touch the node with the highest von Mises stress outside the sharp-corner areas, so it is
+   relative to the stress at that place.
+
+   *Limits of the method.* The target is the error of the whole part: a small rounding can
+   still have a large error at its peak when the target is met (0.5 mm rounding: 11 % at the
+   peak, 0.3 % overall), which is why the error at the highest stress is shown and warned
+   about. The first draft mesh of a very sharp peak reads too low (0.70 above).
 
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,

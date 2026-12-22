@@ -2,6 +2,7 @@
 //!
 //! After a change that makes the active study out of date, a study whose last run took
 //! [`MAX_AUTO_SECONDS`] or less runs again by itself, [`DEBOUNCE`] after the last change.
+//! A study with adaptive meshing never does ([`may_rerun_by_itself`]).
 //! The decision logic ([`AutoRerun::update`]) is pure: it is given the time and what the
 //! window knows, and says what to do, so it is tested here without a window. The glue to
 //! [`SimpleSimApp`] is at the bottom.
@@ -152,6 +153,15 @@ impl AutoRerun {
         }
         decision
     }
+}
+
+/// Whether a study may be run again without asking: not one with adaptive meshing, whose
+/// passes can take many times as long as the last run (owner decision 2026-12-21).
+pub fn may_rerun_by_itself(project: &Project, study: StudyId) -> bool {
+    project
+        .study(study)
+        .and_then(|s| project.mesh_cell(s.mesh_cell))
+        .is_some_and(|m| m.settings.adaptive.is_none())
 }
 
 /// True when the active study has results that are out of date and its last run was short.
@@ -339,7 +349,8 @@ impl SimpleSimApp {
         let stored = active.and_then(|id| self.store.get(id));
         let frame = Frame {
             now: self.auto.epoch.elapsed(),
-            enabled: self.settings.auto_rerun,
+            enabled: self.settings.auto_rerun
+                && active.is_none_or(|id| may_rerun_by_itself(project, id)),
             active,
             hash: hash.as_deref(),
             stored: stored.map(|s| StoredInfo {

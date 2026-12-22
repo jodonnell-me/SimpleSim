@@ -27,6 +27,7 @@ pub fn save_case(
         min_size: None,
         curvature: None,
         controls: Vec::new(),
+        adaptive: None,
     })?;
     simplesim_core::file::save(prep.project(), path).map_err(|e| e.to_string())
 }

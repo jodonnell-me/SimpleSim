@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use simplesim_core::DisplayUnits;
 use simplesim_core::design::DesignRow;
 use simplesim_core::design_table::{
-    is_out_of_date, parameter_label, pass_text, state_text, value_text,
+    adaptive_off_note, is_out_of_date, parameter_label, pass_text, state_text, value_text,
 };
 use simplesim_core::run::{RunControl, RunResults};
 use simplesim_core::{DesignStudyId, Project, StudyId};
@@ -14,32 +14,13 @@ use simplesim_solver::RunError;
 use simplesim_solver::design_run::{DesignEvent, run_design};
 
 /// Meshes and solves `study` exactly as the Run button does (2D studies with the section
-/// mesher).
+/// mesher, adaptive meshing when the study asks for it).
 pub fn solve_study(
     project: &Project,
     study: StudyId,
     control: &RunControl,
 ) -> Result<RunResults, RunError> {
-    if project.study(study).is_some_and(|s| s.dimension.is_2d()) {
-        simplesim_solver::run_study_2d(
-            project,
-            study,
-            |part, section, settings, ctl| {
-                simplesim_mesh::mesh_section(part, section, settings, ctl)
-                    .map_err(|e| e.to_string())
-            },
-            control,
-        )
-    } else {
-        simplesim_solver::run_study(
-            project,
-            study,
-            |part, settings, ctl| {
-                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-            },
-            control,
-        )
-    }
+    simplesim_solver::adaptive::run(project, study, &simplesim_mesh::GmshMesher, control)
 }
 
 /// Runs every value of design study `id` with the real mesher and solver and returns the
@@ -127,6 +108,9 @@ pub fn table_text(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> S
             state_text(row),
         ));
     }
+    if let Some(note) = adaptive_off_note(project, ds) {
+        text.push_str(&format!("  {note}\n"));
+    }
     text
 }
 
@@ -145,6 +129,7 @@ pub fn rows_json(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> Va
                     "max_von_mises_mpa": r.max_von_mises,
                     "max_displacement_mm": r.max_displacement,
                     "min_factor_of_safety": r.min_factor_of_safety,
+                    "stress_unreliable": r.stress_unreliable,
                     "pass": r.pass,
                 })
             })

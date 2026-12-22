@@ -154,3 +154,6 @@ Decisions still to make. Claude adds to this list; the owner answers.
 13. ~~**0.9.2 details.**~~ Answered 2026-12-20 in a six-round question session: all seven items
     in 0.9.2; real PDF with krilla; details in `docs/UI.md`, "0.9.2 — owner decisions
     2026-12-20".
+14. ~~**0.9.3 details.**~~ Answered 2026-12-21 in a six-round question session: adaptive meshing
+    and split lines both in 0.9.3; details in `docs/UI.md`, "0.9.3 — owner decisions
+    2026-12-21".

@@ -53,6 +53,14 @@
 //!   area may be an equation, and forces and set movements may name a coordinate system
 //!   (left out of the file while global, so a v6 load reads and hashes the same). Round
 //!   CAD edges may store their circle (`PartEdge::circle`, left out when not known).
+//! - 8: a design study's table rows keep the fingerprint of the inputs they were run
+//!   from (`DesignRow::inputs_hash`); a v7 row has none.
+//! - 9: SimpleSim 0.9.3. Split lines of a part and split points of a section
+//!   (`Part::split_lines`, `Section::split_points`, with `division`, see
+//!   [`crate::split`]), adaptive meshing (`MeshSettings::adaptive`) and its switch in a
+//!   design study (`DesignStudy::adaptive_in_each_run`). A v8 file has none: no splits,
+//!   adaptive meshing off, the switch on. All are left out of the file in that state,
+//!   so the fingerprints of a v8 file's studies do not change.
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -302,6 +310,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         5 => migrate_v5_to_v6(value),
         6 => migrate_v6_to_v7(value),
         7 => migrate_v7_to_v8(value),
+        8 => migrate_v8_to_v9(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -460,5 +469,16 @@ fn migrate_v7_to_v8(mut value: Value) -> Result<Value, FileError> {
         .as_object_mut()
         .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
     obj.insert("format_version".into(), Value::from(8u32));
+    Ok(value)
+}
+
+/// Version 9 (SimpleSim 0.9.3) adds split lines, split points and adaptive meshing. A
+/// version 8 file has none of them, which is what an absent entry means, so only the
+/// version number changes (and with it no study's fingerprint).
+fn migrate_v8_to_v9(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.insert("format_version".into(), Value::from(9u32));
     Ok(value)
 }

@@ -440,27 +440,8 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
 /// Meshes and solves `study` exactly as the app's Run button does.
 fn solve_study(project: &Project, study: &simplesim_core::Study) -> Result<RunResults, CliError> {
     let control = simplesim_core::run::RunControl::new();
-    if study.dimension.is_2d() {
-        simplesim_solver::run_study_2d(
-            project,
-            study.id,
-            |part, section, settings, ctl| {
-                simplesim_mesh::mesh_section(part, section, settings, ctl)
-                    .map_err(|e| e.to_string())
-            },
-            &control,
-        )
-    } else {
-        simplesim_solver::run_study(
-            project,
-            study.id,
-            |part, settings, ctl| {
-                simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-            },
-            &control,
-        )
-    }
-    .map_err(|e| CliError::Failed(e.to_string()))
+    simplesim_solver::adaptive::run(project, study.id, &simplesim_mesh::GmshMesher, &control)
+        .map_err(|e| CliError::Failed(e.to_string()))
 }
 
 /// `results <file.ssim> [--study <name>] [--field <name>] [--count <n>] <query> ...`:
@@ -529,6 +510,33 @@ fn cmd_results(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     out.write_all(text.as_bytes()).map_err(output_error)
 }
 
+/// The passes of an adaptive run and what the user must know about them (mm, MPa).
+fn adaptive_text(a: &simplesim_core::adaptive::AdaptiveOutcome) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::from("Adaptive meshing:\n");
+    for p in &a.passes {
+        let _ = writeln!(
+            text,
+            "  Pass {}: {} nodes, {} elements, {} unknowns, estimated error {:.2} % \
+             (at the highest stress {:.1} %), maximum von Mises stress {:.6} MPa, \
+             maximum displacement {:.6e} mm, {:.1} s",
+            p.pass,
+            p.nodes,
+            p.elements,
+            p.equations,
+            p.error_percent,
+            p.peak_error_percent,
+            p.max_von_mises,
+            p.max_displacement,
+            p.seconds
+        );
+    }
+    for m in a.messages(DisplayUnits::MmNMpa) {
+        let _ = writeln!(text, "  {m}");
+    }
+    text
+}
+
 /// The text `solve` prints for a finished run: mesh, times, peak stresses (von Mises,
 /// principal P1 and P3, Tresca), the largest displacement, the smallest factor of safety
 /// by `criterion` (or why it is not available), the load totals and the solve checks.
@@ -556,6 +564,9 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
         let _ = writeln!(text, "Note: {note}");
     }
     let _ = writeln!(text, "Solve time: {:.2} s", results.solve_seconds);
+    if let Some(adaptive) = &results.adaptive {
+        text += &adaptive_text(adaptive);
+    }
     let _ = writeln!(
         text,
         "Maximum von Mises stress: {:.6} MPa",
@@ -707,16 +718,7 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             .first()
             .ok_or_else(|| CliError::Failed("This project has no study to export.".into()))?,
     };
-    let control = simplesim_core::run::RunControl::new();
-    let results = simplesim_solver::run_study(
-        &project,
-        study.id,
-        |part, settings, ctl| {
-            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-        },
-        &control,
-    )
-    .map_err(|e| CliError::Failed(e.to_string()))?;
+    let results = solve_study(&project, study)?;
     let failed = |e: simplesim_core::export::ExportError| CliError::Failed(e.to_string());
     let note = simplesim_core::export::fos_left_out_note(&results, criterion);
     if let Some(file) = &vtu {
@@ -1371,6 +1373,7 @@ mod tests {
         let s = [80.0, -40.0, 0.0, 25.0, 0.0, 0.0];
         RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: StudyId(1),

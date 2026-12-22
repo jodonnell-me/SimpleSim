@@ -135,6 +135,8 @@ fn le10_mesh(
         step: simplesim_core::StepFile::new("nafems_le10_split.step", step.to_vec()),
         faces: std::sync::Arc::new(imported.faces.clone()),
         edges: std::sync::Arc::new(imported.edges.clone()),
+        division: None,
+        split_lines: Vec::new(),
     };
     let settings = simplesim_core::MeshSettings {
         element: order,
@@ -142,6 +144,7 @@ fn le10_mesh(
         min_size: None,
         curvature: None,
         controls: Vec::new(),
+        adaptive: None,
     };
     simplesim_mesh::mesh_part(&part, &settings, &simplesim_core::run::RunControl::new()).unwrap()
 }

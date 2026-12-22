@@ -189,11 +189,63 @@ pub struct Api {
         c_int,
         Ierr,
     ),
+    /// `gmshModelOccFillet`: volumes, curves, radii, output pairs, remove the original.
+    #[allow(clippy::type_complexity)]
+    pub occ_fillet: unsafe extern "C" fn(
+        *const c_int,
+        usize,
+        *const c_int,
+        usize,
+        *const f64,
+        usize,
+        *mut *mut c_int,
+        *mut usize,
+        c_int,
+        Ierr,
+    ),
+    /// `gmshModelGetClosestPoint`: dimension, tag, points, out points, out parameters.
+    #[allow(clippy::type_complexity)]
+    pub get_closest_point: unsafe extern "C" fn(
+        c_int,
+        c_int,
+        *const f64,
+        usize,
+        *mut *mut f64,
+        *mut usize,
+        *mut *mut f64,
+        *mut usize,
+        Ierr,
+    ),
+    /// `gmshModelGetParametrization`: dimension, tag, points, out parameters.
+    pub get_parametrization:
+        unsafe extern "C" fn(c_int, c_int, *const f64, usize, *mut *mut f64, *mut usize, Ierr),
+    /// `gmshModelReparametrizeOnSurface`: dimension, tag, parameters, surface, out (u, v)
+    /// pairs, which of several matches.
+    #[allow(clippy::type_complexity)]
+    pub reparametrize_on_surface: unsafe extern "C" fn(
+        c_int,
+        c_int,
+        *const f64,
+        usize,
+        c_int,
+        *mut *mut f64,
+        *mut usize,
+        c_int,
+        Ierr,
+    ),
+    /// `gmshModelGetDerivative`: dimension, tag, parameters, out derivatives.
+    pub get_derivative:
+        unsafe extern "C" fn(c_int, c_int, *const f64, usize, *mut *mut f64, *mut usize, Ierr),
     // Mesh size fields (used by the 2D automatic size near curved edges).
     pub field_add: unsafe extern "C" fn(*const c_char, c_int, Ierr) -> c_int,
     pub field_set_number: unsafe extern "C" fn(c_int, *const c_char, f64, Ierr),
     pub field_set_numbers: unsafe extern "C" fn(c_int, *const c_char, *const f64, usize, Ierr),
     pub field_set_as_background: unsafe extern "C" fn(c_int, Ierr),
+    /// `gmshViewAdd`: name, tag (-1 = a new one); returns the tag.
+    pub view_add: unsafe extern "C" fn(*const c_char, c_int, Ierr) -> c_int,
+    /// `gmshViewAddListData`: view, data type, number of elements, data, data length.
+    pub view_add_list_data:
+        unsafe extern "C" fn(c_int, *const c_char, c_int, *const f64, usize, Ierr),
     pub logger_start: unsafe extern "C" fn(Ierr),
     pub logger_get: unsafe extern "C" fn(*mut *mut *mut c_char, *mut usize, Ierr),
     pub logger_stop: unsafe extern "C" fn(Ierr),
@@ -261,10 +313,17 @@ impl Api {
             occ_add_plane_surface: sym!("gmshModelOccAddPlaneSurface"),
             occ_extrude: sym!("gmshModelOccExtrude"),
             occ_add_thru_sections: sym!("gmshModelOccAddThruSections"),
+            occ_fillet: sym!("gmshModelOccFillet"),
+            get_closest_point: sym!("gmshModelGetClosestPoint"),
+            get_parametrization: sym!("gmshModelGetParametrization"),
+            reparametrize_on_surface: sym!("gmshModelReparametrizeOnSurface"),
+            get_derivative: sym!("gmshModelGetDerivative"),
             field_add: sym!("gmshModelMeshFieldAdd"),
             field_set_number: sym!("gmshModelMeshFieldSetNumber"),
             field_set_numbers: sym!("gmshModelMeshFieldSetNumbers"),
             field_set_as_background: sym!("gmshModelMeshFieldSetAsBackgroundMesh"),
+            view_add: sym!("gmshViewAdd"),
+            view_add_list_data: sym!("gmshViewAddListData"),
             logger_start: sym!("gmshLoggerStart"),
             logger_get: sym!("gmshLoggerGet"),
             logger_stop: sym!("gmshLoggerStop"),

@@ -67,3 +67,13 @@ Study B: hinge "Pin", gravity "Weight", torque "Twist" 1000 N·mm. The test
 `format_v6_sample_opens_with_the_same_meaning` in `tests/format_v7.rs` keeps it opening and
 checks that every load and fixture is written the same after the migration. Never
 regenerate or edit it either.
+
+`format_v8_sample.ssim` is the record for file format version 8 (written once by SimpleSim
+0.9.2 code at format version 8, from `origin/main` just before version 9): project "Format 8
+sample", one part "Plate" (two flat faces, a round hole, three CAD edges), steel, a coordinate
+system "Local", 3D study "Static" (high-quality elements with one mesh control; an equation
+pressure, a force per area, a centrifugal load, a force along "Local"; a cylindrical fixture),
+2D plane-stress study "Flat" on section "Cut", and design study "Sweep" with one finished
+row. `tests/format_v9.rs` keeps it opening, checks that everything in it is written the same
+after the migration, and that both studies keep the fingerprints written down when it was
+made. Never regenerate or edit it either.

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use simplesim_core::adaptive::SizeField;
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
 use simplesim_core::timing;
 use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdgeId};
@@ -178,6 +179,19 @@ pub fn mesh_part(
     settings: &MeshSettings,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    mesh_part_sized(part, settings, None, control)
+}
+
+/// [`mesh_part`] with the element sizes of an adaptive pass on top: the size at a point is
+/// the smallest of `sizes`, the local sizes in `settings`, the curvature rule and the
+/// overall size (which may be `sizes.coarsest` times larger than without). With `None`
+/// this is exactly [`mesh_part`].
+pub fn mesh_part_sized(
+    part: &Part,
+    settings: &MeshSettings,
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
     check_cancel(control)?;
     set_progress(control, 0.0);
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
@@ -185,7 +199,7 @@ pub fn mesh_part(
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;
-    let result = mesh_in_session(&mut s, file.path(), part.id, settings, control);
+    let result = mesh_in_session(&mut s, file.path(), part, settings, sizes, control);
     let log = s.logger_take();
     if timing::is_on() {
         for (stage, seconds) in gmsh_log_stages(&log) {
@@ -226,8 +240,9 @@ pub fn mesh_part(
 fn mesh_in_session(
     s: &mut Session,
     path: &std::path::Path,
-    part_id: simplesim_core::PartId,
+    part: &Part,
     settings: &MeshSettings,
+    sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
@@ -265,14 +280,36 @@ fn mesh_in_session(
         })?,
         MeshSize::Value { size } => size,
     };
-    let min_size = controls::effective_min_size(settings, size);
+    if sizes.is_some() {
+        // The adaptive sizes make the mesh finer where it matters.
+        notes.retain(|n| n != COARSE_NOTE);
+    }
+    let (size, min_size) = controls::sizes_with_field(settings, size, sizes);
     let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
-    let surfaces: Vec<i32> = s.entities(2)?.into_iter().map(|(_, t)| t).collect();
+    // The size above belongs to the whole part; split lines do not change it.
+    let split = timing::time("mesh: split faces", || {
+        crate::split::divide_opened(s, part, volume)
+    })?;
+    let (volume, surfaces, curves) = match split {
+        None => {
+            let faces = s.entities(2)?;
+            let one = |(_, t): (i32, i32)| (FaceId(t as u32), vec![t]);
+            (volume, faces.into_iter().map(one).collect(), None)
+        }
+        Some(t) => {
+            let faces: Vec<(FaceId, Vec<i32>)> = t.faces.into_iter().collect();
+            (t.volume, faces, Some(t.edges))
+        }
+    };
     let scope = controls::Scope::Volume {
-        part: part_id,
+        part: part.id,
         surfaces: surfaces.clone(),
     };
-    let fields = controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
+    let mut fields =
+        controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
+    if let Some(f) = sizes {
+        fields.push(controls::add_size_field(s, f)?);
+    }
     controls::set_background(s, &fields)?;
 
     // Gmsh options persist between runs, so set every one we rely on.
@@ -312,9 +349,13 @@ fn mesh_in_session(
     } else {
         (GMSH_TRI3, 3)
     };
-    let mut raw_tris: Vec<(i32, Vec<usize>)> = Vec::with_capacity(surfaces.len());
-    for &tag in &surfaces {
-        raw_tris.push((tag, s.element_nodes(tri_type, tag)?));
+    let mut raw_tris: Vec<(FaceId, Vec<usize>)> = Vec::with_capacity(surfaces.len());
+    for (id, tags) in &surfaces {
+        let mut nodes = Vec::new();
+        for &tag in tags {
+            nodes.append(&mut s.element_nodes(tri_type, tag)?);
+        }
+        raw_tris.push((*id, nodes));
     }
     let (line_type, line_n) = if quadratic {
         (GMSH_LINE3, 3)
@@ -323,9 +364,18 @@ fn mesh_in_session(
     };
     // Only the curves of the solid: a STEP file may hold free curves too (see
     // `solid_curves`), whose line elements share no node with the tetrahedra.
-    let mut raw_lines: Vec<(i32, Vec<usize>)> = Vec::new();
-    for tag in crate::import::solid_curves(s, volume)? {
-        raw_lines.push((tag, s.element_nodes(line_type, tag)?));
+    let curves: Vec<(PartEdgeId, i32)> = match curves {
+        Some(ids) => ids.into_iter().collect(),
+        None => {
+            let tags = crate::import::solid_curves(s, volume)?;
+            tags.into_iter()
+                .map(|t| (PartEdgeId(t as u32), t))
+                .collect()
+        }
+    };
+    let mut raw_lines: Vec<(PartEdgeId, Vec<usize>)> = Vec::with_capacity(curves.len());
+    for &(id, tag) in &curves {
+        raw_lines.push((id, s.element_nodes(line_type, tag)?));
     }
     fetch.end();
     check_cancel(control)?;
@@ -335,6 +385,15 @@ fn mesh_in_session(
     mesh.edge_lines = timing::time("mesh: edge lines", || {
         edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))
     });
+    if settings.adaptive.is_some() {
+        let (angles, unread) = timing::time("mesh: CAD angles at the edges", || {
+            crate::angles::of_solid(s, &mesh, &surfaces, &curves)
+        })?;
+        mesh.cad_angles = angles;
+        if unread {
+            notes.push(crate::angles::UNREAD_NOTE.to_owned());
+        }
+    }
     mesh.notes = notes;
     Ok(mesh)
 }
@@ -473,7 +532,7 @@ fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
 /// is never dropped silently.
 fn edge_lines(
     mesh: &FeMesh,
-    raw_lines: &[(i32, Vec<usize>)],
+    raw_lines: &[(PartEdgeId, Vec<usize>)],
     line_n: usize,
     index: &HashMap<usize, usize>,
 ) -> BTreeMap<PartEdgeId, Vec<[usize; 2]>> {
@@ -484,7 +543,7 @@ fn edge_lines(
         }
     }
     let mut out = BTreeMap::new();
-    for (tag, flat) in raw_lines {
+    for (id, flat) in raw_lines {
         let list: Option<Vec<[usize; 2]>> = flat
             .chunks_exact(line_n)
             .map(|c| {
@@ -493,7 +552,7 @@ fn edge_lines(
             })
             .collect();
         if let Some(list) = list.filter(|l| !l.is_empty()) {
-            out.insert(PartEdgeId(*tag as u32), list);
+            out.insert(*id, list);
         }
     }
     out
@@ -506,7 +565,7 @@ fn build_mesh(
     xyz: &HashMap<usize, Point>,
     raw_tets: &[usize],
     tet_n: usize,
-    raw_tris: &[(i32, Vec<usize>)],
+    raw_tris: &[(FaceId, Vec<usize>)],
     tri_n: usize,
     quadratic: bool,
 ) -> Result<FeMesh, MeshError> {
@@ -564,7 +623,7 @@ fn build_mesh(
         }
     }
     let mut face_tris: BTreeMap<FaceId, Vec<[usize; 3]>> = BTreeMap::new();
-    for (tag, flat) in raw_tris {
+    for (id, flat) in raw_tris {
         let mut list = Vec::with_capacity(flat.len() / tri_n.max(1));
         for c in flat.chunks_exact(tri_n) {
             let mut tri = [node(c[0])?, node(c[1])?, node(c[2])?];
@@ -583,7 +642,7 @@ fn build_mesh(
             }
             list.push(tri);
         }
-        face_tris.insert(FaceId(*tag as u32), list);
+        face_tris.insert(*id, list);
     }
     Ok(FeMesh {
         nodes,
@@ -656,15 +715,15 @@ mod tests {
     fn edge_lines_keep_good_curves_and_leave_out_odd_ones_without_failing() {
         let (mesh, index) = one_tet();
         let raw = vec![
-            (1, vec![10, 11]),         // a tetrahedron edge
-            (2, vec![10, 11, 11, 99]), // node 99 is in no element
-            (3, Vec::new()),           // no segments at all
+            (PartEdgeId(1), vec![10, 11]),         // a tetrahedron edge
+            (PartEdgeId(2), vec![10, 11, 11, 99]), // node 99 is in no element
+            (PartEdgeId(3), Vec::new()),           // no segments at all
         ];
         let lines = edge_lines(&mesh, &raw, 2, &index);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[&PartEdgeId(1)], vec![[0, 1]]);
         // Second order lines: corners first, the mid node is ignored here.
-        let lines = edge_lines(&mesh, &[(4, vec![12, 13, 77])], 3, &index);
+        let lines = edge_lines(&mesh, &[(PartEdgeId(4), vec![12, 13, 77])], 3, &index);
         assert_eq!(lines[&PartEdgeId(4)], vec![[2, 3]]);
     }
 }

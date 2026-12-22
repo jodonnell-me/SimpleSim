@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-20_
+_Last updated: 2026-12-21_
 
 Short on purpose: read this first. Per-PR detail with the exact public API names of earlier
 work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you need it).
@@ -46,9 +46,17 @@ Decisions taken by Claude during 0.9.2 (recorded for the owner):
 
 ## Next
 
-**0.9.3** (`docs/ROADMAP.md`): adaptive meshing with a convergence graph (uses the 0.9.2 error
-estimate), split lines. Before building, wait for the owner's comments on 0.9.2 and ask the
-owner multiple-choice questions. Follow the leaner team rules (`docs/WORKFLOW.md`).
+**0.9.3 — better meshes, loads on part of a face: in progress.** Adaptive meshing with a
+convergence graph, split lines and three small open points. Owner decisions 2026-12-21 in
+`docs/UI.md` ("0.9.3 — owner decisions 2026-12-21"). GitHub milestone "0.9.3". Two PRs:
+`feat/0.9.3-engine`, then `feat/0.9.3-screens`.
+- Adaptive meshing engine (#328): done, in 3D and 2D, used by the app, CLI, MCP, report and
+  design study through `simplesim_solver::adaptive::run`; numbers in `docs/BENCHMARKS.md`
+  section 13. The screens (settings in the Mesh editor, table and graph of passes, mark at a
+  sharp corner, pass in the progress strip, section in the PDF) are the next pull request;
+  until then the app window does not show the sharp-corner messages, nor the design table and
+  the PDF the mark on a row with an unreliable stress (`DesignRow::stress_unreliable`; the CSV,
+  CLI and MCP say it).
 
 ## Open points (small follow-ups)
 - Local systems: the 2D edge editors have no coordinate-system drop-down (items that use one
@@ -57,8 +65,15 @@ owner multiple-choice questions. Follow the leaner team rules (`docs/WORKFLOW.md
   plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,
   each fixture's own reaction is approximate (the total is exact).
-- Error estimate: on very coarse high-quality meshes it over-estimates (up to about 2×); a part
-  one element thick falls back to averaging and under-estimates.
+- Error estimate (examined in 0.9.3, #329, numbers in `docs/BENCHMARKS.md` section 10): on the
+  app's own meshes it is now within 5 % of the true error on the known-answer cases. Still
+  open: a very coarse regular mesh of a strongly curved part reads high (1.7× at 48
+  elements), because one quadratic cannot follow the turning stress; a part one element thick
+  falls back to averaging and under-estimates.
+- Adaptive meshing: load borders, borders between two sliding faces, and corners on the axis of
+  an axisymmetric shape are not looked at as sharp corners (an edge whose CAD shape cannot be
+  read is not either: the mesh then has a note); the errors of earlier passes are
+  not worked out again after a sharp corner is found.
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;
   component plots are not in the report; 2D studies get result pictures only.
@@ -75,6 +90,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |
 | 2026-12-20 | Owner (0.9.2 question session): all seven items in 0.9.2; real PDF with the new library krilla; details in docs/UI.md "0.9.2 — owner decisions 2026-12-20". Owner (after 0.9.2 used most of the plan's usage): leaner team rules — Opus builders only for accuracy work, at most two builders at once, reviews scaled to risk, a fixed checklist in every issue (docs/WORKFLOW.md). |
 | 2026-12-20 | Owner (0.9.1 question session): 0.9.1 = the owner's fix list from trying 0.9.0 only (top row, work tree, 3D view, view cube, study manager, Results tab, Materials tab, S box, keys and mouse with profiles); load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and the error estimate move to 0.9.2. No release tags until 1.0. Details: docs/UI.md "0.9.1 — owner decisions 2026-12-20". |
 | 2026-12-20 | Owner: no built-in AI chat (the MCP assistant stays). After 0.9.0: 0.9.1 = the owner's 0.9.0 fix list first, then load by equation, centrifugal load, local coordinate systems, cylindrical fixtures, error estimate plot; 0.9.2 = design study, PDF report; 0.9.3 = adaptive meshing, split lines; 0.9.4 = multibody (bonded) + connectors; 0.9.5 = submodelling; 0.9.6 = shells and beams; then stop and ask the owner. Later: frequency, buckling, thermal, nonlinear and contact, CFD. Details: docs/ROADMAP.md. |

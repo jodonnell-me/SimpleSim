@@ -31,6 +31,8 @@ fn full() -> Project {
         step: StepFile::new("a.step", b"SECRET-STEP-BYTES".to_vec()),
         faces: Arc::new(vec![face(1), face(2)]),
         edges: Default::default(),
+        division: None,
+        split_lines: Vec::new(),
     });
     let fg = FaceGroupId(p.allocate_id());
     p.face_groups.push(FaceGroup {
@@ -97,6 +99,8 @@ fn full() -> Project {
             direction: UP,
         }),
         edges: Default::default(),
+        division: None,
+        split_points: Vec::new(),
     });
     let eg = EdgeGroupId(p.allocate_id());
     p.edge_groups.push(EdgeGroup {
@@ -318,6 +322,8 @@ fn rule3_section_vs_dimension() {
         step: StepFile::new("b.step", vec![]),
         faces: Arc::new(vec![]),
         edges: Default::default(),
+        division: None,
+        split_lines: Vec::new(),
     });
     p.next_id = 1000;
     p.studies[1].part = Some(PartId(900));

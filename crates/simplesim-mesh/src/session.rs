@@ -152,6 +152,10 @@ fn cstr(s: &str) -> Result<CString, MeshError> {
     CString::new(s).map_err(|_| MeshError::Input(format!("text contains a NUL byte: {s:?}")))
 }
 
+/// The result of [`Session::occ_fragment`]: every (dim, tag) pair, and what each input
+/// became.
+pub type Mapped = (Vec<(i32, i32)>, Vec<Vec<(i32, i32)>>);
+
 /// Exclusive access to the (global) Gmsh model. Dropping it releases the lock.
 pub struct Session {
     api: &'static Api,
@@ -411,6 +415,95 @@ impl Session {
         Ok(v.as_chunks::<3>().0.to_vec())
     }
 
+    /// For each point the nearest one on curve `tag`: its parameter and position.
+    pub fn closest_on_curve(
+        &mut self,
+        tag: i32,
+        points: &[[f64; 3]],
+    ) -> Result<Vec<(f64, [f64; 3])>, MeshError> {
+        let flat = points.as_flattened();
+        let (mut p, mut np, mut t, mut nt, mut ierr) = (
+            std::ptr::null_mut(),
+            0usize,
+            std::ptr::null_mut(),
+            0usize,
+            0,
+        );
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills both arrays and
+        // their lengths; we free each below.
+        unsafe {
+            (self.api.get_closest_point)(
+                1,
+                tag,
+                flat.as_ptr(),
+                flat.len(),
+                &mut p,
+                &mut np,
+                &mut t,
+                &mut nt,
+                &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let p = unsafe { self.take_vec(p, np) };
+        // SAFETY: as above. The parameters are not used: Gmsh 4.13.1 gives the right
+        // points of a curve but leaves its parameters unset (found by test).
+        let _ = unsafe { self.take_vec(t, nt) };
+        self.check(ierr)?;
+        let (mut t, mut nt) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: `p` is valid for `p.len()` reads; Gmsh fills `t`/`nt`.
+        unsafe {
+            (self.api.get_parametrization)(1, tag, p.as_ptr(), p.len(), &mut t, &mut nt, &mut ierr)
+        };
+        // SAFETY: `t`/`nt` were just set by Gmsh.
+        let t = unsafe { self.take_vec(t, nt) };
+        self.check(ierr)?;
+        Ok(t.into_iter()
+            .zip(p.as_chunks::<3>().0.iter().copied())
+            .collect())
+    }
+
+    /// The (u, v) of the points `t` of curve `tag` on `surface`, whose border it is.
+    pub fn curve_on_surface(
+        &mut self,
+        tag: i32,
+        t: &[f64],
+        surface: i32,
+    ) -> Result<Vec<[f64; 2]>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `t` is valid for `t.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.reparametrize_on_surface)(
+                1,
+                tag,
+                t.as_ptr(),
+                t.len(),
+                surface,
+                &mut p,
+                &mut n,
+                0,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<2>().0.to_vec())
+    }
+
+    /// The derivative of curve `tag` at parameters `t` (its direction, not a unit vector).
+    pub fn curve_directions(&mut self, tag: i32, t: &[f64]) -> Result<Vec<[f64; 3]>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `t` is valid for `t.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_derivative)(1, tag, t.as_ptr(), t.len(), &mut p, &mut n, &mut ierr)
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<3>().0.to_vec())
+    }
+
     /// Parametric range (start, end) of curve `tag`.
     pub fn curve_bounds(&mut self, tag: i32) -> Result<(f64, f64), MeshError> {
         let (mut lo, mut nlo, mut hi, mut nhi, mut ierr) = (
@@ -643,6 +736,29 @@ impl Session {
         remove_object: bool,
         remove_tool: bool,
     ) -> Result<Vec<(i32, i32)>, MeshError> {
+        let out = self.occ_boolean_mapped(kind, objects, tools, remove_object, remove_tool)?;
+        Ok(out.0)
+    }
+
+    /// Every piece of `objects` and `tools` when they cut each other (Gmsh's fragment;
+    /// both are removed): the resulting (dim, tag) pairs, and for each input, in order,
+    /// what it became. Gmsh's list is only reliable for inputs that really were cut.
+    pub fn occ_fragment(
+        &mut self,
+        objects: &[(i32, i32)],
+        tools: &[(i32, i32)],
+    ) -> Result<Mapped, MeshError> {
+        self.occ_boolean_mapped(3, objects, tools, true, true)
+    }
+
+    fn occ_boolean_mapped(
+        &mut self,
+        kind: u8,
+        objects: &[(i32, i32)],
+        tools: &[(i32, i32)],
+        remove_object: bool,
+        remove_tool: bool,
+    ) -> Result<Mapped, MeshError> {
         let op = match kind {
             0 => self.api.occ_cut,
             1 => self.api.occ_fuse,
@@ -676,28 +792,36 @@ impl Session {
                 &mut ierr,
             )
         };
-        // Release the map first: `map` holds `map_nn` arrays of ints.
-        if !map.is_null() {
-            for i in 0..map_nn {
-                // SAFETY: Gmsh allocated each of the `map_nn` inner arrays.
-                unsafe { (self.api.free)((*map.add(i)).cast()) };
-            }
-            // SAFETY: `map` itself came from Gmsh.
-            unsafe { (self.api.free)(map.cast()) };
-        }
-        if !map_n.is_null() {
-            // SAFETY: `map_n` came from Gmsh.
-            unsafe { (self.api.free)(map_n.cast()) };
+        let pairs_of = |flat: Vec<c_int>| -> Vec<(i32, i32)> {
+            flat.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect()
+        };
+        // Copy and release the map first: `map` holds `map_nn` arrays of ints, whose
+        // lengths are in `map_n`.
+        // SAFETY: Gmsh allocated both arrays with `map_nn` entries (or left them null).
+        let (inner, lengths) =
+            unsafe { (self.take_vec(map, map_nn), self.take_vec(map_n, map_nn)) };
+        let mut became = Vec::with_capacity(inner.len());
+        for (p, n) in inner.into_iter().zip(lengths) {
+            // SAFETY: Gmsh allocated each inner array with that length.
+            became.push(pairs_of(unsafe { self.take_vec(p, n) }));
         }
         // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
         let pairs = unsafe { self.take_vec(out, out_n) };
         self.check(ierr)?;
-        Ok(pairs
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| (c[0], c[1]))
-            .collect())
+        Ok((pairs_of(pairs), became))
+    }
+
+    /// Add an OpenCASCADE point (mm); returns its tag.
+    pub fn occ_add_point(&mut self, p: [f64; 3]) -> Result<i32, MeshError> {
+        let mut ierr = 0;
+        // SAFETY: plain call with an error out-parameter.
+        let t = unsafe { (self.api.occ_add_point)(p[0], p[1], p[2], 0.0, -1, &mut ierr) };
+        self.check(ierr)?;
+        Ok(t)
     }
 
     /// Remove OpenCASCADE entities (and, with `recursive`, everything on their boundary
@@ -768,10 +892,7 @@ impl Session {
         let mut ierr = 0;
         let mut ids = Vec::with_capacity(points.len());
         for p in points {
-            // SAFETY: plain call with an error out-parameter.
-            let t = unsafe { (self.api.occ_add_point)(p[0], p[1], p[2], 0.0, -1, &mut ierr) };
-            self.check(ierr)?;
-            ids.push(t);
+            ids.push(self.occ_add_point(*p)?);
         }
         let mut lines = Vec::with_capacity(points.len());
         for i in 0..ids.len() {
@@ -868,6 +989,41 @@ impl Session {
             .ok_or_else(|| MeshError::Input("The loft produced no solid.".into()))
     }
 
+    /// Round the edges `curves` of the solid `volume` with `radius`; returns the new
+    /// solid's tag.
+    pub fn occ_fillet(
+        &mut self,
+        volume: i32,
+        curves: &[i32],
+        radius: f64,
+    ) -> Result<i32, MeshError> {
+        let (mut out, mut out_n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: the volume tag, `curves` and the radius outlive the call; Gmsh fills
+        // `out`/`out_n`.
+        unsafe {
+            (self.api.occ_fillet)(
+                &volume,
+                1,
+                curves.as_ptr(),
+                curves.len(),
+                &radius,
+                1,
+                &mut out,
+                &mut out_n,
+                1,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs: Vec<c_int> = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        pairs
+            .chunks(2)
+            .find(|p| p[0] == 3)
+            .map(|p| p[1])
+            .ok_or_else(|| MeshError::Input("The rounding produced no solid.".into()))
+    }
+
     /// Copy the OpenCASCADE model to Gmsh's model.
     pub fn occ_synchronize(&mut self) -> Result<(), MeshError> {
         let mut ierr = 0;
@@ -925,6 +1081,51 @@ impl Session {
         // SAFETY: plain call with an error out-parameter.
         unsafe { (self.api.field_set_as_background)(tag, &mut ierr) };
         self.check(ierr)
+    }
+
+    /// Add a view that holds a number at every corner of `count` triangles
+    /// (`corners` = 3) or tetrahedra (4), linear inside each; returns its tag for a
+    /// `PostView` size field. `data` is, per element, the x of every corner, then the y,
+    /// the z and the values (Gmsh's list-based data "ST" and "SS"). Views go with
+    /// [`Session::clear`].
+    pub fn view_of_simplices(
+        &mut self,
+        name: &str,
+        corners: usize,
+        count: usize,
+        data: &[f64],
+    ) -> Result<i32, MeshError> {
+        let kind = match corners {
+            3 => "ST",
+            4 => "SS",
+            _ => return Err(MeshError::Gmsh("a view needs 3 or 4 corners".into())),
+        };
+        if data.len() != count * corners * 4 {
+            return Err(MeshError::Gmsh(
+                "the view's data has the wrong length".into(),
+            ));
+        }
+        let n = i32::try_from(count)
+            .map_err(|_| MeshError::Gmsh("the mesh is too large for a view".into()))?;
+        let (label, kind) = (cstr(name)?, cstr(kind)?);
+        let mut ierr = 0;
+        // SAFETY: `label` is a valid C string for the duration of the call.
+        let tag = unsafe { (self.api.view_add)(label.as_ptr(), -1, &mut ierr) };
+        self.check(ierr)?;
+        // SAFETY: `kind` is a valid C string and `data` a valid slice of the length Gmsh
+        // expects for `n` elements of this kind (checked above); Gmsh copies it.
+        unsafe {
+            (self.api.view_add_list_data)(
+                tag,
+                kind.as_ptr(),
+                n,
+                data.as_ptr(),
+                data.len(),
+                &mut ierr,
+            )
+        };
+        self.check(ierr)?;
+        Ok(tag)
     }
 
     /// Start collecting Gmsh's log messages.

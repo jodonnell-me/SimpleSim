@@ -69,6 +69,7 @@ fn reaction_moments_of_the_benchmark_cases_match_statics() {
                 min_size: None,
                 curvature: None,
                 controls: Vec::new(),
+                adaptive: None,
             })
             .unwrap();
             let project = prep.project();

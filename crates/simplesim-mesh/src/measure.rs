@@ -22,12 +22,13 @@
 //! Units: the numbers are mm, mm², mm³ and tonnes (internal units); [`Measurement::sections`]
 //! converts to the project's display units.
 
-use simplesim_core::{DisplayUnits, FaceId, FaceKind, Part, Quantity};
+use simplesim_core::{DisplayUnits, FaceId, FaceKind, Part, PartEdgeId, Quantity};
 
 use crate::MeshError;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
 use crate::import::{TempFile, cad_extension, open_solid};
 use crate::session::Session;
+use crate::split::Tags;
 
 /// Something picked on the part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,12 +42,26 @@ pub enum Pick {
 }
 
 impl Pick {
-    fn dim_tag(self) -> (i32, i32) {
+    /// Its dimension and id.
+    fn dim_id(self) -> (i32, u32) {
         match self {
-            Pick::Face(f) => (2, f.0 as i32),
-            Pick::Edge(e) => (1, e as i32),
-            Pick::Vertex(v) => (0, v as i32),
+            Pick::Face(f) => (2, f.0),
+            Pick::Edge(e) => (1, e),
+            Pick::Vertex(v) => (0, v),
         }
+    }
+
+    /// The Gmsh entities it stands for: one with the same number, except on a part with
+    /// split lines, whose faces and edges have numbers of their own in Gmsh (`split`).
+    /// Empty when the part has no such face or edge.
+    fn entities(self, split: Option<&Tags>) -> Vec<(i32, i32)> {
+        let (dim, id) = self.dim_id();
+        let tags = match (self, split) {
+            (Pick::Face(f), Some(t)) => t.faces.get(&f).cloned().unwrap_or_default(),
+            (Pick::Edge(e), Some(t)) => t.edges.get(&PartEdgeId(e)).copied().into_iter().collect(),
+            _ => vec![id as i32],
+        };
+        tags.into_iter().map(|t| (dim, t)).collect()
     }
 }
 
@@ -206,14 +221,29 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// A fingerprint of a part's CAD file, to tell whether Gmsh already holds it.
+/// A fingerprint of a part's CAD file and its split lines, to tell whether Gmsh already
+/// holds it.
 fn part_key(part: &Part) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     part.step.file_name.hash(&mut h);
     part.step.bytes.hash(&mut h);
+    if let Some(d) = &part.division {
+        format!(
+            "{:?}{:?}{:?}",
+            part.split_lines, d.face_pieces, d.edge_pieces
+        )
+        .hash(&mut h);
+        for e in part.edges.iter() {
+            (e.id, &e.fingerprint).hash(&mut h);
+        }
+    }
     h.finish()
 }
+
+/// The part last read into Gmsh by this module, if it has split lines, with the surfaces
+/// and curves of its faces and edges.
+static SPLIT: std::sync::Mutex<Option<(u64, Tags)>> = std::sync::Mutex::new(None);
 
 /// How many times each part's CAD file has been read into Gmsh by this module (for tests).
 static READS: std::sync::Mutex<Vec<(u64, usize)>> = std::sync::Mutex::new(Vec::new());
@@ -236,7 +266,8 @@ pub fn cad_reads(part: &Part) -> usize {
     reads.iter().find(|(k, _)| *k == key).map_or(0, |(_, n)| *n)
 }
 
-/// Runs `f` with the part's CAD file open in Gmsh and the volume's tag.
+/// Runs `f` with the part's CAD file open in Gmsh, its volume's tag, and for a part with
+/// split lines (whose faces are then divided) the tags of its faces and edges.
 ///
 /// Reading the file is the slow part, so the model is left in Gmsh afterwards and the next
 /// call for the same part reuses it. The Gmsh lock is still taken for every call; anything
@@ -244,7 +275,7 @@ pub fn cad_reads(part: &Part) -> usize {
 /// then reads the file again. Measuring only reads the model, never changes it.
 fn with_solid<T>(
     part: &Part,
-    f: impl FnOnce(&mut Session, i32) -> Result<T, MeshError>,
+    f: impl FnOnce(&mut Session, i32, Option<&Tags>) -> Result<T, MeshError>,
 ) -> Result<T, MeshError> {
     let bytes: &[u8] = &part.step.bytes;
     if bytes.is_empty() {
@@ -264,16 +295,21 @@ fn with_solid<T>(
         if volumes.is_empty() {
             volumes = open_solid(&mut s, file.path(), true)?;
         }
-        if !volumes.is_empty() {
-            s.set_loaded_key(key);
-        }
     }
     let Some(&(_, volume)) = volumes.first() else {
         return Err(MeshError::Input(
             "SimpleSim could not find the solid body to measure.".into(),
         ));
     };
-    f(&mut s, volume)
+    let mut split = SPLIT.lock().unwrap_or_else(|p| p.into_inner());
+    if !cached {
+        *split = crate::split::divide_opened(&mut s, part, volume)?.map(|t| (key, t));
+        s.set_loaded_key(key);
+    }
+    match split.as_ref().filter(|(k, _)| *k == key) {
+        Some((_, tags)) => f(&mut s, tags.volume, Some(tags)),
+        None => f(&mut s, volume, None),
+    }
 }
 
 fn read_vertex(s: &mut Session, tag: i32) -> Result<CadVertex, MeshError> {
@@ -358,7 +394,10 @@ pub(crate) fn read_edge(s: &mut Session, tag: i32) -> Result<CadEdge, MeshError>
 
 /// Every CAD edge and corner of the part, with the ids a [`Pick`] uses. Needs Gmsh.
 pub fn topology(part: &Part) -> Result<CadTopology, MeshError> {
-    with_solid(part, |s, _| {
+    with_solid(part, |s, _, split| {
+        if let Some(tags) = split {
+            return split_topology(s, tags);
+        }
         let mut out = CadTopology::default();
         for (_, tag) in s.entities(1)? {
             out.edges.push(read_edge(s, tag)?);
@@ -375,7 +414,10 @@ pub fn topology(part: &Part) -> Result<CadTopology, MeshError> {
 /// the sections a loft was made from) are left out. Supports pick from this, since a
 /// loose curve is not an edge of the part. Needs Gmsh.
 pub fn solid_topology(part: &Part) -> Result<CadTopology, MeshError> {
-    with_solid(part, |s, volume| {
+    with_solid(part, |s, volume, split| {
+        if let Some(tags) = split {
+            return split_topology(s, tags);
+        }
         let mut out = CadTopology::default();
         for tag in crate::import::solid_curves(s, volume)? {
             let edge = read_edge(s, tag)?;
@@ -388,6 +430,21 @@ pub fn solid_topology(part: &Part) -> Result<CadTopology, MeshError> {
         }
         Ok(out)
     })
+}
+
+/// The edges and corners of a part with split lines, under the ids of `Part::edges`.
+fn split_topology(s: &mut Session, tags: &Tags) -> Result<CadTopology, MeshError> {
+    let mut out = CadTopology::default();
+    for (id, tag) in &tags.edges {
+        let edge = read_edge(s, *tag)?;
+        for v in &edge.vertices {
+            if !out.vertices.iter().any(|x| x.id == *v) {
+                out.vertices.push(read_vertex(s, *v as i32)?);
+            }
+        }
+        out.edges.push(CadEdge { id: id.0, ..edge });
+    }
+    Ok(out)
 }
 
 /// A direction that angles are measured from.
@@ -487,12 +544,23 @@ pub fn face_kind_words(kind: FaceKind) -> &'static str {
 
 /// Length of a face's outline: its boundary edges, not counting a seam (an edge the face
 /// uses once in each direction).
-fn face_perimeter(s: &mut Session, tag: i32) -> Result<Option<f64>, MeshError> {
-    let signed: Vec<i32> = s
-        .boundary(2, tag, true)?
-        .into_iter()
-        .map(|(_, t)| t)
-        .collect();
+///
+/// A piece of a split round face can be several surfaces: an edge that two of them share
+/// is a seam too.
+fn face_perimeter(s: &mut Session, tags: &[(i32, i32)]) -> Result<Option<f64>, MeshError> {
+    let mut signed: Vec<i32> = Vec::new();
+    for (i, &(_, tag)) in tags.iter().enumerate() {
+        let mine: Vec<i32> = s.boundary(2, tag, true)?.into_iter().map(|b| b.1).collect();
+        if i > 0 {
+            // Neighbouring surfaces may use the shared edge in the same direction.
+            for &e in &mine {
+                if signed.contains(&e) {
+                    signed.push(-e);
+                }
+            }
+        }
+        signed.extend(mine);
+    }
     let mut total = 0.0;
     let mut any = false;
     let mut seen: Vec<i32> = Vec::new();
@@ -523,7 +591,7 @@ pub fn measure(
             unique.push(*p);
         }
     }
-    with_solid(part, |s, volume| {
+    with_solid(part, |s, volume, split| {
         let volume_mm3 = s.occ_mass(3, volume)?;
         let part_facts = PartFacts {
             volume: volume_mm3,
@@ -535,17 +603,22 @@ pub fn measure(
         let mut dirs: Vec<Option<Dir>> = Vec::new();
         let mut centres: Vec<Option<Centre>> = Vec::new();
         for &pick in &unique {
-            let (dim, tag) = pick.dim_tag();
-            if !s.entities(dim)?.iter().any(|&(_, t)| t == tag) {
-                let what = match pick {
-                    Pick::Face(_) => "face",
-                    Pick::Edge(_) => "edge",
-                    Pick::Vertex(_) => "corner",
-                };
-                return Err(MeshError::Input(format!(
-                    "This part has no {what} number {tag}."
-                )));
-            }
+            let (dim, number) = pick.dim_id();
+            let entities = pick.entities(split);
+            let present = s.entities(dim)?;
+            let tag = match entities.first() {
+                Some(e) if present.contains(e) => e.1,
+                _ => {
+                    let what = match pick {
+                        Pick::Face(_) => "face",
+                        Pick::Edge(_) => "edge",
+                        Pick::Vertex(_) => "corner",
+                    };
+                    return Err(MeshError::Input(format!(
+                        "This part has no {what} number {number}."
+                    )));
+                }
+            };
             let mut item = ItemFacts {
                 pick,
                 title: String::new(),
@@ -565,8 +638,11 @@ pub fn measure(
                         )));
                     };
                     item.title = format!("Face {} ({})", id.0, face_kind_words(face.kind));
-                    item.area = Some(s.occ_mass(2, tag)?);
-                    item.perimeter = face_perimeter(s, tag)?;
+                    item.area = Some(match entities.len() {
+                        1 => s.occ_mass(2, tag)?,
+                        _ => face.area,
+                    });
+                    item.perimeter = face_perimeter(s, &entities)?;
                     item.position = Some((
                         [face.centroid.x, face.centroid.y, face.centroid.z],
                         "Centre of the face",
@@ -594,7 +670,10 @@ pub fn measure(
                     }
                 }
                 Pick::Edge(_) => {
-                    let e = read_edge(s, tag)?;
+                    let e = CadEdge {
+                        id: number,
+                        ..read_edge(s, tag)?
+                    };
                     item.length = Some(e.length);
                     match (e.kind, e.circle) {
                         (EdgeKind::Circle, Some(c)) => {
@@ -633,7 +712,18 @@ pub fn measure(
         }
 
         let pair = if let [a, b] = unique.as_slice() {
-            let (distance, from, to) = s.occ_distance(a.dim_tag(), b.dim_tag())?;
+            let mut nearest: Option<(f64, V, V)> = None;
+            for x in a.entities(split) {
+                for y in b.entities(split) {
+                    let d = s.occ_distance(x, y)?;
+                    if nearest.is_none_or(|n| d.0 < n.0) {
+                        nearest = Some(d);
+                    }
+                }
+            }
+            let (distance, from, to) = nearest.ok_or_else(|| {
+                MeshError::Input("SimpleSim could not measure between these two.".into())
+            })?;
             let angle_degrees = match (dirs[0], dirs[1]) {
                 (Some(x), Some(y)) => Some(angle_between(x, y)),
                 _ => None,

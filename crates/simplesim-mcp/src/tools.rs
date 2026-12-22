@@ -1855,15 +1855,8 @@ fn duplicate_study(state: &mut State, args: &Value) -> ToolResult {
 fn run_study(state: &mut State, args: &Value) -> ToolResult {
     let study = study_id(state.project(), args)?;
     let control = RunControl::new();
-    let results = simplesim_solver::run_study(
-        state.project(),
-        study,
-        |part, settings, ctl| {
-            simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-        },
-        &control,
-    )
-    .map_err(|e| e.to_string())?;
+    let results = crate::design_run::solve_study(state.project(), study, &control)
+        .map_err(|e| e.to_string())?;
     let hash = study_inputs_hash(state.project(), study).unwrap_or_default();
     let summary = summarize(state.units(), state.project(), study, &results);
     state.results.insert(study.0, (hash, results));
@@ -1892,7 +1885,11 @@ fn run_design_study(state: &mut State, args: &Value) -> ToolResult {
             Ok(())
         })
         .map_err(command_error)?;
-    Ok((text, json!({"rows": json_rows})))
+    let project = state.project();
+    let note = project
+        .design_study(id)
+        .and_then(|ds| simplesim_core::design_table::adaptive_off_note(project, ds));
+    Ok((text, json!({"rows": json_rows, "note": note})))
 }
 
 /// The `results_summary` reply.
@@ -1914,11 +1911,20 @@ fn headline(summary: &Value) -> String {
             v["unit"].as_str().unwrap_or("")
         )
     };
-    format!(
+    let mut text = format!(
         "Maximum von Mises stress {}; maximum displacement {}.",
         get("max_von_mises"),
         get("max_displacement")
-    )
+    );
+    for m in summary["adaptive"]["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        text.push(' ');
+        text.push_str(m.as_str().unwrap_or_default());
+    }
+    text
 }
 
 fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResults) -> Value {
@@ -1986,8 +1992,36 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
             row
         })
         .collect();
+    // The passes of adaptive meshing; null when it is off.
+    let adaptive = r.adaptive.as_ref().map(|a| {
+        let passes: Vec<Value> = a
+            .passes
+            .iter()
+            .map(|p| {
+                json!({
+                    "pass": p.pass,
+                    "nodes": p.nodes,
+                    "elements": p.elements,
+                    "unknowns": p.equations,
+                    "estimated_error_percent": p.error_percent,
+                    "estimated_error_percent_with_nothing_left_out": p.error_percent_all,
+                    "error_at_highest_stress_percent": p.peak_error_percent,
+                    "max_von_mises": shown(units, Quantity::Stress, p.max_von_mises),
+                    "max_displacement": shown(units, Quantity::Length, p.max_displacement),
+                    "seconds": p.seconds,
+                })
+            })
+            .collect();
+        json!({
+            "target_reached": a.reached_target(),
+            "maximum_stress_is_reliable": !a.maximum_is_unreliable(),
+            "messages": a.messages(units),
+            "passes": passes,
+        })
+    });
     json!({
         "study": {"id": study.0, "name": name},
+        "adaptive": adaptive,
         "mesh": {
             "element": mesh.element_name(),
             "elements": mesh.element_count(),

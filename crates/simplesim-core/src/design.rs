@@ -154,6 +154,12 @@ pub struct DesignRow {
     /// Whether the run passed (the runner decides, e.g. factor of safety at least 1).
     #[serde(default)]
     pub pass: Option<bool>,
+    /// The largest stress is at a sharp corner, where it does not settle, so that stress,
+    /// the factor of safety and the pass are not reliable
+    /// ([`crate::adaptive::AdaptiveOutcome::maximum_is_unreliable`]). File format 9; left
+    /// out of the file when not set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stress_unreliable: bool,
     /// Fingerprint (`run::study_inputs_hash`) of the BASE study's inputs, hashed on the
     /// user's project before the varied value was applied to the scratch copy. A table
     /// whose rows differ from the study's current fingerprint, or have none (file format
@@ -172,6 +178,7 @@ impl DesignRow {
             max_displacement: None,
             min_factor_of_safety: None,
             pass: None,
+            stress_unreliable: false,
             inputs_hash: None,
         }
     }
@@ -192,6 +199,19 @@ pub struct DesignStudy {
     pub values: DesignValues,
     /// One row per value, in the order of [`expand`].
     pub table: Vec<DesignRow>,
+    /// Use adaptive meshing in each run, when the study uses it (file format version 9;
+    /// on unless turned off, and left out of the file while on). Off: each run uses the
+    /// study's starting mesh.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub adaptive_in_each_run: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(on: &bool) -> bool {
+    *on
 }
 
 /// The values of a design study, in run order. A range gives `steps` evenly spaced
@@ -342,6 +362,11 @@ pub fn apply(project: &mut Project, ds: &DesignStudy, value: &DesignValue) -> Re
         .study(ds.study)
         .ok_or_else(|| format!("Design study '{}': its study is gone.", ds.name))?
         .clone();
+    if !ds.adaptive_in_each_run
+        && let Some(c) = project.mesh_cell_mut(study.mesh_cell)
+    {
+        c.settings.adaptive = None;
+    }
     let number = |v: &DesignValue| match v {
         DesignValue::Number { value } => Ok(*value),
         DesignValue::Material { .. } => {

@@ -564,10 +564,29 @@ pub fn describe_command(
                     plural(y.controls.len(), "local refinement", "local refinements")
                 ));
             }
+            if x.adaptive != y.adaptive {
+                parts.push(adaptive_text(y.adaptive.as_ref()));
+            }
             if parts.is_empty() {
                 parts.push("other mesh values".into());
             }
             format!("Mesh settings of study '{}': {}", b.name, parts.join(", "))
+        }
+        Command::SetAdaptiveMeshing { study, adaptive } => {
+            let element = |p: &Project| {
+                let s = p.study(*study)?;
+                Some(p.mesh_cell(s.mesh_cell)?.settings.element)
+            };
+            let also = if element(before) != element(after) {
+                ", high-quality elements"
+            } else {
+                ""
+            };
+            format!(
+                "Mesh settings of study {}: {}{also}",
+                study_name(after, *study),
+                adaptive_text(adaptive.as_ref())
+            )
         }
         Command::SetSolverSettings { study, .. } => {
             let (Some(a), Some(b)) = (before.study(*study), after.study(*study)) else {
@@ -610,6 +629,19 @@ pub fn describe_command(
             study_name(before, *study)
         ),
         _ => outcome.description.clone(),
+    }
+}
+
+/// "adaptive meshing on (target error 5 %, at most 5 passes and 300000 nodes)".
+fn adaptive_text(a: Option<&crate::model::AdaptiveSettings>) -> String {
+    match a {
+        None => "adaptive meshing off".into(),
+        Some(a) => format!(
+            "adaptive meshing on (target error {} %, at most {} and {} nodes)",
+            a.target_percent,
+            plural(a.max_passes as usize, "pass", "passes"),
+            a.max_nodes
+        ),
     }
 }
 

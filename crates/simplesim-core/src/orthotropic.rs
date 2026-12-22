@@ -218,9 +218,7 @@ pub fn resolve_orientation(
             let face =
                 face.ok_or_else(|| "Pick a flat face to set the material direction.".to_string())?;
             let f = p
-                .faces
-                .iter()
-                .find(|f| f.id == face)
+                .find_face(face)
                 .ok_or_else(|| format!("There is no face {} on part '{}'.", face.0, p.name))?;
             let normal = f
                 .normal
@@ -301,7 +299,7 @@ pub(crate) fn orientation_problems(
             Some(p) => {
                 if let Some(f) = face
                     && !p.faces.is_empty()
-                    && !p.faces.iter().any(|x| x.id == *f)
+                    && p.find_face(*f).is_none()
                 {
                     out.push(format!(
                         "Material cell '{cell}' takes its material direction from face {}, \

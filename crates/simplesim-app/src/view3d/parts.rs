@@ -2,15 +2,17 @@
 //!
 //! The project file stores each part's STEP file, not its drawing. When a part appears
 //! (a project is opened, or a part is added or restored by undo) its STEP bytes are read
-//! again with `simplesim_mesh::import_cad` and the resulting display mesh is kept here,
-//! beside the document, never inside the project.
+//! again with `simplesim_mesh::split::import_part`, so divided faces are drawn and picked
+//! as their pieces, and the resulting display mesh is kept here, beside the document,
+//! never inside the project.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{PartId, Project, Study};
+use simplesim_core::split::PartDivision;
+use simplesim_core::{Part, PartId, Project, Study};
 
 use super::scene::PartDisplay;
 
@@ -25,12 +27,38 @@ pub enum PartState {
     Failed(String),
 }
 
-struct Entry {
+/// What a part's drawing depends on: its CAD file and how split lines divide its faces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnFrom {
     sha256: String,
+    division: Option<Arc<PartDivision>>,
+}
+
+impl DrawnFrom {
+    /// The state of `part` now.
+    pub fn of(part: &Part) -> Self {
+        Self {
+            sha256: part.step.sha256.clone(),
+            division: part.division.clone(),
+        }
+    }
+
+    /// True while the drawing still fits `part`.
+    pub fn fits(&self, part: &Part) -> bool {
+        let same_division = match (&self.division, &part.division) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.sha256 == part.step.sha256 && same_division
+    }
+}
+
+struct Entry {
+    from: DrawnFrom,
     state: PartState,
 }
 
-type Finished = (PartId, String, Result<Arc<DisplayMesh>, String>);
+type Finished = (PartId, DrawnFrom, Result<Arc<DisplayMesh>, String>);
 
 /// The display meshes of all parts of the open project.
 pub struct PartDisplays {
@@ -64,7 +92,8 @@ impl PartDisplays {
         }
     }
 
-    /// Starts reading every part that has no display mesh yet (or whose file changed) and
+    /// Starts reading every part that has no display mesh yet (or whose file or split
+    /// lines changed) and
     /// forgets parts that are gone. Call every frame; it only does work when needed.
     /// `ctx` is woken when a part finishes.
     pub fn sync(&mut self, project: &Project, ctx: &egui::Context) {
@@ -74,7 +103,7 @@ impl PartDisplays {
             let current = self
                 .entries
                 .get(&part.id)
-                .is_some_and(|e| e.sha256 == part.step.sha256);
+                .is_some_and(|e| e.from.fits(part));
             if current {
                 continue;
             }
@@ -86,17 +115,16 @@ impl PartDisplays {
             } else {
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
-                let (id, sha) = (part.id, part.step.sha256.clone());
-                let (name, bytes) = (part.step.file_name.clone(), Arc::clone(&part.step.bytes));
+                let (id, from, copy) = (part.id, DrawnFrom::of(part), part.clone());
                 let spawned = std::thread::Builder::new()
                     .name("part-display".into())
                     .spawn(move || {
-                        let result = simplesim_mesh::import_cad(&name, &bytes)
+                        let result = simplesim_mesh::split::import_part(&copy)
                             .map(|p| Arc::new(p.display))
                             .map_err(|e| {
                                 format!("The part could not be read for the 3D view. {e}")
                             });
-                        let _ = tx.send((id, sha, result));
+                        let _ = tx.send((id, from, result));
                         ctx.request_repaint();
                     });
                 match spawned {
@@ -107,7 +135,7 @@ impl PartDisplays {
             self.entries.insert(
                 part.id,
                 Entry {
-                    sha256: part.step.sha256.clone(),
+                    from: DrawnFrom::of(part),
                     state,
                 },
             );
@@ -117,10 +145,10 @@ impl PartDisplays {
     /// Takes finished background work. Returns true if anything changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        while let Ok((id, sha, result)) = self.rx.try_recv() {
+        while let Ok((id, from, result)) = self.rx.try_recv() {
             if let Some(entry) = self.entries.get_mut(&id) {
-                // Ignore an answer for a file that has since been replaced.
-                if entry.sha256 == sha {
+                // Ignore an answer for a file or split that has since been replaced.
+                if entry.from == from {
                     entry.state = match result {
                         Ok(mesh) => PartState::Ready(Arc::new(PartDisplay::new(mesh))),
                         Err(message) => PartState::Failed(message),
@@ -151,7 +179,7 @@ impl PartDisplays {
             self.entries.insert(
                 id,
                 Entry {
-                    sha256: part.step.sha256.clone(),
+                    from: DrawnFrom::of(part),
                     state: PartState::Ready(Arc::new(PartDisplay::new(mesh))),
                 },
             );

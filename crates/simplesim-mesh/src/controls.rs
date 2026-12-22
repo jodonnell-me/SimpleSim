@@ -22,6 +22,7 @@
 //! size is made as fine as that allows and a note says so; a control that is not finer
 //! than the overall size has no effect and a note says so.
 
+use simplesim_core::adaptive::SizeField;
 use simplesim_core::{EdgeId, FaceId, MeshControl, MeshRegion, MeshSettings, PartId, Target};
 
 use crate::MeshError;
@@ -29,8 +30,12 @@ use crate::session::Session;
 
 /// What the controls may refer to.
 pub(crate) enum Scope {
-    /// A 3D part: its id and the Gmsh surface tags (a face's id is its tag).
-    Volume { part: PartId, surfaces: Vec<i32> },
+    /// A 3D part: its id and its faces' ids with their Gmsh surface tags (one tag each,
+    /// except for a piece of a split round face).
+    Volume {
+        part: PartId,
+        surfaces: Vec<(FaceId, Vec<i32>)>,
+    },
     /// A 2D section: its id and its edges' ids with their Gmsh curve tags.
     Section {
         section: simplesim_core::SectionId,
@@ -53,6 +58,80 @@ pub(crate) fn effective_min_size(settings: &MeshSettings, size: f64) -> f64 {
         .map(|c| c.size)
         .filter(|s| *s > 0.0 && s.is_finite())
         .fold(base, f64::min)
+}
+
+/// The overall size limits of a mesh with an adaptive size field (or without: `size` and
+/// `min_size` unchanged): the largest size is `size` times the field's `coarsest`, and the
+/// smallest is lowered to the field's own smallest size, so the default limit (a tenth of
+/// the overall size) never holds the refinement back. A `min_size` typed by the user is
+/// kept.
+pub(crate) fn sizes_with_field(
+    settings: &MeshSettings,
+    size: f64,
+    field: Option<&SizeField>,
+) -> (f64, f64) {
+    let min_size = effective_min_size(settings, size);
+    let Some(f) = field else {
+        return (size, min_size);
+    };
+    let largest = size * f.coarsest.max(1.0);
+    if settings.min_size.is_some() {
+        return (largest, min_size);
+    }
+    let corners = f
+        .mesh
+        .tets
+        .iter()
+        .flatten()
+        .chain(f.mesh.tris.iter().flatten());
+    let smallest = corners
+        .filter_map(|&n| f.node_size.get(n).copied())
+        .filter(|h| *h > 0.0 && h.is_finite())
+        .fold(min_size, f64::min);
+    (largest, smallest)
+}
+
+/// The adaptive sizes as a Gmsh field: a view of the mesh of the pass before with the
+/// wanted size at its corner nodes, read by a `PostView` field (linear inside each
+/// element; a point just outside the straight-sided elements, on a curved surface, takes
+/// the closest node's value).
+pub(crate) fn add_size_field(s: &mut Session, field: &SizeField) -> Result<f64, MeshError> {
+    let mesh = &field.mesh;
+    let wrong = || MeshError::Gmsh("the element sizes do not belong to their mesh".into());
+    if field.node_size.len() != mesh.nodes.len() {
+        return Err(wrong());
+    }
+    let (corners, count) = if mesh.is_2d() {
+        (3, mesh.tris.len())
+    } else {
+        (4, mesh.tets.len())
+    };
+    let mut data = Vec::with_capacity(count * corners * 4);
+    let mut add = |ids: &[usize]| -> Result<(), MeshError> {
+        for axis in 0..3 {
+            for &n in ids {
+                data.push(mesh.nodes.get(n).ok_or_else(wrong)?[axis]);
+            }
+        }
+        for &n in ids {
+            let h = *field.node_size.get(n).ok_or_else(wrong)?;
+            if !(h > 0.0 && h.is_finite()) {
+                return Err(wrong());
+            }
+            data.push(h);
+        }
+        Ok(())
+    };
+    if corners == 3 {
+        mesh.tris.iter().try_for_each(|t| add(t))?;
+    } else {
+        mesh.tets.iter().try_for_each(|t| add(t))?;
+    }
+    let view = s.view_of_simplices("adaptive sizes", corners, count, &data)?;
+    let f = s.field_add("PostView")?;
+    s.field_set_number(f, "ViewTag", f64::from(view))?;
+    s.field_set_number(f, "UseClosest", 1.0)?;
+    Ok(f64::from(f))
 }
 
 /// Add one size field per control and return their tags (for [`set_background`]).
@@ -151,14 +230,14 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
                 )));
             }
             let mut tags = Vec::with_capacity(faces.len());
-            for FaceId(f) in faces {
-                let tag = i32::try_from(*f).unwrap_or(-1);
-                if !surfaces.contains(&tag) {
+            for f in faces {
+                let Some((_, list)) = surfaces.iter().find(|(id, _)| id == f) else {
                     return Err(MeshError::Input(format!(
-                        "{label} uses face {f}, which is not on this part."
+                        "{label} uses face {}, which is not on this part.",
+                        f.0
                     )));
-                }
-                tags.push(tag);
+                };
+                tags.extend(list);
             }
             Ok((2, tags))
         }

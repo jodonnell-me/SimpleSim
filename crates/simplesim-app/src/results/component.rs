@@ -211,6 +211,7 @@ mod tests {
     fn results() -> RunResults {
         RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

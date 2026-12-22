@@ -50,6 +50,8 @@ fn plate_with_hole() -> Part {
         },
         faces: Arc::new(imported.faces),
         edges: Arc::new(imported.edges),
+        division: None,
+        split_lines: Vec::new(),
     }
 }
 
@@ -367,6 +369,8 @@ fn plate_section(part: &Part) -> Section {
         axes: xy_axes(),
         axis: None,
         edges: Arc::new(shape.edges),
+        division: None,
+        split_points: Vec::new(),
     }
 }
 

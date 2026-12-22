@@ -604,6 +604,18 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
                     None => "done".into(),
                 },
             };
+            let star = |t: String| {
+                if row.stress_unreliable {
+                    format!("{t} *")
+                } else {
+                    t
+                }
+            };
+            let result = if row.stress_unreliable {
+                format!("{result} *")
+            } else {
+                result
+            };
             let result = if stale && row.state == RowState::Done {
                 format!("{result} (out of date)")
             } else {
@@ -611,13 +623,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
             };
             vec![
                 value_text(row),
-                optional(row.max_von_mises, &|v| {
+                star(optional(row.max_von_mises, &|v| {
                     units.to_display(Quantity::Stress, v)
-                }),
+                })),
                 optional(row.max_displacement, &|v| {
                     units.to_display(Quantity::Length, v)
                 }),
-                optional(row.min_factor_of_safety, &|v| v),
+                star(optional(row.min_factor_of_safety, &|v| v)),
                 result,
             ]
         })
@@ -637,6 +649,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
         ],
         rows,
     });
+    let unreliable = d.table.iter().any(|r| r.stress_unreliable);
+    if unreliable {
+        blocks.push(Block::Text(format!(
+            "* {}.",
+            simplesim_core::design_table::STRESS_UNRELIABLE
+        )));
+    }
     // The graph needs numbers on the horizontal axis (not materials).
     let points: Vec<(f64, f64)> = d
         .table
@@ -652,8 +671,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
     if points.len() >= 2 {
         blocks.push(Block::Chart {
             title: format!(
-                "Largest von Mises stress ({su}) for each value{}",
-                if stale { " (out of date)" } else { "" }
+                "Largest von Mises stress ({su}) for each value{}{}",
+                if stale { " (out of date)" } else { "" },
+                if unreliable {
+                    format!(" {}", crate::convergence::UNRELIABLE_MARK)
+                } else {
+                    String::new()
+                }
             ),
             x_label: value_title,
             y_label: format!("Von Mises ({su})"),

@@ -1101,7 +1101,7 @@ fn format7_lines(project: &Project) -> String {
                     RowState::Done => {
                         let o = |v: Option<f64>| v.map_or_else(|| "-".to_string(), num);
                         format!(
-                            "max von Mises {} MPa, max displacement {} mm, min factor of safety {}{}",
+                            "max von Mises {} MPa, max displacement {} mm, min factor of safety {}{}{}",
                             o(r.max_von_mises),
                             o(r.max_displacement),
                             o(r.min_factor_of_safety),
@@ -1109,6 +1109,11 @@ fn format7_lines(project: &Project) -> String {
                                 Some(true) => ", pass",
                                 Some(false) => ", fail",
                                 None => "",
+                            },
+                            if r.stress_unreliable {
+                                format!(" ({})", simplesim_core::design_table::STRESS_UNRELIABLE)
+                            } else {
+                                String::new()
                             }
                         )
                     }

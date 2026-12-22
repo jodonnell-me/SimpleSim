@@ -2,7 +2,7 @@
 
 All notable user-visible changes. Newest first.
 
-## v0.9.3 — better meshes, loads on part of a face (in progress)
+## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be
   divided by a plane cut (flat and round faces), a circle, a line between two points or an
   offset from an edge (flat faces), and an edge of a 2D shape by a point at a distance or at
@@ -19,7 +19,7 @@ All notable user-visible changes. Newest first.
   and MCP tools add, change, delete and list splits and set adaptive meshing and the design
   study's switch; you give only the split, the pieces are worked out. In the Agent tab a split
   is a suggestion that waits for Apply.
-- **Adaptive meshing in the window (#331).** A tick box "Adaptive meshing" in the Mesh editor
+- **Adaptive meshing in the window (#331).** A tick box "Improve the mesh automatically" in the Mesh editor
   (limits in Advanced mode); progress shows the pass number; a warning and a mark on the model
   wherever a sharp corner makes the maximum stress unreliable, also in the PDF report; a
   "Convergence" group with a graph and a table of the passes; a switch in the design study.
@@ -45,8 +45,7 @@ All notable user-visible changes. Newest first.
   inside corners and the borders of fixtures, where the stress never settles, are found,
   named and left out of the target; the maximum is still shown and marked as not reliable, and
   so is the row of a design study (in its CSV and in the command line and MCP table).
-  The command line and MCP show the passes and these messages; the settings, graph and marks
-  in the window come next. Studies with adaptive meshing do not re-run automatically. With
+  The command line and MCP show the passes and these messages (the window: #331). Studies with adaptive meshing do not re-run automatically. With
   adaptive meshing off, results are exactly as before.
 - **MCP `run_study` and `simplesim-cli export` now also run 2D studies (#328).**
 - **Project files are now format 9 (#326).** They can hold split lines (a face divided into

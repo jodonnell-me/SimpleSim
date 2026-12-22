@@ -151,14 +151,14 @@ milestone "0.9.2".
 - [x] 7. [M] PDF report: new library krilla (MIT OR Apache-2.0, owner OK 2026-12-20); title
       page with optional logo; set-up, mesh, chosen results, checks, design study, notes
 
-### 0.9.3 — Better meshes, loads on part of a face
+### 0.9.3 — Better meshes, loads on part of a face (done, version 0.9.3)
 Details decided by the owner on 2026-12-21 (`docs/UI.md`, "0.9.3 — owner decisions
 2026-12-21"); GitHub milestone "0.9.3".
-- [ ] 1. [M] Adaptive meshing with a convergence graph (uses the 0.9.2 error estimate): 3D and
+- [x] 1. [M] Adaptive meshing with a convergence graph (uses the 0.9.2 error estimate): 3D and
       2D; target error, pass and size limits; sharp corners found, marked and left out
-- [ ] 2. [M] Split lines: a load or fixture on part of a face (plane cut, circle, line between
+- [x] 2. [M] Split lines: a load or fixture on part of a face (plane cut, circle, line between
       two points, offset from an edge; a point on a 2D edge)
-- [ ] 3. [S] Small open points: error estimate on coarse meshes, local systems in the 2D
+- [x] 3. [S] Small open points: error estimate on coarse meshes, local systems in the 2D
       editors, component plots in the Plot menu and the PDF report
 
 ### 0.9.4 — Assemblies

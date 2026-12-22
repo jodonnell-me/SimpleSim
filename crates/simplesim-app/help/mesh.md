@@ -24,7 +24,11 @@ If you have local sizes in Simple mode, the editor says how many are set and tha
 
 In Advanced mode, open the Mesh editor. Choose **Element**, then **High quality**. Click **OK**, then click **Run**.
 
-In Simple mode, there is a shortcut. After a draft run, the **Results** tab shows "Draft mesh – approximate". Click **Re-run at high quality** there. SimpleSim switches the study to high quality elements and runs again. It is one undo step.
+In Simple mode, after a draft run, click **Re-run at high quality** in the **Results** tab. It is one undo step.
+
+## Improve the mesh automatically
+
+See [Adaptive meshing](adaptive).
 
 ## Good to know
 

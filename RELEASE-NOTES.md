@@ -1,4 +1,4 @@
-# SimpleSim 0.9.2 (test release)
+# SimpleSim 0.9.3 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -19,6 +19,7 @@ is at the end of these notes.
   formula of the position. Torque, bearing load and remote load work on 3D parts only.
 - Make your own coordinate systems, for load and fixture directions and for results.
 - Group faces into face groups.
+- Split a face, so that a load or a fixture can act on a part of it.
 - Measure areas, lengths, angles, volume and mass.
 - Cut the part with a section view, to see inside it.
 - Simple mode shows the common tools. Advanced mode shows all of them.
@@ -28,6 +29,7 @@ is at the end of these notes.
 - SimpleSim makes the mesh for you. Choose **Draft** (fast) or **High quality**.
 - Change the overall size with the size slider.
 - Make the elements smaller in one area with a local mesh control.
+- Let SimpleSim improve the mesh by itself (adaptive meshing), with a convergence graph.
 - A mesh quality plot shows how good the elements are.
 
 ### Run
@@ -83,6 +85,48 @@ is at the end of these notes.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.3
+
+Better meshes, and loads on a part of a face.
+
+- **Adaptive meshing.** In the Mesh editor, tick **Improve the mesh automatically**.
+  SimpleSim runs, makes the mesh finer where the estimated error is large, and runs again,
+  until the estimated overall error is 5 %, or 5 passes, or 300 000 nodes. Advanced mode can
+  change all three. The elements change to high quality. It works in 3D and in 2D. These
+  studies do not run again by themselves after a change.
+- **Sharp corners.** At a perfectly sharp inside corner the stress never settles. SimpleSim
+  then says that the maximum stress and the factor of safety are not reliable, marks the place
+  on the model and in the PDF report, and leaves that small area out of the target. Model the
+  rounding of the real part to get a value you can use.
+- **Convergence graph** (Advanced mode, Results tab, and in the PDF report): maximum stress,
+  maximum displacement and estimated error for each pass, with a table.
+- **Split lines.** Divide a face with a plane cut, a circle, a line between two points or an
+  offset from an edge; in 2D, divide an edge at a point. Then put a load or a fixture on one
+  piece. The shape of the part does not change.
+- **Coordinate systems in the 2D editors**, and component plots in the Plot menu and the PDF
+  report.
+- **Command line and AI.** Both can make splits, turn adaptive meshing on and read the passes.
+- **Fixed:** in an axisymmetric study, an "axial" movement typed in the window was saved as a
+  movement in Y, so it did not hold the part. Open such a support, tick axial again and click
+  OK. Every run of such a study now says so.
+- **Project files:** projects saved by 0.9.3 use file version 9. 0.9.2 and older projects
+  open as before. 0.9.2 cannot open a project saved by 0.9.3.
+
+### Accuracy in 0.9.3
+
+With adaptive meshing off and nothing split, the stresses and displacements are the same as
+in 0.9.2. The percentage of the error estimate may change a little on high-quality meshes.
+Details are in `docs/BENCHMARKS.md`.
+
+- **Split lines:** the supports carry the load on a piece as pressure times area. It is exact
+  to better than 1e-12 for straight borders, and 0.011 % for a circle.
+- **Adaptive meshing**, thick cylinder under pressure: 0.173 % error with 4 153 nodes, where
+  an even mesh of 23 844 nodes has 0.963 %. Thick ball: 0.872 % with 17 538 nodes, where an
+  even mesh of 30 921 nodes has 7.18 %.
+- **The target is for the whole part.** A small rounding can still have a large error at its
+  peak when the target is met (0.5 mm rounding: 11 % at the peak, 0.3 % overall). The error at
+  the highest stress is shown for this reason.
 
 ## What is new in 0.9.2
 
@@ -216,10 +260,8 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.2 is below. The order can change after your comments.
+The plan after 0.9.3 is below. The order can change after your comments.
 
-- **0.9.3:** adaptive meshing, with a convergence graph. Split lines, for a load or a
-  fixture on part of a face.
 - **0.9.4:** assemblies. Parts bonded together. Connectors: bolts, pins, springs, welds and
   rigid links.
 - **0.9.5:** submodelling, which models one area finely.
@@ -250,8 +292,9 @@ The plan after 0.9.2 is below. The order can change after your comments.
   fails, the waiting run is lost.
 - **Restored projects** show "Untitled*" in the title bar.
 - **AI setup steps** are not yet checked against the current Claude instructions.
-- **Coordinate systems in 2D:** the 2D edge editors cannot pick a coordinate system yet.
-  The plot of components in a coordinate system is in the Results tab only.
+- **Sharp corners** are not looked for at the borders of loads, at borders between two
+  sliding faces, or on the axis of an axisymmetric shape.
+- **Splits** are removed when you import a changed CAD file.
 - **Error estimate** is a guide. On very coarse high-quality meshes it can show a larger
   error than the true one. On a part only one element thick it can show a smaller one.
 - **PDF report from the command line or the AI** has pictures only when the SimpleSim
@@ -263,6 +306,6 @@ The plan after 0.9.2 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.2.
+4. Write the version: 0.9.3.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

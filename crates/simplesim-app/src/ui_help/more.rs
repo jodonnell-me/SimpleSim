@@ -227,12 +227,12 @@ pub const TABLE: &[UiInfo] = &[
     e(
         EDITOR_SPLIT_THIS,
         "Divide it first. What you have typed here is kept.",
-        None,
+        Some("split-lines"),
     ),
     e(
         TREE_SPLIT_PART,
         "Divide a face or edge, so that a load or fixture can act on a piece.",
-        None,
+        Some("split-lines"),
     ),
     e(
         EDITOR_THROUGH_AXIS,
@@ -263,22 +263,22 @@ pub const TABLE: &[UiInfo] = &[
         EDITOR_MESH_ADAPTIVE,
         "Runs the study, makes the mesh finer where the estimated error is large, and runs \
          again until the target is reached.",
-        Some("mesh"),
+        Some("adaptive"),
     ),
     e(
         EDITOR_MESH_TARGET,
         "Stop when the estimated error of the whole model is at most this.",
-        Some("mesh"),
+        Some("adaptive"),
     ),
     e(
         EDITOR_MESH_PASSES,
         "The most runs. The first run counts as a pass.",
-        Some("mesh"),
+        Some("adaptive"),
     ),
     e(
         EDITOR_MESH_NODES,
         "The finest mesh allowed. 300 000 nodes need about 9 GB of memory.",
-        Some("mesh"),
+        Some("adaptive"),
     ),
     e(
         FACE_HIDE,

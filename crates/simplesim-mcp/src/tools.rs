@@ -2040,7 +2040,7 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         json!({
             "target_reached": a.reached_target(),
             "maximum_stress_is_reliable": !a.maximum_is_unreliable(),
-            "stop_reason": a.stop_text(),
+            "stop_reason": a.stop_text(units),
             "sharp_corners": a.sharp_corners.iter().map(|c| json!({
                 "message": c.message(units),
                 "position_mm": {"x": c.position[0], "y": c.position[1], "z": c.position[2]},

@@ -12,6 +12,11 @@ use super::form::{self, Form, ValueMode};
 use super::graph;
 use crate::app::SimpleSimApp;
 
+/// The line under a table that has a starred row.
+pub fn unreliable_footnote() -> String {
+    format!("* {}.", simplesim_core::design_table::STRESS_UNRELIABLE)
+}
+
 /// Name of the window.
 pub const TITLE: &str = "Design study";
 /// The label of the adaptive meshing switch.
@@ -442,13 +447,21 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 text(ui, value_text(&project, ds, &row.value, units));
                 let cell =
                     |c: DesignColumn| c.display(row, units).map_or("-".to_string(), short_text);
-                text(ui, cell(DesignColumn::MaxVonMises));
+                // A star marks a stress (and what follows from it) that is not reliable.
+                let star = |t: String| {
+                    if row.stress_unreliable {
+                        format!("{t} *")
+                    } else {
+                        t
+                    }
+                };
+                text(ui, star(cell(DesignColumn::MaxVonMises)));
                 text(ui, cell(DesignColumn::MaxDisplacement));
-                text(ui, cell(DesignColumn::MinFactorOfSafety));
+                text(ui, star(cell(DesignColumn::MinFactorOfSafety)));
                 match &row.state {
                     RowState::Done => {
                         let t = pass_text(row);
-                        let t = if t.is_empty() { "-" } else { t };
+                        let t = star((if t.is_empty() { "-" } else { t }).to_owned());
                         if stale {
                             ui.weak(t);
                         } else {
@@ -474,6 +487,12 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 ui.end_row();
             }
         });
+    if ds.table.iter().any(|r| r.stress_unreliable) {
+        ui.colored_label(
+            crate::layout::attention_color(app.settings.dark),
+            unreliable_footnote(),
+        );
+    }
     if let Some(i) = show_row {
         app.show_design_row(id, i);
     }

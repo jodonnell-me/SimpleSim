@@ -10,7 +10,9 @@ rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# float_roundtrip: a saved number must open as exactly the same number (fingerprints of
+# studies and joints depend on it).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
 sha2.workspace = true
 zip.workspace = true

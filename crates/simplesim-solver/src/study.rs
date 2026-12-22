@@ -41,6 +41,10 @@ pub enum RunError {
     /// A fixture, load or mesh control is on faces of a part the study does not analyse.
     #[error("{0}")]
     WrongPart(String),
+    /// A part is not held, two parts overlap, the joints are out of date, or a connector
+    /// cannot be used ([`simplesim_core::assembly::run_problems`]). Holds the full message.
+    #[error("{0}")]
+    Assembly(String),
     /// The mesher failed.
     #[error("The part could not be meshed: {0}")]
     Mesh(String),
@@ -223,12 +227,8 @@ fn run_with(
         .part
         .and_then(|p| project.part(p))
         .ok_or(RunError::NoPart)?;
-    let material_cell = project
-        .material_cell(s.material_cell)
-        .ok_or(RunError::NoStudy)?;
-    let material = material_cell
-        .material
-        .and_then(|m| project.material(m))
+    let (material, orientation) = project
+        .part_material(s, part.id)
         .ok_or(RunError::NoMaterial)?;
     let mesh_cell = project.mesh_cell(s.mesh_cell).ok_or(RunError::NoStudy)?;
     let fixtures = &project
@@ -255,6 +255,16 @@ fn run_with(
         .next()
     {
         return Err(RunError::WrongPart(problem));
+    }
+    let problems = simplesim_core::assembly::run_problems(project, study);
+    if !problems.is_empty() {
+        return Err(RunError::Assembly(problems.join(" ")));
+    }
+    if s.is_assembly() || s.assembly.connectors.iter().any(|c| !c.suppressed) {
+        return Err(RunError::Assembly(
+            "A study with several parts or with connectors cannot be run yet in this version."
+                .into(),
+        ));
     }
     let inputs_hash = simplesim_core::timing::time("run: fingerprint of the inputs", || {
         study_inputs_hash(project, study)
@@ -298,7 +308,7 @@ fn run_with(
     let input = SolveInput {
         mesh: &mesh,
         material,
-        material_orientation: Some(&material_cell.orientation),
+        material_orientation: Some(orientation),
         fixtures,
         loads,
         face_groups: &project.face_groups,

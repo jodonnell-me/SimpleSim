@@ -2,6 +2,11 @@
 
 All notable user-visible changes. Newest first.
 
+## v0.9.4 — assemblies (in progress)
+- **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
+  joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
+  before, and their results stay valid. Projects saved by this version do not open in 0.9.3.
+
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be
   divided by a plane cut (flat and round faces), a circle, a line between two points or an

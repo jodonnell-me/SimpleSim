@@ -44,6 +44,9 @@ pub fn reimport_sections(
         return out;
     };
     let new_part = Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: old.id,
         name: old.name.clone(),
         step: step.clone(),

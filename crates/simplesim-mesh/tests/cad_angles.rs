@@ -29,6 +29,9 @@ fn part_from(solid: &Solid) -> Part {
     let bytes = build_step(solid).expect("build");
     let imported = import_cad("p.step", &bytes).expect("import");
     Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: PartId(1),
         name: "p".into(),
         step: StepFile {

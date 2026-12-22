@@ -24,6 +24,9 @@ fn part_of(solid: &Solid) -> Part {
     let bytes = build_step(solid).unwrap();
     let imported = import_cad("part.step", &bytes).unwrap();
     Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: PartId(1),
         name: "Test".into(),
         step: StepFile::new("part.step", bytes),

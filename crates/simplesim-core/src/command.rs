@@ -557,6 +557,135 @@ pub enum Command {
         /// The section with the split points that are left.
         divided: crate::split::DividedSection,
     },
+    /// Adds solid bodies of one CAD file as parts, one part each, at their place in the
+    /// file, and those parts to the given 3D studies (after the parts they have). The parts
+    /// share the file. `step.bytes` is not serialized (as for `AddPart`).
+    AddBodies {
+        /// The embedded CAD file.
+        step: StepFile,
+        /// The bodies to add.
+        bodies: Vec<crate::bodies::NewBody>,
+        /// 3D studies that get the new parts (may be empty).
+        #[serde(default)]
+        studies: Vec<StudyId>,
+    },
+    /// Replaces a CAD file with several bodies by a newer version, as one undo step. Each
+    /// part found again follows the rules of `ReplacePartGeometry` and keeps its name, place
+    /// and material. A part whose body is gone leaves its 3D studies and stays in the
+    /// project; every item on it is kept and "needs faces". New bodies become parts of
+    /// `studies`. `crate::bodies::plan` lists all of it beforehand.
+    ReplaceBodies {
+        /// The new CAD file.
+        step: StepFile,
+        /// Every part made from the old file.
+        parts: Vec<crate::bodies::BodyReplacement>,
+        /// Bodies that become new parts.
+        #[serde(default)]
+        added: Vec<crate::bodies::NewBody>,
+        /// 3D studies that get the new parts.
+        #[serde(default)]
+        studies: Vec<StudyId>,
+        /// New edges for 2D sections of the parts, as in `ReplacePartGeometry`.
+        #[serde(default)]
+        sections: Vec<SectionEdges>,
+    },
+    /// Moves and turns a part to `placement` (measured from its place in the CAD file, not
+    /// from where it is now); `None` puts it back. Coordinate systems, spin axes and
+    /// material directions picked on the part follow it; typed values do not. Refused for a
+    /// part with split lines or 2D sections.
+    SetPartPlacement {
+        /// The part.
+        part: PartId,
+        /// The new place.
+        placement: Option<crate::placement::Placement>,
+    },
+    /// Sets all the parts of a study, the first one first. Several parts need a 3D study
+    /// without split lines on its parts and without design studies.
+    SetStudyParts {
+        /// The study.
+        study: StudyId,
+        /// The parts.
+        parts: Vec<PartId>,
+    },
+    /// Gives one part of a study its own material, or (`None`) the study's again. Stored in
+    /// the study's material cell, so studies that share the cell share it.
+    SetPartMaterial {
+        /// The study.
+        study: StudyId,
+        /// The part.
+        part: PartId,
+        /// Its material.
+        material: Option<MaterialId>,
+        /// Its material directions; `None`: as they were, or the default ones.
+        #[serde(default)]
+        orientation: Option<OrientationSource>,
+    },
+    /// Sets the gap that counts as touching for a study (mm); `None`: the default
+    /// (`crate::assembly::default_gap_limit`).
+    SetGapLimit {
+        /// The study.
+        study: StudyId,
+        /// The gap.
+        gap_limit: Option<f64>,
+    },
+    /// Brings the automatic joints of a study up to date with a search made by the front
+    /// end (`simplesim_mesh::joints`). See `crate::assembly` for what is kept.
+    SetFoundJoints {
+        /// The study.
+        study: StudyId,
+        /// What was found.
+        found: crate::assembly::FoundJoints,
+    },
+    /// Adds a joint with picked faces.
+    AddJoint {
+        /// The study.
+        study: StudyId,
+        /// Name; empty: named after the parts.
+        name: String,
+        /// Faces of one part ([`Target::Faces`]).
+        a: Target,
+        /// Faces of another part.
+        b: Target,
+        /// How it holds.
+        kind: crate::assembly::JointKind,
+        /// Its own gap that counts as touching (mm).
+        #[serde(default)]
+        gap_limit: Option<f64>,
+    },
+    /// Changes a joint. An automatic joint whose faces are changed becomes one made by hand.
+    UpdateJoint {
+        /// The joint.
+        id: JointId,
+        /// Name.
+        name: String,
+        /// Faces of one part.
+        a: Target,
+        /// Faces of another part.
+        b: Target,
+        /// How it holds.
+        kind: crate::assembly::JointKind,
+        /// Its own gap that counts as touching (mm).
+        #[serde(default)]
+        gap_limit: Option<f64>,
+    },
+    /// Adds a connector to a 3D study.
+    AddConnector {
+        /// The study.
+        study: StudyId,
+        /// Name.
+        name: String,
+        /// What it is.
+        kind: crate::assembly::ConnectorKind,
+    },
+    /// Changes a connector.
+    UpdateConnector {
+        /// The connector.
+        id: ConnectorId,
+        /// Name.
+        name: String,
+        /// What it is.
+        kind: crate::assembly::ConnectorKind,
+    },
     /// Replaces the report settings (title page texts, notes, plots).
     SetReportSettings {
         /// The new settings.
@@ -702,6 +831,30 @@ impl Command {
             Self::DeleteSplitLine { id, .. } | Self::DeleteSplitPoint { id, .. } => {
                 format!("Delete {}", l(id.0))
             }
+            Self::AddBodies { bodies, .. } => match bodies.as_slice() {
+                [one] => format!("Add part '{}'", one.name),
+                many => format!("Add {} parts", many.len()),
+            },
+            Self::ReplaceBodies { step, .. } => {
+                format!("Replace the CAD file by '{}'", step.file_name)
+            }
+            Self::SetPartPlacement { part, placement } => match placement {
+                Some(_) => format!("Move {}", l(part.0)),
+                None => format!("Put {} back at its CAD position", l(part.0)),
+            },
+            Self::SetStudyParts { study, .. } => format!("Change the parts of {}", l(study.0)),
+            Self::SetPartMaterial { part, .. } => {
+                format!("Change the material of {}", l(part.0))
+            }
+            Self::SetGapLimit { study, .. } => {
+                format!("Change the gap that counts as touching in {}", l(study.0))
+            }
+            Self::SetFoundJoints { study, .. } => format!("Find the joints of {}", l(study.0)),
+            Self::AddJoint { name, .. } if name.trim().is_empty() => "Add joint".to_string(),
+            Self::AddJoint { name, .. } => format!("Add joint '{name}'"),
+            Self::AddConnector { name, kind, .. } => format!("Add {} '{name}'", kind.noun()),
+            Self::UpdateJoint { id, .. } => format!("Change {}", l(id.0)),
+            Self::UpdateConnector { id, .. } => format!("Change {}", l(id.0)),
             Self::SetReportSettings { .. } => "Change the report settings".to_string(),
         }
     }
@@ -728,6 +881,8 @@ enum Kind {
     DesignStudy,
     SplitLine,
     SplitPoint,
+    Joint,
+    Connector,
 }
 
 impl Kind {
@@ -749,6 +904,8 @@ impl Kind {
             Self::DesignStudy => "design study",
             Self::SplitLine => "split line",
             Self::SplitPoint => "split point",
+            Self::Joint => "joint",
+            Self::Connector => "connector",
         }
     }
 }
@@ -782,6 +939,12 @@ fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
         if let Some(l) = c.loads.iter().find(|l| l.id.0 == id) {
             return Some((Kind::Load, l.name.clone()));
         }
+    }
+    if let Some((_, j)) = p.joint(JointId(id)) {
+        return Some((Kind::Joint, j.name.clone()));
+    }
+    if let Some((_, c)) = p.connector(ConnectorId(id)) {
+        return Some((Kind::Connector, c.name.clone()));
     }
     if let Some((_, s)) = p.split_line(SplitId(id)) {
         return Some((Kind::SplitLine, s.name.clone()));
@@ -820,7 +983,7 @@ fn studies_with(p: &Project, f: impl Fn(&Study) -> bool) -> Vec<StudyId> {
 }
 
 /// Every target used by the study's fixtures, loads and mesh controls.
-fn study_targets<'a>(p: &'a Project, s: &Study) -> Vec<&'a Target> {
+fn study_targets<'a>(p: &'a Project, s: &'a Study) -> Vec<&'a Target> {
     let mut out = Vec::new();
     if let Some(c) = p.fixture_cell(s.fixture_cell) {
         out.extend(c.fixtures.iter().map(|f| &f.target));
@@ -835,6 +998,8 @@ fn study_targets<'a>(p: &'a Project, s: &Study) -> Vec<&'a Target> {
             }
         }
     }
+    out.extend(s.assembly.joints.iter().flat_map(|j| [&j.a, &j.b]));
+    out.extend(s.assembly.connectors.iter().flat_map(|c| c.kind.targets()));
     out
 }
 
@@ -862,12 +1027,25 @@ fn all_targets(p: &Project) -> Vec<(String, &Target)> {
             }
         }
     }
+    for s in &p.studies {
+        for j in &s.assembly.joints {
+            out.extend([&j.a, &j.b].map(|t| (format!("joint '{}'", j.name), t)));
+        }
+        for c in &s.assembly.connectors {
+            let targets = c.kind.targets();
+            out.extend(
+                targets
+                    .into_iter()
+                    .map(|t| (format!("connector '{}'", c.name), t)),
+            );
+        }
+    }
     out
 }
 
 fn cell_users(p: &Project, kind: CellKind, raw: u64) -> Vec<StudyId> {
     studies_with(p, |s| match kind {
-        CellKind::Geometry => s.part == Some(PartId(raw)),
+        CellKind::Geometry => s.has_part(PartId(raw)),
         CellKind::Material => s.material_cell.0 == raw,
         CellKind::Mesh => s.mesh_cell.0 == raw,
         CellKind::Fixtures => s.fixture_cell.0 == raw,
@@ -906,6 +1084,7 @@ pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, C
     run(p, cmd, &mut fx)?;
     // A whole face or edge that is split means all its pieces.
     crate::split::normalise(p);
+    crate::assembly::tidy(p);
     // Keep the recorded link directions in step with what is shared now. `LinkCell`
     // already recorded its own direction in `run`.
     crate::links::reconcile(p);
@@ -939,6 +1118,9 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 edges: Arc::new(edges.clone()),
                 split_lines: Vec::new(),
                 division: None,
+                body: None,
+                placement: None,
+                file_geometry: None,
             });
             fx.created.push(id.0);
         }
@@ -949,8 +1131,14 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             edges,
             sections,
         } => {
-            fx.touched =
-                crate::reimport::replace_part_geometry(p, *part, step, faces, edges, sections)?;
+            fx.touched = crate::reimport::replace_part_geometry(
+                p,
+                *part,
+                step,
+                None,
+                (faces, edges),
+                sections,
+            )?;
         }
         Command::Rename { id, name } => rename(p, *id, name)?,
         Command::Delete { id } => delete(p, *id, fx)?,
@@ -1049,18 +1237,24 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             fx.touched.push(*sid);
         }
         Command::SetStudyPart { study: sid, part } => {
-            study_mut(p, *sid)?.part = *part;
+            let s = study_mut(p, *sid)?;
+            s.part = *part;
+            s.assembly.more_parts.clear();
             fx.touched.push(*sid);
         }
         Command::SetStudyMaterial {
             study: sid,
             material,
         } => {
-            let cell = study(p, *sid)?.material_cell;
+            let s = study(p, *sid)?;
+            let (cell, only) = (s.material_cell, s.part.filter(|_| !s.is_assembly()));
             let c = p
                 .material_cell_mut(cell)
                 .ok_or_else(|| not_found("material cell", cell.0))?;
             c.material = *material;
+            // The one part of a study takes the study's material, also when it had its own
+            // from an assembly.
+            c.own.retain(|o| Some(o.part) != only);
             fx.touched = cell_users(p, CellKind::Material, cell.0);
         }
         Command::SetSolverSettings {
@@ -1278,6 +1472,15 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let mesh_cell = MeshCellId(copy_cell(p, *sid, CellKind::Mesh, fx)?);
             let fixture_cell = FixtureCellId(copy_cell(p, *sid, CellKind::Fixtures, fx)?);
             let load_cell = LoadCellId(copy_cell(p, *sid, CellKind::Loads, fx)?);
+            let mut assembly = src.assembly.clone();
+            for j in &mut assembly.joints {
+                j.id = JointId(p.allocate_id());
+                fx.created.push(j.id.0);
+            }
+            for c in &mut assembly.connectors {
+                c.id = ConnectorId(p.allocate_id());
+                fx.created.push(c.id.0);
+            }
             p.studies.push(Study {
                 id,
                 name: name.clone(),
@@ -1286,6 +1489,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 fixture_cell,
                 load_cell,
                 status: StudyStatus::NeedsReRun,
+                assembly,
                 ..src
             });
         }
@@ -1427,6 +1631,109 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 crate::split::apply(p, &change, fx)?;
             }
         }
+        Command::AddBodies {
+            step,
+            bodies,
+            studies,
+        } => {
+            if bodies.is_empty() {
+                return Err(CommandError::Rejected("Tick at least one part.".into()));
+            }
+            crate::bodies::add(p, step, bodies, studies, fx)?;
+        }
+        Command::ReplaceBodies {
+            step,
+            parts,
+            added,
+            studies,
+            sections,
+        } => crate::bodies::replace(p, step, parts, added, studies, sections, fx)?,
+        Command::SetPartPlacement { part, placement } => {
+            crate::assembly::set_placement(p, *part, placement.as_ref(), fx)?;
+        }
+        Command::SetStudyParts { study: sid, parts } => {
+            crate::assembly::set_parts(p, *sid, parts)?;
+            fx.touched.push(*sid);
+        }
+        Command::SetPartMaterial {
+            study: sid,
+            part,
+            material,
+            orientation,
+        } => {
+            let s = study(p, *sid)?;
+            let cell = s.material_cell;
+            if !s.has_part(*part) {
+                return Err(CommandError::Rejected(format!(
+                    "Part '{}' is not in study '{}'.",
+                    p.part_name(*part),
+                    s.name
+                )));
+            }
+            let direction = match orientation {
+                Some(o) => Some(
+                    crate::orthotropic::resolve_orientation(p, o)
+                        .map_err(CommandError::Rejected)?,
+                ),
+                None => None,
+            };
+            let c = p
+                .material_cell_mut(cell)
+                .ok_or_else(|| not_found("material cell", cell.0))?;
+            let old = c.own.iter().position(|o| o.part == *part);
+            match (material, old) {
+                (None, Some(i)) => {
+                    c.own.remove(i);
+                }
+                (None, None) => {}
+                (Some(m), Some(i)) => {
+                    c.own[i].material = *m;
+                    if let Some(d) = direction {
+                        c.own[i].orientation = d;
+                    }
+                }
+                (Some(m), None) => c.own.push(PartMaterial {
+                    part: *part,
+                    material: *m,
+                    orientation: direction.unwrap_or_default(),
+                }),
+            }
+            fx.touched = cell_users(p, CellKind::Material, cell.0);
+        }
+        Command::SetGapLimit {
+            study: sid,
+            gap_limit,
+        } => {
+            study_mut(p, *sid)?.assembly.gap_limit = *gap_limit;
+            fx.touched.push(*sid);
+        }
+        Command::SetFoundJoints { study: sid, found } => {
+            crate::assembly::set_found(p, *sid, found, fx)?;
+        }
+        Command::AddJoint {
+            study: sid,
+            name,
+            a,
+            b,
+            kind,
+            gap_limit,
+        } => crate::assembly::add_joint(p, *sid, name, (a, b), *kind, *gap_limit, fx)?,
+        Command::UpdateJoint {
+            id,
+            name,
+            a,
+            b,
+            kind,
+            gap_limit,
+        } => crate::assembly::update_joint(p, *id, name, (a, b), *kind, *gap_limit, fx)?,
+        Command::AddConnector {
+            study: sid,
+            name,
+            kind,
+        } => crate::assembly::add_connector(p, *sid, name, kind, fx)?,
+        Command::UpdateConnector { id, name, kind } => {
+            crate::assembly::update_connector(p, *id, name, kind, fx)?;
+        }
         Command::SetReportSettings { settings } => p.report = settings.clone(),
     }
     Ok(())
@@ -1451,12 +1758,15 @@ fn check_design(
     }
 }
 
-/// True when the material chosen in material cell `cell` is orthotropic.
+/// True when the material chosen in material cell `cell`, or a part's own, is orthotropic.
 pub(crate) fn cell_is_orthotropic(p: &Project, cell: MaterialCellId) -> bool {
-    p.material_cell(cell)
-        .and_then(|c| c.material)
-        .and_then(|m| p.material(m))
-        .is_some_and(|m| m.orthotropic.is_some())
+    p.material_cell(cell).is_some_and(|c| {
+        c.material
+            .iter()
+            .chain(c.own.iter().map(|o| &o.material))
+            .filter_map(|m| p.material(*m))
+            .any(|m| m.orthotropic.is_some())
+    })
 }
 
 /// Adds a study with its own new material, mesh, fixture and load cells.
@@ -1478,6 +1788,7 @@ fn new_study(
         name: "Material".into(),
         material: None,
         orientation: MaterialOrientation::default(),
+        own: Vec::new(),
     });
     p.mesh_cells.push(MeshCell {
         id: mesh_cell,
@@ -1507,6 +1818,7 @@ fn new_study(
         load_cell,
         solver_settings: SolverSettings::default(),
         status: StudyStatus::NeedsReRun,
+        assembly: crate::assembly::Assembly::default(),
     });
     fx.created.extend([
         id.0,
@@ -1756,6 +2068,17 @@ fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
             return Ok(());
         }
     }
+    for a in p.studies.iter_mut().map(|s| &mut s.assembly) {
+        if let Some(j) = a.joints.iter_mut().find(|j| j.id.0 == id) {
+            j.name = name.to_string();
+            j.edited |= !j.by_hand;
+            return Ok(());
+        }
+        if let Some(c) = a.connectors.iter_mut().find(|c| c.id.0 == id) {
+            c.name = name.to_string();
+            return Ok(());
+        }
+    }
     if let Some(n) = p.split_name_mut(id) {
         *n = name.to_string();
         return Ok(());
@@ -1782,7 +2105,20 @@ fn set_suppressed(
             cell = Some((CellKind::Loads, c.id.0));
         }
     }
-    let (kind, raw) = cell.ok_or_else(|| not_found("fixture or load", id))?;
+    for s in &mut p.studies {
+        if let Some(j) = s.assembly.joints.iter_mut().find(|j| j.id.0 == id) {
+            j.suppressed = suppressed;
+            j.edited |= !j.by_hand;
+            fx.touched.push(s.id);
+            return Ok(());
+        }
+        if let Some(c) = s.assembly.connectors.iter_mut().find(|c| c.id.0 == id) {
+            c.suppressed = suppressed;
+            fx.touched.push(s.id);
+            return Ok(());
+        }
+    }
+    let (kind, raw) = cell.ok_or_else(|| not_found("fixture, load, joint or connector", id))?;
     fx.touched = cell_users(p, kind, raw);
     Ok(())
 }
@@ -1805,7 +2141,7 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
     };
     match kind {
         Kind::Part => {
-            let mut v = studies(&|s| s.part == Some(PartId(id)));
+            let mut v = studies(&|s| s.has_part(PartId(id)));
             v.extend(
                 p.face_groups
                     .iter()
@@ -1825,8 +2161,13 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                 p.material_cells
                     .iter()
                     .filter(|c| {
-                        matches!(c.orientation.source,
-                            OrientationSource::Face { part, .. } if part.0 == id)
+                        let own = c.own.iter().filter(|o| o.part.0 != id);
+                        let mut all =
+                            std::iter::once(&c.orientation).chain(own.map(|o| &o.orientation));
+                        all.any(|o| {
+                            matches!(o.source,
+                                OrientationSource::Face { part, .. } if part.0 == id)
+                        })
                     })
                     .map(|c| format!("the material direction of material cell '{}'", c.name)),
             );
@@ -1858,9 +2199,16 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
             let mut v: Vec<String> = p
                 .material_cells
                 .iter()
-                .filter(|c| c.material == Some(MaterialId(id)))
+                .filter(|c| {
+                    c.material == Some(MaterialId(id)) || c.own.iter().any(|o| o.material.0 == id)
+                })
                 .map(|c| format!("material cell '{}'", c.name))
                 .collect();
+            for c in p.studies.iter().flat_map(|s| &s.assembly.connectors) {
+                if c.kind.material() == Some(MaterialId(id)) {
+                    v.push(format!("connector '{}'", c.name));
+                }
+            }
             v.extend(design_users(p, |d| {
                 matches!(&d.values, crate::design::DesignValues::Materials { materials }
                     if materials.contains(&MaterialId(id)))
@@ -1895,7 +2243,9 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                 if load.0 == id)
         }),
         Kind::CoordinateSystem => system_users(p, CsId(id)),
-        Kind::DesignStudy | Kind::SplitLine | Kind::SplitPoint => Vec::new(),
+        Kind::DesignStudy | Kind::SplitLine | Kind::SplitPoint | Kind::Joint | Kind::Connector => {
+            Vec::new()
+        }
     }
 }
 
@@ -1984,7 +2334,7 @@ pub(crate) fn studies_using_system(p: &Project, cs: CsId) -> Vec<StudyId> {
     })
 }
 
-fn join_and(items: &[String]) -> String {
+pub(crate) fn join_and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [a] => a.clone(),
@@ -2020,7 +2370,37 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
         )));
     }
     match kind {
-        Kind::Part => p.parts.retain(|o| o.id.0 != id),
+        Kind::Part => {
+            p.parts.retain(|o| o.id.0 != id);
+            for c in &mut p.material_cells {
+                c.own.retain(|o| o.part.0 != id);
+            }
+        }
+        Kind::Joint => {
+            if let Some((s, j)) = p.joint(JointId(id)) {
+                let touching = j.facts.is_some() && !j.by_hand;
+                if touching && s.active_joints().any(|x| x.id == j.id) {
+                    return Err(CommandError::Rejected(format!(
+                        "Joint '{name}' was found automatically, so it would come back. Change \
+                         it to Not joined, or switch it off."
+                    )));
+                }
+                fx.touched.push(s.id);
+            }
+            for s in &mut p.studies {
+                s.assembly.joints.retain(|j| j.id.0 != id);
+            }
+        }
+        Kind::Connector => {
+            for s in &mut p.studies {
+                let all = &mut s.assembly.connectors;
+                let before = all.len();
+                all.retain(|c| c.id.0 != id);
+                if all.len() != before {
+                    fx.touched.push(s.id);
+                }
+            }
+        }
         Kind::FaceGroup => p.face_groups.retain(|o| o.id.0 != id),
         Kind::Material => p.materials.retain(|o| o.id.0 != id),
         Kind::MaterialCell => p.material_cells.retain(|o| o.id.0 != id),

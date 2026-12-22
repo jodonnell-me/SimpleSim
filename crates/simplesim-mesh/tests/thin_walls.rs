@@ -174,6 +174,9 @@ fn bracket_wall_is_eight_millimetres_and_quick() {
 fn part_of(name: &str, bytes: Vec<u8>) -> Part {
     let imported = import_cad(name, &bytes).expect("import");
     Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: PartId(1),
         name: name.into(),
         step: StepFile {

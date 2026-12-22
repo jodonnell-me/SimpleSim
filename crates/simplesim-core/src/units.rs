@@ -54,6 +54,21 @@ const T_PER_LB: f64 = 0.45359237e-3;
 /// 1 kg = 1e-3 t.
 const T_PER_KG: f64 = 1e-3;
 
+/// A length in display units with its unit, to three significant figures: "0.0123 mm".
+pub(crate) fn length_text(u: DisplayUnits, mm: f64) -> String {
+    let v = u.to_display(Quantity::Length, mm);
+    let places = if v == 0.0 || !v.is_finite() {
+        0
+    } else {
+        (2 - v.abs().log10().floor() as i32).clamp(0, 9) as usize
+    };
+    let mut s = format!("{v:.places$}");
+    if s.contains('.') {
+        s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+    }
+    format!("{s} {}", u.unit_label(Quantity::Length))
+}
+
 impl DisplayUnits {
     /// Size of one display unit expressed in internal units.
     fn factor(self, q: Quantity) -> f64 {

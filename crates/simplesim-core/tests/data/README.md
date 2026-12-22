@@ -77,3 +77,13 @@ pressure, a force per area, a centrifugal load, a force along "Local"; a cylindr
 row. `tests/format_v9.rs` keeps it opening, checks that everything in it is written the same
 after the migration, and that both studies keep the fingerprints written down when it was
 made. Never regenerate or edit it either.
+
+`format_v9_sample.ssim` is the record for file format version 9 (written once by SimpleSim
+0.9.3 code at format version 9, just before version 10): project "Format 9 sample", part
+"Block" (two flat faces, two CAD edges) with one split line, 2D section "Cut" with one split
+point, steel, a coordinate system "Local", 3D study "Solid" (adaptive meshing, a pressure on
+one piece, a force along "Local"), 2D plane-stress study "Flat", design study "Sweep" of
+"Solid", and a second part "Lid" with a study "Lid only" that shares the material.
+`tests/assembly.rs` keeps it opening, checks that everything in it is written the same after
+the migration, and that the three studies keep the fingerprints written down when it was
+made. Never regenerate or edit it either.

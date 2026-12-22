@@ -17,7 +17,9 @@
 ```
 Project { format_version, name, display_units }
 ├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[],
-│                            split_lines[], division? }               (file version 9)
+│                            split_lines[], division?,                (file version 9)
+│                            body? { index, name? }, placement?,
+│                            file_geometry? { faces[], edges[] } }    (file version 10)
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 │                     PartEdge { id, kind (line | arc | other), length,
@@ -27,6 +29,7 @@ Project { format_version, name, display_units }
 ├─ materials[]       Material { id, name, E, ν, ρ, yield, ultimate, compressive, notes, source,
 │                               orthotropic? }
 ├─ material_cells[]  { id, name, material, orientation } ┐  Project-level "cells".
+│                     + own[] { part, material, orientation }        (file version 10)
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
@@ -36,7 +39,9 @@ Project { format_version, name, display_units }
 │                     + split_points[], division?                       (file version 9)
 ├─ edge_groups[]     EdgeGroup { id, name, section, edges[] }          (2D studies)
 ├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
-│                      mesh_cell, fixture_cell, load_cell, solver_settings, status }
+│                      mesh_cell, fixture_cell, load_cell, solver_settings, status,
+│                      assembly { more_parts[], joints[], connectors[],
+│                                 gap_limit?, search? } }              (file version 10)
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
 ├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7;
@@ -50,7 +55,8 @@ Project { format_version, name, display_units }
 - Every CAD face gets geometric facts (type, area, centre, normal/axis, radius) and a
   **fingerprint** built from them. Fingerprints let fixtures and loads find "the same face"
   again after the part is re-imported or swapped.
-- v1: one body per part.
+- One solid body per part. The bodies of a file with several become parts that share the
+  one embedded file (file version 10, see "Assemblies").
 - Every CAD edge (curve) of the part gets facts too (`Part::edges`, file version 5): its
   kind (straight, circle or arc, other curve), exact length, ends, the point halfway along
   its parameter range and a fingerprint. Its id is the CAD reader's curve number, like a
@@ -137,6 +143,63 @@ section does not block the whole re-import.
 `reimport::plan` gives the report shown before applying ("6 of 7 faces found … Load
 'Pressure 1' lost all its faces (was a round hole or pin, 16 mm across)"). Re-importing
 the identical file changes nothing. No file-format change (commands are not saved).
+
+### Assemblies (file version 10)
+Code: `simplesim_core::assembly` (data, checks), `placement`, `bodies`, `fasteners`.
+Everything here is left out of the file while it is at its start value, so a one-part study
+is saved, and keeps its inputs fingerprint, exactly as in 0.9.3.
+
+**Bodies.** `Part.body` says which solid of the file the part is (its place in the CAD
+kernel's list, from 0) and its name there; absent for a file with one solid. Parts made from
+one file share its bytes in memory and one `parts/` entry in the project file (they have the
+same checksum). `AddBodies` adds the ticked bodies and puts them in 3D studies.
+`ReplaceBodies` replaces the file: `bodies::match_bodies` finds each old body by its name when
+only one body has it in both files, then by position (centres within 10 % of the size of the
+file, volumes within a factor 2, best pair first). A matched part follows the re-import rules
+above and keeps its name, place and material. A part whose body is gone leaves its 3D studies
+but stays in the project; items on it keep no faces ("needs faces"). `bodies::plan` lists all
+of it beforehand.
+
+**Place.** `Part.placement` = `{ offset (mm), angles_deg [x, y, z] }`: world = Rz·Ry·Rx·p +
+offset, with p the place in the CAD file (turned about the file's X, then Y, then Z). `faces`
+and `edges` are in world position; `file_geometry` holds them as in the file while the part is
+moved, so many moves never add up rounding and putting a part back is exact. Areas, lengths,
+radii and fingerprints do not change. Coordinate systems, spin axes and material directions
+picked on the part follow it; typed directions and typed points do not. A part with split lines
+or 2D sections cannot be moved (refused with the reason), and a moved part cannot be split.
+
+**Parts of a study.** `part` is the first and `assembly.more_parts` the others
+(`Study::parts()`). The study's material applies to all; `MaterialCell.own` holds the parts
+with their own (`Project::part_material`). Several parts need a 3D study, and are refused with
+split lines on a part or a design study of the study, whichever comes second.
+
+**Joints.** `Joint { id, name, a, b, kind (bonded | sliding | not_joined), suppressed, by_hand,
+edited, gap_limit?, facts? { area, gap, overlap } }`. They belong to the study: duplicating it
+copies them with new ids, linking its geometry does not share them. Finding them needs the CAD
+kernel, so `simplesim_mesh::joints` searches and `SetFoundJoints` stores the result with a
+fingerprint of what it depends on (`joints_key`: parts, files, bodies, places, gap limits,
+faces picked by hand). While that no longer fits, `run_problems` refuses the run. A search
+keeps what the user changed on a joint. The gap that counts as touching is the joint's own,
+else the study's, else max(0.01 mm, 0.01 % of the diagonal of the box around the study's
+parts). Two parts deeper in each other than that are recorded in `search.overlaps` and stop
+the run.
+
+**Connectors.** `Connector { id, name, suppressed, kind }`, forces in N, stiffness in N/mm or
+N·mm/rad, torque in N·mm:
+```
+rigid_link { a, b }
+spring     { a, b? (absent = ground), stiffness, sideways_stiffness, turning_stiffness,
+             start_force (above 0 pulls the ends together), direction? }
+pin        { holes[] (one per part), diameter? (absent = the smallest hole), material?,
+             stiff, hold_turning, hold_sliding }
+bolt       { head (round edge), end: nut { edge } | thread { hole },
+             size: metric { m } | custom { diameter, head_diameter?, stress_area? },
+             strength: class { class } | material { material },
+             tightening: none | force { force } | torque { torque, friction_factor } }
+```
+Values that make no sense are refused. Whether holes line up can change when a part moves, so
+that is a warning and stops the run, but does not stop the edit. Sizes and strength classes:
+`fasteners` (sources there; several values are still marked "to be checked").
 
 ### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
@@ -514,6 +577,7 @@ that would leave the project invalid is refused and changes nothing.
 |---|---|
 | Project | `SetProjectName`, `SetDisplayUnits`, `Rename` (any object), `Delete` (any object; refused while in use) |
 | Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
+| Assemblies (v10) | `AddBodies`, `ReplaceBodies`, `SetPartPlacement`, `SetStudyParts`, `SetPartMaterial`, `SetGapLimit`, `SetFoundJoints`, `AddJoint`, `UpdateJoint`, `AddConnector`, `UpdateConnector` (`Rename`, `Delete` and `SetSuppressed` work on both; an automatic joint of parts that touch cannot be deleted) |
 | Splits (v9) | `AddSplitLine`, `UpdateSplitLine`, `DeleteSplitLine`, `AddSplitPoint`, `UpdateSplitPoint`, `DeleteSplitPoint` (`Delete` works for the last split of a part or section) |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial`, `SetMaterialOrientation` |
 | Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetAdaptiveMeshing` (v9), `SetSolverSettings` |
@@ -529,7 +593,7 @@ Any command that changes something a study uses sets that study to "needs re-run
 A zip file:
 ```
 project.json            readable setup: everything above except mesh and results
-parts/<part-id>.step    original CAD files, embedded
+parts/<part-id>.step    original CAD files, embedded; each file once, under its first part
 runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in Save As/Export
 ```
 - Mesh and results are **not saved by default** (small files; draft re-runs are quick).
@@ -556,6 +620,9 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   study switch for them; opening a version 8 file gives none of them (adaptive meshing off,
   switch on), so its studies keep their fingerprints. Frozen sample
   `crates/simplesim-core/tests/data/format_v8_sample.ssim`, tests `tests/format_v9.rs`.
+  Version 10 (0.9.4) adds assemblies (above); opening a version 9 file gives one-part studies
+  with whole, unmoved files, so its studies keep their fingerprints. Frozen sample
+  `crates/simplesim-core/tests/data/format_v9_sample.ssim`, tests `tests/assembly.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
 

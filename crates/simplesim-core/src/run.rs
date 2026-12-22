@@ -1006,7 +1006,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// plane-stress thickness), section (with its edges), solver settings, the part's file, the material values
 /// (with the orthotropic values), the material directions (orthotropic materials only), mesh settings and the
 /// unsuppressed fixtures and loads (face and edge groups resolved to their members), and the
-/// part's split lines and their pieces (3D studies). Names do not
+/// part's split lines and their pieces (3D studies); with several parts or connectors also
+/// every part's file, body, place and material, the joints and the connectors. Names do not
 /// change it. `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
@@ -1034,6 +1035,10 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         // points are in `section`). Left out when the part has none.
         #[serde(skip_serializing_if = "Option::is_none")]
         splits: Option<Splits<'a>>,
+        // Several parts, a body of a file, a moved part, joints and connectors (format
+        // version 10). Left out for a study as in version 9.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assembly: Option<crate::assembly::AssemblyInputs<'a>>,
     }
     #[derive(Serialize)]
     struct Splits<'a> {
@@ -1042,15 +1047,26 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         edges: Vec<(crate::ids::PartEdgeId, &'a str)>,
     }
     let s = project.study(study)?;
+    let several = s.is_assembly();
     let material_cell = project.material_cell(s.material_cell);
-    let chosen = material_cell
-        .and_then(|c| c.material)
-        .and_then(|m| project.material(m));
+    // The one part may have its own material; an assembly's are in `assembly`.
+    let own = s
+        .part
+        .filter(|_| !several)
+        .and_then(|part| project.part_material(s, part));
+    let chosen = match own {
+        Some((m, _)) => Some(m),
+        None if several => None,
+        None => material_cell
+            .and_then(|c| c.material)
+            .and_then(|m| project.material(m)),
+    };
     let orthotropic = chosen.and_then(|m| m.orthotropic.as_ref());
     // The directions only matter for an orthotropic material: an isotropic one gives
     // the same results whichever way they point.
-    let orientation = material_cell
-        .map(|c| &c.orientation)
+    let orientation = own
+        .map(|(_, o)| o)
+        .or_else(|| material_cell.map(|c| &c.orientation))
         .filter(|o| orthotropic.is_some() && !o.is_default());
     let material = chosen.map(|m| {
         (
@@ -1113,6 +1129,7 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     let inputs = Inputs {
         systems,
         splits,
+        assembly: crate::assembly::inputs(project, s),
         dimension: &s.dimension,
         section: section.as_ref(),
         solver: &s.solver_settings,

@@ -33,6 +33,9 @@ the command line and MCP) on 2026-12-22.
 **0.9.4 — assemblies: being built.** Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
 decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, then
 `feat/0.9.4-screens`.
+- #337 done (engine branch): file format 10, assembly data and commands (`docs/DATA_MODEL.md`,
+  "Assemblies"). Studies with several parts or connectors cannot run until the solver work
+  (#340 on).
 
 ## Open points (small follow-ups)
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins

@@ -1218,6 +1218,9 @@ mod tests {
     #[test]
     fn suggested_axes_without_an_axis_stand_upright() {
         let part = Part {
+            body: None,
+            placement: None,
+            file_geometry: None,
             id: simplesim_core::PartId(1),
             name: "p".into(),
             step: simplesim_core::StepFile::new("p.step", Vec::new()),

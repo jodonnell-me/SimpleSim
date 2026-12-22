@@ -57,6 +57,7 @@ impl Project {
             self.check_study(s, &mut out);
         }
         self.check_format7(&mut out);
+        crate::assembly::check(self, &mut out);
         crate::split::check_splits(self, &mut out);
         out.into_iter().map(|message| Problem { message }).collect()
     }
@@ -99,6 +100,7 @@ impl Project {
         }
         for study in &self.studies {
             out.extend(crate::axis_support::unheld_axis_warnings(self, study));
+            out.extend(crate::assembly::warnings(self, study));
         }
         for c in &self.load_cells {
             for l in c.loads.iter().filter(|l| !l.suppressed) {
@@ -141,7 +143,10 @@ impl Project {
             out.extend(crate::design::warnings(self, d));
         }
         for c in &self.material_cells {
-            if let OrientationSource::Face { face: None, .. } = c.orientation.source {
+            let gone = |o: &MaterialOrientation| {
+                matches!(o.source, OrientationSource::Face { face: None, .. })
+            };
+            if c.orientations().any(gone) {
                 out.push(format!(
                     "Material cell '{}': the face that set the material direction is gone \
                      (the CAD file was replaced). The direction is kept as it was; pick a \
@@ -179,6 +184,10 @@ impl Project {
         }
         for c in &self.load_cells {
             all.extend(c.loads.iter().map(|l| (l.id.0, l.name.as_str())));
+        }
+        for a in self.studies.iter().map(|s| &s.assembly) {
+            all.extend(a.joints.iter().map(|j| (j.id.0, j.name.as_str())));
+            all.extend(a.connectors.iter().map(|c| (c.id.0, c.name.as_str())));
         }
         all.extend(self.split_names().into_iter().map(|(id, n)| (id.0, n)));
         let mut seen = HashSet::new();
@@ -293,7 +302,7 @@ impl Project {
         }
     }
 
-    fn check_target(&self, t: &Target, who: &str, out: &mut Vec<String>) {
+    pub(crate) fn check_target(&self, t: &Target, who: &str, out: &mut Vec<String>) {
         match t {
             Target::Faces { part, faces } => match self.part(*part) {
                 None => out.push(format!("{who} uses part {part}, which does not exist.")),
@@ -455,11 +464,9 @@ impl Project {
             out.extend(crate::orthotropic::material_problems(m));
         }
         for c in &self.material_cells {
-            out.extend(crate::orthotropic::orientation_problems(
-                self,
-                &c.name,
-                &c.orientation,
-            ));
+            for o in c.orientations() {
+                out.extend(crate::orthotropic::orientation_problems(self, &c.name, o));
+            }
         }
     }
 

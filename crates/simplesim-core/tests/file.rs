@@ -32,6 +32,9 @@ fn full() -> Project {
     let mut p = Project::new("Bracket");
     let part = PartId(p.allocate_id());
     p.parts.push(Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: part,
         name: "Bracket".into(),
         step: StepFile::new(
@@ -45,6 +48,9 @@ fn full() -> Project {
     });
     let part2 = PartId(p.allocate_id());
     p.parts.push(Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: part2,
         name: "Washer".into(),
         step: StepFile::new("b.step", (0..=255u8).cycle().take(5000).collect()),
@@ -82,6 +88,7 @@ fn full() -> Project {
         id: mc,
         name: "mat".into(),
         material: Some(mat),
+        own: Vec::new(),
     });
     let me = MeshCellId(p.allocate_id());
     p.mesh_cells.push(MeshCell {
@@ -242,6 +249,7 @@ fn full() -> Project {
             load_cell: lc,
             solver_settings: SolverSettings::default(),
             status: StudyStatus::default(),
+            assembly: Assembly::default(),
         });
     }
     p

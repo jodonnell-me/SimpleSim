@@ -252,10 +252,12 @@ impl Ctx<'_> {
     }
 
     fn material(&self) -> Option<&crate::model::Material> {
-        self.p
-            .material_cell(self.s.material_cell)
-            .and_then(|c| c.material)
-            .and_then(|id| self.p.material(id))
+        match self.s.part {
+            Some(part) => self.p.part_material(self.s, part).map(|(m, _)| m),
+            None => (self.p.material_cell(self.s.material_cell))
+                .and_then(|c| c.material)
+                .and_then(|id| self.p.material(id)),
+        }
     }
 
     /// "Steel AISI 1020 (yield 350 MPa)".

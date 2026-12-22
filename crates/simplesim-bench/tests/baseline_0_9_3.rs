@@ -58,6 +58,7 @@ struct Run {
     reaction_total: [Num; 3],
     error_percent: Num,
     /// Node number, position (mm), displacement (mm), stress (MPa).
+    #[allow(clippy::type_complexity)]
     probes: Vec<(usize, [Num; 3], [Num; 3], [Num; 6])>,
 }
 

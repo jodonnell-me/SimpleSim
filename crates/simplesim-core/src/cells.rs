@@ -76,27 +76,18 @@ fn capitalise(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// The part a face or 3D edge target is on (those targets only).
-fn target_part(p: &Project, t: &Target) -> Option<PartId> {
-    match t {
-        Target::Faces { part, .. } | Target::PartEdges { part, .. } => Some(*part),
-        Target::FaceGroup { group } => p.face_group(*group).map(|g| g.part),
-        _ => None,
-    }
-}
-
 /// Descriptions of the fixtures, loads or mesh controls of `study`'s `cell` that sit on
-/// faces of a part other than `part`.
+/// faces of a part other than `parts`.
 fn on_other_part(
     p: &Project,
     study: &Study,
     cell: CellKind,
-    part: PartId,
+    parts: &[PartId],
 ) -> Vec<(String, PartId)> {
     let mut out = Vec::new();
     let mut check = |what: String, t: &Target| {
-        if let Some(on) = target_part(p, t)
-            && on != part
+        if let Some(on) = p.target_part(t)
+            && !parts.contains(&on)
         {
             out.push((what, on));
         }
@@ -137,10 +128,21 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
     let Some(s) = p.study(study) else {
         return Vec::new();
     };
-    let Some(part) = s.part else {
+    let parts = s.parts();
+    if parts.is_empty() {
         return Vec::new();
+    }
+    let names: Vec<String> = parts
+        .iter()
+        .map(|id| format!("'{}'", p.part(*id).map_or("", |x| x.name.as_str())))
+        .collect();
+    let own = crate::command::join_and(&names);
+    let word = if parts.len() == 1 { "part" } else { "parts" };
+    let on_own = if parts.len() == 1 {
+        format!("part {own}")
+    } else {
+        "one of these parts".to_string()
     };
-    let own = p.part(part).map_or_else(String::new, |x| x.name.clone());
     let mut out = Vec::new();
     for kind in [CellKind::Fixtures, CellKind::Loads, CellKind::Mesh] {
         let item = match kind {
@@ -148,13 +150,23 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
             CellKind::Loads => "load",
             _ => "mesh control",
         };
-        for (what, on) in on_other_part(p, s, kind, part) {
+        for (what, on) in on_other_part(p, s, kind, &parts) {
             let other = p
                 .part(on)
                 .map_or_else(|| on.to_string(), |x| x.name.clone());
             out.push(format!(
-                "{what} is on part '{other}', but this study analyses part '{own}'. \
-                 Open the {item} and pick the faces on part '{own}' again."
+                "{what} is on part '{other}', but this study analyses {word} {own}. \
+                 Open the {item} and pick the faces on {on_own} again."
+            ));
+        }
+    }
+    for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
+        for on in c.kind.parts(p).into_iter().filter(|x| !s.has_part(*x)) {
+            out.push(format!(
+                "Connector '{}' is on part '{}', which is not in this study. Add the part to the \
+                 study, or change, switch off or delete the connector.",
+                c.name,
+                p.part_name(on)
             ));
         }
     }
@@ -165,9 +177,7 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
 fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
     match cell {
         CellKind::Fixtures | CellKind::Loads | CellKind::Mesh => {
-            if let Some(part) = dst.part
-                && !on_other_part(p, src, cell, part).is_empty()
-            {
+            if dst.part.is_some() && !on_other_part(p, src, cell, &dst.parts()).is_empty() {
                 let what = match cell {
                     CellKind::Fixtures => "These fixtures are",
                     CellKind::Loads => "These loads are",
@@ -177,16 +187,24 @@ fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(),
             }
         }
         CellKind::Geometry => {
-            if let Some(part) = src.part {
+            if src.part.is_some() {
+                let parts = src.parts();
                 let mut kinds = Vec::new();
                 for (kind, name) in [
                     (CellKind::Fixtures, "fixtures"),
                     (CellKind::Loads, "loads"),
                     (CellKind::Mesh, "mesh controls"),
                 ] {
-                    if !on_other_part(p, dst, kind, part).is_empty() {
+                    if !on_other_part(p, dst, kind, &parts).is_empty() {
                         kinds.push(name);
                     }
+                }
+                let connectors = &dst.assembly.connectors;
+                if (connectors.iter()).any(|c| c.kind.parts(p).iter().any(|x| !parts.contains(x))) {
+                    return Err(format!(
+                        "'{}' has connectors on its own parts. Delete them first.",
+                        dst.name
+                    ));
                 }
                 if !kinds.is_empty() {
                     return Err(format!(
@@ -297,6 +315,7 @@ pub(crate) fn apply_link(p: &mut Project, from: StudyId, to: StudyId, cell: Cell
     match cell {
         CellKind::Geometry => {
             dst.part = src.part;
+            dst.assembly.more_parts = src.assembly.more_parts.clone();
             if dst.dimension.is_2d() && src.dimension.is_2d() {
                 dst.section = src.section;
             }
@@ -308,25 +327,30 @@ pub(crate) fn apply_link(p: &mut Project, from: StudyId, to: StudyId, cell: Cell
     }
 }
 
-/// The identity of a study's cell: the part (and section) for geometry, else the cell id.
-fn identity(s: &Study, cell: CellKind) -> (Option<u64>, Option<SectionId>) {
+/// The identity of a study's cell: the parts in any order (and section) for geometry, else
+/// the cell id.
+fn identity(s: &Study, cell: CellKind) -> (Vec<u64>, Option<SectionId>) {
     match cell {
-        CellKind::Geometry => (s.part.map(|x| x.0), s.section),
-        CellKind::Material => (Some(s.material_cell.0), None),
-        CellKind::Mesh => (Some(s.mesh_cell.0), None),
-        CellKind::Fixtures => (Some(s.fixture_cell.0), None),
-        CellKind::Loads => (Some(s.load_cell.0), None),
+        CellKind::Geometry => {
+            let mut parts: Vec<u64> = s.parts().iter().map(|x| x.0).collect();
+            parts.sort_unstable();
+            (parts, s.section)
+        }
+        CellKind::Material => (vec![s.material_cell.0], None),
+        CellKind::Mesh => (vec![s.mesh_cell.0], None),
+        CellKind::Fixtures => (vec![s.fixture_cell.0], None),
+        CellKind::Loads => (vec![s.load_cell.0], None),
     }
 }
 
 /// The other studies that share this cell of `study` (empty: not linked). Geometry is
-/// shared when the part and the 2D shape are the same.
+/// shared when the parts and the 2D shape are the same.
 pub fn shared_with(p: &Project, study: StudyId, cell: CellKind) -> Vec<StudyId> {
     let Some(me) = p.study(study) else {
         return Vec::new();
     };
     let mine = identity(me, cell);
-    if mine.0.is_none() {
+    if mine.0.is_empty() {
         return Vec::new();
     }
     p.studies
@@ -360,10 +384,28 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
     match cell {
         CellKind::Geometry => match s.part.and_then(|id| p.part(id)) {
             None => "No geometry".into(),
+            Some(_) if s.is_assembly() => format!("{} parts", s.parts().len()),
             Some(part) if s.dimension.is_2d() => format!("{} + 2D shape", part.step.file_name),
             Some(part) => part.step.file_name.clone(),
         },
         CellKind::Material => {
+            if s.is_assembly() {
+                let mut names: Vec<&str> = Vec::new();
+                for part in s.parts() {
+                    let name = p
+                        .part_material(s, part)
+                        .map_or("No material", |(m, _)| &m.name);
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                return names.join("; ");
+            }
+            if let Some((m, _)) = s.part.and_then(|part| p.part_material(s, part))
+                && m.orthotropic.is_none()
+            {
+                return m.name.clone();
+            }
             let cell = p.material_cell(s.material_cell);
             match cell.and_then(|c| c.material).and_then(|id| p.material(id)) {
                 None => "No material".into(),

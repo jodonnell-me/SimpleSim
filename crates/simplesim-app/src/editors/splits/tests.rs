@@ -441,3 +441,55 @@ fn the_folder_shows_only_when_there_is_a_split() {
     );
     assert!(rows.iter().all(|r| r.title != FOLDER));
 }
+
+#[test]
+fn splitting_a_2d_edge_that_is_already_split_follows_the_picked_piece_only() {
+    use crate::editors::edges::{EdgeEditor, EdgeFixtureEditor};
+    use crate::editors::fixture::SupportType;
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_shape();
+    let section = app.doc.project().sections[0].id;
+    let edge = app.doc.project().sections[0]
+        .edges
+        .iter()
+        .find(|e| e.length > 39.0)
+        .unwrap()
+        .id;
+    // The edge editor's split on `picked`, a point at `percent` of the whole edge.
+    let split = |app: &mut SimpleSimApp, picked: EdgeId, percent: &str| {
+        let study = app.doc.active_study().unwrap();
+        let mut fixture = EdgeFixtureEditor::new(app.doc.project(), study, SupportType::Fixed);
+        fixture.edges.insert(picked);
+        app.setup.editor = None;
+        let editor = Editor::Edge(EdgeEditor::Fixture(fixture));
+        start_from_editor(app, editor, Request::Edge(picked));
+        let mut editor = app.setup.editor.take().unwrap();
+        let Editor::SplitPoint(e) = &mut editor else {
+            panic!("the split editor opens")
+        };
+        e.percent = true;
+        e.amount = percent.into();
+        let commands = wait(app, &mut editor).unwrap();
+        let before = app.doc.project().clone();
+        apply(app, commands.clone());
+        resume(app, Some((before, commands)));
+        let Some(Editor::Edge(EdgeEditor::Fixture(back))) = &app.setup.editor else {
+            panic!("the edge editor comes back")
+        };
+        back.edges.clone()
+    };
+    let halves = split(&mut app, edge, "50");
+    assert_eq!(halves.len(), 2);
+    let small = *halves.iter().next().unwrap();
+    let length = |app: &SimpleSimApp, id: EdgeId| {
+        let section = app.doc.project().section(section).unwrap();
+        section.edges.iter().find(|e| e.id == id).unwrap().length
+    };
+    let had = length(&app, small);
+    // A second point on the same edge, asked for from one half.
+    let picked = split(&mut app, small, "25");
+    let sum: f64 = picked.iter().map(|e| length(&app, *e)).sum();
+    assert!((sum - had).abs() < 1e-6 * had, "{picked:?} {sum} {had}");
+}

@@ -20,7 +20,8 @@ All notable user-visible changes. Newest first.
   2D, with draft or high-quality elements. On a known answer with a stress peak it reached
   0.17 % true error with 4 200 nodes, where an even mesh of 23 800 nodes still had 1 %. Sharp
   inside corners and the borders of fixtures, where the stress never settles, are found,
-  named and left out of the target; the maximum is still shown and marked as not reliable.
+  named and left out of the target; the maximum is still shown and marked as not reliable, and
+  so is the row of a design study (in its CSV and in the command line and MCP table).
   The command line and MCP show the passes and these messages; the settings, graph and marks
   in the window come next. Studies with adaptive meshing do not re-run automatically. With
   adaptive meshing off, results are exactly as before.

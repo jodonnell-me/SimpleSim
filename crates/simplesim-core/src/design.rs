@@ -154,6 +154,12 @@ pub struct DesignRow {
     /// Whether the run passed (the runner decides, e.g. factor of safety at least 1).
     #[serde(default)]
     pub pass: Option<bool>,
+    /// The largest stress is at a sharp corner, where it does not settle, so that stress,
+    /// the factor of safety and the pass are not reliable
+    /// ([`crate::adaptive::AdaptiveOutcome::maximum_is_unreliable`]). File format 9; left
+    /// out of the file when not set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stress_unreliable: bool,
     /// Fingerprint (`run::study_inputs_hash`) of the BASE study's inputs, hashed on the
     /// user's project before the varied value was applied to the scratch copy. A table
     /// whose rows differ from the study's current fingerprint, or have none (file format
@@ -172,6 +178,7 @@ impl DesignRow {
             max_displacement: None,
             min_factor_of_safety: None,
             pass: None,
+            stress_unreliable: false,
             inputs_hash: None,
         }
     }

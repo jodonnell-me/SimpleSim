@@ -413,7 +413,8 @@ values = range { from, to, steps (number of runs, 2–50) } | list { values[] (1
        | materials { materials[] }   (only for parameter material)
 DesignRow { value: number { value } | material { material },
             state: not_run | done | failed { message } | cancelled,
-            max_von_mises?, max_displacement?, min_factor_of_safety?, pass? }
+            max_von_mises?, max_displacement?, min_factor_of_safety?, pass?,
+            stress_unreliable? }
 ```
 Code: `simplesim_core::design`. Only the set-up and the table are saved; each run's full
 results stay in memory. `design::expand` gives the values (a range ends exactly at `to`);
@@ -428,6 +429,9 @@ study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts
 `adaptive_in_each_run` (file version 9, on unless turned off, left out of the file while on;
 `SetDesignStudyAdaptive`): off means that each run leaves out the study's adaptive meshing and
 uses its starting mesh. Changing it clears the table when the study uses adaptive meshing.
+`stress_unreliable` of a row (file version 9, left out of the file unless true; set by the
+run): the largest stress is at a sharp corner, so the stress, factor of safety and pass of the
+row are not reliable. The CSV and the CLI/MCP table say so in the State column.
 
 ### Report settings (file version 7)
 `ReportSettings { title, author, company, notes, plots[] }` (`simplesim_core::report`),

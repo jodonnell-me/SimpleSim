@@ -54,7 +54,9 @@ convergence graph, split lines and three small open points. Owner decisions 2026
   design study through `simplesim_solver::adaptive::run`; numbers in `docs/BENCHMARKS.md`
   section 13. The screens (settings in the Mesh editor, table and graph of passes, mark at a
   sharp corner, pass in the progress strip, section in the PDF) are the next pull request;
-  until then the app window does not show the sharp-corner messages.
+  until then the app window does not show the sharp-corner messages, nor the design table and
+  the PDF the mark on a row with an unreliable stress (`DesignRow::stress_unreliable`; the CSV,
+  CLI and MCP say it).
 
 ## Open points (small follow-ups)
 - Local systems: the 2D edge editors have no coordinate-system drop-down (items that use one
@@ -69,7 +71,8 @@ convergence graph, split lines and three small open points. Owner decisions 2026
   elements), because one quadratic cannot follow the turning stress; a part one element thick
   falls back to averaging and under-estimates.
 - Adaptive meshing: load borders, borders between two sliding faces, and corners on the axis of
-  an axisymmetric shape are not looked at as sharp corners; the errors of earlier passes are
+  an axisymmetric shape are not looked at as sharp corners (an edge whose CAD shape cannot be
+  read is not either: the mesh then has a note); the errors of earlier passes are
   not worked out again after a sharp corner is found.
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;

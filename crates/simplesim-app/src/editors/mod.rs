@@ -24,6 +24,7 @@ pub mod load_kinds;
 pub mod magnitude;
 pub mod mesh;
 pub mod mesh_adaptive;
+pub mod move_part;
 pub mod orthotropic;
 pub mod part_edges;
 pub mod plane_axes;
@@ -61,6 +62,7 @@ pub use gravity::GravityEditor;
 pub use load::{LoadChoice, LoadEditor};
 pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
+pub use move_part::MovePartEditor;
 pub use remote::RemoteEditor;
 pub use split_line::SplitLineEditor;
 pub use split_point::SplitPointEditor;
@@ -112,6 +114,8 @@ pub enum Editor {
     SplitLine(Box<SplitLineEditor>),
     /// A split point on an edge of a 2D shape (see [`split_point`]).
     SplitPoint(Box<SplitPointEditor>),
+    /// Moving and turning a part (see [`move_part`]).
+    MovePart(Box<MovePartEditor>),
 }
 
 impl Editor {
@@ -133,6 +137,7 @@ impl Editor {
             Self::CoordSystem(_) => "Coordinate system",
             Self::SplitLine(_) => "Split line",
             Self::SplitPoint(_) => "Split point",
+            Self::MovePart(_) => "Move part",
         }
     }
 
@@ -152,6 +157,7 @@ impl Editor {
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
+            Self::MovePart(_) => None,
         }
     }
 
@@ -169,6 +175,7 @@ impl Editor {
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
+            Self::MovePart(_) => None,
         }
     }
 
@@ -218,9 +225,36 @@ impl Editor {
             Self::Mesh(e) => e.part,
             Self::Edge(_) | Self::SplitPoint(_) => None,
             Self::SplitLine(e) => Some(e.part),
+            Self::MovePart(e) => Some(e.part),
             Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
         }
+    }
+
+    /// Lets an editor with nothing picked take faces of another part of an assembly.
+    /// False when it cannot: something of the old part is already picked, or the editor
+    /// does not pick faces.
+    pub fn set_part(&mut self, part: PartId) -> bool {
+        if self.picks().is_none_or(|p| !p.is_empty())
+            || self.edge_picks().is_some_and(|e| !e.is_empty())
+        {
+            return false;
+        }
+        match self {
+            Self::Fixture(e) => e.part = Some(part),
+            Self::Load(e) => e.part = Some(part),
+            Self::FixtureKind(e) => e.part = Some(part),
+            Self::LoadKind(e) => e.part = Some(part),
+            Self::Centrifugal(e) => e.part = Some(part),
+            Self::Cylindrical(e) => e.part = Some(part),
+            Self::Remote(e) => e.part = Some(part),
+            Self::Gravity(e) => e.part = Some(part),
+            Self::Mesh(e) if e.all_faces().is_empty() => e.part = Some(part),
+            // An existing group stays on its part.
+            Self::FaceGroup(e) if e.edit.is_none() => e.part = Some(part),
+            _ => return false,
+        }
+        true
     }
 
     /// What OK would do with the current entries, as far as the header needs to know.
@@ -241,6 +275,7 @@ impl Editor {
             Self::CoordSystem(e) => e.verdict(project),
             Self::SplitLine(e) => e.verdict(project),
             Self::SplitPoint(e) => e.verdict(project),
+            Self::MovePart(e) => e.verdict(project),
         }
     }
 
@@ -264,6 +299,9 @@ impl Editor {
         }
         if let Self::SplitPoint(e) = self {
             return e.commands(project);
+        }
+        if let Self::MovePart(e) = self {
+            return e.verdict(project).map(|c| c.into_iter().collect());
         }
         let study = study.ok_or_else(|| {
             "Add a study before setting up loads, supports or the mesh.".to_owned()
@@ -311,6 +349,7 @@ impl Editor {
             Self::CoordSystem(e) => coord_system::draw(e, project, ui, verdict),
             Self::SplitLine(e) => split_line::draw(e, project, ui, verdict),
             Self::SplitPoint(e) => split_point::draw(e, project, ui, verdict),
+            Self::MovePart(e) => move_part::draw(e, project, study, ui, verdict),
         }
     }
 }
@@ -343,6 +382,8 @@ pub struct Setup {
     pub rename: Option<face_group::RenameDialog>,
     /// The faces selected in the 3D view while no editor is open.
     pub idle_selection: BTreeSet<FaceId>,
+    /// The part `idle_selection` is on.
+    pub idle_part: Option<PartId>,
     /// The coordinate system picked in the work tree: its triad shows in the 3D view.
     pub selected_cs: Option<simplesim_core::CsId>,
     /// The CAD edges of the part, read for the editors that pick edges.
@@ -362,6 +403,7 @@ impl Setup {
         self.split_delete = None;
         self.rename = None;
         self.idle_selection.clear();
+        self.idle_part = None;
         self.selected_cs = None;
         self.preview = None;
     }
@@ -574,6 +616,11 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
 
     let study_part = app.doc.active_study().and_then(|s| s.part);
+    let mut study_parts =
+        crate::parts_scene::assembly_parts(app.doc.project(), app.doc.active_study());
+    if study_parts.is_empty() {
+        study_parts.extend(study_part);
+    }
     for event in app.view.take_events() {
         if let ViewEvent::MeasureClick { part, pick, hide } = &event {
             // The material direction editor picks edges and faces through the same overlay.
@@ -630,16 +677,38 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         else {
             continue;
         };
-        if Some(part) != study_part {
+        // Move part: its face, or one of another part.
+        if let Some(Editor::MovePart(m)) = app.setup.editor.as_mut() {
+            if !hide {
+                m.face_clicked(app.doc.project(), part, face);
+            }
             continue;
         }
+        if !study_parts.contains(&part) {
+            continue;
+        }
+        app.view.lit_part = None;
         if app.setup.editor.is_none() {
             if !hide {
+                if app.setup.idle_part != Some(part) {
+                    app.setup.idle_selection.clear();
+                    app.setup.idle_part = Some(part);
+                }
                 apply_face_click(&mut app.setup.idle_selection, face, add);
             }
             continue;
         }
+        // Face numbers are only unique inside a part: an editor takes one part's faces.
+        if study_parts.len() > 1
+            && let Some(editor) = app.setup.editor.as_mut()
+            && editor.part().is_some_and(|p| p != part)
+            && !editor.set_part(part)
+        {
+            app.status_note = OTHER_PART.into();
+            continue;
+        }
         if hide {
+            app.view.face_part = Some(part);
             app.view.hidden_faces.insert(face);
         } else if let Some(Editor::SplitLine(e)) = app.setup.editor.as_mut() {
             e.face_clicked(face, app.doc.project());
@@ -656,6 +725,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         Some(editor) => editor.picks().cloned().unwrap_or_default(),
         None => app.setup.idle_selection.clone(),
     };
+    parts_frame(app);
     crate::layout::tree_clicks::tick(app, ctx);
     face_group::rename_window(app, ctx);
     direction_frame(app, ctx);
@@ -663,6 +733,44 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     splits::frame(app, ctx);
     part_edges::frame(app, ctx);
     preview::update(app);
+}
+
+/// Why a click on another part's face is not taken.
+pub const OTHER_PART: &str =
+    "Pick faces of one part only. Remove the picked faces to choose another part.";
+
+/// Tells the view whose faces the marks are, and keeps the Move part editor's preview.
+fn parts_frame(app: &mut SimpleSimApp) {
+    let editor = app.setup.editor.as_ref();
+    app.view.face_part = match editor {
+        Some(e) => e.part(),
+        None => app.setup.idle_part,
+    }
+    .or_else(|| app.doc.active_study().and_then(|s| s.part));
+    app.view.extra_selected.clear();
+    if let Some(Editor::MovePart(m)) = editor {
+        app.view.selected_faces = m.moving.into_iter().collect();
+        app.view.extra_selected.extend(m.target);
+    }
+    if let Some(Editor::MovePart(m)) = app.setup.editor.as_mut() {
+        m.update_preview(app.doc.project(), app.parts.get(m.part));
+    }
+}
+
+/// Opens the Move part editor on `part` (3D studies only).
+pub fn open_move_part(app: &mut SimpleSimApp, part: PartId) {
+    if app.doc.active_study().is_some_and(|s| s.dimension.is_2d()) {
+        app.status_note = "Parts are moved in a 3D study, not in a 2D study.".into();
+        return;
+    }
+    let Some(editor) = MovePartEditor::new(app.doc.project(), part) else {
+        return;
+    };
+    section::close_panel(app);
+    crate::measure::close(app);
+    app.setup.editor = Some(Editor::MovePart(Box::new(editor)));
+    app.setup.idle_selection.clear();
+    app.view.lit_part = None;
 }
 
 /// The material direction editor reads the part's edges and shows them for picking.
@@ -866,6 +974,14 @@ pub fn open_with_face(
     make: impl FnOnce(&Project, &Study) -> Editor,
 ) {
     open(app, make);
+    if let Some(part) = app.view.menu_part
+        && let Some(editor) = app.setup.editor.as_mut()
+    {
+        if let Some(picks) = editor.picks_mut() {
+            picks.clear();
+        }
+        editor.set_part(part);
+    }
     if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
         picks.clear();
         picks.insert(face);
@@ -932,6 +1048,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (_, Editor::CoordSystem(e)) => e.verdict(app.doc.project()),
         (_, Editor::SplitLine(e)) => e.verdict(app.doc.project()),
         (_, Editor::SplitPoint(e)) => e.verdict(app.doc.project()),
+        (_, Editor::MovePart(e)) => e.verdict(app.doc.project()),
         (Some(study), _) => editor.verdict(app.doc.project(), study),
         (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };

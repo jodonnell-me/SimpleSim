@@ -58,6 +58,16 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             )),
         ),
     };
+    // Several parts (or the bodies of a file being imported) are drawn together.
+    let several = crate::parts_scene::shown(app);
+    app.view.assembly = None;
+    let (part, message) = match &several {
+        Some(s) if !app.view.showing_results() && !app.view.flat => (
+            (s.scene.parts.first()).map(|p| (p.id, p.display.as_ref())),
+            s.message.clone(),
+        ),
+        _ => (part, message),
+    };
     // The flat view of a 2D study draws the shape itself; the 3D part is not drawn.
     let flat = app.view.flat;
     let (part, message) = if flat {
@@ -65,10 +75,18 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     } else {
         (part, message)
     };
+    if !app.view.showing_results() && !flat {
+        app.view.assembly = several.as_ref().map(|s| s.scene.clone());
+    }
     let mut symbols = match (part, app.doc.active_study()) {
-        (Some((id, display)), Some(study)) => symbols_for(project, study, id, display),
+        (Some((id, display)), Some(study)) if app.view.assembly.is_none() => {
+            symbols_for(project, study, id, display)
+        }
         _ => Vec::new(),
     };
+    if let (Some(scene), Some(study)) = (&app.view.assembly, app.doc.active_study()) {
+        symbols = crate::parts_scene::symbols(project, study, scene);
+    }
     // The ghost of the selected suggestion (only while the Agent tab is open).
     if let (Some((id, display)), Some(study)) = (part, app.doc.active_study()) {
         symbols.extend(app.agent.ghost.symbols(project, study.id, id, display));
@@ -135,6 +153,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if app.view.menu_face.is_some() {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
+    crate::parts_scene::drop_material(app, ui, &response, area);
     crate::results::draw_overlays(app, ui, area);
     if crate::results::legend_rect(app, ui, area).is_some() {
         crate::results::plot_buttons::show(app, ui, area);
@@ -155,6 +174,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     crate::layout::section_panel::show(app, &ctx, area);
     crate::layout::iso_panel::show(app, &ctx, area);
     crate::layout::corner_cube::show(app, &ctx, area);
+    crate::layout::explode_slider::show(app, &ctx, area);
     crate::diagram::show(app, &ctx);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));

@@ -133,16 +133,17 @@ pub fn part_info(
         .and_then(|s| s.part)
         .and_then(|id| project.part(id))
         .map_or_else(|| "none yet".to_owned(), |p| p.name.clone());
-    let material = study
-        .and_then(|s| project.material_cell(s.material_cell))
-        .and_then(|c| c.material)
-        .and_then(|m| project.material(m))
-        .map_or_else(|| "none chosen".to_owned(), |m| m.name.clone());
+    let material = material_name(project, study).unwrap_or_else(|| "none chosen".to_owned());
     let status = study
         .map(|s| ui_status_text(derived_status(project, s, run, results)).to_owned())
         .unwrap_or_else(|| "no study".to_owned());
+    let several = crate::parts_scene::assembly_parts(project, study).len();
+    let part = match several {
+        0 => format!("Part: {part}"),
+        n => format!("Parts: {n}"),
+    };
     [
-        format!("Part: {part}"),
+        part,
         format!("Material: {material}"),
         format!("Study: {status}"),
     ]
@@ -157,14 +158,29 @@ pub fn part_health(project: &Project, study: Option<&Study>) -> Health {
     Health::from_bool(ok)
 }
 
-/// True if the study's material cell holds a material.
+/// The material of the study's parts: its name, or "several" when the parts differ.
+/// `None` when a part has none (or, without a part, the study has none).
+fn material_name(project: &Project, study: Option<&Study>) -> Option<String> {
+    let study = study?;
+    let parts = study.parts();
+    if parts.is_empty() {
+        let id = project.material_cell(study.material_cell)?.material?;
+        return project.material(id).map(|m| m.name.clone());
+    }
+    let mut names = Vec::new();
+    for part in parts {
+        names.push(project.part_material(study, part)?.0.name.as_str());
+    }
+    names.dedup();
+    match names.as_slice() {
+        [one] => Some((*one).to_owned()),
+        _ => Some("several".to_owned()),
+    }
+}
+
+/// True if every part of the study has a material.
 pub fn material_health(project: &Project, study: Option<&Study>) -> Health {
-    let ok = study
-        .and_then(|s| project.material_cell(s.material_cell))
-        .and_then(|c| c.material)
-        .and_then(|m| project.material(m))
-        .is_some();
-    Health::from_bool(ok)
+    Health::from_bool(material_name(project, study).is_some())
 }
 
 /// True if the study has at least one fixture that is not switched off, and none that
@@ -219,11 +235,7 @@ pub fn tree_rows(
         .and_then(|s| s.part)
         .and_then(|id| project.part(id))
         .map(|p| p.name.clone());
-    let material_name = study
-        .and_then(|s| project.material_cell(s.material_cell))
-        .and_then(|c| c.material)
-        .and_then(|m| project.material(m))
-        .map(|m| m.name.clone());
+    let material_name = material_name(project, study);
 
     let fixtures: Vec<TreeChild> = study
         .and_then(|s| project.fixture_cell(s.fixture_cell))
@@ -295,6 +307,8 @@ pub fn tree_rows(
         })
         .collect();
 
+    // Several parts: a "Parts" folder instead of the "Part" row.
+    let several = crate::parts_scene::assembly_parts(project, study);
     let mut rows = vec![
         TreeRow {
             title: "Part",
@@ -372,6 +386,14 @@ pub fn tree_rows(
             children: Vec::new(),
         },
     ];
+    if !several.is_empty() {
+        rows[0] = TreeRow {
+            title: crate::layout::parts_tree::FOLDER,
+            health: Health::Ready,
+            summary: format!("{} parts in this study", several.len()),
+            children: Vec::new(),
+        };
+    }
     if let Some(row) = shape_row(project, study) {
         rows.insert(1, row);
     }

@@ -126,8 +126,12 @@ impl SimpleSimApp {
             return Vec::new();
         };
         let project = self.doc.project();
-        let on_face =
-            |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.contains(&face));
+        // With several parts the face number alone does not say which part.
+        let clicked = self.view.menu_part.filter(|_| study.is_assembly());
+        let on_face = |t: &Target| {
+            matches!(t, Target::Faces { part, faces }
+                if faces.contains(&face) && clicked.is_none_or(|p| p == *part))
+        };
         let mut out = Vec::new();
         if let Some(cell) = project.fixture_cell(study.fixture_cell) {
             for f in cell.fixtures.iter().filter(|f| on_face(&f.target)) {

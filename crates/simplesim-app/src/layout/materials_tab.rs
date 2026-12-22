@@ -305,7 +305,11 @@ fn material_row(
     let background = ui.painter().add(egui::Shape::Noop);
     let top = ui.cursor().min;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&material.name).strong());
+        // The name can be dragged onto a part (work tree or 3D view).
+        let name = ui
+            .label(RichText::new(&material.name).strong())
+            .interact(egui::Sense::drag());
+        name.dnd_set_drag_payload(material.clone());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let assigned = current == Some(material.name.as_str());
             if assigned {
@@ -601,22 +605,7 @@ pub fn assign_material(
     material: &Material,
 ) -> Result<Assigned, CommandError> {
     doc.apply_group(format!("Assign material '{}'", material.name), |g| {
-        let same = g
-            .project()
-            .materials
-            .iter()
-            .find(|m| m.name == material.name && same_values(m, material))
-            .map(|m| m.id);
-        let (id, name) = match same {
-            Some(id) => (id, material.name.clone()),
-            None => {
-                let name = free_name(g.project(), &material.name);
-                let mut copy = material.clone();
-                copy.name = name.clone();
-                let outcome = g.apply(Command::AddMaterial { material: copy })?;
-                (MaterialId(outcome.created[0]), name)
-            }
-        };
+        let (id, name) = project_material(g, material)?;
         if current_material_id(g.project(), study) != Some(id) {
             g.apply(Command::SetStudyMaterial {
                 study,
@@ -625,6 +614,30 @@ pub fn assign_material(
         }
         let renamed = name != material.name;
         Ok(Assigned { id, name, renamed })
+    })
+}
+
+/// The project's copy of `material`, added when there is none with its name and values:
+/// its id and its name in the project.
+pub fn project_material(
+    g: &mut simplesim_core::Group,
+    material: &Material,
+) -> Result<(MaterialId, String), CommandError> {
+    let same = g
+        .project()
+        .materials
+        .iter()
+        .find(|m| m.name == material.name && same_values(m, material))
+        .map(|m| m.id);
+    Ok(match same {
+        Some(id) => (id, material.name.clone()),
+        None => {
+            let name = free_name(g.project(), &material.name);
+            let mut copy = material.clone();
+            copy.name = name.clone();
+            let outcome = g.apply(Command::AddMaterial { material: copy })?;
+            (MaterialId(outcome.created[0]), name)
+        }
     })
 }
 

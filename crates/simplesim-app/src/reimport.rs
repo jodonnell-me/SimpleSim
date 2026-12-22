@@ -130,6 +130,11 @@ pub struct ReimportState {
 /// The right-click menu of the work tree's Part row.
 pub fn part_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
     let part = app.doc.active_study().and_then(|s| s.part);
+    menu_entry(app, ui, part);
+}
+
+/// "Replace with a newer STEP file…" for `part`.
+pub fn menu_entry(app: &mut SimpleSimApp, ui: &mut Ui, part: Option<PartId>) {
     let button = ui.add_enabled(part.is_some(), egui::Button::new(MENU_TEXT));
     let button = button
         .on_hover_text("Read a changed CAD file of this part and keep its fixtures and loads")

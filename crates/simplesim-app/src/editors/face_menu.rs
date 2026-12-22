@@ -72,6 +72,14 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.label(RichText::new(face_label(face, kind)).weak());
     ui.separator();
 
+    // With several parts: what can be done to the part under the cursor.
+    if let Some(part) = app.view.menu_part
+        && app.doc.active_study().is_some_and(|s| s.is_assembly())
+    {
+        crate::layout::parts_tree::view_menu(app, ui, part);
+        ui.separator();
+    }
+
     let fixture = here_state(app.setup.editor.as_ref(), Here::Fixture);
     if here_button(
         ui,
@@ -213,6 +221,15 @@ fn act_here(
     want: Here,
     make: impl FnOnce(&simplesim_core::Project, &simplesim_core::Study) -> Editor,
 ) {
+    if let Some(part) = app.view.menu_part
+        && here_state(app.setup.editor.as_ref(), want).is_ok()
+        && let Some(editor) = app.setup.editor.as_mut()
+        && editor.part().is_some_and(|p| p != part)
+        && !editor.set_part(part)
+    {
+        app.status_note = super::OTHER_PART.into();
+        return;
+    }
     match add_here(&mut app.setup.editor, face, want) {
         Ok(true) => app.status_note = "Face added to the open editor".into(),
         Ok(false) => open_with_face(app, face, make),
@@ -223,7 +240,10 @@ fn act_here(
 /// The face's kind, and the face groups of the study's part (id and name).
 fn face_info(app: &SimpleSimApp, face: FaceId) -> (Option<FaceKind>, Vec<(FaceGroupId, String)>) {
     let project = app.doc.project();
-    let part = app.doc.active_study().and_then(|s| s.part);
+    let part = app
+        .view
+        .menu_part
+        .or_else(|| app.doc.active_study().and_then(|s| s.part));
     let kind = part
         .and_then(|p| project.part(p))
         .and_then(|p| p.faces.iter().find(|f| f.id == face).map(|f| f.kind));

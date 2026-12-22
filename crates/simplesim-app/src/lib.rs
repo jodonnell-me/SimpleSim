@@ -25,6 +25,8 @@ pub mod import;
 pub mod keys;
 pub mod layout;
 pub mod measure;
+pub mod part_material;
+pub mod parts_scene;
 pub mod png_picture;
 pub mod recovery;
 pub mod reimport;

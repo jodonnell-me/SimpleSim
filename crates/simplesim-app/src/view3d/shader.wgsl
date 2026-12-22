@@ -75,7 +75,7 @@ fn fs_surface(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // With a section view on, the inside of the part is seen through the cut: its back
     // faces are drawn in the flat cap colour, which is the cut face of a closed part.
     // (Cut faces drawn from the mesh mark themselves with a negative tint alpha.)
-    if (!front && u.extra.y > 0.5 && i.tint.a >= 0.0) {
+    if (!front && u.extra.y > 0.5 && i.tint.a >= 0.0 && i.tint.a <= 1.5) {
         return vec4<f32>(u.cap.rgb, 1.0);
     }
     // The ghost (tint alpha above 1) is see-through: every second pixel is left out

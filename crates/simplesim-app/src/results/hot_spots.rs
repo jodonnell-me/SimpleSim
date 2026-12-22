@@ -201,7 +201,14 @@ pub fn face_normal(
 
 /// Draws the pin of a row: a numbered disc on the node, with a small stem. Not drawn when
 /// the section view cuts the node away (the row stays in the list).
-pub fn draw_pin(painter: &Painter, area: Rect, view: &ViewState, row: &Row, dark: bool) {
+pub fn draw_pin(
+    painter: &Painter,
+    area: Rect,
+    view: &ViewState,
+    row: &Row,
+    unreliable: bool,
+    dark: bool,
+) {
     let Some(results) = view.results() else {
         return;
     };
@@ -246,6 +253,15 @@ pub fn draw_pin(painter: &Painter, area: Rect, view: &ViewState, row: &Row, dark
         FontId::proportional(13.0),
         text,
     );
+    if unreliable {
+        painter.text(
+            head + egui::vec2(14.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            crate::convergence::UNRELIABLE_MARK,
+            FontId::proportional(13.0),
+            if dark { Color32::WHITE } else { Color32::BLACK },
+        );
+    }
 }
 
 #[cfg(test)]

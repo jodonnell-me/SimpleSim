@@ -16,6 +16,7 @@ use serde_json::Value;
 use simplesim_core::file::{self, FileError};
 use simplesim_core::model::{Dimension, Project, StepFile, StudyStatus};
 use simplesim_core::run::RunResults;
+use simplesim_core::split::{SplitLineKind, SplitPointPlace};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Command, DisplayUnits, Session};
 use std::io::Write;
@@ -30,6 +31,9 @@ Usage:
   simplesim-cli new <file.ssim> [--name <project name>]
   simplesim-cli info <file.ssim>
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
+      a script is a list of commands and steps; splits are the steps add_split_line,
+      add_split_point, update_split_line, update_split_point and delete_split (mm);
+      info lists the pieces. set_adaptive_meshing and set_design_study_adaptive are commands
   simplesim-cli import <part.step|part.iges> <file.ssim>
   simplesim-cli reimport <file.ssim> [--part <part name or id>] <new.step|new.iges>
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
@@ -92,6 +96,8 @@ enum Step {
     PartEdgeFixture(Box<PartEdgeFixtureStep>),
     /// Cuts the 2D shape from a part and adds the section and a 2D study (one undo step).
     NewStudy2d(Box<two_d::NewStudy2dStep>),
+    /// A split line or split point: its pieces are worked out when the step runs.
+    Split(Box<CliStep>),
     /// A cell step: link, copy, unlink or duplicate study.
     Cell(cells::CellStep),
     /// Undoes the last change.
@@ -114,6 +120,31 @@ enum CliStep {
         name: String,
     },
     AddPartEdgeFixture(PartEdgeFixtureStep),
+    AddSplitLine {
+        #[serde(default)]
+        part: Option<u64>,
+        #[serde(default)]
+        name: Option<String>,
+        kind: SplitLineKind,
+    },
+    UpdateSplitLine {
+        id: u64,
+        kind: SplitLineKind,
+    },
+    AddSplitPoint {
+        #[serde(default)]
+        section: Option<u64>,
+        #[serde(default)]
+        name: Option<String>,
+        place: SplitPointPlace,
+    },
+    UpdateSplitPoint {
+        id: u64,
+        place: SplitPointPlace,
+    },
+    DeleteSplit {
+        id: u64,
+    },
     Undo,
     Redo,
 }
@@ -939,6 +970,7 @@ fn summary(project: &Project) -> String {
     }
 
     text.push_str(&two_d::info_lines(project));
+    text.push_str(&simplesim_mcp::splits::text(project));
 
     let _ = writeln!(text, "Studies:");
     if project.studies.is_empty() {
@@ -971,6 +1003,16 @@ fn summary(project: &Project) -> String {
             "     Fixtures: {fixtures}. Loads: {loads}. Status: {}.",
             status_name(study.status)
         );
+        if let Some(a) = project
+            .mesh_cell(study.mesh_cell)
+            .and_then(|c| c.settings.adaptive)
+        {
+            let _ = writeln!(
+                text,
+                "     Adaptive meshing: target error {} %, at most {} passes and {} nodes.",
+                a.target_percent, a.max_passes, a.max_nodes
+            );
+        }
         text.push_str(&cells::info_lines(project, study.id));
     }
     text.push_str(&format7_lines(project));
@@ -1036,6 +1078,17 @@ fn format7_lines(project: &Project) -> String {
                     ""
                 }
             );
+            let study_adapts = project
+                .study(d.study)
+                .and_then(|s| project.mesh_cell(s.mesh_cell))
+                .is_some_and(|c| c.settings.adaptive.is_some());
+            if study_adapts {
+                let _ = writeln!(
+                    text,
+                    "     Adaptive meshing in each run: {}.",
+                    if d.adaptive_in_each_run { "on" } else { "off" }
+                );
+            }
             for (i, r) in d.table.iter().enumerate() {
                 let value = match r.value {
                     DesignValue::Number { value } => num(value),
@@ -1048,7 +1101,7 @@ fn format7_lines(project: &Project) -> String {
                     RowState::Done => {
                         let o = |v: Option<f64>| v.map_or_else(|| "-".to_string(), num);
                         format!(
-                            "max von Mises {} MPa, max displacement {} mm, min factor of safety {}{}",
+                            "max von Mises {} MPa, max displacement {} mm, min factor of safety {}{}{}",
                             o(r.max_von_mises),
                             o(r.max_displacement),
                             o(r.min_factor_of_safety),
@@ -1056,6 +1109,11 @@ fn format7_lines(project: &Project) -> String {
                                 Some(true) => ", pass",
                                 Some(false) => ", fail",
                                 None => "",
+                            },
+                            if r.stress_unreliable {
+                                format!(" ({})", simplesim_core::design_table::STRESS_UNRELIABLE)
+                            } else {
+                                String::new()
                             }
                         )
                     }
@@ -1198,13 +1256,21 @@ fn parse_step(value: Value) -> Result<Step, String> {
             CliStep::NewStudy2d(step) => Step::NewStudy2d(Box::new(step)),
             CliStep::AddLibraryMaterial { name } => Step::LibraryMaterial { name },
             CliStep::AddPartEdgeFixture(step) => Step::PartEdgeFixture(Box::new(step)),
+            split @ (CliStep::AddSplitLine { .. }
+            | CliStep::UpdateSplitLine { .. }
+            | CliStep::AddSplitPoint { .. }
+            | CliStep::UpdateSplitPoint { .. }
+            | CliStep::DeleteSplit { .. }) => Step::Split(Box::new(split)),
             CliStep::Undo => Step::Undo,
             CliStep::Redo => Step::Redo,
         })
     } else {
-        serde_json::from_value::<Command>(value)
-            .map(|c| Step::Core(Box::new(c)))
-            .map_err(|e| e.to_string())
+        let command = serde_json::from_value::<Command>(value).map_err(|e| e.to_string())?;
+        simplesim_mcp::splits::refuse_written_pieces(
+            &command,
+            "the steps add_split_line, add_split_point, delete_split",
+        )?;
+        Ok(Step::Core(Box::new(command)))
     }
 }
 
@@ -1298,6 +1364,31 @@ fn apply_part_edge_fixture(
     Ok((outcome.description, outcome.created))
 }
 
+/// Works out a split step's pieces and applies it. The description names every load or
+/// fixture that will need faces or edges picked again.
+fn apply_split(session: &mut Session, step: CliStep) -> Result<(String, Vec<u64>), String> {
+    use simplesim_mcp::splits;
+    let project = session.project();
+    let command = match step {
+        CliStep::AddSplitLine { part, name, kind } => {
+            splits::add_line_command(project, part, name.as_deref(), kind)
+        }
+        CliStep::UpdateSplitLine { id, kind } => splits::update_line_command(project, id, kind),
+        CliStep::AddSplitPoint {
+            section,
+            name,
+            place,
+        } => splits::add_point_command(project, section, name.as_deref(), place),
+        CliStep::UpdateSplitPoint { id, place } => splits::update_point_command(project, id, place),
+        CliStep::DeleteSplit { id } => splits::delete_command(project, id),
+        _ => Err("This step is not a split.".into()),
+    }?;
+    let lost = splits::needs_picking(project, &command);
+    let outcome = session.apply(command).map_err(|e| e.to_string())?;
+    let lost: String = lost.iter().map(|l| format!("\n  Note: {l}")).collect();
+    Ok((format!("{}{lost}", outcome.description), outcome.created))
+}
+
 /// Runs one step. Returns its description and the ids it created, or the reason it failed.
 fn apply_step(
     session: &mut Session,
@@ -1348,6 +1439,7 @@ fn apply_step(
             Ok((format!("{description}{notes}"), created))
         }
         Step::Cell(step) => cells::apply(session, step),
+        Step::Split(step) => apply_split(session, *step),
         Step::Undo => session
             .undo()
             .map(|description| (format!("Undo: {description}"), Vec::new()))

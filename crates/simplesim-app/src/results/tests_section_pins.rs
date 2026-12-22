@@ -132,7 +132,7 @@ fn the_hot_spot_pin_follows_the_same_rule() {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
         count_and_drop(ctx.run_pass(RawInput::default(), |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
-            hot_spots::draw_pin(&painter, area, view, row, false);
+            hot_spots::draw_pin(&painter, area, view, row, false, false);
         }))
     };
     let plain = draw(&view);

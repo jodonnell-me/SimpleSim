@@ -1,68 +1,45 @@
 # Status
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-22_
 
 Short on purpose: read this first. Per-PR detail with the exact public API names of earlier
 work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you need it).
 
 ## Now
 
-**0.9.2 — extra loads and fixtures, design study and report: done** (version 0.9.2). Owner
-decisions 2026-12-20 in `docs/UI.md` ("0.9.2 — owner decisions 2026-12-20"). GitHub milestone
-"0.9.2" (number 10): issues #298–#308, #315; PRs #309–#314, #316–#323 and the release PR. No
-git release tags until 1.0: the owner tests the rolling "latest" build.
+**0.9.3 — better meshes, loads on part of a face: done** (version 0.9.3), ready for
+the owner to try. Owner decisions 2026-12-21 in `docs/UI.md` ("0.9.3 —
+owner decisions 2026-12-21"). GitHub milestone "0.9.3": issues #326–#334. Two PRs:
+`feat/0.9.3-engine` (#335), then `feat/0.9.3-screens` (#336). No git release tags until 1.0.
 
-What 0.9.2 added (where to look):
-- File formats 7 and 8 (`simplesim-core` `file.rs`, `docs/DATA_MODEL.md`; frozen samples
-  `tests/data/format_v6_sample.ssim`, `format_v7_sample.ssim`).
-- Expressions `simplesim_core::expr`; `Magnitude::{Value, Equation}`; force per area;
-  centrifugal load (`SpinAxis`); cylindrical fixture (`Movement`); local coordinate systems
-  `simplesim_core::coords`; result components `simplesim_core::result_components`.
-- Solver: `simplesim-solver` `field_loads.rs` (equations, centrifugal), `local_axes.rs`
-  (cylindrical fixture, local systems), `error_estimate.rs` (Zienkiewicz–Zhu; SPR for
-  quadratic elements); core `error_estimate` (element % relative to the part's stress level,
-  `refine_hint`).
-- Design study: core `design`, `design_table`; solver `design_run`; app `design/`; CLI
-  `design`; MCP `run_design_study`. Tables carry the inputs fingerprint (format 8) and show
-  "out of date" after a change.
-- PDF report: crate `simplesim-report` (krilla); app `layout/report_window.rs`,
-  `report_pictures.rs`; `simplesim --report`, `simplesim-cli report`, MCP `write_report`.
-- App: editors `magnitude.rs`, `centrifugal.rs`, `cylindrical.rs`, `coord_system.rs`;
-  `Plot::ErrorEstimate`, `Plot::Component`; refine hint `results/refine.rs`.
-- Benchmarks: `docs/BENCHMARKS.md` sections 10–12 (error estimate, equation and centrifugal
-  loads, cylindrical fixture and local systems). No existing result changed.
+What 0.9.3 added (where to look):
+- File format 9 (split lines and points, adaptive settings, the design switch and the
+  unreliable-row mark).
+- Split lines: core `split`, mesh `split` / `split_points`; app `editors/split_line.rs`,
+  `split_point.rs`, `splits.rs`; CLI and MCP `simplesim-mcp` `splits.rs`, `splits_tools.rs`.
+- Adaptive meshing: core `adaptive`, solver `adaptive/`; app `editors/mesh_adaptive.rs`,
+  `convergence/` (graph, table, marks); report `convergence.rs`.
+- Coordinate systems in the 2D editors (`editors/plane_axes.rs`), component plots in the Plot
+  menu and the report; error estimate steadier (#329).
+- Benchmarks: `docs/BENCHMARKS.md` sections 10 and 13. With adaptive meshing off and nothing
+  split, stresses and displacements are unchanged.
 
-Decisions taken by Claude during 0.9.2 (recorded for the owner):
-- Element error % = the element's stress error relative to the part's overall stress level
-  (volume-based, so it does not depend on element count); the overall % is the ZZ figure.
-- Quadratic elements use superconvergent patch recovery for the estimate (plain averaging
-  under-estimated more and more on finer meshes); the plots still show averaged stress.
-- Speeding up (angular acceleration) acts as an inertia load that resists it (d'Alembert).
-- Formulas are always MPa with x, y, z in mm, whatever the display units (the label says so).
-- The cylindrical fixture is 3D only; the centrifugal load works in 3D and 2D.
-- Design study: entry button in Advanced mode only; steps = number of runs (2–50); pass =
-  von Mises factor of safety at least 1; only the set-up and the table are saved.
-- PDF button in the top row; headless reports use the isometric view and von Mises.
+Decisions taken by Claude during 0.9.3 (recorded for the owner; please confirm):
+- The "Convergence" group shows in Advanced mode only. Simple mode shows the tick box and
+  plain result text.
+- When the maximum stress is at a sharp corner, every stress and strain plot's max pin is
+  marked, not only von Mises.
+- The "refine here" hint is hidden for adaptive results.
+- Split lines are given to the command line and MCP in mm (MCP also takes `length_unit`).
 
 ## Next
 
-**0.9.3 — better meshes, loads on part of a face: in progress.** Adaptive meshing with a
-convergence graph, split lines and three small open points. Owner decisions 2026-12-21 in
-`docs/UI.md` ("0.9.3 — owner decisions 2026-12-21"). GitHub milestone "0.9.3". Two PRs:
-`feat/0.9.3-engine`, then `feat/0.9.3-screens`.
-- Adaptive meshing engine (#328): done, in 3D and 2D, used by the app, CLI, MCP, report and
-  design study through `simplesim_solver::adaptive::run`; numbers in `docs/BENCHMARKS.md`
-  section 13. The screens (settings in the Mesh editor, table and graph of passes, mark at a
-  sharp corner, pass in the progress strip, section in the PDF) are the next pull request;
-  until then the app window does not show the sharp-corner messages, nor the design table and
-  the PDF the mark on a row with an unreliable stress (`DesignRow::stress_unreliable`; the CSV,
-  CLI and MCP say it).
+The owner tries 0.9.3 (the rolling "latest" build). Then **0.9.4 — assemblies**
+(`docs/ROADMAP.md`): ask the owner the questions first.
 
 ## Open points (small follow-ups)
-- Local systems: the 2D edge editors have no coordinate-system drop-down (items that use one
-  are refused there with a plain message); the component plot is reachable from the Results
-  tab only (not the Plot menu); hot spots and kept points don't know it; its max/min pins show
-  plain numbers.
+- Local systems: hot spots and kept points do not know them; the component plot's max/min pins
+  show plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,
   each fixture's own reaction is approximate (the total is exact).
 - Error estimate (examined in 0.9.3, #329, numbers in `docs/BENCHMARKS.md` section 10): on the
@@ -74,9 +51,12 @@ convergence graph, split lines and three small open points. Owner decisions 2026
   an axisymmetric shape are not looked at as sharp corners (an edge whose CAD shape cannot be
   read is not either: the mesh then has a note); the errors of earlier passes are
   not worked out again after a sharp corner is found.
+- A split line or point suggested by an AI program is worked out on the window thread (12 to
+  31 ms on the bracket example). Gmsh has one lock, so the window can stop until the mesh is
+  done if a run is meshing at that moment (read from the code, not seen).
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;
-  component plots are not in the report; 2D studies get result pictures only.
+  2D studies get result pictures only.
 - Book references still marked "to be checked" (Timoshenko & Goodier §32/§33, Roark Table
   13.5, ZZ 1992 tables, others in `docs/BENCHMARKS.md`).
 - The quick-access search bar is still disabled ("coming later").

@@ -422,6 +422,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     defs.push(crate::report_tool::definition());
     defs.extend(crate::format7::definitions());
     defs.extend(crate::query::definitions());
+    defs.extend(crate::splits_tools::definitions());
     defs
 }
 
@@ -469,6 +470,18 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
             let c = crate::format7::report_command(state.project(), args)?;
             applied(state, c)
         }
+        "list_splits" => Ok(list_splits(state.project())),
+        other if crate::splits_tools::CHANGING.contains(&other) => {
+            let command = crate::splits_tools::command(state.project(), other, args)?;
+            let lost = crate::splits::needs_picking(state.project(), &command);
+            let (mut text, mut json) = applied(state, command)?;
+            for line in &lost {
+                text.push(' ');
+                text.push_str(line);
+            }
+            json["needs_picking"] = json!(lost);
+            Ok((text, json))
+        }
         other => crate::query::call(&*state, other, args)
             .unwrap_or_else(|| Err(format!("Unknown tool '{other}'."))),
     }
@@ -476,6 +489,17 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
 
 // ---------------------------------------------------------------------------------------
 // Argument helpers
+
+/// The `list_splits` reply.
+pub(crate) fn list_splits(project: &Project) -> (String, Value) {
+    let text = crate::splits::text(project);
+    let text = if text.is_empty() {
+        "Nothing is split.".to_string()
+    } else {
+        text
+    };
+    (text, crate::splits::json(project))
+}
 
 fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     match args.get(key) {
@@ -928,6 +952,7 @@ pub(crate) fn parse_command(args: &Value) -> Result<Command, String> {
                 .into(),
         );
     }
+    crate::splits::refuse_written_pieces(&command, "add_split_line or add_split_point")?;
     if matches!(command, Command::ReplacePartGeometry { .. }) {
         return Err(
             "A part's CAD file cannot be replaced from JSON because the new file is \
@@ -2015,6 +2040,11 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         json!({
             "target_reached": a.reached_target(),
             "maximum_stress_is_reliable": !a.maximum_is_unreliable(),
+            "stop_reason": a.stop_text(units),
+            "sharp_corners": a.sharp_corners.iter().map(|c| json!({
+                "message": c.message(units),
+                "position_mm": {"x": c.position[0], "y": c.position[1], "z": c.position[2]},
+            })).collect::<Vec<_>>(),
             "messages": a.messages(units),
             "passes": passes,
         })

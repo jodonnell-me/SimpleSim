@@ -591,10 +591,22 @@ pub fn draw_symbols_only(
         };
         let vector = match &load.kind {
             LoadKind::Force {
-                direction: ForceDirection::Vector { force, .. },
+                direction: ForceDirection::Vector { force, system },
                 ..
             } => {
-                let f = Vec3::new(force.x as f32, force.y as f32, force.z as f32);
+                // Components along a local system are turned into world ones.
+                let world =
+                    system
+                        .and_then(|id| project.coordinate_system(id))
+                        .map_or(*force, |c| {
+                            let (x, y, z) = (c.frame.x, c.frame.y, c.frame.z);
+                            simplesim_core::Vec3::new(
+                                force.x * x.x + force.y * y.x + force.z * z.x,
+                                force.x * x.y + force.y * y.y + force.z * z.y,
+                                force.x * x.z + force.y * y.z + force.z * z.z,
+                            )
+                        });
+                let f = Vec3::new(world.x as f32, world.y as f32, world.z as f32);
                 Some(Vec2::new(f.dot(u), -f.dot(v)))
             }
             _ => None,

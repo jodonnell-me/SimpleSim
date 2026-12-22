@@ -848,6 +848,15 @@ impl ResultsPanel {
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
+            let component = self.component.as_ref().map(|c| c.rc.quantity);
+            if let Some(pins) = &mut self.extremes
+                && let Some(r) = self.results.as_deref()
+                && crate::convergence::follows_stress(k.plot, component)
+            {
+                let maximum = crate::convergence::unreliable_maximum(r);
+                let corner = crate::convergence::at_sharp_corner(r, pins.min.node);
+                maxmin::mark_unreliable(pins, k.plot, maximum, corner);
+            }
         }
         view.set_results(built);
         // A new plot has other hot spots: a pin from the old list would point at the wrong
@@ -895,7 +904,7 @@ pub fn legend_rect(app: &SimpleSimApp, ui: &Ui, area: Rect) -> Option<Rect> {
 
 /// Draws what sits over the 3D view: the colour bar, the probe label and the
 /// "Out of date" note. Called from the viewport.
-pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
+pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
     if crate::editors::is_open(app) || app.measure.open {
         return;
     }
@@ -967,11 +976,30 @@ pub fn draw_overlays(app: &SimpleSimApp, ui: &Ui, area: Rect) {
                 && let Ok(rows) = app.results.hot_rows()
                 && let Some(row) = rows.iter().find(|r| r.rank == rank)
             {
-                hot_spots::draw_pin(&painter, area, &app.view, row, dark);
+                // Marked like the max pin: at a sharp corner, or the top of the list
+                // (the watched end) when the maximum is not reliable.
+                let watched = hot_spots::effective_extreme(app.results.plots().current(), None);
+                let top = row.rank == 1 && app.results.hot_extreme() == watched;
+                let marked = crate::convergence::shown_warning(app).is_some()
+                    && (top
+                        || app.results.results().is_some_and(|r| {
+                            crate::convergence::at_sharp_corner(r, row.spot.node)
+                        }));
+                hot_spots::draw_pin(&painter, area, &app.view, row, marked, dark);
+            }
+            if let Some(warning) = crate::convergence::shown_warning(app) {
+                painter.text(
+                    area.center_bottom() - egui::vec2(0.0, 12.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    warning,
+                    egui::FontId::proportional(15.0),
+                    attention_color(dark),
+                );
             }
             if let Some(probe) = app.results.probe() {
                 probe::draw(&painter, area, &app.view, probe, dark);
             }
+            crate::convergence::marks::draw(app, ui, area);
         }
     }
 }

@@ -155,6 +155,7 @@ fn results_ask_why_with_the_value_and_where_it_is() {
         field: "Factor of safety".into(),
         unit: String::new(),
         spot: Some(fos_spot()),
+        warning: None,
     };
     let d = ask_details(&p, study, &subject).unwrap();
     assert_eq!(d.title, "Results: factor of safety 0.8, on face 12");
@@ -188,6 +189,7 @@ fn the_clipboard_text_has_the_three_parts_of_the_mock_up() {
         field: "Factor of safety".into(),
         unit: String::new(),
         spot: Some(fos_spot()),
+        warning: None,
     };
     let (id, text) = ask(&mut assistant, &p, study, &subject).unwrap();
     assert_eq!(id.to_string(), "q1");
@@ -375,6 +377,7 @@ fn results_and_hot_spots_follow_the_display_units() {
         field: "Von Mises stress".into(),
         unit: "MPa".into(),
         spot: Some(stress_spot(250.0, "250 MPa")),
+        warning: None,
     };
     // In mm / N / MPa the value stays 250 MPa.
     let d = ask_details(&p, study, &results).unwrap();
@@ -422,6 +425,7 @@ fn the_factor_of_safety_has_no_unit() {
         field: "Factor of safety".into(),
         unit: String::new(),
         spot: Some(fos_spot()),
+        warning: None,
     };
     let d = ask_details(&p, study, &subject).unwrap();
     assert!(

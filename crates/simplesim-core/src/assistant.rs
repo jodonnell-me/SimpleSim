@@ -111,6 +111,9 @@ pub struct Suggestion {
     /// per command. Used to notice that later commands may refer to ids that would now
     /// come out differently.
     trial_created: Vec<Vec<u64>>,
+    /// The splits as they were at proposal time, for a suggestion that changes them: its
+    /// pieces were worked out from those, so it is refused if they changed since.
+    splits_before: Option<String>,
 }
 
 impl Suggestion {
@@ -347,6 +350,14 @@ impl Assistant {
         let summary = cut(&default_summary);
         let id = SuggestionId(self.next_suggestion);
         self.next_suggestion += 1;
+        let splits_before = match &change {
+            SuggestedChange::Commands(commands)
+                if commands.iter().any(|c| c.split_change().is_some()) =>
+            {
+                Some(splits_of(project))
+            }
+            _ => None,
+        };
         self.pending.push(Suggestion {
             id,
             summary,
@@ -355,6 +366,7 @@ impl Assistant {
             client: client.trim().to_string(),
             created: SystemTime::now(),
             trial_created,
+            splits_before,
         });
         self.changed();
         Ok(id)
@@ -647,6 +659,14 @@ fn apply_commands(
     commands: &[Command],
     session: &mut Session,
 ) -> Result<Applied, String> {
+    if s.splits_before
+        .as_ref()
+        .is_some_and(|before| *before != splits_of(session.project()))
+    {
+        return Err(
+            "The split lines changed since this suggestion was made. Ask for it again.".into(),
+        );
+    }
     let check_ids = commands.len() > 1 && s.trial_created.iter().any(|c| !c.is_empty());
     session
         .apply_group(s.summary.clone(), |g| {
@@ -664,6 +684,21 @@ fn apply_commands(
             description: s.summary.clone(),
         })
         .map_err(|e| e.to_string())
+}
+
+/// The split lines and points of a project, to notice a change of them.
+fn splits_of(project: &Project) -> String {
+    let lines: Vec<_> = project
+        .parts
+        .iter()
+        .map(|p| (p.id, &p.split_lines))
+        .collect();
+    let points: Vec<_> = project
+        .sections
+        .iter()
+        .map(|s| (s.id, &s.split_points))
+        .collect();
+    format!("{lines:?}{points:?}")
 }
 
 /// Trims, joins lines with spaces and cuts to [`MAX_TEXT_CHARS`].

@@ -304,6 +304,15 @@ impl SimpleSimApp {
 
     /// Plot ▾ menu: show `plot` (and tick it in the cycle).
     fn select_plot(&mut self, plot: Plot) {
+        if plot == Plot::Component {
+            // From the Plot menu: what the Results tab has chosen (or starts from).
+            let project = self.doc.project();
+            let rc = self.results.component_draft(project);
+            if let Err(why) = self.results.show_component(project, rc) {
+                self.status_note = why;
+            }
+            return;
+        }
         if let Some(reason) = self.results.unavailable_reason(plot) {
             self.status_note = reason;
             return;

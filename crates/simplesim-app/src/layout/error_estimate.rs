@@ -41,7 +41,9 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
     else {
         return;
     };
-    if !refine::shows_hint(mode, overall) {
+    // An adaptive run has its own messages about the error, and refines by itself.
+    let adaptive = app.results.results().is_some_and(|r| r.adaptive.is_some());
+    if adaptive || !refine::shows_hint(mode, overall) {
         return;
     }
     let Some(hint) = app.results.refine_hint().cloned() else {

@@ -2,14 +2,45 @@
 
 All notable user-visible changes. Newest first.
 
-## v0.9.3 — better meshes, loads on part of a face (in progress)
+## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be
   divided by a plane cut (flat and round faces), a circle, a line between two points or an
   offset from an edge (flat faces), and an edge of a 2D shape by a point at a distance or at
   a percentage. The shape of the part does not change, and a part without splits gives
   exactly the same mesh as before. The mesh, the 3D view, the 2D shape, the pictures of the
   report and the Measure tool all see the pieces. A split that does not divide a face is
-  refused with the reason. (The buttons for it come with the next update.)
+  refused with the reason.
+- **Split lines in the window (#330).** Right-click the Part row ("Split a face…", or "Split an
+  edge…" in a 2D study), or use "Split this face…" in a load or support editor (what you have
+  typed there is kept). The 3D view draws the new lines as you type. A "Split lines" folder
+  below the part lists them (Edit, Rename, Delete, all undoable); it shows only when there is a
+  split. Loads and supports that would be left without faces are named before you confirm.
+- **Split lines and adaptive meshing from the command line and MCP (#333).** New script steps
+  and MCP tools add, change, delete and list splits and set adaptive meshing and the design
+  study's switch; you give only the split, the pieces are worked out. In the Agent tab a split
+  is a suggestion that waits for Apply.
+- **Adaptive meshing in the window (#331).** A tick box "Improve the mesh automatically" in the Mesh editor
+  (limits in Advanced mode); progress shows the pass number; a warning and a mark on the model
+  wherever a sharp corner makes the maximum stress unreliable (the PDF report gives the place in
+  words, with its coordinates); a
+  "Convergence" group with a graph and a table of the passes; a switch in the design study.
+- **Fixes from review (#330, #332).** Hot spots, the design study graph, MCP replies and "Ask
+  AI" also say when a stress is not reliable; a displacement component is not marked. "Split
+  this face" on a face that is already split keeps the right pieces picked. Exported CSV and
+  VTU files carry no mark.
+- **Fixes (#330, #332).** A tall editor scrolls instead of being cut off; split lines have an
+  icon in the tree; an axisymmetric support saved by an earlier version that does not hold the
+  part along the axis now says so on every run, not only when it is opened. The same is now
+  true of plane stress and plane strain shapes that are not in the XY plane. **Check every
+  prescribed movement on such a shape made in 0.9.2 or earlier:** some cases cannot be told
+  from a movement that was meant.
+- **Coordinate systems in the 2D editors, component plots in more places (#332).** In
+  Advanced mode, a 2D force, force per area or prescribed displacement can follow a coordinate
+  system (one that lies flat on the shape). The Plot menu has "Component in a coordinate
+  system", and the report can include component plots, including radial and hoop ones.
+  Fixed: in an axisymmetric study, an "axial" movement typed in the window was saved as a
+  movement in Y. A value of 0 then held nothing, and any other value was refused at Run. It
+  is now saved as Z. Open such a support, tick axial again and click OK, then re-run.
 - **Error estimate steadier on high-quality meshes (#329).** On some meshes a few badly shaped
   spots on the surface raised the estimated error of the whole part (up to 1.24 times the true
   error on a known-answer case); it is now within 5 % of the true error on those cases. The
@@ -22,8 +53,7 @@ All notable user-visible changes. Newest first.
   inside corners and the borders of fixtures, where the stress never settles, are found,
   named and left out of the target; the maximum is still shown and marked as not reliable, and
   so is the row of a design study (in its CSV and in the command line and MCP table).
-  The command line and MCP show the passes and these messages; the settings, graph and marks
-  in the window come next. Studies with adaptive meshing do not re-run automatically. With
+  The command line and MCP show the passes and these messages (the window: #331). Studies with adaptive meshing do not re-run automatically. With
   adaptive meshing off, results are exactly as before.
 - **MCP `run_study` and `simplesim-cli export` now also run 2D studies (#328).**
 - **Project files are now format 9 (#326).** They can hold split lines (a face divided into

@@ -105,7 +105,12 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         // the tree would come back cut short.
         let full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
         ui.set_min_height(full);
-        editors::show(app, ui);
+        // A tall editor in a low window scrolls, so that nothing is cut off.
+        egui::ScrollArea::vertical()
+            .id_salt("editor_overlay_scroll")
+            .max_height(ui.available_height())
+            .auto_shrink([false, true])
+            .show(ui, |ui| editors::show(app, ui));
         return;
     }
     ui.horizontal(|ui| {
@@ -181,6 +186,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             }
             if row.title == "Part" {
                 crate::reimport::part_menu(app, ui);
+                editors::splits::part_menu(app, ui);
             }
             if row.title == "Results" {
                 if let Some(subject) = app.results_subject() {
@@ -235,6 +241,10 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             state.store(ui.ctx());
         }
         header_response.context_menu(|ui| {
+            if row.title == editors::splits::FOLDER && ui.button("New split").clicked() {
+                ui.close();
+                editors::splits::open_new(app, &Default::default(), None);
+            }
             if row.title == editors::coord_system::FOLDER
                 && ui.button("New coordinate system").clicked()
             {

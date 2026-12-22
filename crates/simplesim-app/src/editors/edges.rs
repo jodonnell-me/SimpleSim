@@ -26,6 +26,7 @@ use super::fixture_kinds::{EdgeFixtureKindEditor, FixtureChoice};
 use super::gravity::one_g;
 use super::load::LoadChoice;
 use super::magnitude::{self, RangeNote};
+use super::plane_axes;
 use super::{
     Click, Editor, HelpArea, Verdict, fixture_names, header, input_text, load_names, next_name,
     value_of,
@@ -190,6 +191,10 @@ pub fn edge_target_choice(
     }
     if group.is_none() {
         edge_box(project, section, edges, ui);
+        let one = (edges.len() == 1)
+            .then(|| edges.iter().next().copied())
+            .flatten();
+        super::splits::button(ui, one.map(super::splits::Request::Edge));
     }
 }
 
@@ -401,6 +406,10 @@ pub struct EdgeLoadEditor {
     pub distribution: ForceDistribution,
     /// The coordinate system the formula's x, y, z and r are measured in; `None` = global.
     pub system: Option<CsId>,
+    /// The coordinate system a force's two components follow; `None` = global.
+    pub force_system: Option<CsId>,
+    /// The coordinate system a force per area's direction follows; `None` = global.
+    pub direction_system: Option<CsId>,
     /// The smallest and largest value of the formula on the picked edges, or why there is
     /// none. Set each frame by [`super::preview`]; not saved.
     pub range: Option<RangeNote>,
@@ -424,6 +433,8 @@ impl EdgeLoadEditor {
             components: [String::new(), String::new()],
             distribution: ForceDistribution::Total,
             system: None,
+            force_system: None,
+            direction_system: None,
             range: None,
         }
     }
@@ -456,18 +467,15 @@ impl EdgeLoadEditor {
             components: [String::new(), String::new()],
             distribution: ForceDistribution::Total,
             system: None,
+            force_system: None,
+            direction_system: None,
             range: None,
         };
+        // Along a system, the boxes are the two of its axes in the plane. A tilted system
+        // (made outside the window) opens too; OK then says why it cannot be used.
+        let boxes =
+            |system| plane_axes::boxes(project, sec, Some(system)).unwrap_or([(0, 1.0), (1, 1.0)]);
         match &load.kind {
-            // A force along a local coordinate system has no editor yet (issue #303):
-            // opening it here would save it back along the global axes.
-            LoadKind::Force {
-                direction:
-                    ForceDirection::Vector {
-                        system: Some(_), ..
-                    },
-                ..
-            } => return None,
             LoadKind::Force {
                 direction,
                 distribution,
@@ -478,11 +486,14 @@ impl EdgeLoadEditor {
                         editor.direction = EdgeDirection::Normal;
                         editor.value = input_text(units.to_display(Quantity::Force, *magnitude));
                     }
-                    ForceDirection::Vector { force, .. } => {
-                        editor.components = [
-                            input_text(units.to_display(Quantity::Force, force.dot(u))),
-                            input_text(units.to_display(Quantity::Force, force.dot(v))),
-                        ];
+                    ForceDirection::Vector { force, system } => {
+                        editor.force_system = *system;
+                        let along = match system {
+                            Some(id) => plane_axes::shown(boxes(*id), *force),
+                            None => [force.dot(u), force.dot(v)],
+                        };
+                        editor.components =
+                            along.map(|f| input_text(units.to_display(Quantity::Force, f)));
                     }
                 }
             }
@@ -491,25 +502,20 @@ impl EdgeLoadEditor {
                 editor.value = magnitude::text_of(value, units, Quantity::Stress);
                 editor.system = value.system();
             }
-            // A direction along a local coordinate system has no 2D editor yet (issue
-            // #303): opening it here would save it back along the global axes.
-            LoadKind::ForcePerArea {
-                direction:
-                    AreaDirection::Vector {
-                        system: Some(_), ..
-                    },
-                ..
-            } => return None,
             LoadKind::ForcePerArea { value, direction } => {
                 editor.choice = LoadChoice::ForcePerArea;
                 editor.value = magnitude::text_of(value, units, Quantity::Stress);
                 editor.system = value.system();
                 match direction {
                     AreaDirection::Normal => editor.direction = EdgeDirection::Normal,
-                    AreaDirection::Vector { direction, .. } => {
+                    AreaDirection::Vector { direction, system } => {
                         editor.direction = EdgeDirection::InPlane;
-                        editor.components =
-                            [input_text(direction.dot(u)), input_text(direction.dot(v))];
+                        editor.direction_system = *system;
+                        let along = match system {
+                            Some(id) => plane_axes::shown(boxes(*id), *direction),
+                            None => [direction.dot(u), direction.dot(v)],
+                        };
+                        editor.components = along.map(input_text);
                     }
                 }
             }
@@ -566,13 +572,20 @@ impl EdgeLoadEditor {
                                 "Enter a direction in at least one of the two boxes.".into()
                             );
                         }
-                        AreaDirection::Vector {
-                            direction: Vec3::new(
+                        let direction = match self.direction_system {
+                            Some(id) => plane_axes::stored(
+                                plane_axes::boxes(project, sec, Some(id))?,
+                                shown,
+                            ),
+                            None => Vec3::new(
                                 u.x * shown[0] + v.x * shown[1],
                                 u.y * shown[0] + v.y * shown[1],
                                 u.z * shown[0] + v.z * shown[1],
                             ),
-                            system: None,
+                        };
+                        AreaDirection::Vector {
+                            direction,
+                            system: self.direction_system,
                         }
                     }
                 };
@@ -612,13 +625,20 @@ impl EdgeLoadEditor {
                             units.from_display(Quantity::Force, shown[0]),
                             units.from_display(Quantity::Force, shown[1]),
                         );
-                        ForceDirection::Vector {
-                            force: Vec3::new(
+                        let force = match self.force_system {
+                            Some(id) => plane_axes::stored(
+                                plane_axes::boxes(project, sec, Some(id))?,
+                                [fu, fv],
+                            ),
+                            None => Vec3::new(
                                 u.x * fu + v.x * fv,
                                 u.y * fu + v.y * fv,
                                 u.z * fu + v.z * fv,
                             ),
-                            system: None,
+                        };
+                        ForceDirection::Vector {
+                            force,
+                            system: self.force_system,
                         }
                     }
                 };
@@ -691,10 +711,20 @@ fn draw_load(
                     &mut editor.value,
                 ),
                 EdgeDirection::InPlane => {
+                    super::coord_system::system_choice(
+                        ui,
+                        "edge_force_system",
+                        mode,
+                        project,
+                        &mut editor.force_system,
+                        "The two components",
+                    );
                     let labels = editor
                         .section
                         .and_then(|s| project.section(s))
-                        .map(|s| direction_labels(&editor.dimension, s))
+                        .map(|s| {
+                            plane_axes::labels(project, &editor.dimension, s, editor.force_system)
+                        })
                         .unwrap_or_else(|| ["u".to_owned(), "v".to_owned()]);
                     for (text, label) in editor.components.iter_mut().zip(&labels) {
                         value_row(
@@ -702,6 +732,9 @@ fn draw_load(
                             &format!("{label} ({})", units.unit_label(Quantity::Force)),
                             text,
                         );
+                    }
+                    if editor.force_system.is_some() {
+                        ui.label(RichText::new(plane_axes::ANGLE_NOTE).weak());
                     }
                 }
             }
@@ -750,15 +783,28 @@ fn draw_load(
                 "Along a direction in the plane of the shape",
             );
             if editor.direction == EdgeDirection::InPlane {
+                super::coord_system::system_choice(
+                    ui,
+                    "edge_direction_system",
+                    mode,
+                    project,
+                    &mut editor.direction_system,
+                    "The direction",
+                );
                 let labels = editor
                     .section
                     .and_then(|s| project.section(s))
-                    .map(|s| direction_labels(&editor.dimension, s))
+                    .map(|s| {
+                        plane_axes::labels(project, &editor.dimension, s, editor.direction_system)
+                    })
                     .unwrap_or_else(|| ["u".to_owned(), "v".to_owned()]);
                 for (text, label) in editor.components.iter_mut().zip(&labels) {
                     value_row(ui, label, text);
                 }
                 ui.label(RichText::new("Only the way it points matters, not the size.").weak());
+                if editor.direction_system.is_some() {
+                    ui.label(RichText::new(plane_axes::ANGLE_NOTE).weak());
+                }
             }
         }
     }
@@ -1197,7 +1243,9 @@ impl EdgeEditor {
         match self {
             Self::Fixture(e) => draw_fixture(e, project, ui, v),
             Self::Load(e) => draw_load(e, project, ui, mode, v),
-            Self::FixtureKind(e) => super::fixture_kinds::draw_edges(e, project, study, ui, v),
+            Self::FixtureKind(e) => {
+                super::fixture_kinds::draw_edges(e, project, study, ui, mode, v)
+            }
             Self::Gravity(e) => draw_gravity(e, project, study, ui, v),
             Self::Group(e) => draw_group(e, project, ui, v),
         }
@@ -1418,6 +1466,7 @@ pub fn frame(app: &mut SimpleSimApp) {
                     toggle_pick(picks, edge);
                 }
             }
+            Some(Editor::SplitPoint(editor)) => editor.edge_clicked(edge, app.doc.project()),
             Some(_) => {}
         }
     }
@@ -1426,6 +1475,7 @@ pub fn frame(app: &mut SimpleSimApp) {
         Some(Editor::Mesh(editor)) if app.settings.mode == crate::settings::UiMode::Advanced => {
             editor.all_edges()
         }
+        Some(Editor::SplitPoint(editor)) => editor.shown_edges(app.doc.project()),
         Some(_) => BTreeSet::new(),
         None => app.section.idle_edges.clone(),
     };

@@ -4,6 +4,45 @@ Older detail moved out of `docs/STATUS.md` on 2026-12-20 (0.9.2 release) so that
 does not have to read it. It holds the per-PR notes with the exact public API names of each
 milestone, newest first. `docs/STATUS.md` has the short current state.
 
+## Detail of 0.9.2 (moved on 2026-12-22, 0.9.3 release)
+
+**0.9.2 — extra loads and fixtures, design study and report: done** (version 0.9.2). Owner
+decisions 2026-12-20 in `docs/UI.md` ("0.9.2 — owner decisions 2026-12-20"). GitHub milestone
+"0.9.2" (number 10): issues #298–#308, #315; PRs #309–#314, #316–#323 and the release PR. No
+git release tags until 1.0: the owner tests the rolling "latest" build.
+
+What 0.9.2 added (where to look):
+- File formats 7 and 8 (`simplesim-core` `file.rs`, `docs/DATA_MODEL.md`; frozen samples
+  `tests/data/format_v6_sample.ssim`, `format_v7_sample.ssim`).
+- Expressions `simplesim_core::expr`; `Magnitude::{Value, Equation}`; force per area;
+  centrifugal load (`SpinAxis`); cylindrical fixture (`Movement`); local coordinate systems
+  `simplesim_core::coords`; result components `simplesim_core::result_components`.
+- Solver: `simplesim-solver` `field_loads.rs` (equations, centrifugal), `local_axes.rs`
+  (cylindrical fixture, local systems), `error_estimate.rs` (Zienkiewicz–Zhu; SPR for
+  quadratic elements); core `error_estimate` (element % relative to the part's stress level,
+  `refine_hint`).
+- Design study: core `design`, `design_table`; solver `design_run`; app `design/`; CLI
+  `design`; MCP `run_design_study`. Tables carry the inputs fingerprint (format 8) and show
+  "out of date" after a change.
+- PDF report: crate `simplesim-report` (krilla); app `layout/report_window.rs`,
+  `report_pictures.rs`; `simplesim --report`, `simplesim-cli report`, MCP `write_report`.
+- App: editors `magnitude.rs`, `centrifugal.rs`, `cylindrical.rs`, `coord_system.rs`;
+  `Plot::ErrorEstimate`, `Plot::Component`; refine hint `results/refine.rs`.
+- Benchmarks: `docs/BENCHMARKS.md` sections 10–12 (error estimate, equation and centrifugal
+  loads, cylindrical fixture and local systems). No existing result changed.
+
+Decisions taken by Claude during 0.9.2 (recorded for the owner):
+- Element error % = the element's stress error relative to the part's overall stress level
+  (volume-based, so it does not depend on element count); the overall % is the ZZ figure.
+- Quadratic elements use superconvergent patch recovery for the estimate (plain averaging
+  under-estimated more and more on finer meshes); the plots still show averaged stress.
+- Speeding up (angular acceleration) acts as an inertia load that resists it (d'Alembert).
+- Formulas are always MPa with x, y, z in mm, whatever the display units (the label says so).
+- The cylindrical fixture is 3D only; the centrifugal load works in 3D and 2D.
+- Design study: entry button in Advanced mode only; steps = number of runs (2–50); pass =
+  von Mises factor of safety at least 1; only the set-up and the table are saved.
+- PDF button in the top row; headless reports use the isometric view and von Mises.
+
 ## Detail up to 0.9.2
 
 **0.9.2 — in progress.** The owner answered the 0.9.2 questions on 2026-12-20 (`docs/UI.md`,

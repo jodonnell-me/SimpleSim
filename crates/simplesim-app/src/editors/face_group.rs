@@ -180,6 +180,8 @@ pub fn target_choice(
     }
     if group.is_none() {
         face_box(project, part, faces, ui);
+        let request = (!faces.is_empty()).then(|| super::splits::Request::Faces(faces.clone()));
+        super::splits::button(ui, request);
     }
 }
 

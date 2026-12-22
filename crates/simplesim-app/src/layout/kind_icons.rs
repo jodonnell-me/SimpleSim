@@ -36,6 +36,9 @@ pub const CYLINDRICAL: &str = icons::CYLINDER;
 /// A coordinate system (a compass drawing tool).
 pub const COORDINATE_SYSTEM: &str = icons::COMPASS_TOOL;
 
+/// A split line or split point (scissors).
+pub const SPLIT: &str = icons::SCISSORS;
+
 /// The icon of a fixture kind.
 pub fn fixture_icon(kind: &FixtureKind) -> &'static str {
     match kind {
@@ -83,6 +86,7 @@ mod tests {
             REMOTE,
             FORCE_PER_AREA,
             CENTRIFUGAL,
+            SPLIT,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {

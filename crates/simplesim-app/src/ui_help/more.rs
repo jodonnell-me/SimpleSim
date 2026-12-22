@@ -44,6 +44,10 @@ pub mod ids {
     pub const EDITOR_REMOVE_FACE: UiId = "editor.remove-face";
     /// `editor.remove-edge`.
     pub const EDITOR_REMOVE_EDGE: UiId = "editor.remove-edge";
+    /// `editor.split-this`.
+    pub const EDITOR_SPLIT_THIS: UiId = "editor.split-this";
+    /// `tree.split-part`.
+    pub const TREE_SPLIT_PART: UiId = "tree.split-part";
     /// `editor.section.through-axis`.
     pub const EDITOR_THROUGH_AXIS: UiId = "editor.section.through-axis";
     /// `editor.section.position`.
@@ -54,6 +58,14 @@ pub mod ids {
     pub const EDITOR_MESH_DRAFT: UiId = "editor.mesh.draft";
     /// `editor.mesh.quality`.
     pub const EDITOR_MESH_QUALITY: UiId = "editor.mesh.quality";
+    /// `editor.mesh.adaptive`.
+    pub const EDITOR_MESH_ADAPTIVE: UiId = "editor.mesh.adaptive";
+    /// `editor.mesh.target`.
+    pub const EDITOR_MESH_TARGET: UiId = "editor.mesh.target";
+    /// `editor.mesh.passes`.
+    pub const EDITOR_MESH_PASSES: UiId = "editor.mesh.passes";
+    /// `editor.mesh.nodes`.
+    pub const EDITOR_MESH_NODES: UiId = "editor.mesh.nodes";
     /// `face-menu.hide`.
     pub const FACE_HIDE: UiId = "face-menu.hide";
     /// `face-menu.add-fixture`.
@@ -213,6 +225,16 @@ pub const TABLE: &[UiInfo] = &[
     e(EDITOR_REMOVE_FACE, "Take this face out of the list.", None),
     e(EDITOR_REMOVE_EDGE, "Take this edge out of the list.", None),
     e(
+        EDITOR_SPLIT_THIS,
+        "Divide it first. What you have typed here is kept.",
+        Some("split-lines"),
+    ),
+    e(
+        TREE_SPLIT_PART,
+        "Divide a face or edge, so that a load or fixture can act on a piece.",
+        Some("split-lines"),
+    ),
+    e(
         EDITOR_THROUGH_AXIS,
         "The plane that holds the axis.",
         Some("two-d"),
@@ -236,6 +258,27 @@ pub const TABLE: &[UiInfo] = &[
         EDITOR_MESH_QUALITY,
         "Tet10 elements: slower, more accurate results.",
         Some("mesh"),
+    ),
+    e(
+        EDITOR_MESH_ADAPTIVE,
+        "Runs the study, makes the mesh finer where the estimated error is large, and runs \
+         again until the target is reached.",
+        Some("adaptive"),
+    ),
+    e(
+        EDITOR_MESH_TARGET,
+        "Stop when the estimated error of the whole model is at most this.",
+        Some("adaptive"),
+    ),
+    e(
+        EDITOR_MESH_PASSES,
+        "The most runs. The first run counts as a pass.",
+        Some("adaptive"),
+    ),
+    e(
+        EDITOR_MESH_NODES,
+        "The finest mesh allowed. 300 000 nodes need about 9 GB of memory.",
+        Some("adaptive"),
     ),
     e(
         FACE_HIDE,

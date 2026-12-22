@@ -364,6 +364,14 @@ fn a_design_table_from_before_a_change_is_marked_out_of_date() {
         table: vec![row(inputs_hash)],
         adaptive_in_each_run: true,
     };
+    // A row whose stress is at a sharp corner is starred and explained.
+    let mut marked = make(hash.clone());
+    marked.table[0].stress_unreliable = true;
+    project.design_studies.push(marked);
+    let text = text_of(&project, None, FosCriterion::default(), false);
+    assert!(text.contains("pass *"), "{text}");
+    assert!(text.contains("sharp corner"), "{text}");
+    project.design_studies.clear();
     // Current: no mark.
     project.design_studies.push(make(hash));
     let text = text_of(&project, None, FosCriterion::default(), false);

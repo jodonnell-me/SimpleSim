@@ -13,6 +13,7 @@
 //! [`Pictures`]; without them the report has the same text and tables and no pictures.
 
 pub mod content;
+pub mod convergence;
 pub mod font;
 pub mod headless;
 pub mod layout;
@@ -20,6 +21,6 @@ pub mod model;
 pub mod pdf;
 pub mod text;
 
-pub use content::{Pictures, ReportInput, build, plot_name, plot_stats};
+pub use content::{Pictures, ReportInput, build, plot_name, plot_stats, plot_title};
 pub use model::{Document, Logo, Picture};
 pub use pdf::write_pdf;

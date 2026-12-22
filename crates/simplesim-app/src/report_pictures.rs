@@ -11,23 +11,24 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use simplesim_core::report::{Component, ComponentQuantity, ReportPlot};
+use simplesim_core::report::ReportPlot;
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Dimension, PartId, Project, StudyId};
 use simplesim_report::model::Picture;
 use simplesim_report::{Logo, Pictures, ReportInput};
 
+use crate::results::component::ComponentPlot;
 use crate::results::plots::{self, Plot};
 use crate::screenshot::{self, HEIGHT, Image, WIDTH};
 use crate::view3d::symbols::symbols_for_only;
 use crate::view3d::widget::ViewInput;
 use crate::view3d::{Camera, ColorMap, DisplayStyle, PartDisplay, ViewState, shown_part};
 
-/// The plot the 3D view draws for a report plot, or `None` when the view cannot draw it
-/// yet (components along a local coordinate system, radial, hoop and axial components).
-pub fn view_plot(plot: &ReportPlot) -> Option<Plot> {
-    Some(match plot {
+/// The plot the 3D view draws for a report plot. A component plot also needs its
+/// [`ComponentPlot`] (see [`component_of`]).
+pub fn view_plot(plot: &ReportPlot) -> Plot {
+    match plot {
         ReportPlot::VonMises => Plot::VonMises,
         ReportPlot::Displacement => Plot::Displacement,
         ReportPlot::FactorOfSafety => Plot::FactorOfSafety,
@@ -37,24 +38,17 @@ pub fn view_plot(plot: &ReportPlot) -> Option<Plot> {
         ReportPlot::Principal3 => Plot::PrincipalP3,
         ReportPlot::EquivalentStrain => Plot::EquivalentStrain,
         ReportPlot::ErrorEstimate => Plot::ErrorEstimate,
-        ReportPlot::Component { component } => {
-            if component.system.is_some() {
-                return None;
-            }
-            match (component.quantity, component.component) {
-                (ComponentQuantity::Displacement, Component::X) => Plot::DisplacementX,
-                (ComponentQuantity::Displacement, Component::Y) => Plot::DisplacementY,
-                (ComponentQuantity::Displacement, Component::Z) => Plot::DisplacementZ,
-                (ComponentQuantity::Stress, Component::X) => Plot::StressX,
-                (ComponentQuantity::Stress, Component::Y) => Plot::StressY,
-                (ComponentQuantity::Stress, Component::Z) => Plot::StressZ,
-                (ComponentQuantity::Stress, Component::Xy) => Plot::StressXY,
-                (ComponentQuantity::Stress, Component::Yz) => Plot::StressYZ,
-                (ComponentQuantity::Stress, Component::Zx) => Plot::StressZX,
-                _ => return None,
-            }
-        }
-    })
+        ReportPlot::Component { .. } => Plot::Component,
+    }
+}
+
+/// The component and system a component plot of the report shows. `None` for the other
+/// plots, or when it cannot be shown (the report's table then says why).
+pub fn component_of(project: &Project, plot: &ReportPlot) -> Option<ComponentPlot> {
+    match plot {
+        ReportPlot::Component { component } => ComponentPlot::new(project, *component).ok(),
+        _ => None,
+    }
 }
 
 fn picture(image: Image) -> Arc<Picture> {
@@ -131,13 +125,6 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
         }
     };
     let mut skipped = false;
-    let plots_wanted: Vec<(ReportPlot, Plot)> = project
-        .report
-        .plots
-        .iter()
-        .filter_map(|p| view_plot(p).map(|v| (*p, v)))
-        .collect();
-
     // The part and its fixtures and loads (3D studies; a 2D study draws its results only).
     let part_id: Option<PartId> = (!study.dimension.is_2d())
         .then(|| shown_part(project, Some(study)))
@@ -197,7 +184,10 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
             message: None,
         };
         let shape = screenshot::shape_from_env(results.dimension, None, None).ok();
-        let plot_picture = |plot: Plot, style: DisplayStyle| -> Option<Arc<Picture>> {
+        let plot_picture = |plot: Plot,
+                            component: Option<&ComponentPlot>,
+                            style: DisplayStyle|
+         -> Option<Arc<Picture>> {
             let mut view = new_view(req.camera);
             if results.dimension != Dimension::Solid3d
                 && let Some(shape) = shape
@@ -205,7 +195,8 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
                 crate::results::plane2d::aim_camera(results, shape, &mut view);
             }
             view.style = style;
-            let built = plots::build_view(results, plot, req.criterion, ColorMap::Viridis)?;
+            let built =
+                plots::build_view_with(results, plot, req.criterion, ColorMap::Viridis, component)?;
             let built = match shape {
                 Some(shape) if results.dimension != Dimension::Solid3d => {
                     crate::results::plane2d::shaped_view(built, shape).view
@@ -213,21 +204,39 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
                 _ => built,
             };
             view.set_results(Some(built));
-            let spec =
-                screenshot::legend_for_results(results, &mut view, false, plot, req.criterion)?;
+            let spec = match component {
+                Some(c) => screenshot::LegendSpec {
+                    plot,
+                    title: c.legend_title(),
+                    range: plots::plot_data_with(results, plot, req.criterion, Some(c))?.range,
+                    deform: None,
+                },
+                None => {
+                    screenshot::legend_for_results(results, &mut view, false, plot, req.criterion)?
+                }
+            };
             let mut image =
                 screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])
                     .ok()?;
             screenshot::draw_legend(&mut image, &device, &queue, &spec).ok()?;
             Some(picture(image))
         };
-        pictures.mesh = plot_picture(Plot::MeshQuality, DisplayStyle::Mesh);
+        pictures.mesh = plot_picture(Plot::MeshQuality, None, DisplayStyle::Mesh);
         if pictures.mesh.is_none() {
             skipped = true;
         }
-        for (report_plot, plot) in plots_wanted {
-            match plot_picture(plot, DisplayStyle::Shaded) {
-                Some(p) => pictures.plots.push((report_plot, p)),
+        for report_plot in &project.report.plots {
+            let component = component_of(project, report_plot);
+            if matches!(report_plot, ReportPlot::Component { .. }) && component.is_none() {
+                skipped = true;
+                continue;
+            }
+            match plot_picture(
+                view_plot(report_plot),
+                component.as_ref(),
+                DisplayStyle::Shaded,
+            ) {
+                Some(p) => pictures.plots.push((*report_plot, p)),
                 None => skipped = true,
             }
         }
@@ -319,40 +328,35 @@ pub fn run(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use simplesim_core::report::ResultComponent;
+
+    /// The bracket with a coordinate system "Bore", its hoop stress ticked for the report.
+    fn with_local_component() -> crate::document::Document {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+        let mut doc = crate::document::Document::open(&path).unwrap();
+        crate::screenshot_editor::add_example_system(&mut doc).unwrap();
+        let project = doc.project();
+        let component = crate::results::component::default_choice(project);
+        let mut settings = project.report.clone();
+        settings.plots.push(ReportPlot::Component { component });
+        doc.apply(simplesim_core::Command::SetReportSettings { settings })
+            .unwrap();
+        doc
+    }
 
     #[test]
-    fn report_plots_map_to_view_plots() {
-        assert_eq!(view_plot(&ReportPlot::VonMises), Some(Plot::VonMises));
+    fn a_component_plot_is_named_with_its_system_and_units() {
+        let doc = with_local_component();
+        let project = doc.project();
+        let plot = *project.report.plots.last().unwrap();
+        assert_eq!(view_plot(&plot), Plot::Component);
         assert_eq!(
-            view_plot(&ReportPlot::ErrorEstimate),
-            Some(Plot::ErrorEstimate)
+            simplesim_report::plot_title(project, &plot),
+            "Hoop stress (in 'Bore')"
         );
-        let uz = ReportPlot::Component {
-            component: ResultComponent {
-                quantity: ComponentQuantity::Displacement,
-                component: Component::Z,
-                system: None,
-            },
-        };
-        assert_eq!(view_plot(&uz), Some(Plot::DisplacementZ));
-        // Not drawable yet: a local system, and radial.
-        let local = ReportPlot::Component {
-            component: ResultComponent {
-                quantity: ComponentQuantity::Stress,
-                component: Component::X,
-                system: Some(simplesim_core::CsId(3)),
-            },
-        };
-        assert_eq!(view_plot(&local), None);
-        let radial = ReportPlot::Component {
-            component: ResultComponent {
-                quantity: ComponentQuantity::Stress,
-                component: Component::Radial,
-                system: None,
-            },
-        };
-        assert_eq!(view_plot(&radial), None);
+        let c = component_of(project, &plot).unwrap();
+        assert_eq!(c.legend_title(), "Hoop stress (in 'Bore') (MPa)");
+        assert_eq!(component_of(project, &ReportPlot::VonMises), None);
     }
 
     /// The whole path on the bracket example: solve, draw the pictures with the off-screen
@@ -364,14 +368,20 @@ mod tests {
             eprintln!("skipped: no Gmsh or no renderer");
             return;
         }
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
-        let doc = crate::document::Document::open(&path).unwrap();
+        let doc = with_local_component();
         let project = doc.project();
         let study = project.studies[0].id;
         let results =
             crate::run::solve_study(project, study, &simplesim_core::run::RunControl::new())
                 .unwrap();
+        let local = *project.report.plots.last().unwrap();
+        let stat = simplesim_report::plot_stats(project, &results, &local, FosCriterion::default())
+            .unwrap();
+        assert_eq!(stat.title, "Hoop stress (in 'Bore') (MPa)");
+        if let Some(dir) = std::env::var_os("SIMPLESIM_SCREENSHOT_DIR") {
+            simplesim_core::file::save(project, &std::path::Path::new(&dir).join("component.ssim"))
+                .unwrap();
+        }
         let written = write(&Request {
             project,
             study,
@@ -384,12 +394,12 @@ mod tests {
         .unwrap();
         assert!(written.notes.is_empty(), "{:?}", written.notes);
         assert!(written.pdf.starts_with(b"%PDF-"));
-        // Part, fixture, load, mesh and the three default plots: 7 pictures. Each is a
+        // Part, fixture, load, mesh, the three default plots and the component: 8 pictures. Each is a
         // 1280 x 800 image (compressed), so the file is far bigger than the text alone.
         let images = String::from_utf8_lossy(&written.pdf)
             .matches("/Subtype/Image")
             .count();
-        assert!(images >= 7, "{images} images");
+        assert!(images >= 8, "{images} images");
         if let Some(dir) = std::env::var_os("SIMPLESIM_SCREENSHOT_DIR") {
             std::fs::write(
                 std::path::Path::new(&dir).join("bracket-report.pdf"),

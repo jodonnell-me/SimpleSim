@@ -156,6 +156,8 @@ pub mod ids {
     pub const TREE_SHAPE_2D: UiId = "tree.shape-2d";
     /// Coordinate systems row (Advanced mode).
     pub const TREE_COORD_SYSTEMS: UiId = "tree.coordinate-systems";
+    /// Split lines row (only when there is a split).
+    pub const TREE_SPLITS: UiId = "tree.split-lines";
 
     // Areas.
     /// The study manager at the bottom of the window.
@@ -770,6 +772,11 @@ pub const TABLE: &[UiInfo] = &[
         "Coordinate systems: your own X, Y and Z axes for loads, supports and results.",
         None,
     ),
+    e(
+        TREE_SPLITS,
+        "Split lines: faces or edges divided so that a load or fixture can act on a piece.",
+        None,
+    ),
     // Areas.
     e(
         STUDY_MANAGER,
@@ -922,6 +929,7 @@ pub fn tree_row_id(title: &str) -> Option<UiId> {
         "Diagrams and probes" => TREE_DIAGRAMS,
         "2D shape" => TREE_SHAPE_2D,
         "Coordinate systems" => TREE_COORD_SYSTEMS,
+        "Split lines" => TREE_SPLITS,
         _ => return None,
     })
 }

@@ -23,11 +23,16 @@ pub mod load;
 pub mod load_kinds;
 pub mod magnitude;
 pub mod mesh;
+pub mod mesh_adaptive;
 pub mod orthotropic;
 pub mod part_edges;
+pub mod plane_axes;
 pub mod preview;
 pub mod remote;
 pub mod section;
+pub mod split_line;
+pub mod split_point;
+pub mod splits;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -57,6 +62,8 @@ pub use load::{LoadChoice, LoadEditor};
 pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
 pub use remote::RemoteEditor;
+pub use split_line::SplitLineEditor;
+pub use split_point::SplitPointEditor;
 
 /// What an editor says about its current entries: the command OK would apply, `Ok(None)`
 /// when nothing changed, or the plain-English reason OK is off.
@@ -101,6 +108,10 @@ pub enum Editor {
     Edge(edges::EdgeEditor),
     /// A coordinate system (Advanced mode; see [`coord_system`]).
     CoordSystem(Box<CoordSystemEditor>),
+    /// A split line on faces of the part (see [`split_line`]).
+    SplitLine(Box<SplitLineEditor>),
+    /// A split point on an edge of a 2D shape (see [`split_point`]).
+    SplitPoint(Box<SplitPointEditor>),
 }
 
 impl Editor {
@@ -120,6 +131,8 @@ impl Editor {
             Self::FaceGroup(_) => "Face group",
             Self::Edge(e) => e.title(),
             Self::CoordSystem(_) => "Coordinate system",
+            Self::SplitLine(_) => "Split line",
+            Self::SplitPoint(_) => "Split point",
         }
     }
 
@@ -138,7 +151,7 @@ impl Editor {
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
-            Self::Edge(_) | Self::CoordSystem(_) => None,
+            Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
         }
     }
 
@@ -155,7 +168,7 @@ impl Editor {
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
-            Self::Edge(_) | Self::CoordSystem(_) => None,
+            Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
         }
     }
 
@@ -203,7 +216,8 @@ impl Editor {
             Self::Direction(e) => e.part,
             Self::Gravity(e) => e.part,
             Self::Mesh(e) => e.part,
-            Self::Edge(_) => None,
+            Self::Edge(_) | Self::SplitPoint(_) => None,
+            Self::SplitLine(e) => Some(e.part),
             Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
         }
@@ -225,6 +239,8 @@ impl Editor {
             Self::FaceGroup(e) => e.commands(project).map(|c| c.into_iter().next()),
             Self::Edge(e) => e.verdict(project, study),
             Self::CoordSystem(e) => e.verdict(project),
+            Self::SplitLine(e) => e.verdict(project),
+            Self::SplitPoint(e) => e.verdict(project),
         }
     }
 
@@ -240,6 +256,13 @@ impl Editor {
         }
         // A coordinate system belongs to the project, not to a study.
         if let Self::CoordSystem(e) = self {
+            return e.commands(project);
+        }
+        // So do the splits.
+        if let Self::SplitLine(e) = self {
+            return e.commands(project);
+        }
+        if let Self::SplitPoint(e) = self {
             return e.commands(project);
         }
         let study = study.ok_or_else(|| {
@@ -258,6 +281,8 @@ impl Editor {
             Self::FaceGroup(e) => e.description(),
             Self::Edge(e) => e.description(),
             Self::CoordSystem(e) => e.description(),
+            Self::SplitLine(e) => e.description(),
+            Self::SplitPoint(e) => e.description(),
             _ => self.title().to_owned(),
         }
     }
@@ -284,6 +309,8 @@ impl Editor {
             Self::Mesh(e) => mesh::draw(e, project, study, ui, mode, verdict),
             Self::FaceGroup(e) => face_group::draw(e, project, ui, verdict),
             Self::CoordSystem(e) => coord_system::draw(e, project, ui, verdict),
+            Self::SplitLine(e) => split_line::draw(e, project, ui, verdict),
+            Self::SplitPoint(e) => split_point::draw(e, project, ui, verdict),
         }
     }
 }
@@ -297,6 +324,10 @@ pub struct Setup {
     pub reimport: crate::reimport::ReimportState,
     /// The editor that is open, if any.
     pub editor: Option<Editor>,
+    /// A load or fixture editor put aside while its face or edge is split.
+    pub suspended: Option<Box<Editor>>,
+    /// A split being deleted.
+    pub split_delete: Option<splits::Deleting>,
     /// The search text of the Materials tab.
     pub material_filter: String,
     /// The material the Materials tab highlights with its details open (set by a
@@ -327,6 +358,8 @@ impl Setup {
         self.import = None;
         self.reimport = crate::reimport::ReimportState::default();
         self.editor = None;
+        self.suspended = None;
+        self.split_delete = None;
         self.rename = None;
         self.idle_selection.clear();
         self.selected_cs = None;
@@ -337,6 +370,7 @@ impl Setup {
     /// when undo or redo changes the project under it.
     pub fn close_editor(&mut self) {
         self.editor = None;
+        self.suspended = None;
     }
 }
 
@@ -573,6 +607,18 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
                     }
                 }
             }
+            // The split line editor picks corners, faces and edges.
+            if let Some(Editor::SplitLine(e)) = app.setup.editor.as_mut()
+                && e.part == *part
+                && let Some(pick) = pick
+            {
+                match pick {
+                    simplesim_mesh::Pick::Face(face) if *hide => {
+                        app.view.hidden_faces.insert(*face);
+                    }
+                    _ => e.picked(*pick, app.doc.project()),
+                }
+            }
             continue;
         }
         let ViewEvent::FaceClick {
@@ -595,6 +641,8 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         }
         if hide {
             app.view.hidden_faces.insert(face);
+        } else if let Some(Editor::SplitLine(e)) = app.setup.editor.as_mut() {
+            e.face_clicked(face, app.doc.project());
         } else if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
             toggle_pick(picks, face);
         }
@@ -612,6 +660,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     face_group::rename_window(app, ctx);
     direction_frame(app, ctx);
     coord_system_frame(app, ctx);
+    splits::frame(app, ctx);
     part_edges::frame(app, ctx);
     preview::update(app);
 }
@@ -738,7 +787,8 @@ fn open_kind(app: &mut SimpleSimApp, choice: FixtureChoice) {
 
 /// Closes the set-up editor and the Measure tool before the 2D shape panel opens.
 pub fn close_for_panel(app: &mut SimpleSimApp) {
-    app.setup.editor = None;
+    // Also an editor that waits behind a split editor: it must not come back later.
+    app.setup.close_editor();
     app.setup.idle_selection.clear();
     crate::measure::close(app);
 }
@@ -880,6 +930,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let verdict = match (app.doc.active_study(), &editor) {
         (_, Editor::CoordSystem(e)) => e.verdict(app.doc.project()),
+        (_, Editor::SplitLine(e)) => e.verdict(app.doc.project()),
+        (_, Editor::SplitPoint(e)) => e.verdict(app.doc.project()),
         (Some(study), _) => editor.verdict(app.doc.project(), study),
         (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
@@ -890,17 +942,30 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.settings.mode,
         &verdict,
     );
+    let request = splits::take_request(ui.ctx());
     match click {
-        Click::None => app.setup.editor = Some(editor),
-        Click::Cancel => {}
+        Click::None => match request {
+            Some(request) => splits::start_from_editor(app, editor, request),
+            None => app.setup.editor = Some(editor),
+        },
+        Click::Cancel => splits::resume(app, None),
         Click::Ok => {
             let commands = editor.commands(app.doc.project(), app.doc.active_study());
             match commands {
                 Ok(commands) => {
                     let description = editor.description();
-                    if let Err(message) = apply_commands(app, commands, &description) {
-                        app.error = Some(message);
-                        app.setup.editor = Some(editor);
+                    // For a load or fixture editor that waits behind a split editor.
+                    let applied = app
+                        .setup
+                        .suspended
+                        .is_some()
+                        .then(|| (app.doc.project().clone(), commands.clone()));
+                    match apply_commands(app, commands, &description) {
+                        Ok(()) => splits::resume(app, applied),
+                        Err(message) => {
+                            app.error = Some(message);
+                            app.setup.editor = Some(editor);
+                        }
                     }
                 }
                 Err(_) => app.setup.editor = Some(editor),
@@ -998,6 +1063,9 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
         app.setup.idle_selection.clear();
         return;
     }
+    if splits::edit_item(app, id) {
+        return;
+    }
     if edges::edit_item(app, id) {
         return;
     }
@@ -1073,6 +1141,9 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
             ui.close();
             apply_and_report(app, Command::Delete { id });
         }
+        return;
+    }
+    if splits::tree_menu(app, ui, id) {
         return;
     }
     if edges::tree_menu(app, ui, id) {

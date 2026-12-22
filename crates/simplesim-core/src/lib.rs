@@ -6,6 +6,7 @@ pub mod adaptive;
 pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;
+pub mod axis_support;
 pub mod cells;
 pub mod command;
 pub mod coords;

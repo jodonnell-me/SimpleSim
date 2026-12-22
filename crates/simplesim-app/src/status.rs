@@ -2,6 +2,7 @@
 //! (✓) or does it need attention (⚠). Pure functions of the project and the study.
 
 use simplesim_core::run::{RunResults, study_inputs_hash};
+use simplesim_core::split::{EdgeEnd, SplitAt, SplitLineKind};
 use simplesim_core::{ElementOrder, MeshSize, Project, Quantity, Study, StudyId};
 
 use crate::results::ResultsStore;
@@ -374,7 +375,74 @@ pub fn tree_rows(
     if let Some(row) = shape_row(project, study) {
         rows.insert(1, row);
     }
+    // Below the part (and below the 2D shape of a 2D study), only when there is a split.
+    let after = if study.is_some_and(|s| s.dimension.is_2d()) {
+        2
+    } else {
+        1
+    };
+    if let Some(row) = split_row(project, study) {
+        rows.insert(after.min(rows.len()), row);
+    }
     rows
+}
+
+/// The "Split lines" row: the split lines of the study's part (3D) or the split points of
+/// its 2D shape. `None` when there is none.
+fn split_row(project: &Project, study: Option<&Study>) -> Option<TreeRow> {
+    let study = study?;
+    let units = project.display_units;
+    let unit = units.unit_label(Quantity::Length);
+    let show = |mm: f64| fmt_number(units.to_display(Quantity::Length, mm));
+    let child = |id: u64, name: &str, summary: String| TreeChild {
+        id: Some(id),
+        icon: Some(crate::layout::kind_icons::SPLIT),
+        name: name.to_owned(),
+        summary: format!("{summary} Double-click to change."),
+    };
+    let children: Vec<TreeChild> = if study.dimension.is_2d() {
+        let section = study.section.and_then(|id| project.section(id))?;
+        section
+            .split_points
+            .iter()
+            .map(|p| {
+                let from = match p.place.from {
+                    EdgeEnd::Start => "start",
+                    EdgeEnd::End => "end",
+                };
+                let at = match p.place.at {
+                    SplitAt::Percent { percent } => format!("{}%", fmt_number(percent)),
+                    SplitAt::Distance { distance } => format!("{} {unit}", show(distance)),
+                };
+                let text = format!("Edge {}, {at} from the {from}.", p.place.edge.0);
+                child(p.id.0, &p.name, text)
+            })
+            .collect()
+    } else {
+        let part = study.part.and_then(|id| project.part(id))?;
+        part.split_lines
+            .iter()
+            .map(|l| {
+                let text = match &l.kind {
+                    SplitLineKind::Plane { .. } => "Plane cut.".to_owned(),
+                    SplitLineKind::Circle { diameter, .. } => {
+                        format!("Circle, diameter {} {unit}.", show(*diameter))
+                    }
+                    SplitLineKind::Line { .. } => "Line between two points.".to_owned(),
+                    SplitLineKind::Offset { distance, .. } => {
+                        format!("{} {unit} from an edge.", show(*distance))
+                    }
+                };
+                child(l.id.0, &l.name, text)
+            })
+            .collect()
+    };
+    (!children.is_empty()).then(|| TreeRow {
+        title: crate::editors::splits::FOLDER,
+        health: Health::Ready,
+        summary: format!("{} splits", children.len()),
+        children,
+    })
 }
 
 /// The "Coordinate systems" row (Advanced mode only; the caller leaves it out in Simple

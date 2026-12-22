@@ -42,6 +42,18 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         if let Some(text) = used_setting_text(app) {
             ui.label(RichText::new(text).color(attention_color(dark)).strong());
         }
+        if app.results.freshness() == Freshness::Current
+            && app
+                .results
+                .results()
+                .is_some_and(crate::convergence::unreliable_maximum)
+        {
+            ui.label(
+                RichText::new(crate::convergence::UNRELIABLE)
+                    .color(attention_color(dark))
+                    .strong(),
+            );
+        }
         if let Some((checks, notes)) = current_checks(app) {
             let warnings: Vec<String> = checks
                 .lines()
@@ -133,6 +145,9 @@ fn show_running(app: &mut SimpleSimApp, ui: &mut Ui) {
         if let Some(text) = app.auto.queue.progress_text() {
             ui.label(RichText::new(format!("{text} \u{b7}")).strong());
         }
+        if let Some(pass) = progress.pass_text() {
+            ui.label(RichText::new(format!("{pass} \u{b7}")).strong());
+        }
         ui.label(RichText::new(progress.stage.label()).strong());
         ui.add(
             ProgressBar::new(progress.fraction as f32)
@@ -174,6 +189,9 @@ fn show_design_running(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("Design study \u{b7} {text}")).strong());
         if let Some((p, secs)) = progress {
+            if let Some(pass) = p.pass_text() {
+                ui.label(pass);
+            }
             ui.label(p.stage.label());
             ui.add(
                 ProgressBar::new(p.fraction as f32)

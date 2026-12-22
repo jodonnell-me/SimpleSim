@@ -16,6 +16,8 @@
 //! * `below`: the camera under the part, looking up (to see the underside).
 //! * `open`: every folded section of the tab opened.
 //! * `advanced`: Advanced mode (the picture is Simple mode otherwise).
+//! * `convergence`: the Convergence group open (adaptive meshing, Advanced mode).
+//! * `window`: the larger Convergence window over the view.
 //! * `scroll=N`: the tab scrolled down by N pixels (to show its lower sections).
 
 use std::path::Path;
@@ -49,6 +51,10 @@ pub struct Spec {
     pub scroll: f32,
     /// Draw in Advanced mode.
     pub advanced: bool,
+    /// Open the Convergence group.
+    pub convergence: bool,
+    /// Draw the larger Convergence window.
+    pub window: bool,
     /// Open the folded sections.
     pub open: bool,
     /// Tint the faces of the error estimate hint, as if the pointer was on it.
@@ -87,6 +93,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.open = true;
         } else if word == "buttons" {
             spec.buttons = true;
+        } else if word == "convergence" {
+            spec.convergence = true;
+        } else if word == "window" {
+            spec.window = true;
         } else if word == "advanced" {
             spec.advanced = true;
         } else if word == "moments" {
@@ -103,7 +113,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             spec.keep = number(word, v)?;
         } else {
             return Err(format!(
-                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, buttons, hint, behind, below, open or scroll=N."
+                "'{word}' is not understood. Use 1, reaction=N, hot=N, more, negative, keep=N, moments, advanced, convergence, window, buttons, hint, behind, below, open or scroll=N."
             ));
         }
     }
@@ -215,7 +225,16 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
         if spec.hint {
             app.results.show_hint_faces(ui.ctx().cumulative_frame_nr());
         }
-        crate::results::draw_overlays(&app, ui, view_rect);
+        crate::results::draw_overlays(&mut app, ui, view_rect);
+        if spec.window {
+            // A new egui window is hidden on its first pass: ask for a second one.
+            ui.ctx().all_styles_mut(|s| s.animation_time = 0.0);
+            if std::mem::take(&mut first_pass) {
+                ui.ctx().request_discard("size the window");
+            }
+            app.convergence.window = true;
+            crate::convergence::window(&mut app, ui.ctx());
+        }
         if spec.buttons {
             // A new egui area is hidden on its first pass: ask for a second one.
             ui.ctx().all_styles_mut(|s| s.animation_time = 0.0);
@@ -245,6 +264,9 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str, solve: bool) -> Result
                         .show(ui, |ui| {
                             if spec.open {
                                 crate::layout::results_extra::open_all_sections(ui.ctx());
+                            }
+                            if spec.convergence {
+                                crate::convergence::open_group(ui.ctx());
                             }
                             crate::layout::results_tab::show(&mut app, ui)
                         });

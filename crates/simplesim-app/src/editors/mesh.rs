@@ -19,6 +19,7 @@ use simplesim_core::{
     MeshSize, PartId, Project, Quantity, SectionId, Study, Target, Vec3,
 };
 
+use super::mesh_adaptive::AdaptiveDraft;
 use super::section::BgJob;
 use super::{Click, HelpArea, Verdict, header};
 use crate::settings::UiMode;
@@ -237,6 +238,8 @@ pub struct MeshEditor {
     pub auto_size: Option<f64>,
     /// The automatic size is only the plain rule (2D studies).
     pub auto_is_approximate: bool,
+    /// Adaptive meshing: the tick box and its limits.
+    pub adaptive: AdaptiveDraft,
     /// The local sizes.
     pub drafts: Vec<Draft>,
     /// The local size being edited.
@@ -277,6 +280,7 @@ impl MeshEditor {
             typed_text,
             auto_size: None,
             auto_is_approximate: false,
+            adaptive: AdaptiveDraft::new(settings.adaptive),
             drafts: settings.controls.iter().map(Draft::from_control).collect(),
             selected: None,
             two_d: study.dimension.is_2d(),
@@ -462,6 +466,7 @@ impl MeshEditor {
             element: self.element,
             size: self.overall(project.display_units)?,
             controls: self.controls()?,
+            adaptive: self.adaptive.settings()?,
             ..current
         };
         if let Some(problem) = simplesim_core::mesh_control_problems(&settings, "Mesh").first() {
@@ -705,6 +710,7 @@ pub fn draw(
                 .then_some("Tri6 elements: slower, more accurate results."),
         );
     });
+    editor.adaptive.draw(ui, mode, &mut editor.element);
     ui.add_space(6.0);
     ui.label(RichText::new("Overall size").strong());
     ui.add_enabled_ui(!editor.typed && editor.auto_size.is_some(), |ui| {

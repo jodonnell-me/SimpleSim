@@ -6,7 +6,8 @@ use std::sync::Arc;
 use simplesim_core::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, FixtureField, LoadField, RowState,
 };
-use simplesim_core::report::{Component, ComponentQuantity, ReportPlot};
+use simplesim_core::report::{ComponentQuantity, ReportPlot};
+use simplesim_core::result_components::{component_label, component_values};
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::units::Quantity;
@@ -82,6 +83,22 @@ pub fn plot_name(plot: &ReportPlot) -> String {
     }
 }
 
+/// [`plot_name`], with a component plot's coordinate system named: "Hoop stress (in
+/// 'Bore')".
+pub fn plot_title(project: &Project, plot: &ReportPlot) -> String {
+    match plot {
+        ReportPlot::Component { component } => {
+            let system = component.system.map(|id| {
+                project
+                    .coordinate_system(id)
+                    .map_or("a deleted system", |c| c.name.as_str())
+            });
+            component_label(component, system)
+        }
+        _ => plot_name(plot),
+    }
+}
+
 /// The smallest and largest value of a plot, as text with its unit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlotStat {
@@ -117,7 +134,7 @@ pub fn plot_stats(
     let length = |v: f64| units.to_display(Quantity::Length, v);
     let su = units.unit_label(Quantity::Stress);
     let lu = units.unit_label(Quantity::Length);
-    let name = plot_name(plot);
+    let name = plot_title(project, plot);
     let with_unit = |values: Vec<f64>, unit: &str| -> Result<PlotStat, String> {
         let (lo, hi) = range(values.into_iter()).ok_or("There are no values to show.")?;
         let fmt = number;
@@ -191,44 +208,32 @@ pub fn plot_stats(
             with_unit(est.element_percent.clone(), "%")
         }
         ReportPlot::Component { component } => {
-            if component.system.is_some() {
-                return Err(
-                    "Plots along a local coordinate system are not drawn in the report yet.".into(),
-                );
-            }
-            let index = match component.component {
-                Component::X => 0,
-                Component::Y => 1,
-                Component::Z => 2,
-                Component::Xy => 3,
-                Component::Yz => 4,
-                Component::Zx => 5,
-                _ => {
-                    return Err(
-                        "Radial, hoop and axial plots are not drawn in the report yet.".into(),
-                    );
-                }
-            };
+            let values = component_values(project, results, component)?;
             match component.quantity {
                 ComponentQuantity::Displacement => {
-                    if index > 2 {
-                        return Err("A displacement has no shear component.".into());
-                    }
-                    with_unit(
-                        results
-                            .displacement
-                            .iter()
-                            .map(|u| length(u[index]))
-                            .collect(),
-                        lu,
-                    )
+                    with_unit(values.into_iter().map(length).collect(), lu)
                 }
-                ComponentQuantity::Stress => with_unit(
-                    results.stress.iter().map(|s| stress(s[index])).collect(),
-                    su,
-                ),
+                ComponentQuantity::Stress => {
+                    with_unit(values.into_iter().map(stress).collect(), su)
+                }
             }
         }
+    }
+}
+
+/// Marks the extreme stress (or the smallest factor of safety) of a plot as not reliable
+/// when a sharp corner makes it so.
+fn mark_unreliable(results: &RunResults, plot: &ReportPlot, stat: &mut PlotStat) {
+    if !crate::convergence::unreliable_maximum(results) {
+        return;
+    }
+    let mark = crate::convergence::UNRELIABLE_MARK;
+    match plot {
+        ReportPlot::Displacement | ReportPlot::ErrorEstimate => {}
+        ReportPlot::Component { component }
+            if component.quantity == ComponentQuantity::Displacement => {}
+        ReportPlot::FactorOfSafety => stat.min = format!("{} {mark}", stat.min),
+        _ => stat.max = format!("{} {mark}", stat.max),
     }
 }
 
@@ -599,6 +604,18 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
                     None => "done".into(),
                 },
             };
+            let star = |t: String| {
+                if row.stress_unreliable {
+                    format!("{t} *")
+                } else {
+                    t
+                }
+            };
+            let result = if row.stress_unreliable {
+                format!("{result} *")
+            } else {
+                result
+            };
             let result = if stale && row.state == RowState::Done {
                 format!("{result} (out of date)")
             } else {
@@ -606,13 +623,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
             };
             vec![
                 value_text(row),
-                optional(row.max_von_mises, &|v| {
+                star(optional(row.max_von_mises, &|v| {
                     units.to_display(Quantity::Stress, v)
-                }),
+                })),
                 optional(row.max_displacement, &|v| {
                     units.to_display(Quantity::Length, v)
                 }),
-                optional(row.min_factor_of_safety, &|v| v),
+                star(optional(row.min_factor_of_safety, &|v| v)),
                 result,
             ]
         })
@@ -632,6 +649,13 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
         ],
         rows,
     });
+    let unreliable = d.table.iter().any(|r| r.stress_unreliable);
+    if unreliable {
+        blocks.push(Block::Text(format!(
+            "* {}.",
+            simplesim_core::design_table::STRESS_UNRELIABLE
+        )));
+    }
     // The graph needs numbers on the horizontal axis (not materials).
     let points: Vec<(f64, f64)> = d
         .table
@@ -647,12 +671,18 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
     if points.len() >= 2 {
         blocks.push(Block::Chart {
             title: format!(
-                "Largest von Mises stress ({su}) for each value{}",
-                if stale { " (out of date)" } else { "" }
+                "Largest von Mises stress ({su}) for each value{}{}",
+                if stale { " (out of date)" } else { "" },
+                if unreliable {
+                    format!(" {}", crate::convergence::UNRELIABLE_MARK)
+                } else {
+                    String::new()
+                }
             ),
             x_label: value_title,
             y_label: format!("Von Mises ({su})"),
             points,
+            limit: None,
         });
     }
     blocks
@@ -897,12 +927,24 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 ),
                 ("Reaction (X, Y, Z)".into(), triple(results.reaction_total)),
             ]));
+            if crate::convergence::unreliable_maximum(results) {
+                blocks.push(Block::Check {
+                    ok: false,
+                    text: format!(
+                        "{}. See the Convergence section.",
+                        crate::convergence::UNRELIABLE
+                    ),
+                });
+            }
             let mut stats = Vec::new();
             let mut left_out = Vec::new();
             for plot in &settings.plots {
                 match plot_stats(project, results, plot, input.criterion) {
-                    Ok(s) => stats.push((*plot, s)),
-                    Err(why) => left_out.push(format!("{}: {why}", plot_name(plot))),
+                    Ok(mut s) => {
+                        mark_unreliable(results, plot, &mut s);
+                        stats.push((*plot, s));
+                    }
+                    Err(why) => left_out.push(format!("{}: {why}", plot_title(project, plot))),
                 }
             }
             if !stats.is_empty() {
@@ -978,6 +1020,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 });
             }
         }
+    }
+
+    if let Some(results) = input.results {
+        blocks.extend(crate::convergence::blocks(project, results));
     }
 
     // 5. Design studies of this study.

@@ -32,6 +32,13 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                     .strong(),
             );
             ui.label(RichText::new("The plots are hidden until the study is run again.").weak());
+            if app.settings.auto_rerun
+                && app.doc.active_study().is_some_and(|s| {
+                    !crate::auto_rerun::may_rerun_by_itself(app.doc.project(), s.id)
+                })
+            {
+                ui.label(RichText::new(crate::convergence::NO_AUTO_RERUN).weak());
+            }
             if ui.button("Run").clicked() {
                 app.pending_action = Some(Action::Run);
             }
@@ -85,6 +92,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             _ => plots::summary(current, data),
         });
     }
+    crate::convergence::messages(app, ui);
     crate::layout::error_estimate::overall_line(app, ui);
     if let Some(note) = crate::results::plane2d::results_note(dimension) {
         ui.label(RichText::new(note).weak());
@@ -94,6 +102,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     crate::layout::error_estimate::hint(app, ui);
     ui.separator();
+    crate::convergence::group(app, ui);
 
     ui.label("Plots in the cycle");
     top_four(app, ui, criterion, fos_problem.as_deref());

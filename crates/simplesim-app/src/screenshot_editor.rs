@@ -12,6 +12,8 @@
 //! face, with its X/Y/Z triad), `orthotropic` (the orthotropic material editor) or
 //! `freeparts` (the Run ▾ choices). For `edge` the hook picks the longest CAD edge
 //! nearest the middle height of the part (NAFEMS LE10: the line EE'). The hook
+//! `edge-force-system` and `edge-movement-system` draw the 2D editors along a turned
+//! coordinate system (see `screenshot_split`). The hook
 //! picks a face for you (the first round face for hinge, torque and bearing; the top
 //! flat face for the others), fills in example values, adds the item to the study so that
 //! its symbol is drawn, and shows the editor open on that item. It needs a project with a
@@ -415,6 +417,13 @@ fn run_panel(out: &Path, loaded: Loaded, which: &str) -> Result<(), String> {
 pub(crate) fn run(out: &Path, mut loaded: Loaded, text: &str) -> Result<(), String> {
     // A spinning 2D study: the flat view with the centrifugal load's symbol (axisymmetric:
     // the symmetry axis; plane: a curved arrow). Needs a project whose study is 2D.
+    if let Some(which) = text
+        .trim()
+        .strip_prefix("edge-")
+        .and_then(|t| t.strip_suffix("-system"))
+    {
+        return crate::screenshot_split::edge_system(out, loaded, which);
+    }
     if text.trim() == "centrifugal-2d" {
         return crate::screenshot2d::run(out, loaded, "spin");
     }

@@ -97,6 +97,9 @@ impl Project {
                 }
             }
         }
+        for study in &self.studies {
+            out.extend(crate::axis_support::unheld_axis_warnings(self, study));
+        }
         for c in &self.load_cells {
             for l in c.loads.iter().filter(|l| !l.suppressed) {
                 if empty(&l.target) {

@@ -573,6 +573,11 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_SPLIT") {
+        // For checks: the split line and split point editors and the work tree folder (see
+        // `screenshot_split`).
+        return crate::screenshot_split::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_TREE") {
         // For checks: the work tree over the 3D view, folded or open (see `screenshot_tree`).
         return crate::screenshot_tree::run(out, loaded, &text);

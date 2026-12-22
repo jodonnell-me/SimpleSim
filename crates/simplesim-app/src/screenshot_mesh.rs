@@ -5,6 +5,8 @@
 //! * `advanced`: Advanced mode with example local sizes (the part's first round face or
 //!   edge, a ball and a box).
 //! * `simple`: Simple mode (the local sizes are hidden).
+//! * `adaptive`, `adaptive-simple`: "Improve the mesh automatically" just ticked, without
+//!   local sizes.
 //!
 //! The estimate under the slider is worked out before the picture is drawn.
 
@@ -28,8 +30,10 @@ pub fn parse(text: &str) -> Result<UiMode, String> {
     match text.trim() {
         "1" | "advanced" => Ok(UiMode::Advanced),
         "simple" => Ok(UiMode::Simple),
+        "adaptive" => Ok(UiMode::Advanced),
+        "adaptive-simple" => Ok(UiMode::Simple),
         other => Err(format!(
-            "'{other}' is not understood. Use advanced or simple."
+            "'{other}' is not understood. Use advanced, simple, adaptive or adaptive-simple."
         )),
     }
 }
@@ -90,6 +94,13 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         editor.set_auto_size(auto, true);
     } else if let Some(p) = &part_ref {
         editor.set_auto_size(simplesim_mesh::automatic_element_size(p).ok(), false);
+    }
+    if text.trim().starts_with("adaptive") {
+        let mut element = editor.element;
+        editor.adaptive.set_on(true, &mut element);
+        editor.element = element;
+        app.setup.editor = Some(Editor::Mesh(editor));
+        return picture(out, app, &input, mode, Default::default());
     }
     editor.slider = 0.62;
     editor.touched = true;
@@ -173,13 +184,23 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
         Default::default()
     };
     app.setup.editor = Some(Editor::Mesh(editor));
+    picture(out, app, &input, mode, selected_faces)
+}
 
+/// The editor at the left and the part at the right.
+fn picture(
+    out: &Path,
+    mut app: crate::app::SimpleSimApp,
+    input: &ViewInput<'_>,
+    mode: UiMode,
+    selected_faces: std::collections::BTreeSet<simplesim_core::FaceId>,
+) -> Result<(), String> {
     // The view on the right, with the tinted faces.
     let (device, queue) = screenshot::headless_device()?;
     let mut view = ViewState::new();
     view.selected_faces = selected_faces;
     let view_width = WIDTH - PANEL;
-    let right = screenshot::render_image(&mut view, &input, &device, &queue, [view_width, HEIGHT])?;
+    let right = screenshot::render_image(&mut view, input, &device, &queue, [view_width, HEIGHT])?;
     let mut image = Image {
         width: WIDTH,
         height: HEIGHT,

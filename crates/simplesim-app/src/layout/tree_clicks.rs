@@ -127,11 +127,13 @@ pub fn click_item(app: &mut SimpleSimApp, id: u64, now: f64) {
         .map(|c| c.id);
     app.setup.selected_cs = system;
     let project = app.doc.project();
+    let mut faces = faces_of(project, id);
+    faces.extend(editors::splits::faces_of(project, id));
     let flash = Flash {
         since: now,
         study: app.doc.active_study().map(|s| s.id),
         cell: cell_of(project, id),
-        faces: faces_of(project, id),
+        faces,
     };
     app.studies.flash = Some(flash);
 }
@@ -162,6 +164,7 @@ pub fn open_row(app: &mut SimpleSimApp, title: &str) {
         "Part" => app.right_tab = RightTab::Properties,
         "Results" => app.right_tab = RightTab::Results,
         editors::coord_system::FOLDER => editors::open_coord_system(app),
+        editors::splits::FOLDER => editors::splits::open_new(app, &Default::default(), None),
         "Mesh" => {
             let _ = editors::handle_action(app, Action::Mesh);
         }

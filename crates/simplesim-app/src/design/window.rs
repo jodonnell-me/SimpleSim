@@ -12,8 +12,15 @@ use super::form::{self, Form, ValueMode};
 use super::graph;
 use crate::app::SimpleSimApp;
 
+/// The line under a table that has a starred row.
+pub fn unreliable_footnote() -> String {
+    format!("* {}.", simplesim_core::design_table::STRESS_UNRELIABLE)
+}
+
 /// Name of the window.
 pub const TITLE: &str = "Design study";
+/// The label of the adaptive meshing switch.
+pub const SWITCH: &str = "Adaptive meshing in each run";
 /// The rule for Pass, shown in the window.
 pub const PASS_RULE: &str = "Pass means the smallest von Mises factor of safety \
     (yield strength divided by von Mises stress) is at least 1.";
@@ -54,6 +61,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     }
     summary(app, id, ui);
+    adaptive_switch(app, id, ui);
     run_row(app, id, ui);
     table(app, id, ui);
     graph_ui(app, id, ui);
@@ -308,6 +316,43 @@ fn summary(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     ui.weak(PASS_RULE);
 }
 
+/// "Adaptive meshing in each run", only for a study that uses adaptive meshing.
+fn adaptive_switch(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
+    let project = app.doc.project();
+    let Some(ds) = project.design_study(id) else {
+        return;
+    };
+    let adaptive = project
+        .study(ds.study)
+        .and_then(|s| project.mesh_cell(s.mesh_cell))
+        .is_some_and(|m| m.settings.adaptive.is_some());
+    if !adaptive {
+        return;
+    }
+    let mut on = ds.adaptive_in_each_run;
+    let busy = app.design.is_running();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!busy, egui::Checkbox::new(&mut on, SWITCH))
+            .changed()
+            && let Err(e) = app
+                .doc
+                .apply(simplesim_core::Command::SetDesignStudyAdaptive { id, on })
+        {
+            app.design.note = Some(e.to_string());
+        }
+        ui.weak("On takes longer: each run makes several passes. A change empties the table.");
+    });
+    if let Some(note) = app
+        .doc
+        .project()
+        .design_study(id)
+        .and_then(|ds| design_table::adaptive_off_note(app.doc.project(), ds))
+    {
+        ui.label(note);
+    }
+}
+
 fn run_row(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if app.design.is_running() {
@@ -402,13 +447,21 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 text(ui, value_text(&project, ds, &row.value, units));
                 let cell =
                     |c: DesignColumn| c.display(row, units).map_or("-".to_string(), short_text);
-                text(ui, cell(DesignColumn::MaxVonMises));
+                // A star marks a stress (and what follows from it) that is not reliable.
+                let star = |t: String| {
+                    if row.stress_unreliable {
+                        format!("{t} *")
+                    } else {
+                        t
+                    }
+                };
+                text(ui, star(cell(DesignColumn::MaxVonMises)));
                 text(ui, cell(DesignColumn::MaxDisplacement));
-                text(ui, cell(DesignColumn::MinFactorOfSafety));
+                text(ui, star(cell(DesignColumn::MinFactorOfSafety)));
                 match &row.state {
                     RowState::Done => {
                         let t = pass_text(row);
-                        let t = if t.is_empty() { "-" } else { t };
+                        let t = star((if t.is_empty() { "-" } else { t }).to_owned());
                         if stale {
                             ui.weak(t);
                         } else {
@@ -434,6 +487,12 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 ui.end_row();
             }
         });
+    if ds.table.iter().any(|r| r.stress_unreliable) {
+        ui.colored_label(
+            crate::layout::attention_color(app.settings.dark),
+            unreliable_footnote(),
+        );
+    }
     if let Some(i) = show_row {
         app.show_design_row(id, i);
     }
@@ -491,7 +550,7 @@ fn graph_ui(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
         ui,
         rect,
         &pts,
-        &app.design.column.label(units),
+        &graph::title(ds, app.design.column, units),
         &graph::x_label(&project, ds, units),
         &graph::pass_flags(ds),
         design_table::is_out_of_date(&project, ds),

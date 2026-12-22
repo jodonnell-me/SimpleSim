@@ -117,6 +117,24 @@ pub fn is_cut_away(
     !plane.keeps(p, CLIP_TOLERANCE)
 }
 
+/// Says on the pins that their value is not reliable (a sharp corner): with `maximum`
+/// (the maximum stress is not reliable) on the pin that shows the extreme stress (the
+/// lowest factor of safety); with `min_at_corner` also on the smallest value of a signed
+/// stress or strain, when that lies at a sharp corner.
+pub fn mark_unreliable(pins: &mut Extremes, plot: Plot, maximum: bool, min_at_corner: bool) {
+    let fos = plot == Plot::FactorOfSafety;
+    let signed = crate::results::hot_spots::offers_choice(plot);
+    let marked = [
+        (&mut pins.max, maximum && !fos),
+        (&mut pins.min, (maximum && fos) || (signed && min_at_corner)),
+    ];
+    for (pin, mark) in marked {
+        if mark {
+            pin.text = format!("{} {}", pin.text, crate::convergence::UNRELIABLE_MARK);
+        }
+    }
+}
+
 /// The pins to draw: both pins, less those whose node the section view cuts away.
 pub fn visible_pins<'a>(
     pins: &'a Extremes,

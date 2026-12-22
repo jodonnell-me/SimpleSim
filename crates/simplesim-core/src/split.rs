@@ -426,6 +426,60 @@ pub struct DividedPart {
     pub edge_overlaps: Vec<(PartEdgeId, PartEdgeId)>,
 }
 
+impl DividedPart {
+    /// Where the picked faces `faces` of `old` go when it is divided like this, by the
+    /// rule loads and fixtures follow: the faces that lie wholly inside the area picked.
+    /// `None` when no faces cover exactly that area.
+    pub fn follow_faces(&self, old: &Part, faces: &[FaceId]) -> Option<Vec<FaceId>> {
+        let ids = |f: &[Face]| f.iter().map(|f| f.id.0).collect::<Vec<_>>();
+        let pairs: Vec<_> = self.face_overlaps.iter().map(|(a, b)| (a.0, b.0)).collect();
+        let overlaps = Overlaps::new(&ids(&old.faces), &ids(&self.faces), &pairs);
+        let known = ids(&old.faces).into_iter().collect();
+        let picked: Vec<u32> = faces.iter().map(|f| f.0).collect();
+        Some(
+            overlaps
+                .map(&picked, &known)?
+                .into_iter()
+                .map(FaceId)
+                .collect(),
+        )
+    }
+
+    /// [`DividedPart::follow_faces`] for picked CAD edges.
+    pub fn follow_edges(&self, old: &Part, edges: &[PartEdgeId]) -> Option<Vec<PartEdgeId>> {
+        let ids = |e: &[PartEdge]| e.iter().map(|e| e.id.0).collect::<Vec<_>>();
+        let pairs: Vec<_> = self.edge_overlaps.iter().map(|(a, b)| (a.0, b.0)).collect();
+        let overlaps = Overlaps::new(&ids(&old.edges), &ids(&self.edges), &pairs);
+        let known = ids(&old.edges).into_iter().collect();
+        let picked: Vec<u32> = edges.iter().map(|e| e.0).collect();
+        Some(
+            overlaps
+                .map(&picked, &known)?
+                .into_iter()
+                .map(PartEdgeId)
+                .collect(),
+        )
+    }
+}
+
+impl DividedSection {
+    /// [`DividedPart::follow_faces`] for picked edges of a 2D shape.
+    pub fn follow_edges(&self, old: &Section, edges: &[EdgeId]) -> Option<Vec<EdgeId>> {
+        let ids = |e: &[SectionEdge]| e.iter().map(|e| e.id.0).collect::<Vec<_>>();
+        let pairs: Vec<_> = self.edge_overlaps.iter().map(|(a, b)| (a.0, b.0)).collect();
+        let overlaps = Overlaps::new(&ids(&old.edges), &ids(&self.edges), &pairs);
+        let known = ids(&old.edges).into_iter().collect();
+        let picked: Vec<u32> = edges.iter().map(|e| e.0).collect();
+        Some(
+            overlaps
+                .map(&picked, &known)?
+                .into_iter()
+                .map(EdgeId)
+                .collect(),
+        )
+    }
+}
+
 /// A 2D shape with its split points applied (see [`DividedPart`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DividedSection {

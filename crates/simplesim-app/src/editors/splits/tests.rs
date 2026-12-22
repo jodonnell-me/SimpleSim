@@ -12,7 +12,7 @@ use simplesim_mesh::{Solid, build_step};
 use super::*;
 use crate::editors::load::{LoadChoice, LoadEditor};
 use crate::editors::section::{SectionPanel, StudyType, compute};
-use crate::editors::split_line::{PlaneWay, Way};
+use crate::editors::split_line::{PlaneWay, SplitLineEditor, Way};
 
 fn gmsh_ready() -> bool {
     if simplesim_mesh::is_available() {
@@ -221,14 +221,106 @@ fn splitting_from_a_load_editor_keeps_what_was_typed_and_picks_the_pieces() {
     assert_eq!(e.faces, BTreeSet::from([top]));
     e.position = "10".into();
     let commands = wait(&app, &mut editor).unwrap();
-    apply(&mut app, commands);
-    resume(&mut app);
+    let before = app.doc.project().clone();
+    apply(&mut app, commands.clone());
+    resume(&mut app, Some((before, commands)));
     let Some(Editor::Load(load)) = &app.setup.editor else {
         panic!("the load editor comes back")
     };
     assert_eq!((load.value.as_str(), load.name.as_str()), ("2.5", "Clamp"));
     let pieces = app.doc.project().parts[0].pieces_of(top).unwrap();
     assert_eq!(load.faces, pieces.into_iter().collect());
+}
+
+/// The load editor's `Split this face…` on `picked`, the new line at `position`, and OK.
+fn split_again(app: &mut SimpleSimApp, picked: BTreeSet<FaceId>, position: &str) {
+    let mut load = LoadEditor::new(
+        app.doc.project(),
+        app.doc.active_study().unwrap(),
+        LoadChoice::Pressure,
+    );
+    load.faces = picked.clone();
+    load.value = "2.5".into();
+    start_from_editor(app, Editor::Load(load), Request::Faces(picked));
+    let mut editor = app.setup.editor.take().unwrap();
+    let Editor::SplitLine(e) = &mut editor else {
+        panic!("the split editor opens")
+    };
+    e.position = position.into();
+    let commands = wait(app, &mut editor).unwrap();
+    let before = app.doc.project().clone();
+    apply(app, commands.clone());
+    resume(app, Some((before, commands)));
+}
+
+/// The faces of the load editor that came back.
+fn back(app: &SimpleSimApp) -> BTreeSet<FaceId> {
+    let Some(Editor::Load(load)) = &app.setup.editor else {
+        panic!("the load editor comes back")
+    };
+    load.faces.clone()
+}
+
+#[test]
+fn splitting_a_face_that_is_already_split_follows_the_picked_piece_only() {
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    let top = top_face(&app);
+    split_again(&mut app, BTreeSet::from([top]), "10");
+    let pieces = app.doc.project().parts[0].pieces_of(top).unwrap();
+    app.setup.editor = None;
+
+    // Both pieces picked: the split editor names their face once, not on and off again.
+    let both: BTreeSet<FaceId> = pieces.iter().copied().collect();
+    let editor = SplitLineEditor::new(app.doc.project(), app.doc.project().parts[0].id, &both);
+    assert_eq!(editor.faces, BTreeSet::from([top]));
+
+    // One piece picked, then a second line: the pieces inside it, as a saved load gets.
+    let part = &app.doc.project().parts[0];
+    let small = *pieces
+        .iter()
+        .min_by(|a, b| {
+            let area = |f: &FaceId| part.find_face(*f).unwrap().area;
+            area(a).total_cmp(&area(b))
+        })
+        .unwrap();
+    let area = part.find_face(small).unwrap().area;
+    let mut load = LoadEditor::new(
+        app.doc.project(),
+        app.doc.active_study().unwrap(),
+        LoadChoice::Pressure,
+    );
+    load.faces.insert(small);
+    load.value = "2.5".into();
+    load.name = "Saved".into();
+    let editor = Editor::Load(load);
+    let commands = editor.commands(app.doc.project(), app.doc.active_study());
+    apply(&mut app, commands.unwrap());
+
+    split_again(&mut app, BTreeSet::from([small]), "5");
+    let part = &app.doc.project().parts[0];
+    let picked = back(&app);
+    assert!(!picked.is_empty());
+    let sum: f64 = picked
+        .iter()
+        .map(|f| part.find_face(*f).unwrap().area)
+        .sum();
+    assert!((sum - area).abs() < 1e-6 * area, "{sum} {area}");
+    let study = app.doc.active_study().unwrap();
+    let cell = app.doc.project().load_cell(study.load_cell).unwrap();
+    let Target::Faces { faces, .. } = &cell
+        .loads
+        .iter()
+        .find(|l| l.name == "Saved")
+        .unwrap()
+        .target
+    else {
+        panic!("a load on faces")
+    };
+    let saved: BTreeSet<FaceId> = faces.iter().copied().collect();
+    assert_eq!(saved, picked);
 }
 
 #[test]

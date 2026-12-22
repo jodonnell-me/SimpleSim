@@ -947,14 +947,20 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             Some(request) => splits::start_from_editor(app, editor, request),
             None => app.setup.editor = Some(editor),
         },
-        Click::Cancel => splits::resume(app),
+        Click::Cancel => splits::resume(app, None),
         Click::Ok => {
             let commands = editor.commands(app.doc.project(), app.doc.active_study());
             match commands {
                 Ok(commands) => {
                     let description = editor.description();
+                    // For a load or fixture editor that waits behind a split editor.
+                    let applied = app
+                        .setup
+                        .suspended
+                        .is_some()
+                        .then(|| (app.doc.project().clone(), commands.clone()));
                     match apply_commands(app, commands, &description) {
-                        Ok(()) => splits::resume(app),
+                        Ok(()) => splits::resume(app, applied),
                         Err(message) => {
                             app.error = Some(message);
                             app.setup.editor = Some(editor);

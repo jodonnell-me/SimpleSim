@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use egui::{Align2, Context, Id, RichText, Ui, vec2};
 use egui_phosphor::regular as icons;
-use simplesim_core::{Command, EdgeId, FaceId, PartId, Project, SectionId, SplitId};
+use simplesim_core::{
+    Command, DividedPart, EdgeId, FaceId, Part, PartId, Project, SectionId, SplitId,
+};
 
 use super::section::BgJob;
 use super::{Editor, SplitLineEditor, SplitPointEditor, apply_and_report};
@@ -258,60 +260,96 @@ pub fn start_from_editor(app: &mut SimpleSimApp, editor: Editor, request: Reques
     }
 }
 
-/// After a split editor closed: brings the load or fixture editor back. A face or edge
-/// it had picked that is now divided is replaced by all its pieces, as the items in the
-/// project are.
-pub fn resume(app: &mut SimpleSimApp) {
+/// After a split editor closed: brings the load or fixture editor back. `applied` is the
+/// project before the split and the commands of its OK (`None` after Cancel). The faces
+/// and edges the editor had picked follow the split by the rule the items in the project
+/// follow (`DividedPart::follow_faces`): a pick becomes the pieces inside it.
+pub fn resume(app: &mut SimpleSimApp, applied: Option<(Project, Vec<Command>)>) {
     let Some(mut editor) = app.setup.suspended.take().map(|b| *b) else {
         return;
     };
-    let project = app.doc.project();
-    let part = editor.part().and_then(|p| project.part(p));
-    let mut divided = false;
-    if let (Some(part), Some(picks)) = (part, editor.picks_mut()) {
-        let old: Vec<FaceId> = picks.iter().copied().collect();
-        for f in old {
-            if part.faces.iter().any(|x| x.id == f) {
-                continue;
-            }
-            if let Some(pieces) = part
-                .whole_face_of(f)
-                .and_then(|w| part.pieces_of(w))
-                .or_else(|| part.pieces_of(f))
-            {
-                picks.remove(&f);
-                picks.extend(pieces);
-                divided = true;
-            }
-        }
-    }
-    if let Editor::Edge(e) = &mut editor {
-        let section = app.doc.active_study().and_then(|s| s.section);
-        if let (Some(section), Some(picks)) =
-            (section.and_then(|s| project.section(s)), e.picks_mut())
-        {
-            let old: Vec<EdgeId> = picks.iter().copied().collect();
-            for id in old {
-                if section.edges.iter().any(|x| x.id == id) {
-                    continue;
+    let mut changed = false;
+    let mut lost = false;
+    let section = app.doc.active_study().and_then(|s| s.section);
+    for command in applied.iter().flat_map(|(_, commands)| commands) {
+        let Some((before, _)) = &applied else {
+            continue;
+        };
+        match command {
+            Command::AddSplitLine { part, divided, .. } => {
+                if let Some(old) = before.part(*part) {
+                    follow_part(&mut editor, old, divided, &mut changed, &mut lost);
                 }
-                if let Some(pieces) = section
-                    .whole_edge_of(id)
-                    .and_then(|w| section.pieces_of(w))
-                    .or_else(|| section.pieces_of(id))
+            }
+            Command::UpdateSplitLine { id, divided, .. } => {
+                if let Some((old, _)) = before.split_line(*id) {
+                    follow_part(&mut editor, old, divided, &mut changed, &mut lost);
+                }
+            }
+            Command::AddSplitPoint { divided, .. } | Command::UpdateSplitPoint { divided, .. } => {
+                if let Editor::Edge(e) = &mut editor
+                    && let Some(old) = section.and_then(|s| before.section(s))
+                    && let Some(picks) = e.picks_mut()
                 {
-                    picks.remove(&id);
-                    picks.extend(pieces);
-                    divided = true;
+                    follow(picks, &mut changed, &mut lost, |ids| {
+                        divided.follow_edges(old, ids)
+                    });
                 }
             }
+            _ => {}
         }
     }
-    if divided {
+    if lost {
+        app.status_note = "What was picked no longer matches the pieces. Pick it again.".into();
+    } else if changed {
         app.status_note =
-            "All the pieces are picked. Click a piece to take it off the list.".into();
+            "The pieces of what you had picked are picked. Click a piece to take it off the list."
+                .into();
     }
     app.setup.editor = Some(editor);
+}
+
+/// Moves the faces and CAD edges picked in `editor` onto the pieces of `divided`.
+fn follow_part(
+    editor: &mut Editor,
+    old: &Part,
+    divided: &DividedPart,
+    changed: &mut bool,
+    lost: &mut bool,
+) {
+    if editor.part() != Some(old.id) {
+        return;
+    }
+    if let Some(picks) = editor.picks_mut() {
+        follow(picks, changed, lost, |ids| divided.follow_faces(old, ids));
+    }
+    if let Some(picks) = editor.edge_picks_mut() {
+        follow(picks, changed, lost, |ids| divided.follow_edges(old, ids));
+    }
+}
+
+/// Replaces `picks` by where `to` says they go; no picks when nothing covers them.
+fn follow<T: Copy + Ord>(
+    picks: &mut BTreeSet<T>,
+    changed: &mut bool,
+    lost: &mut bool,
+    to: impl Fn(&[T]) -> Option<Vec<T>>,
+) {
+    if picks.is_empty() {
+        return;
+    }
+    let old: Vec<T> = picks.iter().copied().collect();
+    match to(&old) {
+        Some(new) => {
+            let new: BTreeSet<T> = new.into_iter().collect();
+            *changed |= new != *picks;
+            *picks = new;
+        }
+        None => {
+            picks.clear();
+            *lost = true;
+        }
+    }
 }
 
 /// Deleting a split: the pieces that stay are worked out on another thread (Gmsh).

@@ -176,8 +176,15 @@ impl SplitLineEditor {
             start: None,
             reader: Reader::NotStarted,
         };
-        for f in faces {
-            e.add_face(project, *f);
+        // Put in, not toggled: two pieces of one face must not cancel each other out.
+        if let Some(part) = project.part(e.part) {
+            for f in faces {
+                e.faces.insert(part.whole_face_of(*f).unwrap_or(*f));
+            }
+            if e.way != Way::Plane {
+                e.faces = e.faces.iter().next_back().copied().into_iter().collect();
+            }
+            e.fill_defaults(project);
         }
         e
     }

@@ -105,7 +105,12 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         // the tree would come back cut short.
         let full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
         ui.set_min_height(full);
-        editors::show(app, ui);
+        // A tall editor in a low window scrolls, so that nothing is cut off.
+        egui::ScrollArea::vertical()
+            .id_salt("editor_overlay_scroll")
+            .max_height(ui.available_height())
+            .auto_shrink([false, true])
+            .show(ui, |ui| editors::show(app, ui));
         return;
     }
     ui.horizontal(|ui| {

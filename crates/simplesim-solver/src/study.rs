@@ -336,6 +336,11 @@ fn run_with(
         // even if the mesher hands back a mesh that already has it.
         mesh.notes.push(note.to_string());
     }
+    for warning in simplesim_core::axis_support::unheld_axis_warnings(project, s) {
+        if !mesh.notes.contains(&warning) {
+            mesh.notes.push(warning);
+        }
+    }
     let reactions = fixtures
         .iter()
         .zip(support_reactions.iter().zip(&support_moments))

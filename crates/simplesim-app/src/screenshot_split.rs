@@ -314,6 +314,8 @@ fn flat(
     selected: &BTreeSet<EdgeId>,
 ) -> Result<(), String> {
     let (device, queue) = screenshot::headless_device()?;
+    // No study manager is drawn, so the editor gets the whole height.
+    app.settings.study_height = 0.0;
     let mut view = ViewState::new();
     view.flat = true;
     section2d::face_on(&mut view.camera, &shape.shape.frame);

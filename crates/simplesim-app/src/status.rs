@@ -396,7 +396,7 @@ fn split_row(project: &Project, study: Option<&Study>) -> Option<TreeRow> {
     let show = |mm: f64| fmt_number(units.to_display(Quantity::Length, mm));
     let child = |id: u64, name: &str, summary: String| TreeChild {
         id: Some(id),
-        icon: None,
+        icon: Some(crate::layout::kind_icons::SPLIT),
         name: name.to_owned(),
         summary: format!("{summary} Double-click to change."),
     };

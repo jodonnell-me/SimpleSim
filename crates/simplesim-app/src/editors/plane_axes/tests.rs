@@ -233,4 +233,28 @@ fn an_axisymmetric_axial_movement_is_stored_along_z_not_y() {
     let again = EdgeFixtureKindEditor::edit(doc.project(), fixture).unwrap();
     assert!(again.out_of_plane);
     assert_eq!(again.displacement.on, [false; 3]);
+    // The project says so without the support being opened, and so does every run.
+    let said = "Support 'Old' does not hold the part along the axis. Open it and tick Axial \
+                again.";
+    let warnings = doc.project().warnings();
+    assert_eq!(
+        warnings.iter().filter(|w| w.message == said).count(),
+        1,
+        "{warnings:?}"
+    );
+    assert!(
+        !example("vessel-axisymmetric.ssim")
+            .project()
+            .warnings()
+            .iter()
+            .any(|w| w.message.contains("along the axis"))
+    );
+    if gmsh_ready() {
+        let results = solve(&doc);
+        assert!(
+            results.mesh.notes.iter().any(|n| n == said),
+            "{:?}",
+            results.mesh.notes
+        );
+    }
 }

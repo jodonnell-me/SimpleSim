@@ -15,6 +15,13 @@ All notable user-visible changes. Newest first.
   typed there is kept). The 3D view draws the new lines as you type. A "Split lines" folder
   below the part lists them (Edit, Rename, Delete, all undoable); it shows only when there is a
   split. Loads and supports that would be left without faces are named before you confirm.
+- **Adaptive meshing in the window (#331).** A tick box "Adaptive meshing" in the Mesh editor
+  (limits in Advanced mode); progress shows the pass number; a warning and a mark on the model
+  wherever a sharp corner makes the maximum stress unreliable, also in the PDF report; a
+  "Convergence" group with a graph and a table of the passes; a switch in the design study.
+- **Fixes (#330, #332).** A tall editor scrolls instead of being cut off; split lines have an
+  icon in the tree; an axisymmetric support saved by an earlier version that does not hold the
+  part along the axis now says so on every run, not only when it is opened.
 - **Coordinate systems in the 2D editors, component plots in more places (#332).** In
   Advanced mode, a 2D force, force per area or prescribed displacement can follow a coordinate
   system (one that lies flat on the shape). The Plot menu has "Component in a coordinate

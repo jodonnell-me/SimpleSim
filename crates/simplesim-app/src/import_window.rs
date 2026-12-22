@@ -194,6 +194,7 @@ pub fn apply(app: &mut SimpleSimApp, choice: BodiesChoice) {
                 1 => "Added 1 part".to_string(),
                 n => format!("Added {n} parts"),
             };
+            crate::parts_scene::report_joint_problems(app);
         }
         Err(e) => {
             app.error = Some(format!("Could not add '{}'. {e}", choice.file_name));

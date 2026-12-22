@@ -45,6 +45,7 @@ pub mod screenshot_editor;
 pub mod screenshot_keys;
 pub mod screenshot_materials;
 pub mod screenshot_mesh;
+pub mod screenshot_parts;
 pub mod screenshot_profile;
 pub mod screenshot_report;
 pub mod screenshot_results;

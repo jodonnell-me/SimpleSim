@@ -540,7 +540,7 @@ impl SimpleSimApp {
     }
 
     /// The "Save changes?" question and the error message.
-    fn dialogs(&mut self, ctx: &egui::Context) {
+    pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some(what) = self.confirm {
             let question = format!("Save changes to \"{}\"?", self.doc.display_name());
             let mut choice = None;

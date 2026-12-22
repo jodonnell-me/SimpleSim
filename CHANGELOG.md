@@ -12,6 +12,13 @@ All notable user-visible changes. Newest first.
 - **Joints are found automatically (#339, engine only, no window yet).** Faces of different
   parts that touch, or are closer than the gap limit, get a joint; parts that go too deep into
   each other, and parts that nothing holds, stop the run with their names.
+- **Parts on screen (#346).** A file with several bodies opens a tick list; another import adds
+  its part beside the others. The work tree has a Parts folder (tick per study, eye, material).
+  Right-click a part to hide it, make it see-through, show only it, move it (typed values or
+  face on face) or give it its own material (or drop a material on it). An exploded view slider
+  moves the parts apart on screen only. Replacing the file of an assembly shows which body
+  becomes which part and asks where that is not clear. A part that nothing holds is named, and
+  a click selects it. A study with several parts cannot be run yet.
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

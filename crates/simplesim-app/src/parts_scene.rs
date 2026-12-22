@@ -51,6 +51,22 @@ pub fn preview_of(app: &SimpleSimApp, part: PartId) -> Option<Arc<PartDisplay>> 
     }
 }
 
+/// After an import: says why, when the joint search of the active study failed.
+pub fn report_joint_problems(app: &mut SimpleSimApp) {
+    let project = app.doc.project();
+    let current = app
+        .doc
+        .active_study()
+        .is_none_or(|s| simplesim_core::assembly::joints_current(project, s.id));
+    if current {
+        return;
+    }
+    // Searching again gives the reason; a search that works now is not applied here.
+    if let Ok(update) = simplesim_mesh::with_joints(project, Vec::new()) {
+        show_problems(app, &update.problems);
+    }
+}
+
 /// Says why the joints of a study could not be found.
 pub fn show_problems(app: &mut SimpleSimApp, problems: &[String]) {
     if !problems.is_empty() {

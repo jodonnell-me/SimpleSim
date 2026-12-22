@@ -43,6 +43,10 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   stay up to date in the same undo step); `assembly::run_problems` stops a run for loose
   parts, overlaps and joints that are out of date. Studies with several parts or connectors
   cannot run until the solver work (#340 on).
+- #346 done (screens branch): import tick list, Parts folder, hide / see-through / show only,
+  exploded view, Move part editor, material per part, replace-assembly window, loose-part
+  selection (`SIMPLESIM_PARTS` screenshots, `docs/screenshots/0.9.4-parts-*.png`). The joint
+  search after an edit runs on the window's thread (`part_edits`). CLI and MCP are #349.
 
 ## Open points (small follow-ups)
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins

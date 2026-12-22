@@ -1040,6 +1040,7 @@ fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
                     app.view.zoom_to_fit();
                     let name = app.doc.project().part(part).map(|p| p.name.clone());
                     app.status_note = format!("Added part '{}'", name.unwrap_or_default());
+                    crate::parts_scene::report_joint_problems(app);
                 }
                 Err(e) => app.error = Some(format!("Could not add '{file_name}'. {e}")),
             }

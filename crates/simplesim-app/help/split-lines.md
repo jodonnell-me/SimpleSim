@@ -4,7 +4,7 @@ A split line divides a face into pieces, so that a load or a fixture can act on 
 
 ## Add a split
 
-Right-click **Part** in the work tree and choose **Split a face…**. You can also pick a face in a load or fixture editor and click **Split this face…**. What you typed there is kept.
+Right-click **Part** in the work tree and choose **Split a face…**. You can also pick a face in a load or fixture editor and click **Split this face…**. The load or fixture comes back, with what you typed, when you finish or cancel the split. If you start another command before that, it closes and is not saved.
 
 Choose how to split:
 

@@ -287,7 +287,16 @@ pub fn resume(app: &mut SimpleSimApp, applied: Option<(Project, Vec<Command>)>) 
                 }
             }
             Command::AddSplitPoint { divided, .. } | Command::UpdateSplitPoint { divided, .. } => {
+                let changed_section = match command {
+                    Command::AddSplitPoint { section, .. } => Some(*section),
+                    Command::UpdateSplitPoint { id, .. } => {
+                        before.split_point(*id).map(|(s, _)| s.id)
+                    }
+                    _ => None,
+                };
+                // Only when the shape that was split is the one the editor works on.
                 if let Editor::Edge(e) = &mut editor
+                    && changed_section == section
                     && let Some(old) = section.and_then(|s| before.section(s))
                     && let Some(picks) = e.picks_mut()
                 {
@@ -455,6 +464,7 @@ fn delete_frame(app: &mut SimpleSimApp, ctx: &Context) {
 pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
     delete_frame(app, ctx);
     // An editor that was put aside is dropped when the split editor is gone another way.
+    // For example by a toolbar command, which discards any open editor.
     if !matches!(
         app.setup.editor,
         Some(Editor::SplitLine(_) | Editor::SplitPoint(_))

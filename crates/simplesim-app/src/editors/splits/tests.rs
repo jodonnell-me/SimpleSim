@@ -495,7 +495,7 @@ fn splitting_a_2d_edge_that_is_already_split_follows_the_picked_piece_only() {
 }
 
 #[test]
-fn another_toolbar_command_keeps_the_waiting_load_editor() {
+fn another_command_discards_the_waiting_load_editor_with_the_split_editor() {
     use crate::actions::Action;
     if !gmsh_ready() {
         return;
@@ -509,16 +509,20 @@ fn another_toolbar_command_keeps_the_waiting_load_editor() {
         let request = Request::Faces(BTreeSet::from([top]));
         start_from_editor(app, Editor::Load(load), request);
     };
-    // A toolbar command takes the split editor's place; closing it brings the load
-    // editor back with what was typed.
+    // While the split editor is open the load editor waits, also from frame to frame.
+    let ctx = egui::Context::default();
     start(&mut app);
-    crate::editors::handle_action(&mut app, Action::AddFixed);
-    assert!(matches!(app.setup.editor, Some(Editor::Fixture(_))));
-    resume(&mut app, None);
-    let Some(Editor::Load(load)) = &app.setup.editor else {
-        panic!("the load editor comes back")
+    frame(&mut app, &ctx);
+    let Some(Editor::Load(load)) = app.setup.suspended.as_deref() else {
+        panic!("the load editor waits")
     };
     assert_eq!(load.value, "2.5");
+    // A toolbar command discards any open editor, so also the one that waits: it must
+    // not come back when the new editor closes.
+    crate::editors::handle_action(&mut app, Action::AddFixed);
+    frame(&mut app, &ctx);
+    assert!(matches!(app.setup.editor, Some(Editor::Fixture(_))));
+    assert!(app.setup.suspended.is_none());
     // The 2D shape panel discards an open editor, so also the one that waits.
     app.setup.editor = None;
     start(&mut app);

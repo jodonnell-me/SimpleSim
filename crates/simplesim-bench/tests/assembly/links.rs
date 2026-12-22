@@ -298,3 +298,40 @@ fn springs_share_a_load_by_their_stiffness() {
         "stiffer spring's share",
     );
 }
+
+/// Nothing holds two blocks with a spring between them, and the load is in balance: with
+/// "soft springs" and with "inertia relief" the spring still carries exactly the pull F
+/// (statics of one block). The soft springs are about a millionth as stiff as the parts and
+/// take that share when the blocks move apart: tolerance 1e-3 N of 500 N (2e-6).
+#[test]
+fn free_parts_settings_work_with_a_connector() {
+    if !gmsh() {
+        return;
+    }
+    let mut m = apart();
+    let mut s = spring(m.plane(0, 0, 20.0), Some(m.plane(1, 0, 50.0)), 4_000.0);
+    s.sideways_stiffness = 1_000.0;
+    s.turning_stiffness = 1.0e6;
+    m.connect(ConnectorKind::Spring(s));
+    m.force(m.plane(0, 0, 0.0), [-500.0, 0.0, 0.0]);
+    m.force(m.plane(1, 0, 70.0), [500.0, 0.0, 0.0]);
+    let e = m.try_run().unwrap_err();
+    assert!(matches!(e, RunError::NoFixtures), "{e}");
+    for setting in [FreeParts::SoftSprings, FreeParts::InertiaRelief] {
+        m.p.studies[0].solver_settings.free_parts = setting;
+        let r = m.run();
+        let c = &assembly(&r).connectors[0];
+        near(
+            c.pull.unwrap(),
+            500.0,
+            1e-3,
+            "free parts: pull of the spring",
+        );
+        near(
+            c.length_change.unwrap(),
+            0.125,
+            1e-6,
+            "free parts: longer by",
+        );
+    }
+}

@@ -589,6 +589,163 @@ fn solve_runs_a_study_and_balances_forces() {
     }
 }
 
+/// The bracket example set up and solved (issue #68): the base is fixed and the top face of
+/// the upright is pushed down, so the part is really loaded. Statics: the reaction is +100 N
+/// and its moment about the origin -(r x F) with r = (4, 20, 60), the middle of the top face.
+/// The upright is a column of 8 x 40 mm between the base plate (z = 8) and the top (z = 60);
+/// its hole makes it softer, so the top moves down by more than F L / (E A) and the highest
+/// stress is above F / A.
+#[test]
+fn the_bracket_example_is_set_up_and_solved() {
+    if !gmsh_ready() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let project = new_project(dir.path(), "bracket.ssim");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/bracket_setup.json");
+    let o = cli(&["run", s(&project), s(&script)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+
+    let saved = simplesim_core::file::open(&project).unwrap();
+    let face = |target: &simplesim_core::Target| {
+        let simplesim_core::Target::Faces { part, faces } = target else {
+            panic!("not on faces: {target:?}");
+        };
+        assert_eq!(faces.len(), 1);
+        let part = saved.part(*part).unwrap();
+        part.faces.iter().find(|f| f.id == faces[0]).unwrap()
+    };
+    let base = face(&saved.fixture_cells[0].fixtures[0].target);
+    assert!(base.centroid.z.abs() < 1e-9 && base.normal.unwrap().z < -0.999);
+    let top = face(&saved.load_cells[0].loads[0].target);
+    assert!((top.centroid.z - 60.0).abs() < 1e-9 && top.normal.unwrap().z > 0.999);
+
+    let o = cli(&["solve", s(&project)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    let near = |got: [f64; 3], want: [f64; 3]| {
+        for k in 0..3 {
+            assert!((got[k] - want[k]).abs() < 1e-3, "{got:?} {want:?} {text}");
+        }
+    };
+    near(vector_line(&text, "Applied load total"), [0.0, 0.0, -100.0]);
+    near(vector_line(&text, "Reaction total"), [0.0, 0.0, 100.0]);
+    let own = text.lines().find(|l| l.starts_with("  Base:")).unwrap();
+    let moment = own.split("moment ").nth(1).unwrap();
+    near(vector_line(moment, ""), [2000.0, -400.0, 0.0]);
+    let number = |label: &str| -> f64 {
+        let line = text.lines().find(|l| l.starts_with(label)).unwrap();
+        let value = line[label.len()..].split_whitespace().next().unwrap();
+        value.parse().unwrap()
+    };
+    let area = 8.0 * 40.0;
+    assert!(number("Maximum displacement:") > 100.0 * 52.0 / (200_000.0 * area));
+    assert!(number("Maximum von Mises stress:") > 100.0 / area);
+}
+
+/// A study of two parts with a sliding joint and a tightened bolt, from the command line: it
+/// is solved as one, and every note about its approximations is printed.
+#[test]
+fn an_assembly_is_solved_with_its_notes() {
+    if !gmsh_ready() {
+        return;
+    }
+    use simplesim_core::assembly::*;
+    use simplesim_core::*;
+    let plate = |z: f64| {
+        simplesim_mesh::Solid::cuboid([0.0, 0.0, z], [40.0, 40.0, 10.0]).cut(
+            simplesim_mesh::Solid::cylinder([20.0, 20.0, z], [0.0, 0.0, 10.0], 4.5),
+        )
+    };
+    let bytes = simplesim_mesh::build_step_bodies(&[plate(0.0), plate(10.0)]).unwrap();
+    let bodies = simplesim_mesh::read_bodies("two.step", &bytes).unwrap();
+    let mut session = Session::new(Project::new("Two"));
+    let new = Command::NewStudy {
+        name: "Static 1".into(),
+        dimension: Dimension::Solid3d,
+        part: None,
+        section: None,
+    };
+    let study = StudyId(session.apply(new).unwrap().created[0]);
+    let ticked: Vec<u32> = bodies.iter().map(|b| b.index).collect();
+    let add = Command::AddBodies {
+        step: StepFile::new("two.step", bytes),
+        bodies: simplesim_mesh::new_bodies(session.project(), "two.step", &bodies, &ticked),
+        studies: vec![study],
+    };
+    simplesim_mesh::apply_with_joints(&mut session, vec![add]).unwrap();
+    let material: Material = serde_json::from_value(steel()).unwrap();
+    let made = session.apply(Command::AddMaterial { material }).unwrap();
+    let steel = MaterialId(made.created[0]);
+    let set = Command::SetStudyMaterial {
+        study,
+        material: Some(steel),
+    };
+    session.apply(set).unwrap();
+    let edge = |p: &Project, part: usize, z: f64| {
+        let part = &p.parts[part];
+        let is = |e: &&PartEdge| e.circle.is_some_and(|c| (c.centre.z - z).abs() < 1e-6);
+        let edges = part.edges.iter().filter(is).map(|e| e.id).collect();
+        Target::PartEdges {
+            part: part.id,
+            edges,
+        }
+    };
+    let bolt = Bolt {
+        head: edge(session.project(), 1, 20.0),
+        end: BoltEnd::Nut {
+            edge: edge(session.project(), 0, 0.0),
+        },
+        size: BoltSize::Metric { m: 8 },
+        strength: BoltStrength::Material { material: steel },
+        tightening: Tightening::Force { force: 5_000.0 },
+    };
+    let joint = session.project().studies[0].assembly.joints[0].clone();
+    let side = |f: &&Face| f.centroid.x.abs() < 1e-6;
+    let part = &session.project().parts[0];
+    let fixed = Target::Faces {
+        part: part.id,
+        faces: part.faces.iter().filter(side).map(|f| f.id).collect(),
+    };
+    let steps = vec![
+        Command::UpdateJoint {
+            id: joint.id,
+            name: joint.name.clone(),
+            a: joint.a.clone(),
+            b: joint.b.clone(),
+            kind: JointKind::Sliding,
+            gap_limit: None,
+        },
+        Command::AddConnector {
+            study,
+            name: "M8".into(),
+            kind: ConnectorKind::Bolt(bolt),
+        },
+        Command::AddFixture {
+            study,
+            name: "Wall".into(),
+            target: fixed,
+            kind: FixtureKind::Fixed,
+        },
+    ];
+    simplesim_mesh::apply_with_joints(&mut session, steps).unwrap();
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("two.ssim");
+    simplesim_core::file::save(session.project(), &path).unwrap();
+    let o = cli(&["solve", s(&path)]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = stdout(&o);
+    println!("{text}");
+    for note in [
+        "Sliding joints have no friction.",
+        "contact is not calculated",
+        "Factor of safety of pins and bolts",
+        "Forces balance",
+    ] {
+        assert!(text.contains(note), "{note}: {text}");
+    }
+}
+
 #[test]
 fn solve_prints_the_chosen_safety_criterion() {
     if !gmsh_ready() {

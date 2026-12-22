@@ -59,7 +59,8 @@ pub(crate) struct RigidCoupling {
 }
 
 /// The six unknowns of a rigid coupling when a fixture holds some of its nodes: q = q₀ + T z,
-/// where the columns of T are orthonormal (turns measured as a length, see [`ref_frame`]),
+/// where the columns of T are orthonormal (turns measured as a length, see
+/// `assembly::hold_couplings`),
 /// the first `n_free` entries of z are free and the others are zero.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RefFrame {

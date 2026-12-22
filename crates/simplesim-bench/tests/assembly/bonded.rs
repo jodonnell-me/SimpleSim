@@ -277,8 +277,10 @@ fn two_materials_in_a_row() {
 /// z₀ = Σ E_i A_i z_i / Σ E_i A_i; moment: κ = M / Σ E_i (I_i + A_i (z_i − z₀)²). The
 /// movement is quadratic, so Tet10 has it exactly. The ends get the exact stress as a load
 /// that changes with z, and the beam floats (inertia relief: the load is in balance).
-/// Tet4: the error goes with the element size; it is only checked to be smaller for the
-/// moment (exact by balance) and below the error estimate's own order for the curvature.
+/// Tet4 cannot follow it: its energy, and with it the turn κ L of the ends against each other,
+/// is too small by an error that goes with h² (standard theory of linear elements). With
+/// elements of half the size a quarter of it is left; asked: at most 1/2.5, because two free
+/// meshes are never the same mesh made finer.
 #[test]
 fn a_beam_of_two_materials_bends_as_transformed_section_theory_says() {
     if !gmsh() {
@@ -332,6 +334,34 @@ fn a_beam_of_two_materials_bends_as_transformed_section_theory_says() {
             ROUND_OFF,
             "stress off transformed-section theory (share)",
         );
+    }
+    let turn = |r: &RunResults, x: f64| {
+        let end = (0..r.mesh.nodes.len()).filter(|n| (r.mesh.nodes[*n][0] - x).abs() < 1e-6);
+        let at: Vec<[f64; 2]> = end
+            .map(|n| [r.mesh.nodes[n][2], r.displacement[n][0]])
+            .collect();
+        let mean: [f64; 2] =
+            std::array::from_fn(|k| at.iter().map(|v| v[k]).sum::<f64>() / at.len() as f64);
+        let sum = |k: usize| -> f64 {
+            let each = at.iter().map(|v| (v[0] - mean[0]) * (v[k] - mean[k]));
+            each.sum()
+        };
+        sum(1) / sum(0)
+    };
+    for tied in [false, true] {
+        let missing = [4.0, 2.0].map(|h| {
+            m.mesh(h, ElementOrder::Linear);
+            let r = if tied {
+                m.run_with(&Separate(vec![h, 1.3 * h]))
+            } else {
+                m.run()
+            };
+            let got = (turn(&r, l) - turn(&r, 0.0)).abs() / (kappa * l);
+            println!("Tet4, tied {tied}, size {h}: turn of the ends over theory {got:.5}");
+            1.0 - got
+        });
+        assert!(missing[0] > 0.0 && missing[1] > 0.0);
+        assert!(missing[1] < missing[0] / 2.5, "{missing:?}");
     }
 }
 

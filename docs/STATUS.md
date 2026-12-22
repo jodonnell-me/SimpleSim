@@ -41,10 +41,21 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
 - #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
   `apply_with_joints`: every front end applies its commands through the last two, so joints
   stay up to date in the same undo step); `assembly::run_problems` stops a run for loose
-  parts, overlaps and joints that are out of date. Studies with several parts or connectors
-  cannot run until the solver work (#340 on).
+  parts, overlaps and joints that are out of date.
+- #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
+  `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
+  `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
+- #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
+- #344 done (engine branch): adaptive meshing with several parts; refusals in
+  `assembly::run_problems` and `design_run::run_design`.
+- #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
+  CLI test (#68).
+- Next: the screens branch.
 
 ## Open points (small follow-ups)
+- Assemblies: CLI and MCP print the notes, but not yet the forces per joint and connector. The
+  sources of the tied joints, the pin and bolt formulas and some bolt sizes are marked "to be
+  checked". Typed material directions stay on the global axes when a part is turned.
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins
   show plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,

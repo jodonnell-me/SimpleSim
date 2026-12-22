@@ -183,9 +183,25 @@ pub fn tick_text(v: f64) -> String {
     }
 }
 
-/// The pass flags of the table, row by row (for the dot colours).
+/// The pass flags of the table, row by row (for the dot colours). A row whose maximum
+/// stress is not reliable is never shown as passed (its dot is not green).
 pub fn pass_flags(ds: &DesignStudy) -> Vec<Option<bool>> {
-    ds.table.iter().map(|r| r.pass).collect()
+    ds.table
+        .iter()
+        .map(|r| r.pass.filter(|pass| !(*pass && r.stress_unreliable)))
+        .collect()
+}
+
+/// The title of the graph of `column`: marked when it is a stress or a factor of safety
+/// and a run's maximum stress is not reliable.
+pub fn title(ds: &DesignStudy, column: DesignColumn, units: DisplayUnits) -> String {
+    let label = column.label(units);
+    let stress = column != DesignColumn::MaxDisplacement;
+    if stress && ds.table.iter().any(|r| r.stress_unreliable) {
+        format!("{label} {}", simplesim_report::convergence::UNRELIABLE_MARK)
+    } else {
+        label
+    }
 }
 
 /// The label of the horizontal axis.
@@ -221,6 +237,26 @@ mod tests {
             max_von_mises: Some(vm),
             ..DesignRow::not_run(DesignValue::Number { value: x })
         }
+    }
+
+    #[test]
+    fn a_stress_that_is_not_reliable_is_named_and_never_green() {
+        let mut bad = done(2.0, 20.0);
+        bad.pass = Some(true);
+        bad.stress_unreliable = true;
+        let mut good = done(1.0, 10.0);
+        good.pass = Some(true);
+        let d = ds(vec![good, bad]);
+        assert_eq!(pass_flags(&d), vec![Some(true), None]);
+        let units = DisplayUnits::MmNMpa;
+        for c in [DesignColumn::MaxVonMises, DesignColumn::MinFactorOfSafety] {
+            assert!(title(&d, c, units).ends_with("(not reliable)"));
+        }
+        let c = DesignColumn::MaxDisplacement;
+        assert_eq!(title(&d, c, units), c.label(units));
+        let reliable = ds(vec![done(1.0, 10.0)]);
+        let c = DesignColumn::MaxVonMises;
+        assert_eq!(title(&reliable, c, units), c.label(units));
     }
 
     #[test]

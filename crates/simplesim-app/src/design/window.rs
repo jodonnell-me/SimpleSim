@@ -550,7 +550,7 @@ fn graph_ui(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
         ui,
         rect,
         &pts,
-        &app.design.column.label(units),
+        &graph::title(ds, app.design.column, units),
         &graph::x_label(&project, ds, units),
         &graph::pass_flags(ds),
         design_table::is_out_of_date(&project, ds),

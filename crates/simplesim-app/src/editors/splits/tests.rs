@@ -493,3 +493,35 @@ fn splitting_a_2d_edge_that_is_already_split_follows_the_picked_piece_only() {
     let sum: f64 = picked.iter().map(|e| length(&app, *e)).sum();
     assert!((sum - had).abs() < 1e-6 * had, "{picked:?} {sum} {had}");
 }
+
+#[test]
+fn another_toolbar_command_keeps_the_waiting_load_editor() {
+    use crate::actions::Action;
+    if !gmsh_ready() {
+        return;
+    }
+    let mut app = app_with_plate();
+    let top = top_face(&app);
+    let start = |app: &mut SimpleSimApp| {
+        let study = app.doc.active_study().unwrap();
+        let mut load = LoadEditor::new(app.doc.project(), study, LoadChoice::Pressure);
+        load.value = "2.5".into();
+        let request = Request::Faces(BTreeSet::from([top]));
+        start_from_editor(app, Editor::Load(load), request);
+    };
+    // A toolbar command takes the split editor's place; closing it brings the load
+    // editor back with what was typed.
+    start(&mut app);
+    crate::editors::handle_action(&mut app, Action::AddFixed);
+    assert!(matches!(app.setup.editor, Some(Editor::Fixture(_))));
+    resume(&mut app, None);
+    let Some(Editor::Load(load)) = &app.setup.editor else {
+        panic!("the load editor comes back")
+    };
+    assert_eq!(load.value, "2.5");
+    // The 2D shape panel discards an open editor, so also the one that waits.
+    app.setup.editor = None;
+    start(&mut app);
+    crate::editors::close_for_panel(&mut app);
+    assert!(app.setup.editor.is_none() && app.setup.suspended.is_none());
+}

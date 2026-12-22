@@ -787,7 +787,8 @@ fn open_kind(app: &mut SimpleSimApp, choice: FixtureChoice) {
 
 /// Closes the set-up editor and the Measure tool before the 2D shape panel opens.
 pub fn close_for_panel(app: &mut SimpleSimApp) {
-    app.setup.editor = None;
+    // Also an editor that waits behind a split editor: it must not come back later.
+    app.setup.close_editor();
     app.setup.idle_selection.clear();
     crate::measure::close(app);
 }

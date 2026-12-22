@@ -1227,6 +1227,7 @@ pub(crate) mod test_meshes {
         let n = mesh.nodes.len();
         RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: crate::ids::StudyId(1),

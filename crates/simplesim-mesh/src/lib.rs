@@ -23,6 +23,7 @@ mod session;
 pub mod split;
 mod split_points;
 mod stdio;
+mod study_mesher;
 mod thickness;
 mod volume;
 
@@ -43,15 +44,16 @@ pub use quality::{
 };
 pub use reimport::{SectionUpdates, reimport_sections};
 pub use section::{
-    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, plane_from_axis, section_shape,
-    suggest_axes,
+    CROSSES_AXIS, NOT_SYMMETRIC_NOTE, SectionShape, mesh_section, mesh_section_sized,
+    plane_from_axis, section_shape, suggest_axes,
 };
 pub use section_size::COARSE_NOTE_2D;
 pub use session::{is_available, library_path, wait_idle};
 pub use stdio::reserve_stdout;
+pub use study_mesher::GmshMesher;
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, automatic_element_size, mesh_part,
-    thinnest_wall,
+    mesh_part_sized, thinnest_wall,
 };
 
 /// Crate version, from Cargo.

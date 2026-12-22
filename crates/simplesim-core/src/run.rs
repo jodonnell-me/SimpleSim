@@ -804,6 +804,9 @@ pub struct RunResults {
     /// changes no other result; see [`crate::error_estimate`]. `None` when it was not
     /// worked out.
     pub error_estimate: Option<crate::error_estimate::ErrorEstimate>,
+    /// Adaptive meshing: the numbers of every pass, why it stopped and the sharp corners.
+    /// These results are those of the last pass. `None` for a run without it.
+    pub adaptive: Option<Box<crate::adaptive::AdaptiveOutcome>>,
 }
 
 impl RunResults {
@@ -1214,6 +1217,17 @@ pub struct Progress {
     pub elements: Option<usize>,
     /// Number of equations, once known.
     pub equations: Option<usize>,
+    /// Adaptive meshing: the pass that is going (1 = the first) and the most there can
+    /// be. `None` for a run without it. `fraction` is that of the pass.
+    pub pass: Option<(u32, u32)>,
+}
+
+impl Progress {
+    /// "Pass 2 of up to 5" while adaptive meshing is going.
+    pub fn pass_text(&self) -> Option<String> {
+        self.pass
+            .map(|(pass, most)| format!("Pass {pass} of up to {most}"))
+    }
 }
 
 /// Shared between a background run and the window: progress out, Cancel in.
@@ -1315,6 +1329,7 @@ mod tests {
     fn factor_of_safety() {
         let mut r = RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1344,6 +1359,7 @@ mod tests {
     fn principal_tresca_and_fos_per_node() {
         let mut r = RunResults {
             error_estimate: None,
+            adaptive: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

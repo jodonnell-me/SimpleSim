@@ -959,6 +959,51 @@ impl Session {
         self.check(ierr)
     }
 
+    /// Add a view that holds a number at every corner of `count` triangles
+    /// (`corners` = 3) or tetrahedra (4), linear inside each; returns its tag for a
+    /// `PostView` size field. `data` is, per element, the x of every corner, then the y,
+    /// the z and the values (Gmsh's list-based data "ST" and "SS"). Views go with
+    /// [`Session::clear`].
+    pub fn view_of_simplices(
+        &mut self,
+        name: &str,
+        corners: usize,
+        count: usize,
+        data: &[f64],
+    ) -> Result<i32, MeshError> {
+        let kind = match corners {
+            3 => "ST",
+            4 => "SS",
+            _ => return Err(MeshError::Gmsh("a view needs 3 or 4 corners".into())),
+        };
+        if data.len() != count * corners * 4 {
+            return Err(MeshError::Gmsh(
+                "the view's data has the wrong length".into(),
+            ));
+        }
+        let n = i32::try_from(count)
+            .map_err(|_| MeshError::Gmsh("the mesh is too large for a view".into()))?;
+        let (label, kind) = (cstr(name)?, cstr(kind)?);
+        let mut ierr = 0;
+        // SAFETY: `label` is a valid C string for the duration of the call.
+        let tag = unsafe { (self.api.view_add)(label.as_ptr(), -1, &mut ierr) };
+        self.check(ierr)?;
+        // SAFETY: `kind` is a valid C string and `data` a valid slice of the length Gmsh
+        // expects for `n` elements of this kind (checked above); Gmsh copies it.
+        unsafe {
+            (self.api.view_add_list_data)(
+                tag,
+                kind.as_ptr(),
+                n,
+                data.as_ptr(),
+                data.len(),
+                &mut ierr,
+            )
+        };
+        self.check(ierr)?;
+        Ok(tag)
+    }
+
     /// Start collecting Gmsh's log messages.
     pub fn logger_start(&mut self) -> Result<(), MeshError> {
         let mut ierr = 0;

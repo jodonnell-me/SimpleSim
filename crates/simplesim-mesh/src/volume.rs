@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use simplesim_core::adaptive::SizeField;
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
 use simplesim_core::timing;
 use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdgeId};
@@ -178,6 +179,19 @@ pub fn mesh_part(
     settings: &MeshSettings,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    mesh_part_sized(part, settings, None, control)
+}
+
+/// [`mesh_part`] with the element sizes of an adaptive pass on top: the size at a point is
+/// the smallest of `sizes`, the local sizes in `settings`, the curvature rule and the
+/// overall size (which may be `sizes.coarsest` times larger than without). With `None`
+/// this is exactly [`mesh_part`].
+pub fn mesh_part_sized(
+    part: &Part,
+    settings: &MeshSettings,
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
     check_cancel(control)?;
     set_progress(control, 0.0);
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
@@ -185,7 +199,7 @@ pub fn mesh_part(
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     s.logger_start()?;
-    let result = mesh_in_session(&mut s, file.path(), part, settings, control);
+    let result = mesh_in_session(&mut s, file.path(), part, settings, sizes, control);
     let log = s.logger_take();
     if timing::is_on() {
         for (stage, seconds) in gmsh_log_stages(&log) {
@@ -228,6 +242,7 @@ fn mesh_in_session(
     path: &std::path::Path,
     part: &Part,
     settings: &MeshSettings,
+    sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
@@ -265,7 +280,11 @@ fn mesh_in_session(
         })?,
         MeshSize::Value { size } => size,
     };
-    let min_size = controls::effective_min_size(settings, size);
+    if sizes.is_some() {
+        // The adaptive sizes make the mesh finer where it matters.
+        notes.retain(|n| n != COARSE_NOTE);
+    }
+    let (size, min_size) = controls::sizes_with_field(settings, size, sizes);
     let curvature = settings.curvature.unwrap_or(DEFAULT_CURVATURE);
     // The size above belongs to the whole part; split lines do not change it.
     let split = timing::time("mesh: split faces", || {
@@ -286,7 +305,11 @@ fn mesh_in_session(
         part: part.id,
         surfaces: surfaces.clone(),
     };
-    let fields = controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
+    let mut fields =
+        controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
+    if let Some(f) = sizes {
+        fields.push(controls::add_size_field(s, f)?);
+    }
     controls::set_background(s, &fields)?;
 
     // Gmsh options persist between runs, so set every one we rely on.

@@ -287,6 +287,69 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The pieces themselves (areas adding up to the whole face, volume and outer box
    unchanged, ids kept) are checked in `crates/simplesim-mesh/tests/split.rs`.
 
+13. **Adaptive meshing** (0.9.3, issue #328; `crates/simplesim-bench/tests/adaptive.rs`), every
+   pull request, on Gmsh meshes. The study runs, each area gets the element size its
+   estimated error asks for, and it runs again.
+
+   *Size rule.* Zienkiewicz & Zhu 1987 (Int. J. Numer. Meth. Eng. 24, 337–357 — from memory,
+   to be checked): the error of an element falls as h^p (p = 1 draft, 2 high quality) and all
+   elements should have the same error. Applied to the new mesh this gives
+   r = (c / ‖e‖²)^(1/(2p + d)) for the size ratio of each element (d = 2 or 3), with c from
+   the target. SimpleSim's own choices: aim at 0.85 of the target, change a size by 0.3 to
+   1.5 times in one pass, let sizes grow by 0.3 of the distance, at most 12 times the nodes in
+   one pass.
+
+   *Known answers with a stress peak*: a thick cylinder (ε_z = 0, r 2–40 mm) and a thick ball
+   (r 2–20 mm) under inner pressure (Lamé; Timoshenko & Goodier, sections to be checked).
+   First mesh 8 mm. "True error" is the exact error in the energy norm; "effectivity" is
+   estimated over true error, asked to be in 0.8–1.25 (first draft mesh of the ball: 0.65–1.25,
+   it has one or two elements round the bore). The true error must fall in every pass.
+
+   | Case | Pass: nodes, true error, effectivity |
+   |---|---|
+   | Cylinder, Tri6, target 0.2 % | 1: 348, 7.87 %, 1.16 · 2: 3 826, 0.764 %, 1.03 · 3: 4 153, 0.173 %, 1.00 |
+   | Cylinder, Tri3, target 5 % | 1: 96, 40.1 %, 0.87 · 2: 987, 13.2 %, 0.99 · 3: 2 002, 4.29 %, 1.00 |
+   | Cylinder as axisymmetric wall, Tri6, target 0.2 % | 1: 59, 24.0 %, 1.07 · 2: 565, 4.21 %, 0.94 · 3: 5 970, 0.451 %, 0.95 · 4: 3 871, 0.172 %, 0.99 |
+   | Ball, Tet10, target 1 % | 1: 1 868, 12.7 %, 1.15 · 2: 17 991, 1.40 %, 0.98 · 3: 17 538, 0.872 %, 0.99 |
+   | Ball, Tet4, target 10 % | 1: 308, 58.2 %, 0.70 · 2: 2 556, 18.2 %, 0.94 · 3: 6 552, 9.36 %, 0.98 |
+
+   *Against an even mesh* (the test asks: the even mesh has more nodes and still a larger true
+   error):
+
+   | Case | Adaptive | Even mesh |
+   |---|---|---|
+   | Cylinder, Tri6 | 4 153 nodes, 0.173 % | 23 844 nodes (0.5 mm), 0.963 % |
+   | Cylinder, Tri3 | 2 002 nodes, 4.29 % | 6 033 nodes (0.5 mm), 15.4 % |
+   | Ball, Tet10 | 17 538 nodes, 0.872 % | 30 921 nodes (1 mm), 7.18 % |
+   | Ball, Tet4 | 6 552 nodes, 9.36 % | 7 936 nodes (0.8 mm), 39.9 % |
+
+   *Peak stress*: `kirsch-2d` from 8 mm, Tri6: SX at the hole is off by 15.4, 2.03 and 0.11 %
+   (432, 4 792 and 2 514 nodes); estimated error at the highest stress 14, 2.3 and 0.6 %.
+
+   *Sharp corners.* An L-shaped part (60 mm legs, 20 mm wide, 10 mm thick, pulled) in plane
+   stress and 3D, draft and high quality. Near a sharp 90° inside corner the exact stress
+   rises as h^-0.4555 (Williams 1952, to be checked), at a rounding it settles. A place is
+   reported when its shape allows such a stress **and** the passes show a rate of at least 0.1
+   with an error that does not fall as h^0.5.
+
+   | Case | Result |
+   |---|---|
+   | Sharp, 2D / 3D | found in all four; rate 0.46 and 0.26 (Tri6, Tri3), 0.25 and 0.33 (Tet10, Tet4); 0.33–0.47 % of the volume left out |
+   | Rounding 0.5 and 3 mm in 2D, 3 mm in 3D | not reported; the stress settles (3 mm: 161, 170 MPa in Tri6) |
+   | Rounding 0.5 and 1 mm in 3D (nightly) | not reported |
+   | Fixed end face, 2D | both ends of the border found; rollers (cuts through symmetry) are not |
+   | Fixture on a piece of a split face (3D) or edge (2D) | every new mesh keeps the piece; its border inside the flat side is reported |
+   | First mesh already meets 5 % | the corner is named from its shape, nothing is left out |
+
+   *Estimated error at the highest stress*: √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) over the elements that
+   touch the node with the highest von Mises stress outside the sharp-corner areas, so it is
+   relative to the stress at that place.
+
+   *Limits of the method.* The target is the error of the whole part: a small rounding can
+   still have a large error at its peak when the target is met (0.5 mm rounding: 11 % at the
+   peak, 0.3 % overall), which is why the error at the highest stress is shown and warned
+   about. The first draft mesh of a very sharp peak reads too low (0.70 above).
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

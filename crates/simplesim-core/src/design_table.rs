@@ -131,6 +131,17 @@ pub fn current_inputs_hash(project: &Project, ds: &DesignStudy) -> Option<String
     study_inputs_hash(project, ds.study)
 }
 
+/// What to say under a table whose runs did not use the adaptive meshing of their study
+/// ([`DesignStudy::adaptive_in_each_run`] is off); `None` when the runs are the study's own.
+pub fn adaptive_off_note(project: &Project, ds: &DesignStudy) -> Option<&'static str> {
+    let study = project.study(ds.study)?;
+    let adaptive = project.mesh_cell(study.mesh_cell)?.settings.adaptive;
+    (adaptive.is_some() && !ds.adaptive_in_each_run).then_some(
+        "Adaptive meshing was off in these runs: each value was run once, on the mesh of the \
+         mesh settings.",
+    )
+}
+
 /// True when a finished row of `ds` was made from other inputs than the base study has
 /// now, or has no fingerprint (a file from before format 8). Such a table must not be
 /// shown as current: the study changed after the runs.

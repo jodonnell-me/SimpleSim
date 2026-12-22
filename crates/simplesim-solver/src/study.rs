@@ -1,6 +1,7 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
 use crate::solve::{SolveError, SolveInput, SolvedFields};
+use simplesim_core::adaptive::{SizeField, StudyMesher};
 use simplesim_core::run::{
     FeMesh, FixtureReaction, OwnReaction, PlaneFrame, Point, RunControl, RunResults, Stage,
     study_inputs_hash,
@@ -49,6 +50,10 @@ pub enum RunError {
     /// The solver failed.
     #[error("{0}")]
     Solve(SolveError),
+    /// Adaptive meshing cannot start (its limits do not allow the first mesh, or its
+    /// settings are not usable). Holds the full message.
+    #[error("{0}")]
+    Adaptive(String),
 }
 
 impl From<SolveError> for RunError {
@@ -77,6 +82,7 @@ pub fn run_study(
             "This is a 2D study, so it needs the 2D mesher.".into(),
         ));
     }
+    refuse_adaptive(project, study)?;
     run_with(project, study, control, |part, settings| {
         mesher(part, settings, control)
     })
@@ -101,6 +107,28 @@ pub fn run_study_2d(
             "This is a 3D study, so it needs the 3D mesher.".into(),
         ));
     }
+    refuse_adaptive(project, study)?;
+    solve_2d(project, study, mesh_section, control)
+}
+
+/// A study with adaptive meshing on is never run once and shown as if nothing was asked.
+fn refuse_adaptive(project: &Project, study: StudyId) -> Result<(), RunError> {
+    match crate::adaptive::settings_of(project, study) {
+        None => Ok(()),
+        Some(_) => Err(RunError::WrongMesher(
+            "This study improves its mesh automatically, so it needs the adaptive run.".into(),
+        )),
+    }
+}
+
+/// [`run_study_2d`] without its checks of the study's kind.
+fn solve_2d(
+    project: &Project,
+    study: StudyId,
+    mesh_section: impl FnOnce(&Part, &Section, &MeshSettings, &RunControl) -> Result<FeMesh, String>,
+    control: &RunControl,
+) -> Result<RunResults, RunError> {
+    let s = project.study(study).ok_or(RunError::NoStudy)?;
     let section = s
         .section
         .and_then(|id| project.section(id))
@@ -113,6 +141,38 @@ pub fn run_study_2d(
         mesh.plane = Some(frame);
         Ok(mesh)
     })
+}
+
+/// One run on one mesh, 3D or 2D: the study's own mesh, or with `sizes` the mesh of an
+/// adaptive pass. `check` sees the mesh before anything is solved and may refuse it. The
+/// adaptive settings are not looked at here: [`crate::adaptive::run`] does that.
+pub(crate) fn run_once(
+    project: &Project,
+    study: StudyId,
+    mesher: &dyn StudyMesher,
+    sizes: Option<&SizeField>,
+    check: &mut dyn FnMut(&FeMesh) -> Result<(), String>,
+    control: &RunControl,
+) -> Result<RunResults, RunError> {
+    let s = project.study(study).ok_or(RunError::NoStudy)?;
+    if s.dimension.is_2d() {
+        solve_2d(
+            project,
+            study,
+            |part, section, settings, ctl| {
+                let mesh = mesher.mesh_section(part, section, settings, sizes, ctl)?;
+                check(&mesh)?;
+                Ok(mesh)
+            },
+            control,
+        )
+    } else {
+        run_with(project, study, control, |part, settings| {
+            let mesh = mesher.mesh_part(part, settings, sizes, control)?;
+            check(&mesh)?;
+            Ok(mesh)
+        })
+    }
 }
 
 /// The study's loads with every unsuppressed centrifugal load's axis as a
@@ -312,6 +372,7 @@ fn run_with(
         mesh_seconds,
         solve_seconds,
         error_estimate,
+        adaptive: None,
     })
 }
 

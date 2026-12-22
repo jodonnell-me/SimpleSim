@@ -133,6 +133,7 @@ fn as_results(mesh: &FeMesh, s: &SolvedFields) -> RunResults {
         mesh_seconds: 0.0,
         solve_seconds: 0.0,
         error_estimate: None,
+        adaptive: None,
     }
 }
 

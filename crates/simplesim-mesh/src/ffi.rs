@@ -194,6 +194,11 @@ pub struct Api {
     pub field_set_number: unsafe extern "C" fn(c_int, *const c_char, f64, Ierr),
     pub field_set_numbers: unsafe extern "C" fn(c_int, *const c_char, *const f64, usize, Ierr),
     pub field_set_as_background: unsafe extern "C" fn(c_int, Ierr),
+    /// `gmshViewAdd`: name, tag (-1 = a new one); returns the tag.
+    pub view_add: unsafe extern "C" fn(*const c_char, c_int, Ierr) -> c_int,
+    /// `gmshViewAddListData`: view, data type, number of elements, data, data length.
+    pub view_add_list_data:
+        unsafe extern "C" fn(c_int, *const c_char, c_int, *const f64, usize, Ierr),
     pub logger_start: unsafe extern "C" fn(Ierr),
     pub logger_get: unsafe extern "C" fn(*mut *mut *mut c_char, *mut usize, Ierr),
     pub logger_stop: unsafe extern "C" fn(Ierr),
@@ -265,6 +270,8 @@ impl Api {
             field_set_number: sym!("gmshModelMeshFieldSetNumber"),
             field_set_numbers: sym!("gmshModelMeshFieldSetNumbers"),
             field_set_as_background: sym!("gmshModelMeshFieldSetAsBackgroundMesh"),
+            view_add: sym!("gmshViewAdd"),
+            view_add_list_data: sym!("gmshViewAddListData"),
             logger_start: sym!("gmshLoggerStart"),
             logger_get: sym!("gmshLoggerGet"),
             logger_stop: sym!("gmshLoggerStop"),

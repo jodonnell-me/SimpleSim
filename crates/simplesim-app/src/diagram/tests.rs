@@ -170,6 +170,7 @@ fn flat_results(dimension: simplesim_core::Dimension) -> RunResults {
         .collect();
     RunResults {
         error_estimate: None,
+        adaptive: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension,

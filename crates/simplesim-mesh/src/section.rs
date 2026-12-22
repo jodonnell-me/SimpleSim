@@ -1017,7 +1017,7 @@ fn mesh_cut(
         raw_tris.extend(s.element_nodes(tri_type, f)?);
     }
     let mut raw_lines: Vec<(EdgeId, Vec<usize>)> = Vec::with_capacity(edges.len());
-    for (id, tag) in edges {
+    for &(id, tag) in &edges {
         raw_lines.push((id, s.element_nodes(line_type, tag)?));
     }
     fetch.end();
@@ -1025,6 +1025,13 @@ fn mesh_cut(
     let snap = section.axis.is_some().then_some(1e-9 * diag);
     let _convert = timing::Stage::begin("mesh 2D: convert to our mesh");
     let mut mesh = build_mesh(&xyz, &raw_tris, tri_n, &raw_lines, line_n, cut.frame, snap)?;
+    if settings.adaptive.is_some() {
+        let (angles, unread) = crate::angles::of_section(s, &mesh, &edges);
+        mesh.cad_angles = angles;
+        if unread {
+            notes.push(crate::angles::UNREAD_NOTE.to_owned());
+        }
+    }
     mesh.notes = notes;
     Ok(mesh)
 }

@@ -129,6 +129,7 @@ pub fn rows_json(project: &Project, id: DesignStudyId, rows: &[DesignRow]) -> Va
                     "max_von_mises_mpa": r.max_von_mises,
                     "max_displacement_mm": r.max_displacement,
                     "min_factor_of_safety": r.min_factor_of_safety,
+                    "stress_unreliable": r.stress_unreliable,
                     "pass": r.pass,
                 })
             })

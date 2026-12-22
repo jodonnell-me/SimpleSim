@@ -415,6 +415,95 @@ impl Session {
         Ok(v.as_chunks::<3>().0.to_vec())
     }
 
+    /// For each point the nearest one on curve `tag`: its parameter and position.
+    pub fn closest_on_curve(
+        &mut self,
+        tag: i32,
+        points: &[[f64; 3]],
+    ) -> Result<Vec<(f64, [f64; 3])>, MeshError> {
+        let flat = points.as_flattened();
+        let (mut p, mut np, mut t, mut nt, mut ierr) = (
+            std::ptr::null_mut(),
+            0usize,
+            std::ptr::null_mut(),
+            0usize,
+            0,
+        );
+        // SAFETY: `flat` is valid for `flat.len()` reads; Gmsh fills both arrays and
+        // their lengths; we free each below.
+        unsafe {
+            (self.api.get_closest_point)(
+                1,
+                tag,
+                flat.as_ptr(),
+                flat.len(),
+                &mut p,
+                &mut np,
+                &mut t,
+                &mut nt,
+                &mut ierr,
+            )
+        };
+        // SAFETY: each pointer/length pair was just set by Gmsh.
+        let p = unsafe { self.take_vec(p, np) };
+        // SAFETY: as above. The parameters are not used: Gmsh 4.13.1 gives the right
+        // points of a curve but leaves its parameters unset (found by test).
+        let _ = unsafe { self.take_vec(t, nt) };
+        self.check(ierr)?;
+        let (mut t, mut nt) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: `p` is valid for `p.len()` reads; Gmsh fills `t`/`nt`.
+        unsafe {
+            (self.api.get_parametrization)(1, tag, p.as_ptr(), p.len(), &mut t, &mut nt, &mut ierr)
+        };
+        // SAFETY: `t`/`nt` were just set by Gmsh.
+        let t = unsafe { self.take_vec(t, nt) };
+        self.check(ierr)?;
+        Ok(t.into_iter()
+            .zip(p.as_chunks::<3>().0.iter().copied())
+            .collect())
+    }
+
+    /// The (u, v) of the points `t` of curve `tag` on `surface`, whose border it is.
+    pub fn curve_on_surface(
+        &mut self,
+        tag: i32,
+        t: &[f64],
+        surface: i32,
+    ) -> Result<Vec<[f64; 2]>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `t` is valid for `t.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.reparametrize_on_surface)(
+                1,
+                tag,
+                t.as_ptr(),
+                t.len(),
+                surface,
+                &mut p,
+                &mut n,
+                0,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<2>().0.to_vec())
+    }
+
+    /// The derivative of curve `tag` at parameters `t` (its direction, not a unit vector).
+    pub fn curve_directions(&mut self, tag: i32, t: &[f64]) -> Result<Vec<[f64; 3]>, MeshError> {
+        let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: `t` is valid for `t.len()` reads; Gmsh fills `p`/`n`.
+        unsafe {
+            (self.api.get_derivative)(1, tag, t.as_ptr(), t.len(), &mut p, &mut n, &mut ierr)
+        };
+        // SAFETY: `p`/`n` were just set by Gmsh.
+        let v = unsafe { self.take_vec(p, n) };
+        self.check(ierr)?;
+        Ok(v.as_chunks::<3>().0.to_vec())
+    }
+
     /// Parametric range (start, end) of curve `tag`.
     pub fn curve_bounds(&mut self, tag: i32) -> Result<(f64, f64), MeshError> {
         let (mut lo, mut nlo, mut hi, mut nhi, mut ierr) = (
@@ -898,6 +987,41 @@ impl Session {
             .find(|p| p[0] == 3)
             .map(|p| p[1])
             .ok_or_else(|| MeshError::Input("The loft produced no solid.".into()))
+    }
+
+    /// Round the edges `curves` of the solid `volume` with `radius`; returns the new
+    /// solid's tag.
+    pub fn occ_fillet(
+        &mut self,
+        volume: i32,
+        curves: &[i32],
+        radius: f64,
+    ) -> Result<i32, MeshError> {
+        let (mut out, mut out_n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
+        // SAFETY: the volume tag, `curves` and the radius outlive the call; Gmsh fills
+        // `out`/`out_n`.
+        unsafe {
+            (self.api.occ_fillet)(
+                &volume,
+                1,
+                curves.as_ptr(),
+                curves.len(),
+                &radius,
+                1,
+                &mut out,
+                &mut out_n,
+                1,
+                &mut ierr,
+            )
+        };
+        // SAFETY: `out`/`out_n` were just set by Gmsh (or are null/0 on error).
+        let pairs: Vec<c_int> = unsafe { self.take_vec(out, out_n) };
+        self.check(ierr)?;
+        pairs
+            .chunks(2)
+            .find(|p| p[0] == 3)
+            .map(|p| p[1])
+            .ok_or_else(|| MeshError::Input("The rounding produced no solid.".into()))
     }
 
     /// Copy the OpenCASCADE model to Gmsh's model.

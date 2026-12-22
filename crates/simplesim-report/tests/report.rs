@@ -191,6 +191,7 @@ fn a_design_study_table_and_graph_are_in_the_report() {
             max_displacement: Some(v * 0.001),
             min_factor_of_safety: Some(500.0 / v),
             pass: Some(*v < 250.0),
+            stress_unreliable: false,
             inputs_hash: hash.clone(),
         })
         .collect();
@@ -307,6 +308,7 @@ fn a_non_si_project_is_reported_in_its_display_units() {
             max_displacement: Some(2.54),
             min_factor_of_safety: Some(2.0),
             pass: Some(true),
+            stress_unreliable: false,
             inputs_hash: None,
         }],
         adaptive_in_each_run: true,
@@ -345,6 +347,7 @@ fn a_design_table_from_before_a_change_is_marked_out_of_date() {
         max_displacement: Some(0.1),
         min_factor_of_safety: Some(5.0),
         pass: Some(true),
+        stress_unreliable: false,
         inputs_hash,
     };
     let make = |inputs_hash| DesignStudy {

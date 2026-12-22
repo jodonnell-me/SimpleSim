@@ -1273,6 +1273,35 @@ fn a_design_study_can_turn_adaptive_meshing_off_in_its_runs() {
     assert!(!get(&w).adaptive_in_each_run);
 }
 
+/// The mark on a row with an unreliable stress is saved, and is left out while not set.
+#[test]
+fn an_unreliable_design_row_is_saved_and_an_unmarked_one_reads_as_reliable() {
+    let mut row = design::DesignRow::not_run(design::DesignValue::Number { value: 2.0 });
+    row.state = design::RowState::Done;
+    let text = serde_json::to_string(&row).unwrap();
+    assert!(!text.contains("stress_unreliable"), "{text}");
+    assert_eq!(
+        serde_json::from_str::<design::DesignRow>(&text).unwrap(),
+        row
+    );
+    let mut w = world();
+    let id = DesignStudyId(
+        w.s.apply(Command::AddDesignStudy {
+            name: "Sweep".into(),
+            study: w.solid,
+            parameter: DesignParameter::MeshSize,
+            values: DesignValues::List { values: vec![2.0] },
+        })
+        .unwrap()
+        .created[0],
+    );
+    row.stress_unreliable = true;
+    w.s.apply(Command::RecordDesignRow { id, index: 0, row })
+        .unwrap();
+    let back = file::from_bytes(&file::to_bytes(w.p()).unwrap()).unwrap();
+    assert!(back.design_study(id).unwrap().table[0].stress_unreliable);
+}
+
 #[test]
 fn split_commands_can_be_written_as_json_and_read_back() {
     let w = world();

@@ -595,6 +595,7 @@ mod reliability_tests {
             checks: Default::default(),
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
+            assembly: None,
         };
         Fake(project, results)
     }

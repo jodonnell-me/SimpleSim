@@ -101,6 +101,7 @@ mod tests {
         let share = percent.map(|p| (p / 100.0) * (p / 100.0));
         RunResults {
             adaptive: None,
+            assembly: None,
             error_estimate: share
                 .map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s], vec![1.0])),
             strain: Vec::new(),

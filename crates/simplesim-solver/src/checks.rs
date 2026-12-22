@@ -27,7 +27,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// Eigen-decomposition of a symmetric N x N matrix by cyclic Jacobi rotations
 /// (Golub & Van Loan, *Matrix Computations*, 4th ed., sec. 8.5.2). Returns the
 /// eigenvalues and the matrix whose columns are the eigenvectors.
-fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+pub(crate) fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
     let mut v = [[0.0; N]; N];
     for (i, row) in v.iter_mut().enumerate() {
         row[i] = 1.0;

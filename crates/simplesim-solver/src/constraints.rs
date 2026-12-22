@@ -111,6 +111,18 @@ impl Constraints {
         Ok(())
     }
 
+    /// The constraints when node `i` becomes node `to[i]` of `n_nodes`: nodes that become one
+    /// have all their conditions together.
+    pub fn merged(self, to: &[usize], n_nodes: usize) -> Result<Self, SolveError> {
+        let mut out = Self::new(n_nodes);
+        for (b, &node) in self.nodes.iter().zip(to) {
+            for &(n, g, owner) in &b.dirs {
+                out.add(node, n, g, owner)?;
+            }
+        }
+        Ok(out)
+    }
+
     /// Builds the frames: `None` for nodes without constraints.
     pub fn into_frames(self) -> Vec<Option<NodeFrame>> {
         self.nodes

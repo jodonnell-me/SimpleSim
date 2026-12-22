@@ -80,6 +80,7 @@ fn results(adaptive: Option<AdaptiveOutcome>) -> RunResults {
         checks: Default::default(),
         mesh_seconds: 0.0,
         solve_seconds: 0.0,
+        assembly: None,
     }
 }
 

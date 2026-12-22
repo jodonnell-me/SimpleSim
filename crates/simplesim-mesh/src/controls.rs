@@ -28,6 +28,9 @@ use simplesim_core::{EdgeId, FaceId, MeshControl, MeshRegion, MeshSettings, Part
 use crate::MeshError;
 use crate::session::Session;
 
+/// A part and its faces' ids with their Gmsh surface tags.
+pub(crate) type PartSurfaces = (PartId, Vec<(FaceId, Vec<i32>)>);
+
 /// What the controls may refer to.
 pub(crate) enum Scope {
     /// A 3D part: its id and its faces' ids with their Gmsh surface tags (one tag each,
@@ -36,6 +39,8 @@ pub(crate) enum Scope {
         part: PartId,
         surfaces: Vec<(FaceId, Vec<i32>)>,
     },
+    /// The parts of a study with several: each part's id and faces, as in `Volume`.
+    Volumes(Vec<PartSurfaces>),
     /// A 2D section: its id and its edges' ids with their Gmsh curve tags.
     Section {
         section: simplesim_core::SectionId,
@@ -217,13 +222,23 @@ pub(crate) fn set_background(s: &mut Session, fields: &[f64]) -> Result<(), Mesh
 
 /// The entity dimension and Gmsh tags a target stands for, checked against the scope.
 fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<i32>), MeshError> {
+    // The faces of the part the target is on.
+    let surfaces = match (scope, target) {
+        (Scope::Volume { part, surfaces }, Target::Faces { part: p, .. }) if p == part => {
+            Some(surfaces)
+        }
+        (Scope::Volumes(parts), Target::Faces { part: p, .. }) => {
+            parts.iter().find(|(id, _)| id == p).map(|(_, f)| f)
+        }
+        _ => None,
+    };
     match (scope, target) {
-        (Scope::Volume { part, surfaces }, Target::Faces { part: p, faces }) => {
-            if p != part {
+        (Scope::Volume { .. } | Scope::Volumes(_), Target::Faces { faces, .. }) => {
+            let Some(surfaces) = surfaces else {
                 return Err(MeshError::Input(format!(
                     "{label} is on faces of another part."
                 )));
-            }
+            };
             if faces.is_empty() {
                 return Err(MeshError::Input(format!(
                     "{label} has no faces. Pick the faces to refine."
@@ -275,11 +290,12 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
         (_, Target::PartEdges { .. }) => Err(MeshError::Input(format!(
             "{label} is on edges of the part. A mesh control goes on faces, a sphere or a box."
         ))),
-        (Scope::Volume { .. }, Target::Edges { .. } | Target::EdgeGroup { .. }) => {
-            Err(MeshError::Input(format!(
-                "{label} is on edges, but a 3D study refines faces."
-            )))
-        }
+        (
+            Scope::Volume { .. } | Scope::Volumes(_),
+            Target::Edges { .. } | Target::EdgeGroup { .. },
+        ) => Err(MeshError::Input(format!(
+            "{label} is on edges, but a 3D study refines faces."
+        ))),
         (Scope::Section { .. }, Target::Faces { .. } | Target::FaceGroup { .. }) => {
             Err(MeshError::Input(format!(
                 "{label} is on faces, but a 2D study refines edges."

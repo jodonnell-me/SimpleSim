@@ -58,6 +58,32 @@ pub(crate) struct RigidCoupling {
     pub nodes: Vec<usize>,
 }
 
+/// The six unknowns of a rigid coupling when a fixture holds some of its nodes: q = q₀ + T z,
+/// where the columns of T are orthonormal (turns measured as a length, see [`ref_frame`]),
+/// the first `n_free` entries of z are free and the others are zero.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RefFrame {
+    /// The columns of T.
+    pub t: [[f64; 6]; 6],
+    /// How many are free.
+    pub n_free: usize,
+    /// q₀: the movement the fixtures ask for.
+    pub known: [f64; 6],
+}
+
+impl RefFrame {
+    /// [`columns`] for z instead of q, and the movement for z = 0.
+    pub fn apply(&self, a: &[[f64; 3]; 6]) -> ([[f64; 3]; 6], [f64; 3]) {
+        let times = |q: &[f64; 6]| -> [f64; 3] {
+            std::array::from_fn(|k| (0..6).map(|j| a[j][k] * q[j]).sum())
+        };
+        (
+            std::array::from_fn(|c| times(&self.t[c])),
+            times(&self.known),
+        )
+    }
+}
+
 pub(crate) fn cross(a: Point, b: Point) -> Point {
     [
         a[1] * b[2] - a[2] * b[1],

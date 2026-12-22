@@ -26,10 +26,14 @@ impl OpenPart<'_> {
         self.numbered(&self.faces, id.0, "face")
     }
 
-    /// The tag of an edge of the part.
-    #[allow(dead_code)] // for the mesher of assemblies
-    pub fn edge_tag(&self, id: PartEdgeId) -> Result<i32, MeshError> {
-        self.numbered(&self.edges, id.0, "edge")
+    /// The edges of the part with their tags.
+    pub fn edge_ids(&self) -> impl Iterator<Item = (PartEdgeId, i32)> {
+        (1..).map(PartEdgeId).zip(self.edges.iter().copied())
+    }
+
+    /// The faces of the part with their tags.
+    pub fn face_ids(&self) -> impl Iterator<Item = (FaceId, i32)> {
+        (1..).map(FaceId).zip(self.faces.iter().copied())
     }
 
     fn numbered(&self, tags: &[i32], id: u32, what: &str) -> Result<i32, MeshError> {

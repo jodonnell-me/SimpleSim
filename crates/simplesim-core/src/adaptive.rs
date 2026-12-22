@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use crate::design_table::number_text;
-use crate::ids::{EdgeId, PartEdgeId};
-use crate::model::{AdaptiveSettings, MeshSettings, Part, Section};
+use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
+use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
 use crate::units::{DisplayUnits, Quantity};
 
@@ -49,6 +49,77 @@ pub trait StudyMesher {
         sizes: Option<&SizeField>,
         control: &RunControl,
     ) -> Result<FeMesh, String>;
+
+    /// The mesh of a study with several parts: all of them in one [`FeMesh`], with
+    /// `FeMesh::parts` in the order of `assembly.parts` and `FeMesh::matched` for every
+    /// joint of `assembly.joints` that got one mesh across its faces (the others are tied
+    /// by calculation). A mesher that cannot do this refuses.
+    fn mesh_assembly(
+        &self,
+        assembly: &AssemblyToMesh,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String> {
+        let _ = (assembly, settings, sizes, control);
+        Err("This mesher cannot mesh several parts together.".into())
+    }
+}
+
+/// What [`StudyMesher::mesh_assembly`] meshes.
+#[derive(Debug, Clone)]
+pub struct AssemblyToMesh<'a> {
+    /// The parts, in the order of the study.
+    pub parts: Vec<&'a Part>,
+    /// The joints whose faces touch exactly and that hold: each should get one mesh across
+    /// its faces.
+    pub joints: Vec<JointToMesh>,
+}
+
+/// Largest gap or overlap (mm) of a joint whose faces count as touching exactly. CAD files
+/// give positions to about this precision; the mesher finds out whether the faces really
+/// are one face and leaves the joint to be tied by calculation if not.
+pub const TOUCHING: f64 = 1e-4;
+
+impl<'a> AssemblyToMesh<'a> {
+    /// The parts of a study and its joints that hold and touch exactly. `None` when a part
+    /// is missing.
+    pub fn of(project: &'a Project, study: StudyId) -> Option<Self> {
+        let s = project.study(study)?;
+        let parts = s
+            .parts()
+            .into_iter()
+            .map(|id| project.part(id))
+            .collect::<Option<Vec<&Part>>>()?;
+        let joints = s
+            .active_joints()
+            .filter(|j| j.holds())
+            .filter_map(|j| {
+                let facts = j
+                    .facts
+                    .filter(|f| f.gap <= TOUCHING && f.overlap <= TOUCHING)?;
+                let (a, b) = j.parts()?;
+                let faces = |t| project.target_faces(t).iter().map(|f| f.id).collect();
+                Some(JointToMesh {
+                    joint: j.id,
+                    sides: [(a, faces(&j.a)), (b, faces(&j.b))],
+                    area: facts.area,
+                })
+            })
+            .collect();
+        Some(Self { parts, joints })
+    }
+}
+
+/// A joint in [`AssemblyToMesh`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct JointToMesh {
+    /// The joint.
+    pub joint: JointId,
+    /// Its two sides: a part and its faces.
+    pub sides: [(PartId, Vec<FaceId>); 2],
+    /// The area where they touch (mm²), as the search for joints measured it.
+    pub area: f64,
 }
 
 /// The numbers of one pass: one row of the table of passes, one point of the convergence

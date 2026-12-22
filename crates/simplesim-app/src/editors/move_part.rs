@@ -227,11 +227,7 @@ pub fn draw(
             ui.add(egui::TextEdit::singleline(&mut editor.angles[k]).desired_width(90.0));
         });
     }
-    if ui
-        .button("Back to the CAD position")
-        .on_hover_text("Where the CAD file has the part")
-        .clicked()
-    {
+    if ui.button("Back to the CAD position").clicked() {
         editor.show_place(project, Placement::default());
     }
 

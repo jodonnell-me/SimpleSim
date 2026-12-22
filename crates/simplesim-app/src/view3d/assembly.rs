@@ -112,8 +112,8 @@ pub(crate) type SceneSignature = Vec<(PartId, usize, [u32; 3], bool)>;
 /// The part colour of the shader, for a see-through part without a mark.
 const PART_RGB: [f32; 3] = [0.72, 0.74, 0.78];
 /// Tint strength of a see-through triangle: above 1.5 the shader leaves every second pixel
-/// out (as for the ghost of a suggestion).
-const SEE_THROUGH: f32 = 2.0;
+/// out (as for the ghost of a clipped part), and at this value it draws no cut face.
+const SEE_THROUGH: f32 = 2.5;
 /// Colour of a part selected as a whole.
 const LIT_TINT: [f32; 4] = [0.10, 0.38, 0.95, 0.45];
 

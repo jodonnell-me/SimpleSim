@@ -22,6 +22,7 @@ pub mod fonts;
 pub mod glyphs;
 pub mod help;
 pub mod import;
+pub mod import_window;
 pub mod keys;
 pub mod layout;
 pub mod measure;
@@ -30,6 +31,7 @@ pub mod parts_scene;
 pub mod png_picture;
 pub mod recovery;
 pub mod reimport;
+pub mod replace_window;
 pub mod report_pictures;
 pub mod results;
 pub mod run;
@@ -61,5 +63,7 @@ pub mod view3d;
 pub mod view_cube;
 pub mod view_cube_sticker;
 
+#[cfg(test)]
+mod parts_window_tests;
 #[cfg(test)]
 mod testing;

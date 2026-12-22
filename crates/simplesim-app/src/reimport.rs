@@ -18,7 +18,9 @@ use egui_phosphor::regular as icons;
 use simplesim_core::reimport::{ReimportReport, plan};
 use simplesim_core::run::DisplayMesh;
 use simplesim_core::{Command, CommandError, Face, PartEdge, PartId, Project, StepFile};
-use simplesim_mesh::{SectionUpdates, reimport_sections};
+use simplesim_mesh::{
+    BodiesUpdate, SectionUpdates, parts_of_file, read_bodies, reimport_sections, replace_file,
+};
 
 use crate::app::SimpleSimApp;
 use crate::import;
@@ -42,6 +44,14 @@ pub struct Read {
     pub sections: SectionUpdates,
 }
 
+/// What the read found: one part to replace, or the parts of an assembly file.
+pub enum Answer {
+    /// One part from a file with one body.
+    One(Box<Read>),
+    /// Several bodies: each part of the old file with its body in the new one.
+    Bodies(Box<BodiesUpdate>),
+}
+
 /// A newer CAD file that has been read and waits for the user's Replace or Cancel.
 pub struct Pending {
     /// The part to replace.
@@ -56,7 +66,7 @@ pub struct Pending {
 pub struct Job {
     part: PartId,
     file_name: String,
-    rx: Receiver<Result<Read, String>>,
+    rx: Receiver<Result<Answer, String>>,
 }
 
 impl Job {
@@ -85,7 +95,7 @@ impl Job {
     }
 
     /// Takes the result if the read has finished. `None` while it is still running.
-    pub fn poll(&mut self) -> Option<Result<Read, String>> {
+    pub fn poll(&mut self) -> Option<Result<Answer, String>> {
         match self.rx.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -103,19 +113,32 @@ fn read_new_file(
     part: PartId,
     file_name: String,
     bytes: Vec<u8>,
-) -> Result<Read, String> {
-    let imported = simplesim_mesh::import_cad(&file_name, &bytes)
-        .map_err(|e| import::import_message(&file_name, &e))?;
+) -> Result<Answer, String> {
+    let failed = |e| import::import_message(&file_name, &e);
+    let mut bodies = read_bodies(&file_name, &bytes).map_err(failed)?;
+    // A part of a file with several bodies, or a new file with several: match the bodies.
+    let assembly = bodies.len() > 1
+        || project.part(part).is_some_and(|p| p.body.is_some())
+        || parts_of_file(project, part).len() > 1;
+    if assembly {
+        let update = replace_file(project, part, &file_name, &bytes).map_err(failed)?;
+        return Ok(Answer::Bodies(Box::new(update)));
+    }
+    let Some(imported) = bodies.pop().map(|b| b.part) else {
+        return Err(format!(
+            "Could not read '{file_name}'. It has no solid body."
+        ));
+    };
     let step = StepFile::new(file_name.clone(), bytes.clone());
     let sections = reimport_sections(project, part, &step, &imported.faces);
-    Ok(Read {
+    Ok(Answer::One(Box::new(Read {
         file_name,
         bytes,
         faces: imported.faces,
         edges: imported.edges,
         display: imported.display,
         sections,
-    })
+    })))
 }
 
 /// Re-import state kept between frames (in `Setup`).
@@ -125,6 +148,8 @@ pub struct ReimportState {
     pub job: Option<Job>,
     /// A read file waiting for Replace or Cancel.
     pub pending: Option<Pending>,
+    /// A read assembly file waiting for the user's choices (see [`crate::replace_window`]).
+    pub bodies: Option<BodiesUpdate>,
 }
 
 /// The right-click menu of the work tree's Part row.
@@ -190,8 +215,16 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
         edges: read.edges,
         sections: read.sections.edges,
     })?;
-    app.parts
-        .insert_ready(app.doc.project(), part, Arc::new(read.display));
+    // The drawing read from the file is at the file's place; a moved part is read again.
+    let moved = app
+        .doc
+        .project()
+        .part(part)
+        .is_some_and(|p| p.placement.is_some());
+    if !moved {
+        app.parts
+            .insert_ready(app.doc.project(), part, Arc::new(read.display));
+    }
     app.setup.idle_selection.clear();
     app.status_note = outcome.description;
     Ok(())
@@ -204,8 +237,18 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         match job.poll() {
             Some(result) => {
                 app.setup.reimport.job = None;
-                match result.and_then(|read| pending_from(app, part, read)) {
-                    Ok(p) => app.setup.reimport.pending = Some(p),
+                let result = result.and_then(|answer| match answer {
+                    Answer::One(read) => {
+                        app.setup.reimport.pending = Some(pending_from(app, part, *read)?);
+                        Ok(())
+                    }
+                    Answer::Bodies(update) => {
+                        app.setup.reimport.bodies = Some(*update);
+                        Ok(())
+                    }
+                });
+                match result {
+                    Ok(()) => {}
                     Err(message) => {
                         app.status_note = "Re-import failed".into();
                         app.error = Some(message);
@@ -216,6 +259,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         }
     }
     dialog(app, ctx);
+    crate::replace_window::show(app, ctx);
 }
 
 /// The re-import report with Replace and Cancel.

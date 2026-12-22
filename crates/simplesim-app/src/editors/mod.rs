@@ -384,6 +384,8 @@ pub struct Setup {
     pub idle_selection: BTreeSet<FaceId>,
     /// The part `idle_selection` is on.
     pub idle_part: Option<PartId>,
+    /// The "Import parts" window of a file with several bodies, while it is open.
+    pub choose_bodies: Option<crate::import_window::BodiesChoice>,
     /// The coordinate system picked in the work tree: its triad shows in the 3D view.
     pub selected_cs: Option<simplesim_core::CsId>,
     /// The CAD edges of the part, read for the editors that pick edges.
@@ -600,6 +602,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     if app.setup.import.is_some() {
         ctx.request_repaint_after(Duration::from_millis(200));
     }
+    crate::import_window::show(app, ctx);
     crate::reimport::frame(app, ctx);
     // Hidden faces come back when the editor closes.
     if app.setup.editor.is_none() {
@@ -1009,19 +1012,34 @@ fn start_import(app: &mut SimpleSimApp) {
 /// Adds a finished CAD read to the project and frames the new part.
 fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
     match done.result {
-        Ok(imported) => {
+        Ok(mut bodies) => {
             let file_name = done.file_name.clone();
+            // A file with one body opens directly; more open the "Import parts" window.
+            let one = match bodies.len() {
+                1 => bodies.pop(),
+                _ => None,
+            };
+            let Some(body) = one else {
+                app.setup.close_editor();
+                crate::measure::close(app);
+                app.setup.choose_bodies = Some(crate::import_window::BodiesChoice::new(
+                    file_name, done.bytes, bodies,
+                ));
+                app.view.zoom_to_fit();
+                return;
+            };
             let simplesim_mesh::ImportedPart {
                 faces,
                 edges,
                 display,
-            } = imported;
+            } = body.part;
             match import::add_part_with_edges(&mut app.doc, &file_name, done.bytes, faces, edges) {
                 Ok(part) => {
                     app.parts
                         .insert_ready(app.doc.project(), part, Arc::new(display));
                     app.view.zoom_to_fit();
-                    app.status_note = format!("Added part '{}'", import::part_name_for(&file_name));
+                    let name = app.doc.project().part(part).map(|p| p.name.clone());
+                    app.status_note = format!("Added part '{}'", name.unwrap_or_default());
                 }
                 Err(e) => app.error = Some(format!("Could not add '{file_name}'. {e}")),
             }

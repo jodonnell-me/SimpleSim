@@ -396,7 +396,9 @@ impl SimpleSimApp {
         }
 
         let color_map = self.settings.color_map;
-        let hidden = crate::editors::is_open(self) || self.measure.open;
+        let hidden = crate::editors::is_open(self)
+            || self.measure.open
+            || self.setup.choose_bodies.is_some();
         self.results
             .sync(self.doc.project(), &mut self.view, color_map, hidden);
     }

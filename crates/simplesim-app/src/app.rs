@@ -591,6 +591,7 @@ impl SimpleSimApp {
                 ui.set_width(360.0);
                 ui.label(RichText::new(&message).size(15.0));
                 ui.add_space(10.0);
+                dismissed |= crate::parts_scene::loose_buttons(self, ui, &message);
                 if ui.button("OK").clicked() {
                     dismissed = true;
                 }

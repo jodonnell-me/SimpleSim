@@ -75,6 +75,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     } else {
         (part, message)
     };
+    // The import window lights up the body under the pointer.
+    if app.setup.choose_bodies.is_some() {
+        app.view.lit_part = app.setup.choose_bodies.as_ref().and_then(|c| c.lit());
+    } else if app.view.lit_part.is_some_and(|p| project.part(p).is_none()) {
+        app.view.lit_part = None;
+    }
     if !app.view.showing_results() && !flat {
         app.view.assembly = several.as_ref().map(|s| s.scene.clone());
     }
@@ -150,7 +156,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         let painter = ui.painter_at(area);
         e.draw_lines(&painter, &app.view.camera, area, app.doc.project());
     }
-    if app.view.menu_face.is_some() {
+    if app.view.menu_face.is_some() && app.setup.choose_bodies.is_none() {
         response.context_menu(|ui| editors::face_menu::contents(app, ui));
     }
     crate::parts_scene::drop_material(app, ui, &response, area);

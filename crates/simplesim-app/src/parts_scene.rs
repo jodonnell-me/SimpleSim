@@ -45,6 +45,13 @@ pub struct Shown {
 
 /// The scene of the active study now, or `None` when it has one part.
 pub fn shown(app: &SimpleSimApp) -> Option<Shown> {
+    // The bodies of a file being imported, before they are parts.
+    if let Some(choice) = &app.setup.choose_bodies {
+        return Some(Shown {
+            scene: choice.scene(),
+            message: None,
+        });
+    }
     let project = app.doc.project();
     let all = assembly_parts(project, app.doc.active_study());
     if all.is_empty() {
@@ -154,6 +161,26 @@ pub fn loose_parts(app: &SimpleSimApp) -> Vec<PartId> {
         .flatten()
         .copied()
         .collect()
+}
+
+/// In the message box of a stopped run: a "Select 'Lid'" button for each loose part the
+/// message names. True when one was clicked.
+pub fn loose_buttons(app: &mut SimpleSimApp, ui: &mut egui::Ui, message: &str) -> bool {
+    let mut clicked = None;
+    for part in loose_parts(app) {
+        let Some(name) = app.doc.project().part(part).map(|p| p.name.clone()) else {
+            continue;
+        };
+        if message.contains(&format!("'{name}' is not held"))
+            && ui.button(format!("Select '{name}'")).clicked()
+        {
+            clicked = Some(part);
+        }
+    }
+    if let Some(part) = clicked {
+        select_next(app, &[part]);
+    }
+    clicked.is_some()
 }
 
 /// Selects the next of `parts` (the first when none of them is selected) and shows it.

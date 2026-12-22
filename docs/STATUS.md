@@ -24,18 +24,15 @@ What 0.9.3 added (where to look):
 - Benchmarks: `docs/BENCHMARKS.md` sections 10 and 13. With adaptive meshing off and nothing
   split, stresses and displacements are unchanged.
 
-Decisions taken by Claude during 0.9.3 (recorded for the owner; please confirm):
-- The "Convergence" group shows in Advanced mode only. Simple mode shows the tick box and
-  plain result text.
-- When the maximum stress is at a sharp corner, every stress and strain plot's max pin is
-  marked, not only von Mises.
-- The "refine here" hint is hidden for adaptive results.
-- Split lines are given to the command line and MCP in mm (MCP also takes `length_unit`).
+The owner confirmed Claude's four 0.9.3 choices (Convergence group in Advanced mode only, sharp-corner
+mark on all stress and strain plots, no "refine here" hint for adaptive results, split lines in mm on
+the command line and MCP) on 2026-12-22.
 
 ## Next
 
-The owner tries 0.9.3 (the rolling "latest" build). Then **0.9.4 — assemblies**
-(`docs/ROADMAP.md`): ask the owner the questions first.
+**0.9.4 — assemblies: being built.** Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
+decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, then
+`feat/0.9.4-screens`.
 
 ## Open points (small follow-ups)
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins
@@ -70,6 +67,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |
 | 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |
 | 2026-12-20 | Owner (0.9.2 question session): all seven items in 0.9.2; real PDF with the new library krilla; details in docs/UI.md "0.9.2 — owner decisions 2026-12-20". Owner (after 0.9.2 used most of the plan's usage): leaner team rules — Opus builders only for accuracy work, at most two builders at once, reviews scaled to risk, a fixed checklist in every issue (docs/WORKFLOW.md). |
 | 2026-12-20 | Owner (0.9.1 question session): 0.9.1 = the owner's fix list from trying 0.9.0 only (top row, work tree, 3D view, view cube, study manager, Results tab, Materials tab, S box, keys and mouse with profiles); load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and the error estimate move to 0.9.2. No release tags until 1.0. Details: docs/UI.md "0.9.1 — owner decisions 2026-12-20". |

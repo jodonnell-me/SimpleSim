@@ -162,8 +162,12 @@ Details decided by the owner on 2026-12-21 (`docs/UI.md`, "0.9.3 — owner decis
       editors, component plots in the Plot menu and the PDF report
 
 ### 0.9.4 — Assemblies
-1. [L] Multibody parts, bonded together (needed by connectors)
-2. [L] Connectors: bolts, pins, springs, welds, rigid links
+Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decisions
+2026-12-22"); GitHub milestone "0.9.4". 3D studies only.
+- [ ] 1. [L] Several parts in one study: tick list on import, move a part, own material per part;
+      joints found automatically (bonded, sliding, not joined), shared or tied mesh
+- [ ] 2. [L] Connectors: rigid links, springs, pins, bolts (in this order)
+- [ ] 3. [M] Adaptive meshing for assemblies
 
 ### 0.9.5 — Submodelling
 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
@@ -175,5 +179,7 @@ Details decided by the owner on 2026-12-21 (`docs/UI.md`, "0.9.3 — owner decis
 Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
 
 ### Later (no release yet)
+Welds as a connector · assemblies in 2D studies, with split lines and in design studies (left out of
+0.9.4 by the owner, 2026-12-22) ·
 Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·
 thermal, then thermal stress (NAFEMS LE11) · nonlinear and contact · CFD (fluid flow).

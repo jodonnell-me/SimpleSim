@@ -227,7 +227,8 @@ pub fn definitions() -> Vec<Value> {
         json!({}),
         &[],
     ));
-    for name in SUGGEST_TOOLS {
+    defs.push(find("list_splits"));
+    for name in SUGGEST_TOOLS.iter().chain(&crate::splits_tools::CHANGING) {
         defs.push(suggest_definition(find(name)));
     }
     defs.push(tool(
@@ -363,6 +364,7 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
             )
         }
         "app_status" => done(Ok(app_status(host))),
+        "list_splits" => done(Ok(tools::list_splits(host.project()))),
         "list_questions" => done(Ok(list_questions(host))),
         "read_question" => done(read_question(host, args)),
         "list_suggestions" => done(Ok(list_suggestions(host))),
@@ -421,6 +423,9 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
         "run_design_study" => SuggestedChange::RunDesign {
             design: crate::design_run::find_design_study(project, args)?,
         },
+        other if crate::splits_tools::CHANGING.contains(&other) => {
+            one(crate::splits_tools::command(project, other, args)?)
+        }
         other => return Err(format!("Unknown tool '{other}'.")),
     })
 }
@@ -447,6 +452,7 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         SuggestedChange::Commands(_) | SuggestedChange::RunDesign { .. } => None,
     };
     // The summary is worked out by the assistant; the AI's own one joins the reason line.
+    let change_copy = change.clone();
     let id = host.assistant().propose_timed(
         &project,
         summary,
@@ -460,9 +466,21 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         .get(id)
         .map(|s| s.summary.clone())
         .unwrap_or_default();
+    let lost: Vec<String> = match &change_copy {
+        SuggestedChange::Commands(commands) => commands
+            .iter()
+            .flat_map(|c| crate::splits::needs_picking(&project, c))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let after = if lost.is_empty() {
+        String::new()
+    } else {
+        format!(" After Apply: {}", lost.join(" "))
+    };
     Ok((
-        format!("Suggested ({id}): {summary}. Nothing changes until the user clicks Apply."),
-        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending"}),
+        format!("Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{after}"),
+        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost}),
     ))
 }
 

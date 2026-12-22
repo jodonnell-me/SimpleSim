@@ -13,7 +13,15 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 30] = [
+const ALLOWED: [&str; 38] = [
+    "list_splits",
+    "add_split_line",
+    "update_split_line",
+    "add_split_point",
+    "update_split_point",
+    "delete_split",
+    "set_adaptive_meshing",
+    "set_design_study_adaptive",
     "project_info",
     "app_status",
     "results_summary",
@@ -1042,4 +1050,46 @@ fn add_fixture_with_edges_suggests_a_line_support() {
         assert!(message.contains(words), "{message}");
     }
     assert_eq!(host.assistant.pending().len(), 1);
+}
+
+/// A split is a suggestion that waits for Apply, and one worked out before another split
+/// changed is refused rather than undo that change.
+#[test]
+fn a_split_waits_for_apply_and_a_stale_one_is_refused() {
+    if !simplesim_mesh::is_available() {
+        assert!(
+            std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
+            "Gmsh is required (SIMPLESIM_REQUIRE_GMSH) but could not be loaded"
+        );
+        eprintln!("SKIPPED: the Gmsh library is not available");
+        return;
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+    let project = simplesim_core::file::open(&path).unwrap();
+    let face = project.parts[0]
+        .faces
+        .iter()
+        .filter(|f| f.normal.is_some_and(|n| n.z > 0.99))
+        .max_by(|a, b| a.area.total_cmp(&b.area))
+        .unwrap()
+        .clone();
+    let mut host = MemoryHost::new(project);
+    let mut session = connected(&mut host, "claude-code");
+    let c = face.centroid;
+    for diameter in [8.0, 12.0] {
+        let (failed, inner, _) = call_tool(
+            &mut session,
+            &mut host,
+            "add_split_line",
+            json!({"reason": "a pad", "kind": {"type": "circle", "face": face.id.0,
+                   "centre": {"x": c.x, "y": c.y, "z": c.z}, "diameter": diameter}}),
+        );
+        assert!(!failed, "{inner}");
+    }
+    assert!(host.session.project().parts[0].split_lines.is_empty());
+    let ids: Vec<SuggestionId> = host.assistant.pending().iter().map(|s| s.id).collect();
+    host.assistant.apply(ids[0], &mut host.session).unwrap();
+    let why = host.assistant.apply(ids[1], &mut host.session).unwrap_err();
+    assert!(why.contains("split lines changed"), "{why}");
+    assert_eq!(host.session.project().parts[0].split_lines.len(), 1);
 }

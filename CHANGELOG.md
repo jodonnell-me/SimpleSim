@@ -15,6 +15,10 @@ All notable user-visible changes. Newest first.
   typed there is kept). The 3D view draws the new lines as you type. A "Split lines" folder
   below the part lists them (Edit, Rename, Delete, all undoable); it shows only when there is a
   split. Loads and supports that would be left without faces are named before you confirm.
+- **Split lines and adaptive meshing from the command line and MCP (#333).** New script steps
+  and MCP tools add, change, delete and list splits and set adaptive meshing and the design
+  study's switch; you give only the split, the pieces are worked out. In the Agent tab a split
+  is a suggestion that waits for Apply.
 - **Adaptive meshing in the window (#331).** A tick box "Adaptive meshing" in the Mesh editor
   (limits in Advanced mode); progress shows the pass number; a warning and a mark on the model
   wherever a sharp corner makes the maximum stress unreliable, also in the PDF report; a

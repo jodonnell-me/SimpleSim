@@ -208,13 +208,15 @@ pub fn pending_from(app: &SimpleSimApp, part: PartId, read: Read) -> Result<Pend
 /// Applies a pending replacement as one undo step and shows the new part.
 pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandError> {
     let Pending { part, read, .. } = pending;
-    let outcome = app.doc.apply(Command::ReplacePartGeometry {
+    let command = Command::ReplacePartGeometry {
         part,
         step: StepFile::new(read.file_name, read.bytes),
         faces: read.faces,
         edges: read.edges,
         sections: read.sections.edges,
-    })?;
+    };
+    let done = crate::part_edits::apply(&mut app.doc, vec![command])?;
+    let description = done.outcomes.into_iter().next().map(|o| o.description);
     // The drawing read from the file is at the file's place; a moved part is read again.
     let moved = app
         .doc
@@ -226,7 +228,8 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
             .insert_ready(app.doc.project(), part, Arc::new(read.display));
     }
     app.setup.idle_selection.clear();
-    app.status_note = outcome.description;
+    app.status_note = description.unwrap_or_default();
+    crate::parts_scene::show_problems(app, &done.problems);
     Ok(())
 }
 

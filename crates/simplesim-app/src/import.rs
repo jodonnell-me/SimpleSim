@@ -144,6 +144,7 @@ pub fn add_part_with_edges(
         match active {
             Some(study) => {
                 point_at(g, study, &[part])?;
+                crate::part_edits::find_joints_in(g)?;
                 Ok((part, None))
             }
             None => {
@@ -248,6 +249,7 @@ pub fn add_bodies(
                 }
             };
             point_at(g, study, &parts)?;
+            crate::part_edits::find_joints_in(g)?;
             Ok((parts, made))
         })
         .map_err(|e| e.to_string())?;

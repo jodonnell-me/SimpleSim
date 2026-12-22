@@ -45,7 +45,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     // What to draw: the study's part (or the first part) once its drawing is ready.
     let project = app.doc.project();
     let id = shown_part(project, app.doc.active_study());
-    let state = id.and_then(|id| app.parts.get(id).cloned());
+    let state = id.and_then(|id| {
+        let typed = crate::parts_scene::preview_of(app, id).map(PartState::Ready);
+        typed.or_else(|| app.parts.get(id).cloned())
+    });
     let (part, message) = match &state {
         Some(PartState::Ready(p)) => (id.map(|id| (id, p.as_ref())), None),
         Some(PartState::Loading) => (None, Some(("Reading the part…".to_string(), false))),

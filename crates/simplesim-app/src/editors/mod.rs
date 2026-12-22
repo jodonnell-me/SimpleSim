@@ -1116,6 +1116,15 @@ fn apply_commands(
     mut commands: Vec<Command>,
     description: &str,
 ) -> Result<(), String> {
+    // A moved part changes the joints: they are found again in the same undo step.
+    if (commands.iter()).any(|c| matches!(c, Command::SetPartPlacement { .. })) {
+        let done = crate::part_edits::apply(&mut app.doc, commands).map_err(|e| e.to_string())?;
+        app.status_note = (done.outcomes.into_iter().next())
+            .map(|o| o.description)
+            .unwrap_or_default();
+        crate::parts_scene::show_problems(app, &done.problems);
+        return Ok(());
+    }
     match commands.len() {
         0 => Ok(()),
         1 => {

@@ -484,7 +484,15 @@ fn move_part_with_typed_values_and_face_to_face_each_one_undo_step() {
     };
     assert_eq!(e.moved, ["0", "0", "0"]);
     e.moved[1] = "50".into();
-    w.frames(2);
+    w.frames(3);
+    // The view shows the typed place before OK.
+    let shown = w.app.view.assembly.as_ref().unwrap().part(cube).unwrap();
+    assert!(
+        (shown.display.center.y - 57.5).abs() < 1e-3,
+        "{}",
+        shown.display.center
+    );
+    assert_eq!(w.app.doc.project().part(cube).unwrap().placement, None);
     w.click(&format!("{} OK", egui_phosphor::regular::CHECK));
     let moved = |w: &Window| w.app.doc.project().part(cube).unwrap().placement;
     assert!((moved(&w).unwrap().offset.y - 50.0).abs() < 1e-9);
@@ -670,21 +678,35 @@ fn a_loose_part_is_named_and_a_click_selects_it() {
         return;
     }
     let _idle = WaitForGmsh;
-    let mut w = Window::three();
+    let mut w = Window::new();
+    // The block floats above the plate and the cube stands beside it: nothing joins them.
+    let [plate, _, cube] = solids();
+    let floating = Solid::cuboid([5.0, 5.0, 20.0], [20.0, 20.0, 15.0]);
+    w.import(
+        "loose.step",
+        &named_step(&[plate, floating, cube], &["Plate", "Block", "Cube"]),
+    );
+    w.click("Import 3 parts");
+    w.ready();
     let study = w.app.doc.active_study().unwrap().id;
+    assert!(simplesim_core::assembly::joints_current(
+        w.app.doc.project(),
+        study
+    ));
     let steel = simplesim_core::materials::starter_materials()[0].clone();
     crate::layout::materials_tab::assign_material(&mut w.app.doc, study, &steel).unwrap();
     let plate = w.part("Plate");
     let face = w.top(plate).0;
+    let target = simplesim_core::Target::Faces {
+        part: plate,
+        faces: vec![face],
+    };
     w.app
         .doc
         .apply(simplesim_core::Command::AddFixture {
             study,
             name: "Base".into(),
-            target: simplesim_core::Target::Faces {
-                part: plate,
-                faces: vec![face],
-            },
+            target: target.clone(),
             kind: simplesim_core::FixtureKind::Fixed,
         })
         .unwrap();
@@ -693,28 +715,9 @@ fn a_loose_part_is_named_and_a_click_selects_it() {
         .apply(simplesim_core::Command::AddLoad {
             study,
             name: "Push".into(),
-            target: simplesim_core::Target::Faces {
-                part: plate,
-                faces: vec![face],
-            },
+            target,
             kind: simplesim_core::LoadKind::Pressure {
                 value: simplesim_core::Magnitude::Value(1.0),
-            },
-        })
-        .unwrap();
-    // What the joint search of the engine gives when nothing touches.
-    let key = simplesim_core::assembly::joints_key(w.app.doc.project(), study).unwrap();
-    let gap_limit = simplesim_core::assembly::default_gap_limit(100.0);
-    w.app
-        .doc
-        .apply(simplesim_core::Command::SetFoundJoints {
-            study,
-            found: simplesim_core::FoundJoints {
-                key,
-                gap_limit,
-                pairs: Vec::new(),
-                by_hand: Vec::new(),
-                overlaps: Vec::new(),
             },
         })
         .unwrap();
@@ -728,8 +731,7 @@ fn a_loose_part_is_named_and_a_click_selects_it() {
     w.click("Select 'Cube'");
     assert_eq!(w.app.view.lit_part, Some(w.part("Cube")));
     assert_eq!(w.app.error, None);
-    // The line at the bottom selects them too, one click after another. The plate is held;
-    // the block and the cube are loose.
+    // The line at the bottom selects them too, one click after another.
     w.app.view.lit_part = None;
     let text = w
         .texts
@@ -741,4 +743,46 @@ fn a_loose_part_is_named_and_a_click_selects_it() {
     assert_eq!(w.app.view.lit_part, Some(w.part("Block")));
     w.click_at(text);
     assert_eq!(w.app.view.lit_part, Some(w.part("Cube")));
+}
+
+#[test]
+fn moving_a_part_finds_the_joints_again_in_the_same_undo_step() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::three();
+    let study = w.app.doc.active_study().unwrap().id;
+    let current = |w: &Window| simplesim_core::assembly::joints_current(w.app.doc.project(), study);
+    let joints = |w: &Window| {
+        w.app
+            .doc
+            .project()
+            .study(study)
+            .unwrap()
+            .assembly
+            .joints
+            .len()
+    };
+    // The block stands on the plate.
+    assert!(current(&w));
+    assert_eq!(joints(&w), 1);
+    let block = w.part("Block");
+    crate::editors::open_move_part(&mut w.app, block);
+    w.frames(2);
+    let Some(Editor::MovePart(e)) = w.app.setup.editor.as_mut() else {
+        panic!("no editor");
+    };
+    e.moved[2] = "40".into();
+    w.frames(2);
+    w.click(&format!("{} OK", egui_phosphor::regular::CHECK));
+    assert!(current(&w));
+    assert_eq!(joints(&w), 0);
+    w.app.doc.undo();
+    assert!(current(&w));
+    assert_eq!(joints(&w), 1);
+    // Taking a part out of the study too.
+    let row = w.part("Cube");
+    crate::layout::parts_tree::tick_part(&mut w.app, row, false);
+    assert!(current(&w));
 }

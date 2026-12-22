@@ -7,9 +7,10 @@ use std::sync::Arc;
 use simplesim_core::{Command, Material, PartId, Project, Study, StudyId};
 
 use crate::app::SimpleSimApp;
+use crate::editors::Editor;
 use crate::view3d::assembly::explode_offsets;
 use crate::view3d::symbols::{Symbol, symbols_for};
-use crate::view3d::{AssemblyScene, PartState, ScenePart, shown_part};
+use crate::view3d::{AssemblyScene, PartDisplay, PartState, ScenePart, shown_part};
 
 /// The parts of the active study that are in the project, when there are several (a 3D
 /// study); empty otherwise.
@@ -26,12 +27,34 @@ pub fn assembly_parts(project: &Project, study: Option<&Study>) -> Vec<PartId> {
 
 /// Sets the parts of a study, as one undo step.
 pub fn set_study_parts(app: &mut SimpleSimApp, study: StudyId, parts: Vec<PartId>) {
-    match app.doc.apply(Command::SetStudyParts { study, parts }) {
-        Ok(outcome) => {
+    let command = Command::SetStudyParts { study, parts };
+    match crate::part_edits::apply(&mut app.doc, vec![command]) {
+        Ok(done) => {
             app.setup.close_editor();
-            app.status_note = outcome.description;
+            app.status_note = done
+                .outcomes
+                .into_iter()
+                .next()
+                .map(|o| o.description)
+                .unwrap_or_default();
+            show_problems(app, &done.problems);
         }
         Err(e) => app.error = Some(e.to_string()),
+    }
+}
+
+/// The drawing of `part` at the place typed in the open Move part editor.
+pub fn preview_of(app: &SimpleSimApp, part: PartId) -> Option<Arc<PartDisplay>> {
+    match app.setup.editor.as_ref() {
+        Some(Editor::MovePart(m)) if m.part == part => m.preview().cloned(),
+        _ => None,
+    }
+}
+
+/// Says why the joints of a study could not be found.
+pub fn show_problems(app: &mut SimpleSimApp, problems: &[String]) {
+    if !problems.is_empty() {
+        app.error = Some(problems.join(" "));
     }
 }
 
@@ -60,7 +83,12 @@ pub fn shown(app: &SimpleSimApp) -> Option<Shown> {
     let mut ready = Vec::new();
     let mut message = None;
     for id in &all {
-        match app.parts.get(*id) {
+        let typed = preview_of(app, *id);
+        match typed
+            .map(PartState::Ready)
+            .as_ref()
+            .or_else(|| app.parts.get(*id))
+        {
             Some(PartState::Ready(display)) => ready.push((*id, Arc::clone(display))),
             Some(PartState::Failed(why)) => message = Some((why.clone(), true)),
             _ => message = Some(("Reading the parts…".to_string(), false)),

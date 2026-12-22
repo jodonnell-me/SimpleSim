@@ -49,14 +49,14 @@ pub fn to_choose(update: &BodiesUpdate) -> Vec<PartId> {
 /// Applies the replacement as one undo step.
 pub fn apply(app: &mut SimpleSimApp, update: &BodiesUpdate) -> Result<(), String> {
     let studies = studies_for(app, update);
-    let outcome = app
-        .doc
-        .apply(update.command(studies))
+    let done = crate::part_edits::apply(&mut app.doc, vec![update.command(studies)])
         .map_err(|e| e.to_string())?;
+    let description = done.outcomes.into_iter().next().map(|o| o.description);
     app.setup.close_editor();
     app.setup.idle_selection.clear();
     app.view.zoom_to_fit();
-    app.status_note = outcome.description;
+    app.status_note = description.unwrap_or_default();
+    crate::parts_scene::show_problems(app, &done.problems);
     Ok(())
 }
 

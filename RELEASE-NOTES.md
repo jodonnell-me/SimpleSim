@@ -295,6 +295,8 @@ The plan after 0.9.3 is below. The order can change after your comments.
   open a Diagram.
 - **AI runs:** if a run the AI asked for is waiting, and the current run is stopped or
   fails, the waiting run is lost.
+- **AI split suggestions:** if an AI program suggests a split while a mesh is being made,
+  the window may stop until the mesh is done.
 - **Restored projects** show "Untitled*" in the title bar.
 - **AI setup steps** are not yet checked against the current Claude instructions.
 - **Sharp corners** are not looked for at the borders of loads, at borders between two

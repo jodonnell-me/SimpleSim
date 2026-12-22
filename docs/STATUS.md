@@ -7,10 +7,10 @@ work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you ne
 
 ## Now
 
-**0.9.3 — better meshes, loads on part of a face: done** (version 0.9.3), waiting for review
-and merge of the screens pull request. Owner decisions 2026-12-21 in `docs/UI.md` ("0.9.3 —
+**0.9.3 — better meshes, loads on part of a face: done** (version 0.9.3), ready for
+the owner to try. Owner decisions 2026-12-21 in `docs/UI.md` ("0.9.3 —
 owner decisions 2026-12-21"). GitHub milestone "0.9.3": issues #326–#334. Two PRs:
-`feat/0.9.3-engine` (#335), then `feat/0.9.3-screens`. No git release tags until 1.0.
+`feat/0.9.3-engine` (#335), then `feat/0.9.3-screens` (#336). No git release tags until 1.0.
 
 What 0.9.3 added (where to look):
 - File format 9 (split lines and points, adaptive settings, the design switch and the
@@ -51,6 +51,9 @@ The owner tries 0.9.3 (the rolling "latest" build). Then **0.9.4 — assemblies*
   an axisymmetric shape are not looked at as sharp corners (an edge whose CAD shape cannot be
   read is not either: the mesh then has a note); the errors of earlier passes are
   not worked out again after a sharp corner is found.
+- A split line or point suggested by an AI program is worked out on the window thread (12 to
+  31 ms on the bracket example). Gmsh has one lock, so the window can stop until the mesh is
+  done if a run is meshing at that moment (read from the code, not seen).
 - Design study: no work-tree folder; graph for number values only.
 - PDF report: the CLI/MCP report has pictures only when the `simplesim` program is next to it;
   2D studies get result pictures only.

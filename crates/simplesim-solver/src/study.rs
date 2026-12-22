@@ -294,7 +294,8 @@ fn run_with(
     if !problems.is_empty() {
         return Err(RunError::Assembly(problems.join(" ")));
     }
-    if let Some(c) = connectors().next() {
+    let not_yet = |c: &&Connector| matches!(c.kind, ConnectorKind::Bolt(_));
+    if let Some(c) = connectors().find(not_yet) {
         return Err(RunError::Assembly(format!(
             "Connector '{}' cannot be run yet in this version.",
             c.name

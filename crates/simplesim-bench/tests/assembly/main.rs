@@ -8,10 +8,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bonded;
+mod links;
+mod pins;
 mod sliding;
 
 use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyMesher};
-use simplesim_core::assembly::JointKind;
+use simplesim_core::assembly::{Connector, ConnectorKind, JointKind, RigidLink, Spring};
 use simplesim_core::assembly_results::AssemblyResults;
 use simplesim_core::run::{FeMesh, MeshPart, PartKeys, Point, RunControl, RunResults};
 use simplesim_core::*;
@@ -167,6 +169,10 @@ impl Model {
         })
     }
 
+    fn round(&self, part: usize) -> Target {
+        self.faces(part, |f| f.kind == FaceKind::Cylinder)
+    }
+
     fn fix(&mut self, target: Target, kind: FixtureKind) {
         let id = FixtureId(self.id());
         let list = &mut self.p.fixture_cells[0].fixtures;
@@ -200,6 +206,16 @@ impl Model {
             distribution: ForceDistribution::Total,
         };
         self.load(target, kind);
+    }
+
+    fn connect(&mut self, kind: ConnectorKind) {
+        let id = ConnectorId(self.id());
+        self.p.studies[0].assembly.connectors.push(Connector {
+            id,
+            name: format!("Connector {}", id.0),
+            suppressed: false,
+            kind,
+        });
     }
 
     fn joints(&mut self) -> &mut Vec<simplesim_core::assembly::Joint> {

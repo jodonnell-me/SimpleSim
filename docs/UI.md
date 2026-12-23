@@ -962,6 +962,73 @@ Each connects faces of one part to faces of another part.
   before), **split lines** on a part of an assembly study, and a **design study** of an assembly study.
   All three work as before with one part.
 
+## 0.9.6 — owner decisions 2026-12-23
+Shells and beams: thin parts calculated as a surface with a thickness, and long parts calculated as
+a line with a cross-section. Decided in a question session on 2026-12-23 (four rounds of
+multiple-choice questions). No mock-ups. Where this section differs from the older text above, this
+section wins.
+
+### 0. Scope
+- **Shells and beams together** in 0.9.6 (the owner did not want two releases).
+- **3D studies only.** A study with solids only looks the same and gives exactly the same results as
+  before.
+- **Not in 0.9.6** (offered and not chosen): the automatic middle surface of a thin solid, a beam made
+  from a long solid, standard steel profiles (IPE, HEA …), typed section values, beams joined to
+  solids, force and moment diagrams in the 3D view, a table of beams.
+
+### 1. Shells
+- **From picked faces:** the user picks faces of a thin solid; SimpleSim makes the shell half the
+  thickness below them.
+- **From a surface CAD file:** a STEP or IGES file with surfaces that have no thickness.
+- **Thickness:** measured and shown for a thin solid, and the user can type another value. For a
+  surface file the user must type it. Each face can have its own value.
+- **Position of a surface from a file:** the middle of the sheet at the start. Advanced mode can
+  change it to "surface is the top" or "surface is the bottom". The 3D view shows the thickness.
+- **Sheet joints:** edges and faces that touch in the CAD part are joined automatically although their
+  middle surfaces do not touch. The calculation keeps the real distance. Each joint is in the work
+  tree and can be switched off.
+- **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice.
+
+### 2. Beams
+- **Drawn in the app:** points, typed or clicked, connected with lines.
+- **From a CAD file:** the lines of a STEP or IGES file; each line becomes a beam.
+- **Cross-sections:** round bar, round tube, rectangle, square and rectangular tube, I, channel (U),
+  angle (L) and T, with typed sizes and a small picture.
+- **Joints:** beams that share a point are joined stiffly. In Advanced mode a beam end can be changed
+  to a hinge.
+
+### 3. Together in one study
+- **Beams with shells** and **shells with solids** work in one study. Stress close to a shell-to-solid
+  joint is less exact, and the results say so.
+- **Beams with solids:** refused with a clear message.
+
+### 4. Accuracy limits (accuracy topic)
+- **Below about 10 times** (size against thickness for a shell, length against section height for a
+  beam): the run continues, with a warning that names the part and stays in the results and the
+  report.
+- **Below about 3 times:** the run stops and tells the user to use a solid.
+- Both limits are checked against solid models before they are fixed. If the check gives other values,
+  the owner decides.
+
+### 5. Results
+- **Shell stress:** the plot opens with the **higher value of the two sides** at each point. A list
+  changes it to top, middle or bottom.
+- **Beams:** drawn with their real cross-section and coloured by stress, movement or factor of safety,
+  together with the shells and solids. **Graphs** along a selected beam: pull, shear, bending moment
+  and torque, with the highest and lowest values.
+
+### 6. Together with other features
+- **Must work in 0.9.6:** bolts and pins through holes in shells (the area near the hole gets the "not
+  reliable" mark), adaptive meshing on shells, and a design study (for example sheet thicknesses and
+  tube sizes).
+
+### 7. Simple and Advanced mode, examples
+- **Simple mode:** make a shell from faces or a surface file, thickness, draw beams, basic sections,
+  stress and movement plots. **Advanced mode** adds the top / middle / bottom list, the position of the
+  thickness, beam end hinges, and the force and moment graphs.
+- **Examples:** two new ones with a short tour: a sheet metal bracket as a shell, and a small tube frame
+  drawn as beams.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

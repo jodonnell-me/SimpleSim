@@ -962,6 +962,58 @@ Each connects faces of one part to faces of another part.
   before), **split lines** on a part of an assembly study, and a **design study** of an assembly study.
   All three work as before with one part.
 
+## 0.9.5 — owner decisions 2026-12-23
+Fine model (submodelling): a small area of a part gets its own fine mesh. Its cut faces move as
+the run of the full part (the "full run") moved them. Decided in a question session on 2026-12-23
+(three rounds of multiple-choice questions). No mock-ups. Where this section differs from the older
+text above, this section wins. On screen the words are **Fine model** and **full study**, not
+"submodel".
+
+### 1. Area and place in the program
+- **Pick the area** in three ways, all of which end in a **box**: "Look closer here" on a hot spot
+  in the results, "Look closer here" on picked faces, or a box by hand (typed centre and size, or
+  dragged sides in the 3D view). A sphere is not in 0.9.5.
+- **Inside the full study:** a fine model is an item in the work tree below its study, not a study
+  of its own. A study can have several.
+- **Study types:** 3D studies with one part only. Assemblies and 2D studies refuse with a clear
+  message.
+- **Shape:** the fine model uses the same CAD shape as the full part. A second CAD file with more
+  details comes later.
+
+### 2. Loads and fixtures
+- The part of each load and fixture that is in the area applies automatically, with the same
+  pressure or force per area. Gravity and spin apply too. They are **locked**: the user changes
+  them only in the full study.
+
+### 3. Accuracy
+- **Cut check:** the stress on the cut faces is compared between the full run and the fine model.
+  Above the limit a warning shows, the cut face is coloured and "Make the area larger" is offered.
+  The results stay visible, and the measured difference always shows.
+- **Limit:** 5 % of the highest stress in the fine model. Advanced mode can change it.
+- **Draft full run:** allowed, with a clear message and the button "Run the full study at high
+  quality" next to it.
+- **Out of date:** a change to the full study marks its results and those of its fine models "Out
+  of date". Run on a fine model then runs the full study first, then the fine model, and says so.
+
+### 4. Results and modes
+- **3D view:** the full part in grey and see-through, the fine area in colour at its place. A switch
+  changes between "Fine area" and "Full part".
+- **Compare:** a small table (highest stress, lowest factor of safety and largest displacement in
+  the area: full run, fine model, difference in %, and the cut check), and side by side with the
+  compare view, one colour scale and one camera. **No section in the PDF report** in 0.9.5.
+- **Simple mode:** "Look closer here" with the suggested box and automatic mesh. **Advanced mode**
+  adds typed box sizes, mesh size and the warning limit.
+
+### 5. Claude's choices (the owner can change them)
+- The box has its sides along global X, Y and Z.
+- The fine model has a high-quality mesh at the start.
+- Where a fixture and the cut meet, the fixture wins; the largest disagreement is reported.
+- A load that has no simple force per area (bearing, remote) is accepted only when its faces are
+  fully in the area or fully outside it. If the cut goes through them, the run stops and names the
+  load.
+- The warning names both possible causes: the cut is too near the detail, or the mesh of the full
+  run is too coarse there.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

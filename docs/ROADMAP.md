@@ -170,7 +170,9 @@ Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decis
 - [ ] 3. [M] Adaptive meshing for assemblies
 
 ### 0.9.5 — Submodelling
-1. [L] Submodelling (a fine model of one area, driven by a coarse run)
+Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.5 — owner decisions
+2026-12-23"); GitHub milestone "0.9.5". 3D studies with one part only.
+- [ ] 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
 
 ### 0.9.6 — Shells and beams
 1. [XL] Shells and beams
@@ -179,6 +181,8 @@ Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decis
 Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
 
 ### Later (no release yet)
+Fine models: a more detailed CAD file for the area, assemblies, 2D studies, a sphere as the area, a
+section in the PDF report (left out of 0.9.5 by the owner, 2026-12-23) ·
 Welds as a connector · assemblies in 2D studies, with split lines and in design studies (left out of
 0.9.4 by the owner, 2026-12-22) ·
 Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·

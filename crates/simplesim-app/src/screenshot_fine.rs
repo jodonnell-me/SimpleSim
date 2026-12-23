@@ -1,6 +1,6 @@
 //! The `SIMPLESIM_FINE` screenshot hook: pictures of the fine model screens, made by the
 //! whole window's own frame code, off screen at 1280 x 800, with the pointer used as a
-//! person would. `SIMPLESIM_FINE=<screen>[,advanced] simplesim --screenshot out.bmp
+//! person would. `SIMPLESIM_FINE=<screen>[,advanced][,dark] simplesim --screenshot out.bmp
 //! examples/plate-with-hole.ssim`.
 //!
 //! Screens:
@@ -12,6 +12,12 @@
 //! * `running`: a fine model being run (the full study first).
 //! * `results`: the results of a fine model.
 //! * `draft`: the results of a fine model of a study set to draft quality.
+//! * `full-part`: the switch on "Full part".
+//! * `draft-full`: the same for a draft study (the kept high-quality run).
+//! * `side`: side by side, with a point read in both panes.
+//! * `cut-warning`: a fine model whose cut check fails.
+//! * `larger`: the editor after "Make the area larger".
+//! * `assistant`: the assistant's suggestion to run a fine model.
 //! * `out-of-date`: the same after a change of the full study.
 //! * `refused`: the study menu of a study that cannot have fine models (give a 2D or a
 //!   multi-part project).
@@ -31,15 +37,24 @@ use crate::screenshot::{self, HEIGHT, Image, Loaded, WIDTH};
 use crate::settings::{UiMode, UiSettings};
 
 /// Reads the hook text: the screen and whether it is Advanced mode.
-pub fn parse(text: &str) -> Result<(String, UiMode), String> {
+pub fn parse(text: &str) -> Result<(String, UiMode, bool), String> {
     let mut words = text.split(',').map(str::trim);
     let screen = words.next().unwrap_or_default().to_string();
-    let mode = match words.next() {
-        None | Some("simple") => UiMode::Simple,
-        Some("advanced") => UiMode::Advanced,
-        Some(other) => return Err(format!("'{other}' is not a mode. Use simple or advanced.")),
-    };
-    const SCREENS: [&str; 10] = [
+    let mut mode = UiMode::Simple;
+    let mut dark = false;
+    for word in words {
+        match word {
+            "simple" => mode = UiMode::Simple,
+            "advanced" => mode = UiMode::Advanced,
+            "dark" => dark = true,
+            other => {
+                return Err(format!(
+                    "'{other}' is not a mode. Use simple, advanced or dark."
+                ));
+            }
+        }
+    }
+    const SCREENS: [&str; 16] = [
         "hot",
         "face-menu",
         "editor",
@@ -50,9 +65,15 @@ pub fn parse(text: &str) -> Result<(String, UiMode), String> {
         "draft",
         "out-of-date",
         "refused",
+        "full-part",
+        "draft-full",
+        "side",
+        "cut-warning",
+        "larger",
+        "assistant",
     ];
     if SCREENS.contains(&screen.as_str()) {
-        Ok((screen, mode))
+        Ok((screen, mode, dark))
     } else {
         Err(format!(
             "'{screen}' is not understood. Use {}.",
@@ -273,7 +294,8 @@ impl Window {
     }
 
     fn picture(mut self) -> Result<Image, String> {
-        self.frames(3);
+        // Long enough for the camera to have glided to its end.
+        self.frames(12);
         let mut output = self.last.take().ok_or("Nothing was drawn.")?;
         let (device, queue) = (&self.state.device, &self.state.queue);
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -286,6 +308,9 @@ impl Window {
         screenshot::render_egui(device, queue, &mut renderer, &primitives, &screen)
     }
 }
+
+/// The side of a box so close round the hot spot that its cut check fails (mm).
+const SMALL: f64 = 6.0;
 
 /// Sets the screen up.
 fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
@@ -336,6 +361,8 @@ fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
             let hot = w.hottest()?;
             let done = w.add(hot, 30.0)?;
             w.run_fine(done)?;
+            let close = w.add(hot, SMALL)?;
+            w.run_fine(close)?;
             w.add([hot[0] + 5.0, hot[1], hot[2]], 30.0)?;
             // A box beside the part cannot be run.
             let failed = w.add([hot[0] + 10_000.0, hot[1], hot[2]], 30.0)?;
@@ -353,8 +380,22 @@ fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
             crate::fine::run(&mut w.app, id);
             w.step(Vec::new());
         }
-        "results" | "out-of-date" | "draft" => {
-            if screen == "draft" {
+        "cut-warning" | "larger" => {
+            w.run_study()?;
+            let hot = w.hottest()?;
+            let id = w.add(hot, SMALL)?;
+            w.run_fine(id)?;
+            if crate::fine::cut_warning(&w.app, id).is_none() {
+                return Err("The cut check of the small box passes.".into());
+            }
+            if screen == "larger" {
+                w.frames(3);
+                let button = w.find(crate::fine::table::MAKE_LARGER)?;
+                w.click_with(button, PointerButton::Primary);
+            }
+        }
+        "results" | "out-of-date" | "draft" | "full-part" | "draft-full" | "side" | "assistant" => {
+            if screen.starts_with("draft") {
                 let study = w.app.doc.active_study().ok_or("No study.")?.id;
                 let command = Command::SetMeshSettings {
                     study,
@@ -390,6 +431,44 @@ fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
                 w.app.settings.auto_rerun = false;
                 w.app.doc.apply(command).map_err(|e| e.to_string())?;
             }
+            w.frames(3);
+            if screen == "full-part" || screen == "draft-full" {
+                let button = w.find(crate::fine::view::FULL_PART)?;
+                w.click_with(button, PointerButton::Primary);
+            }
+            if screen == "side" {
+                let button = w.find(&format!(
+                    "{} {}",
+                    egui_phosphor::regular::SIDEBAR,
+                    crate::fine::table::SIDE_BY_SIDE
+                ))?;
+                w.click_with(button, PointerButton::Primary);
+                w.frames(6);
+                // A point in the first pane, read in both.
+                w.app.compare.probe_point(hot);
+            }
+            if screen == "assistant" {
+                let study = w.app.doc.active_study().ok_or("No study.")?;
+                let model = study.fine_models.first().ok_or("No fine model.")?.id;
+                let project = w.app.doc.project().clone();
+                w.app
+                    .agent
+                    .assistant
+                    .propose(
+                        &project,
+                        None,
+                        "To see the stress at the hole after the change.".into(),
+                        simplesim_core::SuggestedChange::RunFine { model },
+                        "claude-ai".into(),
+                    )
+                    .map(|_| ())?;
+                w.app.agent.bridge_override = Some(r"C:\SimpleSim\simplesim-bridge.exe".into());
+                w.app.agent.clients.push(crate::agent::ClientInfo {
+                    name: "claude-ai".into(),
+                    connected_at: std::time::SystemTime::now(),
+                });
+                w.app.right_tab = crate::app::RightTab::Agent;
+            }
         }
         _ => {}
     }
@@ -398,9 +477,10 @@ fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
 
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> {
-    let (screen, mode) = parse(text)?;
+    let (screen, mode, dark) = parse(text)?;
     let settings = UiSettings {
         mode,
+        dark,
         ..UiSettings::default()
     };
     let mut app = SimpleSimApp::with_settings(settings);
@@ -427,11 +507,13 @@ mod tests {
 
     #[test]
     fn the_hook_text_is_read() {
-        assert_eq!(parse("tree").unwrap(), ("tree".into(), UiMode::Simple));
+        let read = |t| parse(t).unwrap();
+        assert_eq!(read("tree"), ("tree".into(), UiMode::Simple, false));
         assert_eq!(
-            parse("editor, advanced").unwrap(),
-            ("editor".into(), UiMode::Advanced)
+            read("editor, advanced"),
+            ("editor".into(), UiMode::Advanced, false)
         );
+        assert_eq!(read("side,dark"), ("side".into(), UiMode::Simple, true));
         assert!(parse("loud").unwrap_err().contains("'loud'"));
         assert!(parse("tree,loud").is_err());
     }

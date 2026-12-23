@@ -866,8 +866,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Against the same model in solids* with the connectors of 0.9.4. All of steel, 40 mm wide, bolts of 8 mm with
    a head of 14 mm in holes of 9 mm, a pin of 10 mm; the drawings are the functions of `holes.rs`. The
    solids are Tet10 of 4 mm, 1 mm at the holes. Against 5 and 1.8 mm their movements change by up to 1 % (1.4 %
-   for the lap joint of 1.5 mm and the crossed strips with a Sliding joint, 2.1 % for the last but one of the
-   crossed strips), their forces by up to 0.1 % (1.2 % for the bending in the lap joint of 1.5 mm, 1.1 % for
+   for the lap joint of 1.5 mm and the crossed strips with a Sliding joint, 2.1 % for the hole of the crossed strips
+   with the bolt alone), their forces by up to 0.1 % (1.2 % for the bending in the lap joint of 1.5 mm, 1.1 % for
    the pull in the crossed strips with a Sliding joint). Differences in %, elements of 10, 5 and 2.5 mm:
 
    | Case: movement | Solid | 6 nodes: 10 | 5 | 2.5 | 3 nodes: 5 | 2.5 |
@@ -928,8 +928,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *What sheets do not show here:*
    * **A sideways load also changes the pull of a bolt a little.** In solids that lie on each other (Sliding), 1000 N
-     across press the bolt of the lap joints together with 25 to 85 N, as the plates get thicker and bend
-     near the head. Sheets give 0. That is the +1.0 % of the tightened lap joint. A bolt that is not
+     across press the bolt of the lap joints together with 25 to 85 N. Sheets give 0. That is the +1.0 % of the tightened lap joint. A bolt that is not
      tightened gets up to 2 MPa less than in solids by that.
    * **A foot that is glued to the block down to its edge and pulled up at that edge.** The bracket above with a
      Sliding joint under its foot moves up by 3.7e-3 mm, +2 % against the solid, but its top goes sideways by
@@ -937,14 +936,16 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
      Bonded joint and **no bolt** it is +16 and −50 %. The corner turns by what happens within one thickness of it,
      which the joints of section 17 cannot show. In reality the edge would open; a Sliding joint tells that it
      pulls.
-   * **Only pressing.** A pin pushes on the wall of a hole on one side and pulls on the other, for sheets as for solids
+   * **Contact.** A pin pushes on the wall of a hole on one side and pulls on the other, for sheets as for solids
      since 0.9.4. Contact is not calculated; the results say so, and the area within one hole diameter is marked
      and left out of adaptive meshing.
 
    *Tried and left out:* half the thickness under the head as an elastic layer, against pull, tilting and shear.
    It made the slip of the lap joints worse: up to +7 % instead of −1.9 to +3.4 %.
 
-   *Solids are unchanged:* SOLIDS_HERE
+   *Solids are unchanged.* 116 runs of the assembly suite were compared bit for bit with the build before
+   (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,
+   notes): 113 are equal. The other three also differ between two runs of the build before. So are the runs of section 16 to 18 and the one-part studies.
 
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,

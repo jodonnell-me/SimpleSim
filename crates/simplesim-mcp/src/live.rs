@@ -19,9 +19,10 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use simplesim_core::run::RunResults;
 use simplesim_core::{
-    Assistant, Command, Project, QuestionId, Session, StudyId, SuggestedChange, SuggestionId,
-    ago_text,
+    Assistant, Command, FineModelId, Project, QuestionId, Session, StudyId, SuggestedChange,
+    SuggestionId, ago_text,
 };
+use simplesim_solver::FineModelResults;
 
 use crate::VERSION;
 use crate::protocol::{self, CallOutcome, Dispatch, Handled};
@@ -58,6 +59,11 @@ pub trait LiveHost {
     /// when the host does not know.
     fn view_description(&self) -> String {
         String::new()
+    }
+    /// The last results of the fine model `id`, if the window has them; whether they are
+    /// current is checked here.
+    fn fine_results(&self, _id: FineModelId) -> Option<&FineModelResults> {
+        None
     }
     /// How long the last run of `study` took, when known (for "Run study 'X' (about 4 s)").
     fn last_run_time(&self, _study: StudyId) -> Option<std::time::Duration> {
@@ -166,7 +172,9 @@ pub fn initialize_result(params: &Value) -> Value {
 /// What the AI is told on `initialize`.
 pub const INSTRUCTIONS: &str = "SimpleSim is open on the user's computer. You may read the \
     project and the latest results freely (project_info, app_status, results_summary, \
-    sample_points, sample_path, section_forces, hot_spots, result_component). Every change you want is a \
+    sample_points, sample_path, section_forces, hot_spots, result_component, list_fine_models, \
+    fine_results). Fine models (a small area with its own fine mesh) you may suggest with \
+    add_fine_model; the user runs them in the window. Every change you want is a \
     suggestion: give a one-line reason; the user sees it with a preview and clicks Apply or \
     Reject. Nothing changes until Apply, and a run (run_study) also starts only after Apply. \
     Check list_suggestions to see what the user applied or rejected. You cannot move the \
@@ -228,6 +236,11 @@ pub fn definitions() -> Vec<Value> {
         &[],
     ));
     defs.push(find("list_splits"));
+    defs.push(find("list_fine_models"));
+    defs.push(find("fine_results"));
+    for name in crate::fine_tools::CHANGING {
+        defs.push(suggest_definition(find(name)));
+    }
     for name in SUGGEST_TOOLS
         .iter()
         .chain(&crate::splits_tools::CHANGING)
@@ -347,6 +360,24 @@ impl Reader for HostReader<'_> {
         self.0.results(study).is_some()
     }
 
+    fn stored_fine_results(&self, id: FineModelId) -> Option<&FineModelResults> {
+        self.0.fine_results(id)
+    }
+
+    fn fresh_fine_results(&self, id: FineModelId) -> Result<&FineModelResults, String> {
+        match self.fine_results(id) {
+            Some((r, true)) => Ok(r),
+            Some((_, false)) => Err("The fine model or its full study changed after its last \
+                 run, so those results are out of date. The user runs it again in SimpleSim."
+                .into()),
+            None => Err(
+                "There are no results of this fine model here. The user runs it in \
+                 SimpleSim."
+                    .into(),
+            ),
+        }
+    }
+
     fn file(&self) -> Option<String> {
         self.0.file_name()
     }
@@ -369,6 +400,8 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
         }
         "app_status" => done(Ok(app_status(host))),
         "list_splits" => done(Ok(tools::list_splits(host.project()))),
+        "list_fine_models" => done(crate::fine_tools::list(&HostReader(host), args)),
+        "fine_results" => done(crate::fine_tools::results(&HostReader(host), args)),
         "list_questions" => done(Ok(list_questions(host))),
         "read_question" => done(read_question(host, args)),
         "list_suggestions" => done(Ok(list_suggestions(host))),
@@ -452,7 +485,15 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         Some(_) => return Err("\"summary\" must be text. Nothing was suggested.".into()),
     };
     let project = host.project().clone();
-    let change = planned(&project, name, args)?;
+    let mut notes = Vec::new();
+    let change = if crate::fine_tools::CHANGING.contains(&name) {
+        // Never meshes here: that would hold the window up.
+        let (command, lines) = crate::fine_tools::command(&HostReader(host), name, args, false)?;
+        notes = lines;
+        SuggestedChange::Commands(vec![command])
+    } else {
+        planned(&project, name, args)?
+    };
     let took = match &change {
         SuggestedChange::Run { study } => host.last_run_time(*study),
         SuggestedChange::Commands(_) | SuggestedChange::RunDesign { .. } => None,
@@ -484,9 +525,12 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
     } else {
         format!(" After Apply: {}", lost.join(" "))
     };
+    let about = notes.iter().map(|n| format!(" {n}")).collect::<String>();
     Ok((
-        format!("Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{after}"),
-        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost}),
+        format!(
+            "Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{after}{about}"
+        ),
+        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost, "notes": notes}),
     ))
 }
 

@@ -15,7 +15,7 @@ use simplesim_core::results_sampling::{
 };
 use simplesim_core::run::RunResults;
 use simplesim_core::section_forces::section_forces;
-use simplesim_core::{DisplayUnits, Quantity};
+use simplesim_core::{DisplayUnits, Project, Quantity, StudyId};
 use simplesim_report::convergence::{UNRELIABLE, unreliable_maximum};
 
 fn field_schema() -> Value {
@@ -33,7 +33,7 @@ fn points_schema(what: &str) -> Value {
 
 /// The tools of this module, for `tools/list`.
 pub(crate) fn definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         tool(
             "sample_points",
             "Reads a result of the last run at points. A point outside the part has no value (null), never 0. A point just outside (up to 5 % of an element's size, e.g. on a curved face) gets the nearest element's value with near_boundary: true and a note. 2D studies: the point is taken into the 2D plane (axisymmetric: its distance from the axis). Changes nothing.",
@@ -92,19 +92,97 @@ pub(crate) fn definitions() -> Vec<Value> {
             }),
             &[],
         ),
-    ]
+    ];
+    for t in &mut tools {
+        t["inputSchema"]["properties"]["fine_model"] = crate::fine_tools::model_schema();
+        let text = t["description"].as_str().unwrap_or_default().to_string();
+        t["description"] = json!(format!(
+            "{text} With \"fine_model\" it reads that fine model's last run (its area only) instead of the full study; the reply's read_from says which was read."
+        ));
+    }
+    tools
 }
 
 /// Runs one tool of this module; `None` if `name` is not one of them.
 pub(crate) fn call(state: &dyn Reader, name: &str, args: &Value) -> Option<ToolResult> {
-    Some(match name {
+    let reply = match name {
         "sample_points" => tool_sample_points(state, args),
         "sample_path" => tool_sample_path(state, args),
         "section_forces" => tool_section_forces(state, args),
         "hot_spots" => tool_hot_spots(state, args),
         "result_component" => tool_result_component(state, args),
         _ => return None,
-    })
+    };
+    Some(say_what_was_read(state, name, args, reply))
+}
+
+/// The study a query is about: the fine model's when one is named.
+fn query_study(project: &Project, args: &Value) -> Result<StudyId, String> {
+    if present(args, "fine_model").is_none() {
+        return study_id(project, args);
+    }
+    let id = crate::fine_tools::model_arg(project, args)?;
+    let (study, _) = project
+        .fine_model(id)
+        .ok_or("That fine model does not exist.")?;
+    Ok(study.id)
+}
+
+/// The results a query reads: those of the fine model `args["fine_model"]`, else those of
+/// the full study.
+fn read_results<'a>(
+    state: &'a dyn Reader,
+    study: StudyId,
+    args: &Value,
+) -> Result<&'a RunResults, String> {
+    match present(args, "fine_model") {
+        None => state.fresh_results(study),
+        Some(_) => {
+            let id = crate::fine_tools::model_arg(state.project(), args)?;
+            Ok(&state.fresh_fine_results(id)?.results)
+        }
+    }
+}
+
+/// Says in the reply what was read.
+fn say_what_was_read(
+    state: &dyn Reader,
+    name: &str,
+    args: &Value,
+    reply: ToolResult,
+) -> ToolResult {
+    let (mut message, mut data) = reply?;
+    if present(args, "fine_model").is_none() {
+        data["read_from"] = json!("full study");
+        return Ok((message, data));
+    }
+    let project = state.project();
+    let id = crate::fine_tools::model_arg(project, args)?;
+    let results = state.fresh_fine_results(id)?;
+    let (_, model) = project
+        .fine_model(id)
+        .ok_or("That fine model does not exist.")?;
+    message = format!(
+        "Read from fine model '{}' (only its area; not the full study). {message}",
+        model.name
+    );
+    data["read_from"] = json!({"fine_model": {"id": id.0, "name": model.name}});
+    let area = if name == "section_forces" {
+        "A cut of a fine model carries only the part of the cross-section inside its area."
+    } else {
+        "Places outside the fine area have no value here."
+    };
+    let notes: Vec<String> = std::iter::once(area.to_string())
+        .chain(results.outcome.numbers.near_cut_note())
+        .chain(results.outcome.cut_check.reference_note())
+        .chain(results.outcome.cut_check.warning(model))
+        .collect();
+    for note in &notes {
+        message.push(' ');
+        message.push_str(note);
+    }
+    data["fine_model_notes"] = json!(notes);
+    Ok((message, data))
 }
 
 fn field_arg(args: &Value) -> Result<ResultField, String> {
@@ -213,12 +291,12 @@ fn follows_stress(field: ResultField) -> bool {
 }
 
 fn tool_sample_points(state: &dyn Reader, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+    let study = query_study(state.project(), args)?;
     let field = field_arg(args)?;
     let points = point_list(args, "points")?
         .filter(|p| !p.is_empty())
         .ok_or_else(|| "Give the points with \"points\".".to_string())?;
-    let results = state.fresh_results(study)?;
+    let results = read_results(state, study, args)?;
     let units = state.units();
     let values = sample_points(results, field, &points)?;
     let outside = values.iter().filter(|v| v.is_none()).count();
@@ -250,7 +328,7 @@ fn tool_sample_points(state: &dyn Reader, args: &Value) -> ToolResult {
 }
 
 fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+    let study = query_study(state.project(), args)?;
     let field = field_arg(args)?;
     let count = count_arg(args, "count", 50)?;
     let path = match point_list(args, "points")? {
@@ -261,7 +339,7 @@ fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
             count,
         },
     };
-    let results = state.fresh_results(study)?;
+    let results = read_results(state, study, args)?;
     let units = state.units();
     let samples = sample_path(results, field, &path)?;
     let gaps = samples.iter().filter(|s| s.value.is_none()).count();
@@ -298,11 +376,11 @@ fn tool_sample_path(state: &dyn Reader, args: &Value) -> ToolResult {
 }
 
 fn tool_section_forces(state: &dyn Reader, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+    let study = query_study(state.project(), args)?;
     let a = point_arg(args, "start", "the start")?;
     let b = point_arg(args, "end", "the end")?;
     let stations = count_arg(args, "stations", 11)?;
-    let results = state.fresh_results(study)?;
+    let results = read_results(state, study, args)?;
     let units = state.units();
     let note = match results.dimension {
         Dimension::PlaneStrain => Some("Plane strain: forces and moments per 1 mm of thickness."),
@@ -353,7 +431,7 @@ fn tool_section_forces(state: &dyn Reader, args: &Value) -> ToolResult {
 }
 
 fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
-    let study = study_id(state.project(), args)?;
+    let study = query_study(state.project(), args)?;
     let field = field_arg(args)?;
     let count = count_arg(args, "count", 5)?;
     let separation = match present(args, "separation") {
@@ -365,7 +443,7 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err("\"smallest\" must be true or false.".into()),
     };
-    let results = state.fresh_results(study)?;
+    let results = read_results(state, study, args)?;
     let units = state.units();
     let values = field.values(results)?;
     let extreme = if smallest {
@@ -410,7 +488,7 @@ fn tool_result_component(state: &dyn Reader, args: &Value) -> ToolResult {
         component_label, component_quantity, component_values,
     };
     let project = state.project();
-    let study = study_id(project, args)?;
+    let study = query_study(project, args)?;
     let quantity = match present(args, "quantity") {
         None => ComponentQuantity::Stress,
         Some(Value::String(q)) if q == "stress" => ComponentQuantity::Stress,
@@ -440,7 +518,7 @@ fn tool_result_component(state: &dyn Reader, args: &Value) -> ToolResult {
         system,
     };
     let points = point_list(args, "points")?.unwrap_or_default();
-    let results = state.fresh_results(study)?;
+    let results = read_results(state, study, args)?;
     if !points.is_empty() && results.dimension == Dimension::Axisymmetric {
         return Err(
             "Points are not read for a result component in an axisymmetric study; leave \"points\" out to get the smallest and largest values."
@@ -521,6 +599,12 @@ mod reliability_tests {
     struct Fake(Project, RunResults);
 
     impl Reader for Fake {
+        fn stored_fine_results(
+            &self,
+            _: simplesim_core::FineModelId,
+        ) -> Option<&simplesim_solver::FineModelResults> {
+            None
+        }
         fn project(&self) -> &Project {
             &self.0
         }

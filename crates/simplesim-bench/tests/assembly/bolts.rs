@@ -362,3 +362,42 @@ fn a_head_on_the_wrong_side_is_refused() {
         "{e}"
     );
 }
+
+/// A head of 14 mm over a hole of 9 mm, 5 mm from the edge of the plate. The circle's piece
+/// beyond the edge is R² acos(d/R) − d √(R² − d²) = 13.49 mm² of the ring's 90.32 mm²
+/// (geometry), so 85 % is left, and the results say so. The nut has its whole ring: no note.
+#[test]
+fn a_head_that_hangs_over_an_edge_is_named() {
+    if !gmsh() {
+        return;
+    }
+    let plate = |x: f64, z: f64| {
+        Solid::cuboid([x, 0.0, z], [40.0 - x, 30.0, 10.0]).cut(Solid::cylinder(
+            [5.0, 15.0, z],
+            [0.0, 0.0, 10.0],
+            4.5,
+        ))
+    };
+    let mut m = Model::new(&[plate(-20.0, 0.0), plate(0.0, 10.0)]);
+    let head = edge(&m, 1, [5.0, 15.0, 20.0], 4.5);
+    let nut = edge(&m, 0, [5.0, 15.0, 0.0], 4.5);
+    let kind = bolt(&m, head, BoltEnd::Nut { edge: nut }, 5_000.0);
+    m.connect(kind);
+    m.fix(m.plane(0, 0, 40.0), FixtureKind::Fixed);
+    for element in [ElementOrder::Linear, ElementOrder::Quadratic] {
+        m.mesh(4.0, element);
+        let r = m.run();
+        let notes: Vec<&String> = (assembly(&r).notes.iter())
+            .filter(|n| n.contains("hangs over"))
+            .collect();
+        let bolt = &assembly(&r).connectors[0].name;
+        let want = format!("Bolt '{bolt}': only 85 % of the area under its head");
+        assert!(notes.len() == 1 && notes[0].starts_with(&want), "{notes:?}");
+    }
+    let (mut whole, at) = plates(JointKind::Bonded);
+    bolt_all(&mut whole, &at, &[1000.0; 4]);
+    whole.fix(whole.plane(0, 0, 0.0), FixtureKind::Fixed);
+    whole.mesh(5.0, ElementOrder::Linear);
+    let r = whole.run();
+    assert!(!assembly(&r).notes.iter().any(|n| n.contains("hangs over")));
+}

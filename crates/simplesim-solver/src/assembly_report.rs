@@ -524,6 +524,15 @@ fn notes(
                         units.value_text(Quantity::Force, b.preload())
                     ));
                 }
+                let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
+                for (what, share) in solved.iter().flat_map(|o| &o.short_rings) {
+                    out.push(format!(
+                        "Bolt '{name}': only {:.0} % of the area under its {what} is on the \
+                         part; the rest hangs over an edge or a hole. All its force goes into \
+                         what is there. Move the bolt, or use a smaller {what}.",
+                        100.0 * share
+                    ));
+                }
                 if let Some(p) = r.pull.filter(|p| *p < -1e-6 * peak_force(r)) {
                     out.push(format!(
                         "Bolt '{name}' is pushed together with {}. A real bolt cannot push: it \

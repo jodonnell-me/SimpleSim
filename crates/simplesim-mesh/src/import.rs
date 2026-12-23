@@ -12,6 +12,7 @@ use crate::fit::{
     EdgeFingerprintInput, FingerprintInput, V, add, cross, dot, edge_fingerprint, fingerprint,
     fit_cylinder, fit_sphere, norm, scale, sub, unit,
 };
+use crate::loose::without_lines;
 use crate::session::Session;
 
 /// A CAD part read from a STEP or IGES file.
@@ -165,11 +166,24 @@ pub(crate) fn open_solid(
 /// Opens `part`'s CAD file and returns its solids. For a part that is one body of a file
 /// with several, or that was moved, only that solid is left in the model, at its place in
 /// the project; its faces and curves are then numbered 1, 2, … in the order of the file, as
-/// `Part::faces` and `Part::edges` are. Every reader of a part's CAD file opens it here.
+/// `Part::faces` and `Part::edges` are. Loose lines beside the only solid of a file are left out too
+/// (owner decision 2026-12-23), as the element size goes by the size of the model. Every reader of a part's
+/// CAD file opens it here, but for the measuring tool ([`open_with_lines`]).
 ///
 /// The faces and edges are compared with the stored ones, so an unexpected order in the
 /// CAD kernel gives an error and never loads on the wrong face.
 pub(crate) fn open_part_file(
+    s: &mut Session,
+    path: &Path,
+    part: &Part,
+) -> Result<Vec<(i32, i32)>, MeshError> {
+    let volumes = open_with_lines(s, path, part)?;
+    without_lines(s)?;
+    Ok(volumes)
+}
+
+/// [`open_part_file`] with the loose lines beside the only solid of a file, which can be measured too.
+pub(crate) fn open_with_lines(
     s: &mut Session,
     path: &Path,
     part: &Part,

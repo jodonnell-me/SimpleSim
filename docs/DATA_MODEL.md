@@ -758,14 +758,16 @@ the file only the solids are ticked at the start. Surfaces or lines that cannot 
 with a note (`CadFile::notes`); that is an error only when nothing else is in the file. A closed skin of surfaces is offered both as a
 solid (as before) and as surfaces (`sewn`), but not when it has no volume. A solid that shares its
 file with other solids or loose surfaces gets `Part.body`, so it is taken out of the file; loose
-lines do not change how a solid is read.
+lines do not change how a solid is read, nor any mesh (owner decision 2026-12-23): they are taken out of
+the model before a part is meshed or its thickness is measured. The measuring tool still offers them.
 - *Touching:* edges of surfaces and ends of lines within 0.01 mm, or 1/10 000 of the size of what is
   read when that is less, are joined (`TOUCHING_LINES`, `TOUCHING_SHARE`). A surface that stands in
   the middle of another one is not joined. Where a line ends on the middle of another (measured to the
   curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
   that only cross are not joined, and of lines on each other one is kept; notes tell both.
   Joints on a line that are nearer to each other than 0.1 mm (`SHORTEST_BEAM`; 1/500 of the size in a small
-  frame) become one point, and shorter lines are left out; notes tell both. So `AddFrame` takes every
+  frame) become one point, and shorter lines are left out; notes tell both. No point moves by more
+  than that; the longest line there keeps its end. So `AddFrame` takes every
   frame that is read.
   A note tells ends that miss a line by up to 1 mm.
 - *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the

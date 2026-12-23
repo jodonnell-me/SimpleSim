@@ -8,6 +8,11 @@
 pub mod adaptive;
 mod assembly;
 mod assembly_report;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
+)]
+mod beam;
 mod bearing;
 mod checks;
 mod connectors;

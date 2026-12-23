@@ -190,3 +190,45 @@ fn the_plot_menu_entry_shows_the_component_the_results_tab_would() {
         hoop(Some(id))
     );
 }
+
+/// An assembly whose parts have different yield strengths has none for the whole model, but
+/// the factor of safety plot must be offered: every part has its own.
+#[test]
+fn factor_of_safety_is_offered_when_the_parts_have_different_strengths() {
+    use simplesim_core::assembly_results::{AssemblyResults, PartResult};
+    use simplesim_core::{PartId, stress::Strengths};
+    let part = |i: usize, yield_strength| PartResult {
+        part: PartId(i as u64 + 1),
+        name: String::new(),
+        material: String::new(),
+        strengths: Strengths {
+            yield_strength,
+            ..Default::default()
+        },
+        mass: 0.0,
+        volume: 0.0,
+        nodes: i..i + 1,
+        elements: 0..0,
+        highest_stress: None,
+        highest_stress_elsewhere: None,
+        lowest_factor_of_safety: None,
+        lowest_factor_of_safety_elsewhere: None,
+        largest_displacement: None,
+        error_percent: None,
+    };
+    for (second, offered) in [(Some(300.0), true), (None, false)] {
+        let mut r = results(Dimension::Solid3d);
+        r.yield_strength = None;
+        r.assembly = Some(Box::new(AssemblyResults {
+            parts: vec![part(0, Some(400.0)), part(1, second)],
+            ..Default::default()
+        }));
+        let mut panel = ResultsPanel::new();
+        panel.set_results(r, &mut ViewState::new());
+        assert_eq!(panel.is_available(Plot::FactorOfSafety), offered);
+        assert_eq!(
+            panel.available_plots().contains(&Plot::FactorOfSafety),
+            offered
+        );
+    }
+}

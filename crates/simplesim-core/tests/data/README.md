@@ -87,3 +87,12 @@ one piece, a force along "Local"), 2D plane-stress study "Flat", design study "S
 `tests/assembly.rs` keeps it opening, checks that everything in it is written the same after
 the migration, and that the three studies keep the fingerprints written down when it was
 made. Never regenerate or edit it either.
+
+`format_v10_sample.ssim` is the record for file format version 10 (written once by the 0.9.4
+code at format version 10, just before version 12): project "Format 10 sample", three blocks
+"Base", "Middle" and "Lid" of one file (the lid moved by 0.005 mm), steel, and aluminium for
+"Middle"; assembly study "Static" (own gap limit, joint "Glue" set to Sliding, an automatic
+joint, a bolt, a pin, a fixed support, a pressure); a part "Plain" with a study of its own, and
+study "One body" of "Base". `tests/shells_and_beams.rs` keeps it opening, checks that everything
+in it is written the same after the migration, and that the three studies keep the fingerprints
+written down when it was made. Never regenerate or edit it either.

@@ -753,7 +753,8 @@ pub struct PointValue {
 pub struct FieldSampler<'a> {
     locator: Locator<'a>,
     values: Vec<f64>,
-    /// The yield strength, for the factor of safety (values are then von Mises).
+    /// The yield strength, for the factor of safety (values are then von Mises); 1 when the
+    /// parts have different ones (values are then von Mises / the part's own yield strength).
     yield_strength: Option<f64>,
 }
 
@@ -763,8 +764,13 @@ impl<'a> FieldSampler<'a> {
         let (values, yield_strength) = match field {
             ResultField::FactorOfSafety => {
                 // Checks the strength is there (and gives the plain-English reason).
-                field.values(results)?;
-                (results.von_mises.clone(), results.yield_strength)
+                let nodes = field.values(results)?;
+                match results.yield_strength {
+                    Some(sy) => (results.von_mises.clone(), Some(sy)),
+                    // Parts with different strengths: the share of its own that each node has
+                    // used, 1/n, which goes with the stress in the same way.
+                    None => (nodes.iter().map(|n| 1.0 / n).collect(), Some(1.0)),
+                }
             }
             _ => (field.values(results)?, None),
         };
@@ -1454,6 +1460,34 @@ mod tests {
         );
         let fos = sample_points(&r, ResultField::FactorOfSafety, &[[1.0; 3]]).unwrap();
         assert!((fos[0].unwrap().value - 2.5).abs() < 1e-12);
+        // Two parts with different yield strengths: the results have none for all, each has its own.
+        let mut two = r.clone();
+        let part = |id: u32, sy: f64, nodes| crate::assembly_results::PartResult {
+            part: crate::ids::PartId(id.into()),
+            name: String::new(),
+            material: String::new(),
+            strengths: crate::stress::Strengths {
+                yield_strength: Some(sy),
+                ..Default::default()
+            },
+            mass: 0.0,
+            volume: 0.0,
+            nodes,
+            elements: 0..0,
+            highest_stress: None,
+            highest_stress_elsewhere: None,
+            lowest_factor_of_safety: None,
+            lowest_factor_of_safety_elsewhere: None,
+            largest_displacement: None,
+            error_percent: None,
+        };
+        two.yield_strength = None;
+        two.assembly = Some(Box::new(crate::assembly_results::AssemblyResults {
+            parts: vec![part(1, 400.0, 0..n), part(2, 300.0, n..n)],
+            ..Default::default()
+        }));
+        let fos = sample_points(&two, ResultField::FactorOfSafety, &[[1.0; 3]]).unwrap();
+        assert!((fos[0].unwrap().value - 4.0).abs() < 1e-12);
         // Just outside a face: the nearest element's value, marked not inside.
         let near = sample_points(
             &r,

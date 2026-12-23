@@ -3,6 +3,10 @@
 All notable user-visible changes. Newest first.
 
 ## v0.9.4 — assemblies (2026-12-23)
+- **Fixed: factor of safety at a point or along a path in an assembly.** When the parts had
+  different yield strengths, the value shown was the von Mises stress in MPa, not the factor of
+  safety. It now uses each part's own yield strength. The colour plot and the table per part
+  were right. Please read again any such value you took from the first 0.9.4 build.
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
   before, and their results stay valid. Projects saved by this version do not open in 0.9.3.

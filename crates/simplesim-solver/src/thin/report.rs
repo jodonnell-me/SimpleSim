@@ -10,11 +10,13 @@ use crate::section_values::Highest;
 use crate::shell::{NodeResult, Shell, Side};
 use crate::solve::SolvedFields;
 use crate::surface::{add_scaled, dot, norm, sub};
-use simplesim_core::run::{Point, von_mises};
+use simplesim_core::run::{FeMesh, Point, von_mises};
 use simplesim_core::stress::Strengths;
 use simplesim_core::thin_results::*;
 use simplesim_core::units::Quantity;
-use simplesim_core::{Beam, BeamId, BeamPointId, FaceId, Material, Project, Study, StudyItem};
+use simplesim_core::{
+    Beam, BeamId, BeamPointId, FaceId, Material, PartId, Project, Study, StudyItem,
+};
 use std::collections::{BTreeMap, HashMap};
 
 /// Two elements are of one smooth sheet where their normals differ by less than this (degrees).
@@ -256,18 +258,9 @@ pub(crate) fn report(
             value_of: own.iter().map(|v| v - first).collect(),
             values: own_values,
         };
-        let place = shell.highest().map(|v| {
-            let (side, value) = v.highest();
-            StressPlace {
-                value,
-                position: thin.points[v.node],
-                on: PlaceOn::Sheet {
-                    part: s.id,
-                    face: v.face,
-                    node: v.node,
-                    side,
-                },
-            }
+        let place = shell.highest().map(|v| StressPlace {
+            position: thin.points[v.node],
+            ..sheet_place(mesh, s.id, v)
         });
         let middle = (shell.values.iter())
             .map(|v| v.von_mises(SheetSide::Middle))
@@ -284,7 +277,7 @@ pub(crate) fn report(
             StudyItem::Part(s.id),
             s.name,
             s.material,
-            volume * s.material.density,
+            volume,
             part.nodes.clone(),
             place,
         ));
@@ -327,7 +320,7 @@ pub(crate) fn report(
     // Frames.
     for f in &thin.frames {
         let rods = &thin.rods[f.rods.clone()];
-        let (result, mass) = frame_result(thin, f, rods, u, &mut fill);
+        let (result, volume) = frame_result(thin, f, rods, u, &mut fill);
         let place = result.highest().map(|b| {
             let s = &b.highest_stress;
             let [_, y, z] = b.axes;
@@ -347,7 +340,7 @@ pub(crate) fn report(
             StudyItem::Frame(f.frame.id),
             &f.frame.name,
             f.material,
-            mass * f.material.density,
+            volume,
             f.mesh.nodes.clone(),
             place,
         ));
@@ -409,7 +402,7 @@ pub(crate) fn report(
             StudyItem::Part(part.id),
             &part.name,
             material,
-            volume * material.density,
+            volume,
             p.nodes.clone(),
             place,
         ));
@@ -425,11 +418,53 @@ pub(crate) fn report(
     out
 }
 
+/// Sets [`ItemResult::highest_stress_elsewhere`]; `near`: the nodes near joints and connectors.
+pub(crate) fn away_from_joints(
+    out: &mut ThinResults,
+    mesh: &FeMesh,
+    von_mises: &[f64],
+    near: &[bool],
+) {
+    let away = |n: &usize| !near.get(*n).copied().unwrap_or(false);
+    for i in &mut out.items {
+        let StudyItem::Part(part) = i.item else {
+            continue;
+        };
+        i.highest_stress_elsewhere = match out.shells.iter().find(|s| s.part == part) {
+            Some(shell) => (shell.values.iter())
+                .filter(|v| away(&v.node))
+                .max_by(|a, b| a.highest().1.total_cmp(&b.highest().1))
+                .map(|v| sheet_place(mesh, part, v)),
+            None => {
+                highest(mesh, i.nodes.clone().filter(away), |n| von_mises[n]).map(|a| StressPlace {
+                    value: a.value,
+                    position: a.position,
+                    on: PlaceOn::Solid { part, node: a.node },
+                })
+            }
+        };
+    }
+}
+
+fn sheet_place(mesh: &FeMesh, part: PartId, v: &SheetValue) -> StressPlace {
+    let (side, value) = v.highest();
+    StressPlace {
+        value,
+        position: mesh.nodes[v.node],
+        on: PlaceOn::Sheet {
+            part,
+            face: v.face,
+            node: v.node,
+            side,
+        },
+    }
+}
+
 fn item(
     item: StudyItem,
     name: &str,
     material: &Material,
-    mass: f64,
+    volume: f64,
     nodes: std::ops::Range<usize>,
     highest_stress: Option<StressPlace>,
 ) -> ItemResult {
@@ -439,11 +474,13 @@ fn item(
         name: name.to_string(),
         material: material.name.clone(),
         strengths,
-        mass,
+        mass: volume * material.density,
+        volume,
         nodes,
         lowest_factor_of_safety: highest_stress
             .and_then(|s| factor(strengths.yield_strength, s.value)),
         highest_stress,
+        highest_stress_elsewhere: highest_stress,
         largest_displacement: None,
     }
 }

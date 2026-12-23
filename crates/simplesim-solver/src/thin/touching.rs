@@ -1,5 +1,6 @@
-//! Sheets, beams and solids that touch but are not joined. Joints between them come with #366;
-//! until then a run is refused where they touch, so that nobody takes them for joined.
+//! Sheets, beams and solids that touch but are not joined ([`super::joints`]). The run gives a note
+//! on each, as nobody should take them for joined; one that nothing holds stops the run as a loose
+//! part. Beams cannot be joined to a solid, so a run is refused where they touch.
 //!
 //! # What counts as touching
 //! Each piece that is connected in the mesh is compared with every other one, also with another
@@ -22,7 +23,7 @@ use crate::surface::{add_scaled, dot, norm, sub};
 use simplesim_core::Project;
 use simplesim_core::assembly::default_gap_limit;
 use simplesim_core::run::{Point, bounds_of};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// A flat piece of a sheet or of the skin of a solid, or a stretch of a beam.
 struct Patch {
@@ -140,9 +141,9 @@ fn between(p: &Patch, q: &Patch) -> [Point; 2] {
 }
 
 /// All patches: the sheets at their middles, the skins of solids, the beams.
-fn patches(thin: &Thin) -> Vec<Patch> {
+fn patches(thin: &Thin, of: &[usize]) -> Vec<Patch> {
     let mesh = thin.mesh;
-    let piece = |n: usize| thin.pieces.of[n];
+    let piece = |n: usize| of[n];
     let mut out = Vec::new();
     for f in &mesh.shells.faces {
         for e in f.elements.clone() {
@@ -194,8 +195,8 @@ enum Contact {
     Touching,
 }
 
-fn contacts(thin: &Thin) -> Vec<(usize, usize, Contact)> {
-    let all = patches(thin);
+fn contacts(thin: &Thin, of: &[usize]) -> Vec<(usize, usize, Contact)> {
+    let all = patches(thin, of);
     let Some((lo, hi)) = bounds_of(&thin.mesh.nodes) else {
         return Vec::new();
     };
@@ -260,44 +261,75 @@ fn contacts(thin: &Thin) -> Vec<(usize, usize, Contact)> {
     out
 }
 
-/// Refuses a study in which something touches a shell or beams, and gives the notes on what is not
-/// joined.
-pub(super) fn look(project: &Project, thin: &Thin) -> Result<Vec<String>, SolveError> {
-    let names = &thin.pieces.names;
-    if names.len() < 2 {
-        return Ok(Vec::new());
-    }
-    // Two solids that touch have a joint, or are told apart by the search for joints.
-    let solid = |a: usize| {
-        let part = thin.mesh.parts.get(a).map(|p| p.keys.part);
-        part.is_some_and(|id| !project.is_shell(id))
-    };
-    let mut close = Vec::new();
-    for (a, b, contact) in contacts(thin) {
-        match contact {
-            Contact::Touching if !(solid(a) && solid(b)) => {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}' and '{}' touch, but they are not joined: joints with shells and beams do \
-                     not work yet in this version. Take one of them out of the study, or move them \
-                     apart.",
-                    names[a], names[b]
-                )));
-            }
-            Contact::Touching => {}
-            Contact::Close => close.push(format!(
-                "'{}' and '{}' are closer to each other than half the size of the beam. They are \
-                 calculated as not joined.",
-                names[a], names[b]
-            )),
+impl Thin<'_> {
+    /// Refuses a study in which beams touch a solid, and keeps the notes on what is not joined.
+    /// `of`: the piece of every node; `joined`: the pairs of pieces that joints with sheets or beams connect.
+    pub fn look(
+        &mut self,
+        project: &Project,
+        of: &[usize],
+        joined: BTreeSet<(usize, usize)>,
+    ) -> Result<(), SolveError> {
+        let names = &self.pieces.names;
+        if names.len() < 2 {
+            return Ok(());
         }
+        // Two solids that touch have a joint, or are told apart by the search for joints.
+        let solid = |a: usize| {
+            let part = self.mesh.parts.get(a).map(|p| p.keys.part);
+            part.is_some_and(|id| !project.is_shell(id))
+        };
+        let frame = |a: usize| a >= self.pieces.first_frame;
+        let mut found = Vec::new();
+        for (a, b, contact) in contacts(self, of) {
+            if solid(a) && solid(b) || joined.contains(&(a, b)) {
+                continue;
+            }
+            match contact {
+                Contact::Touching if solid(a) && frame(b) => {
+                    return Err(SolveError::NotSupported(format!(
+                        "'{}' and '{}' touch, but they are not joined: beams cannot be joined to a \
+                         solid yet. Calculate the part as a shell, take one of them out of the \
+                         study, or move them apart.",
+                        names[a], names[b]
+                    )));
+                }
+                Contact::Touching => found.push(format!(
+                    "'{}' and '{}' touch, but no joint holds them together. They are calculated as \
+                     not joined.",
+                    names[a], names[b]
+                )),
+                Contact::Close => found.push(format!(
+                    "'{}' and '{}' are closer to each other than half the size of the beam. They \
+                     are calculated as not joined.",
+                    names[a], names[b]
+                )),
+            }
+        }
+        let alone: Vec<String> = (0..names.len())
+            .filter(|p| !solid(*p) && !joined.iter().any(|(a, b)| a != b && (a == p || b == p)))
+            .map(|p| names[p].clone())
+            .collect();
+        if !alone.is_empty() {
+            found.insert(
+                0,
+                match alone.as_slice() {
+                    [one] => format!(
+                        "Nothing joins {} to anything else: it is calculated by itself, with its own \
+                         fixtures and loads.",
+                        listed(std::slice::from_ref(one))
+                    ),
+                    all => format!(
+                        "Nothing joins {} to each other or to anything else: they are calculated side \
+                         by side, each with its own fixtures and loads.",
+                        listed(all)
+                    ),
+                },
+            );
+        }
+        self.side_by_side = found;
+        Ok(())
     }
-    let mut out = vec![format!(
-        "Nothing joins the shells and beams of this study to each other or to other parts: {} are \
-         calculated side by side, each with its own fixtures and loads.",
-        listed(names)
-    )];
-    out.extend(close);
-    Ok(out)
 }
 
 fn listed(names: &[String]) -> String {

@@ -406,6 +406,43 @@ impl Beam {
         out
     }
 
+    /// How the place at the share `t` of the length, on the line through the centre, moves and turns
+    /// with the ends, for a beam without hinges:
+    ///
+    /// ```text
+    ///   θ = (1 − t) θ₁ + t θ₂
+    ///   u = (1 − t) u₁ + t u₂ + L/2 t (1 − t) (θ₁ − θ₂) × x
+    /// ```
+    ///
+    /// With an even curvature θ is linear, and u' = θ × x + γ with an even γ from shear gives this u:
+    /// so even bending and even shear are exact, together with every rigid movement. What is left out
+    /// is the change of the curvature within one element.
+    pub fn motion(&self, ends: [Point; 2], t: f64) -> crate::shell::Motion {
+        let mut moves: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; 12]);
+        let mut turns = moves.clone();
+        let x = self.axes[0];
+        let bow = self.length / 2.0 * t * (1.0 - t);
+        for (end, share, sign) in [(0, 1.0 - t, 1.0), (1, t, -1.0)] {
+            for c in 0..3 {
+                moves[c][6 * end + c] = share;
+                turns[c][6 * end + 3 + c] = share;
+                // θ × x for a unit turn about each axis.
+                let mut e = [0.0; 3];
+                e[c] = 1.0;
+                let way = cross(e, x);
+                for k in 0..3 {
+                    moves[k][6 * end + 3 + c] = sign * bow * way[k];
+                }
+            }
+        }
+        crate::shell::Motion {
+            at: std::array::from_fn(|c| (1.0 - t) * ends[0][c] + t * ends[1][c]),
+            normal: x,
+            moves,
+            turns,
+        }
+    }
+
     /// The nodal forces and moments, in global axes, that stand for a uniform line load `q`
     /// (N per mm of the beam's length, global axes, on the line of centroids). Finite only
     /// for a finite `q`.

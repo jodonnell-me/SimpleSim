@@ -91,10 +91,15 @@ pub struct ItemResult {
     pub strengths: Strengths,
     /// Mass (t); 0 when the material has no density.
     pub mass: f64,
+    /// Volume of its material (mm³).
+    pub volume: f64,
     /// Its nodes in the mesh.
     pub nodes: Range<usize>,
     /// The highest von Mises stress and where it is.
     pub highest_stress: Option<StressPlace>,
+    /// The same away from joints and connectors (`AssemblyResults::unreliable`); for a frame the
+    /// same as `highest_stress`.
+    pub highest_stress_elsewhere: Option<StressPlace>,
     /// The lowest factor of safety against yield (yield strength / highest von Mises stress), at
     /// the same place; `None` without a yield strength or stress.
     pub lowest_factor_of_safety: Option<f64>,
@@ -752,8 +757,10 @@ mod tests {
             material: String::new(),
             strengths: brittle,
             mass: 0.0,
+            volume: 0.0,
             nodes,
             highest_stress: None,
+            highest_stress_elsewhere: None,
             lowest_factor_of_safety: None,
             largest_displacement: None,
         };

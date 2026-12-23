@@ -303,7 +303,11 @@ impl<'a> Thin<'a> {
     }
 
     /// The elements at each of some edges (keys).
-    fn on_edges(&self, name: &str, edges: &[PartEdgeId]) -> Result<Vec<EdgePieces>, SolveError> {
+    pub(super) fn on_edges(
+        &self,
+        name: &str,
+        edges: &[PartEdgeId],
+    ) -> Result<Vec<EdgePieces>, SolveError> {
         let mut at: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
         for (e, t) in self.mesh.shells.tris.iter().enumerate() {
             for (k, [a, b]) in TRI_EDGES.into_iter().enumerate() {

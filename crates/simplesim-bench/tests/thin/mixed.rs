@@ -137,9 +137,7 @@ fn unjoined_items_give_what_they_give_alone() {
     // The factor of safety uses each one's own strength, and has a place for every node.
     assert_eq!(all.factor_of_safety().unwrap().len(), all.mesh.nodes.len());
     assert_eq!(all.assembly.as_ref().map(|a| a.parts.len()), Some(2));
-    assert!(
-        (all.mesh.notes.iter()).any(|x| x.contains("'Plate', 'Block' and 'Arm' are calculated"))
-    );
+    assert!((all.mesh.notes.iter()).any(|x| x.starts_with("Nothing joins 'Plate' and 'Arm' to")));
 }
 
 /// Two solids that are bonded, with a frame beside them: the joint works as without the frame.

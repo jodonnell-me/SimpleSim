@@ -226,6 +226,11 @@ numbers per part, joint and connector, the areas where the stress is not reliabl
 which are in `FeMesh.notes` too. With different materials `RunResults` has a strength for the
 whole study only when all parts share it; each `PartResult` has its own. Fingerprints of
 one-part studies without connectors are those of 0.9.3.
+A `JointResult` gives what its sides are on (`items`, parts or frames, and their `names`), the force
+on the first side and its moment about `point`, the joined `area` (faces) or `length` (edges, beams),
+and for sheets and beams the `distance` between the middles. Every joint with a sheet or beams has
+an `UnreliableArea`: `elements` are tetrahedra, `shells` elements of the shells. `AssemblyResults` is
+there too for a single shell whose sheets are joined.
 
 ### Shells and beams (file version 12)
 Code: `simplesim_core::shell`, `beams`, `cross_section`; joints in `assembly`. Everything here is
@@ -233,11 +238,12 @@ left out of the file while it is at its start value, so a project of solids is s
 studies keep their inputs fingerprint, exactly as before. 3D only: a 2D study, and split lines on
 a shell, are refused whichever comes second.
 
-**What runs:** any mix of solids, shells and frames in one 3D study, each held by its own fixtures.
-Joints and connectors on shells and beams are refused before the mesh is made
-(`assembly::run_problems`), and the search for joints looks at solids only, until #366 and #368 add
-them. Refused too: parts that touch a shell or a frame (they would not be joined), a material that is
-stiffer in one direction on a shell or a frame, and adaptive meshing with either (#369).
+**What runs:** any mix of solids, shells and frames in one 3D study, held by fixtures and joined by
+joints. Things that touch without a joint, or whose joint is switched off, are calculated as not
+joined: a note names them, and one that nothing holds stops the run. Refused before the mesh is
+made (`assembly::run_problems`) are connectors on shells until #368, a material that is stiffer in
+one direction on a shell or a frame, and adaptive meshing with either (#369); and by the solver
+beams that touch a solid (they cannot be joined yet).
 
 **Shells.** `Part.shell` is absent for a solid:
 ```
@@ -324,6 +330,24 @@ along which edges and beams touch and the `distance` between what is calculated 
 gives them in `FoundJoints.sheets`, they are found again by their picks (the same parts and kinds of
 pick, at least one pick in common on each side), so a joint that was switched off stays off, and
 they are named after them ("Bracket: edge 7 – face 3").
+
+*How they are found* (`simplesim_mesh::sheet_joints`): the search compares the **material**, not the
+middles that are calculated. A sheet reaches as far as the solid it was picked on is thick, or the
+typed thickness; two surfaces that are drawn touching count too. Found are edges on faces (T), edges
+on edges (corner, butt), faces on faces (lap), edges and faces on solids, beams along a sheet, their
+ends on one, and two sheets of one part that touch although they share no edge. A study is searched as
+soon as it has several parts, a shell of several faces, or a shell and a frame, and again after a
+change of a thickness, a position, a cross-section or a place (`joints_key`). `SHEET_SEARCH` is the
+version of the search in that key: studies saved by a build that could not search sheets are
+searched once more. Not found: a face that touches itself, a fold that lies on another sheet, and a
+beam that goes through a sheet between its ends; two pieces that touch without a joint are named in
+the notes of the run.
+
+*How they are calculated* (`simplesim_solver`, `thin/joints.rs`, with the formulas): a stiff arm between
+the two middles that carries force and moment, for any two meshes. The joint holds the mean opening
+under each hat function of one side, so even forces pass exactly and the joint does not stiffen the
+sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
+end of a beam moves as the mean of the sheet under its cross-section, which it does not stiffen.
 **Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
 shell part (two sheets).
 
@@ -767,6 +791,7 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     rounding as large as the thinner wall.
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and
     `in_simple_mode`, the 10 % rule of `docs/UI.md`.
+  - `items[].highest_stress_elsewhere` is the highest stress away from joints and connectors.
   - `slenderness[]`: size against thickness of every sheet and length against height of every straight
     member, for the limits of #367.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run

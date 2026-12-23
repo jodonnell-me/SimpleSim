@@ -37,13 +37,16 @@ use std::collections::BTreeMap;
 use simplesim_core::assembly::{
     FoundJoint, FoundJoints, JointFacts, PartOverlap, default_gap_limit, joints_key, stale_studies,
 };
-use simplesim_core::{Command, CommandError, FaceId, Outcome, PartId, Project, StudyId, Target};
+use simplesim_core::{
+    Command, CommandError, FaceId, Outcome, Part, PartId, Project, Study, StudyId, Target,
+};
 
 use crate::MeshError;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
 use crate::import::read_logged;
 use crate::open_parts::{OpenPart, open_parts};
 use crate::session::Session;
+use crate::sheet_joints::{self, Search};
 
 /// Largest cosine between the outward normals of faces that look at each other (about 154°
 /// apart or more).
@@ -518,27 +521,54 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
     let (Some(key), Some(st)) = (joints_key(project, study), project.study(study)) else {
         return Ok(None);
     };
-    // Between solids only. The joints of shells and beams are #366; until then a run is refused
-    // where they touch something (`simplesim_solver`, module `thin::touching`).
     let mut parts = Vec::new();
-    for id in st.parts().into_iter().filter(|id| !project.is_shell(*id)) {
+    for id in st.parts() {
         parts.push(project.part(id).ok_or_else(|| {
             MeshError::Input(format!("A part of study '{}' is missing.", st.name))
         })?);
     }
-    if parts.len() < 2 {
-        return Ok(Some(FoundJoints {
+    let thin = simplesim_core::assembly::has_shells_or_beams(project, st);
+    let solids: Vec<&Part> = (parts.iter().copied())
+        .filter(|p| p.shell.is_none())
+        .collect();
+    if !thin {
+        return solid_joints(st, key, &solids, None).map(Some);
+    }
+    // The box around everything, as for solids, from facts that the parts carry.
+    let default = default_gap_limit(sheet_joints::diagonal(project, st));
+    let gap_limit = st.assembly.gap_limit.unwrap_or(default);
+    let mut found = if solids.len() < 2 {
+        FoundJoints {
             key,
-            gap_limit: st.assembly.gap_limit.unwrap_or(default_gap_limit(0.0)),
+            gap_limit,
             pairs: Vec::new(),
             sheets: Vec::new(),
             by_hand: Vec::new(),
             overlaps: Vec::new(),
-        }));
-    }
+        }
+    } else {
+        solid_joints(st, key, &solids, Some(default))?
+    };
+    // One mesh after the other: this asks for the CAD kernel itself.
+    let search = Search::new(project, st, gap_limit, default)?;
+    let (pairs, sheets) = search.found();
+    found.pairs.extend(pairs);
+    found.sheets = sheets;
+    found.by_hand.extend(search.by_hand());
+    Ok(Some(found))
+}
+
+/// The joints and overlaps between solids. `default`: the gap limit at the start, if it is not
+/// that of these solids alone.
+fn solid_joints(
+    st: &Study,
+    key: String,
+    parts: &[&Part],
+    default: Option<f64>,
+) -> Result<FoundJoints, MeshError> {
     read_logged(|s| {
         let mut bodies = Vec::with_capacity(parts.len());
-        for open in open_parts(s, &parts)? {
+        for open in open_parts(s, parts)? {
             bodies.push(read_body(s, open)?);
         }
         let mut all: Bounds = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -548,7 +578,7 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
                 all.1[k] = all.1[k].max(b.bounds.1[k]);
             }
         }
-        let default = default_gap_limit(diagonal(all));
+        let default = default.unwrap_or_else(|| default_gap_limit(diagonal(all)));
         let gap_limit = st.assembly.gap_limit.unwrap_or(default);
         let mut found = FoundJoints {
             key: key.clone(),
@@ -617,7 +647,7 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
                 }
             }
         }
-        Ok(Some(found))
+        Ok(found)
     })
 }
 

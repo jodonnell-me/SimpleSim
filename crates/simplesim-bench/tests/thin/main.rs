@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod frames;
+mod joints;
 mod loads;
 mod mixed;
 mod refused;
@@ -336,6 +337,11 @@ impl Model {
                 studies: vec![self.study],
             })[0],
         )
+    }
+
+    fn joints(&self) -> Vec<simplesim_core::assembly::Joint> {
+        let p = self.project();
+        p.study(self.study).unwrap().assembly.joints.clone()
     }
 
     fn try_run(&self) -> Result<RunResults, RunError> {

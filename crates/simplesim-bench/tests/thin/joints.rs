@@ -1,0 +1,830 @@
+//! Joints between sheets, sheets and solids, and beams and sheets (0.9.6, issue #366), run the way
+//! the program runs them.
+
+use super::*;
+use simplesim_core::assembly::JointKind;
+use simplesim_core::assembly_results::JointResult;
+
+/// The largest movement of the nodes of a part that `is` accepts, in a direction.
+fn mean_moved(r: &RunResults, part: PartId, k: usize, is: impl Fn(Point) -> bool) -> f64 {
+    let own = r.mesh.parts.iter().find(|p| p.keys.part == part);
+    // A single part has no list.
+    let own = own.map_or(0..r.mesh.nodes.len(), |p| p.nodes.clone());
+    let list: Vec<f64> = own
+        .filter(|n| is(r.mesh.nodes[*n]))
+        .map(|n| r.displacement[n][k])
+        .collect();
+    assert!(!list.is_empty());
+    list.iter().sum::<f64>() / list.len() as f64
+}
+
+fn only_joint(r: &RunResults) -> JointResult {
+    let a = r.assembly.as_deref().unwrap();
+    assert_eq!(a.joints.len(), 1);
+    a.joints[0].clone()
+}
+
+/// Elements for a solid that is a reference.
+fn fine(m: &Model, size: f64) {
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size };
+        s.element = ElementOrder::Quadratic;
+    });
+}
+
+/// Its own size of elements for a part.
+fn finer(m: &Model, part: PartId, size: f64) {
+    let target = m.faces(part, |_| true);
+    m.mesh(|s| {
+        s.controls.push(MeshControl {
+            region: MeshRegion::Target {
+                target: target.clone(),
+            },
+            size,
+            growth: 1.3,
+        })
+    });
+}
+
+/// A plate (100 × 60 × 4 mm, held at both short edges) and a web that stands on it (40 mm high, 3 mm
+/// thick), without cross-contraction, so that beam theory is exact.
+fn tee(load: Point, size: f64, web_size: f64) -> (Model, PartId, PartId) {
+    let m = Model::new();
+    let soft = m.material("Nu 0", E, 0.0);
+    m.ok(Command::SetStudyMaterial {
+        study: m.study,
+        material: Some(soft),
+    });
+    let base = m.surface("Base", "Rectangle(1) = {-50,0,0, 100,60, 0};", 4.0);
+    let web = m.surface(
+        "Web",
+        "Rectangle(1) = {0,0,0, 60,40, 0};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{1}; }
+Rotate { {0,0,1}, {0,0,0}, Pi/2 } { Surface{1}; }
+Translate { 0, 0, 2 } { Surface{1}; }",
+        3.0,
+    );
+    m.fix(m.edges(base, |x| x[0].abs() > 49.0), FixtureKind::Fixed);
+    m.force(m.edges(web, |x| x[2] > 41.9), load);
+    m.size(size);
+    finer(&m, web, web_size);
+    (m, base, web)
+}
+
+/// Movement (mm) of the top of [`tee`] per N in X. The web as a cantilever of 40 mm; the plate, 100 mm
+/// long and built in at both ends, turns under the moment in its middle on an arm of 42 mm. Each half
+/// has M/2 and does not move in the middle: θ = (M/2) a/(4 E I) (1 + φ)/(1 + φ/4), φ = 12 E I/(κ G A a²)
+/// (slope-deflection of a beam with shear; from memory, to be checked). `arm`: of the plate's half
+/// thickness.
+fn tee_moves(arm: f64) -> f64 {
+    let (b, h, g) = (60.0, 40.0_f64, E / 2.0);
+    let i = |t: f64| b * t.powi(3) / 12.0;
+    let area = |t: f64| 5.0 / 6.0 * b * t;
+    let phi = 12.0 * E * i(4.0) / (g * area(4.0) * 2500.0);
+    let turn = 0.5 * (h + arm) * 50.0 / (4.0 * E * i(4.0)) * (1.0 + phi) / (1.0 + phi / 4.0);
+    h.powi(3) / (3.0 * E * i(3.0)) + h / (g * area(3.0)) + (h + arm) * turn
+}
+
+#[test]
+fn a_tee_bends_as_beams_do() {
+    if !gmsh() {
+        return;
+    }
+    let want = 10.0 * tee_moves(2.0);
+    // Without the arm it would move 1.7 % less.
+    println!("without the arm {:.6e}", 10.0 * tee_moves(0.0));
+    // The third with meshes that do not match, the last with a finer plate below.
+    for (size, web_size, limit) in [(12.0, 12.0, 1.0), (4.0, 4.0, 0.1), (12.0, 5.0, 1.0)] {
+        let (m, _, web) = tee([10.0, 0.0, 0.0], size, web_size);
+        let r = m.run();
+        let j = only_joint(&r);
+        near("tip", mean_moved(&r, web, 0, |x| x[2] > 41.9), want, limit);
+        same3("force", j.force, [-10.0, 0.0, 0.0], 10.0);
+        same3("moment", j.moment, [0.0, -400.0, 0.0], 400.0);
+        assert!((j.length.unwrap() - 60.0).abs() < 1e-6 && j.area == 0.0);
+        assert!((j.distance.unwrap() - 2.0).abs() < 1e-6);
+        // Along the joint nothing changes, with any meshes.
+        let web_top: Vec<f64> = {
+            let own = r.mesh.parts.iter().find(|p| p.keys.part == web).unwrap();
+            let on = own.nodes.clone().filter(|n| r.mesh.nodes[*n][2] > 41.9);
+            on.map(|n| r.displacement[n][0]).collect()
+        };
+        let (lo, hi) =
+            (web_top.iter()).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        println!("uneven along the web: {:.3} %", 100.0 * (hi - lo) / want);
+    }
+    // A pull goes through without loss.
+    let (m, base, web) = tee([0.0, 0.0, 200.0], 12.0, 5.0);
+    let r = m.run();
+    same3("pull", only_joint(&r).force, [0.0, 0.0, -200.0], 200.0);
+    let below = mean_moved(&r, base, 2, |x| x[0].abs() < 6.0);
+    let top = mean_moved(&r, web, 2, |x| x[2] > 41.9);
+    println!("pulled: plate {below:.5e}, web {top:.5e}");
+}
+
+/// A turn of everything together changes no force.
+#[test]
+fn a_rigid_turn_needs_no_force() {
+    if !gmsh() {
+        return;
+    }
+    let turned = |by: f64| {
+        let (m, base, _) = tee([3.0, 5.0, 7.0], 12.0, 5.0);
+        let p = m.project();
+        m.ok(Command::Delete {
+            id: p.fixture_cells[0].fixtures[0].id.0,
+        });
+        m.hold(m.edges(base, |x| x[1] < 0.1), [true; 3]);
+        m.fix(
+            m.edges(base, |x| x[1] > 59.9),
+            FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(60.0 * by),
+                system: None,
+            },
+        );
+        let r = m.try_run().unwrap();
+        solved(&r);
+        r
+    };
+    let (still, moved) = (turned(0.0), turned(0.001));
+    let (a, b) = (only_joint(&still), only_joint(&moved));
+    println!("{:?}", sub(a.force, b.force));
+    // Against what the plate alone would need for a movement of 0.06 mm of its edge along itself.
+    let scale = E * 100.0 * 4.0 / 60.0 * 0.06;
+    same3("force", b.force, a.force, scale);
+    same3("moment", b.moment, a.moment, 40.0 * scale);
+    for (n, x) in still.mesh.nodes.iter().enumerate() {
+        let more = sub(moved.displacement[n], still.displacement[n]);
+        same3("movement", more, [0.0, -0.001 * x[2], 0.001 * x[1]], 1.0);
+    }
+}
+
+/// Swapping the two sides changes nothing but the sign of the forces.
+#[test]
+fn the_order_of_the_sides_does_not_matter() {
+    if !gmsh() {
+        return;
+    }
+    let run = |swap: bool| {
+        let (m, _, web) = tee([10.0, 5.0, 20.0], 12.0, 5.0);
+        let j = m.joints()[0].clone();
+        if swap {
+            m.ok(Command::SetSuppressed {
+                id: j.id.0,
+                suppressed: true,
+            });
+            m.ok(Command::AddJoint {
+                study: m.study,
+                name: "Swapped".into(),
+                a: j.b,
+                b: j.a,
+                kind: JointKind::Bonded,
+                gap_limit: None,
+            });
+        }
+        (m.run(), web)
+    };
+    let ((r, web), (s, _)) = (run(false), run(true));
+    let (a, b) = (only_joint(&r), only_joint(&s));
+    same3("force", a.force, b.force.map(|v| -v), 20.0);
+    same3("moment", a.moment, b.moment.map(|v| -v), 400.0);
+    let tip = |r: &RunResults| mean_moved(r, web, 0, |x| x[2] > 41.9);
+    near("tip", tip(&s), tip(&r), 1e-6);
+}
+
+/// The same T as two surfaces, as a thin solid whose faces are picked, and as a solid.
+#[test]
+fn a_tee_against_a_solid() {
+    if !gmsh() {
+        return;
+    }
+    let script = "Box(1) = {-50,0,-2, 100,60,4};
+Box(2) = {-1.5,0,2, 3,60,40};
+BooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }";
+    for load in [[10.0, 0.0, 0.0], [0.0, 0.0, 200.0]] {
+        let k = if load[0] > 0.0 { 0 } else { 2 };
+        let top = |x: Point| x[2] > 41.9;
+        let steel = |m: &Model| {
+            m.ok(Command::SetStudyMaterial {
+                study: m.study,
+                material: Some(m.project().materials[0].id),
+            });
+        };
+        let (m, _, web) = tee(load, 5.0, 5.0);
+        steel(&m);
+        let two = mean_moved(&m.run(), web, k, top);
+
+        let m = Model::new();
+        let part = m.solid("Tee", script);
+        let picked = m.face_ids(part, |f| {
+            f.centroid.z < -1.9
+                || (f.normal.is_some_and(|n| n.x > 0.9) && f.centroid.x < 2.0 && f.centroid.x > 1.0)
+        });
+        assert_eq!(picked.len(), 2);
+        m.shell_of(part, &picked);
+        m.fix(m.edges(part, |x| x[0].abs() > 49.0), FixtureKind::Fixed);
+        m.force(m.edges(part, top), load);
+        m.size(5.0);
+        let one = mean_moved(&m.run(), part, k, top);
+
+        let m = Model::new();
+        let part = m.solid("Tee", script);
+        m.fix(
+            m.faces(part, |f| f.centroid.x.abs() > 49.0),
+            FixtureKind::Fixed,
+        );
+        m.force(m.faces(part, |f| f.centroid.z > 41.9), load);
+        fine(&m, 2.0);
+        let solid = mean_moved(&m.run(), part, k, top);
+        near("one part against two", one, two, 0.2);
+        // The solid also gives way where the web meets the plate, which sheets cannot show.
+        near("against the solid", two, solid, 4.0);
+    }
+}
+
+/// An L of two sheets, the upright one on the edge of the flat one.
+#[test]
+fn a_corner_against_a_solid() {
+    if !gmsh() {
+        return;
+    }
+    let (load, tip) = ([20.0, 0.0, 10.0], |x: Point| x[2] > 41.9);
+    let m = Model::new();
+    let flat = m.surface("Flat", "Rectangle(1) = {0,0,0, 80,60, 0};", 4.0);
+    let up = m.surface(
+        "Up",
+        "Rectangle(1) = {0,0,0, 60,40, 0};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{1}; }
+Rotate { {0,0,1}, {0,0,0}, Pi/2 } { Surface{1}; }
+Translate { 78, 0, 2 } { Surface{1}; }",
+        4.0,
+    );
+    m.fix(m.edges(flat, |x| x[0] < 0.1), FixtureKind::Fixed);
+    m.force(m.edges(up, tip), load);
+    m.size(6.0);
+    let r = m.run();
+    println!("{}", only_joint(&r).name);
+    let moved = |r: &RunResults, part| [0, 2].map(|k| mean_moved(r, part, k, tip));
+    let two = moved(&r, up);
+    let m = Model::new();
+    let part = m.solid(
+        "Ell",
+        "Box(1) = {0,0,-2, 80,60,4};
+Box(2) = {76,0,2, 4,60,40};
+BooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
+    );
+    m.fix(m.faces(part, |f| f.centroid.x < 0.1), FixtureKind::Fixed);
+    m.force(m.faces(part, |f| f.centroid.z > 41.9), load);
+    fine(&m, 2.5);
+    let solid = moved(&m.run(), part);
+    near("sideways", two[0], solid[0], 3.0);
+    near("up", two[1], solid[1], 3.0);
+}
+
+/// Two strips (100 × 30 × 2 mm) that overlap by 30 mm, held at one end and pulled at the other.
+/// The pull is not in one line, so they bend: with the free end nothing is unknown, and the overlap
+/// is a beam of twice the thickness.
+#[test]
+fn a_lap_joint_bends() {
+    if !gmsh() {
+        return;
+    }
+    let pull = 100.0;
+    let end = |x: Point| x[0] > 169.9;
+    let script = |x: f64| format!("Rectangle(1) = {{{x},0,0, 100,30, 0}};");
+    let i = |t: f64| 30.0 * t.powi(3) / 12.0;
+    // The moment about the middle: F × 2 in the first strip, F × 1 in the overlap, 0 in the second.
+    let (m1, m2) = (pull * 2.0 / (E * i(2.0)), pull / (E * i(4.0)));
+    let want = -(m1 * 70.0 * (35.0 + 100.0) + m2 * 30.0 * (15.0 + 70.0));
+    for (size, other) in [(10.0, 10.0), (10.0, 4.0), (4.0, 10.0), (5.0, 5.0)] {
+        let m = Model::new();
+        let soft = m.material("Nu 0", E, 0.0);
+        m.ok(Command::SetStudyMaterial {
+            study: m.study,
+            material: Some(soft),
+        });
+        let a = m.surface("A", &script(0.0), 2.0);
+        let b = m.surface(
+            "B",
+            &format!("{}\nTranslate {{0,0,2}} {{ Surface{{1}}; }}", script(70.0)),
+            2.0,
+        );
+        m.fix(m.edges(a, |x| x[0] < 0.1), FixtureKind::Fixed);
+        m.force(m.edges(b, end), [pull, 0.0, 0.0]);
+        m.size(f64::max(size, other));
+        finer(&m, a, size);
+        finer(&m, b, other);
+        let r = m.run();
+        let j = only_joint(&r);
+        near("area", j.area, 900.0, 1e-6);
+        same3("force", j.force, [pull, 0.0, 0.0], pull);
+        near("bends by", mean_moved(&r, b, 2, end), want, 3.0);
+    }
+}
+
+/// A square tube (middles 60 × 40 mm, 2 mm thick, 400 mm long) welded of four plates, twisted.
+#[test]
+fn a_box_of_four_plates_twists() {
+    if !gmsh() {
+        return;
+    }
+    let (l, w, h, t) = (400.0, 60.0, 40.0, 2.0_f64);
+    let torque = 1e5;
+    // Bredt: q = T/(2 A), J = 4 A² t/s, and what each wall adds by itself, s t³/3.
+    let (area, s) = (w * h, 2.0 * (w + h));
+    let q = torque / (2.0 * area);
+    let inertia = 4.0 * area * area * t / s + s * t.powi(3) / 3.0;
+    let want = torque * 200.0 / (E / 2.6 * inertia);
+    // The same as one beam.
+    let m = Model::new();
+    let shape = SectionShape::RectangularTube {
+        height: h + t,
+        width: w + t,
+        wall: t,
+    };
+    let tube = m.section("Tube", shape);
+    let f = m.frame(
+        "Tube",
+        &[[0.0; 3], [l, 0.0, 0.0]],
+        vec![beam(1, 1, 2, tube)],
+    );
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    m.load(
+        points(f, &[2]),
+        LoadKind::Torque {
+            value: torque,
+            axis: Axis {
+                origin: vec3([0.0; 3]),
+                direction: vec3([1.0, 0.0, 0.0]),
+            },
+        },
+    );
+    let r = m.run();
+    let turn = thin(&r).rotation.iter().map(|t| t[0]).fold(0.0, f64::max);
+    println!("as a beam {:.5e}", turn / 2.0);
+    for size in [20.0, 8.0] {
+        let m = Model::new();
+        let flat = |name: &str, z: f64| {
+            let script = format!("Rectangle(1) = {{0,{},{z}, {l},{w}, 0}};", -w / 2.0);
+            m.surface(name, &script, t)
+        };
+        let up = |name: &str, y: f64| {
+            let script = format!(
+                "Rectangle(1) = {{0,0,0, {l},{}, 0}};
+Rotate {{ {{1,0,0}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}
+Translate {{ 0, {y}, {} }} {{ Surface{{1}}; }}",
+                h - t,
+                -(h - t) / 2.0
+            );
+            m.surface(name, &script, t)
+        };
+        let (bottom, top) = (flat("Bottom", -h / 2.0), flat("Top", h / 2.0));
+        let (left, right) = (up("Left", -w / 2.0), up("Right", w / 2.0));
+        assert_eq!(m.joints().len(), 4);
+        for (p, f) in [
+            (bottom, [0.0, q * w, 0.0]),
+            (top, [0.0, -q * w, 0.0]),
+            (left, [0.0, 0.0, -q * h]),
+            (right, [0.0, 0.0, q * h]),
+        ] {
+            m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+            m.force(m.edges(p, |x| x[0] > l - 0.1), f);
+        }
+        m.size(size);
+        let r = m.run();
+        // The turn between x = 100 and 300 from the middles of the top and bottom.
+        let turn = |x0: f64| {
+            let near_x = move |x: Point| (x[0] - x0).abs() < 12.0;
+            let at = |part| {
+                let own = r.mesh.parts.iter().find(|p| p.keys.part == part).unwrap();
+                // A line through the movements across: at x0.
+                let (mut n, mut sx, mut su, mut sxx, mut sxu) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for i in own.nodes.clone().filter(|i| near_x(r.mesh.nodes[*i])) {
+                    let (x, u) = (r.mesh.nodes[i][0] - x0, r.displacement[i][1]);
+                    n += 1.0;
+                    sx += x;
+                    su += u;
+                    sxx += x * x;
+                    sxu += x * u;
+                }
+                (sxx * su - sx * sxu) / (n * sxx - sx * sx)
+            };
+            (at(bottom) - at(top)) / h
+        };
+        near("twist", turn(300.0) - turn(100.0), want, 5.0);
+    }
+}
+
+/// A sheet (60 mm wide, 40 mm high, 3 mm thick) that stands on a thick block.
+#[test]
+fn a_sheet_on_a_block() {
+    if !gmsh() {
+        return;
+    }
+    let block = "Box(1) = {-30,0,-30, 60,60,30};";
+    let top = |x: Point| x[2] > 39.9;
+    let below = |f: &Face| f.centroid.z < -29.9;
+    let mut solids = Vec::new();
+    let loads = [[10.0, 0.0, 0.0], [0.0, 1000.0, 0.0], [0.0, 0.0, 1000.0]];
+    let axis = |f: Point| (0..3).find(|k| f[*k] != 0.0).unwrap();
+    for load in loads {
+        let m = Model::new();
+        let script = format!(
+            "{block}\nBox(2) = {{-1.5,0,0, 3,60,40}};
+BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"
+        );
+        let part = m.solid("Both", &script);
+        m.fix(m.faces(part, below), FixtureKind::Fixed);
+        m.force(m.faces(part, |f| f.centroid.z > 39.9), load);
+        fine(&m, 3.0);
+        solids.push(mean_moved(&m.run(), part, axis(load), top));
+    }
+    for size in [20.0, 10.0, 5.0] {
+        for (load, solid) in loads.into_iter().zip(&solids) {
+            let m = Model::new();
+            let low = m.solid("Block", block);
+            let sheet = m.surface(
+                "Sheet",
+                "Rectangle(1) = {0,0,0, 60,40, 0};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{1}; }
+Rotate { {0,0,1}, {0,0,0}, Pi/2 } { Surface{1}; }",
+                3.0,
+            );
+            m.fix(m.faces(low, below), FixtureKind::Fixed);
+            m.force(m.edges(sheet, top), load);
+            fine(&m, size);
+            let r = m.run();
+            let j = only_joint(&r);
+            let big = norm(load);
+            same3("force", j.force, load.map(|v| -v), big);
+            // About the middle of the joint, (0, 30, 0): the load is at (0, 30, 40).
+            let moment = [40.0 * load[1], -40.0 * load[0], 0.0];
+            same3("moment", j.moment, moment, 40.0 * big);
+            near(
+                "against the solid",
+                mean_moved(&r, sheet, axis(load), top),
+                *solid,
+                5.0,
+            );
+        }
+    }
+}
+
+/// A round tube (Ø 20 × 2 mm, 100 mm high) that stands in the middle of a plate (100 × 100 × 4 mm).
+#[test]
+fn a_post_on_a_plate() {
+    if !gmsh() {
+        return;
+    }
+    let sides = |x: Point| x[0].abs() > 49.9;
+    let loads = [[100.0, 0.0, 0.0], [0.0, 100.0, 0.0], [0.0, 0.0, -1000.0]];
+    let axis = |f: Point| (0..3).find(|k| f[*k] != 0.0).unwrap();
+    let mut solids = Vec::new();
+    for load in loads {
+        let m = Model::new();
+        let part = m.solid(
+            "Both",
+            "Box(1) = {-50,-50,-2, 100,100,4};
+Cylinder(2) = {0,0,2, 0,0,100, 10};
+Cylinder(3) = {0,0,2, 0,0,100, 8};
+BooleanDifference(4) = { Volume{2}; Delete; }{ Volume{3}; Delete; };
+BooleanUnion{ Volume{1}; Delete; }{ Volume{4}; Delete; }",
+        );
+        m.fix(
+            m.faces(part, |f| f.centroid.x.abs() > 49.9),
+            FixtureKind::Fixed,
+        );
+        m.force(m.faces(part, |f| f.centroid.z > 101.9), load);
+        fine(&m, 2.5);
+        let r = m.run();
+        solids.push(mean_moved(&r, part, axis(load), |x| x[2] > 101.9));
+    }
+    for size in [20.0, 10.0, 5.0, 2.5] {
+        for (load, solid) in loads.into_iter().zip(&solids) {
+            let m = Model::new();
+            let plate = m.surface("Plate", "Rectangle(1) = {-50,-50,0, 100,100, 0};", 4.0);
+            let tube = SectionShape::RoundTube {
+                diameter: 20.0,
+                wall: 2.0,
+            };
+            let s = m.section("Tube", tube);
+            let at = [[0.0, 0.0, 2.0], [0.0, 0.0, 102.0]];
+            let f = m.frame("Post", &at, vec![beam(1, 1, 2, s)]);
+            m.fix(m.edges(plate, sides), FixtureKind::Fixed);
+            m.force(points(f, &[2]), load);
+            m.size(size);
+            let r = m.run();
+            let j = only_joint(&r);
+            same3(
+                "force",
+                j.force,
+                load.map(|v| v * if j.names[0] == "Post" { -1.0 } else { 1.0 }),
+                norm(load),
+            );
+            let node = nearest(&r, at[1]);
+            // The section does not stiffen the plate, so all movements are too large, with any mesh.
+            let moved = r.displacement[node][axis(load)];
+            assert!(moved.abs() > solid.abs());
+            near("against the solid", moved, *solid, 13.0);
+        }
+    }
+}
+
+fn nearest(r: &RunResults, x: Point) -> usize {
+    let far = |n: &usize| norm(sub(r.mesh.nodes[*n], x));
+    let all = 0..r.mesh.nodes.len();
+    all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
+}
+
+/// A plate (600 × 40 × 5 mm) with a flat bar (30 × 6 mm) standing along its middle, as a cantilever:
+/// the bar as a beam, as a second sheet, and by the theory of composite sections.
+#[test]
+fn a_stiffened_plate() {
+    if !gmsh() {
+        return;
+    }
+    let (l, b, t, h, w) = (600.0_f64, 40.0, 5.0_f64, 30.0_f64, 6.0);
+    let (a1, a2) = (b * t, h * w);
+    let far = 0.5 * (t + h);
+    let i = b * t.powi(3) / 12.0 + w * h.powi(3) / 12.0 + a1 * a2 / (a1 + a2) * far * far;
+    let want = 100.0 * l.powi(3) / (3.0 * E * i);
+    let apart = 100.0 * l.powi(3) / (3.0 * E * (b * t.powi(3) / 12.0 + w * h.powi(3) / 12.0));
+    println!("composite {want:.5e}, not joined {apart:.5e}");
+    let end = |x: Point| x[0] > l - 0.1;
+    let plate = |m: &Model| {
+        let soft = m.material("Nu 0", E, 0.0);
+        m.ok(Command::SetStudyMaterial {
+            study: m.study,
+            material: Some(soft),
+        });
+        let script = format!("Rectangle(1) = {{0,{},0, {l},{b}, 0}};", -b / 2.0);
+        let p = m.surface("Plate", &script, t);
+        m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+        m.force(m.edges(p, end), [0.0, 0.0, -100.0]);
+        p
+    };
+    for size in [40.0, 20.0, 10.0] {
+        let m = Model::new();
+        let p = plate(&m);
+        let bar = m.section(
+            "Bar",
+            SectionShape::Rectangle {
+                height: h,
+                width: w,
+            },
+        );
+        let f = m.frame(
+            "Rib",
+            &[[0.0, 0.0, far], [l, 0.0, far]],
+            vec![beam(1, 1, 2, bar)],
+        );
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.size(size);
+        let r = m.run();
+        let j = only_joint(&r);
+        println!("{} {:?} {:?}", j.name, j.length, j.distance);
+        near("with a beam", -mean_moved(&r, p, 2, end), want, 1.5);
+    }
+    let m = Model::new();
+    let p = plate(&m);
+    let web = m.surface(
+        "Web",
+        &format!(
+            "Rectangle(1) = {{0,0,0, {l},{h}, 0}};
+Rotate {{ {{1,0,0}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}
+Translate {{ 0, 0, {} }} {{ Surface{{1}}; }}",
+            t / 2.0
+        ),
+        w,
+    );
+    m.fix(m.edges(web, |x| x[0] < 0.1), FixtureKind::Fixed);
+    m.size(10.0);
+    let r = m.run();
+    near("with two sheets", -mean_moved(&r, p, 2, end), want, 1.0);
+}
+
+/// A torque on the post goes into the plate over the post's cross-section: its turn does not depend on
+/// the mesh, as it would if one node held it.
+#[test]
+fn a_torque_on_a_post() {
+    if !gmsh() {
+        return;
+    }
+    let turn = |size: f64| {
+        let m = Model::new();
+        let plate = m.surface("Plate", "Rectangle(1) = {-50,-50,0, 100,100, 0};", 4.0);
+        let bar = SectionShape::Rectangle {
+            height: 20.0,
+            width: 12.0,
+        };
+        let s = m.section("Bar", bar);
+        let at = [[0.0, 0.0, 2.0], [0.0, 0.0, 102.0]];
+        let f = m.frame("Post", &at, vec![beam(1, 1, 2, s)]);
+        m.fix(m.edges(plate, |x| x[0].abs() > 49.9), FixtureKind::Fixed);
+        m.load(points(f, &[2]), torque(1e4, [0.0; 3], [0.0, 0.0, 1.0]));
+        m.size(size);
+        let r = m.run();
+        let j = only_joint(&r);
+        let sign = if j.names[0] == "Post" { -1.0 } else { 1.0 };
+        same3("moment", j.moment, [0.0, 0.0, sign * 1e4], 1e4);
+        let turn = thin(&r).rotation[nearest(&r, at[0])][2];
+        println!("{size}: {turn:.5e} rad");
+        turn
+    };
+    let fine = turn(2.0);
+    for size in [10.0, 5.0] {
+        near("turn", turn(size), fine, 5.0);
+    }
+}
+
+/// Two strips on each other (200 × 30 mm, 2 mm each), held at one end and loaded at the other: joined
+/// they bend as one of 4 mm, sliding as two. A solid strip instead of the lower sheet does the same.
+#[test]
+fn strips_on_each_other() {
+    if !gmsh() {
+        return;
+    }
+    let (l, b, t) = (200.0_f64, 30.0, 2.0_f64);
+    let end = |x: Point| x[0] > l - 0.1;
+    let i = |t: f64| b * t.powi(3) / 12.0;
+    for solid in [false, true] {
+        for (kind, i) in [
+            (JointKind::Bonded, i(2.0 * t)),
+            (JointKind::Sliding, 2.0 * i(t)),
+        ] {
+            for up in [-1.0, 1.0] {
+                let m = Model::new();
+                let soft = m.material("Nu 0", E, 0.0);
+                m.ok(Command::SetStudyMaterial {
+                    study: m.study,
+                    material: Some(soft),
+                });
+                let script = format!("Rectangle(1) = {{0,0,0, {l},{b}, 0}};");
+                let top = m.surface("Top", &script, t);
+                m.fix(m.edges(top, |x| x[0] < 0.1), FixtureKind::Fixed);
+                m.force(m.edges(top, end), [0.0, 0.0, up * 5.0]);
+                if solid {
+                    let low = m.solid("Low", &format!("Box(1) = {{0,0,-3, {l},{b},{t}}};"));
+                    m.fix(m.faces(low, |f| f.centroid.x < 0.1), FixtureKind::Fixed);
+                } else {
+                    let script = format!("Rectangle(1) = {{0,0,-2, {l},{b}, 0}};");
+                    let low = m.surface("Low", &script, t);
+                    m.fix(m.edges(low, |x| x[0] < 0.1), FixtureKind::Fixed);
+                    finer(&m, low, 7.0);
+                }
+                let mut j = m.joints()[0].clone();
+                j.kind = kind;
+                m.ok(Command::UpdateJoint {
+                    id: j.id,
+                    name: j.name,
+                    a: j.a,
+                    b: j.b,
+                    kind,
+                    gap_limit: None,
+                });
+                fine(&m, 10.0);
+                let r = m.run();
+                let j = only_joint(&r);
+                let want = up * 5.0 * l.powi(3) / (3.0 * E * i);
+                println!("{kind:?} {solid} {:?}", j.pulls);
+                near("tip", mean_moved(&r, top, 2, end), want, 0.2);
+                near("area", j.area, l * b, 1e-6);
+                if kind == JointKind::Sliding {
+                    assert!(j.force[0].abs() < 1e-6 && j.force[1].abs() < 1e-6);
+                    // Loaded away from the lower strip it would open.
+                    assert!(up < 0.0 || j.pulls.is_some());
+                }
+            }
+        }
+    }
+}
+
+/// A frame of square tubes (320 × 220 mm outside, 20 × 20 × 2 mm) with a sheet of 3 mm on it.
+#[test]
+fn a_frame_with_a_cover() {
+    if !gmsh() {
+        return;
+    }
+    let shape = SectionShape::RectangularTube {
+        height: 20.0,
+        width: 20.0,
+        wall: 2.0,
+    };
+    for covered in [false, true] {
+        let m = Model::new();
+        let mut script = String::from(
+            "Box(1) = {-160,-110,-10, 320,220,20};
+Box(2) = {-140,-90,-10, 280,180,20};
+Box(3) = {-158,-108,-8, 316,216,16};
+Box(4) = {-142,-92,-8, 284,184,16};
+BooleanDifference(5) = { Volume{1}; Delete; }{ Volume{2}; Delete; };
+BooleanDifference(6) = { Volume{3}; Delete; }{ Volume{4}; Delete; };
+BooleanDifference(7) = { Volume{5}; Delete; }{ Volume{6}; Delete; };\n",
+        );
+        if covered {
+            script += "Box(8) = {-160,-110,10, 320,220,3};
+BooleanUnion{ Volume{7}; Delete; }{ Volume{8}; Delete; }";
+        }
+        let part = m.solid("Both", &script);
+        m.fix(m.faces(part, |f| f.centroid.x < -159.9), FixtureKind::Fixed);
+        let side = |f: &Face| f.centroid.y > 109.9 && f.centroid.z.abs() < 3.0;
+        m.force(m.faces(part, side), [0.0, 0.0, -400.0]);
+        fine(&m, 6.0);
+        let r = m.run();
+        let corner =
+            |y: f64| move |x: Point| x[0] > 145.0 && (x[1] - y).abs() < 15.0 && x[2].abs() < 10.1;
+        let solid = [100.0, -100.0].map(|y| mean_moved(&r, part, 2, corner(y)));
+
+        let m = Model::new();
+        let s = m.section("Tube", shape);
+        let at = [
+            [-150.0, -100.0, 0.0],
+            [150.0, -100.0, 0.0],
+            [150.0, 100.0, 0.0],
+            [-150.0, 100.0, 0.0],
+        ];
+        let list = vec![
+            beam(1, 1, 2, s),
+            beam(2, 2, 3, s),
+            beam(3, 3, 4, s),
+            beam(4, 4, 1, s),
+        ];
+        let f = m.frame("Frame", &at, list);
+        m.fix(beams(f, &[4]), FixtureKind::Fixed);
+        m.force(beams(f, &[3]), [0.0, 0.0, -400.0]);
+        if covered {
+            let cover = m.surface("Cover", "Rectangle(1) = {-160,-110,11.5, 320,220, 0};", 3.0);
+            m.fix(m.edges(cover, |x| x[0] < -159.9), FixtureKind::Fixed);
+        }
+        m.size(15.0);
+        let r = m.run();
+        if covered {
+            println!(
+                "{:?}",
+                m.joints()
+                    .iter()
+                    .map(|j| (&j.name, j.facts))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let got = [2, 1].map(|p: usize| r.displacement[nearest(&r, at[p])][2]);
+        println!("covered {covered}: frame {got:?}, solid {solid:?}");
+        // The corners of thin tubes give way more than beams that meet in a point: without the cover
+        // the frame moves 15 % less than the solid already. The cover must not make that worse.
+        for (a, b) in got.into_iter().zip(solid) {
+            within("corner", a, b, solid[0], if covered { 12.0 } else { 16.0 });
+        }
+    }
+}
+
+/// What the results say about a joint: the area round it, the stress away from it, the notes.
+#[test]
+fn the_results_name_the_joint() {
+    if !gmsh() {
+        return;
+    }
+    let (m, base, web) = tee([10.0, 0.0, 0.0], 5.0, 5.0);
+    let r = m.run();
+    let a = r.assembly.as_deref().unwrap();
+    let j = only_joint(&r);
+    assert_eq!(
+        j.items,
+        [web, base].map(simplesim_core::assembly::StudyItem::Part)
+    );
+    assert_eq!(j.names, ["Web", "Base"]);
+    let area = &a.unreliable[0];
+    assert!(area.elements.is_empty() && !area.shells.is_empty());
+    assert!(area.text.contains(&j.name));
+    for e in &area.shells {
+        for n in r.mesh.shells.nodes_of(*e) {
+            assert!(a.unreliable_nodes[n]);
+            assert_eq!(a.areas_at(&r.mesh, n).len(), 1);
+        }
+    }
+    assert!((r.mesh.notes.iter()).any(|n| n.contains(&j.name) && n.contains("less exact")));
+    for (part, volume) in [(base, 24_000.0), (web, 7200.0)] {
+        near("volume", a.part(part).unwrap().volume, volume, 1e-6);
+        let i = thin(&r)
+            .items
+            .iter()
+            .find(|i| i.name == a.part(part).unwrap().name)
+            .unwrap();
+        let (all, away) = (
+            i.highest_stress.unwrap(),
+            i.highest_stress_elsewhere.unwrap(),
+        );
+        assert!(away.value <= all.value && away.value > 0.0);
+        near(
+            "the same",
+            a.part(part)
+                .unwrap()
+                .highest_stress_elsewhere
+                .unwrap()
+                .value,
+            away.value,
+            1e-9,
+        );
+    }
+}

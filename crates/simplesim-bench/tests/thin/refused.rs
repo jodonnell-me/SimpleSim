@@ -107,16 +107,32 @@ fn what_does_not_work_yet_is_said() {
     );
 }
 
-/// Joints of shells and beams come later. Until then nothing that touches runs as if it were joined.
+/// What touches gets a joint. With the joint switched off it is not joined: a note says so if it
+/// holds by itself, and the run stops if not.
 #[test]
-fn things_that_touch_are_not_joined_yet() {
+fn things_that_touch_without_a_joint() {
     if !gmsh() {
         return;
     }
-    let touch = "touch, but they are not joined";
+    let off = |m: &Model| {
+        let list = m.joints();
+        assert_eq!(list.len(), 1, "{list:?}");
+        m.ok(Command::SetSuppressed {
+            id: list[0].id.0,
+            suppressed: true,
+        });
+    };
+    let touch = "touch, but no joint holds them together";
+    let noted = |r: &RunResults, what: &str| {
+        assert!(
+            r.mesh.notes.iter().any(|n| n.contains(what)),
+            "{:?}",
+            r.mesh.notes
+        );
+    };
     // A plate that stands on another one: its edge is on the surface of the first, 1 mm above the
-    // middle. And the same with a gap of 0.5 mm, which runs.
-    for (z, touches) in [(1.0, true), (1.5, false)] {
+    // middle. And the same with a gap of 0.5 mm, which has no joint.
+    let web = |z: f64| {
         let (m, _) = plate();
         let script = format!(
             "Rectangle(1) = {{0,0,0, 60,40, 0}};
@@ -124,32 +140,45 @@ Rotate {{ {{1,0,0}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}
 Translate {{ 20, 50, {z} }} {{ Surface{{1}}; }}"
         );
         let web = m.surface("Web", &script, 2.0);
-        m.fix(m.edges(web, |x| x[2] > 40.0), FixtureKind::Fixed);
-        if touches {
-            says(&m, touch);
-        } else {
-            let r = m.run();
-            assert_eq!(thin(&r).shells.len(), 2);
-        }
-    }
+        (m, web)
+    };
+    let (m, w) = web(1.5);
+    assert!(m.joints().is_empty());
+    says(&m, "The part 'Web' is not held or joined");
+    m.fix(m.edges(w, |x| x[2] > 40.0), FixtureKind::Fixed);
+    let r = m.run();
+    assert_eq!(thin(&r).shells.len(), 2);
+    noted(&r, "Nothing joins 'Plate' and 'Web' to each other");
+    let (m, w) = web(1.0);
+    let r = m.run();
+    assert_eq!(r.assembly.as_deref().unwrap().joints.len(), 1);
+    assert!(!r.mesh.notes.iter().any(|n| n.contains("Nothing joins")));
+    off(&m);
+    says(&m, "The part 'Web' is not held or joined");
+    m.fix(m.edges(w, |x| x[2] > 40.0), FixtureKind::Fixed);
+    noted(&m.run(), touch);
     // Beside each other in one plane they do not touch.
     let (m, _) = plate();
     let next = m.surface("Next", "Rectangle(1) = {100.5,0,0, 50,100, 0};", 2.0);
     m.fix(m.edges(next, |x| x[0] > 150.0), FixtureKind::Fixed);
+    assert!(m.joints().is_empty());
     m.run();
     // The end of a beam on a sheet, and beams near it.
     let (m, _) = plate();
-    arm(&m, [[50.0, 50.0, 200.0], [50.0, 50.0, 0.5]]);
-    says(&m, touch);
+    arm(&m, [[50.0, 50.0, 200.0], [50.0, 50.0, 1.0]]);
+    m.run();
+    off(&m);
+    noted(&m.run(), touch);
     let (m, _) = plate();
     arm(&m, [[50.0, 50.0, 200.0], [50.0, 50.0, 4.0]]);
-    let r = m.run();
-    assert!((r.mesh.notes.iter()).any(|n| n.contains("closer to each other than half the size")));
-    // A sheet on a solid.
-    let (m, _) = plate();
-    let block = m.solid("Block", "Box(1) = {0,0,-31, 100,100,30};");
-    m.fix(m.faces(block, |f| f.centroid.z < -30.0), FixtureKind::Fixed);
-    says(&m, touch);
+    assert!(m.joints().is_empty());
+    noted(&m.run(), "closer to each other than half the size");
+    // A beam on a solid cannot be joined.
+    let m = Model::new();
+    let block = m.solid("Block", "Box(1) = {0,0,-30, 100,100,30};");
+    m.fix(m.faces(block, |f| f.centroid.z < -29.0), FixtureKind::Fixed);
+    arm(&m, [[50.0, 50.0, 200.0], [50.0, 50.0, 0.0]]);
+    says(&m, "beams cannot be joined to a solid yet");
     // Two sheets of one part: the web and the flange of a T, picked on the solid.
     let m = Model::new();
     let tee = m.solid(
@@ -164,9 +193,12 @@ BooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
     });
     assert_eq!(sides.len(), 2);
     m.shell_of(tee, &sides);
-    m.fix(m.edges(tee, |x| x[1].abs() < 1e-6), FixtureKind::Fixed);
+    let flange = m.edges(tee, |x| x[1].abs() < 1e-6 && x[2] < 1e-6);
+    m.fix(flange, FixtureKind::Fixed);
     m.force(m.edges(tee, |x| x[2] > 32.0), [10.0, 0.0, 0.0]);
-    says(&m, "'Tee (face");
+    m.run();
+    off(&m);
+    says(&m, "The part 'Tee (face");
 }
 
 /// Every piece must be held by itself.

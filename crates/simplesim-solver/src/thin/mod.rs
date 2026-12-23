@@ -27,9 +27,10 @@
 //!
 //! # What is refused
 //! * Materials that are stiffer in one direction.
-//! * Sheets, beams and solids that touch but are not joined ([`touching`]).
+//! * Beams that touch a solid ([`touching`]).
 
 mod frames;
+mod joints;
 mod relief;
 mod report;
 mod shells;
@@ -50,7 +51,8 @@ use simplesim_core::{Fixture, Load, Material, PartId, Project, Study, StudyItem,
 use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
-pub(crate) use report::{Sheets, report};
+pub(crate) use joints::SheetTie;
+pub(crate) use report::{Sheets, away_from_joints, report};
 
 /// No turning node.
 const NONE: usize = usize::MAX;
@@ -82,6 +84,8 @@ pub(crate) struct Thin<'a> {
     rods: Vec<frames::Rod>,
     /// For every node of the mesh whether a fixture stops its turns.
     turns_held: Vec<bool>,
+    /// Whether a joint holds the turns of a node of a frame.
+    turns_tied: Vec<bool>,
     /// Turns held because nothing resists them, by turning node; see `frames::free_turns`.
     idle: Vec<(usize, Point)>,
     /// What moves as one if nothing else holds it, beyond the parts of the mesh.
@@ -155,6 +159,7 @@ impl<'a> Thin<'a> {
             frames: Vec::new(),
             rods: Vec::new(),
             turns_held: Vec::new(),
+            turns_tied: Vec::new(),
             idle: Vec::new(),
             pieces: Pieces::default(),
             below: Vec::new(),
@@ -166,6 +171,7 @@ impl<'a> Thin<'a> {
         out.points = mesh.nodes.clone();
         out.turn_of = vec![NONE; n];
         out.turns_held = vec![false; n];
+        out.turns_tied = vec![false; n];
         out.add_shells(project, study)?;
         out.add_frames(project, study)?;
         let nodes = (mesh.shells.parts.iter().map(|p| p.nodes.clone()))
@@ -176,7 +182,6 @@ impl<'a> Thin<'a> {
         }
         out.reach = out.reaches();
         out.find_pieces(project);
-        out.side_by_side = touching::look(project, &out)?;
         Ok(out)
     }
 
@@ -192,6 +197,20 @@ impl<'a> Thin<'a> {
             Some(StudyItem::Frame(_)) => true,
             None => false,
         }
+    }
+
+    /// For the search for frames that fold: a joint holds this node of a frame, as if it were fixed.
+    pub fn held_by_joint(&self, node: usize) -> Option<crate::constraints::NodeFrame> {
+        let own = match node.checked_sub(self.points.len()) {
+            Some(i) => self.turning[i],
+            None => node,
+        };
+        (self.turns_tied.get(own).copied() == Some(true)).then_some(crate::constraints::NodeFrame {
+            t: AXES,
+            n_free: 0,
+            g: [0.0; 3],
+            owner: [None; 3],
+        })
     }
 
     /// The turning node of a node of a shell or beam.

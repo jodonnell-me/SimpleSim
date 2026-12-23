@@ -1667,34 +1667,20 @@ pub fn has_shells_or_beams(p: &Project, s: &Study) -> bool {
     !s.frames().is_empty() || s.parts().iter().any(|id| p.is_shell(*id))
 }
 
-/// Joints that hold and connectors on shells and beams: the solver cannot calculate them yet
-/// (#366, #368). Named one by one, so that none is left out without a word.
-fn thin_joints_not_yet(p: &Project, s: &Study) -> Vec<String> {
-    let thin = |t: &Target| match p.target_item(t) {
-        Some(StudyItem::Part(id)) => p.is_shell(id),
-        Some(StudyItem::Frame(_)) => true,
-        None => false,
-    };
-    let mut out = Vec::new();
-    for j in s.active_joints().filter(|j| j.holds()) {
-        if thin(&j.a) || thin(&j.b) {
-            out.push(format!(
-                "Joint '{}' is on a shell or beams, and this version cannot calculate such joints \
-                 yet. Switch it off, and hold each part and frame with fixtures of its own.",
-                j.name
-            ));
-        }
-    }
-    for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
-        if c.kind.targets().into_iter().any(thin) {
-            out.push(format!(
+/// Connectors on shells: the solver cannot calculate them yet (#368). Named one by one, so that
+/// none is left out without a word.
+fn thin_connectors_not_yet(p: &Project, s: &Study) -> Vec<String> {
+    let thin = |t: &Target| p.target_part(t).is_some_and(|id| p.is_shell(id));
+    (s.assembly.connectors.iter())
+        .filter(|c| !c.suppressed && c.kind.targets().into_iter().any(thin))
+        .map(|c| {
+            format!(
                 "Connector '{}' is on a part calculated as a shell, which does not work yet. \
                  Switch it off, or calculate the part as a solid.",
                 c.name
-            ));
-        }
-    }
-    out
+            )
+        })
+        .collect()
 }
 
 /// True when things in the study can touch, so that its joints must be searched for: several
@@ -1727,7 +1713,7 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
             out.extend(crate::beams::problems(f));
         }
         out.extend(crate::beams::lonely_points(p, s));
-        out.extend(thin_joints_not_yet(p, s));
+        out.extend(thin_connectors_not_yet(p, s));
     }
     for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
         for why in connector_problems(p, &c.kind) {
@@ -1784,6 +1770,10 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
 // ---------------------------------------------------------------------------------
 // The stamp of a search.
 
+/// The version of the search for joints of shells and beams. One more when it finds other joints
+/// than before, so that the joints of saved projects are found again.
+const SHEET_SEARCH: u32 = 1;
+
 /// Fingerprint of everything a search for joints depends on. `None` for a study in which
 /// nothing can touch (one solid, or beams only).
 pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
@@ -1801,6 +1791,9 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
         frames: Vec<(FrameId, FrameShape<'a>)>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         sheet_gaps: Vec<(&'a Target, &'a Target, f64)>,
+        /// [`SHEET_SEARCH`] in a study with shells or beams.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search: Option<u32>,
     }
     let s = p.study(study).filter(|s| has_joints(p, s))?;
     let mut parts: Vec<_> = s
@@ -1847,6 +1840,7 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
         .filter_map(|j| Some((&j.a, &j.b, j.gap_limit?)))
         .collect();
     let key = Key {
+        search: has_shells_or_beams(p, s).then_some(SHEET_SEARCH),
         shells,
         frames,
         sheet_gaps,

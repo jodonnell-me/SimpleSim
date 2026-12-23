@@ -402,6 +402,20 @@ pub(crate) struct Shell {
     follow: [Row; 2],
 }
 
+/// How a place of an element moves with its nodes: per direction x, y, z one number for each of their
+/// unknowns.
+#[derive(Debug, Clone)]
+pub(crate) struct Motion {
+    /// Where it is.
+    pub at: Point,
+    /// The unit normal of the sheet, or the direction of the beam.
+    pub normal: Point,
+    /// The movement.
+    pub moves: [Vec<f64>; 3],
+    /// The turn (rad).
+    pub turns: [Vec<f64>; 3],
+}
+
 impl Shell {
     /// The element on `nodes` with the unit or other-length `directions` at them; see the
     /// module notes for both.
@@ -1007,6 +1021,38 @@ impl Shell {
             }
         }
         Ok((row, normal))
+    }
+
+    /// How a place on the middle surface moves and turns with the nodes. The turn about the normal
+    /// is that of the sheet itself (ψ of the module notes) and not of the nodes, whose own turn about
+    /// it only a weak spring holds.
+    pub fn motion(&self, at: [f64; 2]) -> Result<Motion, ShellError> {
+        let p = shape(self.n, at);
+        let (turn, normal) = self.sheet_turn(at)?;
+        let count = self.unknowns();
+        let mut moves: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; count]);
+        let mut turns = moves.clone();
+        for c in 0..3 {
+            for i in 0..self.n {
+                moves[c][PER_NODE * i + c] = p.h[i];
+                for k in 0..3 {
+                    // θ − n (n·θ)
+                    let own = f64::from(u8::from(c == k)) - normal[c] * normal[k];
+                    turns[c][PER_NODE * i + 3 + k] = p.h[i] * own;
+                    turns[c][PER_NODE * i + k] = normal[c] * turn[PER_NODE * i + k];
+                }
+            }
+        }
+        // From the middle to the nodes, as for loads: both are the transpose of the same matrix.
+        for row in moves.iter_mut().chain(&mut turns) {
+            self.loads_to_nodes(row);
+        }
+        Ok(Motion {
+            at: self.position(&p, 0.0),
+            normal,
+            moves,
+            turns,
+        })
     }
 
     /// The stiffness in global axes, by rows, symmetric; the order of the unknowns is that of

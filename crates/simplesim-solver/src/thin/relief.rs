@@ -60,10 +60,11 @@ impl Thin<'_> {
     /// columns of M are the force and moment of the very same nodal loads for one unit of each. So
     /// the sum is in balance to round-off, whatever the elements make of a body force.
     pub fn inertia_relief(&mut self, study: &Study, f: &[f64]) -> Result<Relief, SolveError> {
-        if study.items().len() > 1 || self.pieces.names.len() > 1 {
+        // Whether everything is joined is checked by the caller.
+        if !self.mesh.tets.is_empty() {
             return Err(SolveError::NotSupported(format!(
-                "Inertia relief works with one shell or one frame whose pieces are all connected, \
-                 and study '{}' has more. Add fixtures, or put each in a study of its own.",
+                "Inertia relief does not work yet for solids together with shells or beams, and \
+                 study '{}' has both. Add fixtures, or put each in a study of its own.",
                 study.name
             )));
         }

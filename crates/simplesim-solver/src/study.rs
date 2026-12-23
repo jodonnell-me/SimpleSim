@@ -304,7 +304,8 @@ fn run_with(
     // Several parts or connectors: solved by `assembly`. Everything else goes the one-part
     // way, unchanged.
     let connectors = || s.assembly.connectors.iter().filter(|c| !c.suppressed);
-    let several = s.is_assembly() || connectors().next().is_some();
+    let joined = s.active_joints().any(|j| j.holds());
+    let several = s.is_assembly() || connectors().next().is_some() || thin && joined;
     let assembled = several || thin;
     if s.parts()
         .iter()
@@ -397,7 +398,10 @@ fn run_with(
         .flatten();
         let report =
             several.then(|| assembly_report::report(project, s, &mesh, &solved, estimate.as_ref()));
-        let thin = solved.thin.take();
+        let mut thin = solved.thin.take();
+        if let (Some(t), Some(r)) = (&mut thin, &report) {
+            crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);
+        }
         (
             solved.fields,
             estimate,

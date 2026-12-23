@@ -52,7 +52,7 @@ use crate::solve::{
 };
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
-use crate::thin::{self, Sheets, Thin};
+use crate::thin::{self, SheetTie, Sheets, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
 use simplesim_core::run::{FeMesh, MomentBalance, Point, RunControl, Stage, bounds_of, von_mises};
@@ -83,6 +83,18 @@ pub(crate) struct SolvedJoint<'a> {
     pub area: f64,
 }
 
+/// A joint with a sheet or beams on a side, as it is solved.
+pub(crate) struct SheetJoint<'a> {
+    pub joint: &'a Joint,
+    pub tie: SheetTie,
+    /// Force on side a (N).
+    pub force: Point,
+    /// Its moment about `tie.centre` (N·mm).
+    pub moment: Point,
+    /// See [`SheetTie::loads`].
+    pub loads: Vec<Vec<f64>>,
+}
+
 /// A rigid link, solved.
 pub(crate) struct SolvedLink<'a> {
     pub connector: &'a Connector,
@@ -97,6 +109,8 @@ pub(crate) struct SolvedLink<'a> {
 pub(crate) struct Solved<'a> {
     pub fields: SolvedFields,
     pub joints: Vec<SolvedJoint<'a>>,
+    /// The joints of sheets and beams.
+    pub sheet_joints: Vec<SheetJoint<'a>>,
     pub links: Vec<SolvedLink<'a>>,
     /// Springs, pins and bolts.
     pub connected: Vec<Connected<'a>>,
@@ -112,6 +126,7 @@ pub(crate) struct Solved<'a> {
 struct Ties<'a> {
     tm: TieMesh<'a>,
     ties: Vec<&'a Tie>,
+    sheet_ties: &'a [SheetJoint<'a>],
     place: &'a [usize],
     thin: &'a Thin<'a>,
     control: &'a RunControl,
@@ -122,6 +137,7 @@ impl MoreStiffness for Ties<'_> {
         self.ties
             .iter()
             .flat_map(|t| t.groups(&self.tm))
+            .chain(self.sheet_ties.iter().flat_map(|j| j.tie.groups()))
             .chain(self.thin.groups())
             .map(|g| g.into_iter().map(|n| self.place[n]).collect())
             .collect()
@@ -130,6 +146,12 @@ impl MoreStiffness for Ties<'_> {
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
         for t in &self.ties {
             t.matrices(&self.tm, &mut |nodes, k| {
+                let nodes: Vec<usize> = nodes.iter().map(|n| self.place[*n]).collect();
+                each(&nodes, k)
+            })?;
+        }
+        for j in self.sheet_ties {
+            j.tie.matrices(&mut |nodes, k| {
                 let nodes: Vec<usize> = nodes.iter().map(|n| self.place[*n]).collect();
                 each(&nodes, k)
             })?;
@@ -377,6 +399,33 @@ pub(crate) fn solve<'a>(
             cylinders,
         )?;
     }
+    // Joints of sheets and beams. Before the turns that nothing holds are looked for: a joint can.
+    let tm = TieMesh {
+        mesh,
+        conn: &conn,
+        nn,
+        edges,
+    };
+    let mut sheet_joints = Vec::new();
+    for joint in study.active_joints().filter(|j| j.holds()) {
+        if thin.is_empty() || !thin.joins(project, joint) {
+            continue;
+        }
+        let young = |id| {
+            let material = project.part_material(study, id);
+            material.map_or(f64::INFINITY, |(m, _)| m.youngs_modulus)
+        };
+        sheet_joints.push(SheetJoint {
+            joint,
+            tie: thin.sheet_tie(project, joint, gap_limit(study, joint, mesh), young, &tm)?,
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            loads: Vec::new(),
+        });
+    }
+    let ties_of = |j: &SheetJoint| j.tie.pieces(&part_of);
+    let joined = sheet_joints.iter().flat_map(ties_of).collect();
+    thin.look(project, &part_of, joined)?;
     thin.hold_idle_turns(&mut supports.cons)?;
     let active = || study.assembly.connectors.iter().filter(|c| !c.suppressed);
     let grounded = active().any(|c| c.kind.is_grounded());
@@ -429,12 +478,6 @@ pub(crate) fn solve<'a>(
     }
 
     // Joints: nodes that become one, and ties.
-    let tm = TieMesh {
-        mesh,
-        conn: &conn,
-        nn,
-        edges,
-    };
     let mut joints = tie_joints(project, study, &tm, &bodies)?;
     let mut merge = Merge::new(n_all);
     // Per joint with one mesh: its pairs of nodes.
@@ -589,6 +632,12 @@ pub(crate) fn solve<'a>(
             }
         }
     }
+    for (nodes_of, row) in sheet_joints.iter().flat_map(|j| j.tie.conditions()) {
+        moves.condition((nodes_of.iter().zip(row.chunks(3))).map(|(n, r)| {
+            let numbers = [r[0], r[1], r[2]];
+            (part_of[*n], nodes[*n], numbers, *n >= n_nodes)
+        }));
+    }
     for (_, [a, b], nodes) in &links {
         for n in nodes {
             moves.join(*a, *b, mesh.nodes[*n], &AXES, 1.0);
@@ -604,10 +653,19 @@ pub(crate) fn solve<'a>(
     {
         return Err(SolveError::FreeMotion(message));
     }
+    if free == FreeParts::InertiaRelief && !thin.is_empty() && !moves.free()?.is_empty() {
+        return Err(SolveError::NotSupported(format!(
+            "Inertia relief needs one connected thing, and the parts and beams of study '{}' are not \
+             all joined to each other. Join them, add fixtures, or put each in a study of its own.",
+            study.name
+        )));
+    }
     if free != FreeParts::SoftSprings {
         let by_node: Vec<Option<NodeFrame>> = match thin.is_empty() {
             true => Vec::new(),
-            false => place.iter().map(|p| frames[*p].clone()).collect(),
+            false => (place.iter().enumerate())
+                .map(|(n, p)| thin.held_by_joint(n).or_else(|| frames[*p].clone()))
+                .collect(),
         };
         thin.check_mechanisms(&by_node, control)?;
     }
@@ -652,6 +710,7 @@ pub(crate) fn solve<'a>(
     let ties = Ties {
         tm,
         ties: joints.iter().filter_map(|j| j.tie.as_ref()).collect(),
+        sheet_ties: &sheet_joints,
         place: &place,
         thin: &thin,
         control,
@@ -749,6 +808,9 @@ pub(crate) fn solve<'a>(
                     add_product(nodes, k, u, &mut v);
                     Ok(())
                 })?;
+            }
+            for j in ties.sheet_ties {
+                j.tie.forces(&thin, u, below, &mut v);
             }
             let (by_springs, _) = springs::spring_forces(&springs, u, 3 * n_all, 0);
             v.iter_mut().zip(&by_springs).for_each(|(v, s)| *v += s);
@@ -901,6 +963,11 @@ pub(crate) fn solve<'a>(
             add_product(nodes, k, &u, &mut left);
             Ok(())
         })?;
+    }
+
+    for j in &mut sheet_joints {
+        (j.force, j.moment) = j.tie.forces(&thin, &u, &thin.below, &mut left);
+        j.loads = j.tie.loads(&thin, &u, &thin.below);
     }
 
     // What is left at each node: the force on it that is not from its own elements, a tie,
@@ -1194,6 +1261,7 @@ pub(crate) fn solve<'a>(
     Ok(Solved {
         fields,
         joints,
+        sheet_joints,
         links: solved_links,
         connected,
         place,
@@ -1247,6 +1315,15 @@ fn matched<'m>(mesh: &'m FeMesh, joint: &Joint) -> impl Iterator<Item = &'m [[us
         .flat_map(|m| &m.triangles)
 }
 
+/// The gap that counts as touching for a joint (mm).
+fn gap_limit(study: &Study, joint: &Joint, mesh: &FeMesh) -> f64 {
+    let search = study.assembly.search.as_ref().map(|s| s.gap_limit);
+    (joint.gap_limit.or(study.assembly.gap_limit).or(search)).unwrap_or_else(|| {
+        let bounds = bounds_of(&mesh.nodes).unwrap_or(([0.0; 3], [1.0; 3]));
+        default_gap_limit(crate::surface::norm(sub(bounds.1, bounds.0)))
+    })
+}
+
 /// The joints that hold: with one mesh and Bonded as they are, all others tied.
 fn tie_joints<'a>(
     project: &'a Project,
@@ -1255,10 +1332,13 @@ fn tie_joints<'a>(
     bodies: &[Body],
 ) -> Result<Vec<SolvedJoint<'a>>, SolveError> {
     let mesh = tm.mesh;
-    let bounds = bounds_of(&mesh.nodes).unwrap_or(([0.0; 3], [1.0; 3]));
-    let diagonal = crate::surface::norm(sub(bounds.1, bounds.0));
     let mut out = Vec::new();
     for joint in study.active_joints().filter(|j| j.holds()) {
+        // Those of sheets and beams are `thin`'s.
+        let of_solid = |t: &Target| project.target_part(t).is_some_and(|p| !project.is_shell(p));
+        if !(of_solid(&joint.a) && of_solid(&joint.b)) {
+            continue;
+        }
         let empty = || SolveError::EmptyTarget(joint.name.clone());
         let parts = [
             part_place(project, mesh, &joint.a).ok_or_else(empty)?,
@@ -1300,9 +1380,7 @@ fn tie_joints<'a>(
             });
         }
         let [a, b] = sides;
-        let search = study.assembly.search.as_ref().map(|s| s.gap_limit);
-        let limit = (joint.gap_limit.or(study.assembly.gap_limit).or(search))
-            .unwrap_or_else(|| default_gap_limit(diagonal));
+        let limit = gap_limit(study, joint, mesh);
         let side = |triangles, k: usize| Side {
             triangles,
             d: &bodies[parts[k]].d,

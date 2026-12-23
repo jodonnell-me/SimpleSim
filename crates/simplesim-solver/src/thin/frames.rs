@@ -211,7 +211,7 @@ impl<'a> Thin<'a> {
     }
 
     /// The nodes at points of a frame, each once.
-    fn at_points(
+    pub(super) fn at_points(
         &self,
         id: FrameId,
         points: &[BeamPointId],
@@ -234,7 +234,7 @@ impl<'a> Thin<'a> {
     }
 
     /// The elements of each of some beams.
-    fn on_beams(
+    pub(super) fn on_beams(
         &self,
         id: FrameId,
         beams: &[BeamId],
@@ -483,7 +483,9 @@ impl<'a> Thin<'a> {
             };
             let points: Vec<(BeamPointId, usize)> = (frame.mesh.points.iter())
                 .map(|(p, n)| (*p, *n))
-                .filter(|(p, n)| !self.turns_held[*n] && ends(*p).all(|hinge| hinge))
+                .filter(|(p, n)| {
+                    !self.turns_held[*n] && !self.turns_tied[*n] && ends(*p).all(|hinge| hinge)
+                })
                 .collect();
             if points.is_empty() {
                 continue;

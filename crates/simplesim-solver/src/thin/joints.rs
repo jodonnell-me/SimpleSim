@@ -1,0 +1,1709 @@
+//! Joints that have a sheet or beams on a side (0.9.6, issue #366): an edge on a face or an edge,
+//! sheets on each other or on a solid, beams along a sheet and their ends on one.
+//!
+//! # Method
+//! What is calculated of two sheets are their middles, which do not touch. A stiff arm carries force
+//! and moment from one to the other. At a point c of the joint both sides have a movement,
+//!
+//! ```text
+//!   u_side(c) = u(x) + θ(x) × (c − x)          x: the place of the side nearest to c
+//! ```
+//!
+//! and the opening is ⟦u⟧ = u_a(c) − u_b(c), with ⟦θ⟧ = θ_a − θ_b for the turns. The joint does **not**
+//! hold ⟦u⟧ at zero everywhere: two meshes that do not match have no common shape but the simplest
+//! ones, so that would make both sides stiff along the joint. It holds the mean of ⟦u⟧ under every
+//! hat function ψ of one side, which is 1 at one corner of its elements and falls to 0 at the next
+//! ones,
+//!
+//! ```text
+//!   g = ∫ ψ ⟦u⟧ ds ,      energy = ½ K |g|² / ∫ ψ ds       for every hat ψ
+//! ```
+//!
+//! That is the mortar method with linear multipliers, and with lumped springs in place of the
+//! multipliers (C. Bernardi, Y. Maday, A. T. Patera 1994; B. Wohlmuth 2001 — from memory, to be
+//! checked; what is used here is shown below and tested):
+//! * The force per length that the joint passes on is λ = Σ ψ K g / ∫ψ. An even one is among
+//!   these, and both sides get the consistent nodal forces of the same λ. So an **even force or
+//!   moment passes two meshes that do not match without an error**.
+//! * There is one hat for every corner of the elements, fewer than the nodes on the edge with their
+//!   nodes halfway. Nothing is held twice, so the joint does not lock.
+//! * λ and −λ act at the same point c, and every rigid movement of all together gives g = 0. **Force
+//!   and moment pass without loss**, to the last digits, with any arm.
+//!
+//! K is [`STIFF`] times the stiffness of one element of the softer side. A joint gives way like an
+//! extra 1/[`STIFF`] of an element.
+//!
+//! # What each kind of joint holds
+//! * **Edge on a sheet:** ⟦u⟧ along the edge, and ⟦θ⟧ about the edge. The turns about the other axes
+//!   follow from ⟦u⟧ along the edge. c is the middle of the sheet that ends there, so the arm is
+//!   in the other one: half its thickness for a T joint.
+//! * **Edge on a solid.** A solid has no turns. The end of the sheet has a thickness, so c goes over
+//!   the strip as wide as the sheet is thick, u_a(c) = u + θ × ζ n, and besides the mean of ⟦u⟧ its
+//!   first moment ∫ ζ ⟦u⟧ dζ is held: square to the face, which carries the bending moment, and along
+//!   the edge, which carries the twist. The movement across the thickness is left free but for its
+//!   mean, as a sheet cannot get thicker or thinner. The solid gets forces that are linear over
+//!   the thickness. The real ones are higher at both sides of the sheet, so within about one
+//!   thickness the stress in the solid is not right.
+//! * **Face on face:** ⟦u⟧ over the common area, at the place where the two layers touch. The offset of
+//!   the middles, and the bending that comes from it, are in it. For two sheets also ⟦θ⟧ in the
+//!   sheets, which matters only where the area is narrower than the elements. Sliding holds ⟦u⟧
+//!   square to the sheets only.
+//! * **A beam along a sheet:** ⟦u⟧ on the middle of the sheet below the beam's line and ⟦θ⟧ about the
+//!   beam. The arm is in the beam: the distance from its line to the middle of the sheet.
+//! * **The end of a beam on a sheet:** a force on one point of a sheet moves it by an amount that grows
+//!   with a finer mesh, and a moment about its normal meets almost no resistance. So the end holds
+//!   the sheet over the beam's cross-section: with the points q of the walls of the section, projected
+//!   onto the sheet, the end moves as their mean and turns as their mean turn,
+//!
+//!   ```text
+//!     u(c) = Σ w u(q) ,   θ = J⁻¹ Σ w r × u(q) ,   r = q − c ,   J = Σ w (r² − r rᵀ)
+//!   ```
+//!
+//!   The sheet then gets forces spread over the section as beam theory has them, σ = N/A + M y/I. The
+//!   section does not stiffen the sheet, so the movement there is a little too large, and the stress
+//!   within about the size of the section is not right.
+
+use super::{AXES, Thin};
+use crate::coupling::cross;
+use crate::loads::{tri_nodes, tri_shape};
+use crate::shell::Motion;
+use crate::solve::{SolveError, TakeMatrix};
+use crate::surface::{add_scaled, dot, norm, sub, unit};
+use crate::ties::{Grid, clip};
+use simplesim_core::assembly::{Joint, JointKind};
+use simplesim_core::assembly_results::JointPull;
+use simplesim_core::cross_section::SectionShape;
+use simplesim_core::patches::{Patch, Patches};
+use simplesim_core::run::{FeMesh, Point};
+use simplesim_core::{BeamPointId, FaceId, PartId, Project, Target};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// How much stiffer a joint is than an element of its softer side. With 1e4 the movements of the tests
+/// in `simplesim-bench/tests/thin/joints.rs` differ by up to 0.07 %, and the round-off in the forces is
+/// ten times as large.
+const STIFF: f64 = 1e3;
+/// At least this share of a beam's cross-section must be on the sheet it stands on.
+const LEAST_ON: f64 = 0.1;
+/// Below this share a note says how much is not.
+const MOSTLY_ON: f64 = 0.9;
+/// √(3/5) and the weights of the Gauss points of degree 5 on −1..1, for a length of 1.
+const GAUSS: [(f64, f64); 3] = [
+    (-0.774_596_669_241_483_4, 5.0 / 18.0),
+    (0.0, 8.0 / 18.0),
+    (0.774_596_669_241_483_4, 5.0 / 18.0),
+];
+
+/// Conditions that a joint holds, on the unknowns of some nodes.
+struct Hold {
+    /// Nodes of the equations (three unknowns each), those of side a first.
+    nodes: Vec<usize>,
+    /// How many are on side a.
+    on_a: usize,
+    /// For every condition its numbers for all unknowns.
+    rows: Vec<Vec<f64>>,
+    /// For every condition its stiffness.
+    k: Vec<f64>,
+    /// ∫ψ (mm or mm²).
+    size: f64,
+    /// The mesh node of the hat.
+    corner: usize,
+}
+
+/// One joint, ready for the equations.
+pub(crate) struct SheetTie {
+    holds: Vec<Hold>,
+    /// Joined length (mm), of edges and beams.
+    pub length: f64,
+    /// Joined area (mm²), of faces.
+    pub area: f64,
+    /// Its middle.
+    pub centre: Point,
+    /// The shell elements at the joint.
+    pub shells: BTreeSet<usize>,
+    /// The nodes of solids at the joint.
+    pub solids: BTreeSet<usize>,
+    /// Places along it, and how far from them the stress in a solid is not right (mm).
+    pub points: Vec<Point>,
+    /// See `points`.
+    pub reach: f64,
+    /// Whether it slides: the first condition of every hat is then the push between the sides.
+    sliding: bool,
+    /// Plain-English notes.
+    pub notes: Vec<String>,
+}
+
+/// A side of a joint.
+enum Side {
+    /// Elements of shells.
+    Sheets(Vec<usize>),
+    /// (element of a shell, its edge)
+    Edges(Vec<(usize, usize)>),
+    /// Triangles of solids (corners).
+    Solid(Vec<[usize; 3]>),
+    /// Elements of beams.
+    Beams(Vec<usize>),
+    /// Nodes at the ends of beams.
+    Ends(Vec<(BeamPointId, usize)>),
+}
+
+/// Surfaces that places are looked for on: the middles of shell elements, or faces of solids.
+struct Ground {
+    patches: Patches,
+    /// For shells the element of every patch.
+    elements: Vec<usize>,
+    /// For solids the corners of every patch.
+    corners: Vec<[usize; 3]>,
+    /// How far the mesh can be from the real surface, for every patch.
+    room: Vec<f64>,
+}
+
+/// Sums conditions by the hats of the corners.
+#[derive(Default)]
+struct Gather {
+    /// Per corner: ∫ψ, and per condition the numbers for the unknowns of side a and side b.
+    hats: BTreeMap<usize, (f64, Vec<[Numbers; 2]>)>,
+}
+
+/// For every node of the equations the numbers for its three unknowns.
+type Numbers = HashMap<usize, Point>;
+
+impl Gather {
+    /// Adds `weight` times a condition: per side its numbers for the nodes of an element.
+    fn add(
+        &mut self,
+        corner: usize,
+        condition: usize,
+        weight: f64,
+        sides: [(&[usize], &[f64]); 2],
+    ) {
+        let hat = self.hats.entry(corner).or_default();
+        while hat.1.len() <= condition {
+            hat.1.push(Default::default());
+        }
+        for (to, (nodes, row)) in hat.1[condition].iter_mut().zip(sides) {
+            for (n, v) in nodes.iter().zip(row.chunks(3)) {
+                let at = to.entry(*n).or_default();
+                (0..3).for_each(|k| at[k] += weight * v[k]);
+            }
+        }
+    }
+
+    fn weigh(&mut self, corner: usize, weight: f64) {
+        self.hats.entry(corner).or_default().0 += weight;
+    }
+
+    /// The conditions, each with the stiffness that `k` gives for its hat's ∫ψ.
+    fn holds(self, k: impl Fn(usize, f64) -> f64) -> Vec<Hold> {
+        let mut out = Vec::new();
+        for (corner, (whole, conditions)) in self.hats {
+            if whole <= 0.0 {
+                continue;
+            }
+            let all = |side: usize| -> BTreeSet<usize> {
+                (conditions.iter())
+                    .flat_map(|c| c[side].keys().copied())
+                    .collect()
+            };
+            let (a, b) = (all(0), all(1));
+            let nodes: Vec<usize> = a.iter().chain(&b).copied().collect();
+            let rows: Vec<Vec<f64>> = (conditions.iter())
+                .map(|c| {
+                    let row = |side: &Numbers, nodes: &BTreeSet<usize>| -> Vec<f64> {
+                        (nodes.iter())
+                            .flat_map(|n| side.get(n).copied().unwrap_or_default())
+                            .collect()
+                    };
+                    [row(&c[0], &a), row(&c[1], &b)].concat()
+                })
+                .collect();
+            let k = (0..rows.len()).map(|i| k(i, whole)).collect();
+            out.push(Hold {
+                nodes,
+                on_a: a.len(),
+                rows,
+                k,
+                size: whole,
+                corner,
+            });
+        }
+        out
+    }
+}
+
+/// Σ a b with about twice the digits: the rounding of every product and sum is added up too (T. Ogita,
+/// S. M. Rump, S. Oishi, "Accurate sum and dot product", SIAM J. Sci. Comput. 26, 2005, algorithm
+/// Dot2; from memory, to be checked, and tested below). A joint is so stiff that the last digit of a
+/// movement would be a force that shows.
+fn sum_of_products(terms: &[(f64, f64)]) -> f64 {
+    let (mut sum, mut rest) = (0.0_f64, 0.0_f64);
+    for (a, b) in terms {
+        let p = a * b;
+        rest += a.mul_add(*b, -p);
+        let next = sum + p;
+        let part = next - sum;
+        rest += (sum - (next - part)) + (p - part);
+        sum = next;
+    }
+    sum + rest
+}
+
+/// The row of `direction` · (u + θ × arm).
+fn along(m: &Motion, direction: Point, arm: Point) -> Vec<f64> {
+    // d · (θ × r) = θ · (r × d)
+    let turn = cross(arm, direction);
+    (0..m.moves[0].len())
+        .map(|i| {
+            (0..3)
+                .map(|c| direction[c] * m.moves[c][i] + turn[c] * m.turns[c][i])
+                .sum()
+        })
+        .collect()
+}
+
+/// The row of `direction` · θ.
+fn about(m: &Motion, direction: Point) -> Vec<f64> {
+    (0..m.turns[0].len())
+        .map(|i| (0..3).map(|c| direction[c] * m.turns[c][i]).sum())
+        .collect()
+}
+
+fn less(mut row: Vec<f64>) -> Vec<f64> {
+    row.iter_mut().for_each(|v| *v = -*v);
+    row
+}
+
+/// The stretches of 0..1 over which `state` does not change, where it is something: found by halving
+/// until the change lies in 1e-10. `state` is looked at in `looks` places first.
+fn stretches<S: Copy + PartialEq>(
+    looks: usize,
+    mut state: impl FnMut(f64) -> Option<S>,
+) -> Vec<(f64, f64, S)> {
+    let mut out: Vec<(f64, f64, S)> = Vec::new();
+    let mut take = |a: f64, b: f64, s: Option<S>| {
+        let Some(s) = s else { return };
+        match out
+            .last_mut()
+            .filter(|l| l.2 == s && (l.1 - a).abs() < 1e-9)
+        {
+            Some(last) => last.1 = b,
+            None => out.push((a, b, s)),
+        }
+    };
+    // Places a little inside, so that the ends do not lie on the borders of other elements.
+    let place = |i: usize| (i as f64 / looks as f64).clamp(1e-7, 1.0 - 1e-7);
+    let mut open: Vec<(f64, Option<S>, f64, Option<S>)> = Vec::new();
+    let states: Vec<Option<S>> = (0..=looks).map(|i| state(place(i))).collect();
+    for i in 0..looks {
+        open.push((place(i), states[i], place(i + 1), states[i + 1]));
+        while let Some((a, sa, b, sb)) = open.pop() {
+            if sa == sb {
+                take(a, b, sa);
+                continue;
+            }
+            let m = 0.5 * (a + b);
+            if b - a < 1e-10 {
+                take(a, m, sa);
+                take(m, b, sb);
+                continue;
+            }
+            let sm = state(m);
+            open.push((m, sm, b, sb));
+            open.push((a, sa, m, sm));
+        }
+    }
+    out.retain(|(a, b, _)| b - a > 1e-8);
+    if let Some(first) = out.first_mut().filter(|s| s.0 <= 1e-7) {
+        first.0 = 0.0;
+    }
+    if let Some(last) = out.last_mut().filter(|s| s.1 >= 1.0 - 1e-7) {
+        last.1 = 1.0;
+    }
+    out
+}
+
+/// Gauss points in a stretch: the place and the weight.
+fn points((a, b): (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
+    (GAUSS.into_iter()).map(move |(x, w)| (0.5 * (a + b) + 0.5 * (b - a) * x, w * (b - a)))
+}
+
+/// (r, s) at the share `t` of an edge of a triangle, and how it changes with t.
+fn on_edge(edge: usize, t: f64) -> ([f64; 2], [f64; 2]) {
+    match edge {
+        0 => ([t, 0.0], [1.0, 0.0]),
+        1 => ([1.0 - t, t], [-1.0, 1.0]),
+        _ => ([0.0, 1.0 - t], [0.0, -1.0]),
+    }
+}
+
+/// Points spread over the material of a cross-section, (y, z), with their area. They are not much
+/// farther apart than `step`, the size of the elements: a force on a few points would move a finer
+/// mesh more and more.
+fn section_points(shape: &SectionShape, step: f64) -> Vec<([f64; 2], f64)> {
+    use SectionShape::*;
+    // Rectangles by their middle and sides, about the centre of the bounding box.
+    let mut parts: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    let mut out = Vec::new();
+    match *shape {
+        RoundBar { diameter } => ring(0.0, diameter / 2.0, step, &mut out),
+        RoundTube { diameter, wall } => {
+            ring(diameter / 2.0 - wall, diameter / 2.0, step, &mut out);
+        }
+        Rectangle { height, width } => parts.push(([0.0; 2], [height, width])),
+        RectangularTube {
+            height,
+            width,
+            wall,
+        } => {
+            for s in [-0.5, 0.5] {
+                parts.push(([s * (height - wall), 0.0], [wall, width]));
+                parts.push(([0.0, s * (width - wall)], [height - 2.0 * wall, wall]));
+            }
+        }
+        ISection {
+            height,
+            width,
+            web,
+            flange,
+        } => {
+            parts.push(([0.0; 2], [height - 2.0 * flange, web]));
+            for s in [-0.5, 0.5] {
+                parts.push(([s * (height - flange), 0.0], [flange, width]));
+            }
+        }
+        Channel {
+            height,
+            width,
+            web,
+            flange,
+        } => {
+            parts.push(([0.0, 0.5 * (web - width)], [height - 2.0 * flange, web]));
+            for s in [-0.5, 0.5] {
+                parts.push(([s * (height - flange), 0.0], [flange, width]));
+            }
+        }
+        Angle {
+            height,
+            width,
+            thickness,
+        } => {
+            parts.push(([0.0, 0.5 * (thickness - width)], [height, thickness]));
+            let rest = width - thickness;
+            parts.push((
+                [0.5 * (thickness - height), 0.5 * thickness],
+                [thickness, rest],
+            ));
+        }
+        TSection {
+            height,
+            width,
+            web,
+            flange,
+        } => {
+            parts.push(([0.5 * (height - flange), 0.0], [flange, width]));
+            parts.push(([-0.5 * flange, 0.0], [height - flange, web]));
+        }
+    }
+    for (middle, sides) in parts {
+        // Two Gauss points each way in every piece.
+        let long = step.min(sides[0].max(sides[1]) / 6.0);
+        let count = sides.map(|s| pieces(s, long));
+        let at = |k: usize, i: usize| -> [f64; 2] {
+            let l = sides[k] / count[k] as f64;
+            let c = middle[k] - 0.5 * sides[k] + (i as f64 + 0.5) * l;
+            let g = 0.5 * l * 0.577_350_269_189_625_8;
+            [c - g, c + g]
+        };
+        let area = sides[0] * sides[1] / (4 * count[0] * count[1]) as f64;
+        for i in 0..count[0] {
+            for j in 0..count[1] {
+                for y in at(0, i) {
+                    for z in at(1, j) {
+                        out.push(([y, z], area));
+                    }
+                }
+            }
+        }
+    }
+    // About the centre of the area, where the beam's line goes.
+    let whole: f64 = out.iter().map(|p| p.1).sum();
+    let centre: [f64; 2] =
+        std::array::from_fn(|k| out.iter().map(|p| p.0[k] * p.1).sum::<f64>() / whole);
+    for p in &mut out {
+        (0..2).for_each(|k| p.0[k] -= centre[k]);
+    }
+    out
+}
+
+/// How many pieces of a length `step` a side has; not more than a mesh would use.
+fn pieces(side: f64, step: f64) -> usize {
+    ((side / step).ceil() as usize).clamp(1, 64)
+}
+
+/// Points of a ring: rings with three radii each (Gauss points of r dr), at even angles.
+fn ring(inner: f64, outer: f64, step: f64, out: &mut Vec<([f64; 2], f64)>) {
+    let angles = 4 * pieces(outer * std::f64::consts::FRAC_PI_2, step.min(outer / 4.0));
+    let rings = pieces(outer - inner, step);
+    let radius = |i: usize| inner + (outer - inner) * i as f64 / rings as f64;
+    for i in 0..rings {
+        let (a, b) = (radius(i).powi(2), radius(i + 1).powi(2));
+        for (x, w) in GAUSS {
+            // Even in r²: the area between is π d(r²).
+            let r = (0.5 * (a + b) + 0.5 * (b - a) * x).sqrt();
+            for k in 0..angles {
+                let (s, c) = (std::f64::consts::TAU * k as f64 / angles as f64).sin_cos();
+                let area = std::f64::consts::PI * (b - a) * w / angles as f64;
+                out.push(([r * c, r * s], area));
+            }
+        }
+    }
+}
+
+impl SheetTie {
+    /// The nodes of every matrix that [`SheetTie::matrices`] gives.
+    pub fn groups(&self) -> impl Iterator<Item = Vec<usize>> + '_ {
+        self.holds.iter().map(|h| h.nodes.clone())
+    }
+
+    /// Hands `each` the matrices to add to K.
+    pub fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
+        for h in &self.holds {
+            let n = 3 * h.nodes.len();
+            let mut k = vec![0.0; n * n];
+            for (row, stiff) in h.rows.iter().zip(&h.k) {
+                for (i, a) in row.iter().enumerate().filter(|(_, a)| **a != 0.0) {
+                    for (j, b) in row.iter().enumerate() {
+                        k[i * n + j] += stiff * (a * b);
+                    }
+                }
+            }
+            each(&h.nodes, &k)?;
+        }
+        Ok(())
+    }
+
+    /// The pairs of pieces that the joint connects; `of`: the piece of every node of the equations.
+    pub fn pieces(&self, of: &[usize]) -> BTreeSet<(usize, usize)> {
+        let mut out = BTreeSet::new();
+        for h in &self.holds {
+            let (a, b) = h.nodes.split_at(h.on_a);
+            for (a, b) in a
+                .iter()
+                .flat_map(|a| b.iter().map(move |b| (of[*a], of[*b])))
+            {
+                out.insert((a.min(b), a.max(b)));
+            }
+        }
+        out
+    }
+
+    /// Adds what the joint needs at the nodes, K u, to `to`, for the movements `u` + `below`. Gives
+    /// the force on side a and its moment about the centre.
+    ///
+    /// The rigid movement of one node is taken off first, as in [`Thin::state`]: it needs no force, and
+    /// its rounding would.
+    pub fn forces(&self, thin: &Thin, u: &[f64], below: &[f64], to: &mut [f64]) -> (Point, Point) {
+        let turning = thin.points.len();
+        let place = |n: usize| match n.checked_sub(turning) {
+            Some(i) => thin.points[thin.turning[i]],
+            None => thin.points[n],
+        };
+        let (mut force, mut moment) = ([0.0; 3], [0.0; 3]);
+        for (h, loads) in self.holds.iter().zip(self.loads(thin, u, below)) {
+            for (row, load) in h.rows.iter().zip(loads) {
+                for (i, (n, r)) in h.nodes.iter().zip(row.chunks(3)).enumerate() {
+                    let f: Point = std::array::from_fn(|k| load * r[k]);
+                    (0..3).for_each(|k| to[3 * n + k] += f[k]);
+                    if i >= h.on_a {
+                        continue;
+                    }
+                    // On the side: the other way.
+                    if *n >= turning {
+                        moment = sub(moment, f);
+                    } else {
+                        force = sub(force, f);
+                        moment = sub(moment, cross(sub(place(*n), self.centre), f));
+                    }
+                }
+            }
+        }
+        (force, moment)
+    }
+
+    /// What every condition carries, K g: per hat and condition. For ⟦u⟧ that is the force per length or
+    /// area that the joint passes on there.
+    pub fn loads(&self, thin: &Thin, u: &[f64], below: &[f64]) -> Vec<Vec<f64>> {
+        let turning = thin.points.len();
+        let at = |v: &[f64], n: usize| match v.get(3 * n..3 * n + 3) {
+            Some(v) => [v[0], v[1], v[2]],
+            None => [0.0; 3],
+        };
+        let of = |h: &Hold| -> Vec<f64> {
+            let Some(first) = h.nodes.iter().copied().find(|n| *n >= turning) else {
+                return vec![0.0; h.rows.len()];
+            };
+            let from = thin.turning[first - turning];
+            let turn = at(u, first);
+            let state: Vec<Point> = (h.nodes.iter())
+                .map(|&n| {
+                    let m = if n >= turning { first } else { from };
+                    let (x, y) = (at(u, n), at(u, m));
+                    let (dx, dy) = (at(below, n), at(below, m));
+                    std::array::from_fn(|k| {
+                        let moved = [(x[k], 1.0), (y[k], -1.0), (dx[k], 1.0), (dy[k], -1.0)];
+                        if n >= turning {
+                            return sum_of_products(&moved);
+                        }
+                        // − θ × (p − q), with the places p and q in full.
+                        let (p, q) = (thin.points[n], thin.points[from]);
+                        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                        let rigid = [
+                            (-turn[i], p[j]),
+                            (turn[i], q[j]),
+                            (turn[j], p[i]),
+                            (-turn[j], q[i]),
+                        ];
+                        sum_of_products(&[moved, rigid].concat())
+                    })
+                })
+                .collect();
+            (h.rows.iter().zip(&h.k))
+                .map(|(row, stiff)| {
+                    let open: f64 = (state.iter().zip(row.chunks(3)))
+                        .map(|(v, r)| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+                        .sum();
+                    stiff * open
+                })
+                .collect()
+        };
+        self.holds.iter().map(of).collect()
+    }
+
+    /// Where a sliding joint pulls on its sides: on more than the share `least` of its largest push,
+    /// and more than `nothing` (MPa). `loads`: from [`SheetTie::loads`].
+    pub fn pulls(
+        &self,
+        points: &[Point],
+        loads: &[Vec<f64>],
+        least: f64,
+        nothing: f64,
+    ) -> Option<JointPull> {
+        let pull = |v: &Vec<f64>| v.first().map_or(0.0, |v| -v);
+        let largest = loads.iter().map(|v| pull(v).abs()).fold(0.0, f64::max);
+        let limit = (least * largest).max(nothing);
+        let mut out: Option<JointPull> = None;
+        for (h, v) in self.holds.iter().zip(loads).filter(|_| self.sliding) {
+            let stress = pull(v);
+            if stress <= limit {
+                continue;
+            }
+            let to = out.get_or_insert(JointPull {
+                area: 0.0,
+                stress: 0.0,
+                position: points[h.corner],
+            });
+            to.area += h.size;
+            if stress > to.stress {
+                (to.stress, to.position) = (stress, points[h.corner]);
+            }
+        }
+        out
+    }
+
+    /// For every condition its numbers for the rigid movements of the pieces it joins; see
+    /// [`crate::rigid::Movements::condition`].
+    pub fn conditions(&self) -> impl Iterator<Item = (&[usize], &[f64])> {
+        (self.holds.iter()).flat_map(|h| h.rows.iter().map(|r| (h.nodes.as_slice(), r.as_slice())))
+    }
+}
+
+impl Thin<'_> {
+    /// The elements of shells on some faces (keys).
+    fn elements_on(&self, faces: &[FaceId]) -> Vec<usize> {
+        (self.mesh.shells.faces.iter())
+            .filter(|f| faces.contains(&f.face))
+            .flat_map(|f| f.elements.clone())
+            .collect()
+    }
+
+    fn side(&self, project: &Project, joint: &Joint, t: &Target) -> Result<Side, SolveError> {
+        let empty = || SolveError::EmptyTarget(joint.name.clone());
+        let mesh = self.mesh;
+        Ok(match t {
+            Target::Faces { part, faces } => {
+                let keys: Vec<FaceId> = (faces.iter())
+                    .filter_map(|f| mesh.face_key(*part, *f))
+                    .collect();
+                if project.is_shell(*part) {
+                    Side::Sheets(self.elements_on(&keys))
+                } else {
+                    let tris = keys.iter().filter_map(|k| mesh.face_tris.get(k));
+                    Side::Solid(tris.flatten().copied().collect())
+                }
+            }
+            Target::PartEdges { part, edges } => {
+                let keys: Vec<_> = (edges.iter())
+                    .filter_map(|e| mesh.edge_key(*part, *e))
+                    .collect();
+                let pieces = self.on_edges(&joint.name, &keys)?;
+                Side::Edges(
+                    pieces
+                        .concat()
+                        .into_iter()
+                        .map(|(e, k, _)| (e, k))
+                        .collect(),
+                )
+            }
+            Target::Beams { frame, beams } => {
+                Side::Beams(self.on_beams(*frame, beams, &joint.name)?.concat())
+            }
+            Target::BeamPoints { frame, points } => {
+                let nodes = self.at_points(*frame, points, &joint.name)?;
+                let ids: BTreeSet<BeamPointId> = points.iter().copied().collect();
+                Side::Ends(ids.into_iter().zip(nodes).collect())
+            }
+            _ => return Err(empty()),
+        })
+    }
+
+    /// The middles of elements of shells.
+    fn sheets_as_ground(&self, elements: Vec<usize>) -> Ground {
+        let shells = &self.mesh.shells;
+        let mut out = Ground {
+            patches: Patches::default(),
+            elements: Vec::new(),
+            corners: Vec::new(),
+            room: Vec::new(),
+        };
+        let mut list = Vec::new();
+        for e in elements {
+            let middle = shells.middle_of(e, &self.mesh.nodes);
+            let Some(patch) = middle.and_then(|m| Patch::new(&m)) else {
+                continue;
+            };
+            list.push(patch);
+            out.elements.push(e);
+            out.room.push(self.room(e));
+        }
+        out.patches = Patches::new(list);
+        out
+    }
+
+    /// How far an element can be from the surface it stands for: its rise with 3 nodes, h φ/8 for
+    /// the angle φ between the normals of its corners, and what a parabola misses with 6.
+    fn room(&self, e: usize) -> f64 {
+        let normals = self.mesh.shells.normals_of(e);
+        let nodes = self.mesh.shells.nodes_of(e);
+        let mut out = 0.0_f64;
+        for [a, b] in [[0, 1], [1, 2], [2, 0]] {
+            let turn = norm(sub(normals[a], normals[b]));
+            let h = norm(sub(self.mesh.nodes[nodes[a]], self.mesh.nodes[nodes[b]]));
+            out = out.max(if nodes.len() == 6 {
+                h * turn.powi(3) / 100.0
+            } else {
+                h * turn / 4.0
+            });
+        }
+        out
+    }
+
+    fn solids_as_ground(
+        &self,
+        tris: &[[usize; 3]],
+        tm: &crate::ties::TieMesh,
+    ) -> Result<Ground, SolveError> {
+        let mut list = Vec::new();
+        let mut room = Vec::new();
+        for t in tris {
+            let nodes: Vec<Point> = (tri_nodes(t, tm.edges)?.iter())
+                .map(|n| self.mesh.nodes[*n])
+                .collect();
+            let patch = Patch::new(&nodes);
+            let patch = patch
+                .ok_or_else(|| SolveError::Numerical("a face of a joint has no area.".into()))?;
+            // As for joints of solids: the rise of a facet over 30° of a circle.
+            let size = norm(sub(nodes[0], nodes[1])).max(norm(sub(nodes[1], nodes[2])));
+            let flat = nodes.len() == 6 && {
+                let m: Point = std::array::from_fn(|c| 0.5 * (nodes[0][c] + nodes[1][c]));
+                norm(sub(m, nodes[3])) < 1e-9 * size
+            };
+            room.push(if flat { 0.0 } else { 0.02 * size });
+            list.push(patch);
+        }
+        Ok(Ground {
+            patches: Patches::new(list),
+            elements: Vec::new(),
+            corners: tris.to_vec(),
+            room,
+        })
+    }
+
+    /// The movement of a place on the ground, with its nodes in the equations.
+    fn motion_on(
+        &self,
+        ground: &Ground,
+        shells: &mut ShellCache,
+        patch: usize,
+        rs: [f64; 2],
+        tm: &crate::ties::TieMesh,
+    ) -> Result<(Vec<usize>, Motion), SolveError> {
+        if let Some(e) = ground.elements.get(patch) {
+            return self.shell_motion(shells, *e, rs);
+        }
+        let nodes = tri_nodes(&ground.corners[patch], tm.edges)?;
+        let (h, _) = tri_shape(nodes.len(), &[1.0 - rs[0] - rs[1], rs[0], rs[1]]);
+        let mut moves: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; 3 * nodes.len()]);
+        let turns = moves.clone();
+        for (i, h) in h.iter().take(nodes.len()).enumerate() {
+            (0..3).for_each(|c| moves[c][3 * i + c] = *h);
+        }
+        let (at, [a, b]) = ground.patches.list[patch].point(rs);
+        Ok((
+            nodes,
+            Motion {
+                at,
+                normal: unit(cross(a, b)).unwrap_or_default(),
+                moves,
+                turns,
+            },
+        ))
+    }
+
+    fn shell_motion(
+        &self,
+        shells: &mut ShellCache,
+        e: usize,
+        rs: [f64; 2],
+    ) -> Result<(Vec<usize>, Motion), SolveError> {
+        use std::collections::hash_map::Entry;
+        let part = (self.shells.iter().find(|s| s.elements.contains(&e)))
+            .ok_or_else(|| SolveError::Numerical("a shell element is in no part.".into()))?;
+        let shell = match shells.0.entry(e) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(self.element(part, e, false)?),
+        };
+        let motion = shell.motion(rs).map_err(|why| part.named(why))?;
+        Ok((self.group(&self.mesh.shells.nodes_of(e)), motion))
+    }
+
+    /// Thickness and Young's modulus of an element.
+    fn sheet_of(&self, e: usize) -> (f64, f64) {
+        let t = self.mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+        let of = self.shells.iter().find(|s| s.elements.contains(&e));
+        (t, of.map_or(0.0, |s| s.material.youngs_modulus))
+    }
+
+    /// The nodes of beams at a joint, whose turns the joint holds.
+    fn note_turns(&mut self, side: &Side) {
+        match side {
+            Side::Ends(ends) => ends.iter().for_each(|(_, n)| self.turns_tied[*n] = true),
+            Side::Beams(rods) => {
+                for r in rods {
+                    self.rods[*r]
+                        .nodes
+                        .into_iter()
+                        .for_each(|n| self.turns_tied[n] = true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this module calculates a joint.
+    pub fn joins(&self, project: &Project, joint: &Joint) -> bool {
+        self.has(project, &joint.a) || self.has(project, &joint.b)
+    }
+
+    /// Makes one joint. `limit`: the gap that counts as touching; `solid`: Young's modulus of a solid
+    /// side.
+    pub fn sheet_tie(
+        &mut self,
+        project: &Project,
+        joint: &Joint,
+        limit: f64,
+        solid: impl Fn(PartId) -> f64,
+        tm: &crate::ties::TieMesh,
+    ) -> Result<SheetTie, SolveError> {
+        let a = self.side(project, joint, &joint.a)?;
+        let b = self.side(project, joint, &joint.b)?;
+        self.note_turns(&a);
+        self.note_turns(&b);
+        let e_solid = [&joint.a, &joint.b]
+            .into_iter()
+            .filter_map(|t| project.target_part(t))
+            .filter(|p| !project.is_shell(*p))
+            .map(solid)
+            .next();
+        // What the search measured: the sides are looked for no farther apart.
+        let facts = joint.facts;
+        let far = facts.and_then(|f| f.distance).unwrap_or(0.0) + limit;
+        let maker = Maker {
+            thin: self,
+            tm,
+            joint,
+            far,
+            e_solid,
+        };
+        let mut tie = maker.make(&a, &b)?;
+        let name = &joint.name;
+        tie.notes.insert(
+            0,
+            match (&a, &b) {
+                (Side::Edges(_), Side::Solid(_)) | (Side::Solid(_), Side::Edges(_)) => format!(
+                    "Joint '{name}': the sheet passes its force and bending moment on to the solid \
+                     spread over its thickness. The stress in the solid within about one thickness of \
+                     the sheet is not right, and that in the sheet within one or two elements of \
+                     the joint is less exact."
+                ),
+                (Side::Ends(_), _) | (_, Side::Ends(_)) => format!(
+                    "Joint '{name}': the beam passes its force and moment on to the sheet spread over \
+                     its cross-section, which does not make the sheet stiffer there. The movement at \
+                     the joint is a little too large, and the stress in the sheet within about the \
+                     size of the cross-section is not right."
+                ),
+                _ => format!(
+                    "Joint '{name}': the middles of its two sides are joined by calculation, with \
+                     their distance. The stress within one or two elements of the joint is less exact."
+                ),
+            },
+        );
+        let what = |h: f64, all: Option<f64>| all.is_some_and(|all| h < 0.9 * all);
+        if tie.holds.is_empty() {
+            return Err(SolveError::NotSupported(format!(
+                "Joint '{}': the meshes of its two sides do not meet anywhere. Use a smaller \
+                 element size, or type a larger gap for this joint.",
+                joint.name
+            )));
+        }
+        let (length, area) = (
+            facts.and_then(|f| f.length),
+            facts.map(|f| f.area).filter(|a| *a > 0.0),
+        );
+        for (joined, all, word) in [(tie.length, length, "length"), (tie.area, area, "area")] {
+            if what(joined, all) {
+                tie.notes.push(format!(
+                    "Joint '{}': only {:.0} % of its {word} could be connected. Use smaller \
+                     elements there, or a larger gap for this joint.",
+                    joint.name,
+                    100.0 * joined / all.unwrap_or(1.0)
+                ));
+            }
+        }
+        Ok(tie)
+    }
+}
+
+/// Shell elements that were made already, without their stiffness.
+#[derive(Default)]
+struct ShellCache(HashMap<usize, crate::shell::Shell>);
+
+struct Maker<'m> {
+    thin: &'m Thin<'m>,
+    tm: &'m crate::ties::TieMesh<'m>,
+    joint: &'m Joint,
+    /// The largest distance of the two sides (mm).
+    far: f64,
+    e_solid: Option<f64>,
+}
+
+/// Sums the middle of a joint.
+#[derive(Default)]
+struct Middle {
+    size: f64,
+    sum: Point,
+}
+
+impl Middle {
+    fn add(&mut self, w: f64, x: Point) {
+        self.size += w;
+        self.sum = add_scaled(self.sum, w, x);
+    }
+
+    fn at(&self) -> Point {
+        self.sum.map(|v| v / self.size.max(f64::MIN_POSITIVE))
+    }
+}
+
+impl Maker<'_> {
+    fn mesh(&self) -> &FeMesh {
+        self.thin.mesh
+    }
+
+    fn tie(&self, holds: Vec<Hold>, middle: &Middle) -> SheetTie {
+        SheetTie {
+            holds,
+            length: 0.0,
+            area: 0.0,
+            centre: middle.at(),
+            shells: BTreeSet::new(),
+            solids: BTreeSet::new(),
+            points: Vec::new(),
+            reach: 0.0,
+            sliding: false,
+            notes: Vec::new(),
+        }
+    }
+
+    fn make(&self, a: &Side, b: &Side) -> Result<SheetTie, SolveError> {
+        use Side::*;
+        match (a, b) {
+            (Edges(p), Edges(q)) => {
+                // The hats are those of the side with the shorter elements, whichever comes first.
+                let mean = |list: &[(usize, usize)]| {
+                    let all: f64 = list.iter().map(|(e, k)| self.edge_length(*e, *k)).sum();
+                    all / list.len().max(1) as f64
+                };
+                let whole = |list: &[(usize, usize)]| {
+                    let mut out: Vec<usize> = list.iter().map(|x| x.0).collect();
+                    out.sort_unstable();
+                    out.dedup();
+                    self.thin.sheets_as_ground(out)
+                };
+                if mean(q) < (1.0 - 1e-9) * mean(p) {
+                    self.edges_on_sheet(q, &whole(p), true)
+                } else {
+                    self.edges_on_sheet(p, &whole(q), false)
+                }
+            }
+            (Edges(p), Sheets(q)) => {
+                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false)
+            }
+            (Sheets(q), Edges(p)) => {
+                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), true)
+            }
+            (Edges(p), Solid(q)) => self.edges_on_solid(p, q, false),
+            (Solid(q), Edges(p)) => self.edges_on_solid(p, q, true),
+            (Sheets(_) | Solid(_), Sheets(_) | Solid(_)) => self.faces(a, b),
+            (Beams(p), Sheets(q)) => {
+                self.beams_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false)
+            }
+            (Sheets(q), Beams(p)) => {
+                self.beams_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), true)
+            }
+            (Ends(p), Sheets(q)) => {
+                self.ends_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false)
+            }
+            (Sheets(q), Ends(p)) => {
+                self.ends_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), true)
+            }
+            _ => Err(SolveError::NotSupported(format!(
+                "Joint '{}' joins two things that cannot be joined.",
+                self.joint.name
+            ))),
+        }
+    }
+
+    fn edge_length(&self, e: usize, k: usize) -> f64 {
+        let n = self.mesh().shells.nodes_of(e);
+        norm(sub(
+            self.mesh().nodes[n[k]],
+            self.mesh().nodes[n[(k + 1) % 3]],
+        ))
+    }
+
+    /// Puts the two sides of a condition in the order of the joint: `swapped` when the side that
+    /// comes first here is the joint's second one.
+    fn add(
+        gather: &mut Gather,
+        (corner, condition, weight): (usize, usize, f64),
+        first: (&[usize], &[f64]),
+        second: (&[usize], &[f64]),
+        swapped: bool,
+    ) {
+        let sides = if swapped {
+            [second, first]
+        } else {
+            [first, second]
+        };
+        gather.add(corner, condition, weight, sides);
+    }
+
+    /// Edges of sheets on the middles of other sheets.
+    fn edges_on_sheet(
+        &self,
+        edges: &[(usize, usize)],
+        ground: &Ground,
+        swapped: bool,
+    ) -> Result<SheetTie, SolveError> {
+        let mut shells = ShellCache::default();
+        let mut gather = Gather::default();
+        let mut middle = Middle::default();
+        let mut used = BTreeSet::new();
+        let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        for &(e, k) in edges {
+            let nodes = self.mesh().shells.nodes_of(e);
+            let corners = [nodes[k], nodes[(k + 1) % 3]];
+            let own = self.own_patch(e)?;
+            let reach = self.far + self.thin.room(e);
+            let find = |t: f64| {
+                let x = own.point(on_edge(k, t).0).0;
+                let foot = ground.patches.nearest(x, reach + largest(&ground.room))?;
+                (foot.distance <= reach + ground.room[foot.patch]).then_some(foot.patch)
+            };
+            for (from, to, patch) in stretches(16, find) {
+                for (t, w) in points((from, to)) {
+                    let (rs, way) = on_edge(k, t);
+                    let (first, m) = self.thin.shell_motion(&mut shells, e, rs)?;
+                    let (_, [dr, ds]) = own.point(rs);
+                    let run: Point = std::array::from_fn(|c| way[0] * dr[c] + way[1] * ds[c]);
+                    let Some(tangent) = unit(run) else { continue };
+                    let w = w * norm(run);
+                    let (place, _, _) = ground.patches.list[patch].nearest(m.at);
+                    let (second, o) =
+                        self.thin
+                            .motion_on(ground, &mut shells, patch, place, self.tm)?;
+                    let arm = sub(m.at, o.at);
+                    let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
+                        .map(|d| [along(&m, *d, [0.0; 3]), less(along(&o, *d, arm))])
+                        .chain([[about(&m, tangent), less(about(&o, tangent))]])
+                        .collect();
+                    for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
+                        gather.weigh(corner, w * hat);
+                        for (i, [p, q]) in rows.iter().enumerate() {
+                            Self::add(
+                                &mut gather,
+                                (corner, i, w * hat),
+                                (&first, p),
+                                (&second, q),
+                                swapped,
+                            );
+                        }
+                    }
+                    middle.add(w, m.at);
+                    let on = ground.elements[patch];
+                    used.extend([e, on]);
+                    for x in [e, on] {
+                        let (t, young) = self.thin.sheet_of(x);
+                        (e_min, t_min) = (e_min.min(young), t_min.min(t));
+                    }
+                }
+                h_min = h_min.min(self.edge_length(e, k));
+            }
+        }
+        let u = STIFF * e_min * t_min / h_min;
+        let turn = STIFF * e_min * t_min.powi(3) / (12.0 * h_min);
+        let holds = gather.holds(|i, whole| if i < 3 { u / whole } else { turn / whole });
+        let mut out = self.tie(holds, &middle);
+        out.length = middle.size;
+        out.shells = used;
+        Ok(out)
+    }
+
+    fn own_patch(&self, e: usize) -> Result<Patch, SolveError> {
+        let middle = (self.mesh().shells).middle_of(e, &self.mesh().nodes);
+        (middle.and_then(|m| Patch::new(&m)))
+            .ok_or_else(|| SolveError::Numerical("a shell element is on no face.".into()))
+    }
+
+    /// Edges of sheets on faces of a solid.
+    fn edges_on_solid(
+        &self,
+        edges: &[(usize, usize)],
+        tris: &[[usize; 3]],
+        swapped: bool,
+    ) -> Result<SheetTie, SolveError> {
+        let ground = self.thin.solids_as_ground(tris, self.tm)?;
+        let mut shells = ShellCache::default();
+        let mut gather = Gather::default();
+        let mut middle = Middle::default();
+        let mut out = self.tie(Vec::new(), &middle);
+        let (mut e_min, mut t_min) = (self.e_solid.unwrap_or(f64::INFINITY), f64::INFINITY);
+        let mut h_min = f64::INFINITY;
+        for &(e, k) in edges {
+            let nodes = self.mesh().shells.nodes_of(e);
+            let corners = [nodes[k], nodes[(k + 1) % 3]];
+            let own = self.own_patch(e)?;
+            let (thick, young) = self.thin.sheet_of(e);
+            let normals = self.mesh().shells.normals_of(e);
+            let normals: Patch = Patch::new(&normals)
+                .ok_or_else(|| SolveError::Numerical("a shell element has no normals.".into()))?;
+            let reach = self.far + self.thin.room(e);
+            for (z, wz) in GAUSS {
+                let z = 0.5 * thick * z;
+                let place = |t: f64| {
+                    let rs = on_edge(k, t).0;
+                    let n = unit(normals.point(rs).0).unwrap_or_default();
+                    add_scaled(own.point(rs).0, z, n)
+                };
+                let find = |t: f64| {
+                    // The strip can lean against the face.
+                    let foot = (ground.patches)
+                        .nearest(place(t), reach + z.abs() + largest(&ground.room))?;
+                    (foot.distance <= reach + z.abs() + ground.room[foot.patch])
+                        .then_some(foot.patch)
+                };
+                for (from, to, patch) in stretches(16, find) {
+                    for (t, w) in points((from, to)) {
+                        let (rs, way) = on_edge(k, t);
+                        let (first, m) = self.thin.shell_motion(&mut shells, e, rs)?;
+                        let (_, [dr, ds]) = own.point(rs);
+                        let run: Point = std::array::from_fn(|c| way[0] * dr[c] + way[1] * ds[c]);
+                        let Some(tangent) = unit(run) else { continue };
+                        let w = w * norm(run) * wz * thick;
+                        let x = add_scaled(m.at, z, m.normal);
+                        let (on, _, _) = ground.patches.list[patch].nearest(x);
+                        let (second, o) =
+                            (self.thin).motion_on(&ground, &mut shells, patch, on, self.tm)?;
+                        // The solid has no turns, so the whole arm is the sheet's.
+                        let arm = sub(o.at, m.at);
+                        let out_of = cross(tangent, m.normal);
+                        let nothing = [0.0; 3];
+                        let rows: Vec<([Vec<f64>; 2], f64)> = (AXES.iter())
+                            .map(|d| ([along(&m, *d, arm), less(along(&o, *d, nothing))], 1.0))
+                            .chain(
+                                [out_of, tangent]
+                                    .map(|d| ([along(&m, d, arm), less(along(&o, d, nothing))], z)),
+                            )
+                            .collect();
+                        for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
+                            gather.weigh(corner, w * hat);
+                            for (i, ([p, q], by)) in rows.iter().enumerate() {
+                                Self::add(
+                                    &mut gather,
+                                    (corner, i, w * hat * by),
+                                    (&first, p),
+                                    (&second, q),
+                                    swapped,
+                                );
+                            }
+                        }
+                        middle.add(w / thick, x);
+                        out.points.push(x);
+                        out.reach = out.reach.max(thick);
+                        out.shells.insert(e);
+                        out.solids.extend(&second);
+                    }
+                    (e_min, t_min) = (e_min.min(young), t_min.min(thick));
+                    h_min = h_min.min(self.edge_length(e, k));
+                }
+            }
+        }
+        // ∫ψ is an area here, the length times the thickness t. A movement δ makes g = δ ∫ψ, and its
+        // energy should be ½ K δ² per length: k = K/(t ∫ψ). A turn ω makes g = ω t²/12 ∫ψ.
+        let u = STIFF * e_min * (t_min / h_min).min(1.0);
+        let turn = STIFF * e_min * t_min * t_min;
+        let holds = gather.holds(|i, whole| {
+            if i < 3 {
+                u / (whole * t_min)
+            } else {
+                turn / (whole * t_min) * (12.0 / (t_min * t_min)).powi(2)
+            }
+        });
+        out.holds = holds;
+        out.length = middle.size;
+        out.centre = middle.at();
+        Ok(out)
+    }
+
+    /// Faces of sheets on faces of sheets or solids.
+    fn faces(&self, a: &Side, b: &Side) -> Result<SheetTie, SolveError> {
+        let ground = |s: &Side| -> Result<Ground, SolveError> {
+            match s {
+                Side::Sheets(list) => Ok(self.thin.sheets_as_ground(list.clone())),
+                Side::Solid(tris) => self.thin.solids_as_ground(tris, self.tm),
+                _ => Err(SolveError::EmptyTarget(self.joint.name.clone())),
+            }
+        };
+        let (ga, gb) = (ground(a)?, ground(b)?);
+        // The hats are those of the smaller elements, whichever side comes first.
+        let mean = |g: &Ground| {
+            let all: f64 = g.patches.list.iter().map(flat_area).sum();
+            all / g.patches.list.len().max(1) as f64
+        };
+        let swapped = mean(&gb) < (1.0 - 1e-9) * mean(&ga);
+        let (own, other) = if swapped { (&gb, &ga) } else { (&ga, &gb) };
+        let sliding = self.joint.kind == JointKind::Sliding;
+        let both_sheets = !own.elements.is_empty() && !other.elements.is_empty();
+        let mut shells = ShellCache::default();
+        let mut gather = Gather::default();
+        let mut middle = Middle::default();
+        let mut out = self.tie(Vec::new(), &middle);
+        let (mut e_min, mut t_min) = (self.e_solid.unwrap_or(f64::INFINITY), f64::INFINITY);
+        let mut h_min = f64::INFINITY;
+        let reach = self.far + largest(&own.room) + largest(&other.room);
+        let boxes: Vec<(Point, Point)> = (other.patches.list.iter())
+            .map(|p| grown(&p.at, reach))
+            .collect();
+        let grid = Grid::new(&boxes, reach);
+        let corner_of = |i: usize| -> [usize; 3] {
+            match own.elements.get(i) {
+                Some(e) => self.mesh().shells.tris[*e],
+                None => own.corners[i],
+            }
+        };
+        for (i, patch) in own.patches.list.iter().enumerate() {
+            let [p, q, r] = [patch.at[0], patch.at[1], patch.at[2]];
+            let (e1, e2) = (sub(q, p), sub(r, p));
+            let normal = cross(e1, e2);
+            let nn = dot(normal, normal);
+            let near = grown(&patch.at, 0.0);
+            for j in grid.near(near) {
+                let (lo, hi) = boxes[j];
+                if (0..3).any(|k| lo[k] > near.1[k] || hi[k] < near.0[k]) {
+                    continue;
+                }
+                let over = &other.patches.list[j];
+                let across = cross(sub(over.at[1], over.at[0]), sub(over.at[2], over.at[0]));
+                let c = dot(normal, across) / (nn.sqrt() * norm(across));
+                if c.is_nan() || c.abs() < 0.5 {
+                    continue;
+                }
+                // The other triangle in (r, s) of this one, seen along its normal.
+                let mut seen = [0, 1, 2].map(|k| {
+                    let d = sub(over.at[k], p);
+                    [
+                        dot(cross(d, e2), normal) / nn,
+                        dot(cross(e1, d), normal) / nn,
+                    ]
+                });
+                if c < 0.0 {
+                    seen.reverse();
+                }
+                let poly = clip(seen);
+                for k in 1..poly.len().saturating_sub(1) {
+                    let c = [poly[0], poly[k], poly[k + 1]];
+                    let part = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1])
+                        - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0]);
+                    if part.is_nan() || part <= 1e-14 {
+                        continue;
+                    }
+                    for (l, w) in crate::loads::tri_rule() {
+                        let rs: [f64; 2] = std::array::from_fn(|i| {
+                            l[0] * c[0][i] + l[1] * c[1][i] + l[2] * c[2][i]
+                        });
+                        let (first, m) = (self.thin).motion_on(own, &mut shells, i, rs, self.tm)?;
+                        let (_, [dr, ds]) = patch.point(rs);
+                        let w = w * part * norm(cross(dr, ds));
+                        let (on, _, d) = over.nearest(m.at);
+                        if d > self.far + own.room[i] + other.room[j] {
+                            continue;
+                        }
+                        let (second, o) =
+                            (self.thin).motion_on(other, &mut shells, j, on, self.tm)?;
+                        // Where the layers touch: by their thicknesses between the middles.
+                        let thick = |g: &Ground, i: usize| {
+                            g.elements.get(i).map_or(0.0, |e| self.thin.sheet_of(*e).0)
+                        };
+                        let (ta, tb) = (thick(own, i), thick(other, j));
+                        let share = if ta + tb > 0.0 { ta / (ta + tb) } else { 0.5 };
+                        let place = add_scaled(m.at, share, sub(o.at, m.at));
+                        let arms = [sub(place, m.at), sub(place, o.at)];
+                        let mut rows: Vec<[Vec<f64>; 2]> = Vec::new();
+                        // From the own side to the other one, so that a push is above zero.
+                        let towards = match dot(m.normal, sub(o.at, m.at)) < 0.0 {
+                            true => m.normal.map(|v| -v),
+                            false => m.normal,
+                        };
+                        let directions = if sliding {
+                            vec![towards]
+                        } else {
+                            AXES.to_vec()
+                        };
+                        for d in directions {
+                            rows.push([along(&m, d, arms[0]), less(along(&o, d, arms[1]))]);
+                        }
+                        if both_sheets && !sliding {
+                            for d in AXES {
+                                // In the sheet only: about its normal there is nothing to hold.
+                                let d = add_scaled(d, -dot(d, m.normal), m.normal);
+                                rows.push([about(&m, d), less(about(&o, d))]);
+                            }
+                        }
+                        let hats = [1.0 - rs[0] - rs[1], rs[0], rs[1]];
+                        for (corner, hat) in corner_of(i).into_iter().zip(hats) {
+                            gather.weigh(corner, w * hat);
+                            for (n, [x, y]) in rows.iter().enumerate() {
+                                Self::add(
+                                    &mut gather,
+                                    (corner, n, w * hat),
+                                    (&first, x),
+                                    (&second, y),
+                                    swapped,
+                                );
+                            }
+                        }
+                        middle.add(w, place);
+                        for (g, i, nodes) in [(own, i, &first), (other, j, &second)] {
+                            match g.elements.get(i) {
+                                Some(e) => {
+                                    let (t, young) = self.thin.sheet_of(*e);
+                                    (e_min, t_min) = (e_min.min(young), t_min.min(t));
+                                    out.shells.insert(*e);
+                                }
+                                None => out.solids.extend(nodes.iter()),
+                            }
+                        }
+                        h_min = h_min.min(flat_area(patch).sqrt());
+                    }
+                }
+            }
+        }
+        let u = STIFF * e_min * (t_min / (h_min * h_min)).min(1.0 / h_min);
+        let turn = STIFF * e_min * t_min.powi(3) / (12.0 * h_min * h_min);
+        let held = if sliding { 1 } else { 3 };
+        out.holds = gather.holds(|i, whole| if i < held { u / whole } else { turn / whole });
+        out.area = middle.size;
+        out.sliding = sliding;
+        out.centre = middle.at();
+        Ok(out)
+    }
+
+    /// Beams along the middles of sheets.
+    fn beams_on_sheet(
+        &self,
+        rods: &[usize],
+        ground: &Ground,
+        swapped: bool,
+    ) -> Result<SheetTie, SolveError> {
+        let mut shells = ShellCache::default();
+        let mut gather = Gather::default();
+        let mut middle = Middle::default();
+        let mut used = BTreeSet::new();
+        let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        for &r in rods {
+            let rod = &self.thin.rods[r];
+            if rod.hinges != [false; 2] {
+                return Err(SolveError::NotSupported(format!(
+                    "Joint '{}': beam {} has a hinge at an end and lies along the shell. Take out \
+                     the hinge, or switch the joint off.",
+                    self.joint.name, rod.id.0
+                )));
+            }
+            let ends = rod.nodes.map(|n| self.mesh().nodes[n]);
+            let nodes = self.thin.group(&rod.nodes);
+            let at = |t: f64| add_scaled(ends[0], t, sub(ends[1], ends[0]));
+            let find = |t: f64| {
+                let foot = (ground.patches).nearest(at(t), self.far + largest(&ground.room))?;
+                (foot.distance <= self.far + ground.room[foot.patch]).then_some(foot.patch)
+            };
+            for (from, to, patch) in stretches(16, find) {
+                for (t, w) in points((from, to)) {
+                    let m = rod.beam.motion(ends, t);
+                    let w = w * rod.beam.length;
+                    let (place, _, _) = ground.patches.list[patch].nearest(m.at);
+                    let (second, o) =
+                        self.thin
+                            .motion_on(ground, &mut shells, patch, place, self.tm)?;
+                    // On the middle of the sheet, so that the arm is the beam's.
+                    let arm = sub(o.at, m.at);
+                    let axis = m.normal;
+                    let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
+                        .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
+                        .chain([[about(&m, axis), less(about(&o, axis))]])
+                        .collect();
+                    for (corner, hat) in rod.nodes.into_iter().zip([1.0 - t, t]) {
+                        gather.weigh(corner, w * hat);
+                        for (i, [p, q]) in rows.iter().enumerate() {
+                            Self::add(
+                                &mut gather,
+                                (corner, i, w * hat),
+                                (&nodes, p),
+                                (&second, q),
+                                swapped,
+                            );
+                        }
+                    }
+                    middle.add(w, o.at);
+                    let on = ground.elements[patch];
+                    used.insert(on);
+                    let (t, young) = self.thin.sheet_of(on);
+                    (e_min, t_min) = (e_min.min(young), t_min.min(t));
+                }
+                h_min = h_min.min(rod.beam.length);
+            }
+        }
+        let u = STIFF * e_min * t_min / h_min;
+        let turn = STIFF * e_min * t_min.powi(3) / (12.0 * h_min);
+        let holds = gather.holds(|i, whole| if i < 3 { u / whole } else { turn / whole });
+        let mut out = self.tie(holds, &middle);
+        out.length = middle.size;
+        out.shells = used;
+        Ok(out)
+    }
+
+    /// The ends of beams on the middles of sheets.
+    fn ends_on_sheet(
+        &self,
+        ends: &[(BeamPointId, usize)],
+        ground: &Ground,
+        swapped: bool,
+    ) -> Result<SheetTie, SolveError> {
+        let mut shells = ShellCache::default();
+        let mut middle = Middle::default();
+        let mut out = self.tie(Vec::new(), &middle);
+        for (id, node) in ends {
+            let end = self.mesh().nodes[*node];
+            // The places on the sheet below the material of every section that ends here.
+            let mut places: Vec<(f64, usize, [f64; 2])> = Vec::new();
+            let mut whole = 0.0;
+            for frame in &self.thin.frames {
+                for r in &self.thin.rods[frame.rods.clone()] {
+                    if !r.nodes.contains(node) {
+                        continue;
+                    }
+                    let shape = &frame.sections[r.section].section.shape;
+                    let [x, y, z] = r.beam.axes;
+                    let size = frame.sections[r.section].reach();
+                    let normal = ground.patches.nearest(end, self.far + size).map(|f| {
+                        let (_, [a, b]) = ground.patches.list[f.patch].point(f.rs);
+                        unit(cross(a, b)).unwrap_or(x)
+                    });
+                    let Some(normal) = normal else { continue };
+                    // Along the beam, or straight down for one that runs flat.
+                    let way = if dot(x, normal).abs() > 0.5 {
+                        x
+                    } else {
+                        normal
+                    };
+                    let reach = 2.0 * (self.far + size);
+                    // The shortest side of an element there.
+                    let step = (ground.elements.iter().zip(&ground.patches.list))
+                        .filter(|(_, p)| {
+                            let (lo, hi) = grown(&p.at, size);
+                            (0..3).all(|k| lo[k] <= end[k] + self.far && end[k] - self.far <= hi[k])
+                        })
+                        .flat_map(|(e, _)| [0, 1, 2].map(|k| self.edge_length(*e, k)))
+                        .fold(size, f64::min);
+                    for ([py, pz], area) in section_points(shape, step) {
+                        whole += area;
+                        let p = add_scaled(add_scaled(end, py, y), pz, z);
+                        // The nearest crossing on either side.
+                        let hit = [1.0, -1.0].map(|s| {
+                            let d = way.map(|c| s * c);
+                            ground.patches.first_crossing(p, d, reach)
+                        });
+                        let best = match hit {
+                            [Some(a), Some(b)] => {
+                                Some(if a.0 <= b.0 { (a, 1.0) } else { (b, -1.0) })
+                            }
+                            [Some(a), None] => Some((a, 1.0)),
+                            [None, Some(b)] => Some((b, -1.0)),
+                            [None, None] => None,
+                        };
+                        if let Some(((far, patch), s)) = best {
+                            let x = add_scaled(p, s * far, way);
+                            let rs = ground.patches.list[patch].nearest(x).0;
+                            places.push((area, patch, rs));
+                        }
+                    }
+                }
+            }
+            let on: f64 = places.iter().map(|p| p.0).sum();
+            if whole.is_nan() || whole <= 0.0 || on < LEAST_ON * whole {
+                return Err(SolveError::NotSupported(format!(
+                    "Joint '{}': the cross-section at point {} of the beams is not on the sheet. \
+                     Move the point, or take the joint out.",
+                    self.joint.name, id.0
+                )));
+            }
+            if on < MOSTLY_ON * whole {
+                out.notes.push(format!(
+                    "Joint '{}': only {:.0} % of the cross-section at point {} is on the sheet; the \
+                     rest hangs over an edge or a hole. All its force goes into what is there.",
+                    self.joint.name,
+                    100.0 * on / whole,
+                    id.0
+                ));
+            }
+            // The mean movement and turn of these places.
+            let mut found = Vec::with_capacity(places.len());
+            let mut centre = [0.0; 3];
+            for (area, patch, rs) in places {
+                let e = ground.elements[patch];
+                let (nodes, m) = self.thin.shell_motion(&mut shells, e, rs)?;
+                centre = add_scaled(centre, area / on, m.at);
+                out.shells.insert(e);
+                found.push((area / on, nodes, m));
+            }
+            let mut j = [[0.0; 3]; 3];
+            for (w, _, m) in &found {
+                let r = sub(m.at, centre);
+                for a in 0..3 {
+                    for b in 0..3 {
+                        let one = if a == b { dot(r, r) } else { 0.0 };
+                        j[a][b] += w * (one - r[a] * r[b]);
+                    }
+                }
+            }
+            let inverse = crate::orthotropic::invert(&j).ok_or_else(|| {
+                SolveError::Numerical("a beam end on a sheet has no size.".into())
+            })?;
+            let mut gather = Gather::default();
+            gather.weigh(0, 1.0);
+            let own = [*node, self.thin.turn(*node)];
+            let arm = sub(centre, end);
+            for (c, d) in AXES.iter().enumerate() {
+                // u + θ × arm, and θ, of the beam.
+                let t = cross(arm, *d);
+                let u = [d[0], d[1], d[2], t[0], t[1], t[2]];
+                let th = [0.0, 0.0, 0.0, d[0], d[1], d[2]];
+                let nothing: (&[usize], &[f64]) = (&[], &[]);
+                Self::add(&mut gather, (0, c, 1.0), (&own, &u), nothing, swapped);
+                Self::add(&mut gather, (0, 3 + c, 1.0), (&own, &th), nothing, swapped);
+                for (w, nodes, m) in &found {
+                    let r = sub(m.at, centre);
+                    let row = along(m, *d, [0.0; 3]);
+                    Self::add(&mut gather, (0, c, -w), nothing, (nodes, &row), swapped);
+                    // d · J⁻¹ (r × u) = u · ((J⁻¹ d) × r)
+                    let way = cross(inverse[c], r);
+                    let row = along(m, way, [0.0; 3]);
+                    Self::add(&mut gather, (0, 3 + c, -w), nothing, (nodes, &row), swapped);
+                }
+            }
+            let (mut e_min, mut t_max) = (f64::INFINITY, 0.0_f64);
+            for (patch, _) in ground.elements.iter().enumerate() {
+                let (t, young) = self.thin.sheet_of(ground.elements[patch]);
+                (e_min, t_max) = (e_min.min(young), t_max.max(t));
+            }
+            // Against the sheet: E t for a movement, and a turn on an arm of the section.
+            let spread = (j[0][0] + j[1][1] + j[2][2]) / 2.0;
+            let u = STIFF * e_min * t_max;
+            let turn = u * spread.max(t_max * t_max);
+            out.holds
+                .extend(gather.holds(|i, _| if i < 3 { u } else { turn }));
+            middle.add(1.0, centre);
+        }
+        out.centre = middle.at();
+        Ok(out)
+    }
+}
+
+fn largest(list: &[f64]) -> f64 {
+    list.iter().copied().fold(0.0, f64::max)
+}
+
+fn flat_area(p: &Patch) -> f64 {
+    0.5 * norm(cross(sub(p.at[1], p.at[0]), sub(p.at[2], p.at[0])))
+}
+
+fn grown(at: &[Point], by: f64) -> (Point, Point) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in at {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k] - by);
+            hi[k] = hi[k].max(p[k] + by);
+        }
+    }
+    (lo, hi)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::section_values::SectionValues;
+
+    /// The points of a cross-section have its area, its centre and its second moments, on the same
+    /// axes and the same side as the beam's.
+    #[test]
+    fn points_of_sections_are_the_section() {
+        use SectionShape::*;
+        let shapes = [
+            RoundBar { diameter: 20.0 },
+            RoundTube {
+                diameter: 20.0,
+                wall: 2.0,
+            },
+            Rectangle {
+                height: 30.0,
+                width: 6.0,
+            },
+            RectangularTube {
+                height: 40.0,
+                width: 20.0,
+                wall: 2.0,
+            },
+            ISection {
+                height: 40.0,
+                width: 30.0,
+                web: 3.0,
+                flange: 4.0,
+            },
+            Channel {
+                height: 40.0,
+                width: 20.0,
+                web: 3.0,
+                flange: 4.0,
+            },
+            Angle {
+                height: 40.0,
+                width: 25.0,
+                thickness: 3.0,
+            },
+            TSection {
+                height: 40.0,
+                width: 30.0,
+                web: 3.0,
+                flange: 4.0,
+            },
+        ];
+        for shape in shapes {
+            let v = SectionValues::new(&shape, 0.3).unwrap();
+            for step in [100.0, 1.3] {
+                let list = section_points(&shape, step);
+                let sum =
+                    |f: &dyn Fn([f64; 2]) -> f64| list.iter().map(|(p, a)| a * f(*p)).sum::<f64>();
+                let close = |what: &str, got: f64, want: f64, scale: f64| {
+                    assert!(
+                        (got - want).abs() < 1e-9 * scale,
+                        "{shape:?} {what}: {got} {want}"
+                    );
+                };
+                let i = v.second_moment_y + v.second_moment_z;
+                close("area", sum(&|_| 1.0), v.area, v.area);
+                close("centre", sum(&|p| p[0]).hypot(sum(&|p| p[1])), 0.0, v.area);
+                close("I_y", sum(&|p| p[1] * p[1]), v.second_moment_y, i);
+                close("I_z", sum(&|p| p[0] * p[0]), v.second_moment_z, i);
+                close("I_yz", sum(&|p| p[0] * p[1]), v.product, i);
+                // Which side is heavier: the outline goes as far as the points, and no farther.
+                for k in 0..2 {
+                    let reach = |sign: f64, at: &mut dyn Iterator<Item = f64>| {
+                        at.map(|x| sign * x).fold(0.0, f64::max)
+                    };
+                    for sign in [1.0, -1.0] {
+                        let outline = v.outline(&shape);
+                        let real = reach(sign, &mut outline.iter().flatten().map(|p| p.at[k]));
+                        let ours = reach(sign, &mut list.iter().map(|p| p.0[k]));
+                        assert!(
+                            ours <= real && ours > 0.75 * real,
+                            "{shape:?}: {ours} of {real}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sums_keep_the_digits_that_cancel() {
+        let terms = [
+            (1e8, 1e8),
+            (1.0, 3.0),
+            (-1e16, 1.0),
+            (0.1, 1e10),
+            (-1e9, 1.0),
+        ];
+        // The number written 0.1 is 0.1 + 5.55e-18.
+        let want = 3.0 + 5.551_115_123_125_783e-18 * 1e10;
+        let got = sum_of_products(&terms);
+        assert!((got - want).abs() < 1e-15, "{got} {want}");
+        assert_ne!(terms.iter().map(|(a, b)| a * b).sum::<f64>(), want);
+    }
+
+    #[test]
+    fn stretches_end_where_the_state_changes() {
+        let state = |t: f64| match t {
+            t if t < 0.3 => Some(1),
+            t if t < 0.31 => None,
+            t if t < 0.77 => Some(2),
+            _ => Some(3),
+        };
+        let got = stretches(16, state);
+        let want = [(0.0, 0.3, 1), (0.31, 0.77, 2), (0.77, 1.0, 3)];
+        assert_eq!(got.len(), 3, "{got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g.0 - w.0).abs() < 1e-9 && (g.1 - w.1).abs() < 1e-9 && g.2 == w.2);
+        }
+        assert_eq!(stretches(16, |_| Some(0)), [(0.0, 1.0, 0)]);
+    }
+}

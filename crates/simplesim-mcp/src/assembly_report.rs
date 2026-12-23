@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
+use simplesim_core::StudyItem;
 use simplesim_core::assembly::{ConnectorKind, Joint};
 use simplesim_core::assembly_results::{
     AssemblyResults, AtNode, FASTENER_FORMULA, FASTENER_LIMITS, FASTENER_SOURCE, JointMethod,
@@ -164,11 +165,21 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
                     JointMethod::SharedMesh => "one mesh across the joint",
                     JointMethod::Tied => "two meshes tied by calculation",
                 },
-                "parts": [j.parts[0].0, j.parts[1].0],
+                "parts": j.items.map(|i| match i {
+                    StudyItem::Part(id) => Some(id.0),
+                    StudyItem::Frame(_) => None,
+                }),
+                "frames": j.items.map(|i| match i {
+                    StudyItem::Part(_) => None,
+                    StudyItem::Frame(id) => Some(id.0),
+                }),
+                "names": j.names,
                 "force_on_first_part": shown_vec(u, Quantity::Force, j.force),
                 "moment_on_first_part": shown_vec(u, Quantity::Moment, j.moment),
                 "about": shown_vec(u, Quantity::Length, j.point),
                 "area": shown(u, Quantity::Area, j.area),
+                "length": j.length.map(|v| shown(u, Quantity::Length, v)),
+                "distance_of_middles": j.distance.map(|v| shown(u, Quantity::Length, v)),
                 "largest_gap": shown(u, Quantity::Length, j.gap),
                 "pulls": j.pulls.map(|p| json!({
                     "area": shown(u, Quantity::Area, p.area),

@@ -35,6 +35,7 @@ pub mod materials;
 pub mod mesh_controls;
 pub mod model;
 pub mod orthotropic;
+pub mod patches;
 pub mod placement;
 pub mod reimport;
 pub mod report;

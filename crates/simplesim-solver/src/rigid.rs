@@ -99,6 +99,43 @@ impl Movements {
         }
     }
 
+    /// Holds a condition on the movements and turns of some nodes at zero: `terms` has for each the
+    /// part, the point, the numbers for its three unknowns, and whether these are turns (rad). All
+    /// conditions count alike, whatever the size of their numbers.
+    pub fn condition(&mut self, terms: impl Iterator<Item = (usize, Point, Point, bool)>) {
+        let mut of: std::collections::BTreeMap<usize, [f64; 6]> = Default::default();
+        // From the size of the single numbers: within one part they can cancel out.
+        let mut whole = 0.0;
+        for (part, point, numbers, turn) in terms {
+            let to = of.entry(part).or_default();
+            let mut add = |k: usize, v: f64| {
+                to[k] += v;
+                whole += v.abs();
+            };
+            if turn {
+                (0..3).for_each(|k| add(3 + k, numbers[k] / self.size));
+            } else {
+                let t = cross(sub(point, self.centre), numbers).map(|v| v / self.size);
+                (0..3).for_each(|k| add(k, numbers[k]));
+                (0..3).for_each(|k| add(3 + k, t[k]));
+            }
+        }
+        let whole = whole * whole;
+        if whole.is_nan() || whole <= 0.0 {
+            return;
+        }
+        let n = 6 * self.parts;
+        for (a, ra) in &of {
+            for (b, rb) in &of {
+                for i in 0..6 {
+                    for j in 0..6 {
+                        self.g[(6 * a + i) * n + 6 * b + j] += ra[i] * rb[j] / whole;
+                    }
+                }
+            }
+        }
+    }
+
     /// Holds a part at a point in the three directions, or in one.
     pub fn hold_point(&mut self, part: usize, point: Point, dirs: &[Point]) {
         for &dir in dirs {

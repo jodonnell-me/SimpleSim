@@ -508,6 +508,43 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *Sources still to be checked* are marked in the texts of `shell.rs`, `beam.rs` and the tests.
 
+16. **Joints of sheets and beams** (0.9.6, issue #366;
+   `crates/simplesim-bench/tests/thin/joints.rs`), every pull request, with the same checks on every run.
+   The joints are found by the program. What the search finds is tested by itself in
+   `simplesim-mesh/tests/sheet_joints.rs`: lengths, areas and distances of T, corner, butt and lap
+   joints, a box of four plates, sheets on solids, beams on sheets, for surfaces and for picked faces.
+
+   | Case | Reference | Difference | Tolerance |
+   |---|---|---|---|
+   | T of two plates, sideways load on the web: movement, elements of 12 and 4 mm; web twice as fine | beam theory with shear | −0.7, +0.01; −0.7 % | 1, 0.1; 1 % |
+   | The same: force and moment of the joint; along the joint | statics; even | round-off; 0.09 % | 1e-8 |
+   | The T, sideways and pulled | one solid, Tet10 of 2 mm | −3.0; +3.4 % | 4 % |
+   | The T as faces picked on the solid against two surfaces | each other | 0.15; 0.0003 % | 0.2 % |
+   | Corner of two plates, sideways; up | one solid, Tet10 of 2.5 mm | +0.3; −0.1 % | 3 % |
+   | Lap joint of two strips, pulled: how far it bends, four pairs of meshes | beam theory (known forces) | −0.7 to +0.6 % | 3 % |
+   | Square tube of four plates, twisted, elements of 20 and 8 mm | Bredt's formula; the exact section (−0.7 %) | −3.5; −2.3 % | 5 % |
+   | Two strips on each other, bent: bonded; sliding | beam of twice the height; two beams | 0.07; 0.006 % | 0.2 % |
+   | The same with a solid as the lower strip | the same | 0.05; 0.03 % | 0.2 % |
+   | Plate with a flat bar along it, the bar as a beam; as a second sheet | theory of composite sections, without shear | +1.3; +0.6 % | 1.5; 1 % |
+   | Sheet on a thick block, bent; sheared along itself; pulled; elements of 20, 10 and 5 mm | one solid, Tet10 of 3 mm | −4.2 to −1.7; ±1; ±0.6 % | 5 % |
+   | Tube Ø 20 × 2 standing on a plate, sideways and pushed; elements of 20 to 2.5 mm | one solid, Tet10 of 2.5 mm | +5 to +12 % | 13 %, and never less than the solid |
+   | Torque on a post: turn of the plate, elements of 10 and 5 mm | the same with 2 mm | −4.3; −0.4 % | 5 % |
+   | Frame of square tubes, alone; with a cover on it | one solid, Tet10 of 6 mm | −15; −12 % | 16; 12 % |
+   | Everything turned as one piece; the two sides swapped | no force; the same with the other sign | round-off | 1e-8 |
+
+   *What sheets and beams cannot show.* Where two plates meet the material gives way a little, and
+   where they overlap it is stiffer; neither is in a model of middles. That is the 3 % of the T, whose
+   web is only 13 times as high as it is thick; it falls with longer plates. The corners of the frame
+   of thin tubes give way far more than beams that meet in a point: 15 % with no sheet at all.
+
+   *The end of a beam on a sheet.* Two forms were measured on the post. Holding the sheet stiffly over the
+   cross-section gives −29 % with elements of 20 mm, −3 % with 5 mm and ±4 % with 2.5 mm: it depends
+   on the mesh and is too stiff. The mean over the section, which is used, gives +5 to +12 % and hardly
+   changes with the mesh. A force on a single node would grow without end as the mesh gets finer.
+
+   *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
+   T by 0.2 and 0.02 %.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

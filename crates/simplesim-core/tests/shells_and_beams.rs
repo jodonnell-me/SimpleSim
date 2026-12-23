@@ -1929,10 +1929,10 @@ fn a_study_of_beams_only() {
     assert_ne!(w.hash(), before);
 }
 
-/// The solver has shells and beams, but not the joints and connectors on them (#366, #368): each is
-/// named. A shell of several faces is searched for joints like several parts.
+/// Joints on shells and beams run once the search has measured them. One that is switched off joins
+/// nothing. A shell of several faces is searched for joints like several parts.
 #[test]
-fn joints_with_a_shell_or_beams_stop_a_run() {
+fn joints_with_a_shell_or_beams_run() {
     let mut w = world();
     w.bracket_shell();
     assert_eq!(stale_studies(w.p()), [w.study]);
@@ -1941,22 +1941,24 @@ fn joints_with_a_shell_or_beams_stop_a_run() {
     assert_eq!(run_problems(w.p(), w.study), Vec::<String>::new());
     let frame = w.rack();
     w.ok(w.fixture("Foot", points(frame, &[2]), FixtureKind::Fixed));
-    let joint = w.ok(w.add_joint(points(frame, &[1]), on(w.a, &[TOP]), JointKind::Bonded));
+    w.ok(w.add_joint(points(frame, &[1]), on(w.a, &[TOP]), JointKind::Bonded));
     let lines = run_problems(w.p(), w.study);
-    assert!(
-        lines[0].contains("is on a shell or beams, and this version cannot calculate such joints"),
-        "{lines:?}"
-    );
-    // Switched off it joins nothing, and the bracket is loose.
+    assert!(lines[0].contains("Find the joints again"), "{lines:?}");
+    let mut w = world();
+    w.bracket_shell();
+    let frame = w.rack();
+    w.ok(w.fixture("Foot", points(frame, &[2]), FixtureKind::Fixed));
+    let found = sheet_joint(points(frame, &[1]), on(w.a, &[TOP]));
+    w.ok(w.found(vec![], vec![found]));
+    assert_eq!(run_problems(w.p(), w.study), Vec::<String>::new());
+    let id = w.p().study(w.study).unwrap().assembly.joints[0].id.0;
     w.ok(Command::SetSuppressed {
-        id: joint.created[0],
+        id,
         suppressed: true,
     });
     let lines = run_problems(w.p(), w.study);
-    assert!(
-        !lines.iter().any(|l| l.contains("cannot calculate")),
-        "{lines:?}"
-    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("is not held or joined"), "{lines:?}");
 }
 
 #[test]

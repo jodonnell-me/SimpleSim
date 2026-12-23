@@ -1027,6 +1027,19 @@ impl RunResults {
             .collect()
     }
 
+    /// Whether `criterion` has every strength it needs, or the plain-English reason why not:
+    /// true exactly when [`RunResults::factor_of_safety_by`] gives values. With several
+    /// parts each part's own strengths are checked, not [`RunResults::strengths`].
+    pub fn check_strengths(&self, criterion: FosCriterion) -> Result<(), MissingStrength> {
+        match self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
+            Some(a) => a
+                .parts
+                .iter()
+                .try_for_each(|p| criterion.check(&p.strengths)),
+            None => criterion.check(&self.strengths()),
+        }
+    }
+
     /// Factor of safety at each node by `criterion`, or the plain-English reason the
     /// material lacks a strength it needs. Where the stress does not count towards
     /// failure the value is `f64::INFINITY`. With several parts every node uses the

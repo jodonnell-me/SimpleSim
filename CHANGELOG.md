@@ -30,6 +30,11 @@ All notable user-visible changes. Newest first.
   page on fine models; version 0.9.5.
 
 ## v0.9.4 — assemblies (2026-12-23)
+- **Fixed: factor of safety when the parts of an assembly have different yield strengths.** At a
+  point or along a path, the value shown was the von Mises stress in MPa, not the factor of
+  safety; please read again any such value from the first 0.9.4 build. The factor of safety
+  plot was greyed out for these assemblies and now shows, also in Compare. The values per part
+  in the table and the report were right.
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
   before, and their results stay valid. Projects saved by this version do not open in 0.9.3.

@@ -496,11 +496,11 @@ impl CompareState {
         let fos_ok = match &self.design {
             Some(runs) => runs
                 .iter()
-                .all(|r| criterion.check(&r.results.strengths()).is_ok()),
+                .all(|r| r.results.check_strengths(criterion).is_ok()),
             None => self.ticked.iter().all(|id| {
                 store
                     .get(*id)
-                    .is_none_or(|r| criterion.check(&r.results.strengths()).is_ok())
+                    .is_none_or(|r| r.results.check_strengths(criterion).is_ok())
             }),
         };
         let mut plots = scale::common_plots(&dims, fos_ok);

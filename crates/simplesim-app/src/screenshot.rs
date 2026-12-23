@@ -768,8 +768,8 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         };
         let criterion = criterion_from_text(std::env::var("SIMPLESIM_FOS").ok().as_deref())?;
         if plot == Plot::FactorOfSafety {
-            criterion
-                .check(&results.strengths())
+            results
+                .check_strengths(criterion)
                 .map_err(|e| e.to_string())?;
         }
         // 2D results: flat and face-on, or spun / as a slab (`SIMPLESIM_SPIN=full|wedge`,

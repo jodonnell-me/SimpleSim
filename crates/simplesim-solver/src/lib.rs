@@ -33,6 +33,15 @@ mod orthotropic;
 mod patches;
 mod reactions;
 mod rigid;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the solver does not use shells yet; its tests do")
+)]
+mod shell;
+#[cfg(test)]
+mod shell_reference;
+#[cfg(test)]
+mod shell_tests;
 mod solve;
 mod solve2d;
 mod springs;

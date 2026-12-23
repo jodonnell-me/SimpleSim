@@ -68,8 +68,9 @@ then screens `feat/0.9.5-screens`.
 
 ## Open points (small follow-ups)
 - Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a
-  right answer; the benchmark now uses inputs with a clear margin); no time saving is shown on
-  small parts, large parts are being measured; a passed cut check is no proof (452 runs: 3 of
+  right answer; the benchmark now uses inputs with a clear margin); no time is saved on
+  small parts (one larger block: 25 s and 1 GB against 58 s and 8.3 GB, `docs/BENCHMARKS.md`
+  section 15); a passed cut check is no proof (452 runs: 3 of
   128 bad results missed, 93 of 324 good ones flagged); the test helper `box_mesh` can fold an
   element at high distortion. Two cut faces on one side of the box get the same name in the
   command line's list ("low Y side" twice). The `cut-warning` pictures' box fails at 5.01 %

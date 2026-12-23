@@ -21,7 +21,9 @@ All notable user-visible changes. Newest first.
 - **Limits.** 3D studies with one part and no connectors only. No 2D studies and no
   assemblies. A passed cut check is no proof that the answer is right. No section in the PDF
   report.
-  No time was saved on small parts; large parts are being measured.
+- **Time and memory.** No time is saved on small parts. On one larger block with three holes, a
+  full run and three fine models took 25 s and 1 GB; one full run with an equally fine mesh at
+  the holes took 58 s and 8.3 GB.
 - **Project files (#353).** File format 11: projects made with 0.9.4 and earlier open as
   before, and their results stay valid. Projects saved by 0.9.5 do not open in 0.9.4.
 - **Example and help (#360).** A tenth example, "Look closer at a hole", with a tour; a Help

@@ -127,8 +127,10 @@ No result of an ordinary study changed. The fine model was checked against known
 agree and both be wrong. In 452 test runs the check missed 3 of 128 bad results. It also
 warned on 93 of 324 good ones.
 
-On small parts, fine models saved no time.
-Large parts are being measured.
+On small parts, fine models save no time. On larger parts they can save time and memory. We
+measured one block with three holes. A full run and three fine models took 25 seconds and
+1 GB of memory. One full run with an equally fine mesh at the three holes took 58 seconds and
+8.3 GB. The highest stresses agreed within 1.3 %. Other parts give other numbers.
 
 ## What is new in 0.9.4
 

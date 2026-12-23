@@ -23,6 +23,7 @@ pub mod expr;
 pub mod fasteners;
 pub mod file;
 pub mod fine_model;
+pub mod fine_results;
 pub mod geom;
 pub mod hot_spots;
 pub mod ids;

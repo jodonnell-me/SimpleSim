@@ -13,11 +13,14 @@ mod checks;
 mod connectors;
 mod constraints;
 mod coupling;
+mod cut_check;
 pub mod design_run;
 mod element;
 mod element2d;
 pub mod error_estimate;
 mod field_loads;
+mod fine_loads;
+mod fine_run;
 pub mod free_parts;
 mod hinge;
 mod loads;
@@ -38,7 +41,12 @@ mod surface;
 mod tests2d;
 mod ties;
 
+pub use cut_check::{COVERED_AREA, FullRun, area_numbers, cut_check};
 pub use error_estimate::{energy_error_against, error_estimate};
+pub use fine_loads::{
+    AREA_MISMATCH, AreaSetup, CutFace, FaceInArea, FaceShare, FinePiece, loads_in_area,
+};
+pub use fine_run::{FineRun, run_fine_model, solve_fine_model};
 pub use free_parts::solve_with_settings;
 pub use orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};

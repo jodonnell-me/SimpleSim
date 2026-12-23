@@ -190,7 +190,7 @@ pub fn cut_displacements(
     if nodes.last().is_some_and(|&n| n >= fine.nodes.len()) {
         return Err(SolveError::Numerical("bad cut node".into()));
     }
-    let reader = Reader::new(coarse);
+    let reader = Reader::new(coarse.mesh);
     let mut out = CutDisplacements {
         displacement: Vec::with_capacity(nodes.len()),
         nodes_not_inside: 0,
@@ -205,7 +205,7 @@ pub fn cut_displacements(
             lost = Some((lost.map_or(1, |(count, _)| count + 1), p));
             continue;
         };
-        out.displacement.push(r.displacement);
+        out.displacement.push(reader.value(&r, coarse.displacement));
         out.nodes_not_inside += usize::from(!r.inside_straight);
         if let Some(gap) = r.gap {
             out.nodes_extrapolated += 1;
@@ -333,16 +333,23 @@ pub(crate) fn least_force(d: &Mat6, u: &[Point], part_size: f64) -> f64 {
 /// Volume coordinates down to this count as inside (round-off on faces).
 const INSIDE: f64 = 1e-9;
 
-struct Reading {
-    displacement: Point,
+/// A place in a finished run ([`Reader::read`]).
+pub(crate) struct Reading {
+    /// The element.
+    pub element: usize,
+    /// The volume coordinates in it, its curved sides counted; some are negative at an
+    /// extrapolated place.
+    l: [f64; 4],
     /// `Location::inside`.
     inside_straight: bool,
     /// For an extrapolated value: the distance to the element (mm).
     gap: Option<f64>,
 }
 
-struct Reader<'a> {
-    coarse: CoarseRun<'a>,
+/// Finds places in the mesh of a finished run and reads its nodal values there (see
+/// "Reading the coarse displacement" in the module notes). 3D, one part.
+pub(crate) struct Reader<'a> {
+    mesh: &'a FeMesh,
     locator: Locator<'a>,
     /// Nodes per element.
     nn: usize,
@@ -355,8 +362,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(coarse: &CoarseRun<'a>) -> Self {
-        let mesh = coarse.mesh;
+    pub fn new(mesh: &'a FeMesh) -> Self {
         let (conn, _) = connectivity(mesh);
         let mut starts = vec![0; mesh.nodes.len() + 1];
         for &n in mesh.tets.iter().flatten() {
@@ -392,7 +398,7 @@ impl<'a> Reader<'a> {
             .collect();
         Self {
             curved,
-            coarse: *coarse,
+            mesh,
             locator: Locator::new(mesh, &Dimension::Solid3d),
             nn: if mesh.is_quadratic() { 10 } else { 4 },
             conn,
@@ -401,20 +407,29 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn nodes(&self, e: usize) -> &[usize] {
+    /// The nodes of element `e`: corners, then mid-edge nodes.
+    pub fn nodes(&self, e: usize) -> &[usize] {
         &self.conn[self.nn * e..self.nn * (e + 1)]
     }
 
     fn corners(&self, e: usize) -> [Point; MAX_NN] {
         let mut x = [[0.0; 3]; MAX_NN];
         for (xi, &n) in x.iter_mut().zip(self.nodes(e)) {
-            *xi = self.coarse.mesh.nodes[n];
+            *xi = self.mesh.nodes[n];
         }
         x
     }
 
-    /// The displacement at `p`, or `None` when the coarse mesh does not contain `p`.
-    fn read(&self, p: Point) -> Option<Reading> {
+    /// The value of a nodal field (one entry per node of the mesh) at a place found by
+    /// [`Self::read`]: Σ N_i(L) v_i.
+    pub fn value<const C: usize>(&self, at: &Reading, field: &[[f64; C]]) -> [f64; C] {
+        let n = element::shape_values(self.nn, &at.l);
+        let nodes = self.nodes(at.element);
+        std::array::from_fn(|c| nodes.iter().zip(&n).map(|(&i, n)| n * field[i][c]).sum())
+    }
+
+    /// Where `p` is, or `None` when the mesh does not contain `p`.
+    pub fn read(&self, p: Point) -> Option<Reading> {
         let found = self.locator.locate(p);
         // The least volume coordinate says how far inside (or, negative, outside) p is.
         let least = |l: &[f64; 4]| l.iter().copied().fold(f64::INFINITY, f64::min);
@@ -430,7 +445,7 @@ impl<'a> Reader<'a> {
         if let Some(found) = &found {
             if !consider(found.element) && self.nn == 10 {
                 // Beyond a curved side: another element around holds the point, or is nearer.
-                let corners = self.coarse.mesh.tets[found.element];
+                let corners = self.mesh.tets[found.element];
                 let mut near: Vec<usize> = corners
                     .iter()
                     .flat_map(|&n| &self.around[self.starts[n]..self.starts[n + 1]])
@@ -458,12 +473,9 @@ impl<'a> Reader<'a> {
             let d: Point = std::array::from_fn(|k| p[k] - near[k]);
             dot3(d, d).sqrt()
         });
-        let mut u = [[0.0; 3]; MAX_NN];
-        for (ui, &n) in u.iter_mut().zip(self.nodes(e)) {
-            *ui = self.coarse.displacement[n];
-        }
         Some(Reading {
-            displacement: position(self.nn, &u, &l),
+            element: e,
+            l,
             inside_straight: found.is_some_and(|f| f.inside),
             gap,
         })

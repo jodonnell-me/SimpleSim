@@ -388,7 +388,7 @@ pub(crate) fn set_stage(control: &RunControl, stage: Stage, fraction: f64) {
 }
 
 /// The faces a target stands for.
-fn target_faces(
+pub(crate) fn target_faces(
     target: &Target,
     groups: &[FaceGroup],
     what: &str,

@@ -198,7 +198,7 @@ pub(crate) fn run_once(
 /// [`SpinAxis::Line`] (a round face's or edge's axis, a global axis or a coordinate
 /// system's Z axis, from [`simplesim_core::coords::spin_axis`]). Borrowed unchanged when
 /// no load spins. Refused in plain English when an axis cannot be found.
-fn resolve_spin_axes<'a>(
+pub(crate) fn resolve_spin_axes<'a>(
     project: &Project,
     loads: &'a [simplesim_core::Load],
 ) -> Result<std::borrow::Cow<'a, [simplesim_core::Load]>, RunError> {

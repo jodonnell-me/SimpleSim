@@ -375,7 +375,7 @@ fn webs_and_round_ribs_leave_the_thickness_as_it_is() {
 }
 
 #[test]
-fn a_rib_with_round_ends_is_a_wall_and_a_round_boss_is_none() {
+fn a_rib_with_round_ends_is_a_wall() {
     if !gmsh() {
         return;
     }
@@ -395,13 +395,6 @@ fn a_rib_with_round_ends_is_a_wall_and_a_round_boss_is_none() {
             .id
     };
     ribbed("round ends", &p, top(&p), 2.0, (160.0 + 4.0 * PI) / 4800.0);
-    // One face all round is no wall between two faces, so there is no number.
-    let mut s = Script::new();
-    let plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
-    let boss = s.add("Cylinder(#) = {20,30,-8, 0,0,8, 2};");
-    s.two("Union", plate, boss);
-    let p = s.part();
-    assert_eq!(wrong(&p, top(&p), 2.0, 10.0), None);
 }
 
 #[test]
@@ -534,4 +527,114 @@ Recursive Delete { Surface{1}; }",
         .unwrap()
         .id;
     ribbed("slanting rib", &p, top, 2.0, 4.8 / 80.0);
+}
+
+/// A plate of 80 × 60, 2 thick, with round pieces of radius `r` and 8 high below it.
+fn studs(at: &[(f64, f64)], r: f64) -> Part {
+    let mut s = Script::new();
+    let mut plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
+    for (x, y) in at {
+        let stud = s.add(&format!("Cylinder(#) = {{{x},{y},-8, 0,0,8, {r}}};"));
+        plate = s.two("Union", plate, stud);
+    }
+    s.part()
+}
+
+fn top(p: &Part) -> FaceId {
+    (p.faces.iter())
+        .find(|f| f.normal.is_some_and(|n| n.z > 0.9) && f.centroid.z > 1.9)
+        .unwrap()
+        .id
+}
+
+/// The thickness is 2, and bosses cover this share of the face and are told.
+fn bossed(what: &str, p: &Part, share: f64) {
+    let (m, r) = picked(p, top(p));
+    println!(
+        "{what}: {:?}, covered {:.4} of {share:.4}, {:?}",
+        m.found, m.covered, r.notes
+    );
+    assert!((m.constant().expect(what) - 2.0).abs() < 1e-9);
+    assert!((m.covered - share).abs() < 0.002, "{what}: {}", m.covered);
+    assert_eq!(r.notes.len(), 1);
+    assert!(r.notes[0].contains("leaves it out"), "{:?}", r.notes);
+}
+
+#[test]
+fn round_bosses_on_a_flat_sheet_are_left_out_and_told() {
+    if !gmsh() {
+        return;
+    }
+    let area = |r: f64| PI * r * r / 4800.0;
+    let one = studs(&[(20.0, 30.0)], 2.0);
+    bossed("one", &one, area(2.0));
+    let (_, r) = picked(&one, top(&one));
+    assert!(
+        r.notes[0].starts_with("A boss stands behind"),
+        "{:?}",
+        r.notes
+    );
+    let many: Vec<(f64, f64)> = (0..12)
+        .map(|i| {
+            (
+                10.0 + 20.0 * f64::from(i % 4),
+                10.0 + 20.0 * f64::from(i / 4),
+            )
+        })
+        .collect();
+    bossed("twelve", &studs(&many, 2.5), 12.0 * area(2.5));
+    // Three thicknesses are 6: just below it is a boss, and just above a thicker place.
+    bossed("5.8 wide", &studs(&[(20.0, 30.0)], 2.9), area(2.9));
+    for r in [3.05, 3.5, 8.0] {
+        let p = studs(&[(20.0, 30.0)], r);
+        assert_eq!(wrong(&p, top(&p), 2.0, 10.0), None, "{r}");
+    }
+
+    // Slightly conical.
+    let mut s = Script::new();
+    let plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
+    let boss = s.add("Cone(#) = {20,30,-8, 0,0,8, 2, 2.4};");
+    s.two("Union", plate, boss);
+    bossed("conical", &s.part(), area(2.4));
+
+    // Hollow: a nut with a thread hole through the sheet, and one up to the sheet.
+    for depth in [12.0, 8.0] {
+        let mut s = Script::new();
+        let plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
+        let boss = s.add("Cylinder(#) = {20,30,-8, 0,0,8, 4};");
+        let all = s.two("Union", plate, boss);
+        let bore = s.add(&format!("Cylinder(#) = {{20,30,-8, 0,0,{depth}, 2}};"));
+        s.two("Difference", all, bore);
+        let through = if depth > 8.0 { area(2.0) } else { 0.0 };
+        let share = (area(4.0) - area(2.0)) / (1.0 - through);
+        bossed("hollow", &s.part(), share);
+    }
+}
+
+#[test]
+fn a_boss_needs_a_flat_sheet_and_a_full_round() {
+    if !gmsh() {
+        return;
+    }
+    // Half of a round pad at the edge of the sheet.
+    let mut s = Script::new();
+    let plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
+    let pad = s.add("Cylinder(#) = {40,0,-8, 0,0,8, 2.5, Pi};");
+    s.two("Union", plate, pad);
+    let p = s.part();
+    let (m, r) = picked(&p, top(&p));
+    println!("half: {:?} {:?}", m.found, r.notes);
+    assert_eq!(wrong(&p, top(&p), 2.0, 10.0), None);
+    // On a tube, seen from the inside and as a peg on the inside.
+    let mut s = Script::new();
+    let tube = s.round(0.0, 60.0, 23.0, 2.0 * PI);
+    let boss = s.add("Cylinder(#) = {0,0,30, 32,0,0, 2.5};");
+    let all = s.two("Union", tube, boss);
+    let bore = s.round(-1.0, 62.0, 20.0, 2.0 * PI);
+    s.two("Difference", all, bore);
+    let p = s.part();
+    let (m, r) = picked(&p, round(&p, 20.0));
+    println!("on a tube: {:?} {:?}", m.found, r.notes);
+    assert!(matches!(m.found, SheetThickness::Varies(a, _) if (a - 3.0).abs() < 1e-6));
+    assert_eq!(r.faces[0].thickness(), None);
 }

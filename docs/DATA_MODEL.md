@@ -718,9 +718,9 @@ curved backs are then measured on the exact CAD surface. The result is one of:
   that stands behind, like the side walls of a box, or a chamfer, rounding or countersink of the back
   along a hole or the border. In a wall no circle wider than 3 thicknesses fits (`NARROW`),
   and it has two different faces as its sides, where the material really ends (a curved back is no side);
-  in doubt there is no number. A single round boss is therefore no wall. Notes say how
-  much of the face that is and between which faces, as the shell leaves it out; not for a wall of which
-  a side is picked too;
+  in doubt there is no number. A round boss (a welded stud, a press-in nut) of at most that width counts
+  too, but only on a flat sheet. Notes say how much of the face that is and between which faces, as the
+  shell leaves it out; not for a wall of which a side is picked too;
 - *varies* (smallest and largest value): a step, a pad, a boss, a pocket. It stays open and must be typed;
 - *varies, because walls cover most of the face:* more than half (`COVERED`), counted with the clear strips
   that are narrower than the walls beside them. A block with grooves is no sheet with ribs;

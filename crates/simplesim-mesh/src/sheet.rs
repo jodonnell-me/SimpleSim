@@ -19,7 +19,8 @@
 //! of them are within [`SAME_THICKNESS`] of each other. Everything else must be one of these:
 //! - a **wall or rib** that stands on the back of the sheet, also the side wall of a box or
 //!   a tube along the border of the face. It is narrow: no circle wider than [`NARROW`] times
-//!   the thickness fits into it, just behind the sheet. The sheet itself goes on in front of
+//!   the thickness fits into it, just behind the sheet. A round boss on a flat sheet, like a
+//!   welded stud, counts too. The sheet itself goes on in front of
 //!   it, so this does not change the thickness. [`FaceThickness::extra`] says where and how
 //!   much, because a shell of this face leaves that material out;
 //! - a **chamfer, rounding or countersink** of the back along a hole or the border of the face:
@@ -107,12 +108,12 @@ pub enum SheetThickness {
     Unknown,
 }
 
-/// A wall or rib that stands on the back of a sheet.
+/// A wall, a rib or a round boss that stands on the back of a sheet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WallBehind {
     /// The share of the face that it stands behind.
     pub share: f64,
-    /// The faces on its two sides.
+    /// The faces on its two sides. A round boss has the same face on both.
     pub sides: [FaceId; 2],
 }
 
@@ -200,18 +201,31 @@ impl FaceThickness {
             .collect();
         if !out.is_empty() {
             let share: f64 = out.iter().map(|w| w.share).sum();
+            let only_bosses = out.iter().all(|w| w.sides[0] == w.sides[1]);
             let mut names: Vec<String> = (out.iter().take(3))
-                .map(|w| format!("between faces {} and {}", w.sides[0].0, w.sides[1].0))
+                .map(|w| match w.sides {
+                    [a, b] if a == b => format!("the boss with round face {}", a.0),
+                    [a, b] => format!("between faces {} and {}", a.0, b.0),
+                })
                 .collect();
             if out.len() > 3 {
                 names.push(format!("{} more", out.len() - 3));
             }
             notes.push(format!(
-                "A wall or rib stands behind {} % of face {id} ({}). The shell leaves it out: it \
-                 has only the thickness of the sheet there. To include the wall, pick one of its \
-                 sides too.",
+                "{} stands behind {} % of face {id} ({}). The shell leaves it out: it \
+                 has only the thickness of the sheet there.{}",
+                if only_bosses {
+                    "A boss"
+                } else {
+                    "A wall or rib"
+                },
                 share_of(share),
-                names.join(", ")
+                names.join(", "),
+                if only_bosses {
+                    ""
+                } else {
+                    " To include the wall, pick one of its sides too."
+                }
             ));
         }
         if self.thinner > 0.0 && self.constant().is_some() {
@@ -787,6 +801,28 @@ impl Solid<'_> {
         far
     }
 
+    /// Whether `side` is the side of a round boss, like a welded stud, on the back of a flat
+    /// sheet: one full cylinder or cone, with the picked face and all of the back flat. On a
+    /// curved sheet such a face can be the curved back itself, so there it is never one.
+    fn is_boss(
+        &self,
+        s: &mut Session,
+        face: i32,
+        side: i32,
+        backs: &BTreeSet<i32>,
+    ) -> Result<bool, MeshError> {
+        for f in backs.iter().chain([&face]) {
+            if s.entity_type(2, *f)? != "Plane" {
+                return Ok(false);
+            }
+        }
+        let kind = s.entity_type(2, side)?;
+        // The seam of a full turn is on its border twice.
+        let is_closed =
+            (self.at_curve.values()).any(|on| on.iter().filter(|f| **f == side).count() > 1);
+        Ok(is_closed && (kind == "Cylinder" || kind == "Cone"))
+    }
+
     /// Whether a line leaves the material through a side of it, and not through a curved back that
     /// it only grazes.
     fn is_side(&self, h: &Hit, along: V) -> bool {
@@ -1177,7 +1213,8 @@ impl Solid<'_> {
         let points: Vec<(V, f64, V)> = deep.iter().map(|(p, q, d)| (*q, *d, p.way)).collect();
         self.ends_there(s, face, &points, &mut sides, 1.01 * wide)?;
         // A wall is between two faces. Places where both are the same are the round end of a
-        // wall, when that face is next to a side of one; else they are no wall.
+        // wall, when that face is next to a side of one, or a round boss on a flat sheet; else
+        // they are no wall.
         let next_to =
             |f: i32, g: i32| (self.at_curve.values()).any(|on| on.contains(&f) && on.contains(&g));
         let mut pairs: BTreeSet<[i32; 2]> = BTreeSet::new();
@@ -1186,15 +1223,24 @@ impl Solid<'_> {
             .filter(|x| x.faces[0] == x.faces[1])
             .map(|x| x.faces[0])
             .collect();
-        let ends: BTreeMap<i32, [i32; 2]> = (singles.into_iter())
+        let ends: BTreeMap<i32, [i32; 2]> = (singles.iter().copied())
             .filter_map(|f| {
                 let wall = |w: &&[i32; 2]| !w.contains(&f) && w.iter().all(|g| next_to(f, *g));
                 Some((f, *pairs.iter().find(wall)?))
             })
             .collect();
+        let backs: BTreeSet<i32> = behind.keys().copied().collect();
+        let mut bosses: BTreeSet<i32> = BTreeSet::new();
+        // Face 0: no side was found near enough.
+        for f in (singles.iter()).filter(|f| **f != 0 && !ends.contains_key(f)) {
+            if self.is_boss(s, face, *f, &backs)? {
+                bosses.insert(*f);
+            }
+        }
         for x in sides.iter_mut().filter(|x| x.faces[0] == x.faces[1]) {
             match ends.get(&x.faces[0]) {
                 Some(wall) => x.faces = *wall,
+                None if bosses.contains(&x.faces[0]) => {}
                 None => x.far = 1.01 * wide,
             }
         }

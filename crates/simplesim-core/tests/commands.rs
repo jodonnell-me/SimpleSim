@@ -1290,3 +1290,40 @@ fn update_section_with_no_edges_clears_them_and_keeps_targets() {
         vec![EdgeId(2), EdgeId(3)]
     );
 }
+
+/// Commands appended while redo is kept take ids. Redo must still give back exactly the
+/// undone state, not run its commands again on the shifted ids.
+#[test]
+fn redo_after_appended_commands_gives_back_the_same_state() {
+    let mut s = Session::new(Project::new("P"));
+    s.apply(add_part()).unwrap();
+    let step_a = s.last_step();
+    s.apply_group("Add and change", |g| {
+        let id = MaterialId(g.apply(Command::AddMaterial { material: steel() })?.created[0]);
+        let material = Material {
+            name: "Changed".into(),
+            ..steel()
+        };
+        g.apply(Command::UpdateMaterial { id, material })
+    })
+    .unwrap();
+    s.mark_saved();
+    let after_b = s.project().clone();
+    s.undo();
+    let other = Material {
+        name: "Appended".into(),
+        ..steel()
+    };
+    let command = Command::AddMaterial { material: other };
+    assert!(s.append_to_step(step_a, vec![command]).unwrap());
+    let after_a = s.project().clone();
+    assert!(s.is_modified());
+    for _ in 0..2 {
+        assert_eq!(s.redo().as_deref(), Some("Add and change"));
+        assert_eq!(s.project(), &after_b);
+        assert!(!s.is_modified(), "the saved state again");
+        s.undo();
+        assert_eq!(s.project(), &after_a);
+        assert!(s.is_modified());
+    }
+}

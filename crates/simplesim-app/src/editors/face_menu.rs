@@ -116,7 +116,11 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         &measure,
     ) {
         ui.close();
+        let part = app.view.menu_part;
         crate::measure::handle_action(app, Action::Measure);
+        if let Some(part) = part {
+            crate::measure::choose_part(app, part);
+        }
     }
 
     let editing_group = matches!(app.setup.editor, Some(Editor::FaceGroup(_)));
@@ -162,8 +166,8 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         .on_disabled_hover_text("Hiding works while a fixture, load or face group is being set up")
         .clicked()
     {
-        app.view.hidden_faces.insert(face);
         ui.close();
+        hide_here(app, face);
     }
 
     // "Ask AI about this": the fixtures and loads that act on this face.
@@ -191,6 +195,24 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         }
     }
+}
+
+/// The menu's Hide. With several parts the editor picks on one of them, and only that
+/// part's faces can be hidden.
+fn hide_here(app: &mut SimpleSimApp, face: FaceId) {
+    let Some(part) = app.view.menu_part else {
+        app.view.hidden_faces.insert(face);
+        return;
+    };
+    if app.doc.active_study().is_some_and(|s| s.is_assembly())
+        && let Some(editor) = app.setup.editor.as_mut()
+        && editor.part() != Some(part)
+        && !editor.set_part(part)
+    {
+        app.status_note = "Only faces of the part being picked on can be hidden".into();
+        return;
+    }
+    app.view.hide_face(part, face);
 }
 
 /// One "here" button: enabled when `state` is Ok, otherwise greyed with its reason. True

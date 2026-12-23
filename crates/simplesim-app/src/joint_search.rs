@@ -40,6 +40,13 @@ impl JointSearcher {
     }
 }
 
+/// True while a search runs, or one is about to start because a change made the joints out
+/// of date. A run started now would be refused.
+pub fn waiting(app: &SimpleSimApp) -> bool {
+    let project = app.doc.project();
+    app.joints.job.is_some() || (app.joints.failed.as_ref() != Some(project) && stale(project))
+}
+
 /// True when some study's joints do not match its parts.
 fn stale(project: &Project) -> bool {
     project

@@ -285,6 +285,16 @@ impl CoordSystemEditor {
         format!("Change coordinate system '{}'", self.name.trim())
     }
 
+    /// Picks on `part` from now on; what was picked on another part is forgotten.
+    pub fn switch_part(&mut self, part: PartId) {
+        self.part = Some(part);
+        self.face = None;
+        self.edge = None;
+        self.corners.clear();
+        self.overlay = None;
+        self.reader = Reader::NotStarted;
+    }
+
     /// A click on a corner, edge or face in the 3D view.
     pub fn picked(&mut self, pick: Pick, project: &Project) {
         let units = project.display_units;

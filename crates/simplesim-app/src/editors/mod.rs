@@ -237,7 +237,7 @@ impl Editor {
             Self::Remote(e) => e.part,
             Self::Direction(e) => e.part,
             Self::Gravity(e) => e.part,
-            Self::Mesh(e) => e.part,
+            Self::Mesh(e) => e.pick_part(),
             Self::Edge(_) | Self::SplitPoint(_) => None,
             Self::SplitLine(e) => Some(e.part),
             Self::MovePart(e) => Some(e.part),
@@ -265,7 +265,7 @@ impl Editor {
             Self::Cylindrical(e) => e.part = Some(part),
             Self::Remote(e) => e.part = Some(part),
             Self::Gravity(e) => e.part = Some(part),
-            Self::Mesh(e) if e.all_faces().is_empty() => e.part = Some(part),
+            Self::Mesh(e) => return e.set_pick_part(part),
             // An existing group stays on its part.
             Self::FaceGroup(e) if e.edit.is_none() => e.part = Some(part),
             _ => return false,
@@ -688,12 +688,12 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             if let Some(editor) = app.setup.editor.as_mut()
                 && editor.edge_picks().is_some()
                 && editor.part() == Some(*part)
-                && Some(*part) == study_part
+                && study_parts.contains(part)
                 && let Some(pick) = pick
             {
                 match pick {
                     simplesim_mesh::Pick::Face(face) if *hide => {
-                        app.view.hidden_faces.insert(*face);
+                        app.view.hide_face(*part, *face);
                     }
                     _ => {
                         part_edges::picked(editor, *pick);
@@ -767,6 +767,21 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             }
             continue;
         }
+        // The material direction and coordinate system editors pick one thing: a face of
+        // another part moves them to that part.
+        match app.setup.editor.as_mut() {
+            Some(Editor::Direction(d)) if !hide && d.part != Some(part) => {
+                d.switch_part(part);
+                d.picked(simplesim_mesh::Pick::Face(face));
+                continue;
+            }
+            Some(Editor::CoordSystem(c)) if !hide && c.part != Some(part) => {
+                c.switch_part(part);
+                c.picked(simplesim_mesh::Pick::Face(face), app.doc.project());
+                continue;
+            }
+            _ => {}
+        }
         // Face numbers are only unique inside a part: an editor takes one part's faces.
         if study_parts.len() > 1
             && let Some(editor) = app.setup.editor.as_mut()
@@ -777,8 +792,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             continue;
         }
         if hide {
-            app.view.face_part = Some(part);
-            app.view.hidden_faces.insert(face);
+            app.view.hide_face(part, face);
         } else if let Some(Editor::SplitLine(e)) = app.setup.editor.as_mut() {
             e.face_clicked(face, app.doc.project());
         } else if let Some(picks) = app.setup.editor.as_mut().and_then(Editor::picks_mut) {
@@ -811,11 +825,15 @@ pub const OTHER_PART: &str =
 /// Tells the view whose faces the marks are, and keeps the Move part editor's preview.
 fn parts_frame(app: &mut SimpleSimApp) {
     let editor = app.setup.editor.as_ref();
-    app.view.face_part = match editor {
+    let marked = match editor {
         Some(e) => e.part(),
         None => app.setup.idle_part,
     }
     .or_else(|| app.doc.active_study().and_then(|s| s.part));
+    if app.view.face_part.is_some() && app.view.face_part != marked {
+        app.view.hidden_faces.clear();
+    }
+    app.view.face_part = marked;
     app.view.extra_selected.clear();
     if let Some(Editor::MovePart(m)) = editor {
         app.view.selected_faces = m.moving.into_iter().collect();
@@ -834,12 +852,20 @@ pub(crate) fn mark_picks(app: &mut SimpleSimApp) {
             .flat_map(|(p, f)| f.iter().map(|f| (*p, *f)))
             .collect(),
         Some(Editor::Connector(c)) => c.marked_faces(),
+        Some(Editor::Mesh(m)) if app.settings.mode == crate::settings::UiMode::Advanced => {
+            m.all_face_picks()
+        }
         _ => Vec::new(),
     };
     app.view.round_edges = None;
     let Some(study) = app.doc.active_study() else {
         return;
     };
+    // Local sizes can be on several parts, each tinted on its own part.
+    if matches!(app.setup.editor, Some(Editor::Mesh(_))) && study.is_assembly() {
+        app.view.selected_faces.clear();
+        app.view.extra_selected = faces.clone().into_iter().collect();
+    }
     if matches!(
         app.setup.editor,
         Some(Editor::Joint(_) | Editor::Connector(_) | Editor::Gap(_))
@@ -1085,15 +1111,17 @@ fn open_mesh(app: &mut SimpleSimApp) {
             .and_then(|s| outline_diagonal(&s.edges))
             .map(simplesim_mesh::auto_size)
     });
-    let part = (!two_d)
-        .then(|| study.part.and_then(|p| project.part(p)).cloned())
-        .flatten();
+    let parts: Vec<simplesim_core::Part> = (study.parts().into_iter())
+        .filter(|_| !two_d)
+        .filter_map(|p| project.part(p))
+        .cloned()
+        .collect();
     if let Some(Editor::Mesh(m)) = app.setup.editor.as_mut() {
         if let Some(auto) = auto_2d {
             m.set_auto_size(auto, true);
         }
-        if let Some(part) = &part {
-            m.start_auto(part);
+        if !parts.is_empty() {
+            m.start_auto(&parts);
         }
         if !two_d && let Some((lo, hi)) = bounds {
             let c = (lo + hi) * 0.5;

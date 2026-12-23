@@ -238,8 +238,11 @@ pub(crate) fn direction_arg(args: &Value, key: &str) -> Result<Option<Vec3>, Str
     let o = v
         .as_object()
         .ok_or_else(|| format!("\"{key}\" must be {{\"x\": .., \"y\": .., \"z\": ..}}."))?;
-    let c = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    let d = Vec3::new(c("x"), c("y"), c("z"));
+    let c = |k: &str| match o.get(k).filter(|v| !v.is_null()) {
+        None => Ok(0.0),
+        Some(v) => (v.as_f64()).ok_or_else(|| format!("\"{key}\": \"{k}\" is not a number.")),
+    };
+    let d = Vec3::new(c("x")?, c("y")?, c("z")?);
     if d.normalized().is_none() {
         return Err(format!("\"{key}\" must not be zero."));
     }

@@ -165,7 +165,8 @@ fn data_array(
 /// for example "Factor of safety (Tresca)" (see [`fos_title`]). A material that lacks a
 /// strength the criterion needs gets no factor-of-safety array. Where the stress does not
 /// count towards failure the factor of safety has no limit; the VTU shows it as
-/// [`VTU_NO_LIMIT`] (`1e300`), because some readers cannot parse `inf`.
+/// [`VTU_NO_LIMIT`] (`1e300`), because some readers cannot parse `inf`. A mesh of several
+/// parts also has "Part (number in the study)", 1 for the first part.
 ///
 /// # Errors
 /// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
@@ -184,6 +185,18 @@ pub fn vtu_string(results: &RunResults, criterion: FosCriterion) -> Result<Strin
         cells.len()
     );
     t.push_str("<PointData>\n");
+    // With several parts: which part each node is of (they can stand at the same place).
+    if mesh.parts.len() > 1 {
+        data_array(
+            &mut t,
+            "Part (number in the study)",
+            1,
+            (0..mesh.nodes.len()).map(|n| {
+                let part = mesh.parts.iter().position(|p| p.nodes.contains(&n));
+                vec![part.map_or(0.0, |i| (i + 1) as f64)]
+            }),
+        );
+    }
     data_array(
         &mut t,
         "Displacement (mm)",
@@ -307,7 +320,8 @@ pub fn write_vtu(
 /// when the material lacks a strength the criterion needs; the words "no limit" where the
 /// stress does not count towards failure, as the column title says), then the strain
 /// εxx, εyy, εzz, γxy, γyz, γzx (engineering shears, no unit) and the equivalent strain.
-/// The first row holds the column titles with their units.
+/// The first row holds the column titles with their units. A study with several parts has
+/// a last column "Part" with the name of each node's part.
 ///
 /// # Errors
 /// [`ExportError::Inconsistent`] when the per-node lists do not match the node count.
@@ -322,6 +336,8 @@ pub fn csv_string(
     let to_len = |v: f64| units.to_display(Quantity::Length, v);
     let to_stress = |v: f64| units.to_display(Quantity::Stress, v);
     let mut t = String::new();
+    // With several parts: which part each node is of (they can stand at the same place).
+    let several = (results.assembly.as_deref()).filter(|a| a.parts.len() > 1);
     let _ = writeln!(
         t,
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
@@ -329,8 +345,9 @@ pub fn csv_string(
          TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),{} (no limit where the stress is zero),\
          Strain XX (no unit),Strain YY (no unit),Strain ZZ (no unit),\
          Shear strain XY (no unit),Shear strain YZ (no unit),Shear strain ZX (no unit),\
-         Equivalent strain (no unit)",
-        fos_title(criterion)
+         Equivalent strain (no unit){}",
+        fos_title(criterion),
+        if several.is_some() { ",Part" } else { "" }
     );
     let magnitude = results.displacement_magnitude();
     let fos = results.factor_of_safety_by(criterion).ok();
@@ -366,6 +383,11 @@ pub fn csv_string(
         }
         t.push(',');
         num(&mut t, equivalent[i]);
+        if let Some(a) = several {
+            let name = a.parts.iter().find(|p| p.nodes.contains(&i));
+            let name = name.map_or("", |p| p.name.as_str());
+            let _ = write!(t, ",\"{}\"", name.replace('"', "\"\""));
+        }
         t.push('\n');
     }
     Ok(t)

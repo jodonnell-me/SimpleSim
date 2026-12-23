@@ -26,7 +26,7 @@ Right-click a part and choose **Replace with a newer STEP file…**. SimpleSim m
 
 ## Results
 
-**Show results for** limits the colours, the scale and the highest and lowest values to one part. The **Results** tab lists the values of each part. The PDF report does the same.
+**Show results for** limits the colours, the scale and the highest and lowest values to one part. The **Results** tab lists the values of each part. The PDF report does the same. Exported CSV and VTU files say which part each node is on, and keep the parts where they stand.
 
 ## What is refused
 

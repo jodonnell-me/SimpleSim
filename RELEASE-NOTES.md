@@ -313,6 +313,7 @@ The plan after 0.9.4 is below. The order can change after your comments.
 
 - **Assemblies:** 3D studies only. There is no contact and no friction. A study with several
   parts or a connector cannot use split lines or a design study, and has no welds.
+- **Measure** reads one part at a time. It cannot measure from one part to another.
 - **Very big models** may not fit in the memory of your computer. SimpleSim then says
   "too big for the memory on this computer" and suggests a larger element size.
 - **Only one processor core** does the meshing, the building of the equations, and the

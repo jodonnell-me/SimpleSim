@@ -654,6 +654,20 @@ fn a_click_on_results_and_a_fixture_of_the_second_part_stay_on_that_part() {
     let kept = w.app.results.picked().points()[0];
     assert!((kept[2] - 16.0).abs() < 1e-6, "{kept:?}");
 
+    // A diagram point clicked in the exploded view is the node's place in the part, not
+    // where the part is drawn.
+    w.app.diagram.open = true;
+    w.app.diagram.picking = Some(crate::diagram::End::A);
+    w.app.view.push_event(crate::view3d::ViewEvent::NodeProbe {
+        node,
+        point: [30.0, 15.0, 40.0],
+        value: None,
+    });
+    w.frames(1);
+    let z: f64 = w.app.diagram.a[2].parse().unwrap();
+    assert!((z - results.mesh.nodes[node][2]).abs() < 1e-3, "{z}");
+    w.app.diagram.open = false;
+
     // "Refine here" makes a local size on each part the hint names.
     let base = w.part("Base");
     let mut hint = w.app.results.refine_hint().unwrap().clone();
@@ -740,4 +754,380 @@ fn joints_are_found_after_an_edit_from_anywhere() {
     w.app.doc.undo();
     w.ready();
     assert_eq!(joint_kinds(&w).len(), 1, "one undo takes both back");
+}
+
+/// The joint search runs between undo and redo and gives its new joint an id. Redo must not
+/// hand that id to anything else.
+#[test]
+fn a_joint_search_between_undo_and_redo_leaves_redo_right() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let cover = w.part("Cover");
+    let place = |z: f64| simplesim_core::Command::SetPartPlacement {
+        part: cover,
+        placement: (z != 0.0)
+            .then(|| simplesim_core::Placement::moved(simplesim_core::Vec3::new(0.0, 0.0, z))),
+    };
+    w.app.doc.apply(place(5.0)).unwrap();
+    w.ready();
+    assert!(joint_kinds(&w).is_empty(), "moved away");
+    // Back again and one more edit, both before the search has run.
+    w.app.doc.apply(place(0.0)).unwrap();
+    let material = simplesim_core::materials::starter_materials().remove(0);
+    w.app
+        .doc
+        .session_mut()
+        .apply_group("Add and change", |g| {
+            let added = g.apply(simplesim_core::Command::AddMaterial {
+                material: material.clone(),
+            })?;
+            let mut changed = material.clone();
+            changed.name = "Changed".into();
+            g.apply(simplesim_core::Command::UpdateMaterial {
+                id: simplesim_core::MaterialId(added.created[0]),
+                material: changed,
+            })
+        })
+        .unwrap();
+    let edited = w.app.doc.project().clone();
+    w.app.doc.undo();
+    w.ready();
+    assert_eq!(joint_kinds(&w).len(), 1, "the joint is found again");
+    assert!(w.app.doc.redo().is_some());
+    assert_eq!(w.app.doc.project(), &edited);
+    w.ready();
+    assert_eq!(joint_kinds(&w).len(), 1);
+}
+
+fn open_mesh(w: &mut Window) {
+    crate::editors::handle_action(&mut w.app, crate::actions::Action::Mesh);
+    w.frames(3);
+}
+
+fn mesh_editor(w: &mut Window) -> &mut crate::editors::MeshEditor {
+    match w.app.setup.editor.as_mut() {
+        Some(Editor::Mesh(m)) => m,
+        _ => panic!("no mesh editor"),
+    }
+}
+
+/// The parts of the study's local sizes on faces.
+fn sized_parts(w: &Window) -> Vec<PartId> {
+    let cell = w.app.doc.active_study().unwrap().mesh_cell;
+    let settings = &w.app.doc.project().mesh_cell(cell).unwrap().settings;
+    (settings.controls.iter())
+        .filter_map(|c| match &c.region {
+            simplesim_core::MeshRegion::Target {
+                target: simplesim_core::Target::Faces { part, .. },
+            } => Some(*part),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A local size picked on the second part is on that part, and OK without a change keeps
+/// it there.
+#[test]
+fn a_local_size_stays_on_the_part_it_was_picked_on() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let cover = w.part("Cover");
+    view(&mut w, StandardView::Top);
+    open_mesh(&mut w);
+    let units = w.app.doc.project().display_units;
+    mesh_editor(&mut w).add_on_picks(units);
+    w.frames(2);
+    let at = w.on_screen(Vec3::new(30.0, 8.0, 16.0));
+    w.click_at(at);
+    assert_eq!(mesh_editor(&mut w).pick_part(), Some(cover));
+    assert_eq!(mesh_editor(&mut w).faces().map(|f| f.len()), Some(1));
+    assert!(w.shows("on Cover"), "the list names the part");
+    ok(&mut w);
+    assert_eq!(sized_parts(&w), [cover]);
+
+    let before = w.app.doc.project().clone();
+    open_mesh(&mut w);
+    w.frames(2);
+    ok(&mut w);
+    assert_eq!(w.app.doc.project(), &before, "OK unchanged changes nothing");
+}
+
+/// The element estimate and the automatic size are those of every part of the study.
+#[test]
+fn the_mesh_estimate_counts_every_part() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    open_mesh(&mut w);
+    w.until(
+        "the estimate",
+        |a| matches!(&a.setup.editor, Some(Editor::Mesh(m)) if m.auto_each.len() == 2),
+    );
+    let project = w.app.doc.project().clone();
+    let cell = w.app.doc.active_study().unwrap().mesh_cell;
+    let settings = project.mesh_cell(cell).unwrap().settings.clone();
+    let autos = mesh_editor(&mut w).auto_each.clone();
+    let each: Vec<usize> = (w.study_parts().iter().zip(autos))
+        .map(|(part, size)| {
+            let mut own = settings.clone();
+            own.size = simplesim_core::MeshSize::Value { size };
+            simplesim_mesh::estimate_element_count(project.part(*part).unwrap(), &own).unwrap()
+        })
+        .collect();
+    let all = crate::editors::mesh::element_text(each.iter().sum());
+    let first = crate::editors::mesh::element_text(each[0]);
+    assert_ne!(all, first);
+    let start = std::time::Instant::now();
+    while !w.shows(&all) {
+        assert!(start.elapsed().as_secs() < 60, "no '{all}' on screen");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        w.frames(1);
+    }
+}
+
+/// A fixture editor takes several faces of the second part, one after the other.
+#[test]
+fn the_fixture_editor_takes_more_than_one_face_of_the_second_part() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let cover = w.part("Cover");
+    view(&mut w, StandardView::Top);
+    crate::editors::handle_action(&mut w.app, crate::actions::Action::AddFixed);
+    w.frames(3);
+    let at = w.on_screen(Vec3::new(30.0, 8.0, 16.0));
+    w.click_at(at);
+    let picked = |w: &Window| {
+        let editor = w.app.setup.editor.as_ref().unwrap();
+        (editor.part(), editor.picks().map_or(0, |p| p.len()))
+    };
+    assert_eq!(picked(&w), (Some(cover), 1));
+    // The edges of the part are being read; the same face again takes it out.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    w.frames(5);
+    w.click_at(at);
+    assert_eq!(picked(&w), (Some(cover), 0));
+}
+
+/// A material direction taken from a face of the second part stays on that part when the
+/// editor is opened and closed without a change.
+#[test]
+fn a_direction_on_the_second_part_stays_there() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let w = bolted();
+    let cover = w.part("Cover");
+    let study = w.app.doc.active_study().unwrap().clone();
+    let mut project = w.app.doc.project().clone();
+    let face = (project.part(cover).unwrap().faces.iter())
+        .find(|f| f.normal.is_some_and(|n| n.z > 0.9))
+        .unwrap()
+        .id;
+    let source = simplesim_core::OrientationSource::Face {
+        part: cover,
+        face: Some(face),
+        normal_is: simplesim_core::NormalIs::Direction3,
+        other: simplesim_core::PartAxis::X,
+    };
+    let command = simplesim_core::Command::SetMaterialOrientation {
+        cell: study.material_cell,
+        orientation: source,
+    };
+    let mut session = simplesim_core::Session::new(project);
+    session.apply(command).unwrap();
+    project = session.project().clone();
+    let editor = crate::editors::DirectionEditor::new(&project, &study);
+    assert_eq!(editor.part, Some(cover));
+    assert!(matches!(editor.command(&project, &study), Ok(None)));
+}
+
+/// The face menu's Hide on another part hides that part's face, not the face with the
+/// same number on the first part.
+#[test]
+fn hide_from_the_face_menu_hides_the_clicked_parts_face() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let cover = w.part("Cover");
+    view(&mut w, StandardView::Top);
+    crate::editors::handle_action(&mut w.app, crate::actions::Action::AddForce);
+    w.frames(3);
+    let at = w.on_screen(Vec3::new(30.0, 8.0, 16.0));
+    w.click_with(at, PointerButton::Secondary);
+    // The part's own "Hide" comes first in the menu; the face's is the last.
+    w.click_last("Hide");
+    assert_eq!(w.app.view.face_part, Some(cover));
+    assert_eq!(w.app.view.hidden_faces.len(), 1);
+}
+
+/// Measure works on every part, one at a time, with the part's own material, also while the
+/// exploded view is on; a click on another part is answered.
+#[test]
+fn measure_works_on_each_part() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let cover = w.part("Cover");
+    let study = w.app.doc.active_study().unwrap().clone();
+    let (_, steel) = simplesim_core::materials::builtin_materials().remove(0);
+    let mut light = steel.clone();
+    light.name = "Light".into();
+    light.density /= 4.0;
+    let first = (w.app.doc)
+        .apply(simplesim_core::Command::AddMaterial { material: steel })
+        .unwrap()
+        .created[0];
+    (w.app.doc)
+        .apply(simplesim_core::Command::SetStudyMaterial {
+            study: study.id,
+            material: Some(simplesim_core::MaterialId(first)),
+        })
+        .unwrap();
+    let light_density = light.density;
+    let added = (w.app.doc)
+        .apply(simplesim_core::Command::AddMaterial { material: light })
+        .unwrap()
+        .created[0];
+    (w.app.doc)
+        .apply(simplesim_core::Command::SetPartMaterial {
+            study: study.id,
+            part: cover,
+            material: Some(simplesim_core::MaterialId(added)),
+            orientation: None,
+        })
+        .unwrap();
+    w.ready();
+    view(&mut w, StandardView::Top);
+    crate::measure::handle_action(&mut w.app, crate::actions::Action::Measure);
+    w.frames(3);
+    let top = Vec3::new(30.0, 8.0, 16.0);
+    let at = w.on_screen(top);
+    w.click_at(at);
+    let measured = |w: &mut Window| {
+        w.until("the measurement", |a| a.measure.measurement().is_some());
+        let m = w.app.measure.measurement().unwrap();
+        (m.part.mass.unwrap(), m.part.volume, m.items.len())
+    };
+    let (mass, volume, items) = measured(&mut w);
+    assert_eq!(items, 1);
+    assert!(
+        (mass - light_density * volume).abs() < 1e-12,
+        "the cover's material"
+    );
+    assert!(w.shows("Measuring the part Cover"));
+
+    // The other part, seen from below: not taken, and said so.
+    view(&mut w, StandardView::Bottom);
+    let under = w.on_screen(Vec3::new(30.0, 8.0, 0.0));
+    w.click_at(under);
+    assert_eq!(w.app.measure.picks.len(), 1);
+    assert!(
+        w.app.status_note.contains("one part at a time"),
+        "{}",
+        w.app.status_note
+    );
+
+    w.click(&format!("{} Clear", egui_phosphor::regular::X));
+    let under = w.on_screen(Vec3::new(30.0, 8.0, 0.0));
+    w.click_at(under);
+    w.frames(3);
+    let (_, _, items) = measured(&mut w);
+    assert_eq!(items, 1);
+    assert!(w.shows("Measuring the part Base"));
+
+    // Exploded: the parts stand in their places while measuring, so corners are picked.
+    w.click(&format!("{} Clear", egui_phosphor::regular::X));
+    w.app.view.parts_view.explode = 1.0;
+    w.frames(3);
+    view(&mut w, StandardView::Front);
+    w.until("the edges", |a| {
+        a.view
+            .measure
+            .as_ref()
+            .is_some_and(|o| !o.vertices.is_empty())
+    });
+    let corner = w.on_screen(Vec3::new(0.0, 0.0, 0.0));
+    w.click_at(corner);
+    assert!(
+        matches!(w.app.measure.picks[..], [simplesim_mesh::Pick::Vertex(_)]),
+        "{:?}",
+        w.app.measure.picks
+    );
+}
+
+/// "Run all studies" right after a change that makes the joints out of date waits for the
+/// search instead of running into its refusal.
+#[test]
+fn run_all_waits_for_the_joint_search() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = run_bolted();
+    let study = w.app.doc.active_study().unwrap().id;
+    w.app
+        .doc
+        .apply(simplesim_core::Command::SetGapLimit {
+            study,
+            gap_limit: Some(0.5),
+        })
+        .unwrap();
+    w.app.run_all_stale();
+    assert!(w.app.run.running_study().is_none());
+    assert!(w.app.status_note.contains("Still finding joints"));
+    w.until("the queued run", |a| {
+        a.error.is_some() || (a.store.is_fresh(a.doc.project(), study))
+    });
+    assert_eq!(w.app.error, None);
+}
+
+/// The files of an assembly say which part each node is of, and hold the parts where they
+/// are, also with the exploded view on.
+#[test]
+fn exports_of_an_assembly_name_the_part_and_ignore_the_exploded_view() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = run_bolted();
+    w.app.view.parts_view.explode = 1.0;
+    w.frames(3);
+    let dir = std::env::temp_dir().join(format!("simplesim-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctx = egui::Context::default();
+    let read = |w: &mut Window, kind, name: &str| {
+        let path = dir.join(name);
+        w.app.export_results_to(&ctx, kind, &path);
+        std::fs::read_to_string(path).unwrap()
+    };
+    let csv = read(&mut w, crate::export::ExportKind::Csv, "a.csv");
+    let mut lines = csv.lines();
+    assert!(lines.next().unwrap().ends_with(",Part"));
+    let heights = |name: &str| {
+        (csv.lines().skip(1))
+            .filter(|l| l.ends_with(&format!(",\"{name}\"")))
+            .map(|l| l.split(',').nth(3).unwrap().parse::<f64>().unwrap())
+            .fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(z), b.max(z)))
+    };
+    assert_eq!(heights("Base"), (0.0, 10.0));
+    assert_eq!(heights("Cover"), (10.0, 16.0));
+    let vtu = read(&mut w, crate::export::ExportKind::Vtu, "a.vtu");
+    assert!(vtu.contains("Part (number in the study)"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

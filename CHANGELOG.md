@@ -25,6 +25,12 @@ All notable user-visible changes. Newest first.
   picked on the round edges of the holes, with a size suggestion, "Same bolt in all equal
   holes" and a tick that makes a Bonded joint Sliding in the same undo step. Pins, springs and
   rigid links are picked on faces (Advanced).
+- **Assemblies, corrections before release (#346 to #350).** Fixture, load and mesh editors pick
+  on every part and keep their part when opened again; Measure works on every part, one at a
+  time; the mesh estimate counts all parts; exports say which part each node is of; the report
+  names the part of fixtures and loads; "Run all" waits while joints are being found; redo after
+  an automatic joint gives back exactly the undone state; a turning angle left out by a command
+  or AI tool stays as it is.
 - **Results of assemblies (#348).** Results move with their parts in the exploded view, hidden
   parts are hidden, and "Show results for" limits the plot, the colour scale and the highest and
   lowest values to one part. The Results tab lists the values per part, the forces in joints and

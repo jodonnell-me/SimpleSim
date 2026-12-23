@@ -470,8 +470,16 @@ fn place(project: &Project, args: &Value) -> Result<Command, String> {
         let o = v
             .as_object()
             .ok_or("\"turned\" is {\"x\": .., \"y\": .., \"z\": ..} in degrees.")?;
-        for (k, key) in ["x", "y", "z"].into_iter().enumerate() {
-            angles[k] = o.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        // An angle left out stays as it is.
+        for (key, value) in o {
+            let k = ["x", "y", "z"]
+                .iter()
+                .position(|a| a == key)
+                .ok_or_else(|| format!("\"turned\" takes x, y and z, not \"{key}\"."))?;
+            if !value.is_null() {
+                angles[k] = (value.as_f64())
+                    .ok_or_else(|| format!("\"turned\": \"{key}\" is not a number."))?;
+            }
         }
     }
     Ok(Command::SetPartPlacement {
@@ -804,7 +812,8 @@ fn replace_part(
                 ));
             }
             let body = match row.get("body") {
-                None | Some(Value::Null) => None,
+                None => return Err("Each entry of \"bodies\" needs \"body\": n or null.".into()),
+                Some(Value::Null) => None,
                 Some(n) => {
                     let n = small(n, "body")?;
                     if !update.bodies.iter().any(|b| b.index == n) {
@@ -978,7 +987,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "Places a part by typed values: how far its middle is moved from where its CAD file has it, and how far it is turned about it. A value left out stays. One undo step.",
             json!({"part": part_schema("The part."),
                 "moved": {"type": "object", "description": "{x, y, z, unit}."},
-                "turned": {"type": "object", "description": "{x, y, z} in degrees."},
+                "turned": {"type": "object", "description": "{x, y, z} in degrees; an angle left out is not changed."},
                 "reset": {"type": "boolean", "description": "Back to the place in the CAD file."}}),
             &["part"],
         ),

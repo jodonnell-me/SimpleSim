@@ -275,7 +275,12 @@ fn direction_row(app: &mut SimpleSimApp, ui: &mut Ui) {
         "Material direction: {}",
         simplesim_core::orthotropic::describe_orientation_on(
             &cell.orientation,
-            study.part.and_then(|id| project.part(id))
+            match cell.orientation.source {
+                // A direction taken from a face is said for the part of that face.
+                simplesim_core::OrientationSource::Face { part, .. } => Some(part),
+                _ => study.part,
+            }
+            .and_then(|id| project.part(id))
         )
     );
     ui.horizontal_wrapped(|ui| {

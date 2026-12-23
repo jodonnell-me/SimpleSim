@@ -405,3 +405,30 @@ fn replace_part_asks_which_body_where_it_is_not_clear() {
         .collect();
     assert!(lengths.iter().all(|x| *x >= 200.0), "{lengths:?}");
 }
+
+/// An angle left out of "turned" is kept; a wrong value is refused, never taken as 0.
+#[test]
+fn place_part_keeps_the_angles_left_out_and_refuses_wrong_ones() {
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = plates(dir.path());
+    let mut c = initialized();
+    c.ok("import_bodies", json!({"path": path}));
+    let id = c.ok("project_info", json!({}))["parts"][1]["id"].clone();
+    let turned =
+        |c: &mut Client| c.ok("project_info", json!({}))["parts"][1]["placement"]["turned"].clone();
+    c.ok("place_part", json!({"part": id, "turned": {"x": 30}}));
+    c.ok("place_part", json!({"part": id, "turned": {"z": 90}}));
+    let now = turned(&mut c);
+    assert_eq!(
+        (now["x"].as_f64(), now["z"].as_f64()),
+        (Some(30.0), Some(90.0))
+    );
+    for wrong in [json!({"x": "45"}), json!({"X": 45})] {
+        let why = c.fails("place_part", json!({"part": id, "turned": wrong}));
+        assert!(why.contains("turned"), "{why}");
+    }
+    assert_eq!(turned(&mut c), now);
+}

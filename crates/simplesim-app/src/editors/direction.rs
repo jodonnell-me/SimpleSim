@@ -132,12 +132,14 @@ impl DirectionEditor {
                 });
             }
             OrientationSource::Face {
+                part,
                 face,
                 normal_is,
                 other,
-                ..
             } => {
                 e.way = Way::Face;
+                // The face stays on its part, also in a study with several.
+                e.part = Some(part);
                 e.face = face;
                 e.normal_is = normal_is;
                 e.stacked = other;
@@ -186,6 +188,16 @@ impl DirectionEditor {
             cell: self.cell,
             orientation: source,
         }))
+    }
+
+    /// Picks on `part` from now on; what was picked on another part is forgotten.
+    pub fn switch_part(&mut self, part: PartId) {
+        self.part = Some(part);
+        self.face = None;
+        self.edge = None;
+        self.straight.clear();
+        self.overlay = None;
+        self.edges = Edges::NotStarted;
     }
 
     /// A click on a face or edge in the 3D view.

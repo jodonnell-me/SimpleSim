@@ -485,6 +485,16 @@ impl ViewState {
         }
     }
 
+    /// Hides one face of `part` while picking (Alt-click). Face numbers are only unique
+    /// inside a part, so faces hidden on another part come back.
+    pub fn hide_face(&mut self, part: PartId, face: FaceId) {
+        if self.face_part != Some(part) {
+            self.hidden_faces.clear();
+            self.face_part = Some(part);
+        }
+        self.hidden_faces.insert(face);
+    }
+
     /// The section plane, while the section view is on.
     pub fn section_plane(&self) -> Option<SectionPlane> {
         self.section_on.then_some(self.section)

@@ -417,12 +417,14 @@ pub fn show(
         }
         hover = picked.map(|(_, f)| f);
     }
-    // The Measure tool's edges and corners belong to one part.
+    // The edges and corners drawn for picking belong to one part (the parts are not moved
+    // apart while they are drawn, see `parts_scene`).
+    let overlay_part = view.measure.as_ref().and_then(|o| o.part);
+    let mut other_part = false;
     if view.assembly.is_some() && view.measure.is_some() {
-        picked_part = view.face_part;
-        if hover_part != view.face_part {
-            picked = None;
-            hover = None;
+        other_part = hover_part.is_some() && hover_part != overlay_part;
+        if !other_part {
+            picked_part = overlay_part.or(view.face_part);
         }
     }
     if let Some(overlay) = view.measure.as_mut() {
@@ -442,11 +444,23 @@ pub fn show(
             }
             _ => None,
         };
+        // A face of another part is not one of these: it is reported as a face click,
+        // so that the tool can change to that part or say why not.
+        if other_part && matches!(measure_pick, Some(simplesim_mesh::Pick::Face(_))) {
+            measure_pick = None;
+        } else if other_part && measure_pick.is_some() {
+            // An edge or corner of the overlay's part in front of another part.
+            other_part = false;
+            picked_part = overlay_part;
+            hover_part = overlay_part;
+        }
         overlay.hover = measure_pick;
-        hover = match measure_pick {
-            Some(simplesim_mesh::Pick::Face(f)) => Some(f),
-            _ => None,
-        };
+        if !other_part {
+            hover = match measure_pick {
+                Some(simplesim_mesh::Pick::Face(f)) => Some(f),
+                _ => None,
+            };
+        }
     }
     let mut edge_hit = None;
     if view.results.is_none()
@@ -499,6 +513,7 @@ pub fn show(
             view.push_event(ViewEvent::EdgeOfPart { part, edge });
         } else if let Some(part) = picked_part
             && view.measure.is_some()
+            && !other_part
         {
             view.push_event(ViewEvent::MeasureClick {
                 part,

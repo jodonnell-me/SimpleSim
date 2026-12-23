@@ -109,6 +109,9 @@ Fine models: a closer look at one small area of a part.
 - **A new example**, "Look closer at a hole", with a tour, and a Help page on fine models.
 - **Command line and AI.** Both can make and run fine models. The AI only suggests; you click
   **Apply**.
+- **Fixed: factor of safety in assemblies whose parts have different yield strengths.** At a
+  point or on a path graph, the first 0.9.4 build showed the stress in MPa in its place. Please read
+  such values again. The factor of safety plot now shows for these assemblies too.
 - **Project files:** projects saved by 0.9.5 use file version 11. 0.9.4 and older projects
   open as before. 0.9.4 cannot open a project saved by 0.9.5.
 

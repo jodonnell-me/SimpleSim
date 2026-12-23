@@ -10,6 +10,7 @@
 mod adaptive;
 mod bolts;
 mod bonded;
+mod contact;
 mod links;
 mod pins;
 mod sliding;

@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::assembly::GAP_LIMIT_MIN;
 use crate::design_table::number_text;
 use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
@@ -104,6 +105,10 @@ impl<'a> AssemblyToMesh<'a> {
                     joint: j.id,
                     sides: [(a, faces(&j.a)), (b, faces(&j.b))],
                     area: facts.area,
+                    gap_limit: (j.gap_limit)
+                        .or(s.assembly.gap_limit)
+                        .or(s.assembly.search.as_ref().map(|x| x.gap_limit))
+                        .unwrap_or(GAP_LIMIT_MIN),
                 })
             })
             .collect();
@@ -120,6 +125,8 @@ pub struct JointToMesh {
     pub sides: [(PartId, Vec<FaceId>); 2],
     /// The area where they touch (mm²), as the search for joints measured it.
     pub area: f64,
+    /// Up to this distance (mm) faces count as touching in this joint.
+    pub gap_limit: f64,
 }
 
 /// The numbers of one pass: one row of the table of passes, one point of the convergence

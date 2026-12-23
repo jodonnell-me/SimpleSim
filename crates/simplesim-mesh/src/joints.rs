@@ -211,6 +211,56 @@ fn touch(
     Ok(found.filter(|t| t.area > strip * diagonal(near)))
 }
 
+/// A piece of a face of a part, after the parts were cut by each other.
+pub(crate) struct Piece {
+    /// The solid it belongs to.
+    pub volume: i32,
+    pub tag: i32,
+    /// Outward normal and a point, for a flat face.
+    pub flat: Option<(V, V)>,
+}
+
+/// Smallest mean width (mm) of a contact that [`pieces_touch`] reports: far below the limit
+/// of the search ([`default_gap_limit`]), so it sees everything that the search counts.
+const LEFT_OVER: f64 = 1e-4;
+
+/// Whether any piece of `a` touches any piece of `b` within `limit`, measured as the search
+/// for joints does it. Changes no entity of the model.
+pub(crate) fn pieces_touch(
+    s: &mut Session,
+    a: &[Piece],
+    b: &[Piece],
+    limit: f64,
+) -> Result<bool, MeshError> {
+    let mut read = |list: &[Piece]| -> Result<Vec<Bounds>, MeshError> {
+        list.iter().map(|p| s.bounding_box(2, p.tag)).collect()
+    };
+    let (boxes_a, boxes_b) = (read(a)?, read(b)?);
+    let side = |s: &mut Session, p: &Piece, bounds: Bounds| -> Result<Side, MeshError> {
+        let (lo, hi) = s.bounding_box(3, p.volume)?;
+        Ok(Side {
+            id: FaceId(0),
+            tag: p.tag,
+            area: s.occ_mass(2, p.tag)?,
+            bounds,
+            flat: p.flat,
+            sign: outward_sign(s, p.volume, p.tag, norm(sub(hi, lo)))?,
+        })
+    };
+    for (p, on_p) in a.iter().zip(boxes_a) {
+        for (q, on_q) in b.iter().zip(&boxes_b) {
+            if common(grown(on_p, limit), grown(*on_q, limit)).is_none() {
+                continue;
+            }
+            let (x, y) = (side(s, p, on_p)?, side(s, q, *on_q)?);
+            if touch(s, &x, &y, limit, LEFT_OVER)?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Area shared by two parallel flat faces once `b` is moved by `by` into the plane of `a`:
 /// `a` less what is left when `b` is cut away. (Gmsh's common part of two flat faces is
 /// empty when one lies wholly inside the other.)

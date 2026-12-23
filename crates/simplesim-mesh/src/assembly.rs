@@ -9,8 +9,13 @@
 //!
 //! The cut is only used when it did what was asked: every solid is still in one piece with
 //! its own volume. If not (parts that go into each other a little, or a CAD model with loose
-//! tolerances), those parts are meshed on their own, and so is a joint whose shared area is
-//! not the area the search for joints measured. The solver ties such joints by calculation.
+//! tolerances), those parts are meshed on their own. The solver ties their joints by
+//! calculation.
+//!
+//! A joint is only one mesh when that covers **all** of its contact ([`shared_faces`]): what
+//! is left of its faces beside the shared ones is measured again, and when any of it still
+//! touches (one foot of a bridge a hair above the plate), however little, the solver ties the
+//! whole joint.
 //!
 //! # Faces and edges after the cut
 //! The cut gives new faces and edges, sometimes several for one of the part's. A copy of
@@ -34,7 +39,7 @@ use crate::MeshError;
 use crate::controls::{self, PartSurfaces};
 use crate::fit::{norm, sub};
 use crate::import::{read_logged, solid_curves, solid_tags};
-use crate::joints::inner_points;
+use crate::joints::{Piece, inner_points, pieces_touch};
 use crate::open_parts::{OpenPart, open_parts};
 use crate::session::Session;
 use crate::volume::{
@@ -45,6 +50,7 @@ use crate::volume::{
 /// Largest difference (share of the area) between the area two parts share after the cut and
 /// the area of their joint. Flat faces agree to round-off; a joint of round faces was
 /// measured on a grid of points, which is right within a few percent (see `joints`).
+/// A first look only: a small foot that is left out is far below it.
 const SAME_AREA: f64 = 0.05;
 /// Largest change of a solid's volume that the cut may make (share of the volume).
 const SAME_VOLUME: f64 = 1e-6;
@@ -90,9 +96,30 @@ fn mesh_in(
     sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    match mesh_once(s, assembly, settings, sizes, control, true) {
+        // Parts cut by each other are one body for the mesher. If it cannot fill that, each
+        // part on its own may still work, with all joints tied (the results say so).
+        Err(MeshError::Gmsh(_)) if !assembly.joints.is_empty() => {
+            mesh_once(s, assembly, settings, sizes, control, false)
+        }
+        done => done,
+    }
+}
+
+/// `together`: cut the parts that touch by each other.
+fn mesh_once(
+    s: &mut Session,
+    assembly: &AssemblyToMesh,
+    settings: &MeshSettings,
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+    together: bool,
+) -> Result<FeMesh, MeshError> {
     let quadratic = settings.element == ElementOrder::Quadratic;
     let mut notes: Vec<String> = Vec::new();
-    let solids = timing::time("mesh: put the parts together", || open(s, assembly))?;
+    let (solids, shared) = timing::time("mesh: put the parts together", || {
+        put_together(s, assembly, together)
+    })?;
     check_cancel(control)?;
     set_progress(control, 0.1);
 
@@ -185,8 +212,9 @@ fn mesh_in(
     if unread {
         notes.push(crate::angles::UNREAD_NOTE.to_owned());
     }
-    for joint in &assembly.joints {
-        if let Some(m) = matched(s, joint, &solids, &raws, &mesh)? {
+    for (joint, shared) in assembly.joints.iter().zip(&shared) {
+        if let Some(shared) = shared {
+            let m = matched(s, joint, shared, &raws, &mesh)?;
             mesh.matched.push(m);
         }
     }
@@ -235,41 +263,81 @@ fn append(mesh: &mut FeMesh, own: FeMesh, keys: PartKeys, edges: &[(PartEdgeId, 
     });
 }
 
-/// The triangles of a joint that both parts have; `None` when they are not the whole joint.
-fn matched(
+/// The faces that both parts of a joint have after the cut.
+struct Shared {
+    /// The places of its two parts.
+    parts: [usize; 2],
+    surfaces: Vec<i32>,
+}
+
+/// The shared faces of a joint; `None` when they are not all of its contact.
+fn shared_faces(
     s: &mut Session,
     joint: &JointToMesh,
     solids: &[Solid],
-    raws: &[RawMesh],
-    mesh: &FeMesh,
-) -> Result<Option<MatchedFaces>, MeshError> {
+    assembly: &AssemblyToMesh,
+) -> Result<Option<Shared>, MeshError> {
     let place = |k: usize| solids.iter().position(|x| x.part == joint.sides[k].0);
     let (Some(a), Some(b)) = (place(0), place(1)) else {
         return Ok(None);
     };
-    let surfaces = |i: usize, k: usize| -> BTreeSet<i32> {
-        let faces = joint.sides[k].1.iter();
-        faces
-            .filter_map(|f| solids[i].faces.get(f))
-            .flatten()
-            .copied()
+    // Every surface of a side with the face of the part it lies on.
+    let surfaces = |i: usize, k: usize| -> BTreeMap<i32, FaceId> {
+        (joint.sides[k].1.iter())
+            .filter_map(|f| Some((f, solids[i].faces.get(f)?)))
+            .flat_map(|(f, tags)| tags.iter().map(|t| (*t, *f)))
             .collect()
     };
     let (on_a, on_b) = (surfaces(a, 0), surfaces(b, 1));
+    let shared: Vec<i32> = (on_a.keys().copied())
+        .filter(|t| on_b.contains_key(t))
+        .collect();
     let mut area = 0.0;
-    let mut nodes: BTreeSet<[usize; 3]> = BTreeSet::new();
-    for tag in on_a.intersection(&on_b) {
+    for tag in &shared {
         area += s.occ_mass(2, *tag)?;
-        let n = raws[a].triangle_nodes();
+    }
+    if shared.is_empty() || (area - joint.area).abs() > SAME_AREA * joint.area {
+        return Ok(None);
+    }
+    let rest = |i: usize, all: &BTreeMap<i32, FaceId>| -> Vec<Piece> {
+        (all.iter().filter(|(t, _)| !shared.contains(t)))
+            .map(|(tag, id)| {
+                let face = assembly.parts[i].find_face(*id);
+                Piece {
+                    volume: solids[i].volume,
+                    tag: *tag,
+                    flat: face.and_then(|f| Some((f.normal?.to_array(), f.centroid.to_array()))),
+                }
+            })
+            .collect()
+    };
+    if pieces_touch(s, &rest(a, &on_a), &rest(b, &on_b), joint.gap_limit)? {
+        return Ok(None);
+    }
+    Ok(Some(Shared {
+        parts: [a, b],
+        surfaces: shared,
+    }))
+}
+
+/// The triangles on the shared faces of a joint, in pairs.
+fn matched(
+    s: &mut Session,
+    joint: &JointToMesh,
+    shared: &Shared,
+    raws: &[RawMesh],
+    mesh: &FeMesh,
+) -> Result<MatchedFaces, MeshError> {
+    let [a, b] = shared.parts;
+    let mut nodes: BTreeSet<[usize; 3]> = BTreeSet::new();
+    let n = raws[a].triangle_nodes();
+    for tag in &shared.surfaces {
         for t in s
             .element_nodes(if n == 6 { 9 } else { 2 }, *tag)?
             .chunks_exact(n)
         {
             nodes.insert(sorted([t[0], t[1], t[2]]));
         }
-    }
-    if nodes.is_empty() || (area - joint.area).abs() > SAME_AREA * joint.area {
-        return Ok(None);
     }
     let index = [a, b].map(|i| {
         let first = mesh.parts[i].nodes.start;
@@ -299,10 +367,10 @@ fn matched(
     if triangles.len() != nodes.len() {
         return Err(lost());
     }
-    Ok(Some(MatchedFaces {
+    Ok(MatchedFaces {
         joint: joint.joint,
         triangles,
-    }))
+    })
 }
 
 fn sorted(mut t: [usize; 3]) -> [usize; 3] {
@@ -310,10 +378,40 @@ fn sorted(mut t: [usize; 3]) -> [usize; 3] {
     t
 }
 
-/// Opens the parts and cuts those that touch by each other. A group of parts for which that
+/// Opens the parts, cuts those that touch by each other, and gives the shared faces of every
+/// joint that has one mesh. Parts whose joint does not get one mesh are not cut because of
+/// it: round faces a hair apart would have facets that cross, which the mesher refuses in
+/// one body.
+fn put_together(
+    s: &mut Session,
+    assembly: &AssemblyToMesh,
+    together: bool,
+) -> Result<(Vec<Solid>, Vec<Option<Shared>>), MeshError> {
+    let mut joints: Vec<&JointToMesh> = assembly.joints.iter().filter(|_| together).collect();
+    loop {
+        let solids = open(s, assembly, &joints)?;
+        let shared = (assembly.joints.iter())
+            .map(|j| shared_faces(s, j, &solids, assembly))
+            .collect::<Result<Vec<_>, MeshError>>()?;
+        let one_mesh: Vec<&JointToMesh> = (assembly.joints.iter().zip(&shared))
+            .filter(|(_, shared)| shared.is_some())
+            .map(|(j, _)| j)
+            .collect();
+        if groups(assembly, &one_mesh) == groups(assembly, &joints) {
+            return Ok((solids, shared));
+        }
+        joints = one_mesh; // fewer than before, so this ends
+    }
+}
+
+/// Opens the parts and cuts those that hang together through `joints` by each other. A group of parts for which that
 /// does not work is left as it was.
-fn open(s: &mut Session, assembly: &AssemblyToMesh) -> Result<Vec<Solid>, MeshError> {
-    let mut groups = groups(assembly);
+fn open(
+    s: &mut Session,
+    assembly: &AssemblyToMesh,
+    joints: &[&JointToMesh],
+) -> Result<Vec<Solid>, MeshError> {
+    let mut groups = groups(assembly, joints);
     loop {
         let opened = open_parts(s, &assembly.parts)?;
         let mut failed = None;
@@ -348,11 +446,11 @@ fn open(s: &mut Session, assembly: &AssemblyToMesh) -> Result<Vec<Solid>, MeshEr
     }
 }
 
-/// The parts (by place) that hang together through the joints to share a mesh.
-fn groups(assembly: &AssemblyToMesh) -> Vec<Vec<usize>> {
+/// The parts (by place) that hang together through `joints`.
+fn groups(assembly: &AssemblyToMesh, joints: &[&JointToMesh]) -> Vec<Vec<usize>> {
     let place = |id: PartId| assembly.parts.iter().position(|p| p.id == id);
     let mut group: Vec<usize> = (0..assembly.parts.len()).collect();
-    for j in &assembly.joints {
+    for j in joints {
         if let (Some(a), Some(b)) = (place(j.sides[0].0), place(j.sides[1].0)) {
             let (from, to) = (group[a].max(group[b]), group[a].min(group[b]));
             for g in group.iter_mut().filter(|g| **g == from) {

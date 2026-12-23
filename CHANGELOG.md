@@ -15,7 +15,8 @@ All notable user-visible changes. Newest first.
 - **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.
-  Sliding joints have no friction and say where they pull.
+  Sliding joints have no friction and say where they pull. No part of a contact stays unjoined
+  without a note, however small it is.
 - **A material direction turns with its part (#340).** Typed or picked: when a part of wood or
   another material that is stiffer in one direction is turned, its directions turn too, and the
   texts say where they point now. Parts that are not turned are as before.

@@ -60,7 +60,7 @@ use crate::loads::{EdgeMap, tri_nodes, tri_rule, tri_shape};
 use crate::solve::TakeMatrix;
 use crate::surface::{Surface, add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::{FeMesh, Point};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// α of the module notes. It must be above 1; the margin is for curved elements, and for an
 /// element with faces in several joints, each of which only counts its own.
@@ -137,6 +137,10 @@ pub(crate) struct Tie {
     d: Mat6,
     /// Whether some points had no exact normal (a sliding joint on faces of another shape).
     pub inexact_normal: bool,
+    /// Area within the limit that could not be joined all the same (mm²).
+    pub lost: f64,
+    /// The triangles (corners, sorted) with joined places: of the stress side, of the other.
+    joined: [BTreeSet<[usize; 3]>; 2],
 }
 
 /// A triangle with its element.
@@ -397,6 +401,8 @@ impl Tie {
             points: Vec::new(),
             d: *d,
             inexact_normal: false,
+            lost: 0.0,
+            joined: Default::default(),
         };
         let whole = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         if matched {
@@ -456,6 +462,7 @@ impl Tie {
     ) -> Result<(), SolveError> {
         let nodes = &tm.mesh.nodes;
         let xm = tm.coords(m.element);
+        let before = self.points.len();
         for k in 1..poly.len() - 1 {
             let c = [poly[0], poly[k], poly[k + 1]];
             // Twice the area of this piece of the reference triangle.
@@ -497,7 +504,10 @@ impl Tie {
                 if !matched {
                     match locate(tm.nn, &xm, sub(x, arm)) {
                         Some(l) => lm = l,
-                        None => continue,
+                        None => {
+                            self.lost += w * part * norm(across);
+                            continue;
+                        }
                     }
                 }
                 let along = if sliding {
@@ -529,7 +539,17 @@ impl Tie {
                 });
             }
         }
+        if self.points.len() > before {
+            for (list, t) in self.joined.iter_mut().zip([s, m]) {
+                list.insert(sorted(t.corners));
+            }
+        }
         Ok(())
+    }
+
+    /// Whether any place of a triangle of side `side` of the joint (0 or 1) is joined.
+    pub fn joins(&self, side: usize, triangle: [usize; 3]) -> bool {
+        self.joined[side ^ usize::from(self.swapped)].contains(&sorted(triangle))
     }
 
     /// Γ = α C (A/V) Q at every point.

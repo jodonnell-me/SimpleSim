@@ -382,6 +382,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Bar twisted in a sliding hole, Tet10, one mesh and tied | the bar alone; the hole takes no torque | 0.016, 0.010 %; 2e-11 of it | 0.1 %; 1e-3 of it |
    | Sliding joint that is pulled | 10 MPa on 100 mm² reported | 2e-12 | 1e-6 |
    | Own weight, a density for each part | statics | 6e-17 N | 1e-9 N |
+   | Plate and bridge on two feet, the small one (3 % of the contact) 0.00005 mm above the plate, Tet10, Bonded and Sliding: joined area; movement | exact area; the same with the foot touching, one mesh | 5e-12 mm²; 0.5, 0.6 % | 1 %; 5 % (coarse mesh at a small sharp foot) |
+   | Thick and thin pin in two holes, the thin one (4 %) with 0.00005 mm of play, the same | the same | 0.003 %; 0.6, 0.4 % | 1 %; 5 % |
    | Part of wood (orthotropic), and two bonded ones, turned with the load; direction from axes, an edge or a face | the same part not turned, same mesh turned: u' = R u, same von Mises | 7e-12 | round-off |
 
    *Connectors*

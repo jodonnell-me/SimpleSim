@@ -72,6 +72,14 @@ jobs:
         env:
           SIMPLESIM_REQUIRE_GMSH: '1'
         run: cargo test --release -p simplesim-bench --test adaptive -- --ignored --nocapture
+      # Fine models (issue #356): the reference of the shoulder fillet against a finer one.
+      - name: Fine models, nightly cases
+        id: fine
+        if: always()
+        continue-on-error: true
+        env:
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: cargo test --release -p simplesim-bench --test fine_benchmarks -- --ignored --nocapture
       # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
       - name: Last night's speed results (for the 15 % check)
         if: always()
@@ -165,7 +173,7 @@ jobs:
             bench-speed.json
           retention-days: 90
       - name: Fail the job when a gate failed or a run did not finish
-        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure'
+        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure' || steps.fine.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
           exit 1

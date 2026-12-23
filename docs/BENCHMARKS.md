@@ -429,6 +429,90 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Sliding, and a rigid link | 111 579 | 2.8 s | 20.2 s | 4.11 GB |
    | Bonded, and two springs | 111 579 | 2.2 s | 23.8 s | 4.24 GB |
 
+15. **Fine models** (0.9.5, issue #356; `crates/simplesim-bench/tests/fine_benchmarks.rs`),
+   every pull request, gated, Tet10. A fine model (submodelling) is a small area of a part with
+   its own fine mesh; its cut faces move as a full run with a coarse mesh moved them. Each case
+   runs the coarse full run and the fine model through `run_fine_study`, and one **equally fine
+   full run**: the coarse full run plus one box mesh control as large as the area, with the
+   fine model's element size (growth 1.5), 24 elements round a circle and the same smallest
+   element size. Bands: **displacement 1 %, stress 3 %** for the fine model. The boxes, sizes
+   and places that are read were chosen before the first run.
+
+   *Run them:* `SIMPLESIM_REQUIRE_GMSH=1 cargo test --release -p simplesim-bench --test
+   fine_benchmarks -- --nocapture --test-threads 1` (prints every number below). The nightly
+   case: add `--ignored`.
+
+   *Cases* (mm, N, MPa; steel E = 200 000, ν = 0.3; "full" and "fine" are element sizes):
+
+   | Case | Model and load | Area (X, Y, Z) | Full / fine | Reference |
+   |---|---|---|---|---|
+   | Plate with a hole | Strip 120 x 40 x 2, hole r = 5, pulled with 100 MPa; a quarter in half the thickness | −1..15, −1..15, −1..2 | 5 / 0.75 | Stress: finite-width formula, 322.98. Movement: equally fine full run |
+   | Shoulder fillet | Flat bar 40 to 30 wide, 5 thick, fillet r = 1, pulled with 100 MPa; half of it, half the thickness | 53..67, 9..21, −1..3.5 | 5 / 0.5 | **A converged full run of SimpleSim (self-comparison, not independent)** |
+   | Cantilever, loaded end partly in the area | 100 x 20 x 20, fixed at x = 0, 500 N total force down on x = 100 | 40..101, −1..12, −1..21 | 10 / 4 | Stress: beam theory, 15. Movement: equally fine full run |
+   | Cantilever, wall in the area | The same | −1..50, −1..21, −1..21 | 10 / 4 | Stress: beam theory, 26.25. Movement: equally fine full run |
+   | Total force on a cut face | Bar 100 x 20 x 20 on three planes of rollers, 40 000 N pull | 70..101, −1..12, −1..12 | 10 / 4 | Hooke's law (exact): 100, 0.05 |
+   | Cut too near the hole | The plate | −1..6.5, −1..6.5, −1..2, then the plate's area | 5 / 0.75 | Cut check must fail, then pass |
+
+   *Results* (error against the reference; all inside the bands, all cut checks as asked):
+
+   | Case, quantity | Full run | Fine model | Equally fine full | Cut check |
+   |---|---|---|---|---|
+   | Plate, SX at the hole (0, 5, 0) | −10.08 % | +0.43 % | +0.99 % | 0.39 %, passes |
+   | Plate, UX at (5, 0, 0) | +0.44 % | −0.26 % | (reference) | |
+   | Fillet, highest von Mises on it (296.3) | −4.11 % | −1.76 % | −1.20 % | 0.66 %, passes |
+   | Fillet, UX at (61, 15, 0) | −0.11 % | −0.01 % | −0.01 % | |
+   | Loaded end, SX at (60, 4, 20) | −0.43 % | −0.13 % | −0.05 % | 3.42 %, passes |
+   | Loaded end, UZ at (80, 4, 10) | −0.10 % | −0.09 % | (reference) | |
+   | Wall, SX at (30, 10, 20) | +0.45 % | −0.26 % | +0.11 % | 1.97 %, passes |
+   | Wall, UZ at (30, 10, 10) | −0.98 % | −0.88 % | (reference) | |
+   | Cut face force, SX and UX | 0.000 % | 0.000 % | 0.000 % | 0.00 %, passes |
+   | Cut too near, SX at the hole | −10.08 % | +0.01 % | | **5.07 %, fails** (limit 5 %) |
+   | The same, larger area | −10.08 % | +0.43 % | | 0.39 %, passes |
+
+   *Size and time* (release build, one quiet cloud machine with 4 processors, three runs;
+   "full + fine" is both runs together, mesh and solve):
+
+   | Case | Nodes: full + fine model | Nodes: equally fine full | Nodes inside the area: fine / equally fine | Time: full + fine model | Time: equally fine full |
+   |---|---|---|---|---|---|
+   | Plate with a hole | 964 + 6 341 | 7 757 | 6 341 / 5 672 | 0.44–0.50 s | 0.50–0.60 s |
+   | Shoulder fillet | 2 552 + 24 887 | 24 548 | 24 887 / 19 050 | 2.3–2.7 s | 2.2–2.7 s |
+   | Loaded end | 579 + 2 572 | 3 116 | 2 572 / 1 996 | 0.20–0.23 s | 0.22–0.25 s |
+   | Wall | 579 + 3 234 | 3 643 | 3 234 / 2 938 | 0.27–0.29 s | 0.25–0.30 s |
+   | Cut face force | 579 + 1 384 | 1 688 | 1 384 / 577 | 0.13 s | 0.12–0.13 s |
+
+   The gated cases take about 13 s together in a test build.
+
+   *Nightly:* the fillet's reference (28 085 nodes: 296.31 MPa, 0.0229657 mm) against a finer
+   one (65 628 nodes: 297.42 MPa, 0.0229659 mm) must agree within a third of the bands
+   (measured 0.37 % and 0.001 %).
+
+   *Sources.* Finite-width plate: R. E. Peterson, *Stress Concentration Factors*, 1974, chart
+   4.1, `Ktn = 3.00 − 3.13 x + 3.66 x² − 1.53 x³`, x = d/W, peak = gross stress · Ktn / (1 − x)
+   (as in the `kirsch` case; from memory, **to be checked**). It is for a thin plate; this one
+   is 2 mm thick. Beam theory σ = M c / I: Gere & Goodno, *Mechanics of Materials*, 8th ed.,
+   section 5.5 (**to be checked**). Hooke's law needs none. There is no independent reference
+   for the fillet or for the movements marked "equally fine full run".
+
+   *What these benchmarks do not show.*
+   - **No time saving.** On these small parts a full run refined with a box mesh control takes
+     about as long as the full run and the fine model together. Large parts, and a second or
+     third fine model that reuses one full run, are not measured. A full run with a fine mesh
+     everywhere is not measured either.
+   - "As fine" is the same typed element size. By node count the fine model is 1.1 to 2.4 times
+     finer inside the area (a small piece meshed alone gets smaller elements at its sides).
+   - A fine model is only as right as the movement of its cut faces. In the wall case its
+     movement is off by 0.88 %, nearly the full run's 0.98 % and close to the 1 % band: a
+     coarser full run would probably fail it, and a finer fine mesh would not cure that.
+   - The cut-too-near case is **marginal**: 5.07 % against a limit of 5 %, and the fine model it
+     flags has the right stress at the hole (+0.01 %). It shows that the check reacts to a near
+     cut, not that it finds a wrong result. Small changes of the size or box move it to either
+     side of the limit. The `cut_check` module notes of the solver have the measured misses and
+     false alarms.
+   - Every full run here is Tet10 and fairly regular. No draft full run, no free-form faces, no
+     curved cut, no sharp corner, no orthotropic material, no gravity, no inertia relief and
+     no adaptive full run is measured here (several are tested in `tests/fine_study.rs`).
+   - Only the listed places are compared, not the whole area.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

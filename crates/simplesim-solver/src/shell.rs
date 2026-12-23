@@ -108,13 +108,32 @@
 //! R/t = 1000 it moved by 3 times the right amount, though the stress was within 2 %.
 //!
 //! **Six nodes** make up for it: [`Shell::lift_middles`] moves the nodes on the edges out by
-//! θ⁴R/640, which it finds from the directions. (Not from a paper.) **That needs directions that
-//! are the normals of the CAD surface**; those of [`directions`] give good stresses too, but
-//! not the movement of very thin tubes. On Gmsh's meshes with exact normals, R/t from 10 to
-//! 1000, the largest errors of the von Mises stress at the top and bottom (mean at each node)
-//! and of the movement are, with [`Shell::turn`]
-//! * up to about 40° (4 elements in 90°): 1.4 % and 4.5 %, on tubes 0.02 % and 0.6 %;
-//! * up to about 15° (8 elements in 90°): 0.3 % and 0.4 %, on tubes 0.01 % and 0.02 %.
+//! θ⁴R/640, which it finds from the height of the edge above its chord and the angle between
+//! the directions at its ends. (Not from a paper.) On Gmsh's meshes, R/t from 10 to 1000, the
+//! largest errors of the von Mises stress at the top and bottom (mean at each node) and of the
+//! movement are, with [`Shell::turn`]
+//! * up to about 40° (4 elements in 90°): 1.4 % and 4.5 %, on tubes 0.02 % and 1.6 %;
+//! * up to about 15° (8 elements in 90°): 0.3 % and 0.4 %, on tubes 0.01 % and 0.04 %.
+//!
+//! **What the caller has to see to:** all elements of the same sheet at a node must have the same
+//! direction, near the normal. The means that [`directions`] gives are as good as the exact
+//! normals. Directions off by 0.001 or 0.01, each on its own, never made a tube or ball worse
+//! than it is without the lift, but the movement of a tube with R/t = 1000 was then wrong by
+//! 7 % and 60 % with 4 elements in 90°, and by 0.4 % and 4 % with 8. (Without the lift it is
+//! 220 % and 23 %, whatever the directions.)
+//!
+//! **Other shapes.** The lift takes the edge for a part of a circle or a screw line. Where the
+//! curvature changes along it (ellipses, the ends of tanks) it is only partly right, and
+//! on a saddle or a cone other errors are larger. It made no difference of note there with 8
+//! elements in 90°: from 10.8 to 8.4 % on a pipe bend with R/t = 1000 (tube of radius 50 and
+//! t = 0.1), nothing on ellipses and tank ends. On cones with free ends and only 4 elements
+//! in 90° the movement got worse, from 26 to 36 % at 100/t = 100; with 8 it is 1.3 and 1.0 %.
+//!
+//! Neighbours lift a node they share by the same amount if it lies on a smooth sheet. At a fold,
+//! or where thicknesses change with the nodes on the top or bottom, they do not, and the pull
+//! goes over with a small offset. At the rim of a flat lid and at a step from t = 2 to 1 at
+//! R = 100, that changed movements and moments by up to 0.05 % with 4 elements in 90°, far less
+//! than the mesh itself does.
 //!
 //! The nodes on the edges must be **halfway between the corners**, as Gmsh puts them. Off by 1 % of
 //! the edge's length, they cost 0.6 % in stress at R/t = 100 and 4.5 % at 1000 (8 elements in
@@ -130,12 +149,36 @@
 //!
 //! # Limits
 //! * Three nodes: a sheet that bends in its own plane needs many elements over its width.
-//! * The transverse shear force of thin sheets is less exact than the moments (some % where these
-//!   are within 1 %).
+//! * The transverse shear force of thin sheets is less exact than the moments, and smoothed; see
+//!   the next part.
 //! * Uniform thickness in an element, one material through the thickness, small movements.
 //! * A moment about the normal put **directly on a node** of a flat sheet meets only the weak
 //!   spring: the node then turns a lot, though the sheet does not. [`Shell::edge_load`]
 //!   puts such moments on the sheet itself.
+//!
+//! # The shear force is smoothed
+//! [`NodeResult::shear`], and with it the transverse shear stress in [`NodeResult::middle`]
+//! (1.5 Q/t), are **not** the plain values of the element at the node. They are drawn towards the
+//! mean Q over the element,
+//!
+//! ```text
+//!   Q(node) = mean + w (plain value − mean),      w = 1 / (1 + 0.1 A/t²)
+//! ```
+//!
+//! with A the area of the element. (Not from a paper; see [`Shell::shear_forces`].) In wide thin
+//! elements the slope of Q over the element is mostly noise. The solution, the end forces and
+//! all other results are not touched. On clamped round plates with even pressure, 4 and 8
+//! elements in 90° (six nodes):
+//!
+//! | diameter/t | least w | one value changes by up to (of the largest Q) | error of the node means, plain → smoothed |
+//! |---|---|---|---|
+//! | 10 | 0.96, 0.99 | 0.5 %, 0.1 % | 0.5 → 0.5 %, 0.1 → 0.1 % |
+//! | 30 | 0.75, 0.92 | 3.5 %, 0.6 % | 1.2 → 1.2 %, 0.2 → 0.2 % |
+//! | 100 | 0.21, 0.51 | 21 %, 5 % | 3.8 → 3.5 %, 0.9 → 0.9 % |
+//! | 1000 | 0.00, 0.01 | 61 %, 56 % | 6.2 → 5.4 %, 3.4 → 2.1 % |
+//!
+//! So a jump of Q inside one thin element, as beside a point force, is shown too flat; the size
+//! of the elements has to follow it. In thin sheets this stress is small against bending.
 
 use crate::coupling::cross;
 use crate::element2d::{TRI_EDGES, shape_2d, tri_rule_degree4};
@@ -305,7 +348,8 @@ pub(crate) struct NodeResult {
     /// Stress at the top (MPa). The transverse shear stress is zero there.
     pub top: [f64; 6],
     /// Stress in the middle. The transverse shear stress is 1.5 times its mean there, as in
-    /// a homogeneous sheet (a parabola through the thickness).
+    /// a homogeneous sheet (a parabola through the thickness); that mean is Q/t with the
+    /// smoothed `shear` below.
     pub middle: [f64; 6],
     /// Stress at the bottom. The transverse shear stress is zero there.
     pub bottom: [f64; 6],
@@ -316,7 +360,8 @@ pub(crate) struct NodeResult {
     /// towards the top: a·M·a above zero pulls the **top** along a and pushes the bottom.
     pub moment: [f64; 6],
     /// Transverse shear force per length Q = ∫ σ·n dz (N/mm), a vector in the sheet: on a cut
-    /// with the outward direction a, the force along n is a·Q per mm.
+    /// with the outward direction a, the force along n is a·Q per mm. Drawn towards its mean over
+    /// the element, see "The shear force is smoothed" in the module notes.
     pub shear: Point,
 }
 
@@ -431,28 +476,34 @@ impl Shell {
     /// Moves the nodes on the edges out along their directions, so that the element lies at the
     /// height of the true surface in the mean; see "Thin curved sheets" in the module notes.
     ///
-    /// Along an edge, d is the height of the true surface above the element. It is zero at the
-    /// three nodes, and at the ends its slope is −x'·V, because V is square to the true surface.
-    /// Up to the fourth degree the mean of d over the edge is (d'(0) − d'(1))/60, with the
-    /// edge from 0 to 1. A node that moves by m moves the mean by 2m/3, so m = (d'(0) − d'(1))/40.
-    /// On a circle that is L⁴/640R³.
+    /// Let an edge span a small angle θ of a circle of radius R. The parabola through its three
+    /// nodes runs R (a²φ² − φ⁴)/8 inside the circle, with φ from the middle and a = θ/2, in the
+    /// mean R θ⁴/960. A middle that moves by m moves the mean by 2m/3, so m = R θ⁴/640. The
+    /// middle rises s = R θ²/8 above the chord, and the directions at the ends differ by θ, so
     ///
-    /// Only what a smooth surface can need is taken: on a circle d'(0) = −d'(1) = L τ³/32, with
-    /// τ = |V₁ − V₀|, and twice that is the most. Directions that are not quite the normals, or
-    /// that go round a fold as if it were smooth, so do little harm.
+    /// ```text
+    ///   m = s |V_b − V_a|² / 80
+    /// ```
+    ///
+    /// This is so on slanting edges of a tube too, where θ is the angle round the tube. Both
+    /// s and the difference are large against their errors: directions that are off by ε change m
+    /// by some 2ε/θ of itself, and where the edge is straight there is no lift at all. (The slopes
+    /// of the element against the directions at its nodes give m too, for any smooth curve,
+    /// but there they change it by some 20 ε/θ³ of itself: worse than no lift from ε = 0.001 on.)
+    ///
+    /// Left out is how the curvature κ changes along the edge; in a plane with that it would be
+    /// (κ³ + κ''/3) L⁴/640.
     fn lift_middles(&mut self) {
         for (e, [a, b]) in TRI_EDGES.into_iter().enumerate() {
-            let m = 3 + e;
-            // The slope of d at `from`, on the way to `to`.
-            let slope = |from: usize, to: usize| {
-                let x = |c: usize| 4.0 * self.x[m][c] - 3.0 * self.x[from][c] - self.x[to][c];
-                -dot(std::array::from_fn(x), self.v[from])
-            };
-            let turn = norm(sub(self.v[b], self.v[a]));
-            let most = norm(sub(self.x[b], self.x[a])) * turn.powi(3) / 8.0;
-            let slopes = (slope(a, b) + slope(b, a)).clamp(-most, most);
-            self.offset[m] += slopes / 40.0;
-            self.x[m] = add_scaled(self.x[m], slopes / 40.0, self.v[m]);
+            let (va, vb) = (self.v[a], self.v[b]);
+            let (m, a, b) = (3 + e, self.x[a], self.x[b]);
+            let above = std::array::from_fn(|c| self.x[m][c] - 0.5 * (a[c] + b[c]));
+            // Along the direction only: a curve in the plane of a sheet is no rise.
+            let rise = dot(above, self.v[m]);
+            let turn = sub(vb, va);
+            let lift = rise * dot(turn, turn) / 80.0;
+            self.offset[m] += lift;
+            self.x[m] = add_scaled(self.x[m], lift, self.v[m]);
         }
     }
 

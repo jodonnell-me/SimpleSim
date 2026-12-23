@@ -84,6 +84,9 @@ struct Model {
     patch: Vec<usize>,
     place: Option<Place>,
     tuning: Option<Tuning>,
+    /// Whether `add` puts the nodes on edges at the same distance from both corners, as Gmsh
+    /// does, and not just halfway on the unit square.
+    halfway: bool,
 }
 
 /// A solved model.
@@ -115,7 +118,26 @@ impl Model {
         thickness: f64,
         map: impl Fn([f64; 2]) -> (Point, Point),
     ) {
-        let (p, tris) = grid(nx, ny, high, distortion);
+        let (mut p, tris) = grid(nx, ny, high, distortion);
+        if self.halfway && high {
+            for t in &tris {
+                for (e, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+                    let (a, b) = (p[t[a]], p[t[b]]);
+                    let on = |s: f64| [0, 1].map(|c| a[c] + s * (b[c] - a[c]));
+                    let (mut low, mut top) = (0.0, 1.0);
+                    for _ in 0..50 {
+                        let s = 0.5 * (low + top);
+                        let x = map(on(s)).0;
+                        if norm(sub(x, map(a).0)) < norm(sub(x, map(b).0)) {
+                            low = s;
+                        } else {
+                            top = s;
+                        }
+                    }
+                    p[t[3 + e]] = on(low);
+                }
+            }
+        }
         let mapped: Vec<_> = p.iter().map(|&p| map(p)).collect();
         let size = (mapped.iter().map(|m| norm(m.0))).fold(0.0, f64::max);
         // The nodes of one patch are all at different places.
@@ -173,6 +195,28 @@ impl Model {
                 .unwrap()
             })
             .collect()
+    }
+
+    /// Puts every direction off by up to `size`, the same way for all elements at a node. In
+    /// the planes of symmetry they stay in the plane.
+    fn tilt(&mut self, size: f64) {
+        let mut noise = Noise(5);
+        let off: Vec<Point> = (self.nodes.iter())
+            .map(|x| {
+                x.map(|c| {
+                    if c.abs() > 1e-9 {
+                        size * noise.next()
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .collect();
+        for (nodes, dirs) in self.tris.iter().zip(&mut self.dirs) {
+            for (&i, v) in nodes.iter().zip(dirs) {
+                *v = add_scaled(*v, 1.0, off[i]);
+            }
+        }
     }
 
     fn no_load(&self) -> Vec<f64> {
@@ -356,8 +400,17 @@ fn flat(p: [f64; 2], a: f64, b: f64) -> (Point, Point) {
 /// All six unknowns.
 const ALL: [usize; 6] = [0, 1, 2, 3, 4, 5];
 
-/// Prints the errors (in %) for growing meshes and checks the last one against `limit` (%).
-fn check(name: &str, errors: &[f64], limit: f64) {
+/// Prints the errors (in %) for growing meshes. The last one must be below the limit of [`LIMITS`].
+fn check(name: &str, errors: &[f64]) {
+    let same = |key: &str| LIMITS.iter().find(|(k, _)| *k == key);
+    // "±0.25 " and the like: how uneven the mesh is.
+    let all: Vec<&str> = name.split(' ').filter(|w| !w.starts_with('±')).collect();
+    let limit = same(name).or_else(|| same(&all.join(" ")));
+    check_band(name, errors, limit.expect(name).1);
+}
+
+/// The same with a given limit (%).
+fn check_band(name: &str, errors: &[f64], limit: f64) {
     let text: Vec<String> = errors
         .iter()
         .map(|e| format!("{:9.4}", 100.0 * e))
@@ -909,7 +962,7 @@ fn pressure_acts_on_the_area_of_its_side() {
         // Outwards: below zero. On a quarter, ∫ cos φ r dφ l = r l in x and in y.
         let f = sum(&m.nodes, &m.load(&shells, |s| s.pressure(side, |_| -2.0)));
         for c in 0..2 {
-            assert!((f[c] / (2.0 * r * l) - 1.0).abs() < 1e-4, "{f:?}");
+            assert!((f[c] / (2.0 * r * l) - 1.0).abs() < 1e-6, "{f:?}");
         }
     }
 }
@@ -918,27 +971,32 @@ fn pressure_acts_on_the_area_of_its_side() {
 
 /// A quarter of a disc about z: a block near the centre and two round it.
 fn disc(n: usize, high: bool, distortion: f64, a: f64, t: f64) -> Model {
+    let mut m = Model::default();
+    add_disc(&mut m, n, high, distortion, (a, t, 0.0));
+    m
+}
+
+/// The same at the height z, added to other sheets.
+fn add_disc(m: &mut Model, n: usize, high: bool, distortion: f64, (a, t, z): (f64, f64, f64)) {
     let mix = |p: [f64; 2], q: [f64; 2], w: f64| -> [f64; 2] {
         std::array::from_fn(|c| a * ((1.0 - w) * p[c] + w * q[c]))
     };
     let (c, d) = (0.5, 0.4);
-    let mut m = Model::default();
     m.add((n, n), high, distortion, t, |[u, v]| {
         let x = a * u * (c + (d - c) * v);
         let y = a * v * (c + (d - c) * u);
-        ([x, y, 0.0], UP)
+        ([x, y, z], UP)
     });
     m.add((n, n), high, distortion, t, |[u, v]| {
         let f = v * PI / 4.0;
         let p = mix([c + (d - c) * v, d * v], [f.cos(), f.sin()], u);
-        ([p[0], p[1], 0.0], UP)
+        ([p[0], p[1], z], UP)
     });
     m.add((n, n), high, distortion, t, |[u, v]| {
         let f = v * PI / 4.0;
         let p = mix([d * v, c + (d - c) * v], [f.sin(), f.cos()], u);
-        ([p[0], p[1], 0.0], UP)
+        ([p[0], p[1], z], UP)
     });
-    m
 }
 
 struct Plate {
@@ -1013,14 +1071,11 @@ fn round_plates_thin_and_thick() {
                     let what = |q: &str| {
                         format!("disc {held} d/t {ratio} ±{distortion} {} {q}", name(high))
                     };
-                    check(&what("w"), &list(|r| r.w), if high { 0.01 } else { 0.3 });
-                    let limit = if high { 1.0 } else { 0.2 };
-                    check(&what("M middle"), &list(|r| r.middle), limit);
-                    let limit = if high { 0.5 } else { 6.0 };
-                    check(&what("M rim"), &list(|r| r.rim), limit);
+                    check(&what("w"), &list(|r| r.w));
+                    check(&what("M middle"), &list(|r| r.middle));
+                    check(&what("M rim"), &list(|r| r.rim));
                     // Known to be less good where the sheet is thin; see the module notes.
-                    let limit = if high { 8.0 } else { 25.0 };
-                    check(&what("Q rim"), &list(|r| r.shear), limit);
+                    check(&what("Q rim"), &list(|r| r.shear));
                 }
             }
         }
@@ -1093,7 +1148,6 @@ fn square_plates_supported_and_clamped() {
                 check(
                     &format!("square {how} a/t {ratio} ±{distortion} {}", name(high)),
                     &errors,
-                    if high { 0.05 } else { 0.5 },
                 );
             }
         }
@@ -1200,7 +1254,6 @@ fn cantilever_strips() {
                     check(
                         &format!("strip {what} l/t {ratio} ±{distortion} {}", name(high)),
                         &errors,
-                        if high { 0.01 } else { 0.1 },
                     );
                 }
             }
@@ -1255,14 +1308,8 @@ fn curved_strip_in_pure_bending() {
                 let sizes: &[usize] = if high { &[1, 2, 4] } else { &[2, 4, 8] };
                 let (turn, stress): (Vec<f64>, Vec<f64>) = sizes.iter().map(|&n| run(n)).unzip();
                 let what = format!("curved strip R/t {ratio} ±{distortion} {}", name(high));
-                let limits = match (high, distortion > 0.0 && ratio > 100.0) {
-                    (true, _) => (0.02, 0.5),
-                    (false, false) => (0.1, 0.1),
-                    // Flat elements of uneven sizes on a very thin curved sheet.
-                    (false, true) => (20.0, 6.0),
-                };
-                check(&format!("{what} turn"), &turn, limits.0);
-                check(&format!("{what} top"), &stress, limits.1);
+                check(&format!("{what} turn"), &turn);
+                check(&format!("{what} top"), &stress);
             }
         }
     }
@@ -1337,16 +1384,8 @@ fn folded_and_joined_strips() {
                 let (moved, forces): (Vec<f64>, Vec<f64>) = sizes.iter().map(|&n| run(n)).unzip();
                 let what = if tee { "T joint" } else { "L fold" };
                 let what = format!("{what} t {t} {}", name(high));
-                check(
-                    &format!("{what} movements"),
-                    &moved,
-                    if high { 1e-3 } else { 0.05 },
-                );
-                check(
-                    &format!("{what} forces"),
-                    &forces,
-                    if high { 1e-3 } else { 0.05 },
-                );
+                check(&format!("{what} movements"), &moved);
+                check(&format!("{what} forces"), &forces);
             }
         }
     }
@@ -1424,7 +1463,7 @@ fn scordelis_lo_roof() {
     for (high, distortion) in KINDS {
         let errors = sizes(high).map(|n| scordelis_lo(n, high, distortion, None) / want - 1.0);
         let what = format!("Scordelis-Lo roof ±{distortion} {}", name(high));
-        check(&what, &errors, if high { 0.1 } else { 1.5 });
+        check(&what, &errors);
     }
 }
 
@@ -1468,7 +1507,7 @@ fn pinched_cylinder_with_diaphragms() {
         };
         let errors = sizes(high).map(run);
         let what = format!("pinched cylinder ±{distortion} {}", name(high));
-        check(&what, &errors, if high { 3.0 } else { 6.0 });
+        check(&what, &errors);
     }
 }
 
@@ -1517,15 +1556,7 @@ fn pinched_half_ball_with_a_hole() {
         for (high, distortion) in KINDS {
             let errors = sizes(high).map(|n| half_ball(n, high, distortion, t, None) / want - 1.0);
             let what = format!("half ball R/t {} ±{distortion} {}", 10.0 / t, name(high));
-            let limit = match (high, distortion > 0.0) {
-                (_, false) => 1.0,
-                (true, true) if t > 0.005 => 1.0,
-                (true, true) => 5.0,
-                // Flat elements of uneven sizes do badly on very thin curved sheets.
-                (false, true) if t > 0.02 => 1.5,
-                (false, true) => 15.0,
-            };
-            check(&what, &errors, limit);
+            check(&what, &errors);
         }
     }
 }
@@ -1538,12 +1569,7 @@ fn pinched_half_ball_with_a_hole() {
 #[test]
 fn twisted_beam() {
     let (l, b, e, nu) = (12.0, 1.1_f64, 29e6, 0.22);
-    // Thickness, and the limits for 6 and 3 nodes in %.
-    for (t, limits) in [
-        (0.32_f64, (0.5, 3.5)),
-        (0.032, (1.0, 2.0)),
-        (0.012, (2.0, 2.0)),
-    ] {
+    for t in [0.32_f64, 0.032, 0.012, 0.0032] {
         for (direction, published) in [(2, 0.005424), (1, 0.001754)] {
             let (strong, weak) = (e * t * b.powi(3) / 12.0, e * b * t.powi(3) / 12.0);
             let part = |(x, w): (f64, f64)| {
@@ -1582,7 +1608,7 @@ fn twisted_beam() {
                     "twisted beam t {t} along {direction} ±{distortion} {}",
                     name(high)
                 );
-                check(&what, &errors, if high { limits.0 } else { limits.1 });
+                check(&what, &errors);
             }
         }
     }
@@ -1633,7 +1659,7 @@ fn curved_beam() {
             };
             let errors = if high { [1, 2, 4] } else { [2, 4, 8] }.map(run);
             let what = format!("curved beam along {direction} ±{distortion} {}", name(high));
-            check(&what, &errors, if high { 1.0 } else { 25.0 });
+            check(&what, &errors);
         }
     }
 }
@@ -1693,14 +1719,7 @@ fn tube_with_pressure_inside() {
                 "tube R/t {ratio} ±{distortion} {}, worst of all",
                 name(high)
             );
-            let limit = match (high, distortion > 0.0) {
-                (true, true) if ratio > 100.0 => 2.0,
-                (true, _) => 1.0,
-                (false, _) if ratio < 20.0 => 5.0,
-                // Shown, not claimed; see the limits in the notes of the module `shell`.
-                (false, _) => f64::INFINITY,
-            };
-            check(&what, &errors, limit);
+            check(&what, &errors);
         }
     }
 }
@@ -1757,11 +1776,10 @@ fn nafems_le3_half_ball() {
         let what = format!("LE3 ux at A ±{distortion} {}", name(high));
         if high {
             // The pass bands of docs/BENCHMARKS.md: default 5 %, fine 1 %.
-            check(&format!("{what}, default"), &errors[..3], 5.0);
-            check(&format!("{what}, fine"), &errors, 1.0);
-        } else {
-            check(&what, &errors, 1.0);
+            check_band(&format!("{what}, default"), &errors[..3], 5.0);
+            check_band(&format!("{what}, fine"), &errors, 1.0);
         }
+        check(&what, &errors);
     }
 }
 
@@ -1811,10 +1829,26 @@ fn le5_by_hand() -> f64 {
 /// The automatic mesh size is about 0.42 m here: 2 to 3 elements over a flange.
 ///
 /// The elements do not converge to the target. With 24 elements over a flange (six nodes,
-/// 0.04 m) the answer is -111.1 MPa, 2.9 % above it, and stays there. The target is
-/// Vlasov's beam theory rounded, which leaves out the shear deformation of the walls; the
-/// elements have it. So the error grows a little towards 2.9 % as the mesh gets finer, by
-/// less than a quarter of the 3 % band.
+/// 0.04 m) the answer is -111.1 MPa, 2.9 % above it, and stays there. So the error grows a
+/// little towards 2.9 % as the mesh gets finer, by less than a quarter of the 3 % band.
+///
+/// Where -108 comes from is **to be checked**. What was measured, σ_xx at A in MPa (solids: 20-node
+/// bricks with the same middle surfaces, clamp and forces, settled to 0.1; a scratch program):
+///
+/// | wall | Vlasov, by hand | solid | these elements |
+/// |---|---|---|---|
+/// | 100 mm | -107.9 | -109.5 | -111.1 |
+/// | 50 mm | -288.0 | -289.4 | -290.0 |
+/// | 25 mm | -628.4 | -628.9 | -629.1 |
+///
+/// Elements and solid differ by 1.4 %, 0.2 % and 0.04 %. That is the block of 100 × 100 mm where
+/// two walls meet: there the solid neither bends nor twists as the walls do, while the elements
+/// bend up to the middle lines. With the elements within 50 mm of the joints 10 or 100 times as
+/// stiff in bending and twist (not in their plane) they give -110.1 and -108.8; with the block of
+/// the solid soft in shear along the beam, soft in shear in the section, or without any
+/// stiffness but along the beam, the solid gives -112.9, -112.6 and -114.0. The stress through
+/// the wall at A is the same in both (±6 MPa about the middle), and spreading the forces over
+/// 1000 or 1050 mm of the solid's flange makes no difference.
 #[test]
 fn nafems_le5_z_section() {
     let by_hand = le5_by_hand();
@@ -1825,11 +1859,10 @@ fn nafems_le5_z_section() {
         let errors = runs.map(|n| le5(n, high, distortion, None) / -108.0 - 1.0);
         let what = format!("LE5 sxx at A ±{distortion} {}", name(high));
         if high {
-            check(&format!("{what}, default"), &errors[..2], 5.0);
-            check(&format!("{what}, fine"), &errors, 3.0);
-        } else {
-            check(&what, &errors, 3.0);
+            check_band(&format!("{what}, default"), &errors[..2], 5.0);
+            check_band(&format!("{what}, fine"), &errors, 3.0);
         }
+        check(&what, &errors);
     }
 }
 
@@ -1883,7 +1916,7 @@ fn the_spring_about_the_normal_does_not_matter() {
         );
         // Up to ten times and down to a hundred-thousandth of the standard size.
         for c in &change[..4] {
-            assert!(c.abs() < 1e-3, "{what}: {c:e}");
+            assert!(c.abs() < 5e-5, "{what}: {c:e}");
         }
     }
 }
@@ -2176,7 +2209,12 @@ fn even_pressure_on_the_meshers_meshes() {
                     100.0 * before.most,
                     100.0 * before.moved,
                 );
-                let (stress, moved) = if n == 4 { (0.02, 0.05) } else { (0.005, 0.01) };
+                let (stress, moved) = match (ball, n) {
+                    (false, 4) => (0.0005, 0.03),
+                    (false, _) => (0.0002, 0.001),
+                    (true, 4) => (0.02, 0.06),
+                    (true, _) => (0.005, 0.008),
+                };
                 assert!(now.worst < stress && now.moved < moved);
                 assert!(now.worst < before.worst + 1e-4 && now.moved < before.moved + 1e-4);
             }
@@ -2234,61 +2272,51 @@ fn the_shape_between_the_nodes_bends_a_tube() {
              elements {plain:.3e}, with the lift {lifted:.3e}"
         );
         assert!((plain / by_hand - 1.0).abs() < near);
-        assert!(lifted.abs() < 0.03 * plain.abs());
+        assert!(lifted.abs() < 0.015 * plain.abs());
     }
 }
 
-/// The lift needs directions that are the normals of the true surface. If they are a little
-/// off, or are only the means of the elements' own normals, the stress stays good, but the
-/// movement of a very thin tube is wrong again.
+/// The lift with directions that are not quite the normals of the true surface, each off by up
+/// to 0.001 or 0.01 on its own, or that are the means of the elements' own normals. It must
+/// never do harm against the same element without it, and on thin tubes keep most of its gain.
 #[test]
 fn directions_that_are_not_quite_the_normals() {
     for ball in [false, true] {
         for n in [4, 8] {
             for ratio in [30.0, 100.0, 1000.0] {
                 let t = 100.0 / ratio;
-                let run = |tilt: f64| {
+                let mut text = String::new();
+                for (what, tilt) in [
+                    ("exact", 0.0_f64),
+                    ("0.001 off", 1e-3),
+                    ("0.01 off", 1e-2),
+                    ("means", -1.0),
+                ] {
                     let mut m = meshed(ball, n, true, t);
                     if tilt < 0.0 {
                         m.dirs = directions(&m.nodes, &m.tris, 50.0).unwrap();
                     }
-                    let mut noise = Noise(5);
-                    let off: Vec<Point> = (m.nodes.iter())
-                        .map(|x| {
-                            // In the planes of symmetry they stay in the plane.
-                            std::array::from_fn(|c| {
-                                let free = x[c].abs() > 1e-9 && (ball || c < 2);
-                                if free {
-                                    tilt.max(0.0) * noise.next()
-                                } else {
-                                    0.0
-                                }
-                            })
-                        })
-                        .collect();
-                    for (nodes, dirs) in m.tris.iter().zip(&mut m.dirs) {
-                        for (&i, v) in nodes.iter().zip(dirs) {
-                            *v = add_scaled(*v, 1.0, off[i]);
-                        }
+                    m.tilt(tilt.max(0.0));
+                    let now = even_pressure(&m, ball, t);
+                    m.tuning = without_lift();
+                    let plain = even_pressure(&m, ball, t);
+                    text += &format!(
+                        " | {what}: {:.2} {:.2} (without {:.2} {:.2})",
+                        100.0 * now.worst,
+                        100.0 * now.moved,
+                        100.0 * plain.worst,
+                        100.0 * plain.moved
+                    );
+                    assert!(now.worst < 1.05 * plain.worst + 1e-4, "{text}");
+                    assert!(now.moved < 1.05 * plain.moved + 1e-4, "{text}");
+                    if !ball && ratio >= 100.0 {
+                        assert!(now.moved < 0.35 * plain.moved, "{text}");
                     }
-                    even_pressure(&m, ball, t)
-                };
-                let runs = [0.0, 1e-3, 1e-2, -1.0].map(run);
-                let text = runs
-                    .each_ref()
-                    .map(|r| format!("{:.2} {:.2}", 100.0 * r.worst, 100.0 * r.moved));
-                println!(
-                    "{} {n} in 90° R/t {ratio}: worst stress and movement in %, exact normals {}, \
-                     0.001 off {}, 0.01 off {}, means of the mesh {}",
-                    if ball { "ball" } else { "tube" },
-                    text[0],
-                    text[1],
-                    text[2],
-                    text[3]
-                );
-                for (r, limit) in runs.iter().zip([0.02, 0.02, 0.06, 0.03]) {
-                    assert!(r.worst < limit);
                 }
+                println!(
+                    "{} {n} in 90° R/t {ratio}, stress and movement in %{text}",
+                    if ball { "ball" } else { "tube" },
+                );
             }
         }
     }
@@ -2371,3 +2399,545 @@ fn three_nodes_need_flat_enough_elements() {
         }
     }
 }
+
+// ------------------------------------------------------------------------ other shapes
+
+/// Curved sheets whose curvature is not that of a tube or ball. All are closed by symmetry
+/// but for the wide and narrow end of the cone, which its pull holds; see [`inside_pressure`].
+#[derive(Debug, Clone, Copy)]
+enum Curve {
+    /// From radius 100 to 50 over a height of 100.
+    Cone,
+    /// An elliptic tube, half axes 100 and 70: it bends, and not just by mistake.
+    Ellipse,
+    /// Half of the ball squeezed to 0.5 along its axis, as the end of a tank.
+    Head,
+    /// A bend of 90°, radius 200, of a tube of radius 50: a saddle on the inside.
+    Bend,
+}
+
+fn curve(shape: Curve, n: usize, distortion: f64, t: f64) -> (Model, Held) {
+    let mut m = Model {
+        halfway: true,
+        ..Model::default()
+    };
+    let mut held = Held::new();
+    match shape {
+        Curve::Cone => m.add((n, n), true, distortion, t, |p| {
+            let (s, c) = (FRAC_PI_2 * p[0]).sin_cos();
+            let r = 100.0 - 50.0 * p[1];
+            let normal = unit([c, s, 0.5]).unwrap();
+            ([r * c, r * s, 100.0 * p[1]], normal)
+        }),
+        Curve::Ellipse => m.add((n, n), true, distortion, t, |p| {
+            let (s, c) = (FRAC_PI_2 * p[0]).sin_cos();
+            let normal = unit([c / 100.0, s / 70.0, 0.0]).unwrap();
+            ([100.0 * c, 70.0 * s, 60.0 * p[1]], normal)
+        }),
+        Curve::Head => {
+            for axis in 0..3 {
+                m.add((n, n), true, distortion, t, |p| {
+                    let mut v = [0.0; 3];
+                    v[axis] = 1.0;
+                    for c in 0..2 {
+                        v[(axis + 1 + c) % 3] = (PI / 4.0 * p[c]).tan();
+                    }
+                    let v = unit(v).unwrap();
+                    let normal = unit([v[0], v[1], 2.0 * v[2]]).unwrap();
+                    ([100.0 * v[0], 100.0 * v[1], 50.0 * v[2]], normal)
+                });
+            }
+        }
+        Curve::Bend => m.add((2 * n, 2 * n), true, distortion, t, |p| {
+            let (s, c) = (FRAC_PI_2 * p[0]).sin_cos();
+            let (sv, cv) = (PI * p[1]).sin_cos();
+            let r = 200.0 + 50.0 * cv;
+            ([r * c, r * s, 50.0 * sv], [cv * c, cv * s, sv])
+        }),
+    }
+    m.mirror(&mut held, 0);
+    m.mirror(&mut held, 1);
+    match shape {
+        Curve::Cone => m.hold(&mut held, |x| x[2] < 1e-9, &[2]),
+        Curve::Ellipse => m.hold(&mut held, |x| x[2] < 1e-9 || x[2] > 60.0 - 1e-9, &[2, 3, 4]),
+        Curve::Head | Curve::Bend => m.mirror(&mut held, 2),
+    }
+    (m, held)
+}
+
+/// Pressure 1 from inside. The ends of the cone get the pull along its lines that the pressure
+/// makes in a whole cone, N = p r/(2 cos α) with tan α = 0.5, from the balance of the part above.
+fn inside_pressure(m: &Model, shells: &[Shell], shape: Curve) -> Vec<f64> {
+    let mut f = m.load(shells, |s| s.pressure(Side::Middle, |_| -1.0));
+    if !matches!(shape, Curve::Cone) {
+        return f;
+    }
+    let (sin, cos) = 0.5_f64.atan().sin_cos();
+    for (e, s) in shells.iter().enumerate() {
+        for (k, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+            for (z, up) in [(0.0, -1.0), (100.0, 1.0)] {
+                let on = |i: usize| (m.nodes[m.tris[e][i]][2] - z).abs() < 1e-9;
+                if on(a) && on(b) {
+                    let pull = |x: Point| {
+                        let n = up * x[0].hypot(x[1]) / (2.0 * cos);
+                        let out = unit([x[0], x[1], 0.0]).unwrap();
+                        [-n * sin * out[0], -n * sin * out[1], n * cos]
+                    };
+                    m.put(&mut f, e, &s.edge_load(k, pull, |_| [0.0; 3]).unwrap());
+                }
+            }
+        }
+    }
+    f
+}
+
+/// Cones, elliptic tubes, squeezed balls and bends (a saddle inside), against the same with
+/// 32 elements in 90°: here other errors rule, and the lift must not add to them. Largest
+/// error of the movement against the largest movement, at the nodes the meshes share.
+#[test]
+fn the_lift_on_other_shapes() {
+    for shape in [Curve::Cone, Curve::Ellipse, Curve::Head, Curve::Bend] {
+        for ratio in [100.0, 1000.0] {
+            let t = 100.0 / ratio;
+            let solve = |(m, held): &(Model, Held)| {
+                let shells = m.elements(&iso(210_000.0, 0.3));
+                m.solve(&shells, &inside_pressure(m, &shells, shape), held)
+            };
+            let round = if matches!(shape, Curve::Bend) { 8 } else { 24 };
+            let fine = curve(shape, round, 0.0, t);
+            let want = solve(&fine);
+            let error = |tilt: f64, lift: bool| {
+                let mut coarse = curve(shape, 8, 0.25, t);
+                coarse.0.tilt(tilt);
+                if !lift {
+                    coarse.0.tuning = without_lift();
+                }
+                let got = solve(&coarse);
+                let (mut worst, mut size) = (0.0_f64, 0.0_f64);
+                for (i, x) in coarse.0.nodes.iter().enumerate() {
+                    let j = fine.0.near(*x);
+                    if norm(sub(fine.0.nodes[j], *x)) < 1e-6 {
+                        let [a, b] = [got.at(i), want.at(j)].map(|u| [u[0], u[1], u[2]]);
+                        worst = worst.max(norm(sub(a, b)));
+                        size = size.max(norm(b));
+                    }
+                }
+                worst / size
+            };
+            let mut text = String::new();
+            for tilt in [0.0, 0.001, 0.01] {
+                let (now, plain) = (error(tilt, true), error(tilt, false));
+                text += &format!(" | {tilt} off: {:.2} ({:.2})", 100.0 * now, 100.0 * plain);
+                assert!(now < 1.05 * plain + 1e-3, "{shape:?} {ratio}{text}");
+            }
+            println!("{shape:?} 100/t {ratio}, movement in % with (without) the lift{text}");
+        }
+    }
+}
+
+/// Loads on curved, uneven, lifted elements have the force and moment of the load on the true
+/// tube (by hand: a quarter of radius ρ and length l has the area πρl/2 and its centre at
+/// 2ρ/π in x and y), and the reactions balance them to round-off, with the nodes on any side.
+#[test]
+fn loads_and_reactions_on_curved_elements() {
+    let (r, t, l) = (100.0, 8.0, 60.0);
+    for place in [Place::Middle, Place::Top, Place::Bottom] {
+        let off = match place {
+            Place::Middle => 0.0,
+            Place::Top => t / 2.0,
+            Place::Bottom => -t / 2.0,
+        };
+        for lift in [true, false] {
+            let mut m = Model::one((4, 3), true, 0.25, t, |p| {
+                round_z(r + off, FRAC_PI_2 * p[0], l * p[1])
+            });
+            m.place = Some(place);
+            if !lift {
+                m.tuning = without_lift();
+            }
+            let shells = m.elements(&iso(210_000.0, 0.3));
+            let q = [3.0, -1.0, 2.0];
+            // The force q over an area (or volume, or length) `size` whose centre is at `at`.
+            let total = |size: f64, at: Point| {
+                let turn = cross(at, q);
+                std::array::from_fn(|c| size * if c < 3 { q[c] } else { turn[c - 3] })
+            };
+            let ring = |rho: f64, z: f64| [2.0 * rho / PI, 2.0 * rho / PI, z];
+            let mut cases: Vec<(&str, Vec<f64>, [f64; 6])> = Vec::new();
+            for (side, rho) in [
+                (Side::Top, r + t / 2.0),
+                (Side::Middle, r),
+                (Side::Bottom, r - t / 2.0),
+            ] {
+                // Outwards; ∫ cos φ ρ dφ = ρ. At the height l/2, and through the axis.
+                let f = 2.0 * rho * l;
+                let want = [f, f, 0.0, -f * l / 2.0, f * l / 2.0, 0.0];
+                let push = m.load(&shells, |s| s.pressure(side, |_| -2.0));
+                cases.push(("pressure", push, want));
+                let push = m.load(&shells, |s| s.surface_force(side, |_| q));
+                let area = PI / 2.0 * rho * l;
+                cases.push(("area", push, total(area, ring(rho, l / 2.0))));
+            }
+            let (a, b) = (r - t / 2.0, r + t / 2.0);
+            // ∫ ρ² dρ over ∫ ρ dρ is the mean ρ of the volume.
+            let mean = 2.0 / 3.0 * (b.powi(3) - a.powi(3)) / (b * b - a * a);
+            let volume = PI / 4.0 * (b * b - a * a) * l;
+            let push = m.load(&shells, |s| s.body_force(|_| q));
+            cases.push(("volume", push, total(volume, ring(mean, l / 2.0))));
+            let push = m.edge_load(&shells, 0, |x| x[2] > l - 1e-9, q, [5.0, -4.0, 7.0]);
+            let long = PI / 2.0 * r;
+            let mut want = total(long, ring(r, l));
+            for (w, m) in want[3..].iter_mut().zip([5.0, -4.0, 7.0]) {
+                *w += long * m;
+            }
+            cases.push(("edge", push, want));
+            let mut held = Held::new();
+            m.hold(&mut held, |x| x[2] < 1e-9, &ALL);
+            let (mut shape, mut balance) = (0.0_f64, 0.0_f64);
+            for (what, push, want) in &cases {
+                let got = sum(&m.nodes, push);
+                // Moments against the force times the radius.
+                let size = sized(&want[..3]);
+                let error = |a: [f64; 6], b: [f64; 6]| {
+                    let part = |c: usize| (a[c] - b[c]).abs() / if c < 3 { 1.0 } else { r };
+                    (0..6).map(part).fold(0.0, f64::max) / size
+                };
+                shape = shape.max(error(got, *want));
+                let back = sum(&m.nodes, &m.solve(&shells, push, &held).reactions);
+                balance = balance.max(error(got, back.map(|v| -v)));
+                assert!(balance < 1e-9, "{what}: {got:?} {back:?}");
+            }
+            println!(
+                "loads on a tube, nodes {place:?}, lift {lift}: total off by {shape:.1e}, \
+                 reactions by {balance:.1e}"
+            );
+            assert!(shape < 1e-4);
+        }
+    }
+}
+
+/// Elements that share a node but lift it by different amounts: at the rim of a tank with a
+/// flat lid the wall is lifted and the lid is not; at a step in thickness, flush inside, the
+/// two middle surfaces have different radii. The lift changes little there, much less than
+/// the mesh does.
+#[test]
+fn elements_that_lift_a_shared_node_differently() {
+    let e = iso(210_000.0, 0.3);
+    // Movement of the wall half-way up and of the lid's middle, bending moment of the wall at
+    // the rim. n elements in 90°.
+    let tank = |n: usize, t: f64, lift: bool| {
+        let mut m = Model {
+            halfway: true,
+            ..Model::default()
+        };
+        m.add((n, n), true, 0.0, t, |p| {
+            round_z(100.0, FRAC_PI_2 * p[0], 100.0 * p[1])
+        });
+        add_disc(&mut m, n / 2, true, 0.0, (100.0, 10.0, 100.0));
+        if !lift {
+            m.tuning = without_lift();
+        }
+        let shells = m.elements(&e);
+        let mut held = Held::new();
+        for axis in 0..3 {
+            m.mirror(&mut held, axis);
+        }
+        let f = m.load(&shells, |s| s.pressure(Side::Middle, |_| -1.0));
+        let got = m.solve(&shells, &f, &held);
+        let rim = m.near([100.0, 0.0, 100.0]);
+        [
+            got.at(m.near([100.0, 0.0, 50.0]))[0],
+            got.at(m.near([0.0, 0.0, 100.0]))[2],
+            m.mean_at((&shells, &got.u), rim, 0, |r| r.moment[2]),
+        ]
+    };
+    // Movement and bending moment at a step from t = 2 to 1.
+    let step = |n: usize, _: f64, lift: bool| {
+        let mut m = Model {
+            place: Some(Place::Bottom),
+            ..Model::default()
+        };
+        for (low, t) in [(0.0, 2.0), (50.0, 1.0)] {
+            m.add((n, n), true, 0.0, t, |p| {
+                round_z(100.0, FRAC_PI_2 * p[0], low + 50.0 * p[1])
+            });
+        }
+        if !lift {
+            m.tuning = without_lift();
+        }
+        let shells = m.elements(&e);
+        let mut held = Held::new();
+        m.mirror(&mut held, 0);
+        m.mirror(&mut held, 1);
+        let ends = |x: Point| x[2] < 1e-9 || x[2] > 100.0 - 1e-9;
+        m.hold(&mut held, ends, &[2, 3, 4]);
+        let f = m.load(&shells, |s| s.pressure(Side::Bottom, |_| -1.0));
+        let got = m.solve(&shells, &f, &held);
+        let at = m.near([100.0, 0.0, 50.0]);
+        [
+            got.at(at)[0],
+            got.at(at)[4],
+            m.mean_at((&shells, &got.u), at, 0, |r| r.moment[2]),
+        ]
+    };
+    type Run<'a> = &'a dyn Fn(usize, f64, bool) -> [f64; 3];
+    let cases: [(&str, f64, Run); 3] = [
+        ("lid 10, wall 10", 10.0, &tank),
+        ("lid 10, wall 1", 1.0, &tank),
+        ("step 2 to 1", 0.0, &step),
+    ];
+    for (what, t, run) in cases {
+        for (n, limit) in [(4, 1e-3), (8, 1.5e-4)] {
+            let (now, plain, finer) = (run(n, t, true), run(n, t, false), run(4 * n, t, true));
+            let change = |other: [f64; 3]| -> [f64; 3] {
+                std::array::from_fn(|i| (other[i] / now[i] - 1.0).abs())
+            };
+            println!(
+                "{what}, {n} in 90°: the lift changes {:.5?}, a mesh four times as fine {:.5?}",
+                change(plain),
+                change(finer)
+            );
+            assert!(
+                change(plain).into_iter().all(|c| c < limit),
+                "{:?}",
+                change(plain)
+            );
+        }
+    }
+}
+
+/// The limits (in %) of [`check`] for the finest mesh of every case: about 1.6 times the error
+/// measured when the element was made, and at least 0.003 % for round-off. A name with ± holds for
+/// that mesh only, one without it for all. They are there to notice changes; what a user can
+/// count on is in the notes of the module `shell`. Three nodes on thin tubes under pressure are
+/// far off, and here to show it.
+const LIMITS: &[(&str, f64)] = &[
+    ("L fold t 0.4 3 nodes forces", 0.011),
+    ("L fold t 0.4 3 nodes movements", 0.029),
+    ("L fold t 0.4 6 nodes forces", 0.003),
+    ("L fold t 0.4 6 nodes movements", 0.003),
+    ("L fold t 4 3 nodes forces", 0.0076),
+    ("L fold t 4 3 nodes movements", 0.026),
+    ("L fold t 4 6 nodes forces", 0.003),
+    ("L fold t 4 6 nodes movements", 0.003),
+    ("LE3 ux at A 3 nodes", 0.54),
+    ("LE3 ux at A 6 nodes", 0.17),
+    ("LE5 sxx at A 3 nodes", 3.7),
+    ("LE5 sxx at A 6 nodes", 4.4),
+    ("Scordelis-Lo roof 3 nodes", 2.1),
+    ("Scordelis-Lo roof 6 nodes", 0.07),
+    ("T joint t 0.4 3 nodes forces", 0.013),
+    ("T joint t 0.4 3 nodes movements", 0.029),
+    ("T joint t 0.4 6 nodes forces", 0.003),
+    ("T joint t 0.4 6 nodes movements", 0.003),
+    ("T joint t 4 3 nodes forces", 0.0092),
+    ("T joint t 4 3 nodes movements", 0.027),
+    ("T joint t 4 6 nodes forces", 0.003),
+    ("T joint t 4 6 nodes movements", 0.003),
+    ("curved beam along 0 3 nodes", 35.0),
+    ("curved beam along 0 6 nodes", 0.072),
+    ("curved beam along 2 3 nodes", 2.4),
+    ("curved beam along 2 6 nodes", 0.83),
+    ("curved strip R/t 10 3 nodes turn", 0.086),
+    ("curved strip R/t 10 6 nodes top", 0.003),
+    ("curved strip R/t 10 6 nodes turn", 0.003),
+    ("curved strip R/t 10 ±0 3 nodes top", 0.043),
+    ("curved strip R/t 10 ±0.3 3 nodes top", 0.023),
+    ("curved strip R/t 100 3 nodes top", 0.065),
+    ("curved strip R/t 100 6 nodes turn", 0.003),
+    ("curved strip R/t 100 ±0 3 nodes turn", 0.076),
+    ("curved strip R/t 100 ±0 6 nodes top", 0.0063),
+    ("curved strip R/t 100 ±0.3 3 nodes turn", 0.0042),
+    ("curved strip R/t 100 ±0.3 6 nodes top", 0.14),
+    ("curved strip R/t 1000 6 nodes turn", 0.003),
+    ("curved strip R/t 1000 ±0 3 nodes top", 0.043),
+    ("curved strip R/t 1000 ±0 3 nodes turn", 0.076),
+    ("curved strip R/t 1000 ±0 6 nodes top", 0.042),
+    ("curved strip R/t 1000 ±0.3 3 nodes top", 0.2),
+    ("curved strip R/t 1000 ±0.3 3 nodes turn", 3.6),
+    ("curved strip R/t 1000 ±0.3 6 nodes top", 0.19),
+    ("curved strip R/t 10000 6 nodes turn", 0.0074),
+    ("curved strip R/t 10000 ±0 3 nodes top", 0.044),
+    ("curved strip R/t 10000 ±0 3 nodes turn", 0.076),
+    ("curved strip R/t 10000 ±0 6 nodes top", 0.15),
+    ("curved strip R/t 10000 ±0.3 3 nodes top", 5.8),
+    ("curved strip R/t 10000 ±0.3 3 nodes turn", 22.0),
+    ("curved strip R/t 10000 ±0.3 6 nodes top", 0.57),
+    ("curved strip R/t 3 3 nodes turn", 0.095),
+    ("curved strip R/t 3 6 nodes turn", 0.006),
+    ("curved strip R/t 3 ±0 3 nodes top", 0.052),
+    ("curved strip R/t 3 ±0 6 nodes top", 0.0088),
+    ("curved strip R/t 3 ±0.3 3 nodes top", 0.015),
+    ("curved strip R/t 3 ±0.3 6 nodes top", 0.02),
+    ("curved strip R/t 5 3 nodes turn", 0.088),
+    ("curved strip R/t 5 6 nodes turn", 0.003),
+    ("curved strip R/t 5 ±0 3 nodes top", 0.044),
+    ("curved strip R/t 5 ±0 6 nodes top", 0.003),
+    ("curved strip R/t 5 ±0.3 3 nodes top", 0.0036),
+    ("curved strip R/t 5 ±0.3 6 nodes top", 0.011),
+    ("disc clamped d/t 10 3 nodes M middle", 0.14),
+    ("disc clamped d/t 10 3 nodes M rim", 7.4),
+    ("disc clamped d/t 10 3 nodes Q rim", 3.0),
+    ("disc clamped d/t 10 3 nodes w", 0.19),
+    ("disc clamped d/t 10 6 nodes M middle", 0.62),
+    ("disc clamped d/t 10 6 nodes Q rim", 0.032),
+    ("disc clamped d/t 10 6 nodes w", 0.003),
+    ("disc clamped d/t 10 ±0 6 nodes M rim", 0.003),
+    ("disc clamped d/t 10 ±0.25 6 nodes M rim", 0.0077),
+    ("disc clamped d/t 100 3 nodes M middle", 0.15),
+    ("disc clamped d/t 100 3 nodes M rim", 7.8),
+    ("disc clamped d/t 100 3 nodes Q rim", 13.0),
+    ("disc clamped d/t 100 3 nodes w", 0.24),
+    ("disc clamped d/t 100 6 nodes M middle", 0.69),
+    ("disc clamped d/t 100 6 nodes M rim", 0.069),
+    ("disc clamped d/t 100 6 nodes Q rim", 1.3),
+    ("disc clamped d/t 100 6 nodes w", 0.003),
+    ("disc clamped d/t 1000 3 nodes M middle", 0.14),
+    ("disc clamped d/t 1000 3 nodes M rim", 7.9),
+    ("disc clamped d/t 1000 3 nodes Q rim", 30.0),
+    ("disc clamped d/t 1000 3 nodes w", 0.25),
+    ("disc clamped d/t 1000 6 nodes M middle", 0.93),
+    ("disc clamped d/t 1000 6 nodes M rim", 0.31),
+    ("disc clamped d/t 1000 6 nodes Q rim", 3.9),
+    ("disc clamped d/t 1000 6 nodes w", 0.003),
+    ("disc clamped d/t 10000 3 nodes M middle", 0.14),
+    ("disc clamped d/t 10000 3 nodes M rim", 7.9),
+    ("disc clamped d/t 10000 3 nodes Q rim", 31.0),
+    ("disc clamped d/t 10000 3 nodes w", 0.26),
+    ("disc clamped d/t 10000 6 nodes M middle", 0.94),
+    ("disc clamped d/t 10000 6 nodes M rim", 0.32),
+    ("disc clamped d/t 10000 6 nodes Q rim", 4.0),
+    ("disc clamped d/t 10000 6 nodes w", 0.003),
+    ("disc clamped d/t 3 3 nodes M middle", 0.14),
+    ("disc clamped d/t 3 3 nodes M rim", 7.2),
+    ("disc clamped d/t 3 3 nodes Q rim", 2.5),
+    ("disc clamped d/t 3 3 nodes w", 0.034),
+    ("disc clamped d/t 3 6 nodes M middle", 0.62),
+    ("disc clamped d/t 3 6 nodes M rim", 0.0045),
+    ("disc clamped d/t 3 6 nodes Q rim", 0.054),
+    ("disc clamped d/t 3 6 nodes w", 0.0031),
+    ("disc supported d/t 10 3 nodes M middle", 0.098),
+    ("disc supported d/t 10 3 nodes M rim", 3.8),
+    ("disc supported d/t 10 3 nodes Q rim", 2.1),
+    ("disc supported d/t 10 3 nodes w", 0.11),
+    ("disc supported d/t 10 6 nodes M middle", 0.25),
+    ("disc supported d/t 10 6 nodes M rim", 0.27),
+    ("disc supported d/t 10 6 nodes Q rim", 0.072),
+    ("disc supported d/t 10 6 nodes w", 0.003),
+    ("disc supported d/t 100 3 nodes M middle", 0.099),
+    ("disc supported d/t 100 3 nodes M rim", 3.8),
+    ("disc supported d/t 100 3 nodes w", 0.12),
+    ("disc supported d/t 100 6 nodes M middle", 0.3),
+    ("disc supported d/t 100 6 nodes M rim", 0.23),
+    ("disc supported d/t 100 6 nodes Q rim", 1.5),
+    ("disc supported d/t 100 6 nodes w", 0.003),
+    ("disc supported d/t 100 ±0 3 nodes Q rim", 2.0),
+    ("disc supported d/t 100 ±0.25 3 nodes Q rim", 0.62),
+    ("disc supported d/t 1000 3 nodes M middle", 0.094),
+    ("disc supported d/t 1000 3 nodes M rim", 3.8),
+    ("disc supported d/t 1000 3 nodes w", 0.12),
+    ("disc supported d/t 1000 6 nodes M middle", 0.44),
+    ("disc supported d/t 1000 6 nodes Q rim", 2.2),
+    ("disc supported d/t 1000 6 nodes w", 0.003),
+    ("disc supported d/t 1000 ±0 3 nodes Q rim", 4.4),
+    ("disc supported d/t 1000 ±0 6 nodes M rim", 0.074),
+    ("disc supported d/t 1000 ±0.25 3 nodes Q rim", 1.9),
+    ("disc supported d/t 1000 ±0.25 6 nodes M rim", 0.033),
+    ("disc supported d/t 10000 3 nodes M middle", 0.094),
+    ("disc supported d/t 10000 3 nodes M rim", 3.8),
+    ("disc supported d/t 10000 3 nodes w", 0.12),
+    ("disc supported d/t 10000 6 nodes M middle", 0.45),
+    ("disc supported d/t 10000 6 nodes M rim", 0.51),
+    ("disc supported d/t 10000 6 nodes Q rim", 8.7),
+    ("disc supported d/t 10000 6 nodes w", 0.003),
+    ("disc supported d/t 10000 ±0 3 nodes Q rim", 4.5),
+    ("disc supported d/t 10000 ±0.25 3 nodes Q rim", 1.9),
+    ("disc supported d/t 3 3 nodes M middle", 0.098),
+    ("disc supported d/t 3 3 nodes M rim", 3.8),
+    ("disc supported d/t 3 3 nodes Q rim", 2.4),
+    ("disc supported d/t 3 3 nodes w", 0.052),
+    ("disc supported d/t 3 6 nodes M middle", 0.25),
+    ("disc supported d/t 3 6 nodes M rim", 0.27),
+    ("disc supported d/t 3 6 nodes Q rim", 0.048),
+    ("disc supported d/t 3 6 nodes w", 0.003),
+    ("half ball R/t 10 3 nodes", 1.1),
+    ("half ball R/t 10 ±0 6 nodes", 0.12),
+    ("half ball R/t 10 ±0.25 6 nodes", 0.052),
+    ("half ball R/t 100 3 nodes", 1.5),
+    ("half ball R/t 100 6 nodes", 0.68),
+    ("half ball R/t 1000 6 nodes", 0.97),
+    ("half ball R/t 1000 ±0 3 nodes", 0.91),
+    ("half ball R/t 1000 ±0.25 3 nodes", 6.3),
+    ("half ball R/t 10000 ±0 3 nodes", 0.33),
+    ("half ball R/t 10000 ±0 6 nodes", 0.22),
+    ("half ball R/t 10000 ±0.25 3 nodes", 18.0),
+    ("half ball R/t 10000 ±0.25 6 nodes", 5.6),
+    ("half ball R/t 250 3 nodes", 1.8),
+    ("half ball R/t 250 6 nodes", 0.71),
+    ("pinched cylinder 3 nodes", 8.1),
+    ("pinched cylinder 6 nodes", 3.8),
+    ("square clamped a/t 1000 6 nodes", 0.04),
+    ("square clamped a/t 1000 ±0 3 nodes", 0.27),
+    ("square clamped a/t 1000 ±0.3 3 nodes", 0.49),
+    ("square clamped a/t 10000 6 nodes", 0.044),
+    ("square clamped a/t 10000 ±0 3 nodes", 0.28),
+    ("square clamped a/t 10000 ±0.3 3 nodes", 0.5),
+    ("square supported a/t 10 3 nodes", 0.36),
+    ("square supported a/t 10 6 nodes", 0.0044),
+    ("square supported a/t 1000 3 nodes", 0.44),
+    ("square supported a/t 1000 6 nodes", 0.008),
+    ("square supported a/t 3 3 nodes", 0.098),
+    ("square supported a/t 3 6 nodes", 0.0037),
+    ("strip end force l/t 10 3 nodes", 0.036),
+    ("strip end force l/t 10 6 nodes", 0.003),
+    ("strip end force l/t 1000 3 nodes", 0.04),
+    ("strip end force l/t 1000 6 nodes", 0.003),
+    ("strip end force l/t 3 3 nodes", 0.033),
+    ("strip end force l/t 3 6 nodes", 0.003),
+    ("strip pressure l/t 10 3 nodes", 0.015),
+    ("strip pressure l/t 10 6 nodes", 0.003),
+    ("strip pressure l/t 1000 6 nodes", 0.003),
+    ("strip pressure l/t 1000 ±0 3 nodes", 0.011),
+    ("strip pressure l/t 1000 ±0.3 3 nodes", 0.022),
+    ("strip pressure l/t 3 3 nodes", 0.012),
+    ("strip pressure l/t 3 6 nodes", 0.003),
+    ("strip step l/t 10 3 nodes", 0.073),
+    ("strip step l/t 10 6 nodes", 0.003),
+    ("strip step l/t 1000 3 nodes", 0.073),
+    ("strip step l/t 1000 6 nodes", 0.003),
+    ("strip step l/t 3 3 nodes", 0.069),
+    ("strip step l/t 3 6 nodes", 0.003),
+    ("tube R/t 10 3 nodes, worst of all", 4.9),
+    ("tube R/t 10 6 nodes, worst of all", 0.96),
+    ("tube R/t 100 ±0 3 nodes, worst of all", 21.0),
+    ("tube R/t 100 ±0 6 nodes, worst of all", 0.29),
+    ("tube R/t 100 ±0.25 3 nodes, worst of all", 120.0),
+    ("tube R/t 100 ±0.25 6 nodes, worst of all", 0.82),
+    ("tube R/t 1000 ±0 3 nodes, worst of all", 160.0),
+    ("tube R/t 1000 ±0 6 nodes, worst of all", 0.29),
+    ("tube R/t 1000 ±0.25 3 nodes, worst of all", 4400.0),
+    ("tube R/t 1000 ±0.25 6 nodes, worst of all", 2.0),
+    ("tube R/t 3 3 nodes, worst of all", 1.8),
+    ("tube R/t 3 6 nodes, worst of all", 1.1),
+    ("twisted beam t 0.0032 along 1 6 nodes", 0.57),
+    ("twisted beam t 0.0032 along 1 ±0 3 nodes", 0.99),
+    ("twisted beam t 0.0032 along 1 ±0.25 3 nodes", 18.0),
+    ("twisted beam t 0.0032 along 2 6 nodes", 2.4),
+    ("twisted beam t 0.0032 along 2 ±0 3 nodes", 2.9),
+    ("twisted beam t 0.0032 along 2 ±0.25 3 nodes", 22.0),
+    ("twisted beam t 0.012 along 1 6 nodes", 0.003),
+    ("twisted beam t 0.012 along 1 ±0 3 nodes", 0.17),
+    ("twisted beam t 0.012 along 1 ±0.25 3 nodes", 1.9),
+    ("twisted beam t 0.012 along 2 6 nodes", 1.2),
+    ("twisted beam t 0.012 along 2 ±0 3 nodes", 1.3),
+    ("twisted beam t 0.012 along 2 ±0.25 3 nodes", 3.2),
+    ("twisted beam t 0.032 along 1 6 nodes", 0.048),
+    ("twisted beam t 0.032 along 1 ±0 3 nodes", 0.13),
+    ("twisted beam t 0.032 along 1 ±0.25 3 nodes", 0.4),
+    ("twisted beam t 0.032 along 2 3 nodes", 1.3),
+    ("twisted beam t 0.032 along 2 6 nodes", 0.97),
+    ("twisted beam t 0.32 along 1 3 nodes", 4.9),
+    ("twisted beam t 0.32 along 1 6 nodes", 0.36),
+    ("twisted beam t 0.32 along 2 3 nodes", 0.75),
+    ("twisted beam t 0.32 along 2 6 nodes", 0.31),
+];

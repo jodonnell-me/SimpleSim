@@ -406,7 +406,10 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let rows = app
         .results
         .results()
-        .map(|r| picked::rows(app.results.picked(), r, plot, criterion))
+        .map(|r| {
+            let fine_area = app.results.fine_area().is_some();
+            picked::rows(app.results.picked(), r, plot, criterion, fine_area)
+        })
         .unwrap_or_default();
     let none_kept = app.results.picked().is_empty();
     let mut keep = false;

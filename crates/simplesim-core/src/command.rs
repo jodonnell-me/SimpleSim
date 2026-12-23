@@ -982,6 +982,11 @@ fn studies_with(p: &Project, f: impl Fn(&Study) -> bool) -> Vec<StudyId> {
     p.studies.iter().filter(|s| f(s)).map(|s| s.id).collect()
 }
 
+/// Whether a material cell uses a material, for the whole study or for one part.
+fn cell_has_material(c: &crate::model::MaterialCell, id: MaterialId) -> bool {
+    c.material == Some(id) || c.own.iter().any(|o| o.material == id)
+}
+
 /// Every target used by the study's fixtures, loads and mesh controls.
 fn study_targets<'a>(p: &'a Project, s: &'a Study) -> Vec<&'a Target> {
     let mut out = Vec::new();
@@ -1183,7 +1188,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let mid = *id;
             fx.touched = studies_with(p, |s| {
                 p.material_cell(s.material_cell)
-                    .is_some_and(|c| c.material == Some(mid))
+                    .is_some_and(|c| cell_has_material(c, mid))
+                    || s.assembly
+                        .connectors
+                        .iter()
+                        .any(|c| c.kind.material() == Some(mid))
             });
         }
         Command::NewStudy {
@@ -2199,9 +2208,7 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
             let mut v: Vec<String> = p
                 .material_cells
                 .iter()
-                .filter(|c| {
-                    c.material == Some(MaterialId(id)) || c.own.iter().any(|o| o.material.0 == id)
-                })
+                .filter(|c| cell_has_material(c, MaterialId(id)))
                 .map(|c| format!("material cell '{}'", c.name))
                 .collect();
             for c in p.studies.iter().flat_map(|s| &s.assembly.connectors) {

@@ -192,6 +192,10 @@ pub fn mesh_part_sized(
     sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    // Never the solid of a part that is to be calculated as a shell.
+    if part.shell.is_some() {
+        return crate::mesh_shell(part, settings, sizes, control);
+    }
     check_cancel(control)?;
     set_progress(control, 0.0);
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;

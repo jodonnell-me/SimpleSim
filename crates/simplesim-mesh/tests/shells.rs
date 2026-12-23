@@ -874,6 +874,9 @@ Recursive Delete { Surface{2,3}; }",
     let m = mesh(&tube, &settings(Some(60.0)));
     println!("coarse tube: turn {} notes {:?}", widest(&m), m.notes);
     assert!(widest(&m) <= 40.0 && m.notes.is_empty());
+    // The mesher of a part gives the shell of a shell, not a solid.
+    let same = mesh_part(&tube, &settings(Some(60.0)), &RunControl::default()).unwrap();
+    assert_eq!(same, m);
     let fine = MeshSettings {
         curvature: Some(32),
         ..settings(Some(60.0))

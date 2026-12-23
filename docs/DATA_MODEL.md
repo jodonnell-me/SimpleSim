@@ -661,6 +661,48 @@ since #157 (`simplesim_solver::free_parts`); a run with either says so in its ch
 `SetSolverSettings { study, settings }` (per study, not a shared cell).
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 
+### Reading CAD files with surfaces and lines, and their mesh (0.9.6)
+Code: `simplesim_mesh` (`read_cad`, `pick_shell`, `mesh_shell`, `mesh_frames`, `mesh_study`),
+types in `simplesim_core::run` (`ShellMesh`, `BeamMesh`).
+
+**`read_cad`** gives a `CadFile`: solids (`bodies`), all loose surfaces as one part (`surfaces`) and
+all loose lines as one frame (`lines`); `items()` is the list for the import window. With a solid in
+the file only the solids are ticked at the start. A closed skin of surfaces is offered both as a
+solid (as before) and as surfaces (`sewn`). A solid that shares its file with anything else gets
+`Part.body`, so it is taken out of the file.
+- *Touching:* edges of surfaces and ends of lines within 0.01 mm, or 1/10 000 of the size of what is
+  read when that is less, are joined (`TOUCHING_LINES`, `TOUCHING_SHARE`). A surface that stands in
+  the middle of another one, and a line that ends on the middle of another, are not joined; for the
+  line a note says so.
+- *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
+  radius away from the curve at most). `CadLines::deviation` has the measured distance. Where the
+  automatic section direction would jump along the curve, the beams get directions of their own.
+
+**`pick_shell`** measures the sheet below picked faces at up to 16 × 16 points a face, on the exact
+CAD surfaces: *constant* (all within 1 % of the middle value, `SAME_THICKNESS`), *varies* (smallest and
+largest value), *no opposite face*, or *the rim of a sheet*. The last two, and both sides of one sheet,
+are refused in words. A varying thickness stays open and must be typed.
+
+**`FeMesh.shells`:** triangles with 6 nodes (3 with `draft_shells`) on the CAD faces. The nodes stay on
+the picked face; `ShellFaceMesh` has the thickness and the position, and `ShellMesh::middle_of` gives the
+middle of the sheet. Normals are the exact ones of the CAD face at every node of every element, so a
+fold keeps both. Corners run anticlockwise seen from the top. For a solid the top is the outside; a
+connected sheet of surfaces has one top, that of its lowest numbered face, or the outside when it is
+closed. At an edge that three surfaces share each keeps its own. A node between two corners is at the
+same distance from both to a millionth of the edge (`SLIP`).
+- *Size:* the automatic size of the shape, and on bends 4 elements in 90° (`curvature` changes it), up
+  to about 40 000 elements; a note says when a bend gets less.
+- *Tight bends:* a sheet thicker than the outside radius of its bend is refused. At the tip of a cone
+  that always happens on a small spot, so there it is a note.
+- `face_tris` and `edge_lines` have the faces and edges of shells too, for loads and fixtures.
+
+**`FeMesh.beams`:** a node at each point where a beam ends, and one element for each beam unless
+`StudyToMesh::beam_elements` asks for more.
+
+**Several items** (`mesh_study`): `FeMesh.parts` lists solids and shells in the order of the study (tets
+only in `MeshPart::elements`; `ShellMesh::parts` and `BeamMesh::frames` have the others). Every item has
+nodes of its own. A study of solids only gets exactly the mesh of `mesh_part` or `mesh_assembly`.
+
 ### Runs (results)
 Code: `simplesim_core::run` (`FeMesh`, `PlaneFrame`, `RunResults`, `RunControl`,
 `study_inputs_hash`).

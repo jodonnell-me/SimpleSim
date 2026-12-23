@@ -19,12 +19,7 @@ impl StudyMesher for GmshMesher {
         sizes: Option<&SizeField>,
         control: &RunControl,
     ) -> Result<FeMesh, String> {
-        // Never the solid of a part that is to be calculated as a shell.
-        match part.shell {
-            Some(_) => crate::mesh_shell(part, settings, sizes, control),
-            None => crate::mesh_part_sized(part, settings, sizes, control),
-        }
-        .map_err(|e| e.to_string())
+        crate::mesh_part_sized(part, settings, sizes, control).map_err(|e| e.to_string())
     }
 
     fn mesh_section(

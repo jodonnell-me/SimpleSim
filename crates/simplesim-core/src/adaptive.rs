@@ -327,6 +327,19 @@ fn percent_text(p: f64) -> String {
     }
 }
 
+/// An error above the target `target`, for a message: as [`percent_text`], with more decimals
+/// where rounding would hide that it is above ("12.03 %, above the target of 12 %").
+fn above_text(p: f64, target: f64) -> String {
+    let short = percent_text(p);
+    if short.parse::<f64>().is_ok_and(|v| v > target) || !(p > target && p.is_finite()) {
+        return short;
+    }
+    (1..=6)
+        .map(|digits| format!("{p:.digits$}"))
+        .find(|t| t.parse::<f64>().is_ok_and(|v| v > target))
+        .unwrap_or(short)
+}
+
 /// "X 20, Y 10, Z 5 mm" in display units.
 fn position_text(p: Point, units: DisplayUnits) -> String {
     let v = p.map(|c| {
@@ -398,8 +411,12 @@ impl AdaptiveOutcome {
             .last()
             .map_or_else(|| "?".to_string(), |p| percent_text(p.error_percent));
         let target = number(self.settings.target_percent);
+        let above = self.last().map_or_else(
+            || "?".to_string(),
+            |p| above_text(p.error_percent, self.settings.target_percent),
+        );
         let missed =
-            format!("The estimated overall error is {error} %, above the target of {target} %.");
+            format!("The estimated overall error is {above} %, above the target of {target} %.");
         match &self.stop {
             AdaptiveStop::TargetReached => format!(
                 "Target reached after {passes}: the estimated overall error is {error} % \
@@ -436,7 +453,7 @@ impl AdaptiveOutcome {
             };
             format!(
                 "The estimated error {what} is {} %, above the target of {} % for the whole model.",
-                percent_text(p.peak_error_percent),
+                above_text(p.peak_error_percent, self.settings.target_percent),
                 number(self.settings.target_percent)
             )
         })
@@ -533,6 +550,16 @@ mod tests {
             left_out_areas: Vec::new(),
             held_by_min_size: None,
         }
+    }
+
+    #[test]
+    fn an_error_just_above_the_target_never_reads_as_the_target() {
+        assert_eq!(above_text(12.03, 12.0), "12.03");
+        assert_eq!(above_text(12.4, 12.0), "12.4");
+        assert_eq!(above_text(5.04, 5.0), "5.04");
+        assert_eq!(above_text(7.0, 5.0), "7.0");
+        assert_eq!(above_text(15.2, 12.0), "15");
+        assert_eq!(above_text(f64::NAN, 12.0), "?");
     }
 
     #[test]

@@ -329,22 +329,259 @@ fn a_flat_arc_keeps_the_rule_and_circles_are_closed() {
     }
 }
 
+fn lines(script: &str) -> CadLines {
+    let l = read(script, "step").lines.unwrap();
+    println!(
+        "{} beams, {} points, {:?}",
+        l.beams.len(),
+        l.points.len(),
+        l.notes
+    );
+    l
+}
+
+/// The number of beams that end at each point.
+fn at_points(l: &CadLines) -> BTreeMap<BeamPointId, usize> {
+    let mut out = BTreeMap::new();
+    for id in l.beams.iter().flat_map(|b| [b.a, b.b]) {
+        *out.entry(id).or_default() += 1;
+    }
+    out
+}
+
+fn total(l: &CadLines) -> f64 {
+    let at: BTreeMap<BeamPointId, Vec3> = l.points.iter().map(|p| (p.id, p.position)).collect();
+    (l.beams.iter())
+        .map(|b| at[&b.b].minus(at[&b.a]))
+        .map(|v| v.dot(v).sqrt())
+        .sum()
+}
+
 #[test]
-fn an_end_on_the_middle_of_a_line_is_told() {
+fn an_end_on_the_middle_of_a_line_is_joined() {
     if !gmsh() {
         return;
     }
-    let l = read(
+    // A post with cross-bars at two heights, one of them on both sides.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,40};
+Point(4) = {80,0,40};
+Point(5) = {0,0,70};
+Point(6) = {80,0,70};
+Point(7) = {-80,0,70};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Line(3) = {5,6};
+Line(4) = {7,5};",
+    );
+    assert_eq!((l.lines.len(), l.beams.len(), l.points.len()), (4, 6, 7));
+    assert_eq!(l.joined, 2);
+    assert_eq!(l.notes.len(), 1);
+    assert!(l.notes[0].starts_with("In 2 places") && l.notes[0].contains("joined"));
+    assert_eq!(path(&l, 1).len(), 4);
+    let mut many: Vec<usize> = at_points(&l).into_values().collect();
+    many.sort_unstable();
+    assert_eq!(many, [1, 1, 1, 1, 1, 3, 4]);
+    let mut s = Session::new(Project::new("t"));
+    let step = StepFile::new("l.step", vec![1]);
+    s.apply(l.add_frame("Frame", step, vec![])).unwrap();
+}
+
+#[test]
+fn an_end_on_an_arc_is_joined_on_the_arc_itself() {
+    if !gmsh() {
+        return;
+    }
+    // A brace that ends on a quarter circle of radius 100 at 41°, between the points of an even
+    // division, where the straight pieces are 0.2 off.
+    let (y, x) = 41.0_f64.to_radians().sin_cos();
+    let l = lines(&format!(
+        "Circle(1) = {{0,0,0, 100, 0, Pi/2}};
+Point(10) = {{0,0,0}};
+Point(11) = {{{:.12},{:.12},0}};
+Line(2) = {{10,11}};",
+        100.0 * x,
+        100.0 * y
+    ));
+    assert_eq!(l.joined, 1);
+    let arc = path(&l, 1);
+    let there = arc
+        .iter()
+        .position(|p| (p[0] - 100.0 * x).hypot(p[1] - 100.0 * y) < 1e-6);
+    assert!(there.is_some(), "{arc:?}");
+    // 41° and 49° in pieces of at most 7.5°.
+    assert_eq!(arc.len(), 6 + 7 + 1);
+    assert_eq!(at_points(&l).into_values().max(), Some(3));
+}
+
+#[test]
+fn lines_that_only_cross_are_told_and_not_joined() {
+    if !gmsh() {
+        return;
+    }
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {100,100,0};
+Point(3) = {0,100,0};
+Point(4) = {100,0,0};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Circle(3) = {50,50,0, 30, -0.3, 0.3};
+Line(4) = {1,4};",
+    );
+    // The arc spans 17° each side of the X axis: it does not reach the diagonals.
+    assert_eq!((l.beams.len(), l.joined), (2 + 1 + 5, 0));
+    assert_eq!(l.notes.len(), 1);
+    assert!(
+        l.notes[0].starts_with("In 1 place lines cross"),
+        "{:?}",
+        l.notes
+    );
+    // A line through a circle crosses it twice.
+    let l = lines(
+        "Circle(1) = {0,0,0, 50, 0, 2*Pi};
+Point(10) = {-80,13,0};
+Point(11) = {80,13,0};
+Line(2) = {10,11};",
+    );
+    assert_eq!(l.joined, 0);
+    assert!(
+        l.notes[0].starts_with("In 2 places lines cross"),
+        "{:?}",
+        l.notes
+    );
+}
+
+#[test]
+fn double_lines_give_one_beam() {
+    if !gmsh() {
+        return;
+    }
+    // The same line twice (once backwards), and the same arc twice.
+    let l = lines(
         "Point(1) = {0,0,0};
 Point(2) = {100,0,0};
-Point(3) = {50,0,0};
-Point(4) = {50,80,0};
+Point(3) = {100,0,0};
+Point(4) = {0,0,0};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Circle(3) = {0,50,0, 50, -Pi/2, 0};
+Circle(4) = {0,50,0, 50, -Pi/2, 0};",
+    );
+    assert_eq!((l.lines.len(), l.beams.len()), (2, 1 + 12));
+    assert_eq!(l.notes.len(), 1);
+    assert!(
+        l.notes[0].starts_with("2 lines lie on other lines"),
+        "{:?}",
+        l.notes
+    );
+    // 0 to 60 and 40 to 100: together 100 long, in three beams.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {60,0,0};
+Point(3) = {40,0,0};
+Point(4) = {100,0,0};
 Line(1) = {1,2};
 Line(2) = {3,4};",
-        "step",
     );
-    let notes = l.lines.unwrap().notes;
-    println!("{notes:?}");
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].contains("line 2 on line 1") && notes[0].contains("not joined"));
+    assert_eq!(l.beams.len(), 3);
+    assert!((total(&l) - 100.0).abs() < 1e-9);
+    assert!(
+        l.notes.iter().any(|n| n.starts_with("A part of 1 line")),
+        "{:?}",
+        l.notes
+    );
+    // A short one on the middle of a long one.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {100,0,0};
+Point(3) = {40,0,0};
+Point(4) = {60,0,0};
+Line(1) = {3,4};
+Line(2) = {1,2};",
+    );
+    assert_eq!((l.lines.len(), l.joined), (1, 0));
+    assert!((total(&l) - 100.0).abs() < 1e-9);
+}
+
+#[test]
+fn bad_surfaces_do_not_keep_the_solid_and_the_lines_out() {
+    if !gmsh() {
+        return;
+    }
+    // A cone with its tip and a wall on the middle of a plate cannot be read together.
+    let script = "Box(1) = {200,0,0, 10,20,30};
+Cone(2) = {0,0,0, 0,0,40, 30, 0};
+Delete { Volume{2}; }
+Rectangle(100) = {-100,-100,0, 80,60};
+Rectangle(101) = {-60,-100,0, 30,60};
+Rotate { {0,1,0}, {-60,0,0}, -Pi/2 } { Surface{101}; }
+Point(100) = {0,0,90};
+Point(101) = {30,0,90};
+Line(100) = {100,101};";
+    let f = read(script, "step");
+    println!("{:?}", f.notes);
+    assert_eq!(
+        kinds(&f),
+        [(CadItemKind::Solid(0), true), (CadItemKind::Lines, false)]
+    );
+    assert_eq!(f.bodies[0].part.faces.len(), 6);
+    assert_eq!(f.notes.len(), 1);
+    assert!(f.notes[0].starts_with("The surfaces of this file could not be read"));
+    // Alone, the reason is the error.
+    let alone: Vec<&str> = (script.lines())
+        .filter(|l| !l.starts_with("Box") && !l.contains("{100,101}") && !l.starts_with("Point"))
+        .collect();
+    let bytes = cad_of_script(&alone.join("\n"), "step").unwrap();
+    let e = read_cad("file.step", &bytes).unwrap_err().to_string();
+    assert!(e.contains("run into the middle"), "{e}");
+}
+
+#[test]
+fn a_solid_with_loose_lines_is_read_and_meshed_as_before() {
+    if !gmsh() {
+        return;
+    }
+    let alone = "Box(1) = {0,0,0, 10,20,30};";
+    let with = format!(
+        "{alone}\nPoint(100) = {{50,0,0}};\nPoint(101) = {{80,0,5}};\nLine(100) = {{100,101}};"
+    );
+    let bytes = cad_of_script(&with, "step").unwrap();
+    let f = read_cad("part.step", &bytes).unwrap();
+    assert!(f.lines.is_some());
+    // The same facts and numbers as the reader of before gives, and no body number.
+    assert_eq!(f.bodies[0].part, import_cad("part.step", &bytes).unwrap());
+    let new = new_bodies(&Project::new("t"), "part.step", &f.bodies, &[0]);
+    assert!(new[0].body.is_none());
+    // So the part is the one that a file without a list of bodies gave, and is meshed the same.
+    let mut s = Session::new(Project::new("t"));
+    s.apply(Command::AddBodies {
+        bodies: new,
+        step: StepFile::new("part.step", bytes),
+        studies: vec![],
+    })
+    .unwrap();
+    let p = &s.project().parts[0];
+    let m = mesh_part(p, &MeshSettings::default(), &run::RunControl::default()).unwrap();
+    let volume: f64 = (m.tets.iter()).map(|t| run::tet_volume(&m.nodes, t)).sum();
+    assert!((volume - 6000.0).abs() < 1e-6);
+}
+
+#[test]
+fn two_surfaces_on_each_other_are_no_solid() {
+    if !gmsh() {
+        return;
+    }
+    let script = "Rectangle(1) = {0,0,0, 60,40};\nRectangle(2) = {0,0,0, 60,40};";
+    for ext in ["step", "iges"] {
+        let f = read(script, ext);
+        println!("{:?} {:?}", f.items(), f.notes);
+        assert_eq!(kinds(&f), [(CadItemKind::Surfaces, true)]);
+        assert_eq!(f.notes.len(), 1);
+        assert!(f.notes[0].contains("lie on each other: 1 and 2"));
+        let bytes = cad_of_script(script, ext).unwrap();
+        assert!(read_bodies(&format!("f.{ext}"), &bytes).is_err());
+    }
 }

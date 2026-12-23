@@ -667,33 +667,47 @@ types in `simplesim_core::run` (`ShellMesh`, `BeamMesh`).
 
 **`read_cad`** gives a `CadFile`: solids (`bodies`), all loose surfaces as one part (`surfaces`) and
 all loose lines as one frame (`lines`); `items()` is the list for the import window. With a solid in
-the file only the solids are ticked at the start. A closed skin of surfaces is offered both as a
-solid (as before) and as surfaces (`sewn`). A solid that shares its file with anything else gets
-`Part.body`, so it is taken out of the file.
+the file only the solids are ticked at the start. Surfaces or lines that cannot be read are left out
+with a note (`CadFile::notes`); that is an error only when nothing else is in the file. A closed skin of surfaces is offered both as a
+solid (as before) and as surfaces (`sewn`), but not when it has no volume. A solid that shares its
+file with other solids or loose surfaces gets `Part.body`, so it is taken out of the file; loose
+lines do not change how a solid is read.
 - *Touching:* edges of surfaces and ends of lines within 0.01 mm, or 1/10 000 of the size of what is
   read when that is less, are joined (`TOUCHING_LINES`, `TOUCHING_SHARE`). A surface that stands in
-  the middle of another one, and a line that ends on the middle of another, are not joined; for the
-  line a note says so.
+  the middle of another one is not joined. Where a line ends on the middle of another (measured to the
+  curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
+  that only cross are not joined, and of lines on each other one is kept; notes tell both.
 - *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
   radius away from the curve at most). `CadLines::deviation` has the measured distance. Where the
   automatic section direction would jump along the curve, the beams get directions of their own.
 
-**`pick_shell`** measures the sheet below picked faces at up to 16 × 16 points a face, on the exact
-CAD surfaces: *constant* (all within 1 % of the middle value, `SAME_THICKNESS`), *varies* (smallest and
-largest value), *no opposite face*, or *the rim of a sheet*. The last two, and both sides of one sheet,
-are refused in words. A varying thickness stays open and must be typed.
+**`pick_shell`** measures the sheet below picked faces at up to 16 × 16 points a face and beside every
+edge of its back, on the exact CAD surfaces. The result is one of:
+- *constant:* the thinnest places agree within 1 % (`SAME_THICKNESS`), and anything thicker is a wall or
+  rib that stands behind, at most 3 thicknesses across (`NARROW`), like the side walls of a box. A note
+  says how much of the face that is and between which faces, unless a side of that wall is picked too,
+  as the shell leaves it out;
+- *varies* (smallest and largest value): a step, a pad, a boss, a pocket. It stays open and must be typed;
+- *no opposite face*, *the rim of a sheet*, or *too thick to be a sheet*: refused in words.
+
+Both sides of one sheet, and one arm of a bracket from outside with the other from inside, are refused
+too; the message names the face to pick instead.
 
 **`FeMesh.shells`:** triangles with 6 nodes (3 with `draft_shells`) on the CAD faces. The nodes stay on
 the picked face; `ShellFaceMesh` has the thickness and the position, and `ShellMesh::middle_of` gives the
 middle of the sheet. Normals are the exact ones of the CAD face at every node of every element, so a
 fold keeps both. Corners run anticlockwise seen from the top. For a solid the top is the outside; a
 connected sheet of surfaces has one top, that of its lowest numbered face, or the outside when it is
-closed. At an edge that three surfaces share each keeps its own. A node between two corners is at the
+closed. Where three or more surfaces share an edge, the sheet goes on into the one that runs straight on
+(within about 30°); a wall standing there is a sheet of its own. When none runs straight on, or a sheet
+has no one top side, a note says so, and a position other than the middle is refused. A node between two corners is at the
 same distance from both to a millionth of the edge (`SLIP`).
-- *Size:* the automatic size of the shape, and on bends 4 elements in 90° (`curvature` changes it), up
-  to about 40 000 elements; a note says when a bend gets less.
-- *Tight bends:* a sheet thicker than the outside radius of its bend is refused. At the tip of a cone
-  that always happens on a small spot, so there it is a note.
+- *Size:* the automatic size of the shape, and on bends 4 elements in 90° (`curvature` changes it), but
+  none below a quarter of the thickness (`LEAST_ON_BENDS`) and in total up to about 40 000 elements with
+  the automatic size; a note says when a bend gets less.
+- *Tight bends:* with an inside radius below half the thickness a note says that a shell does not give the
+  real stress inside the bend. A sheet thicker than the outside radius of its bend is refused. At the tip
+  of a cone that always happens on a small spot, so there it is a note.
 - `face_tris` and `edge_lines` have the faces and edges of shells too, for loads and fixtures.
 
 **`FeMesh.beams`:** a node at each point where a beam ends, and one element for each beam unless

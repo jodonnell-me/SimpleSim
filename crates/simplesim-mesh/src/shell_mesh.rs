@@ -25,8 +25,11 @@
 //! # Element size
 //! The automatic size is that of a solid without thin walls ([`auto_size`]); on curved faces
 //! and round edges there are [`SHELL_CURVATURE`] elements in a full circle. A tight bend in a
-//! large sheet would need very many: with the automatic size, the smallest element is kept so
-//! large that there are about [`MOST_ELEMENTS`], and a note says so.
+//! large sheet would need very many. Two rules keep that down. An element along a bend is not
+//! smaller than [`LEAST_ON_BENDS`] of the thickness: a bend that asks for less is not a thin
+//! sheet, and [`TIGHT_BENDS_NOTE`] says so. The middle of the sheet keeps its shape there, as it
+//! comes from the exact normals. And with the automatic size there are at most about
+//! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -34,6 +37,7 @@ use simplesim_core::adaptive::SizeField;
 use simplesim_core::run::{
     FeMesh, Point, RunControl, ShellFaceMesh, ShellMesh, ShellPartMesh, Stage,
 };
+use simplesim_core::shell::{ShellFace, SurfacePosition};
 use simplesim_core::{FaceId, MeshSettings, MeshSize, Part, PartEdgeId, Shell, ShellSource};
 
 use crate::MeshError;
@@ -52,6 +56,9 @@ use crate::volume::{
 pub const SHELL_CURVATURE: u32 = 16;
 /// About the most elements that the automatic size makes to follow tight bends.
 pub const MOST_ELEMENTS: f64 = 40_000.0;
+/// The smallest element along a bend, as a share of the thickness of the sheet. In a bend that
+/// needs smaller ones, the sheet is not thin any more, and they would not make it more exact.
+pub const LEAST_ON_BENDS: f64 = 0.25;
 /// How far a node on an edge may be from halfway, as a share of the length of the edge.
 pub const SLIP: f64 = 1e-6;
 /// The rise of a flat element over the curved sheet, as a share of the thickness, above
@@ -78,6 +85,19 @@ pub const ONE_SIDED_NOTE: &str = "The surfaces of this shell run into each other
 /// The note on the tip of a cone.
 pub const TIP_NOTE: &str = "The sheet comes to a point, where it is not a thin sheet any more. The \
      stress within about one thickness of the tip is not exact.";
+
+/// The note when three or more sheets meet at an edge and none runs on into another.
+pub const UNCLEAR_SIDES_NOTE: &str = "Three or more surfaces of this shell meet at an edge and none \
+     runs straight on into another. Top and bottom can therefore be different sides on each of them. \
+     Use the higher value of the two sides.";
+/// The note when a bend is tighter than a shell can follow.
+pub const TIGHT_BENDS_NOTE: &str = "The inside radius of a bend is less than half the thickness of \
+     the sheet. A shell does not give the real stress inside such a bend; movement and the stress \
+     away from it are right. Use a solid if the stress in the bend matters.";
+
+/// How fast Gmsh lets elements grow away from a fine edge: size per distance, measured on the
+/// flat sides beside a bend.
+const GROWTH: f64 = 0.15;
 
 /// Gmsh element types: lines and triangles with 2 / 3 and 3 / 6 nodes.
 const LINE: [i32; 2] = [1, 8];
@@ -249,33 +269,53 @@ fn radii(s: &mut Session, tag: i32) -> Result<Vec<(f64, f64)>, MeshError> {
     Ok(out)
 }
 
-/// The smallest radius (mm) of a curve; infinite for a straight one.
-fn curve_radius(s: &mut Session, tag: i32) -> Result<f64, MeshError> {
+/// The smallest radius (mm) with which an edge turns within a face, like that of a hole;
+/// infinite for a straight edge, and for one that only follows the bend of its face.
+fn radius_in_face(s: &mut Session, face: i32, curve: i32) -> Result<f64, MeshError> {
     const N: usize = 48;
-    if s.entity_type(1, tag)? == "Line" || s.occ_mass(1, tag)? <= NO_LENGTH {
+    if s.entity_type(1, curve)? == "Line" || s.occ_mass(1, curve)? <= NO_LENGTH {
         return Ok(f64::INFINITY);
     }
-    let (a, b) = s.curve_bounds(tag)?;
+    let (a, b) = s.curve_bounds(curve)?;
     let t: Vec<f64> = (0..=N).map(|i| a + (b - a) * i as f64 / N as f64).collect();
-    let points = s.curve_points(tag, &t)?;
-    let along = s.curve_directions(tag, &t)?;
+    let points = s.curve_points(curve, &t)?;
+    let along = s.curve_directions(curve, &t)?;
+    let normals = normals_at(s, face, &points)?;
     let mut most = 0.0_f64;
-    for (p, d) in points.windows(2).zip(along.windows(2)) {
-        let far = norm(sub(p[1], p[0]));
-        if let (Some(m), Some(n), true) = (unit(d[0]), unit(d[1]), far > 0.0) {
-            most = most.max(norm(sub(n, m)) / far);
+    for i in 0..N {
+        let far = norm(sub(points[i + 1], points[i]));
+        if let (Some(m), Some(n), Some(up), true) =
+            (unit(along[i]), unit(along[i + 1]), normals[i], far > 0.0)
+        {
+            most = most.max(dot(cross(m, n), up).abs() / far);
         }
     }
-    Ok(1.0 / most)
+    // Only round-off from an edge along the bend.
+    let slight = 1e-3 / s.occ_mass(1, curve)?;
+    Ok(if most > slight {
+        1.0 / most
+    } else {
+        f64::INFINITY
+    })
 }
 
-/// The largest and smallest element size (mm), and whether tight bends get less than asked.
+/// The element sizes of a shell (mm).
+struct Sizes {
+    largest: f64,
+    least: f64,
+    /// Tight bends get less than asked.
+    coarse: bool,
+    /// The most elements, when the size is automatic.
+    most: Option<f64>,
+}
+
 fn element_sizes(
     s: &mut Session,
     settings: &MeshSettings,
+    shell: &Shell,
     opened: &Opened,
     curvature: u32,
-) -> Result<(f64, f64, bool), MeshError> {
+) -> Result<Sizes, MeshError> {
     let tags: Vec<i32> = opened.faces.iter().map(|(_, t)| *t).collect();
     let (lo, hi) = box_of(s, 2, &tags)?;
     let diagonal = norm(sub(hi, lo));
@@ -287,48 +327,75 @@ fn element_sizes(
         MeshSize::Value { size } => size,
     };
     if settings.min_size.is_some() {
-        return Ok((size, controls::effective_min_size(settings, size), false));
+        return Ok(Sizes {
+            largest: size,
+            least: controls::effective_min_size(settings, size),
+            coarse: false,
+            most: None,
+        });
     }
     // As fine as the curves ask for, unless that takes too many elements. Not finer: at the
     // tip of a cone Gmsh would go on for ever.
     let mut least = size;
     let mut curved = Vec::new();
+    // Lengths along which the mesh gets coarser from this size on.
+    let mut graded = Vec::new();
     if curvature > 0 {
         let wanted = |radius: f64| std::f64::consts::TAU * radius / f64::from(curvature);
-        for t in &tags {
+        for (id, t) in &opened.faces {
+            let thickness = shell.face(*id).and_then(ShellFace::thickness);
+            let floor = LEAST_ON_BENDS * thickness.unwrap_or(0.0);
+            let mut finest = size;
             for (area, radius) in radii(s, *t)? {
-                let h = wanted(radius).min(size);
-                least = least.min(0.5 * h);
+                let h = wanted(radius).max(floor).min(size);
+                least = least.min((0.5 * h).max(floor));
+                finest = finest.min(h);
                 curved.push((area, h));
             }
-        }
-        for (_, t) in &opened.edges {
-            least = least.min(0.5 * wanted(curve_radius(s, *t)?));
+            for (_, c) in s.boundary(2, *t, false)? {
+                let c = c.abs();
+                let length = s.occ_mass(1, c)?;
+                least = least.min(0.5 * wanted(radius_in_face(s, *t, c)?));
+                if finest < size {
+                    graded.push((length, finest));
+                }
+            }
         }
     }
     least = least.max(1e-3 * size);
-    // An equilateral triangle with side h has the area √3/4 h².
+    // An equilateral triangle with side h has the area √3/4 h². Beside a line of length L with
+    // the size h, growing by GROWTH times the distance, there are L / (√3/4 GROWTH h).
     let count = |least: f64| -> f64 {
-        let each = |(area, h): &(f64, f64)| area / (0.433 * h.max(least).powi(2));
-        curved.iter().map(each).sum()
+        let on = |(area, h): &(f64, f64)| area / (0.433 * h.max(least).powi(2));
+        let beside = |(length, h): &(f64, f64)| length / (0.433 * GROWTH * h.max(least));
+        curved.iter().map(on).sum::<f64>() + graded.iter().map(beside).sum::<f64>()
     };
     let mut coarse = false;
-    let most = MOST_ELEMENTS.max(2.0 * count(size));
-    if settings.size == MeshSize::Auto && count(least) > most {
-        coarse = true;
-        let (mut a, mut b) = (least, size);
-        for _ in 0..40 {
-            let m = (a * b).sqrt();
-            if count(m) > most {
-                a = m;
-            } else {
-                b = m;
+    let mut limit = None;
+    if settings.size == MeshSize::Auto && settings.controls.is_empty() {
+        let most = MOST_ELEMENTS.max(2.0 * count(size));
+        limit = Some(most);
+        if count(least) > most {
+            coarse = true;
+            let (mut a, mut b) = (least, size);
+            for _ in 0..40 {
+                let m = (a * b).sqrt();
+                if count(m) > most {
+                    a = m;
+                } else {
+                    b = m;
+                }
             }
+            least = b;
         }
-        least = b;
     }
     let finest = (settings.controls.iter().map(|c| c.size)).filter(|x| *x > 0.0);
-    Ok((size, finest.fold(least, f64::min), coarse))
+    Ok(Sizes {
+        largest: size,
+        least: finest.fold(least, f64::min),
+        coarse,
+        most: limit,
+    })
 }
 
 fn mesh_opened(
@@ -342,10 +409,8 @@ fn mesh_opened(
     let six = !settings.draft_shells;
     let mut notes: Vec<String> = Vec::new();
     let curvature = settings.curvature.unwrap_or(SHELL_CURVATURE);
-    let (size, min_size, coarse) = element_sizes(s, settings, &opened, curvature)?;
-    if coarse {
-        notes.push(COARSE_BENDS_NOTE.to_owned());
-    }
+    let sizes = element_sizes(s, settings, shell, &opened, curvature)?;
+    let (size, mut min_size, mut coarse) = (sizes.largest, sizes.least, sizes.coarse);
     let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
         .map(|(id, t)| (*id, vec![*t]))
         .collect();
@@ -360,6 +425,26 @@ fn mesh_opened(
     s.set_number("Mesh.HighOrderOptimize", 0.0)?;
     check_cancel(control)?;
     s.generate(2)?;
+    // The count before was an estimate.
+    for _ in 0..4 {
+        check_cancel(control)?;
+        let mut count = 0;
+        for t in &opened.faces {
+            count += s.element_nodes(TRIANGLE[usize::from(six)], t.1)?.len();
+        }
+        let count = (count / if six { 6 } else { 3 }) as f64;
+        let Some(most) = sizes.most.filter(|most| count > 1.1 * most) else {
+            break;
+        };
+        coarse = true;
+        min_size = (min_size * (count / most).max(1.3)).min(size);
+        s.set_number("Mesh.MeshSizeMin", min_size)?;
+        s.generate(1)?;
+        s.generate(2)?;
+    }
+    if coarse {
+        notes.push(COARSE_BENDS_NOTE.to_owned());
+    }
     check_cancel(control)?;
     set_progress(control, 0.7);
 
@@ -387,9 +472,22 @@ fn mesh_opened(
     if six {
         halfway(s, &opened.faces, &raw, &lines, &mut xyz)?;
     }
-    let one_sided = turn_over(s, &opened, &mut raw, &xyz)?;
-    if one_sided {
-        notes.push(ONE_SIDED_NOTE.to_owned());
+    let (one_sided, unclear) = turn_over(s, &opened, &mut raw, &xyz)?;
+    if one_sided || unclear {
+        let note = if one_sided {
+            ONE_SIDED_NOTE
+        } else {
+            UNCLEAR_SIDES_NOTE
+        };
+        // Then the middle of the sheet would jump from one side of the surface to the other.
+        if (shell.faces.iter()).any(|f| shell.position(f) != SurfacePosition::Middle) {
+            return Err(MeshError::Input(format!(
+                "Part '{}': the top or bottom of a sheet cannot be told here, so its surfaces must \
+                 be the middle of the sheet. {note}",
+                part.name
+            )));
+        }
+        notes.push(note.to_owned());
     }
     let mut mesh = build(s, part, shell, &opened.faces, &raw, &lines, &xyz)?;
     check_shape(&mesh, part, &mut notes)?;
@@ -405,14 +503,14 @@ fn swap_corners(t: &mut [usize]) {
     }
 }
 
-/// Turns the triangles so that their corners run anticlockwise seen from the top. Gives true
-/// when a sheet has no one top side.
+/// Turns the triangles so that their corners run anticlockwise seen from the top. Says
+/// whether a sheet has no one top side, and whether sides are unclear where sheets meet.
 fn turn_over(
     s: &mut Session,
     opened: &Opened,
     raw: &mut [Vec<Vec<usize>>],
     xyz: &HashMap<usize, Point>,
-) -> Result<bool, MeshError> {
+) -> Result<(bool, bool), MeshError> {
     let at = |n: usize| xyz.get(&n).copied().unwrap_or_default();
     let Some(outward) = &opened.outward else {
         let corners: Vec<Vec<[usize; 3]>> = (raw.iter())
@@ -422,14 +520,14 @@ fn turn_over(
         for (tris, _) in raw.iter_mut().zip(&sides.turn).filter(|(_, turn)| **turn) {
             tris.iter_mut().for_each(|t| swap_corners(t));
         }
-        return Ok(sides.one_sided);
+        return Ok((sides.one_sided, sides.unclear));
     };
     for (((_, tag), sign), tris) in opened.faces.iter().zip(outward).zip(raw) {
         if normal_sign(s, *tag, tris, xyz)? != *sign {
             tris.iter_mut().for_each(|t| swap_corners(t));
         }
     }
-    Ok(false)
+    Ok((false, false))
 }
 
 /// +1 when Gmsh's normals of a face point to the side from which its triangles run
@@ -708,10 +806,12 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
     let mut flat = false;
     let mut coarse = false;
     let mut tip = false;
+    let mut tight = false;
     for face in &shells.faces {
         let t = face.thickness;
         let middle = face.position.middle_offset(t);
         let mut folded = 0.0;
+        let (mut face_tight, mut face_coarse) = (false, false);
         let tips = tip_nodes(shells, face.elements.clone());
         for e in face.elements.clone() {
             let nodes: Vec<V> = shells.nodes_of(e).iter().map(|n| mesh.nodes[*n]).collect();
@@ -724,7 +824,15 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
             for (i, j) in [(0, 1), (1, 2), (2, 0)] {
                 let (m, n) = (normals[i], normals[j]);
                 let turn = norm(cross(m, n)).atan2(dot(m, n));
-                coarse |= turn.to_degrees() > MOST_TURN && !at_tip;
+                let along = sub(nodes[j], nodes[i]);
+                let bend = dot(sub(n, m), along) / dot(along, along);
+                // The radius of the middle of the sheet; the inside of the bend has half the
+                // thickness less.
+                let radius = (1.0 / bend + middle).abs();
+                if tips.is_empty() && turn > 0.01 && radius < 0.999 * t {
+                    face_tight = true;
+                }
+                face_coarse |= turn.to_degrees() > MOST_TURN && !at_tip;
                 // The rise of an arc over its chord: L²/8R, with R = L / angle.
                 let rise = norm(sub(nodes[j], nodes[i])) * turn / 8.0;
                 flat |= shells.tri_mid.is_empty() && rise > MOST_RISE * t;
@@ -740,6 +848,12 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
             )));
         }
         tip |= folded > 0.0;
+        // Finer elements would not help in a bend that is no thin sheet.
+        tight |= face_tight;
+        coarse |= face_coarse && !face_tight;
+    }
+    if tight {
+        notes.push(TIGHT_BENDS_NOTE.to_owned());
     }
     if tip {
         notes.push(TIP_NOTE.to_owned());

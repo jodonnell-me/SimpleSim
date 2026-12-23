@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Command, Part, StepFile, StudyId};
+use simplesim_core::{Command, Face, Part, StepFile, StudyId};
 
 use crate::MeshError;
 use crate::bodies::{CadBody, read_opened};
@@ -41,6 +41,9 @@ pub struct CadFile {
     pub surfaces: Option<CadSurfaces>,
     /// The lines that belong to no surface.
     pub lines: Option<CadLines>,
+    /// What the user should know about the file: what could not be read and was left out, and
+    /// surfaces that lie on each other. ([`CadLines::notes`] has those about the lines.)
+    pub notes: Vec<String>,
 }
 
 /// The loose surfaces of a CAD file.
@@ -137,18 +140,40 @@ pub fn read_cad(file_name: &str, bytes: &[u8]) -> Result<CadFile, MeshError> {
     read_logged(|s| {
         let mut volumes = open_solid(s, file.path(), false)?;
         let (loose_surfaces, curves) = loose(s)?;
+        let mut notes = Vec::new();
+        // One bad kind does not keep the others out. It is only an error when nothing is left.
+        let mut wrong: Option<MeshError> = None;
+        let mut leave_out = |what: &str, e: MeshError, notes: &mut Vec<String>| {
+            notes.push(format!(
+                "{what} of this file could not be read and were left out: {e}"
+            ));
+            wrong.get_or_insert(e);
+        };
         let lines = match curves.as_slice() {
             [] => None,
-            some => Some(beams_of(s, some)?),
+            some => match beams_of(s, some) {
+                Ok(l) => Some(l).filter(|l| !l.beams.is_empty()),
+                Err(e) => {
+                    leave_out("The lines", e, &mut notes);
+                    None
+                }
+            },
         };
         let mut bodies = read_opened(s, &volumes)?;
         let mut sewn = false;
         let mut surfaces = None;
         if !loose_surfaces.is_empty() {
-            if let Some(found) = open_surfaces(s, file.path())? {
-                surfaces = Some(CadSurfaces {
-                    part: import_surfaces(s, &found)?,
-                });
+            let found = match open_surfaces(s, file.path()) {
+                Ok(Some(found)) => import_surfaces(s, &found).map(Some),
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
+            match found {
+                Ok(part) => surfaces = part.map(|part| CadSurfaces { part }),
+                Err(e) => leave_out("The surfaces", e, &mut notes),
+            }
+            if let Some(x) = &surfaces {
+                notes.extend(doubled(&x.part));
             }
             if volumes.is_empty() {
                 volumes = open_solid(s, file.path(), true)?;
@@ -156,20 +181,55 @@ pub fn read_cad(file_name: &str, bytes: &[u8]) -> Result<CadFile, MeshError> {
                 sewn = !bodies.is_empty();
             }
         }
-        // A chain of no beams is no line.
-        let lines = lines.filter(|l| !l.beams.is_empty());
         if bodies.is_empty() && surfaces.is_none() && lines.is_none() {
-            return Err(MeshError::Input(format!(
-                "There is no solid body, surface or line in \"{file_name}\". Save the part again \
-                 from the CAD program and try once more."
-            )));
+            return Err(wrong.unwrap_or_else(|| {
+                MeshError::Input(format!(
+                    "There is no solid body, surface or line in \"{file_name}\". Save the part \
+                     again from the CAD program and try once more."
+                ))
+            }));
         }
         Ok(CadFile {
             bodies,
             sewn,
             surfaces,
             lines,
+            notes,
         })
+    })
+}
+
+/// A note about surfaces that lie on each other: same kind, area and centre.
+fn doubled(part: &ImportedPart) -> Option<String> {
+    let mut pairs = Vec::new();
+    for (i, f) in part.faces.iter().enumerate() {
+        let same = |g: &&Face| {
+            let size = f.area.sqrt();
+            g.kind == f.kind
+                && (g.area - f.area).abs() <= 1e-6 * f.area
+                && norm(sub(g.centroid.to_array(), f.centroid.to_array())) <= 1e-5 * size
+                && match (f.normal, g.normal) {
+                    (Some(m), Some(n)) => m.dot(n).abs() > 0.9999,
+                    _ => true,
+                }
+        };
+        if let Some(g) = part.faces[..i].iter().find(same) {
+            pairs.push(format!("{} and {}", g.id.0, f.id.0));
+        }
+    }
+    let more = pairs.len().saturating_sub(5);
+    pairs.truncate(5);
+    (!pairs.is_empty()).then(|| {
+        format!(
+            "Some surfaces lie on each other: {}{}. The shell is then twice as stiff there. Leave \
+             one of each pair out in the CAD file.",
+            pairs.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )
     })
 }
 

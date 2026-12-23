@@ -70,12 +70,12 @@ pub use section::{
 pub use section_size::COARSE_NOTE_2D;
 pub use session::{is_available, library_path, wait_idle};
 pub use sheet::{
-    FaceThickness, POINTS, PickedShell, SAME_THICKNESS, SHARE, SheetThickness, measure_thickness,
-    pick_shell,
+    FaceThickness, NARROW, POINTS, PickedShell, SAME_THICKNESS, SHARE, SheetThickness, WallBehind,
+    measure_thickness, pick_shell,
 };
 pub use shell_mesh::{
-    COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, MOST_ELEMENTS, ONE_SIDED_NOTE, SHELL_CURVATURE, SLIP,
-    TIP_NOTE, mesh_shell,
+    COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, LEAST_ON_BENDS, MOST_ELEMENTS, ONE_SIDED_NOTE,
+    SHELL_CURVATURE, SLIP, TIGHT_BENDS_NOTE, TIP_NOTE, UNCLEAR_SIDES_NOTE, mesh_shell,
 };
 pub use stdio::reserve_stdout;
 pub use study_mesh::mesh_study;

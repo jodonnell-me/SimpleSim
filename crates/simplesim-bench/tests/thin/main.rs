@@ -7,9 +7,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod adaptive;
+mod connectors;
 mod estimate;
 mod foot;
 mod frames;
+mod holes;
 mod joints;
 mod loads;
 mod mixed;

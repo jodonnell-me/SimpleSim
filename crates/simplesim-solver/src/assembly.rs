@@ -96,6 +96,9 @@ pub(crate) struct SheetJoint<'a> {
     pub loads: Vec<Vec<f64>>,
 }
 
+/// A rigid link: its parts, and the nodes of its two places.
+type Link<'a> = (&'a Connector, [usize; 2], [Vec<usize>; 2]);
+
 /// A rigid link, solved.
 pub(crate) struct SolvedLink<'a> {
     pub connector: &'a Connector,
@@ -506,12 +509,12 @@ pub(crate) fn solve<'a>(
     let first_turn = place.get(n_nodes).copied().unwrap_or(n_places);
 
     // Rigid links.
-    let mut links: Vec<(&Connector, [usize; 2], Vec<usize>)> = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
     for c in active() {
         let ConnectorKind::RigidLink(link) = &c.kind else {
             continue;
         };
-        let mut nodes = Vec::new();
+        let mut nodes = [Vec::new(), Vec::new()];
         let mut parts = [0; 2];
         let mut area = 0.0;
         let mut middle = [0.0; 3];
@@ -526,13 +529,17 @@ pub(crate) fn solve<'a>(
                 area += a;
                 (0..3).for_each(|k| middle[k] += a * (p[k] + q[k] + r[k]) / 3.0);
             }
-            nodes.extend(nodes_of(tris.iter().map(|t| t.0), edges)?);
+            nodes[k] = if !thin.is_empty() && thin.has(project, t) {
+                thin.stiff_nodes(project, t, &c.name)?
+            } else {
+                nodes_of(tris.iter().map(|t| t.0), edges)?
+            };
         }
         couplings.push(RigidCoupling {
             point: middle.map(|v| v / area),
             force: [0.0; 3],
             moment: [0.0; 3],
-            nodes: nodes.clone(),
+            nodes: nodes.concat(),
         });
         coupling_names.push(c.name.clone());
         links.push((c, parts, nodes));
@@ -545,7 +552,7 @@ pub(crate) fn solve<'a>(
     let slave_of = slaves(&couplings, &coupling_names, n_places)?;
 
     // Springs, pins and bolts.
-    let mut connected = connectors::build(project, study, &tm)?;
+    let mut connected = connectors::build(project, study, &tm, &thin, &part_of)?;
 
     // Parts without enough fixtures.
     let applied = f.clone();
@@ -642,9 +649,17 @@ pub(crate) fn solve<'a>(
             (part_of[*n], nodes[*n], numbers, *n >= n_nodes)
         }));
     }
-    for (_, [a, b], nodes) in &links {
-        for n in nodes {
-            moves.join(*a, *b, mesh.nodes[*n], &AXES, 1.0);
+    for (_, _, sides) in &links {
+        // Of a solid the one part; of a sheet all its pieces on the faces.
+        let pieces = |k: usize| -> BTreeSet<usize> {
+            let nodes: &Vec<usize> = &sides[k];
+            nodes.iter().map(|n| part_of[*n]).collect()
+        };
+        let (on_a, on_b) = (pieces(0), pieces(1));
+        for n in sides.iter().flatten().filter(|n| **n < n_nodes) {
+            for (a, b) in on_a.iter().flat_map(|a| on_b.iter().map(move |b| (*a, *b))) {
+                moves.join(a, b, nodes[*n], &AXES, 1.0);
+            }
         }
     }
     let loose = moves.moving(&moves.free()?);
@@ -673,7 +688,7 @@ pub(crate) fn solve<'a>(
         };
         thin.check_mechanisms(&by_node, control)?;
     }
-    // Helper springs for parts that only connectors hold (never shells or frames).
+    // Helper springs for parts and sheets that only connectors hold.
     let mut helpers: Vec<connectors::Helper> = Vec::new();
     if !connected.is_empty() {
         let solid = |p: &&usize| bodies.get(**p).is_some_and(|b| !b.elements.is_empty());
@@ -690,6 +705,11 @@ pub(crate) fn solve<'a>(
                     dir,
                     stiffness: bodies[p].d[0][0] * own_size,
                 });
+            }
+        }
+        if !thin.is_empty() {
+            for &p in loose.iter().filter(|p| !solid(p)) {
+                helpers.extend(thin.helpers(p, &part_of)?);
             }
         }
     }
@@ -1072,8 +1092,11 @@ pub(crate) fn solve<'a>(
     }
 
     // Rigid links: what is left at their nodes.
+    let nodes_at = &nodes;
     let mut solved_links = Vec::with_capacity(links.len());
-    for (i, (connector, parts, nodes)) in links.into_iter().enumerate() {
+    for (i, (connector, parts, sides)) in links.into_iter().enumerate() {
+        let on_a: BTreeSet<usize> = sides[0].iter().copied().collect();
+        let nodes = sides.concat();
         let rc = &couplings[remote + i];
         let mut ends = parts.map(|p| (p, [0.0; 3], [0.0; 3]));
         for &p in &rc.nodes {
@@ -1082,8 +1105,16 @@ pub(crate) fn solve<'a>(
                 .collect();
             let v = left_at(&left, p).map(|x| x / own.len().max(1) as f64);
             for n in own {
-                let end = usize::from(part_of[n] != parts[0]);
-                let m = cross(sub(mesh.nodes[n], rc.point), v);
+                let end = usize::from(!on_a.contains(&n));
+                if n >= n_nodes {
+                    // A turning node: a moment.
+                    for k in 0..3 {
+                        ends[end].2[k] += v[k];
+                        left[3 * n + k] -= v[k];
+                    }
+                    continue;
+                }
+                let m = cross(sub(nodes_at[n], rc.point), v);
                 for k in 0..3 {
                     ends[end].1[k] += v[k];
                     ends[end].2[k] += m[k];
@@ -1095,7 +1126,7 @@ pub(crate) fn solve<'a>(
             connector,
             point: rc.point,
             ends,
-            nodes,
+            nodes: nodes.into_iter().filter(|n| *n < n_nodes).collect(),
         });
     }
     // A rigid remote load pushes on the first copy.

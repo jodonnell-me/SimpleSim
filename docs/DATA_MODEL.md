@@ -204,7 +204,7 @@ N·mm/rad, torque in N·mm:
 rigid_link { a, b }
 spring     { a, b? (absent = ground), stiffness, sideways_stiffness, turning_stiffness,
              start_force (above 0 pulls the ends together), direction? }
-pin        { holes[] (one per part), diameter? (absent = the smallest hole), material?,
+pin        { holes[] (one per part or sheet), diameter? (absent = the smallest hole), material?,
              stiff, hold_turning, hold_sliding }
 bolt       { head (round edge), end: nut { edge } | thread { hole },
              size: metric { m } | custom { diameter, head_diameter?, stress_area? },
@@ -243,9 +243,9 @@ a shell, are refused whichever comes second.
 joints. Things that touch without a joint, or whose joint is switched off, are calculated as not
 joined: a note names the faces or beams and the place, for every place where a joint does not hold them,
 also between two places of one sheet; and a part that nothing holds stops the run. Refused before the mesh is
-made (`assembly::run_problems`) are connectors on shells until #368 and a material that is stiffer in
-one direction on a shell or a frame; and by the solver beams that touch a solid (they cannot be joined
-yet) and adaptive meshing of a study with beams only.
+made (`assembly::run_problems`) is a material that is stiffer in one direction on a shell or a frame;
+and by the solver beams that touch a solid (they cannot be joined yet) and adaptive meshing of a study
+with beams only. Connectors go on solids and shells, not on beams.
 
 **Error estimate** (`RunResults::error_estimate`): one percentage for the solids and shells together,
 as the energies of both add up. Its lists have the tetrahedra first and then the shell elements
@@ -357,8 +357,22 @@ under each hat function of one side, so even forces pass exactly and the joint d
 sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
 end of a beam holds the sheet below its cross-section as if that were rigid, and the mesh is made finer
 there by itself (`adaptive::FootToMesh`), with any mesh settings.
-**Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
-shell part (two sheets).
+
+**Connectors on shells** (`simplesim_core::sheet_holes`; `simplesim_solver`, `thin/holes.rs`, with the
+method). They join sheets to sheets and to solids, also two sheets of one shell part (bolts and pins):
+
+| Kind | On a shell |
+|---|---|
+| Bolt | the round edge of a hole in a flat sheet, for the head and for the nut. The bolt goes from the outside of one sheet to the outside of the other, through the real thicknesses; `bolt_place` gives these places. A thread needs the wall of a hole, so on a shell it is refused |
+| Pin | the round edge of a hole in a flat sheet. The faces of a round shell are refused |
+| Rigid link, spring | faces, as on solids. A spring acts on the CAD face that was picked. A rigid link holds the turns too, so its faces must not touch a fixture that stops turning |
+
+Refused as well: a round edge whose sheet is not flat or not square to the hole, that is the outside of a
+sheet, or that lies between sheets of different thicknesses. What lies on each other is held by a
+**Sliding** joint, as with solids: it presses and cannot open, without friction; contact is not
+calculated, and the results say so. Without a joint the sheets are held by the bolt or pin alone.
+`bonded_joints_of` names the Bonded joints of faces that a bolt or pin goes through, also between two
+sheets of one part, and not those along edges, which cannot slide.
 
 ### Fine models (file version 11)
 Code: `simplesim_core::fine_model`. A small area of a part with its own fine mesh; its cut faces

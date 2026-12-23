@@ -191,9 +191,20 @@ fn look_closer_on_a_hot_spot_suggests_a_box_and_adding_it_is_one_undo_step() {
     let mut w = plate();
     assert!(!w.shows("Fine models"), "no folder before there is one");
     run_study(&mut w);
+    // Tall enough for the list of hot spots at the foot of the tab.
+    w.size.y = 1600.0;
+    w.frames(3);
     let header = starting(&w, "Hot spots");
     w.click(&header);
-    w.click(crate::fine::LOOK_CLOSER);
+    let first = starting(&w, "1  ");
+    w.click(&first);
+    // The mesh hint higher up can have a button with the same words, for its faces.
+    let below = w.find(&first).bottom();
+    let button = (w.texts.iter())
+        .find(|(t, r)| t == crate::fine::LOOK_CLOSER && r.top() > below)
+        .unwrap()
+        .1;
+    w.click_at(button.center());
     let e = editor(&w);
     assert_eq!(e.name, "Fine model 1");
     assert!(e.edit.is_none() && !e.covers_part());
@@ -203,6 +214,9 @@ fn look_closer_on_a_hot_spot_suggests_a_box_and_adding_it_is_one_undo_step() {
         (0..3).all(|k| lo[k] <= hot[k] && hot[k] <= hi[k]),
         "{hot:?}"
     );
+    // Of the point, not of faces: at most 10 % of the part's diagonal (112.2 mm) to each side
+    // along the plate.
+    assert!((0..2).all(|k| hi[k] - lo[k] < 22.5), "{lo:?} {hi:?}");
     // Simple mode: the box, no typed values, no mesh choice.
     assert!(w.shows("Size: ") && !w.shows("Centre (") && !w.shows("Cut check"));
     assert!(models(&w).is_empty(), "nothing before OK");
@@ -392,6 +406,34 @@ fn drag(w: &mut Window, from: egui::Pos2, to: egui::Pos2) {
     }
     w.frame(vec![press(to, false)]);
     w.frames(3);
+}
+
+/// Which faces the mesh hint marks depends on the mesh. With a large one among them the box
+/// round them would be the whole part: then it is round the worst place.
+#[test]
+fn the_mesh_hint_never_suggests_the_whole_part() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = plate();
+    let faces: Vec<_> = (w.app.doc.project().parts[0].faces.iter())
+        .map(|f| f.id)
+        .collect();
+    crate::fine::look_closer_hint(&mut w.app, &faces, Some([50.0, 17.0, 5.0]));
+    w.frames(3);
+    let (lo, hi) = editor(&w).area.bounds();
+    assert!(!editor(&w).covers_part());
+    assert!(lo[0] > 38.0 && hi[0] < 62.0 && lo[1] < 17.0 && hi[1] > 17.0);
+    // Small faces: round all of them, as in the menu of a face.
+    let hole = (w.app.doc.project().parts[0].faces.iter())
+        .find(|f| f.radius.is_some())
+        .unwrap()
+        .id;
+    crate::fine::look_closer_hint(&mut w.app, &[hole], Some([50.0, 17.0, 5.0]));
+    w.frames(3);
+    let (lo, hi) = editor(&w).area.bounds();
+    assert!(lo[1] < 17.0 && hi[1] > 33.0 && !editor(&w).covers_part());
 }
 
 #[test]

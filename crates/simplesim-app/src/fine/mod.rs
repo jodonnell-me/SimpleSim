@@ -426,12 +426,25 @@ pub fn look_closer_point(app: &mut SimpleSimApp, point: Point) {
     open_new(app, area);
 }
 
+/// The suggested box round faces of the active study's part.
+fn box_round_faces(app: &SimpleSimApp, faces: &[FaceId]) -> Option<FineBox> {
+    let part = app.doc.active_study()?.part?;
+    suggest_box_around_faces(&face_bounds(app, part, faces), part_bounds(app)?)
+}
+
 /// "Look closer here" on faces of the active study's part.
 pub fn look_closer_faces(app: &mut SimpleSimApp, faces: &[FaceId]) {
-    let part = app.doc.active_study().and_then(|s| s.part);
-    let area = part.zip(part_bounds(app)).and_then(|(part, bounds)| {
-        suggest_box_around_faces(&face_bounds(app, part, faces), bounds)
-    });
+    let area = box_round_faces(app, faces);
+    open_new(app, area);
+}
+
+/// "Look closer here" beside the hint that the mesh is too coarse near `faces`: round them,
+/// or round the `worst` place when the box would cover the whole part (a large face).
+pub fn look_closer_hint(app: &mut SimpleSimApp, faces: &[FaceId], worst: Option<Point>) {
+    let bounds = part_bounds(app);
+    let area = box_round_faces(app, faces)
+        .filter(|a| bounds.is_none_or(|b| !a.covers(b)))
+        .or_else(|| suggest_box_around_point(worst?, bounds?));
     open_new(app, area);
 }
 

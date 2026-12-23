@@ -66,7 +66,8 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
     let closer = match &why {
         Some(why) => closer.on_disabled_hover_text(why),
         None => closer.on_hover_text(
-            "Makes a fine model round these faces: a small area with a much finer mesh.",
+            "Makes a fine model round these faces, or round the worst place when they are \
+             large: a small area with a much finer mesh.",
         ),
     };
     // The faces are tinted only while the pointer is on the hint or the button.
@@ -76,7 +77,8 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     if closer.clicked() {
         let faces: Vec<_> = hint.faces.iter().map(|(_, f)| *f).collect();
-        crate::fine::look_closer_faces(app, &faces);
+        let worst = hint.worst.first().map(|w| w.centre);
+        crate::fine::look_closer_hint(app, &faces, worst);
     }
     if button.clicked() {
         match refine::apply_refine(&mut app.doc, study, &hint) {

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The eight example projects of milestone 8 (issue #214): the committed `examples/`
+//! The example projects (milestone 8, issue #214, and 0.9.4, #350): the committed `examples/`
 //! folder, the `examples build` command, and (nightly only) a real run of every example.
 //! Tests that need Gmsh are skipped with a note when it is missing, but fail when
 //! `SIMPLESIM_REQUIRE_GMSH=1`.
@@ -45,7 +45,7 @@ fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
 
-const IDS: [&str; 8] = [
+const IDS: [&str; 9] = [
     "bracket",
     "plate-with-hole",
     "shaft-torsion",
@@ -54,10 +54,11 @@ const IDS: [&str; 8] = [
     "nafems-le10",
     "plate-2d",
     "vessel-axisymmetric",
+    "bolted-bracket",
 ];
 
 #[test]
-fn the_list_has_the_eight_examples_in_order_with_their_kinds() {
+fn the_list_has_the_nine_examples_in_order_with_their_kinds() {
     let list = load_manifest(&shipped()).unwrap();
     let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, IDS);
@@ -73,6 +74,7 @@ fn the_list_has_the_eight_examples_in_order_with_their_kinds() {
             ExampleKind::Solid3d,
             ExampleKind::PlaneStress,
             ExampleKind::Axisymmetric,
+            ExampleKind::Solid3d,
         ]
     );
     for example in &list {
@@ -345,26 +347,13 @@ fn every_example_runs_and_its_solve_checks_are_ok() {
         for study in &project.studies {
             let started = std::time::Instant::now();
             let control = simplesim_core::run::RunControl::new();
-            let results = if study.dimension.is_2d() {
-                simplesim_solver::run_study_2d(
-                    &project,
-                    study.id,
-                    |part, section, settings, ctl| {
-                        simplesim_mesh::mesh_section(part, section, settings, ctl)
-                            .map_err(|e| e.to_string())
-                    },
-                    &control,
-                )
-            } else {
-                simplesim_solver::run_study(
-                    &project,
-                    study.id,
-                    |part, settings, ctl| {
-                        simplesim_mesh::mesh_part(part, settings, ctl).map_err(|e| e.to_string())
-                    },
-                    &control,
-                )
-            }
+            // The run the app, the command line and AI tools use (3D, 2D and assemblies).
+            let results = simplesim_solver::adaptive::run(
+                &project,
+                study.id,
+                &simplesim_mesh::GmshMesher,
+                &control,
+            )
             .unwrap_or_else(|e| panic!("{} / {}: {e}", example.id, study.name));
             let seconds = started.elapsed().as_secs_f64();
             println!("EXAMPLE {} / {}: {seconds:.1} s", example.id, study.name);

@@ -161,13 +161,13 @@ Details decided by the owner on 2026-12-21 (`docs/UI.md`, "0.9.3 — owner decis
 - [x] 3. [S] Small open points: error estimate on coarse meshes, local systems in the 2D
       editors, component plots in the Plot menu and the PDF report
 
-### 0.9.4 — Assemblies
+### 0.9.4 — Assemblies (done, version 0.9.4)
 Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decisions
 2026-12-22"); GitHub milestone "0.9.4". 3D studies only.
-- [ ] 1. [L] Several parts in one study: tick list on import, move a part, own material per part;
+- [x] 1. [L] Several parts in one study: tick list on import, move a part, own material per part;
       joints found automatically (bonded, sliding, not joined), shared or tied mesh
-- [ ] 2. [L] Connectors: rigid links, springs, pins, bolts (in this order)
-- [ ] 3. [M] Adaptive meshing for assemblies
+- [x] 2. [L] Connectors: rigid links, springs, pins, bolts (in this order)
+- [x] 3. [M] Adaptive meshing for assemblies
 
 ### 0.9.5 — Submodelling
 1. [L] Submodelling (a fine model of one area, driven by a coarse run)

@@ -2,14 +2,14 @@
 
 All notable user-visible changes. Newest first.
 
-## v0.9.4 — assemblies (in progress)
+## v0.9.4 — assemblies (2026-12-23)
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
   before, and their results stay valid. Projects saved by this version do not open in 0.9.3.
-- **CAD files with several solid bodies can be read (#338, engine only, no window yet).** Each
+- **CAD files with several solid bodies can be read (#338).** Each
   body becomes a part; parts can be moved, turned and put face on face; a changed file is
   matched body by body.
-- **Joints are found automatically (#339, engine only, no window yet).** Faces of different
+- **Joints are found automatically (#339).** Faces of different
   parts that touch, or are closer than the gap limit, get a joint; parts that go too deep into
   each other, and parts that nothing holds, stop the run with their names.
 - **Parts on screen (#346).** A file with several bodies opens a tick list; another import adds
@@ -55,6 +55,9 @@ All notable user-visible changes. Newest first.
   joints and the areas at connectors are left out of the target and named. 2D, split lines and
   design studies with several parts are refused with a clear message.
 - **The bracket example of the command line is solved in a test (#68).**
+- **Example and help (#350).** A ninth example, "Bolted bracket" (a steel bracket bolted to
+  an aluminium plate), with a tour; Help pages on parts, joints and connectors with their
+  limits; version 0.9.4.
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

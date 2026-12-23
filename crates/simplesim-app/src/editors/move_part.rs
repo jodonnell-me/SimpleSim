@@ -187,7 +187,7 @@ pub fn draw(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Move part", verdict, HelpArea::FaceGroup);
+    let click = header(ui, "Move part", verdict, HelpArea::Part);
     let name = |id: PartId| project.part(id).map_or("", |p| p.name.as_str());
     ui.add_space(4.0);
     ui.label(RichText::new(name(editor.part)).strong());

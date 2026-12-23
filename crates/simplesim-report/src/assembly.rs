@@ -336,7 +336,7 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                 }
             };
             add("Tightening force", Quantity::Force, c.tightening);
-            add("Pull along it (below zero: push)", Quantity::Force, c.pull);
+            add("Pull (below 0: push)", Quantity::Force, c.pull);
             add("Length change", Quantity::Length, c.length_change);
             add("Shear", Quantity::Force, c.shear());
             add("Bending", Quantity::Moment, c.bending());

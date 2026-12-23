@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-22_
+_Last updated: 2026-12-23_
 
 Short on purpose: read this first. Per-PR detail with the exact public API names of earlier
 work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you need it).
@@ -30,7 +30,7 @@ the command line and MCP) on 2026-12-22.
 
 ## Next
 
-**0.9.4 — assemblies: being built.** Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
+**0.9.4 — assemblies: built, the screens pull request is open for review** (version 0.9.4). Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
 decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, then
 `feat/0.9.4-screens`.
 - #337 done (engine branch): file format 10, assembly data and commands (`docs/DATA_MODEL.md`,
@@ -40,8 +40,8 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
 - #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
   `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
-  must apply its commands through the last two; **the window, CLI and MCP do not yet**, that
-  comes with the screens pull request; `assembly::run_problems` stops a run for loose
+  keeps joints up to date (window `joint_search`, CLI and MCP `assembly_tools::refresh_joints`);
+  `assembly::run_problems` stops a run for loose
   parts, overlaps and joints that are out of date.
 - #346 done (screens branch): import tick list, Parts folder, hide / see-through / show only,
   exploded view, Move part editor, material per part, replace-assembly window, loose-part
@@ -53,13 +53,16 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `results/shown_parts.rs`, `layout/results_assembly.rs`, `simplesim-report/src/assembly.rs`.
   CLI and MCP (#349): `simplesim-mcp/src/assembly_tools.rs` (tools, also the CLI script
   steps), `assembly_report.rs`, core `assembly_edit.rs` (rules shared with the app).
+  Example and help (#350): `examples/bolted-bracket.*` (script in
+  `simplesim-cli/examples/scripts/`, STEP made by `tests/make_example_step.rs`), tour, help
+  pages `parts`, `joints`, `connectors`, pictures `docs/screenshots/0.9.4-*.png`.
 - #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
   `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
 - #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
 - Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
-  part's own face or edge. MCP tools that take face or edge numbers refuse a study with several
-  parts until they have a `part` argument (#349).
+  part's own face or edge. MCP tools that take face or edge numbers need a `part` argument in a study
+  with several parts (#349).
 - #344 done (engine branch): adaptive meshing with several parts; refusals in
   `assembly::run_problems` and `design_run::run_design`.
 - #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a

@@ -438,10 +438,16 @@ fn merge(into: &mut Value, more: Value) {
     }
 }
 
-/// Runs one tool. `args` is a JSON object. After a change the automatic joints are found
-/// again, as in the window.
+/// Runs one tool. `args` is a JSON object. After a change (and after opening a project) the
+/// automatic joints are found again, as in the window. A call that only reads changes
+/// nothing.
 pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
+    let before = state.session.last_step();
     let (mut text, mut data) = dispatch(state, name, args)?;
+    // A new or redone step has a higher number; undo goes back to a lower one.
+    if name != "project_open" && state.session.last_step() <= before {
+        return Ok((text, data));
+    }
     let problems = crate::assembly_tools::refresh_joints(&mut state.session);
     if !problems.is_empty() {
         for p in &problems {

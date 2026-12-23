@@ -729,12 +729,12 @@ pub const TABLE: &[UiInfo] = &[
     e(
         TREE_JOINTS,
         "Joints: where parts of this study hold each other. Right-click to add one.",
-        Some("import-part"),
+        Some("joints"),
     ),
     e(
         TREE_CONNECTORS,
         "Connectors: bolts, pins, springs and rigid links. Right-click to add one.",
-        Some("import-part"),
+        Some("connectors"),
     ),
     e(
         TREE_MATERIAL,

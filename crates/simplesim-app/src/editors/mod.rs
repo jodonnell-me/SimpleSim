@@ -532,6 +532,12 @@ pub enum HelpArea {
     Material,
     /// The 2D shape editor: the 2D studies page.
     TwoD,
+    /// The Move part editor: the Parts page.
+    Part,
+    /// The joint and gap editors: the Joints page.
+    Joint,
+    /// The connector editor: the Connectors page.
+    Connector,
 }
 
 impl HelpArea {
@@ -545,6 +551,9 @@ impl HelpArea {
             Self::FaceGroup => ids::EDITOR_OK_FACE_GROUP,
             Self::Material => ids::EDITOR_OK_MATERIAL,
             Self::TwoD => ids::EDITOR_OK_TWO_D,
+            Self::Part => ids::EDITOR_OK_PART,
+            Self::Joint => ids::EDITOR_OK_JOINT,
+            Self::Connector => ids::EDITOR_OK_CONNECTOR,
         }
     }
 }

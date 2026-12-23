@@ -974,7 +974,7 @@ pub fn draw(
         ui,
         editor.which.title(),
         if locked { &off } else { verdict },
-        HelpArea::FaceGroup,
+        HelpArea::Connector,
     );
     ui.add_enabled_ui(!locked, |ui| {
         ui.add_space(4.0);

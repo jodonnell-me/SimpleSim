@@ -150,7 +150,7 @@ pub fn draw(
     mode: UiMode,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(ui, "Joint", verdict, HelpArea::FaceGroup);
+    let click = header(ui, "Joint", verdict, HelpArea::Joint);
     ui.add_space(4.0);
     ui.label(RichText::new("Name").strong());
     ui.add(
@@ -258,12 +258,7 @@ pub fn draw_gap(
     ui: &mut Ui,
     verdict: &Verdict,
 ) -> Click {
-    let click = header(
-        ui,
-        "Gap that counts as touching",
-        verdict,
-        HelpArea::FaceGroup,
-    );
+    let click = header(ui, "Gap that counts as touching", verdict, HelpArea::Joint);
     ui.add_space(4.0);
     let units = project.display_units;
     let unit = units.unit_label(Quantity::Length);

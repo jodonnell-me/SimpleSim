@@ -1,0 +1,26 @@
+[
+  { "step": "import_bodies", "path": "../bolted-bracket.step" },
+  { "step": "add_library_material", "name": "Steel, AISI 1020 hot rolled" },
+  { "command": "set_study_material", "study": 3, "material": 9 },
+  { "step": "set_part_material", "part": "Plate", "library": "Aluminium 6061-T6" },
+  { "command": "set_mesh_settings", "study": 3, "settings": { "element": "quadratic", "size": { "type": "value", "size": 4.0 }, "min_size": null, "curvature": null, "controls": [] } },
+  { "command": "add_fixture", "study": 3, "name": "Plate end held", "target": { "type": "faces", "part": 1, "faces": [1] }, "kind": { "type": "fixed" } },
+  {
+    "command": "add_load", "study": 3, "name": "Pull 500 N",
+    "target": { "type": "faces", "part": 2, "faces": [8] },
+    "kind": { "type": "force", "direction": { "type": "vector", "force": { "x": 500, "y": 0, "z": 0 } }, "distribution": "total" }
+  },
+  {
+    "step": "add_connector", "kind": "bolt", "name": "Bolt 1",
+    "head": { "part": "Bracket", "circle_at": { "x": 65, "y": 15, "z": 14, "unit": "mm" } },
+    "nut": { "part": "Plate", "circle_at": { "x": 65, "y": 15, "z": 0, "unit": "mm" } },
+    "size": "M8", "strength": "8.8", "tightening": { "force": { "value": 5, "unit": "kN" } }
+  },
+  {
+    "step": "add_connector", "kind": "bolt", "name": "Bolt 2",
+    "head": { "part": "Bracket", "circle_at": { "x": 65, "y": 45, "z": 14, "unit": "mm" } },
+    "nut": { "part": "Plate", "circle_at": { "x": 65, "y": 45, "z": 0, "unit": "mm" } },
+    "size": "M8", "strength": "8.8", "tightening": { "force": { "value": 5, "unit": "kN" } }
+  },
+  { "step": "update_joint", "joint": "Plate – Bracket", "type": "sliding" }
+]

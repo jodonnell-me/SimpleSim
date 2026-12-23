@@ -167,6 +167,18 @@ fn to_screen(view_proj: Mat4, area: Rect, point: [f64; 3]) -> Option<Pos2> {
 /// behind the camera, outside the view, or cut away by the section view. The max pin is a round dot, the min pin a square,
 /// and the two colours differ, so the pins stay apart without colour alone.
 pub fn draw(painter: &Painter, area: Rect, view: &ViewState, pins: &Extremes, dark: bool) {
+    draw_some(painter, area, view, pins, [true, true], dark);
+}
+
+/// [`draw`] for the pins (maximum, minimum) asked for.
+pub fn draw_some(
+    painter: &Painter,
+    area: Rect,
+    view: &ViewState,
+    pins: &Extremes,
+    wanted: [bool; 2],
+    dark: bool,
+) {
     let Some(results) = view.results() else {
         return;
     };
@@ -174,6 +186,10 @@ pub fn draw(painter: &Painter, area: Rect, view: &ViewState, pins: &Extremes, da
     let aspect = (area.width() / area.height().max(1.0)).max(1e-3);
     let view_proj = view.camera.view_proj(aspect);
     for pin in visible_pins(pins, results, deform, view.section_plane()) {
+        let index = usize::from(pin.extreme == pins.min.extreme);
+        if !wanted[index] {
+            continue;
+        }
         let Some(point) = node_point(results, pin.node, deform) else {
             continue;
         };

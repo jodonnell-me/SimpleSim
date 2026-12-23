@@ -62,5 +62,13 @@
     "file": "vessel-axisymmetric.ssim",
     "picture": "vessel-axisymmetric.png",
     "kind": "2D axisymmetric"
+  },
+  {
+    "id": "bolted-bracket",
+    "title": "Bolted bracket",
+    "summary": "A steel bracket held on an aluminium plate by two M8 bolts, and pulled sideways.",
+    "file": "bolted-bracket.ssim",
+    "picture": "bolted-bracket.png",
+    "kind": "3D"
   }
 ]

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use simplesim_core::report::ReportPlot;
 use simplesim_core::run::RunResults;
 use simplesim_core::stress::FosCriterion;
-use simplesim_core::{Dimension, PartId, Project, StudyId};
+use simplesim_core::{Dimension, FixtureId, LoadId, PartId, Project, StudyId};
 use simplesim_report::model::Picture;
 use simplesim_report::{Logo, Pictures, ReportInput};
 
@@ -23,7 +23,9 @@ use crate::results::plots::{self, Plot};
 use crate::screenshot::{self, HEIGHT, Image, WIDTH};
 use crate::view3d::symbols::symbols_for_only;
 use crate::view3d::widget::ViewInput;
-use crate::view3d::{Camera, ColorMap, DisplayStyle, PartDisplay, ViewState, shown_part};
+use crate::view3d::{
+    AssemblyScene, Camera, ColorMap, DisplayStyle, PartDisplay, ScenePart, ViewState, shown_part,
+};
 
 /// The plot the 3D view draws for a report plot. A component plot also needs its
 /// [`ComponentPlot`] (see [`component_of`]).
@@ -125,24 +127,49 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
         }
     };
     let mut skipped = false;
-    // The part and its fixtures and loads (3D studies; a 2D study draws its results only).
-    let part_id: Option<PartId> = (!study.dimension.is_2d())
-        .then(|| shown_part(project, Some(study)))
-        .flatten();
-    let display = part_id
-        .and_then(|id| project.part(id))
-        .and_then(|p| simplesim_mesh::split::import_part(p).ok())
-        .map(|i| PartDisplay::new(Arc::new(i.display)));
-    if let (Some(id), Some(display)) = (part_id, &display) {
+    // The part (or all parts of an assembly) and its fixtures and loads (3D studies; a 2D
+    // study draws its results only).
+    let part_ids: Vec<PartId> = if study.dimension.is_2d() {
+        Vec::new()
+    } else if study.is_assembly() {
+        study.parts()
+    } else {
+        shown_part(project, Some(study)).into_iter().collect()
+    };
+    let parts: Vec<(PartId, Arc<PartDisplay>)> = (part_ids.iter())
+        .filter_map(|id| {
+            let drawn = simplesim_mesh::split::import_part(project.part(*id)?).ok()?;
+            Some((*id, Arc::new(PartDisplay::new(Arc::new(drawn.display)))))
+        })
+        .collect();
+    // Several parts are drawn together.
+    let scene = study.is_assembly().then(|| AssemblyScene {
+        parts: (parts.iter())
+            .map(|(id, display)| ScenePart {
+                id: *id,
+                display: Arc::clone(display),
+                offset: glam::Vec3::ZERO,
+                see_through: false,
+            })
+            .collect(),
+        all: part_ids.clone(),
+    });
+    if let Some((first, display)) = parts.first() {
+        let symbols_of = |fixture: &dyn Fn(FixtureId) -> bool, load: &dyn Fn(LoadId) -> bool| {
+            (parts.iter())
+                .flat_map(|(id, d)| symbols_for_only(project, study, *id, d, fixture, load))
+                .collect::<Vec<_>>()
+        };
         let shot = |symbols: &[crate::view3d::Symbol], facing: bool, skipped: &mut bool| {
             let input = ViewInput {
-                part: Some((id, display)),
+                part: Some((*first, display.as_ref())),
                 symbols,
                 dark: false,
                 message: None,
             };
             let looking = if facing { facing_view(symbols) } else { None };
             let mut view = new_view(if looking.is_some() { None } else { req.camera });
+            view.assembly = scene.clone();
             if let Some((back, up)) = looking {
                 view.request_view(back, up);
             }
@@ -157,8 +184,7 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
         pictures.part = shot(&[], false, &mut skipped);
         if let Some(cell) = project.fixture_cell(study.fixture_cell) {
             for f in cell.fixtures.iter().filter(|f| !f.suppressed) {
-                let symbols =
-                    symbols_for_only(project, study, id, display, &|x| x == f.id, &|_| false);
+                let symbols = symbols_of(&|x| x == f.id, &|_| false);
                 if let Some(p) = shot(&symbols, true, &mut skipped) {
                     pictures.fixtures.push((f.id, p));
                 }
@@ -166,8 +192,7 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
         }
         if let Some(cell) = project.load_cell(study.load_cell) {
             for l in cell.loads.iter().filter(|l| !l.suppressed) {
-                let symbols =
-                    symbols_for_only(project, study, id, display, &|_| false, &|x| x == l.id);
+                let symbols = symbols_of(&|_| false, &|x| x == l.id);
                 if let Some(p) = shot(&symbols, true, &mut skipped) {
                     pictures.loads.push((l.id, p));
                 }

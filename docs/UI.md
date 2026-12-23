@@ -989,7 +989,10 @@ text above, this section wins. On screen the words are **Fine model** and **full
 - **Cut check:** the stress on the cut faces is compared between the full run and the fine model.
   Above the limit a warning shows, the cut face is coloured and "Make the area larger" is offered.
   The results stay visible, and the measured difference always shows.
-- **Limit:** 5 % of the highest stress in the fine model. Advanced mode can change it.
+- **Limit:** 5 % of the highest stress in the fine model **away from sharp inside corners and the
+  edges of fixtures** (owner decision 2026-12-23): there the stress rises without end as the mesh
+  gets finer, which would make the check easier to pass. Both stresses are shown. Without such
+  places they are the same. Advanced mode can change the 5 %.
 - **Measure:** the difference that 95 % of the area of a cut face stays within; the largest
   difference at one point is shown too (owner decision 2026-12-23, after 452 test runs: 3 of 128 bad
   runs missed, 93 of 324 good runs flagged). The program never calls a passed check a proof.

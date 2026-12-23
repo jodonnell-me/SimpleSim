@@ -7,7 +7,7 @@ use egui_phosphor::regular as icons;
 
 use crate::app::SimpleSimApp;
 use crate::editors;
-use crate::layout::tree_clicks;
+use crate::layout::{parts_tree, tree_clicks};
 use crate::status::{TreeRow, tree_rows};
 
 /// Height kept free under the study manager for the status bar (points).
@@ -144,7 +144,11 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for row in &rows {
-                draw_row(app, ui, row, dark);
+                if row.title == parts_tree::FOLDER {
+                    parts_tree::draw(app, ui, row, dark);
+                } else {
+                    draw_row(app, ui, row, dark);
+                }
             }
         });
 }
@@ -178,6 +182,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
         response.context_menu(|ui| {
+            crate::layout::parts_tree::folder_menu(app, ui, row.title);
             if row.title == editors::coord_system::FOLDER
                 && ui.button("New coordinate system").clicked()
             {
@@ -185,6 +190,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 editors::open_coord_system(app);
             }
             if row.title == "Part" {
+                parts_tree::part_row_menu(app, ui);
                 crate::reimport::part_menu(app, ui);
                 editors::splits::part_menu(app, ui);
             }
@@ -241,6 +247,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             state.store(ui.ctx());
         }
         header_response.context_menu(|ui| {
+            crate::layout::parts_tree::folder_menu(app, ui, row.title);
             if row.title == editors::splits::FOLDER && ui.button("New split").clicked() {
                 ui.close();
                 editors::splits::open_new(app, &Default::default(), None);

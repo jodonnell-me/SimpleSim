@@ -20,6 +20,12 @@ pub mod ids {
     pub const EDITOR_OK_MATERIAL: UiId = "editor.ok.material";
     /// `editor.ok.two-d`.
     pub const EDITOR_OK_TWO_D: UiId = "editor.ok.two-d";
+    /// `editor.ok.move-part`.
+    pub const EDITOR_OK_PART: UiId = "editor.ok.move-part";
+    /// `editor.ok.joint`.
+    pub const EDITOR_OK_JOINT: UiId = "editor.ok.joint";
+    /// `editor.ok.connector`.
+    pub const EDITOR_OK_CONNECTOR: UiId = "editor.ok.connector";
     /// `editor.cancel`.
     pub const EDITOR_CANCEL: UiId = "editor.cancel";
     /// `editor.formula`.
@@ -220,6 +226,21 @@ pub const TABLE: &[UiInfo] = &[
         EDITOR_OK_TWO_D,
         "Keep this shape and close the editor. Undo takes it back.",
         Some("two-d"),
+    ),
+    e(
+        EDITOR_OK_PART,
+        "Move the part there and close the editor. Undo takes it back.",
+        Some("parts"),
+    ),
+    e(
+        EDITOR_OK_JOINT,
+        "Keep this joint and close the editor. Undo takes it back.",
+        Some("joints"),
+    ),
+    e(
+        EDITOR_OK_CONNECTOR,
+        "Keep this connector and close the editor. Undo takes it back.",
+        Some("connectors"),
     ),
     e(EDITOR_CANCEL, "Close without changing anything.", None),
     e(EDITOR_REMOVE_FACE, "Take this face out of the list.", None),

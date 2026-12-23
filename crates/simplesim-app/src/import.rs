@@ -8,8 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+use simplesim_core::assembly_edit::add_parts_to_study;
 use simplesim_core::{Command, CommandError, Dimension, Face, PartEdge, PartId, StepFile, StudyId};
-use simplesim_mesh::{ImportedPart, MeshError};
+use simplesim_mesh::{CadBody, MeshError};
 
 use crate::document::Document;
 
@@ -26,8 +27,8 @@ pub struct ImportDone {
     pub file_name: String,
     /// The file contents, kept so they can be embedded in the project.
     pub bytes: Vec<u8>,
-    /// The faces and the display mesh, or a plain-English message.
-    pub result: Result<ImportedPart, String>,
+    /// The solid bodies of the file (one or more), or a plain-English message.
+    pub result: Result<Vec<CadBody>, String>,
 }
 
 /// A read in progress. Poll it every frame.
@@ -78,7 +79,7 @@ impl ImportJob {
 /// The body of the background thread: read the CAD file, send the answer.
 fn run_import(file_name: &str, bytes: Vec<u8>, tx: &Sender<ImportDone>) {
     let result =
-        simplesim_mesh::import_cad(file_name, &bytes).map_err(|e| import_message(file_name, &e));
+        simplesim_mesh::read_bodies(file_name, &bytes).map_err(|e| import_message(file_name, &e));
     let _ = tx.send(ImportDone {
         file_name: file_name.to_owned(),
         bytes,
@@ -109,8 +110,9 @@ fn file_name_of(path: &Path) -> String {
 /// Adds a part read from a CAD file to the project, as one undo step ("Import part 'x'").
 ///
 /// Applies `AddPart`. If the project has no study, it also creates "Study 1" for the
-/// part and makes it the active study; otherwise it points the active study at the new
-/// part (`SetStudyPart`). Returns the new part's id.
+/// part and makes it the active study. A 3D study that has a part already gets the new
+/// one beside it (`SetStudyParts`); an empty study, or a 2D study, takes it as its part
+/// (`SetStudyPart`). Returns the new part's id.
 pub fn add_part(
     doc: &mut Document,
     file_name: &str,
@@ -129,7 +131,7 @@ pub fn add_part_with_edges(
     faces: Vec<Face>,
     edges: Vec<PartEdge>,
 ) -> Result<PartId, CommandError> {
-    let name = part_name_for(file_name);
+    let name = free_part_name(doc, &part_name_for(file_name));
     let active = doc.active_study().map(|s| s.id);
     let file_name_owned = file_name.to_owned();
     let (part, new_study) = doc.apply_group(format!("Import part '{name}'"), |g| {
@@ -142,10 +144,7 @@ pub fn add_part_with_edges(
         let part = PartId(created.created[0]);
         match active {
             Some(study) => {
-                g.apply(Command::SetStudyPart {
-                    study,
-                    part: Some(part),
-                })?;
+                add_parts_to_study(g, study, &[part])?;
                 Ok((part, None))
             }
             None => {
@@ -163,6 +162,76 @@ pub fn add_part_with_edges(
         doc.set_active_study(study);
     }
     Ok(part)
+}
+
+/// `name`, or "name 2", "name 3" and so on when the project has a part with it.
+fn free_part_name(doc: &Document, name: &str) -> String {
+    let taken = |n: &str| doc.project().parts.iter().any(|p| p.name == n);
+    let mut out = name.to_owned();
+    let mut n = 2;
+    while taken(&out) {
+        out = format!("{name} {n}");
+        n += 1;
+    }
+    out
+}
+
+/// Why several bodies cannot go into a 2D study.
+pub const ONE_PART_2D: &str = "A 2D study works with one part only. Tick one body, or switch \
+     to a 3D study first.";
+
+/// Adds the ticked bodies of a file with several bodies as parts, as one undo step
+/// ("Import 2 parts from 'x.step'"). They join the active study; without a study, "Study 1"
+/// is made for them. Returns the new parts.
+pub fn add_bodies(
+    doc: &mut Document,
+    file_name: &str,
+    bytes: Vec<u8>,
+    bodies: &[CadBody],
+    ticked: &[u32],
+) -> Result<Vec<PartId>, String> {
+    let new = simplesim_mesh::new_bodies(doc.project(), file_name, bodies, ticked);
+    let active = doc.active_study().map(|s| (s.id, s.dimension.is_2d()));
+    if new.is_empty() {
+        return Err("Tick at least one body.".into());
+    }
+    if new.len() > 1 && active.is_some_and(|a| a.1) {
+        return Err(ONE_PART_2D.into());
+    }
+    let text = match new.len() {
+        1 => format!("Import 1 part from '{file_name}'"),
+        n => format!("Import {n} parts from '{file_name}'"),
+    };
+    let step = StepFile::new(file_name, bytes);
+    let (parts, made) = doc
+        .apply_group(text, |g| {
+            let added = g.apply(Command::AddBodies {
+                step,
+                bodies: new,
+                studies: Vec::new(),
+            })?;
+            let parts: Vec<PartId> = added.created.into_iter().map(PartId).collect();
+            let (study, made) = match active {
+                Some((study, _)) => (study, None),
+                None => {
+                    let created = g.apply(Command::NewStudy {
+                        name: "Study 1".into(),
+                        dimension: Dimension::Solid3d,
+                        part: None,
+                        section: None,
+                    })?;
+                    let id = StudyId(created.created[0]);
+                    (id, Some(id))
+                }
+            };
+            add_parts_to_study(g, study, &parts)?;
+            Ok((parts, made))
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(study) = made {
+        doc.set_active_study(study);
+    }
+    Ok(parts)
 }
 
 /// Asks for a CAD file to import.
@@ -241,14 +310,28 @@ mod tests {
     }
 
     #[test]
-    fn importing_again_points_the_study_at_the_new_part() {
+    fn importing_again_adds_the_part_beside_the_first_in_a_3d_study() {
         let mut doc = Document::new();
         let first = add_part(&mut doc, "a.step", b"a".to_vec(), vec![face(1)]).unwrap();
         let second = add_part(&mut doc, "b.step", b"b".to_vec(), vec![face(1)]).unwrap();
         assert_ne!(first, second);
         assert_eq!(doc.project().studies.len(), 1);
-        assert_eq!(doc.active_study().unwrap().part, Some(second));
+        assert_eq!(doc.active_study().unwrap().parts(), [first, second]);
         assert_eq!(doc.project().parts.len(), 2);
+    }
+
+    #[test]
+    fn the_same_file_again_gets_a_name_of_its_own() {
+        let mut doc = Document::new();
+        add_part(&mut doc, "a.step", b"a".to_vec(), vec![face(1)]).unwrap();
+        add_part(&mut doc, "a.step", b"a".to_vec(), vec![face(1)]).unwrap();
+        let names: Vec<&str> = doc
+            .project()
+            .parts
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "a 2"]);
     }
 
     #[test]

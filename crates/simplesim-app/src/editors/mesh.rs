@@ -113,6 +113,8 @@ pub enum DraftRegion {
 pub struct Draft {
     /// Where it applies.
     pub region: DraftRegion,
+    /// The part whose faces these are (a size on faces only).
+    pub part: Option<PartId>,
     /// Element size there (mm).
     pub size: f64,
     /// Growth away from it.
@@ -138,8 +140,15 @@ impl Draft {
                 max: max.to_array(),
             },
         };
+        let part = match &c.region {
+            MeshRegion::Target {
+                target: Target::Faces { part, .. },
+            } => Some(*part),
+            _ => None,
+        };
         Self {
             region,
+            part,
             size: c.size,
             growth: c.growth,
         }
@@ -200,7 +209,7 @@ struct Estimate {
 
 /// The automatic size being read from the part on another thread.
 #[derive(Default)]
-struct AutoJob(Option<BgJob<Result<f64, String>>>);
+struct AutoJob(Option<BgJob<Result<Vec<f64>, String>>>);
 
 impl std::fmt::Debug for AutoJob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -212,7 +221,12 @@ impl std::fmt::Debug for AutoJob {
     }
 }
 
-/// Automatic sizes already read, by the hash of the part's CAD file.
+/// What an automatic size was read for: the CAD file and the body of it.
+fn auto_key(part: &simplesim_core::Part) -> String {
+    format!("{}:{:?}", part.step.sha256, part.body)
+}
+
+/// Automatic sizes already read, by [`auto_key`].
 fn auto_cache() -> &'static Mutex<HashMap<String, f64>> {
     static CACHE: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
@@ -236,6 +250,9 @@ pub struct MeshEditor {
     pub typed_text: String,
     /// The automatic size (mm), when known: the slider's reference.
     pub auto_size: Option<f64>,
+    /// Every part's own automatic size (mm), in the order of the study's parts. The
+    /// mesher gives each part its own; [`Self::auto_size`] is the finest of them.
+    pub auto_each: Vec<f64>,
     /// The automatic size is only the plain rule (2D studies).
     pub auto_is_approximate: bool,
     /// Adaptive meshing: the tick box and its limits.
@@ -279,6 +296,7 @@ impl MeshEditor {
             typed,
             typed_text,
             auto_size: None,
+            auto_each: Vec::new(),
             auto_is_approximate: false,
             adaptive: AdaptiveDraft::new(settings.adaptive),
             drafts: settings.controls.iter().map(Draft::from_control).collect(),
@@ -323,24 +341,50 @@ impl MeshEditor {
         }
     }
 
-    /// Starts reading the automatic size of `part` on another thread (the answer is
-    /// picked up by [`Self::poll_auto`]); a size read before for the same CAD file is used
-    /// at once.
-    pub fn start_auto(&mut self, part: &simplesim_core::Part) {
+    /// Starts reading the automatic size of every part of the study on another thread
+    /// (the answer is picked up by [`Self::poll_auto`]); sizes read before for the same
+    /// CAD files are used at once.
+    pub fn start_auto(&mut self, parts: &[simplesim_core::Part]) {
         if let Ok(cache) = auto_cache().lock()
-            && let Some(a) = cache.get(&part.step.sha256)
+            && let Some(sizes) = (parts.iter())
+                .map(|p| cache.get(&auto_key(p)).copied())
+                .collect::<Option<Vec<_>>>()
         {
-            self.set_auto_size(Some(*a), false);
+            self.set_auto_sizes(sizes);
             return;
         }
-        let part = part.clone();
+        let parts = parts.to_vec();
         self.auto_job = AutoJob(BgJob::start("auto-size", move || {
-            let r = simplesim_mesh::automatic_element_size(&part).map_err(|e| e.to_string());
-            if let (Ok(a), Ok(mut c)) = (&r, auto_cache().lock()) {
-                c.insert(part.step.sha256.clone(), *a);
-            }
-            r
+            (parts.iter())
+                .map(|part| {
+                    let size =
+                        simplesim_mesh::automatic_element_size(part).map_err(|e| e.to_string())?;
+                    if let Ok(mut c) = auto_cache().lock() {
+                        c.insert(auto_key(part), size);
+                    }
+                    Ok(size)
+                })
+                .collect()
         }));
+    }
+
+    /// Tells the editor every part's own automatic size (mm). The slider is measured from
+    /// the finest, so that a finer size is finer in every part.
+    fn set_auto_sizes(&mut self, sizes: Vec<f64>) {
+        let finest = sizes.iter().copied().reduce(f64::min);
+        self.auto_each = sizes;
+        self.set_auto_size(finest, false);
+    }
+
+    /// The automatic size as text: one value, or the finest to the coarsest part's.
+    fn auto_text(&self, units: DisplayUnits, auto: f64) -> String {
+        let show = |v: f64| fmt_number(units.to_display(Quantity::Length, v));
+        let coarsest = self.auto_each.iter().copied().fold(auto, f64::max);
+        if show(coarsest) == show(auto) {
+            show(auto)
+        } else {
+            format!("{} to {}", show(auto), show(coarsest))
+        }
     }
 
     /// Picks up the automatic size when its thread has finished. True while it is still
@@ -353,7 +397,10 @@ impl MeshEditor {
             Ok(None) => true,
             Ok(Some(r)) => {
                 self.auto_job = AutoJob(None);
-                self.set_auto_size(r.ok(), false);
+                match r {
+                    Ok(sizes) => self.set_auto_sizes(sizes),
+                    Err(_) => self.set_auto_size(None, false),
+                }
                 false
             }
             Err(()) => {
@@ -416,7 +463,7 @@ impl MeshEditor {
                     if f.is_empty() {
                         return Err(format!("Pick the faces for local size {n} in the view."));
                     }
-                    let part = self.part.ok_or("This study has no part yet.")?;
+                    let part = d.part.or(self.part).ok_or("This study has no part yet.")?;
                     MeshRegion::Target {
                         target: Target::Faces {
                             part,
@@ -528,6 +575,36 @@ impl MeshEditor {
             .collect()
     }
 
+    /// Every picked face of every local size with its part, to tint in an assembly.
+    pub fn all_face_picks(&self) -> Vec<(PartId, FaceId)> {
+        (self.drafts.iter())
+            .filter_map(|d| match &d.region {
+                DraftRegion::Faces(f) => Some((d.part.or(self.part)?, f)),
+                _ => None,
+            })
+            .flat_map(|(part, faces)| faces.iter().map(move |f| (part, *f)))
+            .collect()
+    }
+
+    /// The part whose faces are being picked: that of the selected local size.
+    pub fn pick_part(&self) -> Option<PartId> {
+        (self.selected)
+            .and_then(|i| self.drafts.get(i))
+            .and_then(|d| d.part)
+            .or(self.part)
+    }
+
+    /// Lets the selected local size, with nothing picked yet, take faces of `part`.
+    pub fn set_pick_part(&mut self, part: PartId) -> bool {
+        match self.selected.and_then(|i| self.drafts.get_mut(i)) {
+            Some(d) if matches!(&d.region, DraftRegion::Faces(f) if f.is_empty()) => {
+                d.part = Some(part);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Every edge of every local size, to tint in the 2D view.
     pub fn all_edges(&self) -> BTreeSet<EdgeId> {
         self.drafts
@@ -582,6 +659,7 @@ impl MeshEditor {
     fn push(&mut self, region: DraftRegion, units: DisplayUnits) {
         let size = round3(self.overall_mm(units).map_or(1.0, |s| s / 2.0));
         self.drafts.push(Draft {
+            part: self.part,
             region,
             size,
             growth: DEFAULT_GROWTH,
@@ -594,16 +672,79 @@ impl MeshEditor {
         COLOURS[i % COLOURS.len()]
     }
 
+    /// What to estimate: each part of the study with the settings the mesher would use for
+    /// it. `None` until the automatic sizes of an assembly are known.
+    fn estimate_asked(
+        &self,
+        project: &Project,
+        study: &Study,
+        settings: &MeshSettings,
+    ) -> Option<Vec<(simplesim_core::Part, MeshSettings)>> {
+        let parts: Vec<&simplesim_core::Part> = (study.parts().into_iter())
+            .filter_map(|p| project.part(p))
+            .collect();
+        if !study.is_assembly() {
+            return Some(vec![((*parts.first()?).clone(), settings.clone())]);
+        }
+        let auto = settings.size == MeshSize::Auto;
+        if auto && self.auto_each.len() != parts.len() {
+            return None;
+        }
+        // A ball or box is counted once: with the part whose middle is nearest.
+        let nearest = |centre: [f64; 3]| {
+            let away = |p: &simplesim_core::Part| {
+                let (middle, moved) = (p.file_middle().to_array(), p.typed_place().0.to_array());
+                (0..3)
+                    .map(|k| (middle[k] + moved[k] - centre[k]).powi(2))
+                    .sum::<f64>()
+            };
+            (parts.iter())
+                .min_by(|a, b| away(a).total_cmp(&away(b)))
+                .map(|p| p.id)
+        };
+        Some(
+            (parts.iter().enumerate())
+                .map(|(i, part)| {
+                    let mut own = settings.clone();
+                    if auto {
+                        own.size = MeshSize::Value {
+                            size: self.auto_each[i],
+                        };
+                    }
+                    own.controls.retain(|c| match &c.region {
+                        MeshRegion::Target {
+                            target: Target::Faces { part: p, .. },
+                        } => *p == part.id,
+                        MeshRegion::Sphere { centre, .. } => {
+                            nearest(centre.to_array()) == Some(part.id)
+                        }
+                        MeshRegion::Box { min, max } => {
+                            let (min, max) = (min.to_array(), max.to_array());
+                            nearest([0, 1, 2].map(|k| (min[k] + max[k]) / 2.0)) == Some(part.id)
+                        }
+                        _ => false,
+                    });
+                    ((*part).clone(), own)
+                })
+                .collect(),
+        )
+    }
+
     /// "≈ 35 000 elements" for the settings now, or `None` (2D, no Gmsh, not worked out
     /// yet). Starts a job on another thread when the settings changed and the mouse is up.
     fn estimate_text(&mut self, ui: &Ui, project: &Project, study: &Study) -> Option<String> {
         if self.two_d {
             return None;
         }
-        let part = project.part(study.part?)?.clone();
         let mut settings = self.settings(project, study).ok()?;
         settings = project.resolve_mesh_settings(&settings);
-        let key = format!("{:?}{:?}", settings.size, settings.controls);
+        let asked = self.estimate_asked(project, study, &settings)?;
+        let key = format!(
+            "{:?}",
+            (asked.iter())
+                .map(|(p, s)| (p.id, &s.size, &s.controls))
+                .collect::<Vec<_>>()
+        );
         if key != self.estimate.key && !self.estimate.running && !ui.input(|i| i.pointer.any_down())
         {
             self.estimate.running = true;
@@ -612,8 +753,12 @@ impl MeshEditor {
             let slot = self.estimate.slot.clone();
             let ctx = ui.ctx().clone();
             std::thread::spawn(move || {
-                let r = simplesim_mesh::estimate_element_count(&part, &settings)
-                    .map_err(|e| e.to_string());
+                let r = (asked.iter())
+                    .map(|(part, settings)| {
+                        simplesim_mesh::estimate_element_count(part, settings)
+                            .map_err(|e| e.to_string())
+                    })
+                    .sum::<Result<usize, String>>();
                 if let Ok(mut s) = slot.lock() {
                     *s = Some(r);
                 }
@@ -731,26 +876,36 @@ pub fn draw(
             let shown = fmt_number(units.to_display(Quantity::Length, size));
             match editor.auto_size {
                 Some(a) => format!(
-                    "Element size {shown} {u}  (Auto: {}{} {u})",
+                    "Element size {shown} {u}{}  (Auto: {}{} {u})",
+                    if editor.auto_each.len() > 1 {
+                        " in all parts"
+                    } else {
+                        ""
+                    },
                     if editor.auto_is_approximate {
                         "about "
                     } else {
                         ""
                     },
-                    fmt_number(units.to_display(Quantity::Length, a))
+                    editor.auto_text(units, a)
                 ),
                 None => format!("Element size {shown} {u}"),
             }
         }
         Ok(MeshSize::Auto) => match editor.auto_size {
             Some(a) => format!(
-                "Element size Auto  ({}{} {u})",
+                "Element size Auto  ({}{} {u}{})",
                 if editor.auto_is_approximate {
                     "about "
                 } else {
                     ""
                 },
-                fmt_number(units.to_display(Quantity::Length, a))
+                editor.auto_text(units, a),
+                if editor.auto_each.len() > 1 {
+                    ", each part its own"
+                } else {
+                    ""
+                }
             ),
             None => "Element size Auto".to_owned(),
         },
@@ -837,7 +992,12 @@ fn draw_local_sizes(editor: &mut MeshEditor, project: &Project, ui: &mut Ui, uni
     ui.label(RichText::new("Local sizes").strong());
     let mut delete = None;
     for i in 0..editor.drafts.len() {
-        let label = editor.drafts[i].label(units, editor.two_d);
+        let mut label = editor.drafts[i].label(units, editor.two_d);
+        if project.parts.len() > 1
+            && let Some(part) = editor.drafts[i].part
+        {
+            label = format!("{label} on {}", project.part_name(part));
+        }
         let size = fmt_number(units.to_display(Quantity::Length, editor.drafts[i].size));
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
@@ -886,7 +1046,7 @@ fn draw_local_sizes(editor: &mut MeshEditor, project: &Project, ui: &mut Ui, uni
     };
     ui.add_space(6.0);
     ui.label(RichText::new(format!("Selected: local size {}", i + 1)).strong());
-    let part = editor.part;
+    let part = editor.pick_part();
     let section = editor.section;
     let two_d = editor.two_d;
     let draft = &mut editor.drafts[i];
@@ -1193,6 +1353,7 @@ mod tests {
     #[test]
     fn labels_are_plain_and_follow_the_study_kind() {
         let ball = Draft {
+            part: None,
             region: DraftRegion::Ball {
                 centre: [40.0, 0.0, 10.0],
                 radius: 8.0,
@@ -1203,6 +1364,7 @@ mod tests {
         assert_eq!(ball.label(MM, false), "Ball at (40, 0, 10) r 8 mm");
         assert!(ball.label(MM, true).starts_with("Circle at"));
         let boxed = Draft {
+            part: None,
             region: DraftRegion::Box {
                 min: [0.0; 3],
                 max: [20.0, 30.0, 10.0],

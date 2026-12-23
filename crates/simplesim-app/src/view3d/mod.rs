@@ -19,6 +19,7 @@
 //!   [`ViewEvent::NodeProbe`] pick a node under the cursor.
 
 pub mod animation;
+pub mod assembly;
 pub mod camera;
 pub mod colormap;
 pub mod dead_zone;
@@ -30,6 +31,7 @@ pub mod iso;
 pub mod parts;
 pub mod preview;
 pub mod render;
+pub mod round_edges;
 pub mod scene;
 pub mod section2d;
 pub mod slice;
@@ -44,6 +46,7 @@ use std::collections::BTreeSet;
 use glam::Vec3;
 use simplesim_core::{FaceId, PartId};
 
+pub use assembly::{AssemblyScene, PartsView, ScenePart};
 pub use camera::{Camera, StandardView};
 pub use colormap::ColorMap;
 pub use parts::{DrawnFrom, PartDisplays, PartState, shown_part};
@@ -89,6 +92,13 @@ pub enum ViewEvent {
         pick: Option<simplesim_mesh::Pick>,
         /// True when Alt was held: an editor that picks faces hides the face instead.
         hide: bool,
+    },
+    /// A left click on a round edge drawn for the bolt editor.
+    EdgeOfPart {
+        /// The part.
+        part: PartId,
+        /// The edge.
+        edge: simplesim_core::PartEdgeId,
     },
     /// A left click on the results surface.
     NodeProbe {
@@ -146,6 +156,24 @@ pub struct ViewState {
     /// Faces hidden while picking (Alt-click). They are not drawn and cannot be picked
     /// until the editor closes. The app clears them.
     pub hidden_faces: BTreeSet<FaceId>,
+    /// Several parts drawn in place of the single one, when the study has several (or a
+    /// file's bodies are being chosen). The app sets it each frame.
+    pub assembly: Option<AssemblyScene>,
+    /// Which parts are hidden or see-through, and the exploded view. View only.
+    pub parts_view: PartsView,
+    /// With several parts: the part that `selected_faces`, `hidden_faces` and `preview`
+    /// belong to (face numbers are only unique inside a part).
+    pub face_part: Option<PartId>,
+    /// With several parts: the part under the cursor in the last frame.
+    pub hover_part: Option<PartId>,
+    /// With several parts: the part a right click landed on.
+    pub menu_part: Option<PartId>,
+    /// A part selected as a whole (tree row, "part not held" message).
+    pub lit_part: Option<PartId>,
+    /// Selected faces of parts other than `face_part`.
+    pub extra_selected: BTreeSet<(PartId, FaceId)>,
+    /// Round edges drawn for picking (the bolt editor).
+    pub round_edges: Option<round_edges::RoundEdges>,
     /// What the Measure tool draws over the view (edges, corners, picks), while it is open.
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
@@ -195,7 +223,7 @@ impl ViewState {
     /// alone (the AI may never move it).
     pub fn fingerprint(&self) -> String {
         format!(
-            "{:?}|{}|{}|{}|{:?}|{}|{:?}|{}|{:?}|{}",
+            "{:?}|{}|{}|{}|{:?}|{}|{:?}|{}|{:?}|{}|{:?}",
             self.camera,
             self.show_symbols,
             self.show_deformed,
@@ -206,6 +234,7 @@ impl ViewState {
             self.iso_open,
             self.iso,
             self.flat,
+            self.parts_view,
         )
     }
 
@@ -233,6 +262,14 @@ impl ViewState {
             hover_face: None,
             menu_face: None,
             hidden_faces: BTreeSet::new(),
+            assembly: None,
+            parts_view: PartsView::default(),
+            face_part: None,
+            hover_part: None,
+            menu_part: None,
+            lit_part: None,
+            extra_selected: BTreeSet::new(),
+            round_edges: None,
             measure: None,
             results: None,
             results_rev: 0,
@@ -448,6 +485,16 @@ impl ViewState {
         }
     }
 
+    /// Hides one face of `part` while picking (Alt-click). Face numbers are only unique
+    /// inside a part, so faces hidden on another part come back.
+    pub fn hide_face(&mut self, part: PartId, face: FaceId) {
+        if self.face_part != Some(part) {
+            self.hidden_faces.clear();
+            self.face_part = Some(part);
+        }
+        self.hidden_faces.insert(face);
+    }
+
     /// The section plane, while the section view is on.
     pub fn section_plane(&self) -> Option<SectionPlane> {
         self.section_on.then_some(self.section)
@@ -539,6 +586,14 @@ impl ViewState {
         self.hover_face = None;
         self.hidden_faces.clear();
         self.menu_face = None;
+        self.assembly = None;
+        self.parts_view = PartsView::default();
+        self.face_part = None;
+        self.hover_part = None;
+        self.menu_part = None;
+        self.lit_part = None;
+        self.extra_selected.clear();
+        self.round_edges = None;
         self.measure = None;
         self.iso = iso::IsoState::default();
         self.iso_open = false;

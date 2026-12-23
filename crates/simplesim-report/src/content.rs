@@ -244,7 +244,16 @@ fn tidy(v: [f64; 3]) -> [f64; 3] {
     v.map(|c| if c.abs() <= 1e-9 * scale { 0.0 } else { c })
 }
 
-fn target_text(project: &Project, target: &Target) -> String {
+/// What a fixture or load acts on. With several parts (`name_part`) the part of the faces
+/// or edges is named: the count alone does not say which.
+fn target_text(project: &Project, target: &Target, name_part: bool) -> String {
+    let text = target_words(project, target);
+    (project.target_part(target).filter(|_| name_part))
+        .and_then(|id| project.part(id))
+        .map_or(text.clone(), |p| format!("{text} on {}", p.name))
+}
+
+fn target_words(project: &Project, target: &Target) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -278,7 +287,7 @@ fn movement_text(label: &str, m: &Movement, unit: &str) -> String {
     }
 }
 
-fn fixture_row(project: &Project, f: &Fixture) -> Vec<String> {
+fn fixture_row(project: &Project, f: &Fixture, name_part: bool) -> Vec<String> {
     let units = project.display_units;
     let len = |v: f64| {
         format!(
@@ -320,7 +329,8 @@ fn fixture_row(project: &Project, f: &Fixture) -> Vec<String> {
     if f.suppressed {
         name.push_str(" (switched off)");
     }
-    vec![name, kind.into(), target_text(project, &f.target), detail]
+    let on = target_text(project, &f.target, name_part);
+    vec![name, kind.into(), on, detail]
 }
 
 fn magnitude_text(m: &Magnitude) -> String {
@@ -330,7 +340,7 @@ fn magnitude_text(m: &Magnitude) -> String {
     }
 }
 
-fn load_row(project: &Project, l: &Load) -> Vec<String> {
+fn load_row(project: &Project, l: &Load, name_part: bool) -> Vec<String> {
     let units = project.display_units;
     let force = |n: f64| {
         format!(
@@ -421,7 +431,8 @@ fn load_row(project: &Project, l: &Load) -> Vec<String> {
     if l.suppressed {
         name.push_str(" (switched off)");
     }
-    vec![name, kind.into(), target_text(project, &l.target), detail]
+    let on = target_text(project, &l.target, name_part);
+    vec![name, kind.into(), on, detail]
 }
 
 fn material_pairs(project: &Project, m: &Material) -> Vec<(String, String)> {
@@ -723,7 +734,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
         ),
         ("Units shown".to_owned(), units_text(project)),
     ];
-    if let Some(part) = part {
+    let several = crate::assembly::applies(study);
+    if several && study.is_assembly() {
+        pairs.push(("Parts".to_owned(), study.parts().len().to_string()));
+    } else if let Some(part) = part {
         pairs.push(("Part".to_owned(), part.name.clone()));
         pairs.push(("CAD file".to_owned(), part.step.file_name.clone()));
     } else {
@@ -733,7 +747,11 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     if let Some(picture) = &input.pictures.part {
         blocks.push(picture_block(
             picture,
-            "The part".into(),
+            if study.is_assembly() {
+                "The parts".into()
+            } else {
+                "The part".into()
+            },
             PictureSize::Small,
         ));
     }
@@ -743,10 +761,24 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             .and_then(|c| c.material)
             .and_then(|id| project.material(id)),
     };
-    blocks.push(Block::SubHeading("Material".into()));
-    match material {
-        Some(m) => blocks.push(Block::Pairs(material_pairs(project, m))),
-        None => blocks.push(Block::Text("No material is chosen.".into())),
+    if several {
+        blocks.extend(crate::assembly::set_up(project, study, input.results));
+    }
+    if study.is_assembly() {
+        let used = crate::assembly::materials(project, study);
+        blocks.push(Block::SubHeading("Materials".into()));
+        if used.is_empty() {
+            blocks.push(Block::Text("No material is chosen.".into()));
+        }
+        for m in used {
+            blocks.push(Block::Pairs(material_pairs(project, m)));
+        }
+    } else {
+        blocks.push(Block::SubHeading("Material".into()));
+        match material {
+            Some(m) => blocks.push(Block::Pairs(material_pairs(project, m))),
+            None => blocks.push(Block::Text("No material is chosen.".into())),
+        }
     }
     let columns = vec![
         Column::text("Name", 3.0),
@@ -764,7 +796,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     } else {
         blocks.push(Block::Table {
             columns: columns.clone(),
-            rows: fixtures.iter().map(|f| fixture_row(project, f)).collect(),
+            rows: (fixtures.iter())
+                .map(|f| fixture_row(project, f, study.is_assembly()))
+                .collect(),
         });
         for f in fixtures {
             if let Some((_, picture)) = input.pictures.fixtures.iter().find(|(id, _)| *id == f.id) {
@@ -786,7 +820,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     } else {
         blocks.push(Block::Table {
             columns,
-            rows: loads.iter().map(|l| load_row(project, l)).collect(),
+            rows: (loads.iter())
+                .map(|l| load_row(project, l, study.is_assembly()))
+                .collect(),
         });
         for l in loads {
             if let Some((_, picture)) = input.pictures.loads.iter().find(|(id, _)| *id == l.id) {
@@ -995,6 +1031,8 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 blocks.push(Block::SubHeading("Not included".into()));
                 blocks.push(Block::Bullets(left_out));
             }
+
+            blocks.extend(crate::assembly::results(project, results));
 
             // 4. Solve checks.
             blocks.push(Block::Heading("Solve checks".into()));

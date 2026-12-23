@@ -8,6 +8,7 @@ use egui_wgpu::wgpu;
 use glam::{Vec2, Vec3};
 use simplesim_core::{FaceId, PartId};
 
+use super::assembly::{Marks, SceneSignature};
 use super::preview::LoadPreview;
 use super::render::{ContourParams, Renderer, Uniforms};
 use super::scene::{
@@ -47,6 +48,17 @@ struct SceneKey {
     deformed: bool,
     scale_bits: u64,
     preview: Option<LoadPreview>,
+    /// The parts and marks of a scene with several parts.
+    assembly: Option<AssemblyKey>,
+}
+
+#[derive(PartialEq)]
+struct AssemblyKey {
+    parts: SceneSignature,
+    face_part: Option<PartId>,
+    hover_part: Option<PartId>,
+    lit_part: Option<PartId>,
+    extra: BTreeSet<(PartId, FaceId)>,
 }
 
 /// The section plane as last cut into the results surface (axis, flip, offset bits).
@@ -68,6 +80,9 @@ pub struct GpuScene {
     /// How many times the cut face was made.
     pub(crate) cap_builds: u32,
     shown_part: Option<PartId>,
+    /// The parts of the last scene with several parts, so that going between one and
+    /// several parts does not turn the view.
+    scene_parts: Vec<PartId>,
     /// Bounding box of what is drawn (mm), for the range of the section slider.
     pub(crate) bounds: Option<(Vec3, Vec3)>,
 }
@@ -93,12 +108,20 @@ impl ViewState {
     ) -> Uniforms {
         // A different part: look at it from the isometric view.
         let shown = input.part.map(|(id, _)| id);
-        if shown.is_some() && shown != self.gpu.shown_part {
-            self.stop_glide();
-            self.camera.set_view(StandardView::Isometric);
-            self.zoom_to_fit();
+        let known = shown.is_some_and(|id| self.gpu.scene_parts.contains(&id));
+        if shown.is_some() && shown != self.gpu.shown_part && !known {
+            // Another assembly (or one more part) keeps the direction of view.
+            if self.assembly.is_none() || self.gpu.shown_part.is_none() {
+                self.stop_glide();
+                self.camera.set_view(StandardView::Isometric);
+                self.zoom_to_fit();
+            }
         }
-        if shown.is_some() || input.part.is_none() {
+        if let Some(scene) = &self.assembly {
+            self.gpu.scene_parts.clone_from(&scene.all);
+        }
+        let keep = input.part.is_none() && self.assembly.is_some();
+        if !keep && (shown.is_some() || input.part.is_none()) {
             self.gpu.shown_part = shown;
         }
         self.apply_view_request();
@@ -117,6 +140,13 @@ impl ViewState {
             deformed: self.drawn_scale().is_some(),
             scale_bits: self.drawn_scale().unwrap_or(0.0).to_bits(),
             preview: self.preview.clone(),
+            assembly: self.assembly.as_ref().map(|a| AssemblyKey {
+                parts: a.signature(),
+                face_part: self.face_part,
+                hover_part: self.hover_part,
+                lit_part: self.lit_part,
+                extra: self.extra_selected.clone(),
+            }),
         };
         let cut_key: CutKey = self
             .results
@@ -154,7 +184,27 @@ impl ViewState {
                 self.gpu.cut_key = None;
                 tris = Vec::new();
                 self.gpu.bounds = input.part.and_then(|(_, p)| p.bounding_box());
-                if let Some((_, part)) = input.part {
+                if let Some(scene) = &self.assembly {
+                    self.gpu.bounds = scene.bounds();
+                    tris = scene.vertices(&Marks {
+                        face_part: self.face_part,
+                        hover: self.hover_part.zip(self.hover_face),
+                        selected: &self.selected_faces,
+                        extra: &self.extra_selected,
+                        hidden_faces: &self.hidden_faces,
+                        lit: self.lit_part,
+                        preview: self.preview.as_ref(),
+                    });
+                    if plan.fill_only_marked {
+                        tris = wireframe_fill(&tris);
+                    }
+                    if self.show_symbols {
+                        tris.extend(symbol_vertices(input.symbols, scene.symbol_size()));
+                    }
+                    if plan.cad_edges {
+                        lines = scene.edge_vertices();
+                    }
+                } else if let Some((_, part)) = input.part {
                     let selected = &self.selected_faces;
                     let hover = self.hover_face;
                     let preview = self.preview.as_ref();
@@ -210,8 +260,10 @@ impl ViewState {
         let bounds = match (&self.gpu.results_surface, input.part) {
             _ if !self.fit_requested() => None,
             (Some(s), _) => s.bounds(),
-            (None, Some((_, p))) => Some((p.center, p.radius)),
-            (None, None) => None,
+            (None, part) => match &self.assembly {
+                Some(scene) => scene.sphere(),
+                None => part.map(|(_, p)| (p.center, p.radius)),
+            },
         };
         self.update_camera(bounds, aspect);
 
@@ -346,11 +398,34 @@ pub fn show(
     let mut hover = None;
     let mut picked = None;
     let mut measure_pick = None;
+    // The part the pick is on; with one part, that part.
+    let mut picked_part = input.part.map(|(id, _)| id);
+    let mut hover_part = None;
     if view.results.is_none()
-        && let (Some((o, d)), Some((_, part))) = (ray, input.part)
+        && let Some((o, d)) = ray
     {
-        picked = part.pick_filtered(o, d, view.section_plane().as_ref(), &view.hidden_faces);
+        let plane = view.section_plane();
+        if let Some(scene) = &view.assembly {
+            let hit = scene.pick(o, d, plane.as_ref(), view.face_part, &view.hidden_faces);
+            if let Some((part, hit, face)) = hit {
+                picked_part = Some(part);
+                hover_part = Some(part);
+                picked = Some((hit, face));
+            }
+        } else if let Some((_, part)) = input.part {
+            picked = part.pick_filtered(o, d, plane.as_ref(), &view.hidden_faces);
+        }
         hover = picked.map(|(_, f)| f);
+    }
+    // The edges and corners drawn for picking belong to one part (the parts are not moved
+    // apart while they are drawn, see `parts_scene`).
+    let overlay_part = view.measure.as_ref().and_then(|o| o.part);
+    let mut other_part = false;
+    if view.assembly.is_some() && view.measure.is_some() {
+        other_part = hover_part.is_some() && hover_part != overlay_part;
+        if !other_part {
+            picked_part = overlay_part.or(view.face_part);
+        }
     }
     if let Some(overlay) = view.measure.as_mut() {
         // The Measure tool also picks edges and corners.
@@ -369,14 +444,46 @@ pub fn show(
             }
             _ => None,
         };
+        // A face of another part is not one of these: it is reported as a face click,
+        // so that the tool can change to that part or say why not.
+        if other_part && matches!(measure_pick, Some(simplesim_mesh::Pick::Face(_))) {
+            measure_pick = None;
+        } else if other_part && measure_pick.is_some() {
+            // An edge or corner of the overlay's part in front of another part.
+            other_part = false;
+            picked_part = overlay_part;
+            hover_part = overlay_part;
+        }
         overlay.hover = measure_pick;
-        hover = match measure_pick {
-            Some(simplesim_mesh::Pick::Face(f)) => Some(f),
-            _ => None,
-        };
+        if !other_part {
+            hover = match measure_pick {
+                Some(simplesim_mesh::Pick::Face(f)) => Some(f),
+                _ => None,
+            };
+        }
     }
-    if hover != view.hover_face {
+    let mut edge_hit = None;
+    if view.results.is_none()
+        && let Some(edges) = view.round_edges.as_mut()
+    {
+        let proj = crate::measure::overlay::Projector::new(&view.camera, rect, aspect);
+        let pointer = response.hover_pos().filter(|_| !response.dragged());
+        let surface = ray.and_then(|(o, d)| {
+            let (hit, _) = picked?;
+            proj.project(o + d * hit.dist).map(|x| x.1)
+        });
+        edges.hover = pointer.and_then(|p| edges.pick(&proj, p, surface));
+        edge_hit = edges
+            .hover
+            .map(|i| (edges.items[i].part, edges.items[i].edge));
+        if edge_hit.is_some() {
+            hover = None;
+            hover_part = None;
+        }
+    }
+    if hover != view.hover_face || hover_part != view.hover_part {
         view.hover_face = hover;
+        view.hover_part = hover_part;
         ui.ctx().request_repaint();
     }
     if response.clicked_by(PointerButton::Secondary) {
@@ -385,6 +492,7 @@ pub fn show(
         } else {
             None
         };
+        view.menu_part = view.menu_face.and(view.hover_part);
         ui.ctx().request_repaint();
     }
     // A left press that became a drag (more than the dead zone) never picks.
@@ -401,15 +509,18 @@ pub fn show(
                     value: hit.value,
                 });
             }
-        } else if let Some((part, _)) = input.part
+        } else if let Some((part, edge)) = edge_hit {
+            view.push_event(ViewEvent::EdgeOfPart { part, edge });
+        } else if let Some(part) = picked_part
             && view.measure.is_some()
+            && !other_part
         {
             view.push_event(ViewEvent::MeasureClick {
                 part,
                 pick: measure_pick,
                 hide,
             });
-        } else if let Some((part, _)) = input.part {
+        } else if let Some(part) = picked_part {
             view.push_event(ViewEvent::FaceClick {
                 part,
                 face: picked.map(|(_, f)| f),
@@ -471,12 +582,19 @@ pub fn show(
             rect,
             aspect,
             input.symbols,
-            part.radius,
+            view.assembly
+                .as_ref()
+                .map_or(part.radius, |a| a.symbol_size()),
             input.dark,
         );
     }
     if let Some(overlay) = &view.measure {
         crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
+    }
+    if let Some(edges) = &view.round_edges
+        && view.results.is_none()
+    {
+        edges.draw(&painter, &view.camera, rect, aspect);
     }
     draw_triad(&painter, rect, view);
     if let Some(note) = view.style_note {

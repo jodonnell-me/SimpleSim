@@ -314,6 +314,11 @@ impl SimpleSimApp {
         if self.run.is_running() {
             return;
         }
+        // The queue waits for the joints: `auto_frame` comes back to it.
+        if !self.auto.queue.is_empty() && crate::joint_search::waiting(self) {
+            self.status_note = "Still finding joints. The studies run when that is done.".into();
+            return;
+        }
         while let Some(study) = self.auto.queue.take_next() {
             match self.run.start(self.doc.project(), study) {
                 Ok(()) => {
@@ -340,9 +345,12 @@ impl SimpleSimApp {
                 self.start_next_queued();
             }
             Some(RunEnd::Stopped) => self.auto.queue.clear(),
+            // Studies left waiting for the joints.
+            None if !self.auto.queue.is_empty() => self.start_next_queued(),
             None => {}
         }
 
+        let searching = crate::joint_search::waiting(self);
         let project = self.doc.project();
         let active = self.doc.active_study().map(|s| s.id);
         let hash = active.and_then(|id| study_inputs_hash(project, id));
@@ -357,7 +365,8 @@ impl SimpleSimApp {
                 hash: &s.results.inputs_hash,
                 took: s.took,
             }),
-            running: self.run.running_study(),
+            // No run starts by itself while the joints are being found: it waits.
+            running: (self.run.running_study()).or_else(|| active.filter(|_| searching)),
         };
         let decision = self.auto.logic.update(&frame);
         match decision {

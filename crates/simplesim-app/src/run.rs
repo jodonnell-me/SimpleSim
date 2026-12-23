@@ -230,6 +230,10 @@ impl SimpleSimApp {
             self.error = Some(crate::design::BUSY.into());
             return;
         }
+        if crate::joint_search::waiting(self) {
+            self.status_note = "Still finding joints. Run again when that is done.".into();
+            return;
+        }
         match self.run.start(self.doc.project(), study) {
             Ok(()) => self.status_note = "Running the study".into(),
             Err(message) => self.error = Some(message),
@@ -386,8 +390,13 @@ impl SimpleSimApp {
         for event in self.view.take_events() {
             match event {
                 crate::view3d::ViewEvent::NodeProbe { node, point, value } => {
-                    // A diagram asking for a point takes the click.
-                    if !crate::diagram::take_pick(self, point) {
+                    // A diagram asking for a point takes the click. The exploded view and
+                    // the deformed shape move what is drawn: the point is the node's own.
+                    let at = (self.results.results())
+                        .and_then(|r| r.mesh.nodes.get(node))
+                        .copied()
+                        .unwrap_or(point);
+                    if !crate::diagram::take_pick(self, at) {
                         self.results.set_probe(node, point, value);
                     }
                 }
@@ -396,7 +405,9 @@ impl SimpleSimApp {
         }
 
         let color_map = self.settings.color_map;
-        let hidden = crate::editors::is_open(self) || self.measure.open;
+        let hidden = crate::editors::is_open(self)
+            || self.measure.open
+            || self.setup.choose_bodies.is_some();
         self.results
             .sync(self.doc.project(), &mut self.view, color_map, hidden);
     }

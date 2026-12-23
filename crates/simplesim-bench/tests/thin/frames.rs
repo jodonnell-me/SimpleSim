@@ -407,3 +407,48 @@ fn a_space_frame_of_channels() {
         1e-9,
     );
 }
+
+/// Long lines of beams and very slender bars are not taken for mechanisms, and a frame without a
+/// hinge is never told that its hinges let it fold (found in the review of #365). The solution is
+/// refined, so that the check of the solver holds: 1e-6 of the loads.
+#[test]
+fn very_slender_frames_are_solved() {
+    let line = |n: u32, hinge: Option<u32>| {
+        let m = Model::new();
+        let s = m.section("Bar", SectionShape::RoundBar { diameter: 30.0 });
+        let at: Vec<Point> = (0..=n).map(|i| [100.0 * f64::from(i), 0.0, 0.0]).collect();
+        let beams = (1..=n).map(|i| Beam {
+            hinge_b: hinge == Some(i),
+            ..beam(i, i, i + 1, s)
+        });
+        let f = m.frame("Line", &at, beams.collect());
+        m.fix(points(f, &[1, n + 1]), FixtureKind::Fixed);
+        m.force(points(f, &[n / 2 + 1]), [0.0, 0.0, -1.0]);
+        let r = m.try_run().unwrap();
+        solved(&r);
+        r
+    };
+    let r = line(1200, None);
+    let (l, i) = (
+        120_000.0_f64,
+        std::f64::consts::PI * 30.0_f64.powi(4) / 64.0,
+    );
+    // Fixed at both ends, F in the middle: F L³/(192 E I).
+    let middle = r.displacement[nearest(&r, [60_000.0, 0.0, 0.0])][2];
+    near("1200 beams", middle, -l.powi(3) / (192.0 * E * i), 0.01);
+    line(600, Some(300));
+    let m = Model::new();
+    let s = m.section("Wire", SectionShape::RoundBar { diameter: 1.0 });
+    let f = m.frame("Wire", &[[0.0; 3], [6e5, 0.0, 8e5]], vec![beam(1, 1, 2, s)]);
+    m.fix(points(f, &[1, 2]), FixtureKind::Fixed);
+    // Along itself: across, its own weight would move it by far more than its length.
+    m.force(
+        Target::Beams {
+            frame: f,
+            beams: vec![BeamId(1)],
+        },
+        [0.6, 0.0, 0.8],
+    );
+    let r = m.try_run().unwrap();
+    solved(&r);
+}

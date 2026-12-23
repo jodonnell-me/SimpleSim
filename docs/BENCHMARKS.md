@@ -482,6 +482,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Two arms of a channel section in space: torque, bending, stress | statics about the shear centre | round-off | 1e-6 % |
    | Every load on beams and points against its total force and moment | statics | 1e-13 of it | 1e-8 |
    | Channel 700 mm long held at one end, 500 N across: estimate of held warping | 11.5 MPa, worked out apart | −0.4 % | 1 % |
+   | The same with two points 0.05 mm off the line; a thin channel, straight, as an arc of 0.5° and of 60° | the straight one; one warning each | 0.4; 0.1 % | 0.5; 1 % |
+   | 1200 beams in a line, fixed at both ends, F in the middle | F L³/(192 E I) | −0.0001 % | 0.01 % |
+   | Very slender or thin: that line, a wire Ø1 × 10⁶, a strip 200 × 50 × 0.01: accuracy of the solution; balance of forces | the limits of the solve checks | 7e-7; 1e-9 | 1e-6 |
 
    *Side by side.* A block, a plate and an arm in one study give what each gives alone: movements to
    3e-12, von Mises stress to 5e-12. Bonded solids beside a frame give what they give without it.

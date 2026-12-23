@@ -1701,27 +1701,24 @@ impl Assembled {
         checks::relative_residual(r_norm, b_norm)
     }
 
-    /// [`Assembled::residual`] when turning nodes make the units mixed: the equations of turning
-    /// node `turning_from + i` are divided by the length `arms[i]`, so that a moment counts as a
-    /// force on that arm.
-    pub fn residual_with_turns(
+    /// The size of a list of forces and moments, one per equation. Turning nodes make the units mixed,
+    /// so the equations of turning node `turning_from + i` are divided by the length `arms[i]`: a
+    /// moment counts as a force on that arm.
+    pub fn size_with_turns(
         &self,
-        x: &[f64],
-        rhs: &[f64],
         turning_from: usize,
         arms: &[f64],
-    ) -> f64 {
+    ) -> impl Fn(&[f64]) -> f64 + use<> {
         let mut scale = vec![1.0; self.k.n];
         for (i, arm) in arms.iter().enumerate() {
             for e in self.eq[3 * (turning_from + i)..][..3].iter().flatten() {
                 scale[*e] = 1.0 / arm;
             }
         }
-        let size = |v: &mut dyn Iterator<Item = f64>| v.map(|a| a * a).sum::<f64>().sqrt();
-        let kx = self.k.mul_vec(x);
-        let r = size(&mut (0..x.len()).map(|i| scale[i] * (kx[i] - rhs[i])));
-        let b = size(&mut (0..x.len()).map(|i| scale[i] * rhs[i]));
-        checks::relative_residual(r, b)
+        move |v| {
+            let sum = v.iter().zip(&scale).map(|(v, s)| (v * s) * (v * s));
+            sum.sum::<f64>().sqrt()
+        }
     }
 
     /// The movement x that K resists least, if that is with less than `limit` of its own diagonal:

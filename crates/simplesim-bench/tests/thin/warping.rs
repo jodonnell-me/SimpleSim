@@ -176,3 +176,75 @@ fn an_inside_corner_counts_under_twist() {
     let s = beam_of(&r, 1).highest_stress;
     assert!(!s.in_corner && (s.von_mises - s.along.abs()).abs() < 1e-6 * s.von_mises);
 }
+
+/// A member that is not quite straight, or curved, is one member: one warning, with its whole length,
+/// and its bends are not places that hold the warping (found in the review of #365).
+#[test]
+fn bends_do_not_cut_a_member() {
+    let arm = |shape: SectionShape, at: &[Point], load: &dyn Fn(&Model, Target)| {
+        let m = Model::new();
+        let s = m.section("Section", shape);
+        let n = at.len() as u32;
+        let f = m.frame("Arm", at, (1..n).map(|i| beam(i, i, i + 1, s)).collect());
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        load(&m, points(f, &[n]));
+        m.run()
+    };
+    let one = |r: &RunResults| -> StressWarning {
+        let [w] = warnings(r) else {
+            panic!("{:#?}", warnings(r));
+        };
+        println!("{}", w.text);
+        w.clone()
+    };
+    let down = |m: &Model, t: Target| {
+        m.force(t, [0.0, 0.0, -500.0]);
+    };
+    let straight = one(&arm(CHANNEL, &[[0.0; 3], [700.0, 0.0, 0.0]], &down));
+    let off = [
+        [0.0; 3],
+        [250.0, 0.05, 0.0],
+        [450.0, 0.0, 0.05],
+        [700.0, 0.0, 0.0],
+    ];
+    let bent = one(&arm(CHANNEL, &off, &down));
+    // The load is 0.05 mm beside the old line, which adds 0.4 % of torque.
+    near(
+        "two points 0.05 off the line",
+        bent.extra,
+        straight.extra,
+        0.5,
+    );
+    assert_eq!((held_at(&bent), bent.beams.len()), (vec![1], 3));
+    assert!(bent.in_simple_mode() && !bent.text.contains("rough"));
+    // A thin channel, 1500 long, twisted at its end; as an arc of 0.5° and of 60° in 12 pieces.
+    let thin_one = SectionShape::Channel {
+        height: 100.0,
+        width: 50.0,
+        web: 3.0,
+        flange: 3.0,
+    };
+    let arc = |degrees: f64| -> Vec<Point> {
+        let whole = degrees.to_radians();
+        let radius = 1500.0 / whole;
+        (0..=12)
+            .map(|i| whole * f64::from(i) / 12.0)
+            .map(|a| [radius * a.sin(), radius * (1.0 - a.cos()), 0.0])
+            .collect()
+    };
+    let twist = |m: &Model, t: Target| {
+        m.load(t, torque(20_000.0, [0.0; 3], [1.0, 0.0, 0.0]));
+    };
+    let ends = [[0.0; 3], [1500.0, 0.0, 0.0]];
+    let straight = one(&arm(thin_one, &ends, &twist));
+    let slight = one(&arm(thin_one, &arc(0.5), &twist));
+    near("an arc of 0.5°", slight.extra, straight.extra, 0.1);
+    assert_eq!((held_at(&slight), slight.beams.len()), (vec![1], 12));
+    let curved = one(&arm(thin_one, &arc(60.0), &twist));
+    // The whole torque arrives at the held end, where the beam runs along X.
+    near("an arc of 60°", curved.extra, straight.extra, 1.0);
+    assert!(!curved.text.contains("rough"));
+    // R = 573, less than 10 heights.
+    let tight = one(&arm(thin_one, &arc(150.0), &twist));
+    assert!(tight.text.contains("strongly curved"));
+}

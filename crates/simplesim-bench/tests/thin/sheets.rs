@@ -596,3 +596,23 @@ fn draft_elements() {
         6.0,
     );
 }
+
+/// A very thin strip, held at one end and pushed at the other. Its solution is refined, so that the
+/// check of the solver holds (found in the review of #364).
+#[test]
+fn a_very_thin_strip_is_solved_exactly() {
+    if !gmsh() {
+        return;
+    }
+    let (l, b, t) = (200.0, 50.0, 0.01);
+    let m = Model::new();
+    let p = m.surface("Strip", &format!("Rectangle(1) = {{0,0,0, {l},{b}}};"), t);
+    m.fix(m.edges(p, |x| x[0].abs() < 1e-6), FixtureKind::Fixed);
+    m.force(m.edges(p, |x| (x[0] - l).abs() < 1e-6), [0.0, 0.0, 1e-6]);
+    let r = m.try_run().unwrap();
+    solved(&r);
+    // Between a beam (free to curve across) and a wide plate.
+    let w = 1e-6 * l.powi(3) / (3.0 * E * b * t * t * t / 12.0);
+    let tip = r.displacement[nearest(&r, [l, b / 2.0, 0.0])][2];
+    assert!(tip < w && tip > (1.0 - NU * NU) * w, "{tip} against {w}");
+}

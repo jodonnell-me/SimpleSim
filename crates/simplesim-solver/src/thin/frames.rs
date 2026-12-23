@@ -577,24 +577,64 @@ impl<'a> Thin<'a> {
         Ok(())
     }
 
+    /// Every beam of a frame as one element, with the places of its ends.
+    fn whole_beams(
+        &self,
+        frame: &Frame,
+        place: &BTreeMap<usize, usize>,
+    ) -> Result<Vec<([usize; 2], Beam)>, SolveError> {
+        let mut out = Vec::new();
+        for b in &frame.frame.beams {
+            let section = (self.rods[frame.rods.clone()].iter())
+                .find(|r| r.id == b.id)
+                .map(|r| frame.sections[r.section].values.for_beam());
+            let node = |p: &BeamPointId| frame.mesh.points.get(p).copied();
+            let (Some(section), Some([_, y, _]), Some(m), Some(n)) =
+                (section, frame.frame.axes(b), node(&b.a), node(&b.b))
+            else {
+                continue;
+            };
+            let ends = [m, n].map(|n| self.points[n]);
+            let hinges = [b.hinge_a, b.hinge_b];
+            let beam = Beam::general(ends, y.to_array(), &section, &frame.elastic, hinges)
+                .map_err(|e| {
+                    SolveError::NotSupported(format!(
+                        "Frame '{}', beam {}: {e}",
+                        frame.frame.name, b.id.0
+                    ))
+                })?;
+            if let (Some(a), Some(c)) = (place.get(&m), place.get(&n)) {
+                out.push(([*a, *c], beam));
+            }
+        }
+        Ok(out)
+    }
+
     /// Looks for a movement that a frame does not resist, with the fixtures `held` (by the nodes of
-    /// the mesh and the turning nodes): hinges can let a frame fold although it is held.
+    /// the mesh and the turning nodes): hinges can let a frame fold although it is held. Without a
+    /// hinge every beam passes on all forces and moments, so a frame that is held as a whole
+    /// cannot move at all, and nothing is looked for.
     ///
     /// It is the movement x with the smallest λ in K x = λ D x, D the diagonal of K, found by
     /// inverse iteration, x ← (K + σD)⁻¹ D x. Without the shift σ the matrix could not be
-    /// factorised. λ is the resistance against that of the parts of the frame by themselves.
+    /// factorised. λ is the resistance against that of the parts of the frame by themselves. Every
+    /// beam is one element here, which is exact: in a line of n beams the least λ goes with
+    /// 1/n⁴, and the pieces that the results have would bring it down to the round-off.
     pub fn check_mechanisms(
         &self,
         held: &[Option<NodeFrame>],
         control: &RunControl,
     ) -> Result<(), SolveError> {
         for frame in &self.frames {
-            let nodes: Vec<usize> = frame.mesh.nodes.clone().collect();
+            if !frame.frame.beams.iter().any(|b| b.hinge_a || b.hinge_b) {
+                continue;
+            }
+            let nodes: Vec<usize> = frame.mesh.points.values().copied().collect();
             let own = self.group(&nodes);
-            let first = nodes.first().copied().unwrap_or(0);
-            let local = OwnRods {
-                rods: &self.rods[frame.rods.clone()],
-                first,
+            let place: BTreeMap<usize, usize> =
+                nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+            let local = WholeBeams {
+                beams: self.whole_beams(frame, &place)?,
             };
             let positions: Vec<Point> = nodes.iter().flat_map(|n| [self.points[*n]; 2]).collect();
             let frames: Vec<Option<NodeFrame>> = own.iter().map(|n| held[*n].clone()).collect();
@@ -630,7 +670,7 @@ impl<'a> Thin<'a> {
                     .map_or([1.0; 3], |(a, b)| crate::surface::sub(b, a)),
             );
             let size = |n: usize| {
-                let i = 6 * (n - first);
+                let i = 6 * place.get(&n).copied().unwrap_or(0);
                 let part = |i: usize| crate::surface::norm([u[i], u[i + 1], u[i + 2]]);
                 part(i).max(0.1 * far * part(i + 3))
             };
@@ -662,28 +702,29 @@ fn section_refused(section: &CrossSection, why: &SectionError) -> SolveError {
     SolveError::NotSupported(format!("Cross-section '{}': {why}", section.name))
 }
 
-/// The rods of one frame, whose nodes and turning nodes alternate.
-struct OwnRods<'r> {
-    rods: &'r [Rod],
-    first: usize,
+/// The beams of one frame as one element each, between the places of their points; places and their
+/// turning places alternate.
+struct WholeBeams {
+    beams: Vec<([usize; 2], Beam)>,
 }
 
-impl OwnRods<'_> {
-    fn group(&self, r: &Rod) -> Vec<usize> {
-        (r.nodes.iter())
-            .flat_map(|n| [2 * (n - self.first), 2 * (n - self.first) + 1])
-            .collect()
+impl WholeBeams {
+    fn group(ends: &[usize; 2]) -> Vec<usize> {
+        ends.iter().flat_map(|n| [2 * n, 2 * n + 1]).collect()
     }
 }
 
-impl MoreStiffness for OwnRods<'_> {
+impl MoreStiffness for WholeBeams {
     fn groups(&self) -> Vec<Vec<usize>> {
-        self.rods.iter().map(|r| self.group(r)).collect()
+        self.beams
+            .iter()
+            .map(|(ends, _)| Self::group(ends))
+            .collect()
     }
 
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
-        for r in self.rods {
-            each(&self.group(r), r.beam.stiffness().as_flattened())?;
+        for (ends, beam) in &self.beams {
+            each(&Self::group(ends), beam.stiffness().as_flattened())?;
         }
         Ok(())
     }

@@ -10,7 +10,7 @@ use crate::section_values::Highest;
 use crate::shell::{NodeResult, Shell, Side};
 use crate::solve::SolvedFields;
 use crate::surface::{add_scaled, dot, norm, sub};
-use simplesim_core::run::von_mises;
+use simplesim_core::run::{Point, von_mises};
 use simplesim_core::stress::Strengths;
 use simplesim_core::thin_results::*;
 use simplesim_core::units::Quantity;
@@ -23,6 +23,8 @@ const SMOOTH: f64 = 1.0;
 /// Largest cosine-angle (degrees) by which a curve of beams goes on from one to the next: curved
 /// CAD lines are cut into pieces of up to 7.5°.
 const GOES_ON: f64 = 15.0;
+/// A member whose radius is below this many times the height of its section is strongly curved.
+const STRONGLY_CURVED: f64 = 10.0;
 /// A stress that adds less than this share to the highest one is not worth a word.
 const NOT_WORTH: f64 = 0.01;
 
@@ -363,7 +365,7 @@ pub(crate) fn report(
         }
         out.warnings
             .extend(held_warping(project, thin, f, rods, u, &result));
-        for chain in chains(f.frame, GOES_ON, true) {
+        for chain in chains(f.frame, true, |_| false) {
             let length = chain
                 .iter()
                 .map(|(b, _)| f.frame.length(b).unwrap_or(0.0))
@@ -453,7 +455,7 @@ fn factor(yield_strength: Option<f64>, stress: f64) -> Option<f64> {
 /// The movements of an element and the forces at its ends. A beam that is fixed along its length
 /// carries nothing inside.
 fn end_forces(thin: &Thin, r: &Rod, u: &[f64]) -> [Forces; 2] {
-    let state = thin.state(u, &r.nodes);
+    let state = thin.state(u, &thin.below, &r.nodes);
     let state: [f64; 12] = std::array::from_fn(|i| state[i]);
     r.beam.end_forces(&state, r.line)
 }
@@ -601,9 +603,15 @@ fn frame_result(
 }
 
 /// Beams that go on from one to the next, each with whether it runs against the chain: at a
-/// stiff point, with the same cross-section, by at most `degrees`. `alone`: only where no other
+/// stiff point, with the same cross-section, by at most [`GOES_ON`]. `alone`: only where no other
 /// beam ends. Every beam is in one chain.
-fn chains(frame: &simplesim_core::BeamFrame, degrees: f64, alone: bool) -> Vec<Vec<(&Beam, bool)>> {
+///
+/// `one_sided`: which beams have a section that is not its own mirror image across its width.
+fn chains(
+    frame: &simplesim_core::BeamFrame,
+    alone: bool,
+    one_sided: impl Fn(&Beam) -> bool,
+) -> Vec<Vec<(&Beam, bool)>> {
     let axes = |b: &Beam| frame.axes(b).map(|a| a.map(|v| v.to_array()));
     let next = |b: &Beam, against: bool| -> Option<(&Beam, bool)> {
         let (p, hinge) = if against {
@@ -624,13 +632,16 @@ fn chains(frame: &simplesim_core::BeamFrame, degrees: f64, alone: bool) -> Vec<V
             axes(b).map(|[x, y, _]| (x.map(|c| if against { -c } else { c }), y))
         };
         let (x, y) = way(b, against)?;
-        let least = degrees.to_radians().cos();
+        let least = GOES_ON.to_radians().cos();
+        let one_sided = one_sided(b);
         (there.into_iter())
             .filter_map(|o| {
                 let back = o.a != p;
                 let hinge = if back { o.hinge_b } else { o.hinge_a };
                 let (ox, oy) = way(o, back)?;
-                let fits = !hinge && o.section == b.section && dot(x, ox) >= least;
+                // Run through the other way, a channel or an angle is mirrored.
+                let mirrored = back != against && one_sided;
+                let fits = !hinge && !mirrored && o.section == b.section && dot(x, ox) >= least;
                 // The section must not be turned about the beam either.
                 (fits && dot(y, oy) >= least).then_some((dot(x, ox), o, back))
             })
@@ -669,13 +680,39 @@ fn chains(frame: &simplesim_core::BeamFrame, degrees: f64, alone: bool) -> Vec<V
     out
 }
 
+/// The forces inside a beam as vectors in global axes, seen along a chain that runs with the beam or
+/// `against` it.
+fn as_vectors(axes: &[Point; 3], against: bool, f: &Forces) -> [Point; 2] {
+    let sign = if against { -1.0 } else { 1.0 };
+    let sum = |v: Point| -> Point {
+        std::array::from_fn(|c| sign * (0..3).map(|k| v[k] * axes[k][c]).sum::<f64>())
+    };
+    [
+        sum([f.axial, f.shear_y, f.shear_z]),
+        sum([f.torque, f.moment_y, f.moment_z]),
+    ]
+}
+
 /// Warnings about held warping (owner decision 2026-12-23), see "ends that cannot warp" in
 /// [`crate::section_values`].
 ///
-/// The section of a straight member cannot warp freely where a fixture stops turning, where other
-/// beams are joined stiffly, and where the torque changes suddenly, because each side holds the
-/// other. It can at a free end, in a fixture that only holds the place, and at a hinge. The estimate
-/// is that for the largest torque about the shear centre along the member and its whole length.
+/// A member goes on through bends of up to [`GOES_ON`] (a curved CAD line comes in pieces), and
+/// past other beams. Its section cannot warp freely where a fixture stops turning, where other beams
+/// are joined stiffly to its ends, and where something twists it at a point, because each side holds
+/// the other. It can at a free end, in a fixture that only holds the place, and at a hinge. The
+/// estimate is that for the largest torque about the shear centre along the member and its whole
+/// length.
+///
+/// **At a bend** the torque changes although nothing twists the beam there: part of the bending
+/// moment becomes torque. So the forces on both sides are compared as vectors, along the axes of
+/// one side; without a load they are the same.
+///
+/// **Curved members.** With κ the twist per length, T = G J κ − E C_w κ'' holds for a curved member
+/// too, as long as the section is small against the radius R; the bending moment changes T along the
+/// member and κ is no longer the slope of the turn alone. The bound of
+/// [`crate::section_values::SectionValues::held_warping_stress`] uses only this equation and the largest T, so
+/// it holds as well. Left out are effects of the order h/R of a section of height h, so for
+/// R below [`STRONGLY_CURVED`] h the warning says that the estimate is rough.
 fn held_warping(
     project: &Project,
     thin: &Thin,
@@ -686,7 +723,16 @@ fn held_warping(
 ) -> Vec<StressWarning> {
     let units = project.display_units;
     let mut out = Vec::new();
-    for chain in chains(f.frame, 1e-3, false) {
+    let one_sided = |b: &Beam| {
+        (result.beam(b.id)).is_some_and(|r| {
+            use simplesim_core::cross_section::SectionShape::{Angle, Channel};
+            matches!(
+                f.sections[r.section].section.shape,
+                Angle { .. } | Channel { .. }
+            )
+        })
+    };
+    for chain in chains(f.frame, false, one_sided) {
         let Some(section) = result
             .beam(chain[0].0.id)
             .map(|b| &f.sections[b.section].values)
@@ -745,8 +791,27 @@ fn held_warping(
         }
         for i in 0..last {
             let sides = [ends[i][1], ends[i + 1][0]];
-            let [a, b] = sides.map(|x| section.torque_at_shear_centre(&x));
-            if fixed(point(i, 1)) || (a - b).abs() > 1e-6 * torque {
+            // What is put on the beams at this point, along the axes of the first.
+            let twisted = (|| {
+                let axes = [i, i + 1].map(|k| Some(result.beam(chain[k].0.id)?.axes));
+                let [Some(first), Some(second)] = axes else {
+                    return true;
+                };
+                let one = as_vectors(&first, chain[i].1, &sides[0]);
+                let two = as_vectors(&second, chain[i + 1].1, &sides[1]);
+                let along = |k: usize| first.map(|a| dot(a, sub(two[k], one[k])));
+                let ([axial, shear_y, shear_z], [t, moment_y, moment_z]) = (along(0), along(1));
+                let put = Forces {
+                    axial,
+                    shear_y,
+                    shear_z,
+                    torque: t,
+                    moment_y,
+                    moment_z,
+                };
+                section.torque_at_shear_centre(&put).abs() > 1e-6 * torque
+            })();
+            if fixed(point(i, 1)) || twisted {
                 held.push((point(i, 1), sides.to_vec()));
             }
         }
@@ -758,6 +823,19 @@ fn held_warping(
             .filter_map(|id| result.beam(*id))
             .map(|b| b.length)
             .sum();
+        // How far it turns in all, for its mean radius.
+        let bends: f64 = (chain.windows(2))
+            .filter_map(|w| {
+                let x = |k: usize| {
+                    let sign = if w[k].1 { -1.0 } else { 1.0 };
+                    Some(result.beam(w[k].0.id)?.axes[0].map(|c| sign * c))
+                };
+                let (a, b) = (x(0)?, x(1)?);
+                Some(norm(crate::coupling::cross(a, b)).atan2(dot(a, b)))
+            })
+            .sum();
+        let height = f.sections[result.beam(ids[0]).map_or(0, |b| b.section)].height();
+        let rough = bends > 0.0 && length / bends < STRONGLY_CURVED * height;
         let extra = section.held_warping_stress(torque, &f.elastic, Some(length));
         let shown = (ids.iter().filter_map(|id| result.beam(*id)))
             .map(|b| b.highest_stress.von_mises)
@@ -782,7 +860,7 @@ fn held_warping(
         let text = format!(
             "{beams} of frame '{}' {} twisted, and at {points} the cross-section cannot warp freely. \
              The stress there is about {} more than shown. This is an estimate, and not in the \
-             results: the highest stress shown for {} is {}.",
+             results: the highest stress shown for {} is {}.{}",
             f.frame.name,
             if ids.len() == 1 { "is" } else { "are" },
             stress(extra),
@@ -792,6 +870,11 @@ fn held_warping(
                 "these beams"
             },
             stress(shown),
+            if rough {
+                " The member is strongly curved, so the estimate is rough: the stress can be higher."
+            } else {
+                ""
+            },
         );
         out.push(StressWarning {
             frame: f.frame.id,

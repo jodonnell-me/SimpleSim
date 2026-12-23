@@ -577,3 +577,53 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
     };
     near("radial force", radial, 2.0 * PI * l * t * E * 0.01 / r, 0.1);
 }
+
+/// A bearing load on a tube whose CAD face is its inside, up to a flange that is drawn as its bottom.
+/// The nodes at the flange are where the two middles meet, beside the picked face: the forces there
+/// need their lever arm, or the moment is wrong.
+#[test]
+fn a_bearing_load_next_to_a_flange() {
+    if !gmsh() {
+        return;
+    }
+    let script = "Circle(1) = {0,0,0, 20, 0, 2*Pi};
+Extrude {0,0,30} { Curve{1}; }
+Disk(9) = {0,0,0, 60};
+Disk(10) = {0,0,0, 20};
+BooleanDifference(11) = { Surface{9}; Delete; }{ Surface{10}; Delete; };
+Coherence;";
+    let m = Model::new();
+    let p = m.surface("Bush", script, 8.0);
+    let round = |f: &Face| f.kind == FaceKind::Cylinder;
+    let flat = m.face_ids(p, |f| !round(f));
+    let flange = m
+        .project()
+        .part(p)
+        .unwrap()
+        .faces
+        .iter()
+        .find(|f| f.id == flat[0])
+        .cloned();
+    let up = flange.unwrap().normal.unwrap().z > 0.0;
+    m.sheet(p, |f| {
+        // The flange is 8 below the plane z = 0, the wall outside the radius 20.
+        f.position = Some(match (flat.contains(&f.face), up) {
+            (true, true) => SurfacePosition::Top,
+            (true, false) => SurfacePosition::Bottom,
+            _ => SurfacePosition::Middle,
+        });
+    });
+    m.fix(m.edges(p, |x| x[0].hypot(x[1]) > 59.0), FixtureKind::Fixed);
+    m.size(6.0);
+    m.load(
+        m.faces(p, round),
+        LoadKind::Bearing {
+            force: Vec3::new(500.0, 0.0, 0.0),
+        },
+    );
+    let r = m.run();
+    let hold = &r.reactions[0];
+    same3("force", hold.force, [-500.0, 0.0, 0.0], 500.0);
+    // The load is even along the tube, so it acts at z = 15; the mesh shares it out a little unevenly.
+    near("moment", hold.moment[1], -7500.0, 0.01);
+}

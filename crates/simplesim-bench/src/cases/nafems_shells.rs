@@ -56,6 +56,10 @@ Coherence;",
 ///   it on each side of the plane of symmetry.
 /// * The surface is the middle of the shell. The loads act on half discs of radius 100 mm, as in
 ///   the solid case.
+/// * **What the patch costs.** The 100 mm patches take about 0.6 % off the movement: with 30, 100 and
+///   400 mm it is 0.25, 0.88 and 3.6 % below the target (found in the review of 0.9.6). A series
+///   solution for true point loads gives 184.97 mm. So what remains of the error is the model of the
+///   load and not the element. (Patches stay at 100 mm, as in the solid case.)
 /// * Held by a patch of radius 100 mm at the top, "Fixed". The load turned by 90° about Z is its
 ///   own opposite, and it is the same in the mirrors x = 0 and y = 0: so the point at the top
 ///   does not move and does not turn, and the support carries no force. Held over the size of the patch

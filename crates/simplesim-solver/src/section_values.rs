@@ -77,6 +77,9 @@
 //!   channel 100 × 50, walls 30      8 mm: −33 %   15 mm: −42 %
 //! ```
 //!
+//! \+ means that the solid model is higher (the estimate is too low); − means that the estimate is
+//! too high (the safe side).
+//!
 //! (The estimate for the thin channel is with its length, 2.5 m.) **So for channels and I
 //! sections it can be too low** close to a held end, by 5 % to 20 % from one wall thickness on,
 //! because the walls cannot contract sideways there either. It is also too low

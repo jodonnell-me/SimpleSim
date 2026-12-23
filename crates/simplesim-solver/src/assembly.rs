@@ -21,6 +21,17 @@
 //! both parts have the same elasticity: there the result is that of one solid. Never across
 //! different materials, a Sliding joint or a joint of two meshes, where the stress may jump.
 //!
+//! # Refinement
+//! A study with shells or beams is solved again for what is left out of balance, up to [`REFINE`]
+//! times, when that is more than [`ENOUGH`] of the loads (iterative refinement: J. H. Wilkinson;
+//! G. H. Golub and C. F. Van Loan, *Matrix Computations*, 4th ed., sec. 3.5.3 — to be checked).
+//! Two things make it work where a sheet 0.01 thick or a line of 1000 beams moves by 1e10 times what
+//! it stretches. What is left is worked out from the forces of the elements, as for the results, and
+//! not with K, whose entries are rounded: K times a large rigid movement is not zero any more.
+//! And the solution is kept as x + d, with d the digits that do not fit into x. The accuracy that
+//! the checks show is this rest of the forces. Not done with connectors, whose forces come from the
+//! first solution; and never for solids alone, whose results stay as they are to the last bit.
+//!
 //! # Forces at joints
 //! A joint of two meshes: the sum of its force per area. With one mesh: what is left over at
 //! each node of a part from its elements, loads and supports is what the other parts put on
@@ -709,12 +720,87 @@ pub(crate) fn solve<'a>(
         u_places = system.displacements(&sys, &x);
         connectors::check(&connected, &u_places, &place)?;
     }
-    drop(factor);
-    let residual = if thin.is_empty() {
+    let mut below = Vec::new();
+    let residual = if thin.is_empty() || !connected.is_empty() {
         system.residual(&x, &rhs)
     } else {
-        system.residual_with_turns(&x, &rhs, first_turn, thin.residual_scale())
+        let to_nodes = |v: &[f64]| -> Vec<f64> {
+            (place.iter())
+                .flat_map(|p| [v[3 * p], v[3 * p + 1], v[3 * p + 2]])
+                .collect()
+        };
+        // What the elements, ties and springs need in each equation, from their own forces.
+        let needed = |u: &[f64], below: &[f64]| -> Result<Vec<f64>, SolveError> {
+            let mut v = vec![0.0; 3 * n_all];
+            for (e, nodes) in conn.chunks(nn).enumerate() {
+                let mut ue = [0.0; MAX_ND];
+                for a in 0..3 * nn {
+                    ue[a] = u[3 * nodes[a / 3] + a % 3];
+                }
+                let fe = element::internal_force(nn, &coords(e), &bodies[body_of[e]].d, &ue);
+                let fe = fe.ok_or(SolveError::FreeToMove)?;
+                for a in 0..3 * nn {
+                    v[3 * nodes[a / 3] + a % 3] += fe[a];
+                }
+            }
+            thin.forces(u, below, &mut v, control, |_, _, _| {})?;
+            for t in &ties.ties {
+                t.matrices(&tm, &mut |nodes, k| {
+                    add_product(nodes, k, u, &mut v);
+                    Ok(())
+                })?;
+            }
+            let (by_springs, _) = springs::spring_forces(&springs, u, 3 * n_all, 0);
+            v.iter_mut().zip(&by_springs).for_each(|(v, s)| *v += s);
+            let mut out = vec![0.0; rhs.len()];
+            system.add_nodal(&sys, &merged(&v), &mut out);
+            Ok(out)
+        };
+        // Prescribed movements are in `rhs` as the forces they need.
+        let known = system.displacements(&sys, &vec![0.0; x.len()]);
+        let mut wanted = rhs.clone();
+        if known.iter().any(|v| *v != 0.0) {
+            let theirs = needed(&to_nodes(&known), &[])?;
+            wanted.iter_mut().zip(&theirs).for_each(|(w, t)| *w += t);
+        }
+        let size = system.size_with_turns(first_turn, thin.residual_scale());
+        let rest_of = |u: &[f64], below: &[f64]| -> Result<Vec<f64>, SolveError> {
+            let theirs = needed(&to_nodes(u), &to_nodes(below))?;
+            Ok(wanted.iter().zip(&theirs).map(|(w, t)| w - t).collect())
+        };
+        // Refinement, see the module notes.
+        let mut d = vec![0.0; x.len()];
+        let mut d_places = vec![0.0; u_places.len()];
+        let mut rest = rest_of(&u_places, &d_places)?;
+        let whole = size(&rhs);
+        let mut left = size(&rest);
+        for _ in 0..REFINE {
+            if left <= ENOUGH * whole || !left.is_finite() {
+                break;
+            }
+            factor.solve(&mut rest, 1)?;
+            let (mut next, mut next_d) = (x.clone(), d.clone());
+            for ((x, d), more) in next.iter_mut().zip(&mut next_d).zip(&rest) {
+                // x + (d + more), again as a number and what does not fit into it.
+                let add = *d + more;
+                let sum = *x + add;
+                *d = add - (sum - *x);
+                *x = sum;
+            }
+            let u = system.displacements(&sys, &next);
+            let fine = system.displacements(&sys, &next_d);
+            let fine: Vec<f64> = fine.iter().zip(&known).map(|(a, b)| a - b).collect();
+            rest = rest_of(&u, &fine)?;
+            let now = size(&rest);
+            if now.is_nan() || now >= left {
+                break;
+            }
+            (x, d, u_places, d_places, left) = (next, next_d, u, fine, now);
+        }
+        below = to_nodes(&d_places);
+        checks::relative_residual(left, whole)
     };
+    drop(factor);
     drop(system);
     let (moved, turned) = u_places.split_at(3 * first_turn);
     let absurd = solve::check_movements(&positions[..first_turn], moved);
@@ -730,6 +816,7 @@ pub(crate) fn solve<'a>(
     for (n, p) in place.iter().enumerate() {
         u[3 * n..3 * n + 3].copy_from_slice(&u_places[3 * p..3 * p + 3]);
     }
+    thin.below = below;
     check_cancel(control)?;
     set_stage(control, Stage::Stresses, 0.85);
 
@@ -775,9 +862,15 @@ pub(crate) fn solve<'a>(
         }
     }
     let mut sheets = Sheets::new(&thin);
-    thin.forces(&u, &mut internal, control, |e, shell, results| {
-        sheets.add(e, shell, &results);
-    })?;
+    thin.forces(
+        &u,
+        &thin.below,
+        &mut internal,
+        control,
+        |e, shell, results| {
+            sheets.add(e, shell, &results);
+        },
+    )?;
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
     let stress: Vec<[f64; 6]> = slot_of
         .iter()
@@ -805,13 +898,7 @@ pub(crate) fn solve<'a>(
             }
         }
         t.matrices(&tm, &mut |nodes, k| {
-            let nd = 3 * nodes.len();
-            for r in 0..nd {
-                let v: f64 = (0..nd)
-                    .map(|c| k[r * nd + c] * u[3 * nodes[c / 3] + c % 3])
-                    .sum();
-                left[3 * nodes[r / 3] + r % 3] += v;
-            }
+            add_product(nodes, k, &u, &mut left);
             Ok(())
         })?;
     }
@@ -1113,6 +1200,22 @@ pub(crate) fn solve<'a>(
         same_material,
         thin,
     })
+}
+
+/// Rounds of refinement.
+const REFINE: usize = 3;
+/// Forces that are out of balance by less than this share of the loads are not refined.
+const ENOUGH: f64 = 1e-8;
+
+/// Adds the product of a matrix on some nodes (by rows, 3 unknowns a node) with `u`.
+fn add_product(nodes: &[usize], k: &[f64], u: &[f64], to: &mut [f64]) {
+    let nd = 3 * nodes.len();
+    for r in 0..nd {
+        let v: f64 = (0..nd)
+            .map(|c| k[r * nd + c] * u[3 * nodes[c / 3] + c % 3])
+            .sum();
+        to[3 * nodes[r / 3] + r % 3] += v;
+    }
 }
 
 /// A force of a fixture on a node.

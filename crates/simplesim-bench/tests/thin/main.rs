@@ -66,6 +66,18 @@ fn near(what: &str, got: f64, want: f64, percent: f64) {
     within(what, got, want, want, percent);
 }
 
+/// The checks that the program shows with every result, with its own limits.
+#[track_caller]
+fn solved(r: &RunResults) {
+    let c = &r.checks;
+    let moments = c.moment_balance.as_ref().map(|m| m.imbalance());
+    println!(
+        "residual {:.1e}, forces {:.1e}, moments {moments:?}",
+        c.residual, c.force_balance
+    );
+    assert!(c.residual <= 1e-6 && c.force_balance <= 1e-6 && moments.is_none_or(|m| m <= 1e-6));
+}
+
 /// Three numbers to round-off of `scale`.
 #[track_caller]
 fn same3(what: &str, got: Point, want: Point, scale: f64) {

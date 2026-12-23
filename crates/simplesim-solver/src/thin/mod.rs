@@ -86,6 +86,9 @@ pub(crate) struct Thin<'a> {
     idle: Vec<(usize, Point)>,
     /// What moves as one if nothing else holds it, beyond the parts of the mesh.
     pub pieces: Pieces,
+    /// The digits of the movements that do not fit into them (see `assembly`, "Refinement"), in
+    /// their order; empty before the solution.
+    pub below: Vec<f64>,
     /// Notes on pieces that are not joined.
     side_by_side: Vec<String>,
 }
@@ -154,6 +157,7 @@ impl<'a> Thin<'a> {
             turns_held: Vec::new(),
             idle: Vec::new(),
             pieces: Pieces::default(),
+            below: Vec::new(),
             side_by_side: Vec::new(),
         };
         if mesh.shells.tris.is_empty() && mesh.beams.elements.is_empty() {
@@ -370,10 +374,36 @@ impl<'a> Thin<'a> {
         nodes.iter().flat_map(|n| [*n, self.turn(*n)]).collect()
     }
 
-    /// The movements and turns of some nodes, six each.
-    fn state(&self, u: &[f64], nodes: &[usize]) -> Vec<f64> {
-        (self.group(nodes).into_iter())
-            .flat_map(|n| [u[3 * n], u[3 * n + 1], u[3 * n + 2]])
+    /// The movements and turns of some nodes of an element, less the rigid movement of its first node:
+    ///
+    /// ```text
+    ///   u − u₁ − θ₁ × (x − x₁),   θ − θ₁
+    /// ```
+    ///
+    /// A rigid movement needs no force and gives no stress, but in thin sheets it can be 1e10 times
+    /// the rest, and its rounding would be all that is left of the forces. `below`: the digits of `u`
+    /// that do not fit into it, or nothing.
+    fn state(&self, u: &[f64], below: &[f64], nodes: &[usize]) -> Vec<f64> {
+        let at = |v: &[f64], n: usize| match v.get(3 * n..3 * n + 3) {
+            Some(v) => [v[0], v[1], v[2]],
+            None => [0.0; 3],
+        };
+        let Some(&first) = nodes.first() else {
+            return Vec::new();
+        };
+        let less = |n: usize, m: usize| -> Point {
+            let whole = sub(at(u, n), at(u, m));
+            let below = sub(at(below, n), at(below, m));
+            std::array::from_fn(|k| whole[k] + below[k])
+        };
+        let turn = at(u, self.turn(first));
+        (nodes.iter())
+            .flat_map(|&n| {
+                let rigid = cross(turn, sub(self.points[n], self.points[first]));
+                let moved = sub(less(n, first), rigid);
+                let turned = less(self.turn(n), self.turn(first));
+                [moved, turned].concat()
+            })
             .collect()
     }
 
@@ -399,6 +429,7 @@ impl<'a> Thin<'a> {
     pub fn forces(
         &self,
         u: &[f64],
+        below: &[f64],
         internal: &mut [f64],
         control: &RunControl,
         mut each: impl FnMut(usize, &Shell, Vec<NodeResult>),
@@ -410,14 +441,14 @@ impl<'a> Thin<'a> {
                 }
                 let shell = self.element(s, e, true)?;
                 let nodes = self.mesh.shells.nodes_of(e);
-                let state = self.state(u, &nodes);
+                let state = self.state(u, below, &nodes);
                 self.put(internal, &nodes, &shell.end_forces(&state));
                 let results = shell.results(&state).map_err(|why| s.named(why))?;
                 each(e, &shell, results);
             }
         }
         for r in &self.rods {
-            let state = self.state(u, &r.nodes);
+            let state = self.state(u, below, &r.nodes);
             let k = r.beam.stiffness();
             let f: Vec<f64> = (k.iter())
                 .map(|row| row.iter().zip(&state).map(|(k, u)| k * u).sum())

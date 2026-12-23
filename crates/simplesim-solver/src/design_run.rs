@@ -80,7 +80,7 @@ pub fn run_design_row(
 
 /// Runs every value of design study `id` one after another, calling `on_event` as it
 /// goes. Returns an error when the design study does not exist or its study has several
-/// parts, which does not work yet.
+/// parts, shells or beams, which do not work yet.
 pub fn run_design(
     project: &Project,
     id: DesignStudyId,
@@ -95,6 +95,14 @@ pub fn run_design(
     if let Some(s) = project.study(ds.study).filter(|s| s.is_assembly()) {
         return Err(format!(
             "Study '{}' has several parts. A design study does not work yet with several parts.",
+            s.name
+        ));
+    }
+    if let Some(s) = (project.study(ds.study))
+        .filter(|s| simplesim_core::assembly::has_shells_or_beams(project, s))
+    {
+        return Err(format!(
+            "Study '{}' has shells or beams. A design study does not work with them yet.",
             s.name
         ));
     }
@@ -148,6 +156,34 @@ mod tests {
             })
             .unwrap();
         (s.project().clone(), DesignStudyId(out.created[0]))
+    }
+
+    /// A study with shells or beams is refused: some values would change nothing (found in the review
+    /// of 0.9.6: a frame with a material of its own).
+    #[test]
+    fn frames_are_refused() {
+        use simplesim_core::{BeamPoint, BeamPointId, Command, Vec3};
+        let (p, id) = project_with_design(DesignValues::List {
+            values: vec![4.0, 3.0],
+        });
+        let mut s = simplesim_core::Session::new(p);
+        let study = s.project().studies[0].id;
+        s.apply(Command::AddFrame {
+            name: "Rack".into(),
+            points: vec![BeamPoint {
+                id: BeamPointId(1),
+                position: Vec3::new(0.0, 0.0, 0.0),
+            }],
+            beams: Vec::new(),
+            source: None,
+            studies: vec![study],
+        })
+        .unwrap();
+        let solve = |_: &Project, _: StudyId, _: &RunControl| -> Result<RunResults, RunError> {
+            panic!("nothing may run")
+        };
+        let why = run_design(s.project(), id, solve, &RunControl::new(), |_| {}).unwrap_err();
+        assert!(why.contains("has shells or beams"), "{why}");
     }
 
     #[test]

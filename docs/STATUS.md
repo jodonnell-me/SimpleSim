@@ -59,6 +59,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
 **0.9.6 — shells and beams: started** on `feat/0.9.6-engine`, on top of the 0.9.4 engine branch, at the
 same time as 0.9.5. Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
 GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11). No pull request before 0.9.4 is in `main`.
+- #361 done (engine branch): solver `beam` (stiffness, uniform line load and end forces of a straight
+  beam with shear; axes and signs in its module comment). Not used by a study yet (#365). Channels and
+  angles need more than it has.
 - Plan for the solver: a shell or beam node gets a second "turning" node at the same point, whose three
   unknowns are its rotations. Ordering, constraints and assembly then stay as they are, with three
   unknowns per node, and studies of solids do not change. Checks that use positions or movements

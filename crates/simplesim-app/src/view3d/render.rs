@@ -136,6 +136,8 @@ pub struct Renderer {
     /// only uploads this.
     cap_buf: Option<(wgpu::Buffer, u32)>,
     line_buf: Option<(wgpu::Buffer, u32)>,
+    /// The see-through surface drawn behind everything else (see [`Renderer::set_context`]).
+    context_buf: Option<(wgpu::Buffer, u32)>,
     /// The mesh lines on the cut face (Mesh style with a section view).
     cut_line_buf: Option<(wgpu::Buffer, u32)>,
     texture_id: Option<egui::TextureId>,
@@ -332,6 +334,7 @@ impl Renderer {
             tri_buf: None,
             cap_buf: None,
             line_buf: None,
+            context_buf: None,
             cut_line_buf: None,
             texture_id: None,
         }
@@ -361,6 +364,21 @@ impl Renderer {
                     usage: wgpu::BufferUsages::VERTEX,
                 }),
                 lines.len() as u32,
+            )
+        });
+    }
+
+    /// Replaces the surface drawn behind everything else (empty for none). Whatever its
+    /// place in space, it never hides the other triangles and lines.
+    pub fn set_context(&mut self, device: &wgpu::Device, tris: &[Vertex]) {
+        self.context_buf = (!tris.is_empty()).then(|| {
+            (
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("context"),
+                    contents: bytemuck::cast_slice(tris),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                tris.len() as u32,
             )
         });
     }
@@ -488,6 +506,16 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.bg_pipeline);
             pass.draw(0..3, 0..1);
+            // The context surface takes the far half of the depth range and everything
+            // else the near half, so it is always behind.
+            if let Some((buf, n)) = &self.context_buf {
+                let [w, h] = targets.size.map(|v| v as f32);
+                pass.set_viewport(0.0, 0.0, w, h, 0.5, 1.0);
+                pass.set_pipeline(&self.surface_pipeline);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*n, 0..1);
+                pass.set_viewport(0.0, 0.0, w, h, 0.0, 0.5);
+            }
             // Under a section view the inside of the part is the cut face; see `back_bias`.
             let passes: &[&wgpu::RenderPipeline] = if uniforms.section_on() {
                 &[&self.front_pipeline, &self.back_pipeline]

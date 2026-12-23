@@ -16,13 +16,13 @@ use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::time::SystemTime;
 
+pub use crate::tools::FineResultsRef;
 use serde_json::{Value, json};
 use simplesim_core::run::RunResults;
 use simplesim_core::{
     Assistant, Command, FineModelId, Project, QuestionId, Session, StudyId, SuggestedChange,
     SuggestionId, ago_text,
 };
-use simplesim_solver::FineModelResults;
 
 use crate::VERSION;
 use crate::protocol::{self, CallOutcome, Dispatch, Handled};
@@ -62,7 +62,7 @@ pub trait LiveHost {
     }
     /// The last results of the fine model `id`, if the window has them; whether they are
     /// current is checked here.
-    fn fine_results(&self, _id: FineModelId) -> Option<&FineModelResults> {
+    fn fine_results(&self, _id: FineModelId) -> Option<FineResultsRef<'_>> {
         None
     }
     /// How long the last run of `study` took, when known (for "Run study 'X' (about 4 s)").
@@ -174,9 +174,10 @@ pub const INSTRUCTIONS: &str = "SimpleSim is open on the user's computer. You ma
     project and the latest results freely (project_info, app_status, results_summary, \
     sample_points, sample_path, section_forces, hot_spots, result_component, list_fine_models, \
     fine_results). Fine models (a small area with its own fine mesh) you may suggest with \
-    add_fine_model; the user runs them in the window. Every change you want is a \
+    add_fine_model and suggest a run of with run_fine_model. Every change you want is a \
     suggestion: give a one-line reason; the user sees it with a preview and clicks Apply or \
-    Reject. Nothing changes until Apply, and a run (run_study) also starts only after Apply. \
+    Reject. Nothing changes until Apply, and a run (run_study, run_fine_model) also starts \
+    only after Apply. \
     Check list_suggestions to see what the user applied or rejected. You cannot move the \
     view (camera, plot, section, deformed shape, iso/clip); ask for a picture of it with \
     view_picture. The user can send you items with \"Ask AI about this\": read them with \
@@ -252,6 +253,13 @@ pub fn definitions() -> Vec<Value> {
         "run_study",
         "Suggests running a study (meshing and solving it). The run starts only when the user clicks Apply; read its results afterwards with results_summary.",
         suggest_properties(json!({"study": tools::study_schema()})),
+        &["reason"],
+    ));
+    defs.push(tool(
+        "run_fine_model",
+        "Suggests running a fine model (its full study first when that has no current results; a draft full study is run at high quality for the fine model only). The run starts only when the user clicks Apply; read its report afterwards with fine_results.",
+        suggest_properties(json!({"study": tools::study_schema(),
+            "fine_model": crate::fine_tools::model_schema()})),
         &["reason"],
     ));
     defs.push(tool(
@@ -360,19 +368,20 @@ impl Reader for HostReader<'_> {
         self.0.results(study).is_some()
     }
 
-    fn stored_fine_results(&self, id: FineModelId) -> Option<&FineModelResults> {
+    fn stored_fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>> {
         self.0.fine_results(id)
     }
 
-    fn fresh_fine_results(&self, id: FineModelId) -> Result<&FineModelResults, String> {
+    fn fresh_fine_results(&self, id: FineModelId) -> Result<FineResultsRef<'_>, String> {
         match self.fine_results(id) {
             Some((r, true)) => Ok(r),
             Some((_, false)) => Err("The fine model or its full study changed after its last \
-                 run, so those results are out of date. The user runs it again in SimpleSim."
+                 run, so those results are out of date. Suggest a run with run_fine_model; it \
+                 starts when the user clicks Apply."
                 .into()),
             None => Err(
-                "There are no results of this fine model here. The user runs it in \
-                 SimpleSim."
+                "There are no results of this fine model here. Suggest a run with \
+                 run_fine_model; it starts when the user clicks Apply."
                     .into(),
             ),
         }
@@ -453,6 +462,9 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
         "add_coordinate_system" => one(crate::format7::coordinate_system_command(project, args)?),
         "add_design_study" => one(crate::format7::design_study_command(project, args)?),
         "set_report_settings" => one(crate::format7::report_command(project, args)?),
+        "run_fine_model" => SuggestedChange::RunFine {
+            model: crate::fine_tools::model_arg(project, args)?,
+        },
         "run_study" => SuggestedChange::Run {
             study: tools::study_id(project, args)?,
         },
@@ -496,7 +508,9 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
     };
     let took = match &change {
         SuggestedChange::Run { study } => host.last_run_time(*study),
-        SuggestedChange::Commands(_) | SuggestedChange::RunDesign { .. } => None,
+        SuggestedChange::Commands(_)
+        | SuggestedChange::RunFine { .. }
+        | SuggestedChange::RunDesign { .. } => None,
     };
     // The summary is worked out by the assistant; the AI's own one joins the reason line.
     let change_copy = change.clone();

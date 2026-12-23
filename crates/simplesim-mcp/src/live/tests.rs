@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 52] = [
+const ALLOWED: [&str; 53] = [
+    "run_fine_model",
     "list_fine_models",
     "fine_results",
     "add_fine_model",
@@ -1172,9 +1173,28 @@ fn fine_models_are_suggestions_and_their_results_come_from_the_window() {
         reply["message"]
             .as_str()
             .unwrap()
-            .contains("runs it in SimpleSim"),
+            .contains("run_fine_model"),
         "{reply}"
     );
+    // A run is a suggestion: nothing changes and nothing runs before Apply.
+    let project = host.session.project().clone();
+    let (error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "run_fine_model",
+        json!({"reason": "Look at the root."}),
+    );
+    assert!(!error, "{reply}");
+    assert_eq!(host.session.project(), &project);
+    let pending = &host.assistant.pending()[0];
+    assert!(pending.is_run(), "{pending:?}");
+    assert!(pending.summary.starts_with("Run fine model 'Fine model 1'"));
+    let id = pending.id;
+    let applied = host.assistant.apply(id, &mut host.session).unwrap();
+    assert!(matches!(
+        applied,
+        simplesim_core::Applied::FineRunRequested { .. }
+    ));
     // Faces need results here: the window never meshes for a suggestion.
     let (error, reply, _) = call_tool(
         &mut session,

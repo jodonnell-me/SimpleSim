@@ -26,6 +26,8 @@ pub mod table;
 mod tests;
 pub mod tree;
 pub mod view;
+#[cfg(test)]
+mod view_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

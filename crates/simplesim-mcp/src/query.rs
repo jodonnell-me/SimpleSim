@@ -139,7 +139,7 @@ fn read_results<'a>(
         None => state.fresh_results(study),
         Some(_) => {
             let id = crate::fine_tools::model_arg(state.project(), args)?;
-            Ok(&state.fresh_fine_results(id)?.results)
+            Ok(state.fresh_fine_results(id)?.results)
         }
     }
 }
@@ -602,7 +602,7 @@ mod reliability_tests {
         fn stored_fine_results(
             &self,
             _: simplesim_core::FineModelId,
-        ) -> Option<&simplesim_solver::FineModelResults> {
+        ) -> Option<crate::tools::FineResultsRef<'_>> {
             None
         }
         fn project(&self) -> &Project {

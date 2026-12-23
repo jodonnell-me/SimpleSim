@@ -149,9 +149,12 @@ check is not a proof** that the fine model is right.
 only); without it they read the full study. The reply's `read_from` says which.
 
 In the app, the AI can read `list_fine_models` and `fine_results`, and suggest `add_fine_model`,
-`update_fine_model` and `delete_fine_model` (with `reason`). You run a fine model yourself. A box
-round faces needs current results of the study there. `fine_results` and reading a fine model work
-only once the window hands its fine results to the AI.
+`update_fine_model`, `delete_fine_model` and `run_fine_model` (with `reason`). A suggested run starts
+only when you click Apply, as a study's run does; it waits for a run that is already going. A box
+round faces needs current results of the study there. `fine_results` and reading a fine model
+(`fine_model` in the queries above) work for the fine models you have run in this window since the
+project was opened; results that are out of date are refused. The high-quality run that SimpleSim
+makes of a draft study is never given to the AI as the study's results.
 
 ### The same from the command line
 
@@ -302,6 +305,7 @@ the user clicks Apply.` Every number carries its unit.
 | `run_study` | `study?`, `reason`, `summary?` | Suggests a run. The run starts only when you click Apply. Read the results afterwards with `results_summary`. |
 | `list_fine_models`, `fine_results` | as headless | As headless. Changes nothing. |
 | `add_fine_model`, `update_fine_model`, `delete_fine_model` | as headless, plus `reason`, `summary?` | Suggests a fine model or a change to one. Nothing changes until Apply. |
+| `run_fine_model` | `fine_model`, `study?`, `reason`, `summary?` | Suggests running a fine model (its full study first when needed). The run starts only when you click Apply. Read the report afterwards with `fine_results`. |
 | `run_design_study` | `design_study`, `reason`, `summary?` | Suggests running a design study (its base study once per value). The runs start only when you click Apply; the table fills in the app's Design study window and is saved in the project. |
 | `withdraw_suggestion` | `id` (for example `"s3"`) | Takes back one of the AI's own suggestions that still waits for you. |
 

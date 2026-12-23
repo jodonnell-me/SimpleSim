@@ -8,7 +8,9 @@ use simplesim_core::model::{ElementOrder, MeshSize, Study};
 use simplesim_core::run::{Point, RunResults};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{DisplayUnits, Project, Quantity, StudyId};
-use simplesim_solver::{FineModelResults, FullRunKind, NewFullRun};
+use simplesim_solver::{FullRunKind, NewFullRun};
+
+use crate::tools::FineResultsRef;
 use std::fmt::Write as _;
 
 use crate::units::{shown, shown_vec};
@@ -238,7 +240,7 @@ fn cut_lines(u: DisplayUnits, check: &CutCheck, model: &FineModel) -> Vec<String
     out
 }
 
-fn item_lines(results: &FineModelResults) -> Vec<String> {
+fn item_lines(results: FineResultsRef<'_>) -> Vec<String> {
     let mut out = vec![format!("Loads and fixtures in the area. {LOCKED}")];
     for i in &results.outcome.items {
         let kind = match i.id {
@@ -253,7 +255,7 @@ fn item_lines(results: &FineModelResults) -> Vec<String> {
     out
 }
 
-fn force_lines(u: DisplayUnits, r: &RunResults, results: &FineModelResults) -> Vec<String> {
+fn force_lines(u: DisplayUnits, r: &RunResults, results: FineResultsRef<'_>) -> Vec<String> {
     let o = &results.outcome;
     let f = |v: Point| triple(u, Quantity::Force, v);
     let mut out = vec![format!(
@@ -282,7 +284,7 @@ fn force_lines(u: DisplayUnits, r: &RunResults, results: &FineModelResults) -> V
 
 /// The sentences to show besides the table: the note of the table's criterion and every note
 /// of the run that is not already printed in `printed`, each once.
-fn notes(results: &FineModelResults, criterion: FosCriterion, printed: &str) -> Vec<String> {
+fn notes(results: FineResultsRef<'_>, criterion: FosCriterion, printed: &str) -> Vec<String> {
     let numbers = &results.outcome.numbers;
     let by_criterion = (criterion != FosCriterion::VonMises
         || numbers.highest_stress_is == NearCut::Away)
@@ -300,14 +302,15 @@ fn notes(results: &FineModelResults, criterion: FosCriterion, printed: &str) -> 
 
 /// The text of a run of a fine model: the table, the cut check, the loads and fixtures, the
 /// forces and the notes. `None` when the fine model is gone.
-pub fn report_text(
+pub fn report_text<'a>(
     project: &Project,
-    results: &FineModelResults,
+    results: impl Into<FineResultsRef<'a>>,
     criterion: FosCriterion,
 ) -> Option<String> {
+    let results = results.into();
     let (s, model) = project.fine_model(results.model)?;
     let u = project.display_units;
-    let r = &results.results;
+    let r = results.results;
     let mut text = String::new();
     let _ = writeln!(text, "Fine model '{}' of study '{}'", model.name, s.name);
     let _ = writeln!(
@@ -343,11 +346,12 @@ pub fn report_text(
 }
 
 /// The same as data. `None` when the fine model is gone.
-pub fn report_data(
+pub fn report_data<'a>(
     project: &Project,
-    results: &FineModelResults,
+    results: impl Into<FineResultsRef<'a>>,
     criterion: FosCriterion,
 ) -> Option<Value> {
+    let results = results.into();
     let (s, model) = project.fine_model(results.model)?;
     let u = project.display_units;
     let o = &results.outcome;

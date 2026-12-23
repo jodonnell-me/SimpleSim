@@ -15,12 +15,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
 
 use simplesim_core::run::RunResults;
-use simplesim_core::{Assistant, Project, StudyId};
-use simplesim_mcp::live::{self, LiveHost, LiveReply, LiveSession, PictureReply};
+use simplesim_core::{Assistant, FineModelId, Project, StudyId};
+use simplesim_mcp::live::{self, FineResultsRef, LiveHost, LiveReply, LiveSession, PictureReply};
 use simplesim_mcp::pipe::{self, Listener, Stream};
 
 use crate::app::SimpleSimApp;
 use crate::document::Document;
+use crate::fine::FineState;
 use crate::results::ResultsStore;
 
 /// How long a connection waits for the window to answer a line.
@@ -191,6 +192,7 @@ fn serve(
 struct AppHost<'a> {
     doc: &'a Document,
     store: &'a ResultsStore,
+    fine: &'a FineState,
     assistant: &'a mut Assistant,
     pictures: &'a mut Vec<PictureRequest>,
     /// What the view shows now (see [`SimpleSimApp::view_description`]).
@@ -234,12 +236,43 @@ impl LiveHost for AppHost<'_> {
         self.store.last_took(study)
     }
 
+    fn fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>> {
+        // Current or not: the tools check that against the project.
+        let stored = self.fine.results(id)?;
+        Some(FineResultsRef {
+            model: id,
+            results: &stored.results,
+            outcome: &stored.outcome,
+            full_run: stored.full_run,
+            full_inputs_hash: &stored.full_inputs_hash,
+        })
+    }
+
     fn view_picture(&mut self) -> PictureReply {
         // Answered by the window when its screenshot has arrived (see
         // `SimpleSimApp::pictures_frame`); the connection thread waits for it.
         let (tx, rx) = mpsc::channel();
         self.pictures.push(tx);
         PictureReply::Later(rx)
+    }
+}
+
+#[cfg(test)]
+impl SimpleSimApp {
+    /// Tests: the window's answer to one line from an AI program, without the pipe.
+    pub(crate) fn live_reply(&mut self, line: &str) -> String {
+        let mut host = AppHost {
+            doc: &self.doc,
+            store: &self.store,
+            fine: &self.fine,
+            assistant: &mut self.agent.assistant,
+            pictures: &mut self.agent.picture_requests,
+            view_text: String::new(),
+        };
+        match LiveSession::new().handle_line(&mut host, line) {
+            Some(LiveReply::Now(reply)) => reply,
+            _ => String::new(),
+        }
     }
 }
 
@@ -315,6 +348,7 @@ impl SimpleSimApp {
                         let mut host = AppHost {
                             doc: &self.doc,
                             store: &self.store,
+                            fine: &self.fine,
                             assistant: &mut self.agent.assistant,
                             pictures: &mut self.agent.picture_requests,
                             view_text: view_text.clone(),

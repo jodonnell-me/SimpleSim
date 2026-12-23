@@ -7,6 +7,7 @@ use simplesim_core::assembly_edit::project_material;
 use simplesim_core::cells::{cell_summary, shared_with};
 use simplesim_core::file;
 use simplesim_core::fine_model;
+use simplesim_core::fine_results::FineOutcome;
 use simplesim_core::materials::builtin_materials;
 use simplesim_core::model::{
     Dimension, ElementOrder, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind,
@@ -18,7 +19,7 @@ use simplesim_core::{
     Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, FineModelId, MaterialId,
     PartEdgeId, PartId, Quantity, Session, StudyId, Vec3,
 };
-use simplesim_solver::FineModelResults;
+use simplesim_solver::{FineModelResults, FullRunKind};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -119,6 +120,34 @@ impl State {
     }
 }
 
+/// The results of a fine model as the report tools read them, wherever they are kept: by
+/// the headless server, the command line or the window.
+#[derive(Debug, Clone, Copy)]
+pub struct FineResultsRef<'a> {
+    /// The fine model.
+    pub model: FineModelId,
+    /// The fields on the fine mesh.
+    pub results: &'a RunResults,
+    /// Loads and fixtures, cut check, table and notes.
+    pub outcome: &'a FineOutcome,
+    /// Which full run drove it.
+    pub full_run: FullRunKind,
+    /// `RunResults::inputs_hash` of that full run.
+    pub full_inputs_hash: &'a str,
+}
+
+impl<'a> From<&'a FineModelResults> for FineResultsRef<'a> {
+    fn from(r: &'a FineModelResults) -> Self {
+        Self {
+            model: r.model,
+            results: &r.results,
+            outcome: &r.outcome,
+            full_run: r.full_run,
+            full_inputs_hash: &r.full_inputs_hash,
+        }
+    }
+}
+
 /// What the read tools need: the project and the results of its studies. The headless
 /// [`State`] and the app's live host both provide it.
 pub(crate) trait Reader {
@@ -130,20 +159,20 @@ pub(crate) trait Reader {
     /// True if `study` has results (current or not).
     fn has_results(&self, study: StudyId) -> bool;
     /// The last results of the fine model `id`, current or not.
-    fn stored_fine_results(&self, id: FineModelId) -> Option<&FineModelResults>;
+    fn stored_fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>>;
     /// A kept run at high quality of a study set to draft, for the study as it is now.
     fn fresh_high_quality(&self, _study: StudyId) -> Option<&RunResults> {
         None
     }
     /// The last results of a fine model and whether they are current.
-    fn fine_results(&self, id: FineModelId) -> Option<(&FineModelResults, bool)> {
+    fn fine_results(&self, id: FineModelId) -> Option<(FineResultsRef<'_>, bool)> {
         self.stored_fine_results(id).map(|r| {
-            let current = fine_model::results_are_current(self.project(), id, &r.results);
+            let current = fine_model::results_are_current(self.project(), id, r.results);
             (r, current)
         })
     }
     /// The results of a fine model if they are current, else why there are none.
-    fn fresh_fine_results(&self, id: FineModelId) -> Result<&FineModelResults, String> {
+    fn fresh_fine_results(&self, id: FineModelId) -> Result<FineResultsRef<'_>, String> {
         match self.fine_results(id) {
             Some((r, true)) => Ok(r),
             Some((_, false)) => Err("The fine model or its full study changed after the last \
@@ -173,8 +202,8 @@ impl Reader for State {
     fn has_results(&self, study: StudyId) -> bool {
         self.results.contains_key(&study.0)
     }
-    fn stored_fine_results(&self, id: FineModelId) -> Option<&FineModelResults> {
-        self.fine.get(&id.0)
+    fn stored_fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>> {
+        self.fine.get(&id.0).map(FineResultsRef::from)
     }
     fn fresh_high_quality(&self, study: StudyId) -> Option<&RunResults> {
         let project = self.session.project();

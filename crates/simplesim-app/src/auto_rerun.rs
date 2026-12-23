@@ -344,11 +344,15 @@ impl SimpleSimApp {
                 }
                 self.start_next_queued();
             }
-            Some(RunEnd::Stopped) => self.auto.queue.clear(),
+            Some(RunEnd::Stopped) => {
+                self.auto.queue.clear();
+                self.agent.fine_queue.clear();
+            }
             // Studies left waiting for the joints.
             None if !self.auto.queue.is_empty() => self.start_next_queued(),
             None => {}
         }
+        self.start_queued_fine();
 
         let searching = crate::joint_search::waiting(self);
         let project = self.doc.project();

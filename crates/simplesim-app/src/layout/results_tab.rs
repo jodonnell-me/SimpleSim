@@ -86,6 +86,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         });
     });
+    crate::layout::results_assembly::part_choice(app, ui);
     if let Some(data) = &data {
         ui.label(match app.results.component() {
             Some(c) if current == Plot::Component => crate::results::component::summary(c, data),
@@ -102,6 +103,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
     crate::layout::error_estimate::hint(app, ui);
     ui.separator();
+    crate::layout::results_assembly::groups(app, ui);
     crate::convergence::group(app, ui);
 
     ui.label("Plots in the cycle");

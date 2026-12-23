@@ -118,6 +118,8 @@ pub struct SimpleSimApp {
     pub render_state: Option<egui_wgpu::RenderState>,
     /// The view cube popup (Space, or the heads-up "View cube" button).
     pub view_cube: crate::view_cube::ViewCubePopup,
+    /// The search for joints running in the background.
+    pub joints: crate::joint_search::JointSearcher,
     /// The shortcut box (S): command search and pinned tools.
     pub shortcut_box: crate::shortcut_box::ShortcutBox,
     /// Export of results: where the 3D view is, and a picture on its way.
@@ -222,6 +224,7 @@ impl SimpleSimApp {
             section: Default::default(),
             render_state: None,
             view_cube: Default::default(),
+            joints: Default::default(),
             shortcut_box: Default::default(),
             export: Default::default(),
             studies: Default::default(),
@@ -540,7 +543,7 @@ impl SimpleSimApp {
     }
 
     /// The "Save changes?" question and the error message.
-    fn dialogs(&mut self, ctx: &egui::Context) {
+    pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some(what) = self.confirm {
             let question = format!("Save changes to \"{}\"?", self.doc.display_name());
             let mut choice = None;
@@ -591,6 +594,7 @@ impl SimpleSimApp {
                 ui.set_width(360.0);
                 ui.label(RichText::new(&message).size(15.0));
                 ui.add_space(10.0);
+                dismissed |= crate::parts_scene::loose_buttons(self, ui, &message);
                 if ui.button("OK").clicked() {
                     dismissed = true;
                 }
@@ -633,6 +637,7 @@ impl eframe::App for SimpleSimApp {
         crate::measure::frame(self, &ctx);
         editors::section::frame(self, &ctx);
         editors::frame(self, &ctx);
+        crate::joint_search::frame(self, &ctx);
         crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));

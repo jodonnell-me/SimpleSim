@@ -4,6 +4,7 @@
 use super::*;
 use crate::base64::tests::decode;
 use crate::tools::State;
+use simplesim_core::MaterialId;
 use simplesim_core::run::{FeMesh, SolveChecks};
 use simplesim_core::{
     CellKind, Dimension, DisplayUnits, Face, FaceId, FaceKind, ForceDirection, LoadKind, Material,
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 38] = [
+const ALLOWED: [&str; 47] = [
     "list_splits",
     "add_split_line",
     "update_split_line",
@@ -49,6 +50,15 @@ const ALLOWED: [&str; 38] = [
     "add_coordinate_system",
     "add_design_study",
     "set_report_settings",
+    "set_study_parts",
+    "place_part",
+    "face_to_face",
+    "set_part_material",
+    "set_gap_limit",
+    "add_joint",
+    "update_joint",
+    "add_connector",
+    "update_connector",
     "run_study",
     "run_design_study",
     "withdraw_suggestion",
@@ -1093,4 +1103,38 @@ fn a_split_waits_for_apply_and_a_stale_one_is_refused() {
     let why = host.assistant.apply(ids[1], &mut host.session).unwrap_err();
     assert!(why.contains("split lines changed"), "{why}");
     assert_eq!(host.session.project().parts[0].split_lines.len(), 1);
+}
+
+#[test]
+/// The open window offers the tools for several parts as suggestions; Apply then
+/// applies exactly these commands.
+fn the_tools_for_several_parts_are_suggestions() {
+    let defs = definitions();
+    for name in crate::assembly_tools::CHANGING {
+        let def = defs.iter().find(|d| d["name"] == name).unwrap();
+        let required = def["inputSchema"]["required"].as_array().unwrap();
+        assert!(required.iter().any(|r| r == "reason"), "{name}");
+    }
+    let mut session = simplesim_core::Session::new(Project::new("p"));
+    session
+        .apply(Command::NewStudy {
+            name: "Study 1".into(),
+            dimension: simplesim_core::model::Dimension::Solid3d,
+            part: None,
+            section: None,
+        })
+        .unwrap();
+    let change = planned(
+        session.project(),
+        "set_gap_limit",
+        &json!({"gap_limit": {"value": 1, "unit": "mm"}}),
+    )
+    .unwrap();
+    let SuggestedChange::Commands(commands) = change else {
+        unreachable!("a change of the project");
+    };
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::SetGapLimit { gap_limit: Some(g), .. }] if *g == 1.0
+    ));
 }

@@ -4,12 +4,14 @@
 
 pub mod adaptive;
 pub mod assembly;
+pub mod assembly_edit;
 pub mod assembly_results;
 pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod axis_support;
 pub mod bodies;
+pub mod bolt_holes;
 pub mod cells;
 pub mod command;
 pub mod coords;

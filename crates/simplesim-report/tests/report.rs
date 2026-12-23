@@ -396,3 +396,37 @@ fn out_of_date_results_say_so() {
     assert!(text.contains("Results are out of date"), "{text}");
     assert!(!text.contains("no results yet"));
 }
+
+/// With several parts the fixtures and loads say which part their faces are on.
+#[test]
+fn faces_are_named_with_their_part_when_there_are_several() {
+    let mut project = bracket();
+    let study = project.studies[0].id;
+    let mut cover = project.parts[0].clone();
+    cover.id = simplesim_core::PartId(999);
+    cover.name = "Cover".into();
+    project.parts.push(cover);
+    project.studies[0]
+        .assembly
+        .more_parts
+        .push(simplesim_core::PartId(999));
+    let text = |project: &Project| {
+        let document = build(&ReportInput {
+            project,
+            study,
+            results: None,
+            pictures: Pictures::default(),
+            logo: None,
+            date: "2026-12-20".into(),
+            criterion: FosCriterion::default(),
+            results_stale: false,
+        })
+        .unwrap();
+        all_text(&layout(&document))
+    };
+    let first = project.parts[0].name.clone();
+    let several = text(&project);
+    assert!(several.contains(&format!("on {first}")), "{several}");
+    project.studies[0].assembly.more_parts.clear();
+    assert!(!text(&project).contains(&format!("on {first}")));
+}

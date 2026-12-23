@@ -9,7 +9,11 @@
 - The panel lists every value that fits what you picked, in the units of your project.
 - Click **Done** to close the tool. Click **Clear** to un-pick everything.
 
-With nothing picked, the panel shows the whole part: volume, mass (from the material of the study), surface area and centre of mass.
+With nothing picked, the panel shows the whole part: volume, mass (from the material of the part), surface area and centre of mass.
+
+## Studies with several parts
+
+Measure reads one part at a time, where the part stands. The panel names it. With nothing picked, click a face of another part to measure that part. With something picked, click **Clear** first; a message reminds you. You cannot measure from one part to another. The exploded view closes while you measure.
 
 ## Copy a value
 

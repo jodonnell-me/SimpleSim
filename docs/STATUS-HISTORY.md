@@ -4,6 +4,29 @@ Older detail moved out of `docs/STATUS.md` on 2026-12-20 (0.9.2 release) so that
 does not have to read it. It holds the per-PR notes with the exact public API names of each
 milestone, newest first. `docs/STATUS.md` has the short current state.
 
+## Detail of 0.9.3 (moved on 2026-12-23, 0.9.4 release)
+
+**0.9.3 — better meshes, loads on part of a face: done** (version 0.9.3), ready for
+the owner to try. Owner decisions 2026-12-21 in `docs/UI.md` ("0.9.3 —
+owner decisions 2026-12-21"). GitHub milestone "0.9.3": issues #326–#334. Two PRs:
+`feat/0.9.3-engine` (#335), then `feat/0.9.3-screens` (#336). No git release tags until 1.0.
+
+What 0.9.3 added (where to look):
+- File format 9 (split lines and points, adaptive settings, the design switch and the
+  unreliable-row mark).
+- Split lines: core `split`, mesh `split` / `split_points`; app `editors/split_line.rs`,
+  `split_point.rs`, `splits.rs`; CLI and MCP `simplesim-mcp` `splits.rs`, `splits_tools.rs`.
+- Adaptive meshing: core `adaptive`, solver `adaptive/`; app `editors/mesh_adaptive.rs`,
+  `convergence/` (graph, table, marks); report `convergence.rs`.
+- Coordinate systems in the 2D editors (`editors/plane_axes.rs`), component plots in the Plot
+  menu and the report; error estimate steadier (#329).
+- Benchmarks: `docs/BENCHMARKS.md` sections 10 and 13. With adaptive meshing off and nothing
+  split, stresses and displacements are unchanged.
+
+The owner confirmed Claude's four 0.9.3 choices (Convergence group in Advanced mode only, sharp-corner
+mark on all stress and strain plots, no "refine here" hint for adaptive results, split lines in mm on
+the command line and MCP) on 2026-12-22.
+
 ## Detail of 0.9.2 (moved on 2026-12-22, 0.9.3 release)
 
 **0.9.2 — extra loads and fixtures, design study and report: done** (version 0.9.2). Owner

@@ -187,7 +187,15 @@ pub(crate) fn spin_axis(
     let spec = present(args, "spin_axis").ok_or_else(|| {
         "A centrifugal load needs \"spin_axis\": {\"face\": n}, {\"edge\": n}, {\"global\": \"z\"} or {\"coordinate_system\": id}.".to_string()
     })?;
-    let part = || crate::tools::only_part(project, study);
+    // With several parts: "part" in "spin_axis", or beside it.
+    let part = || {
+        let at = if present(spec, "part").is_some() {
+            spec
+        } else {
+            args
+        };
+        crate::assembly_tools::study_part(project, study, at)
+    };
     let number = |v: &Value, key: &str| {
         v.as_u64()
             .and_then(|n| u32::try_from(n).ok())
@@ -230,8 +238,11 @@ pub(crate) fn direction_arg(args: &Value, key: &str) -> Result<Option<Vec3>, Str
     let o = v
         .as_object()
         .ok_or_else(|| format!("\"{key}\" must be {{\"x\": .., \"y\": .., \"z\": ..}}."))?;
-    let c = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    let d = Vec3::new(c("x"), c("y"), c("z"));
+    let c = |k: &str| match o.get(k).filter(|v| !v.is_null()) {
+        None => Ok(0.0),
+        Some(v) => (v.as_f64()).ok_or_else(|| format!("\"{key}\": \"{k}\" is not a number.")),
+    };
+    let d = Vec3::new(c("x")?, c("y")?, c("z")?);
     if d.normalized().is_none() {
         return Err(format!("\"{key}\" must not be zero."));
     }
@@ -252,7 +263,7 @@ pub(crate) fn coordinate_system_command(
     let definition =
         if let (Some(face), Some(edge)) = (present(args, "face"), present(args, "edge")) {
             let study = study_id(project, args)?;
-            let part = crate::tools::only_part(project, study)?;
+            let part = crate::assembly_tools::study_part(project, study, args)?;
             let n = |v: &Value, k: &str| {
                 v.as_u64()
                     .and_then(|n| u32::try_from(n).ok())

@@ -12,6 +12,7 @@
 //! The 3D pictures come from the app's off-screen renderer and are handed in as
 //! [`Pictures`]; without them the report has the same text and tables and no pictures.
 
+mod assembly;
 pub mod content;
 pub mod convergence;
 pub mod font;

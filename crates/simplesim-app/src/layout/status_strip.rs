@@ -26,7 +26,20 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.run.status.clone() {
             RunStatus::Failed(message) => {
-                ui.label(RichText::new(message).color(failure_color(dark)).strong());
+                let loose = crate::parts_scene::loose_parts(app);
+                let text = RichText::new(message).color(failure_color(dark)).strong();
+                if loose.is_empty() {
+                    ui.label(text);
+                } else {
+                    // Loose parts: a click selects the part named (the next one on the
+                    // next click).
+                    let label = ui
+                        .add(egui::Label::new(text).sense(egui::Sense::click()))
+                        .on_hover_text("Click to select the part");
+                    if label.clicked() {
+                        crate::parts_scene::select_next(app, &loose);
+                    }
+                }
             }
             RunStatus::Cancelled => {
                 ui.label("Run cancelled");
@@ -36,6 +49,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label(crate::layout::agent_tab::glyphs(&app.status_note));
             }
         }
+        if app.joints.is_searching() {
+            ui.spinner();
+            ui.label(crate::joint_search::SEARCHING);
+        }
+        hidden_parts(app, ui);
         if let Some(text) = app.recovery.status_text(std::time::Instant::now()) {
             ui.weak(text);
         }
@@ -76,6 +94,27 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             });
         }
     });
+}
+
+/// "1 part is hidden on screen" with a Show all button: hidden parts are still calculated.
+fn hidden_parts(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let parts = crate::parts_scene::assembly_parts(app.doc.project(), app.doc.active_study());
+    let hidden = app.view.parts_view.hidden_count(&parts);
+    if hidden == 0 {
+        return;
+    }
+    let text = match hidden {
+        1 => "1 part is hidden (it is still calculated)".to_owned(),
+        n => format!("{n} parts are hidden (they are still calculated)"),
+    };
+    ui.label(
+        RichText::new(text)
+            .color(attention_color(app.settings.dark))
+            .strong(),
+    );
+    if ui.button("Show all").clicked() {
+        app.view.parts_view.show_all();
+    }
 }
 
 /// The checks and mesh notes of the latest run, but only while that run matches the

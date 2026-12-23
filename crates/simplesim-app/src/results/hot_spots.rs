@@ -164,8 +164,22 @@ pub fn list(
     count: usize,
     extreme: Extreme,
 ) -> Result<Vec<Row>, String> {
+    let all = super::shown_parts::Choice::default();
+    list_for(results, &all, plot, criterion, count, extreme)
+}
+
+/// [`list`] limited to the part chosen in "Show results for".
+pub fn list_for(
+    results: &RunResults,
+    choice: &super::shown_parts::Choice,
+    plot: Plot,
+    criterion: FosCriterion,
+    count: usize,
+    extreme: Extreme,
+) -> Result<Vec<Row>, String> {
     let data = plots::plot_data(results, plot, criterion)
         .ok_or_else(|| "This plot is not available for these results.".to_string())?;
+    let data = super::shown_parts::limit(&results.mesh, choice, plot, data);
     let spots = hot_spots(&results.mesh, &data.values, count, None, extreme)?;
     let size = simplesim_core::results_sampling::mesh_size(&results.mesh);
     Ok(spots

@@ -991,6 +991,46 @@ fn a_failing_group_changes_nothing() {
 }
 
 #[test]
+fn commands_appended_to_the_newest_step_undo_and_redo_with_it() {
+    let mut s = Session::new(Project::new("P"));
+    let empty = s.project().clone();
+    s.apply(add_part()).unwrap();
+    s.mark_saved();
+    let step = s.last_step();
+    let study = |name: &str| Command::NewStudy {
+        name: name.into(),
+        dimension: Dimension::Solid3d,
+        part: None,
+        section: None,
+    };
+    // Not the newest step: nothing changes.
+    assert!(!s.append_to_step(Some(0), vec![study("No")]).unwrap());
+    assert!(s.append_to_step(step, vec![study("Added")]).unwrap());
+    assert_eq!(s.project().studies.len(), 1);
+    assert_eq!(s.undo_len(), 1);
+    assert!(s.is_modified(), "no longer what was saved");
+    let after = s.project().clone();
+    s.undo();
+    assert_eq!(s.project(), &empty);
+    s.redo();
+    assert_eq!(s.project(), &after);
+    // The redo history stays when something is appended after an undo.
+    s.apply(study("Second")).unwrap();
+    s.undo();
+    let step = s.last_step();
+    assert!(s.append_to_step(step, vec![study("Third")]).unwrap());
+    assert!(s.can_redo());
+    // A refused command leaves the project alone.
+    let before = s.project().clone();
+    let bad = Command::SetStudyPart {
+        study: StudyId(999),
+        part: None,
+    };
+    assert!(s.append_to_step(s.last_step(), vec![bad]).is_err());
+    assert_eq!(s.project(), &before);
+}
+
+#[test]
 fn a_one_command_group_keeps_its_label_and_groups_track_saves_and_redo() {
     let mut s = Session::new(Project::new("P"));
     s.apply_group("Import part 'Bracket'", |g| g.apply(add_part()))
@@ -1249,4 +1289,41 @@ fn update_section_with_no_edges_clears_them_and_keeps_targets() {
         s.project().edge_group(group).unwrap().edges,
         vec![EdgeId(2), EdgeId(3)]
     );
+}
+
+/// Commands appended while redo is kept take ids. Redo must still give back exactly the
+/// undone state, not run its commands again on the shifted ids.
+#[test]
+fn redo_after_appended_commands_gives_back_the_same_state() {
+    let mut s = Session::new(Project::new("P"));
+    s.apply(add_part()).unwrap();
+    let step_a = s.last_step();
+    s.apply_group("Add and change", |g| {
+        let id = MaterialId(g.apply(Command::AddMaterial { material: steel() })?.created[0]);
+        let material = Material {
+            name: "Changed".into(),
+            ..steel()
+        };
+        g.apply(Command::UpdateMaterial { id, material })
+    })
+    .unwrap();
+    s.mark_saved();
+    let after_b = s.project().clone();
+    s.undo();
+    let other = Material {
+        name: "Appended".into(),
+        ..steel()
+    };
+    let command = Command::AddMaterial { material: other };
+    assert!(s.append_to_step(step_a, vec![command]).unwrap());
+    let after_a = s.project().clone();
+    assert!(s.is_modified());
+    for _ in 0..2 {
+        assert_eq!(s.redo().as_deref(), Some("Add and change"));
+        assert_eq!(s.project(), &after_b);
+        assert!(!s.is_modified(), "the saved state again");
+        s.undo();
+        assert_eq!(s.project(), &after_a);
+        assert!(s.is_modified());
+    }
 }

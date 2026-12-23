@@ -23,6 +23,7 @@ use simplesim_mesh::{CadTopology, Measurement, Pick, Section};
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
+use crate::parts_scene::assembly_parts;
 use crate::view3d::{DrawnFrom, ViewEvent, shown_part};
 
 use overlay::{Overlay, PairLine};
@@ -96,6 +97,10 @@ pub struct MeasureState {
     measuring: Option<(Request, Job<Result<Measurement, String>>)>,
     shown: Option<Shown>,
     last_request: Option<Request>,
+    /// With several parts, the part being measured (`None`: the study's first).
+    chosen: Option<PartId>,
+    /// A pick on the part that is being changed to.
+    carried: Option<Pick>,
     /// Edges and corners drawn over the 3D view; the view reads it.
     overlay: Overlay,
 }
@@ -117,6 +122,8 @@ impl MeasureState {
             measuring: None,
             shown: None,
             last_request: None,
+            chosen: None,
+            carried: None,
             overlay: Overlay::default(),
         }
     }
@@ -169,6 +176,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
     }
     app.setup.close_editor();
     app.measure.open = true;
+    app.measure.chosen = None;
     app.status_note = "Click faces, edges or corners to measure them".into();
     true
 }
@@ -177,16 +185,35 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
 pub fn close(app: &mut SimpleSimApp) {
     app.measure.open = false;
     app.measure.picks.clear();
+    app.measure.chosen = None;
+    app.measure.carried = None;
+    // Opened again, the part's edges are read and measured anew.
+    app.measure.part = None;
     app.view.measure = None;
     app.view.selected_faces.clear();
 }
 
-/// The material density of the active study (t/mm³), if it has a material.
-fn density_of(app: &SimpleSimApp) -> Option<f64> {
-    let project = app.doc.project();
+/// The material density of `part` in the active study (t/mm³), if it has a material.
+fn density_of(app: &SimpleSimApp, part: PartId) -> Option<f64> {
     let study = app.doc.active_study()?;
-    let id = project.material_cell(study.material_cell)?.material?;
-    Some(project.material(id)?.density)
+    let (material, _) = app.doc.project().part_material(study, part)?;
+    Some(material.density)
+}
+
+/// Measures `part` from the Measure panel's next frame on (the face menu's "Measure").
+pub fn choose_part(app: &mut SimpleSimApp, part: PartId) {
+    app.measure.chosen = Some(part);
+}
+
+/// The part being measured: the one chosen in an assembly, else the part shown.
+fn measured_part(app: &SimpleSimApp) -> Option<PartId> {
+    let (project, study) = (app.doc.project(), app.doc.active_study());
+    let mut parts = assembly_parts(project, study);
+    parts.retain(|p| !app.view.parts_view.hidden.contains(p));
+    (app.measure.chosen)
+        .filter(|p| parts.contains(p))
+        .or_else(|| parts.first().copied())
+        .or_else(|| shown_part(project, study))
 }
 
 /// Advances the tool one frame: background reads that finished, clicks in the 3D view and
@@ -198,7 +225,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         return;
     }
     // An editor opened after the panel (or the part went away) ends the measuring.
-    let Some(part_id) = shown_part(app.doc.project(), app.doc.active_study()) else {
+    let Some(part_id) = measured_part(app) else {
         close(app);
         return;
     };
@@ -215,7 +242,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     let held = |(id, from): &(PartId, DrawnFrom)| *id == part_id && from.fits(&part);
     if !app.measure.part.as_ref().is_some_and(held) {
         app.measure.part = Some((part_id, DrawnFrom::of(&part)));
-        app.measure.picks.clear();
+        app.measure.picks = app.measure.carried.take().into_iter().collect();
         app.measure.shown = None;
         app.measure.measuring = None;
         app.measure.last_request = None;
@@ -266,6 +293,26 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
                     );
                 }
             }
+            // A face of another part: change to it when nothing is picked, else say why
+            // the click is not taken.
+            ViewEvent::FaceClick {
+                part,
+                face: Some(face),
+                hide: false,
+                ..
+            } if part != part_id => {
+                if app.measure.picks.is_empty() {
+                    app.measure.chosen = Some(part);
+                    app.measure.carried = Some(Pick::Face(face));
+                    ctx.request_repaint();
+                } else {
+                    let name =
+                        (app.doc.project().part(part)).map_or_else(String::new, |p| p.name.clone());
+                    app.status_note = format!(
+                        "Measure works on one part at a time. Press Clear, then click {name} again."
+                    );
+                }
+            }
             other => others.push(other),
         }
     }
@@ -296,7 +343,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     let request = Request {
         part: part_id,
         picks: app.measure.picks.clone(),
-        density_bits: density_of(app).map(f64::to_bits),
+        density_bits: density_of(app, part_id).map(f64::to_bits),
     };
     if app.measure.measuring.is_none() && app.measure.last_request.as_ref() != Some(&request) {
         let density = request.density_bits.map(f64::from_bits);
@@ -357,6 +404,8 @@ pub fn after_editors(app: &mut SimpleSimApp) {
     if !app.measure.open {
         return;
     }
+    app.view.face_part = measured_part(app);
+    app.view.extra_selected.clear();
     app.view.selected_faces = app
         .measure
         .picks
@@ -426,6 +475,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     }
 
     ui.add_space(6.0);
+    if let Some(part) = measured_part(app)
+        && app.doc.active_study().is_some_and(|s| s.is_assembly())
+        && let Some(part) = app.doc.project().part(part)
+    {
+        ui.label(format!("Measuring the part {}", part.name));
+    }
     ui.label(
         RichText::new(
             "Click faces, edges or corners in the 3D view. Click one again to remove it. \

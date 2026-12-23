@@ -680,6 +680,10 @@ impl CompareState {
                 None => return,
             },
         };
+        let part = clicked.results.as_ref().and_then(|r| {
+            let own = r.mesh.parts.iter().find(|p| p.nodes.contains(&own_node));
+            own.map(|p| p.keys.part)
+        });
         let readings = self
             .panes
             .iter()
@@ -694,7 +698,7 @@ impl CompareState {
                 } else {
                     match (&p.results, &p.data) {
                         (Some(r), Some(d)) => {
-                            probe::read_at(&r.mesh, r.dimension, &d.values, point)
+                            probe::read_at(&r.mesh, r.dimension, &d.values, point, part)
                         }
                         _ => Reading::Outside,
                     }
@@ -718,7 +722,9 @@ impl CompareState {
             .iter()
             .map(|p| {
                 let reading = match (&p.results, &p.data) {
-                    (Some(r), Some(d)) => probe::read_at(&r.mesh, r.dimension, &d.values, point),
+                    (Some(r), Some(d)) => {
+                        probe::read_at(&r.mesh, r.dimension, &d.values, point, None)
+                    }
                     _ => Reading::Outside,
                 };
                 (p.study, reading)

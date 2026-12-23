@@ -12,7 +12,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use simplesim_core::bodies::{BodiesReport, BodyFacts, BodyReplacement, NewBody, match_bodies};
+use simplesim_core::bodies::{
+    BodiesReport, BodyFacts, BodyMatchHow, BodyReplacement, NewBody, match_bodies,
+};
 use simplesim_core::run::DisplayMesh;
 use simplesim_core::{Command, FaceId, Part, PartBody, PartId, Project, StepFile, StudyId, Vec3};
 
@@ -265,9 +267,77 @@ pub struct BodiesUpdate {
     pub sections: SectionUpdates,
     /// The bodies of the new file, for drawing.
     pub bodies: Vec<CadBody>,
+    /// Parts whose body has no clear match, so the user should choose: found only by
+    /// position and changed, or not found while the new file has bodies that are not
+    /// used.
+    pub unclear: BTreeSet<PartId>,
+    /// Bodies of the new file that were in the old one but in no part: not added.
+    skipped: BTreeSet<u32>,
 }
 
 impl BodiesUpdate {
+    /// The body of the new file that `part` becomes, `None` when it is taken as gone.
+    pub fn choice(&self, part: PartId) -> Option<u32> {
+        let now = self.parts.iter().find(|r| r.part == part)?.now.as_ref()?;
+        Some(now.body.as_ref().map_or(0, |b| b.index))
+    }
+
+    /// Takes `body` of the new file (`None`: not in the new file) as the body of `part`,
+    /// instead of what was found. Another part that had it is left without one. The bodies
+    /// to add, the ones left out and the 2D shapes follow. `part` is no longer unclear.
+    pub fn choose(&mut self, project: &Project, part: PartId, body: Option<u32>) {
+        let mut chosen: Vec<(PartId, Option<u32>)> =
+            (self.parts.iter().map(|r| (r.part, self.choice(r.part)))).collect();
+        for (id, now) in &mut chosen {
+            if *id == part {
+                *now = body;
+            } else if body.is_some() && *now == body {
+                *now = None;
+                self.unclear.insert(*id);
+            }
+        }
+        self.unclear.remove(&part);
+        self.build(project, &chosen);
+    }
+
+    /// Fills `parts`, `added`, `left_out` and `sections` for these choices.
+    fn build(&mut self, project: &Project, chosen: &[(PartId, Option<u32>)]) {
+        let file_name = self.step.file_name.clone();
+        let one = |index: u32| new_bodies(project, &file_name, &self.bodies, &[index]).pop();
+        let mut parts = Vec::new();
+        let mut sections = SectionUpdates::default();
+        for &(id, index) in chosen {
+            let now = index.and_then(one);
+            if let Some(b) = &now {
+                let own =
+                    reimport_body_sections(project, id, &self.step, b.body.as_ref(), &b.faces);
+                sections.edges.extend(own.edges);
+                sections.kept.extend(own.kept);
+                sections.kept_of.extend(own.kept_of);
+            }
+            parts.push(BodyReplacement { part: id, now });
+        }
+        let taken: BTreeSet<u32> = chosen.iter().filter_map(|c| c.1).collect();
+        let free = |j: &u32| !taken.contains(j);
+        let count = self.bodies.len() as u32;
+        let new: Vec<u32> = (0..count)
+            .filter(|j| free(j) && !self.skipped.contains(j))
+            .collect();
+        let mut added = new_bodies(project, &file_name, &self.bodies, &new);
+        if self.bodies.len() == 1 {
+            // Named after the file; keep the names in the project different.
+            for b in &mut added {
+                b.name = free_name(project, &b.name);
+            }
+        }
+        self.left_out = (self.skipped.iter().filter(|j| free(j)))
+            .filter_map(|j| Some(self.bodies.get(*j as usize)?.label()))
+            .collect();
+        self.parts = parts;
+        self.added = added;
+        self.sections = sections;
+    }
+
     /// What the update does, before it is applied.
     pub fn report(&self, project: &Project) -> Result<BodiesReport, String> {
         let mut report = simplesim_core::bodies::plan(
@@ -336,53 +406,57 @@ pub fn replace_file(
         })?
     };
     let after: Vec<BodyFacts> = bodies.iter().map(CadBody::facts).collect();
-    let found: Vec<Option<u32>> = if before.len() == 1 && after.len() == 1 {
-        vec![Some(0)]
+    let found: Vec<Option<(usize, BodyMatchHow)>> = if before.len() == 1 && after.len() == 1 {
+        vec![Some((0, BodyMatchHow::Name))]
     } else {
-        (match_bodies(&before, &after).into_iter())
-            .map(|m| m.map(|(j, _)| j as u32))
-            .collect()
+        match_bodies(&before, &after)
     };
     let step = StepFile::new(file_name, bytes.to_vec());
-    let one = |index: u32| new_bodies(project, file_name, &bodies, &[index]).pop();
-    let mut parts = Vec::new();
+    let mut chosen = Vec::new();
     let mut in_project = BTreeSet::new();
-    let mut sections = SectionUpdates::default();
+    let mut unclear = BTreeSet::new();
+    let spare = (0..after.len()).any(|j| !found.iter().flatten().any(|f| f.0 == j));
     for id in group {
         let Some(p) = project.part(id) else { continue };
-        let index = p.body.as_ref().map_or(0, |b| b.index);
+        let index = p.body.as_ref().map_or(0, |b| b.index) as usize;
         in_project.insert(index);
-        let now = (found.get(index as usize).copied().flatten()).and_then(one);
-        if let Some(b) = &now {
-            let own = reimport_body_sections(project, id, &step, b.body.as_ref(), &b.faces);
-            sections.edges.extend(own.edges);
-            sections.kept.extend(own.kept);
-            sections.kept_of.extend(own.kept_of);
+        let now = found.get(index).copied().flatten();
+        let clear = match now {
+            Some((_, BodyMatchHow::Name)) => true,
+            Some((j, BodyMatchHow::Position)) => {
+                (before.get(index).zip(after.get(j))).is_some_and(|(a, b)| unchanged(a, b))
+            }
+            None => !spare,
+        };
+        if !clear {
+            unclear.insert(id);
         }
-        parts.push(BodyReplacement { part: id, now });
+        chosen.push((id, now.map(|(j, _)| j as u32)));
     }
-    let new: Vec<u32> = (0..after.len() as u32)
-        .filter(|j| !found.contains(&Some(*j)))
+    let skipped = (found.iter().enumerate())
+        .filter(|(i, _)| !in_project.contains(i))
+        .filter_map(|(_, m)| Some((*m)?.0 as u32))
         .collect();
-    let left_out = (found.iter().zip(0u32..))
-        .filter(|(_, i)| !in_project.contains(i))
-        .filter_map(|(m, _)| Some(bodies.get((*m)? as usize)?.label()))
-        .collect();
-    let mut added = new_bodies(project, file_name, &bodies, &new);
-    if bodies.len() == 1 {
-        // Named after the file; keep the names in the project different.
-        for b in &mut added {
-            b.name = free_name(project, &b.name);
-        }
-    }
-    Ok(BodiesUpdate {
+    let mut out = BodiesUpdate {
         step,
-        parts,
-        added,
-        left_out,
-        sections,
+        parts: Vec::new(),
+        added: Vec::new(),
+        left_out: Vec::new(),
+        sections: SectionUpdates::default(),
         bodies,
-    })
+        unclear,
+        skipped,
+    };
+    out.build(project, &chosen);
+    Ok(out)
+}
+
+/// True when the two bodies have the same place, box and volume.
+fn unchanged(a: &BodyFacts, b: &BodyFacts) -> bool {
+    let tiny = 1e-6 * norm(a.size);
+    norm(sub(a.centre.to_array(), b.centre.to_array())) <= tiny
+        && norm(sub(a.size, b.size)) <= tiny
+        && (a.volume - b.volume).abs() <= 1e-6 * a.volume
 }
 
 fn free_name(project: &Project, name: &str) -> String {

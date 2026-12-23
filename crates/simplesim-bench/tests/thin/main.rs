@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod foot;
+mod estimate;
 mod frames;
 mod joints;
 mod loads;

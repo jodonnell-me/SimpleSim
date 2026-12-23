@@ -558,10 +558,23 @@ impl FeMesh {
         Some(p.keys.part)
     }
 
-    /// The part an element belongs to; `None` for a mesh of one part.
+    /// The part an element belongs to (a tetrahedron, or a shell element by its
+    /// [`FeMesh::shell_number`]); `None` for a mesh of one part.
     pub fn part_of_element(&self, element: usize) -> Option<PartId> {
+        if let Some(e) = element.checked_sub(self.tets.len())
+            && !self.parts.is_empty()
+        {
+            let p = (self.shells.parts.iter()).find(|p| p.elements.contains(&e))?;
+            return Some(p.part);
+        }
         let p = self.parts.iter().find(|p| p.elements.contains(&element))?;
         Some(p.keys.part)
+    }
+
+    /// The number of a shell element where the elements of a study are counted together, as in
+    /// the error estimate: the tetrahedra come first.
+    pub fn shell_number(&self, element: usize) -> usize {
+        self.tets.len() + element
     }
 
     /// True for a 2D (triangle) mesh, i.e. one with a section plane.

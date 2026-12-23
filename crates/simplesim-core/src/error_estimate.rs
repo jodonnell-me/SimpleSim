@@ -58,8 +58,12 @@ use crate::run::{FeMesh, Point};
 /// from the paper).
 pub const DEFAULT_TARGET_PERCENT: f64 = 5.0;
 
-/// The error estimate of one run, element by element (in `FeMesh` element order:
-/// `tets` for 3D, `tris` for 2D).
+/// The error estimate of one run, element by element: for 2D in the order of `FeMesh::tris`; for
+/// 3D first `FeMesh::tets`, then the shell elements, `ShellMesh::tris`
+/// ([`FeMesh::shell_number`]). Beam elements have none: [`ErrorEstimate::beams_left_out`].
+///
+/// Solids and shells in one study have one overall error: both are energies of the same model, so
+/// they add up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ErrorEstimate {
     /// ‖e‖²_K of each element (N·mm): the squared energy-norm distance between the
@@ -75,6 +79,9 @@ pub struct ErrorEstimate {
     pub element_percent: Vec<f64>,
     /// The overall estimated error η as a percentage.
     pub overall_percent: f64,
+    /// How many beam elements the study has. **Their error is not known and not in here**, neither
+    /// as an error nor as energy, so every percentage is that of the solids and shells alone.
+    pub beams_left_out: usize,
 }
 
 /// One element with a large error, for the "refine here" hint.
@@ -152,6 +159,7 @@ impl ErrorEstimate {
             element_volume,
             element_percent,
             overall_percent,
+            beams_left_out: 0,
         }
     }
 
@@ -168,11 +176,16 @@ impl ErrorEstimate {
     }
 
     /// The one-line summary, e.g. "Estimated overall error: 4 %" (below 1 %, one decimal:
-    /// "Estimated overall error: 0.4 %").
+    /// "Estimated overall error: 0.4 %"). With beams in the study it says that they are not in it.
     pub fn overall_line(&self) -> String {
         format!(
-            "Estimated overall error: {} %",
-            percent_text(self.overall_percent)
+            "Estimated overall error: {} %{}",
+            percent_text(self.overall_percent),
+            if self.beams_left_out > 0 {
+                " (without the beams)"
+            } else {
+                ""
+            }
         )
     }
 
@@ -296,6 +309,9 @@ fn element_nodes(mesh: &FeMesh, e: usize) -> Vec<usize> {
         if let Some(m) = mesh.mid.get(e) {
             v.extend_from_slice(m);
         }
+        if let Some(shell) = e.checked_sub(mesh.tets.len()) {
+            v = mesh.shells.nodes_of(shell);
+        }
     }
     v
 }
@@ -305,7 +321,10 @@ fn element_corners(mesh: &FeMesh, e: usize) -> Vec<Point> {
     let ids: Vec<usize> = if mesh.is_2d() {
         mesh.tris.get(e).map(|t| t.to_vec()).unwrap_or_default()
     } else {
-        mesh.tets.get(e).map(|t| t.to_vec()).unwrap_or_default()
+        let shell = || mesh.shells.tris.get(e.checked_sub(mesh.tets.len())?);
+        (mesh.tets.get(e).map(|t| t.to_vec()))
+            .or_else(|| shell().map(|t| t.to_vec()))
+            .unwrap_or_default()
     };
     ids.iter()
         .filter_map(|&n| mesh.nodes.get(n).copied())

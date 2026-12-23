@@ -390,12 +390,16 @@ fn run_with(
     let (fields, error_estimate, assembly, thin, solve_seconds) = if assembled {
         let mut solved = crate::assembly::solve(project, s, &mesh, fixtures, loads, control)?;
         let solve_seconds = t1.elapsed().as_secs_f64();
-        // As below: a guide only. There is none for shells and beams yet, and one for the solids
-        // beside them alone would look like one for everything.
+        // As below: a guide only. Beams have none, so a study of nothing else has none.
+        let estimated = !(mesh.tets.is_empty() && mesh.shells.tris.is_empty());
         let estimate = simplesim_core::timing::time("recover: error estimate", || {
-            (!thin).then(|| assembly_report::error_estimate(project, s, &mesh, &solved).ok())
-        })
-        .flatten();
+            estimated.then(|| assembly_report::error_estimate(project, s, &mesh, &solved, control))
+        });
+        let estimate = match estimate {
+            Some(Err(SolveError::Cancelled)) => return Err(RunError::Cancelled),
+            Some(estimate) => estimate.ok(),
+            None => None,
+        };
         let report =
             several.then(|| assembly_report::report(project, s, &mesh, &solved, estimate.as_ref()));
         let mut thin = solved.thin.take();

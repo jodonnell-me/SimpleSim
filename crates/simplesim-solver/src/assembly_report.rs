@@ -14,7 +14,7 @@ use simplesim_core::assembly_results::{
     FASTENER_LIMITS, JointMethod, JointPull, JointResult, PartResult, UnreliableArea,
 };
 use simplesim_core::error_estimate::ErrorEstimate;
-use simplesim_core::run::{FeMesh, Point, tet_volume};
+use simplesim_core::run::{FeMesh, Point, RunControl, tet_volume};
 use simplesim_core::stress::Strengths;
 use simplesim_core::units::Quantity;
 use simplesim_core::{Project, Study};
@@ -33,11 +33,13 @@ const NEAR: f64 = 1.5;
 /// The error estimate of the whole study: each group of parts of one elasticity on its own,
 /// with the nodes at Bonded joints of one mesh taken together, so that it never smooths the
 /// stress where the solution does not, and equals that of one solid where the parts are one.
+/// Then the shells ([`crate::thin::estimate`]). Beams have none.
 pub(crate) fn error_estimate(
     project: &Project,
     study: &Study,
     mesh: &FeMesh,
     solved: &Solved,
+    control: &RunControl,
 ) -> Result<ErrorEstimate, SolveError> {
     let n = mesh.tets.len();
     let (mut error, mut energy, mut volume) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
@@ -80,6 +82,10 @@ pub(crate) fn error_estimate(
                 elements.push(e);
             }
         }
+        if elements.is_empty() {
+            // Shells.
+            continue;
+        }
         let missing = || SolveError::Numerical("a part of the study is not in the mesh.".into());
         let part = mesh.parts[class].keys.part;
         let (material, _) = project.part_material(study, part).ok_or_else(missing)?;
@@ -103,7 +109,18 @@ pub(crate) fn error_estimate(
             volume[e] = part.element_volume[i];
         }
     }
-    Ok(ErrorEstimate::from_energies(error, energy, volume))
+    if !mesh.shells.tris.is_empty() {
+        let missing = || SolveError::Numerical("the shells have no results.".into());
+        let (inside, thin) =
+            (solved.inside.as_ref().zip(solved.thin.as_ref())).ok_or_else(missing)?;
+        let shells = inside.estimate(mesh, &thin.shells, control)?;
+        error.extend(shells.error);
+        energy.extend(shells.energy);
+        volume.extend(shells.volume);
+    }
+    let mut out = ErrorEstimate::from_energies(error, energy, volume);
+    out.beams_left_out = mesh.beams.elements.len();
+    Ok(out)
 }
 
 /// The elements with a node in `marked`.
@@ -377,7 +394,11 @@ pub(crate) fn report(
             })
         };
         let error_percent = estimate.map(|e| {
-            let sum = |v: &[f64]| v[p.elements.clone()].iter().sum::<f64>();
+            let sheet = (mesh.shells.parts.iter()).find(|s| s.part == part.id);
+            let own = sheet.map_or(p.elements.clone(), |s| {
+                mesh.shell_number(s.elements.start)..mesh.shell_number(s.elements.end)
+            });
+            let sum = |v: &[f64]| v[own.clone()].iter().sum::<f64>();
             let (error, energy) = (sum(&e.element_error_energy), sum(&e.element_energy));
             if error + energy > 0.0 {
                 100.0 * (error / (error + energy)).sqrt()

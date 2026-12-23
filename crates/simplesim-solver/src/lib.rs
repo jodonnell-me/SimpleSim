@@ -55,6 +55,7 @@ pub use free_parts::solve_with_settings;
 pub use orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study, run_study_2d};
+pub use thin::estimate::shell_error_against;
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

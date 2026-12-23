@@ -756,6 +756,7 @@ fn line_results(study: StudyId, von_mises: Vec<f64>) -> RunResults {
         error_estimate: None,
         adaptive: None,
         assembly: None,
+        thin: None,
         study,
         dimension: Dimension::Solid3d,
         inputs_hash: String::new(),

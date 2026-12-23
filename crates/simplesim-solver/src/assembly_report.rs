@@ -277,7 +277,7 @@ fn pulls(j: &SolvedJoint, highest: f64) -> Option<JointPull> {
 }
 
 /// The node of `nodes` with the largest value.
-fn highest(
+pub(crate) fn highest(
     mesh: &FeMesh,
     nodes: impl Iterator<Item = usize>,
     value: impl Fn(usize) -> f64,
@@ -419,7 +419,7 @@ pub(crate) fn report(
     }
 }
 
-fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
+pub(crate) fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
     let Some(mid) = mesh.mid.get(e) else {
         return tet_volume(&mesh.nodes, &mesh.tets[e]);
     };

@@ -1918,11 +1918,7 @@ fn a_study_of_beams_only() {
     let lines = run_problems(w.p(), w.study);
     assert_eq!(
         lines,
-        [
-            "Frame 'Rack' is made of beams, which this version of SimpleSim cannot run yet. \
-             Take it out of study 'Static'.",
-            "Load 'Air' is on point 9 of frame 'Rack', where no beam ends.",
-        ]
+        ["Load 'Air' is on point 9 of frame 'Rack', where no beam ends."]
     );
     // The study's material is the frame's.
     let before = w.hash();
@@ -1933,19 +1929,34 @@ fn a_study_of_beams_only() {
     assert_ne!(w.hash(), before);
 }
 
+/// The solver has shells and beams, but not the joints and connectors on them (#366, #368): each is
+/// named. A shell of several faces is searched for joints like several parts.
 #[test]
-fn a_study_with_a_shell_does_not_run_yet() {
+fn joints_with_a_shell_or_beams_stop_a_run() {
     let mut w = world();
     w.bracket_shell();
-    assert!(stale_studies(w.p()).is_empty(), "no search for shells yet");
-    let lines = run_problems(w.p(), w.study);
-    assert_eq!(
-        lines[0],
-        "Part 'Bracket' is calculated as a shell, which this version of SimpleSim cannot run \
-         yet. Calculate it as a solid, or take it out of study 'Static'."
-    );
-    w.ok(Command::SetPartSolid { part: w.a });
+    assert_eq!(stale_studies(w.p()), [w.study]);
+    w.ok(w.found(vec![], vec![]));
+    assert!(stale_studies(w.p()).is_empty());
     assert_eq!(run_problems(w.p(), w.study), Vec::<String>::new());
+    let frame = w.rack();
+    w.ok(w.fixture("Foot", points(frame, &[2]), FixtureKind::Fixed));
+    let joint = w.ok(w.add_joint(points(frame, &[1]), on(w.a, &[TOP]), JointKind::Bonded));
+    let lines = run_problems(w.p(), w.study);
+    assert!(
+        lines[0].contains("is on a shell or beams, and this version cannot calculate such joints"),
+        "{lines:?}"
+    );
+    // Switched off it joins nothing, and the bracket is loose.
+    w.ok(Command::SetSuppressed {
+        id: joint.created[0],
+        suppressed: true,
+    });
+    let lines = run_problems(w.p(), w.study);
+    assert!(
+        !lines.iter().any(|l| l.contains("cannot calculate")),
+        "{lines:?}"
+    );
 }
 
 #[test]

@@ -97,7 +97,7 @@
 //! 1.25 mm 1.7 times, with 0.5 mm 2.2 times (calculated with the program sectionproperties
 //! 3.10.2; T and J are those with the rounding). For the same torque the 5 mm rounding has
 //! 1.34 times the reported stress. [`inside_corner_factor`] gives this factor for any rounding.
-//! [`SectionValues::has_inside_corners`] says when this applies, so that the results can tell.
+//! [`SectionValues::corner_wall`] says when this applies, so that the results can tell.
 //!
 //! # Where the stress is worked out
 //! σ along the beam is linear over the section, so its extremes are at outside corners, which
@@ -169,8 +169,9 @@ pub(crate) struct SectionValues {
     /// The largest size of the warping function ω about the shear centre, with a mean of zero
     /// (mm²), over the whole section and not only the middle of the walls; 0 for round ones.
     pub largest_warping: f64,
-    /// Whether the section has sharp inside corners, where the shear stress is cut off.
-    pub has_inside_corners: bool,
+    /// The thinnest wall at an inside corner (mm): the rounding that
+    /// [`SectionValues::highest_with_corners`] reckons with. `None` without inside corners.
+    pub corner_wall: Option<f64>,
     field: Field,
 }
 
@@ -227,7 +228,30 @@ struct StressPoint {
     per_torque: [f64; 2],
     /// ω about the shear centre at `at` (mm²).
     warping: f64,
+    /// Whether this is an inside corner itself.
+    corner: bool,
 }
+
+/// The highest von Mises stress with the peak in inside corners.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Highest {
+    /// The stress; in an inside corner the shear stress has the peak already.
+    pub stress: Stress,
+    /// Whether it is in an inside corner.
+    pub in_corner: bool,
+}
+
+/// A point of the outline: its place, and the stress along the beam and the shear stress for one
+/// unit of each force, in the order of [`Forces::list`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OutlinePoint {
+    pub at: [f64; 2],
+    pub along: [f64; 6],
+    pub shear: [[f64; 6]; 2],
+}
+
+/// Points round a circle in [`SectionValues::outline`].
+const ROUND_POINTS: usize = 48;
 
 /// A solid or hollow circle: the problems of [`crate::section_solution`] in closed form.
 ///
@@ -294,6 +318,7 @@ impl Round {
             ],
             per_torque: [-r * s * self.twist, r * c * self.twist],
             warping: 0.0,
+            corner: false,
         }
     }
 }
@@ -334,7 +359,7 @@ impl SectionValues {
             shear_flexibility: [f, 0.0, f],
             warping_constant: 0.0,
             largest_warping: 0.0,
-            has_inside_corners: false,
+            corner_wall: None,
             field: Field::Round(round),
         }
         .checked()
@@ -467,6 +492,7 @@ impl SectionValues {
                 per_shear: per_shear.map(|t| t.map(|t| t / (size * size))),
                 per_torque: per_torque.map(|t| t / size.powi(3)),
                 warping,
+                corner: corners.iter().any(|c| c.at == at),
             });
         }
         Self {
@@ -479,7 +505,7 @@ impl SectionValues {
             shear_flexibility: flexibility.map(|f| f / (size * size)),
             warping_constant: warping * size.powi(6),
             largest_warping,
-            has_inside_corners: !corners.is_empty(),
+            corner_wall: (corners.iter().map(|c| c.wall * size)).reduce(f64::min),
             field: Field::Points(field),
         }
         .checked()
@@ -597,6 +623,7 @@ impl SectionValues {
 
     /// The stress at all stress points of the module notes. An inside corner is there several
     /// times, with the shear stress on the ways into the material around it.
+    #[cfg(test)]
     pub fn stresses(&self, forces: &Forces) -> Vec<Stress> {
         match &self.field {
             Field::Points(points) => points.iter().map(|p| self.stress(forces, p)).collect(),
@@ -621,19 +648,27 @@ impl SectionValues {
         }
     }
 
-    /// The stress where `size` of it is highest, with the stress `held` of held warping.
-    fn highest(&self, forces: &Forces, held: f64, size: fn(&Stress) -> f64) -> Stress {
+    /// The stress where `size` of it is highest, with the stress `held` of held warping and the
+    /// shear stress in inside corners times `peak`; and whether that is in one.
+    fn highest(
+        &self,
+        forces: &Forces,
+        held: f64,
+        peak: f64,
+        size: fn(&Stress) -> f64,
+    ) -> (Stress, bool) {
         let mut best = Stress {
             at: [0.0; 2],
             along: 0.0,
             shear: [0.0; 2],
         };
+        let mut in_corner = false;
         let mut found = f64::NEG_INFINITY;
-        let mut offer = |s: Stress| {
+        let mut offer = |s: Stress, corner: bool| {
             let value = size(&s);
             let better = value > found;
             if better {
-                (best, found) = (s, value);
+                (best, found, in_corner) = (s, value, corner);
             }
             better
         };
@@ -645,7 +680,10 @@ impl SectionValues {
                         let more = held * (p.warping / self.largest_warping).abs();
                         s.along += more.copysign(s.along);
                     }
-                    offer(s);
+                    if p.corner {
+                        s.shear = s.shear.map(|t| peak * t);
+                    }
+                    offer(s, p.corner);
                 }
             }
             Field::Round(round) => {
@@ -656,7 +694,7 @@ impl SectionValues {
                     let r = round.inner + wall * f64::from(i) / 8.0;
                     for j in 0..72 {
                         let angle = TAU * f64::from(j) / 72.0;
-                        if offer(self.stress(forces, &round.at(r, angle))) {
+                        if offer(self.stress(forces, &round.at(r, angle)), false) {
                             place = (r, angle);
                         }
                     }
@@ -667,7 +705,7 @@ impl SectionValues {
                     for (i, j) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                         let r = (from.0 + i * dr).clamp(round.inner, round.outer);
                         let angle = from.1 + j * da;
-                        if offer(self.stress(forces, &round.at(r, angle))) {
+                        if offer(self.stress(forces, &round.at(r, angle)), false) {
                             place = (r, angle);
                         }
                     }
@@ -677,12 +715,102 @@ impl SectionValues {
                 }
             }
         }
-        best
+        (best, in_corner)
     }
 
-    /// Where the von Mises stress is highest; inside corners as in the module notes.
+    /// Where the von Mises stress is highest; inside corners as in the module notes, without
+    /// the peak of a rounding.
+    #[cfg(test)]
     pub fn highest_von_mises(&self, forces: &Forces) -> Stress {
-        self.highest(forces, 0.0, Stress::von_mises)
+        self.highest(forces, 0.0, 1.0, Stress::von_mises).0
+    }
+
+    /// The highest von Mises stress that the results show (owner decision 2026-12-23): the
+    /// shear stress in inside corners is times [`inside_corner_factor`] for a rounding as large
+    /// as the thinner wall. The stress along the beam does not change. `held`: the stress of
+    /// held warping to count with it, as in [`SectionValues::highest_with_held_warping`], or 0.
+    pub fn highest_with_corners(&self, forces: &Forces, held: f64) -> Highest {
+        // A factor for these sizes always exists.
+        let peak = inside_corner_factor(1.0, 1.0).unwrap_or(1.6);
+        let (stress, in_corner) = self.highest(forces, held, peak, Stress::von_mises);
+        Highest { stress, in_corner }
+    }
+
+    /// The outline of the section as closed loops, for the picture of a beam: every stress point
+    /// on it. Inside corners have the peak of [`SectionValues::highest_with_corners`], from the way
+    /// into the material with the highest stress under a torque.
+    pub fn outline(&self, shape: &SectionShape) -> Vec<Vec<OutlinePoint>> {
+        let shown = |p: &StressPoint, peak: f64| {
+            let mut out = OutlinePoint {
+                at: p.at,
+                along: [0.0; 6],
+                shear: [[0.0; 6]; 2],
+            };
+            for i in 0..6 {
+                let mut one = [0.0; 6];
+                one[i] = 1.0;
+                let [axial, shear_y, shear_z, torque, moment_y, moment_z] = one;
+                let one = Forces {
+                    axial,
+                    shear_y,
+                    shear_z,
+                    torque,
+                    moment_y,
+                    moment_z,
+                };
+                let s = self.stress(&one, p);
+                out.along[i] = s.along;
+                (0..2).for_each(|c| out.shear[c][i] = peak * s.shear[c]);
+            }
+            out
+        };
+        match &self.field {
+            Field::Round(round) => {
+                let ring = |r: f64, way: f64| -> Vec<OutlinePoint> {
+                    (0..ROUND_POINTS)
+                        .map(|i| way * TAU * i as f64 / ROUND_POINTS as f64)
+                        .map(|a| shown(&round.at(r, a), 1.0))
+                        .collect()
+                };
+                let mut out = vec![ring(round.outer, 1.0)];
+                if round.inner > 0.0 {
+                    out.push(ring(round.inner, -1.0));
+                }
+                out
+            }
+            Field::Points(points) => {
+                let peak = inside_corner_factor(1.0, 1.0).unwrap_or(1.6);
+                let outline = shape.outline(3);
+                let size = |p: &StressPoint| p.per_torque[0].hypot(p.per_torque[1]);
+                let side = |a: [f64; 2], b: [f64; 2]| {
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let l = d[0].hypot(d[1]);
+                    // (how far along, the point), for the points on this side without its end.
+                    let mut on: Vec<(f64, &StressPoint)> = (points.iter())
+                        .filter_map(|p| {
+                            let r = [p.at[0] - a[0], p.at[1] - a[1]];
+                            let along = (r[0] * d[0] + r[1] * d[1]) / (l * l);
+                            let off = (r[0] * d[1] - r[1] * d[0]).abs() / (l * l);
+                            (off < 1e-9 && (-1e-9..1.0 - 1e-9).contains(&along))
+                                .then_some((along, p))
+                        })
+                        .collect();
+                    on.sort_by(|p, q| p.0.total_cmp(&q.0).then(size(q.1).total_cmp(&size(p.1))));
+                    on.dedup_by(|p, q| p.0 - q.0 < 1e-9);
+                    on
+                };
+                [Some(&outline.outer), outline.inner.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .map(|l| {
+                        (0..l.len())
+                            .flat_map(|i| side(l[i], l[(i + 1) % l.len()]))
+                            .map(|(_, p)| shown(p, if p.corner { peak } else { 1.0 }))
+                            .collect()
+                    })
+                    .collect()
+            }
+        }
     }
 
     /// A ceiling for the von Mises stress with held warping: the highest √((|σ| + σ_w)² + 3τ²),
@@ -690,13 +818,15 @@ impl SectionValues {
     /// place: σ_w there is `held` times |ω| against its largest value. It is a ceiling because
     /// σ_w counts as if it had the sign of σ everywhere, and τ as if the held end took no
     /// torque from it. It is as good as `held` is: see the module notes. σ_w is in `along`.
+    #[cfg(test)]
     pub fn highest_with_held_warping(&self, forces: &Forces, held: f64) -> Stress {
-        self.highest(forces, held, Stress::von_mises)
+        self.highest(forces, held, 1.0, Stress::von_mises).0
     }
 
     /// Where the shear stress is highest; inside corners as in the module notes.
+    #[cfg(test)]
     pub fn highest_shear(&self, forces: &Forces) -> Stress {
-        self.highest(forces, 0.0, Stress::shear_size)
+        self.highest(forces, 0.0, 1.0, Stress::shear_size).0
     }
 
     /// What the beam element needs.

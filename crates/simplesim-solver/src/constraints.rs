@@ -111,6 +111,12 @@ impl Constraints {
         Ok(())
     }
 
+    /// Adds nodes without constraints behind the others, up to `n_nodes`.
+    pub fn grow(&mut self, n_nodes: usize) {
+        self.nodes
+            .resize(n_nodes.max(self.nodes.len()), NodeBuilder::default());
+    }
+
     /// The constraints when node `i` becomes node `to[i]` of `n_nodes`: nodes that become one
     /// have all their conditions together.
     pub fn merged(self, to: &[usize], n_nodes: usize) -> Result<Self, SolveError> {

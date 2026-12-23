@@ -8,10 +8,6 @@
 pub mod adaptive;
 mod assembly;
 mod assembly_report;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
-)]
 mod beam;
 #[cfg(test)]
 mod beam_section_tests;
@@ -35,22 +31,10 @@ mod orthotropic;
 mod patches;
 mod reactions;
 mod rigid;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
-)]
 mod section_solution;
 #[cfg(test)]
 mod section_tests;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
-)]
 mod section_values;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the solver does not use shells yet; its tests do")
-)]
 mod shell;
 #[cfg(test)]
 mod shell_reference;
@@ -63,6 +47,7 @@ mod study;
 mod surface;
 #[cfg(test)]
 mod tests2d;
+mod thin;
 mod ties;
 
 pub use error_estimate::{energy_error_against, error_estimate};

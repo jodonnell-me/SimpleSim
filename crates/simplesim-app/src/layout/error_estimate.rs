@@ -102,6 +102,7 @@ mod tests {
         RunResults {
             adaptive: None,
             assembly: None,
+            thin: None,
             error_estimate: share
                 .map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s], vec![1.0])),
             strain: Vec::new(),

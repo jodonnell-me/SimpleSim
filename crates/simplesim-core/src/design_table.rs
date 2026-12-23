@@ -97,15 +97,13 @@ impl DesignColumn {
 /// fingerprint yet (the runner sets it).
 pub fn done_row(value: DesignValue, results: &RunResults) -> DesignRow {
     let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
-    let min_fos = results
-        .factor_of_safety()
-        .map(|f| f.iter().copied().fold(f64::INFINITY, f64::min));
+    let min_fos = results.lowest_factor_of_safety();
     // No stress at all gives an infinite factor of safety: it passes and shows no number.
     let pass = min_fos.map(|f| f >= PASS_FACTOR_OF_SAFETY);
     DesignRow {
         value,
         state: RowState::Done,
-        max_von_mises: Some(max(&results.von_mises)),
+        max_von_mises: Some(results.highest_von_mises()),
         max_displacement: Some(max(&results.displacement_magnitude())),
         min_factor_of_safety: min_fos.filter(|f| f.is_finite()),
         pass,

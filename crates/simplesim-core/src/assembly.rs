@@ -1662,28 +1662,39 @@ pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
         .collect()
 }
 
-/// Why a study with a shell or a frame of beams cannot run yet; `None` when it has neither.
-/// Every run asks this first, so a shell is never calculated as the solid it was made from.
-/// The solver's work on shells and beams (#363 to #366) takes it out.
-pub fn not_run_yet(p: &Project, study: StudyId) -> Option<String> {
-    let s = p.study(study)?;
-    let shell = s.parts().into_iter().find(|id| p.is_shell(*id));
-    if let Some(id) = shell {
-        return Some(format!(
-            "Part '{}' is calculated as a shell, which this version of SimpleSim cannot run yet. \
-             Calculate it as a solid, or take it out of study '{}'.",
-            p.part_name(id),
-            s.name
-        ));
+/// True when the study has a part calculated as a shell, or a frame of beams.
+pub fn has_shells_or_beams(p: &Project, s: &Study) -> bool {
+    !s.frames().is_empty() || s.parts().iter().any(|id| p.is_shell(*id))
+}
+
+/// Joints that hold and connectors on shells and beams: the solver cannot calculate them yet
+/// (#366, #368). Named one by one, so that none is left out without a word.
+fn thin_joints_not_yet(p: &Project, s: &Study) -> Vec<String> {
+    let thin = |t: &Target| match p.target_item(t) {
+        Some(StudyItem::Part(id)) => p.is_shell(id),
+        Some(StudyItem::Frame(_)) => true,
+        None => false,
+    };
+    let mut out = Vec::new();
+    for j in s.active_joints().filter(|j| j.holds()) {
+        if thin(&j.a) || thin(&j.b) {
+            out.push(format!(
+                "Joint '{}' is on a shell or beams, and this version cannot calculate such joints \
+                 yet. Switch it off, and hold each part and frame with fixtures of its own.",
+                j.name
+            ));
+        }
     }
-    s.frames().first().map(|id| {
-        format!(
-            "Frame '{}' is made of beams, which this version of SimpleSim cannot run yet. Take it \
-             out of study '{}'.",
-            p.frame_name(*id),
-            s.name
-        )
-    })
+    for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
+        if c.kind.targets().into_iter().any(thin) {
+            out.push(format!(
+                "Connector '{}' is on a part calculated as a shell, which does not work yet. \
+                 Switch it off, or calculate the part as a solid.",
+                c.name
+            ));
+        }
+    }
+    out
 }
 
 /// True when things in the study can touch, so that its joints must be searched for: several
@@ -1703,12 +1714,12 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
     let Some(s) = p.study(study) else {
         return Vec::new();
     };
-    let mut out: Vec<String> = not_run_yet(p, study).into_iter().collect();
-    let new = !out.is_empty();
-    if s.assembly.is_empty() && !new {
+    let mut out: Vec<String> = Vec::new();
+    let thin = has_shells_or_beams(p, s);
+    if s.assembly.is_empty() && !thin {
         return out;
     }
-    if new {
+    if thin {
         for part in s.parts().into_iter().filter_map(|id| p.part(id)) {
             out.extend(crate::shell::problems(part));
         }
@@ -1716,6 +1727,7 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
             out.extend(crate::beams::problems(f));
         }
         out.extend(crate::beams::lonely_points(p, s));
+        out.extend(thin_joints_not_yet(p, s));
     }
     for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
         for why in connector_problems(p, &c.kind) {
@@ -1862,14 +1874,9 @@ pub fn joints_current(p: &Project, study: StudyId) -> bool {
 }
 
 /// The studies whose joints must be found again.
-///
-/// Studies with shells or beams are left out for now: the search (`simplesim_mesh::joints`)
-/// would take a shell for the solid it was made from. They cannot run yet either
-/// ([`not_run_yet`]); the search for them (#366) takes this filter out.
 pub fn stale_studies(p: &Project) -> Vec<StudyId> {
     p.studies
         .iter()
-        .filter(|s| not_run_yet(p, s.id).is_none())
         .map(|s| s.id)
         .filter(|id| !joints_current(p, *id))
         .collect()

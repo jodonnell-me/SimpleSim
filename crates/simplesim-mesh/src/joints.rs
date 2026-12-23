@@ -518,15 +518,23 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
     let (Some(key), Some(st)) = (joints_key(project, study), project.study(study)) else {
         return Ok(None);
     };
-    // The search below takes every part for a solid. The joints of shells and beams are #366.
-    if let Some(why) = simplesim_core::assembly::not_run_yet(project, study) {
-        return Err(MeshError::Input(why));
-    }
+    // Between solids only. The joints of shells and beams are #366; until then a run is refused
+    // where they touch something (`simplesim_solver`, module `thin::touching`).
     let mut parts = Vec::new();
-    for id in st.parts() {
+    for id in st.parts().into_iter().filter(|id| !project.is_shell(*id)) {
         parts.push(project.part(id).ok_or_else(|| {
             MeshError::Input(format!("A part of study '{}' is missing.", st.name))
         })?);
+    }
+    if parts.len() < 2 {
+        return Ok(Some(FoundJoints {
+            key,
+            gap_limit: st.assembly.gap_limit.unwrap_or(default_gap_limit(0.0)),
+            pairs: Vec::new(),
+            sheets: Vec::new(),
+            by_hand: Vec::new(),
+            overlaps: Vec::new(),
+        }));
     }
     read_logged(|s| {
         let mut bodies = Vec::with_capacity(parts.len());

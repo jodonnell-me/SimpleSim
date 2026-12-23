@@ -931,6 +931,50 @@ fn the_highest_stress_is_not_missed() {
     }
 }
 
+/// The stress that the results show counts the peak in inside corners: 1.6 times the shear
+/// stress there, and nothing else.
+#[test]
+fn the_shown_stress_counts_the_peak_in_inside_corners() {
+    let peak = inside_corner_factor(1.0, 1.0).unwrap();
+    for shape in shapes() {
+        let v = values(shape, 0.3);
+        // Without shear the peak changes nothing.
+        let f = Forces {
+            axial: 100.0,
+            moment_y: 2e4,
+            moment_z: -7e3,
+            ..NONE
+        };
+        assert_eq!(
+            v.highest_with_corners(&f, 0.0).stress.von_mises(),
+            v.highest_von_mises(&f).von_mises()
+        );
+        for f in mixes(&v, 40) {
+            let plain = v.highest_von_mises(&f).von_mises();
+            let shown = v.highest_with_corners(&f, 0.0);
+            let value = shown.stress.von_mises();
+            // Never below the stress without it, and never above all of it times the factor.
+            assert!(value >= plain * (1.0 - 1e-12), "{shape:?}: {value} {plain}");
+            assert!(value <= plain * peak * (1.0 + 1e-12), "{shape:?}");
+            assert!(
+                shown.in_corner || value <= plain * (1.0 + 1e-12),
+                "{shape:?}"
+            );
+        }
+    }
+    // An angle under a torque alone. Its inside corner has about as much shear stress as its
+    // walls, so nearly the whole peak shows.
+    let f = Forces {
+        torque: 1e4,
+        ..NONE
+    };
+    let v = values(angle(50.0, 50.0, 5.0), 0.3);
+    let (plain, shown) = (v.highest_von_mises(&f), v.highest_with_corners(&f, 0.0));
+    let ratio = shown.stress.von_mises() / plain.von_mises();
+    println!("angle under torque: {ratio:.3} times the stress without the peak");
+    assert!(shown.in_corner && ratio > 1.3 && ratio <= peak);
+}
+
 /// What the cut-off at inside corners does, and that it is as the module notes say.
 #[test]
 fn inside_corners_are_cut_off_at_the_stated_distance() {
@@ -943,7 +987,7 @@ fn inside_corners_are_cut_off_at_the_stated_distance() {
         (tube(60.0, 40.0, 4.0), 4.0),
     ] {
         let v = values(shape, 0.3);
-        assert!(v.has_inside_corners);
+        assert!(v.corner_wall.is_some());
         let torque = Forces {
             torque: 1.0,
             ..NONE
@@ -991,7 +1035,7 @@ fn inside_corners_are_cut_off_at_the_stated_distance() {
             assert!(s.at == c.at || far > 0.4999 * t);
         }
     }
-    assert!(!values(rectangle(30.0, 10.0), 0.3).has_inside_corners);
+    assert!(!values(rectangle(30.0, 10.0), 0.3).corner_wall.is_some());
     assert!(
         !values(
             RoundTube {
@@ -1000,7 +1044,8 @@ fn inside_corners_are_cut_off_at_the_stated_distance() {
             },
             0.3
         )
-        .has_inside_corners
+        .corner_wall
+        .is_some()
     );
 }
 

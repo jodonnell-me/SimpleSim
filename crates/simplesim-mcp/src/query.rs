@@ -599,6 +599,7 @@ mod reliability_tests {
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
             assembly: None,
+            thin: None,
         };
         Fake(project, results)
     }

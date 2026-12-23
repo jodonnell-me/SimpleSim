@@ -1,0 +1,709 @@
+//! What a run of a study with shells or frames of beams gives besides the fields every run
+//! has (0.9.6, issues #364 and #365; owner decisions in `docs/UI.md`, "0.9.6 — owner decisions
+//! 2026-12-23").
+//!
+//! It is in [`crate::run::RunResults::thin`], in memory only, never in the file. Units: mm, N,
+//! MPa, N·mm, rad. `simplesim_solver` fills it in. The window, the command line, MCP and the
+//! report all read this.
+//!
+//! # The fields per node
+//! `RunResults::displacement`, `stress`, `strain` and `von_mises` have a value for every node of
+//! the mesh, also those of shells and beams, so that everything that reads them works:
+//! * **Movement:** of the middle of the sheet, or of the beam's line. A point at z above the
+//!   middle of a sheet moves by u + θ × z n, with the turn θ of [`ThinResults::rotation`]; one at
+//!   (y, z) of a beam's section by u + θ × (y e_y + z e_z).
+//! * **Stress:** where the von Mises stress is highest at that node: over the two sides of a sheet
+//!   and all sheets that meet there, or over the section and all beams that meet there.
+//!
+//! The highest stress of a beam can be between two nodes, so ask
+//! [`crate::run::RunResults::highest_von_mises`] and not the largest value of the list.
+//!
+//! # Sheets
+//! [`ShellResult::values`] has everything per node **and sheet**. A value is averaged over the
+//! elements round the node that belong to the same smooth sheet. It is never averaged over a
+//! fold, a line where three or more sheets meet, or a change of thickness: each side has its own
+//! value there. [`ShellResult::value_of`] says which value each corner of an element shows.
+//!
+//! The top is the side that the normal points to; for picked faces of a solid the outside.
+//!
+//! # Forces inside a beam
+//! [`BeamForces`] are what the part of the beam beyond a cut (towards its end `b`) puts on the
+//! part before it, along the beam's own axes ([`BeamResult::axes`]: x along it, y the section's
+//! first axis, z = x × y), moments by the right-hand rule, at the centre of the area. A pull is
+//! above zero. `moment_y` above zero pulls the side z > 0; `moment_z` above zero pushes the side
+//! y > 0.
+//!
+//! # Stress in a beam
+//! Along the beam from pull and bending, and shear from the shear forces and the torque
+//! (Saint-Venant's), each from the exact two-dimensional problem on the section. **Inside corners
+//! of the section have the peak of a rounding as large as the thinner wall** in the shear stress;
+//! a sharper corner has more ([`SectionStress::corner_rounding`]). Stress along the beam has no
+//! such peak. **Held warping is not in any stress**; [`ThinResults::warnings`] has an estimate.
+
+use std::ops::Range;
+
+use crate::assembly::StudyItem;
+use crate::assembly_results::AtNode;
+use crate::cross_section::SectionShape;
+use crate::ids::{BeamId, BeamPointId, CrossSectionId, FaceId, FrameId, PartId};
+use crate::run::{Point, von_mises};
+use crate::stress::Strengths;
+
+/// A stress that is not shown is told in Simple mode too when it adds more than this share to
+/// the highest stress shown (owner decision 2026-12-23).
+pub const WORTH_TELLING: f64 = 0.10;
+
+/// Everything about the shells and beams of one run.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThinResults {
+    /// The turn of every node of the mesh (rad, small, as a vector by the right-hand rule); zero
+    /// for the nodes of solids, which have none.
+    pub rotation: Vec<Point>,
+    /// The study's parts, solids too, and then its frames, in its order.
+    pub items: Vec<ItemResult>,
+    /// The parts calculated as shells.
+    pub shells: Vec<ShellResult>,
+    /// The frames.
+    pub frames: Vec<FrameResult>,
+    /// Stress that is higher than shown, with a number.
+    pub warnings: Vec<StressWarning>,
+    /// How thin every sheet and how long every beam is.
+    pub slenderness: Vec<Slenderness>,
+    /// Plain-English notes: every approximation and warning, each once. They are in
+    /// `FeMesh::notes` too, for places that show only those.
+    pub notes: Vec<String>,
+}
+
+/// The numbers of one part or frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemResult {
+    /// The part or frame.
+    pub item: StudyItem,
+    /// Its name.
+    pub name: String,
+    /// Its material's name.
+    pub material: String,
+    /// The strengths of its material.
+    pub strengths: Strengths,
+    /// Mass (t); 0 when the material has no density.
+    pub mass: f64,
+    /// Its nodes in the mesh.
+    pub nodes: Range<usize>,
+    /// The highest von Mises stress and where it is.
+    pub highest_stress: Option<StressPlace>,
+    /// The lowest factor of safety against yield (yield strength / highest von Mises stress), at
+    /// the same place; `None` without a yield strength or stress.
+    pub lowest_factor_of_safety: Option<f64>,
+    /// The largest movement (mm).
+    pub largest_displacement: Option<AtNode>,
+}
+
+/// A von Mises stress and where it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StressPlace {
+    /// The stress (MPa).
+    pub value: f64,
+    /// Where, before any movement (mm): for a sheet in its middle.
+    pub position: Point,
+    /// What it is on.
+    pub on: PlaceOn,
+}
+
+/// What a place in the results is on: a part or frame, with its own number of the face, beam
+/// or point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlaceOn {
+    /// A solid.
+    Solid {
+        /// The part.
+        part: PartId,
+        /// The node of the mesh.
+        node: usize,
+    },
+    /// A sheet.
+    Sheet {
+        /// The part.
+        part: PartId,
+        /// The CAD face, as numbered in the part.
+        face: FaceId,
+        /// The node of the mesh.
+        node: usize,
+        /// The side of the sheet.
+        side: SheetSide,
+    },
+    /// A beam.
+    Beam {
+        /// The frame.
+        frame: FrameId,
+        /// The beam.
+        beam: BeamId,
+        /// The distance from its end `a` (mm).
+        at: f64,
+        /// (y, z) in its section (mm).
+        section: [f64; 2],
+    },
+}
+
+/// A side of a sheet, or its middle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetSide {
+    /// The side the normal points to.
+    Top,
+    /// Half-way through the thickness.
+    Middle,
+    /// The other side.
+    Bottom,
+}
+
+impl SheetSide {
+    /// "top", "middle" or "bottom".
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Middle => "middle",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// One part calculated as a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellResult {
+    /// The part.
+    pub part: PartId,
+    /// Its elements in `ShellMesh::tris`.
+    pub elements: Range<usize>,
+    /// Area of the middle of its sheets (mm²).
+    pub area: f64,
+    /// The values, see the module text.
+    pub values: Vec<SheetValue>,
+    /// For every element, and there for every node in the order of `ShellMesh::nodes_of`: the
+    /// index of its value.
+    pub value_of: Vec<u32>,
+}
+
+impl ShellResult {
+    /// The values at the nodes of element `element` (a number of `ShellMesh::tris`), in the
+    /// order of `ShellMesh::nodes_of`.
+    pub fn values_at(&self, element: usize) -> impl Iterator<Item = &SheetValue> {
+        let count = self.elements.len().max(1);
+        let each = self.value_of.len() / count;
+        let from = element
+            .checked_sub(self.elements.start)
+            .filter(|_| self.elements.contains(&element))
+            .map_or(0..0, |e| e * each..(e + 1) * each);
+        (self.value_of.get(from).unwrap_or(&[]).iter()).filter_map(|i| self.values.get(*i as usize))
+    }
+
+    /// The value where the higher von Mises stress of the two sides is largest.
+    pub fn highest(&self) -> Option<&SheetValue> {
+        (self.values.iter()).max_by(|a, b| a.highest().1.total_cmp(&b.highest().1))
+    }
+}
+
+/// Stress and forces of one sheet at one node. Stresses and forces per length are full tensors in
+/// world axes, in the order xx, yy, zz, xy, yz, zx.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetValue {
+    /// The node of the mesh.
+    pub node: usize,
+    /// A CAD face of the part that this value belongs to (one of them, where it is averaged over
+    /// two).
+    pub face: FaceId,
+    /// The normal, towards the top.
+    pub normal: Point,
+    /// Thickness (mm).
+    pub thickness: f64,
+    /// Stress at the top (MPa).
+    pub top: [f64; 6],
+    /// Stress in the middle (MPa), with the shear stress across the sheet, 1.5 Q/t.
+    pub middle: [f64; 6],
+    /// Stress at the bottom (MPa).
+    pub bottom: [f64; 6],
+    /// Force per length in the sheet (N/mm): the pull on a cut square to the unit vector a is
+    /// a·N·a, above zero for a pull.
+    pub membrane: [f64; 6],
+    /// Bending moment per length (N·mm/mm): a·M·a above zero pulls the top along a.
+    pub moment: [f64; 6],
+    /// Shear force per length across the sheet (N/mm): on a cut with the outward direction a the
+    /// force along the normal is a·Q.
+    pub shear: Point,
+}
+
+impl SheetValue {
+    /// The stress at a side (MPa).
+    pub fn stress(&self, side: SheetSide) -> &[f64; 6] {
+        match side {
+            SheetSide::Top => &self.top,
+            SheetSide::Middle => &self.middle,
+            SheetSide::Bottom => &self.bottom,
+        }
+    }
+
+    /// The von Mises stress at a side (MPa).
+    pub fn von_mises(&self, side: SheetSide) -> f64 {
+        von_mises(self.stress(side))
+    }
+
+    /// The side with the higher von Mises stress, and that stress (MPa).
+    pub fn highest(&self) -> (SheetSide, f64) {
+        let (top, bottom) = (
+            self.von_mises(SheetSide::Top),
+            self.von_mises(SheetSide::Bottom),
+        );
+        // Equal but for rounding: always the top, so that a picture does not jump between the sides.
+        if bottom > top * (1.0 + 1e-6) {
+            (SheetSide::Bottom, bottom)
+        } else {
+            (SheetSide::Top, top.max(bottom))
+        }
+    }
+}
+
+/// One frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameResult {
+    /// The frame.
+    pub frame: FrameId,
+    /// Its beams, in its order.
+    pub beams: Vec<BeamResult>,
+    /// The cross-sections they use.
+    pub sections: Vec<SectionStress>,
+}
+
+impl FrameResult {
+    /// The numbers of a beam.
+    pub fn beam(&self, id: BeamId) -> Option<&BeamResult> {
+        self.beams.iter().find(|b| b.beam == id)
+    }
+
+    /// The beam with the highest von Mises stress.
+    pub fn highest(&self) -> Option<&BeamResult> {
+        (self.beams.iter())
+            .max_by(|a, b| (a.highest_stress.von_mises).total_cmp(&b.highest_stress.von_mises))
+    }
+
+    /// The von Mises stress at the points of [`SectionStress::loops`] of a beam's section, for
+    /// the picture of its real shape, at one of its stations.
+    pub fn picture(&self, beam: &BeamResult, station: &BeamStation) -> Vec<Vec<f64>> {
+        let Some(s) = self.sections.get(beam.section) else {
+            return Vec::new();
+        };
+        let one = |p: &SectionPoint| p.von_mises(&station.forces);
+        s.loops
+            .iter()
+            .map(|l| l.iter().map(one).collect())
+            .collect()
+    }
+}
+
+/// The six forces inside a beam; see the module text for the signs.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BeamForces {
+    /// Along the beam, a pull above zero (N).
+    pub pull: f64,
+    /// Along the section's y (N).
+    pub shear_y: f64,
+    /// Along the section's z (N).
+    pub shear_z: f64,
+    /// About the beam (N·mm).
+    pub torque: f64,
+    /// Bending moment about the section's y (N·mm).
+    pub moment_y: f64,
+    /// Bending moment about the section's z (N·mm).
+    pub moment_z: f64,
+}
+
+impl BeamForces {
+    /// In the order of [`BeamQuantity::ALL`].
+    pub fn list(&self) -> [f64; 6] {
+        [
+            self.pull,
+            self.shear_y,
+            self.shear_z,
+            self.torque,
+            self.moment_y,
+            self.moment_z,
+        ]
+    }
+
+    /// From a list in the order of [`BeamQuantity::ALL`].
+    pub fn from_list([pull, shear_y, shear_z, torque, moment_y, moment_z]: [f64; 6]) -> Self {
+        Self {
+            pull,
+            shear_y,
+            shear_z,
+            torque,
+            moment_y,
+            moment_z,
+        }
+    }
+
+    /// One of them.
+    pub fn get(&self, quantity: BeamQuantity) -> f64 {
+        self.list()[quantity as usize]
+    }
+}
+
+/// Which of the forces inside a beam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeamQuantity {
+    /// Pull (N).
+    Pull,
+    /// Shear along y (N).
+    ShearY,
+    /// Shear along z (N).
+    ShearZ,
+    /// Torque (N·mm).
+    Torque,
+    /// Bending moment about y (N·mm).
+    MomentY,
+    /// Bending moment about z (N·mm).
+    MomentZ,
+}
+
+impl BeamQuantity {
+    /// All six, in the order of [`BeamForces::list`].
+    pub const ALL: [Self; 6] = [
+        Self::Pull,
+        Self::ShearY,
+        Self::ShearZ,
+        Self::Torque,
+        Self::MomentY,
+        Self::MomentZ,
+    ];
+
+    /// "Pull", "Shear along y", ...
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pull => "Pull",
+            Self::ShearY => "Shear along y",
+            Self::ShearZ => "Shear along z",
+            Self::Torque => "Torque",
+            Self::MomentY => "Bending moment about y",
+            Self::MomentZ => "Bending moment about z",
+        }
+    }
+}
+
+/// The largest and smallest value of a force along a beam.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ForceRange {
+    /// The smallest value (N or N·mm).
+    pub smallest: f64,
+    /// Where it is, from the end `a` (mm).
+    pub smallest_at: f64,
+    /// The largest value (N or N·mm).
+    pub largest: f64,
+    /// Where it is, from the end `a` (mm).
+    pub largest_at: f64,
+}
+
+/// One beam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeamResult {
+    /// The beam.
+    pub beam: BeamId,
+    /// Its cross-section.
+    pub cross_section: CrossSectionId,
+    /// The place of that in [`FrameResult::sections`].
+    pub section: usize,
+    /// Its length (mm).
+    pub length: f64,
+    /// Where its end `a` is (mm).
+    pub start: Point,
+    /// Its own axes x, y and z (unit vectors).
+    pub axes: [Point; 3],
+    /// Places along it, in order; the first is its end `a` and the last its end `b`.
+    pub stations: Vec<BeamStation>,
+    /// The range of each force, in the order of [`BeamQuantity::ALL`]. Exact, not only at the
+    /// stations.
+    pub ranges: [ForceRange; 6],
+    /// The highest von Mises stress.
+    pub highest_stress: BeamStress,
+    /// Yield strength / highest von Mises stress; `None` without a yield strength or stress.
+    pub lowest_factor_of_safety: Option<f64>,
+}
+
+impl BeamResult {
+    /// The place `at` mm from the end `a`, before any movement (mm).
+    pub fn position(&self, at: f64) -> Point {
+        std::array::from_fn(|k| self.start[k] + at * self.axes[0][k])
+    }
+
+    /// The range of a force.
+    pub fn range(&self, quantity: BeamQuantity) -> ForceRange {
+        self.ranges[quantity as usize]
+    }
+}
+
+/// A place along a beam.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeamStation {
+    /// Its distance from the end `a` (mm).
+    pub at: f64,
+    /// The node of the mesh there; `None` between two nodes.
+    pub node: Option<usize>,
+    /// The forces inside.
+    pub forces: BeamForces,
+    /// The highest von Mises stress in the section (MPa).
+    pub von_mises: f64,
+}
+
+/// The highest von Mises stress of a beam, and what it is made of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeamStress {
+    /// √(σ² + 3τ²) (MPa).
+    pub von_mises: f64,
+    /// Its distance from the end `a` (mm).
+    pub at: f64,
+    /// (y, z) in the section (mm).
+    pub section: [f64; 2],
+    /// Stress along the beam there, a pull above zero (MPa).
+    pub along: f64,
+    /// Shear stress there along y and z (MPa).
+    pub shear: [f64; 2],
+    /// It is in an inside corner of the section, where the shear stress has the peak of a
+    /// rounding ([`SectionStress::corner_rounding`]).
+    pub in_corner: bool,
+}
+
+/// The stress in a cross-section for any forces, at points of its outline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionStress {
+    /// The cross-section.
+    pub cross_section: CrossSectionId,
+    /// Its name.
+    pub name: String,
+    /// Its shape and sizes.
+    pub shape: SectionShape,
+    /// The rounding that its inside corners are calculated with (mm): the thinner of the walls.
+    /// `None` when it has none.
+    pub corner_rounding: Option<f64>,
+    /// The outside and, for a tube, the hole, as closed loops (the last point is not the first
+    /// one again), in the direction of `SectionShape::outline`.
+    pub loops: Vec<Vec<SectionPoint>>,
+}
+
+/// A point of a cross-section, with its stress for each force of one unit, in the order of
+/// [`BeamForces::list`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SectionPoint {
+    /// (y, z) from the beam's line (mm).
+    pub at: [f64; 2],
+    /// Stress along the beam (MPa per N or N·mm).
+    pub along: [f64; 6],
+    /// Shear stress along y and z (MPa per N or N·mm).
+    pub shear: [[f64; 6]; 2],
+}
+
+impl SectionPoint {
+    /// The stress along the beam and the shear stress along y and z (MPa).
+    pub fn stress(&self, forces: &BeamForces) -> (f64, [f64; 2]) {
+        let f = forces.list();
+        let sum = |c: &[f64; 6]| (0..6).map(|i| c[i] * f[i]).sum::<f64>();
+        (sum(&self.along), [sum(&self.shear[0]), sum(&self.shear[1])])
+    }
+
+    /// √(σ² + 3τ²) (MPa): the other stresses are zero in a beam.
+    pub fn von_mises(&self, forces: &BeamForces) -> f64 {
+        let (s, [a, b]) = self.stress(forces);
+        (s * s + 3.0 * (a * a + b * b)).sqrt()
+    }
+}
+
+/// Stress that is higher than any value shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StressWarning {
+    /// The frame.
+    pub frame: FrameId,
+    /// The beams of the straight member, in order along it.
+    pub beams: Vec<BeamId>,
+    /// Why.
+    pub cause: StressCause,
+    /// An estimate of what is added to the stress along the beam at the worst place of the section
+    /// (MPa).
+    pub extra: f64,
+    /// The highest von Mises stress with it, a ceiling for this estimate (MPa).
+    pub with_it: f64,
+    /// The highest von Mises stress shown for these beams (MPa).
+    pub shown: f64,
+    /// The warning in plain English.
+    pub text: String,
+}
+
+/// Why a stress is higher than shown.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StressCause {
+    /// A twisted beam that cannot warp at these points.
+    HeldWarping {
+        /// The points of the frame.
+        at: Vec<BeamPointId>,
+    },
+}
+
+impl StressWarning {
+    /// How much is missing from the highest stress shown (MPa).
+    pub fn missing(&self) -> f64 {
+        (self.with_it - self.shown).max(0.0)
+    }
+
+    /// The same as a share of the highest stress shown; infinite when that is zero.
+    pub fn missing_share(&self) -> f64 {
+        let missing = self.missing();
+        if missing == 0.0 {
+            0.0
+        } else {
+            missing / self.shown
+        }
+    }
+
+    /// Whether Simple mode shows it too (owner decision 2026-12-23): more than about 10 % is
+    /// missing. Compared with the highest stress shown **for the same beams**, which tells it
+    /// more often than comparing with that of the whole study would.
+    pub fn in_simple_mode(&self) -> bool {
+        self.missing_share() > WORTH_TELLING
+    }
+}
+
+/// How thin a sheet or how long a beam is. The limits for warnings are not decided yet (#367).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slenderness {
+    /// What it is about.
+    pub on: SlenderOn,
+    /// The size of the sheet or the length of the straight member (mm).
+    pub size: f64,
+    /// The thickness, or the larger side of the section (mm).
+    pub thickness: f64,
+}
+
+/// What a [`Slenderness`] is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlenderOn {
+    /// A smooth sheet of one thickness: these faces of a part.
+    Sheet {
+        /// The part.
+        part: PartId,
+        /// Its faces.
+        faces: Vec<FaceId>,
+    },
+    /// Beams that go on in one line or curve, up to the next joint with others.
+    Member {
+        /// The frame.
+        frame: FrameId,
+        /// Its beams in order.
+        beams: Vec<BeamId>,
+    },
+}
+
+impl Slenderness {
+    /// Size against thickness, or length against height.
+    pub fn ratio(&self) -> f64 {
+        self.size / self.thickness
+    }
+}
+
+impl ThinResults {
+    /// The numbers of a part or frame.
+    pub fn item(&self, item: StudyItem) -> Option<&ItemResult> {
+        self.items.iter().find(|x| x.item == item)
+    }
+
+    /// The part or frame that a node belongs to.
+    pub fn item_of_node(&self, node: usize) -> Option<&ItemResult> {
+        self.items.iter().find(|x| x.nodes.contains(&node))
+    }
+
+    /// The numbers of a shell.
+    pub fn shell(&self, part: PartId) -> Option<&ShellResult> {
+        self.shells.iter().find(|x| x.part == part)
+    }
+
+    /// The numbers of a frame.
+    pub fn frame(&self, frame: FrameId) -> Option<&FrameResult> {
+        self.frames.iter().find(|x| x.frame == frame)
+    }
+
+    /// The highest von Mises stress of the study and where it is.
+    pub fn highest_stress(&self) -> Option<StressPlace> {
+        (self.items.iter())
+            .filter_map(|x| x.highest_stress)
+            .max_by(|a, b| a.value.total_cmp(&b.value))
+    }
+
+    /// The lowest factor of safety against yield, and the part or frame it is in. `None` when a
+    /// part or frame has no yield strength, or nothing has stress.
+    pub fn lowest_factor_of_safety(&self) -> Option<(f64, StudyItem)> {
+        if (self.items.iter()).any(|x| x.strengths.yield_strength.is_none()) {
+            return None;
+        }
+        (self.items.iter())
+            .filter_map(|x| Some((x.lowest_factor_of_safety?, x.item)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning(with_it: f64, shown: f64) -> StressWarning {
+        StressWarning {
+            frame: FrameId(1),
+            beams: vec![BeamId(1)],
+            cause: StressCause::HeldWarping {
+                at: vec![BeamPointId(1)],
+            },
+            extra: 5.0,
+            with_it,
+            shown,
+            text: String::new(),
+        }
+    }
+
+    /// The rule of docs/UI.md: Simple mode shows it when more than 10 % is missing.
+    #[test]
+    fn a_warning_is_for_simple_mode_above_ten_percent() {
+        assert!(!warning(109.0, 100.0).in_simple_mode());
+        assert!(warning(111.0, 100.0).in_simple_mode());
+        assert!(!warning(90.0, 100.0).in_simple_mode());
+        assert_eq!(warning(90.0, 100.0).missing(), 0.0);
+        assert!(warning(1.0, 0.0).in_simple_mode());
+        assert!(!warning(0.0, 0.0).in_simple_mode());
+    }
+
+    #[test]
+    fn the_higher_side_of_a_sheet() {
+        let bending = |s: f64| [s, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let v = SheetValue {
+            node: 0,
+            face: FaceId(1),
+            normal: [0.0, 0.0, 1.0],
+            thickness: 1.0,
+            top: bending(10.0),
+            middle: bending(-2.0),
+            bottom: bending(-14.0),
+            membrane: [0.0; 6],
+            moment: [0.0; 6],
+            shear: [0.0; 3],
+        };
+        assert_eq!(v.highest(), (SheetSide::Bottom, 14.0));
+        assert_eq!(v.von_mises(SheetSide::Middle), 2.0);
+    }
+
+    #[test]
+    fn section_points_add_up_the_forces() {
+        let p = SectionPoint {
+            at: [1.0, 2.0],
+            along: [1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+            shear: [
+                [0.0, 3.0, 0.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ],
+        };
+        let f = BeamForces::from_list([1.0, 1.0, 0.0, 4.0, 1.0, 0.0]);
+        assert_eq!(f.get(BeamQuantity::Torque), 4.0);
+        assert_eq!(p.stress(&f), (3.0, [3.0, 4.0]));
+        assert_eq!(p.von_mises(&f), (9.0_f64 + 3.0 * 25.0).sqrt());
+    }
+}

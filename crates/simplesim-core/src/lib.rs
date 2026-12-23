@@ -49,6 +49,7 @@ pub mod strain;
 pub mod stress;
 #[cfg(test)]
 mod test_png;
+pub mod thin_results;
 pub mod timing;
 pub mod units;
 pub mod validate;

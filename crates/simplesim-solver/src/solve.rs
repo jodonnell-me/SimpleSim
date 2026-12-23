@@ -410,7 +410,7 @@ fn target_faces(
 /// moved by its value, along the axes of the movement's coordinate system (the world
 /// axes without one; see `local_axes`). Empty for the other kinds, which are not
 /// per-node conditions.
-fn point_conditions(
+pub(crate) fn point_conditions(
     kind: &FixtureKind,
     systems: &[CoordinateSystem],
     name: &str,
@@ -628,6 +628,7 @@ pub(crate) fn solve_inner(
             slave_of: &slave_of,
             ties: None,
             held: &[],
+            turning_from: usize::MAX,
         },
         |e, nodes, ke| {
             element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
@@ -1092,33 +1093,8 @@ pub(crate) fn nodal_loads(
                 )?;
                 continue;
             }
-            LoadKind::Remote {
-                point,
-                force,
-                moment,
-                mass,
-                connection,
-            } => {
-                let p = [point.x, point.y, point.z];
-                let mut fv = [force.x, force.y, force.z];
-                let mv = [moment.x, moment.y, moment.z];
-                if let Some(m_remote) = mass {
-                    if !(*m_remote >= 0.0 && m_remote.is_finite()) {
-                        return Err(SolveError::NotSupported(format!(
-                            "'{}': the remote mass must be zero or more.",
-                            load.name
-                        )));
-                    }
-                    for k in 0..3 {
-                        fv[k] += m_remote * gravity[k];
-                    }
-                }
-                if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the remote load has a value that is not a number.",
-                        load.name
-                    )));
-                }
+            LoadKind::Remote { connection, .. } => {
+                let (p, fv, mv) = remote_values(load, gravity)?;
                 let tris = face_tris(load)?;
                 if connection.is_rigid() {
                     let mut nodes = Vec::new();
@@ -1206,80 +1182,8 @@ pub(crate) fn nodal_loads(
             continue;
         }
         // An equation's compiled form, borrowed by `FaceLoad::Field` below.
-        let compiled = match &load.kind {
-            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => Some(
-                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?,
-            ),
-            _ => None,
-        };
-        let (load_of, per_face) = match &load.kind {
-            LoadKind::Force {
-                direction,
-                distribution,
-            } => {
-                let l = match direction {
-                    ForceDirection::Vector { force, system } => {
-                        let frame = local_axes::system_frame(
-                            input.coordinate_systems,
-                            *system,
-                            &load.name,
-                        )?;
-                        FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
-                    }
-                    ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
-                };
-                (l, *distribution == ForceDistribution::PerFace)
-            }
-            LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
-                let direction = match &load.kind {
-                    LoadKind::ForcePerArea { direction, .. } => field_loads::area_direction(
-                        direction,
-                        input.coordinate_systems,
-                        &load.name,
-                    )?,
-                    _ => None,
-                };
-                match (&compiled, direction) {
-                    // A plain pressure (or an equation that uses no position) keeps the
-                    // uniform pressure's rule, so it is solved exactly as before.
-                    (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
-                    (Some(c), direction) => (
-                        FaceLoad::Field {
-                            value: c,
-                            direction,
-                        },
-                        false,
-                    ),
-                    (None, _) => {
-                        return Err(SolveError::Numerical("a load was not prepared".into()));
-                    }
-                }
-            }
-            LoadKind::Torque { value, axis } => {
-                let d = [axis.direction.x, axis.direction.y, axis.direction.z];
-                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                if !(len > 0.0 && len.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the torque axis has no direction.",
-                        load.name
-                    )));
-                }
-                (
-                    FaceLoad::Torque {
-                        origin: [axis.origin.x, axis.origin.y, axis.origin.z],
-                        axis: [d[0] / len, d[1] / len, d[2] / len],
-                        value: *value,
-                    },
-                    false,
-                )
-            }
-            _ => {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': this kind of load cannot be solved in this version.",
-                    load.name
-                )));
-            }
-        };
+        let compiled = compiled_magnitude(load, input.coordinate_systems)?;
+        let (load_of, per_face) = area_load(load, input.coordinate_systems, compiled.as_ref())?;
         let faces = target_faces(&load.target, input.face_groups, &load.name)?;
         let faces: BTreeSet<FaceId> = faces.into_iter().collect();
         let groups: Vec<Vec<[usize; 3]>> = if per_face {
@@ -1310,6 +1214,128 @@ pub(crate) fn nodal_loads(
         f,
         couplings,
         coupling_names,
+    })
+}
+
+/// The point, force (with the weight of a remote mass in `gravity`) and moment of a remote load.
+pub(crate) fn remote_values(
+    load: &Load,
+    gravity: Point,
+) -> Result<(Point, Point, Point), SolveError> {
+    let LoadKind::Remote {
+        point,
+        force,
+        moment,
+        mass,
+        ..
+    } = &load.kind
+    else {
+        return Err(SolveError::Numerical("a load is not a remote load".into()));
+    };
+    let p = [point.x, point.y, point.z];
+    let mut fv = [force.x, force.y, force.z];
+    let mv = [moment.x, moment.y, moment.z];
+    if let Some(m_remote) = mass {
+        if !(*m_remote >= 0.0 && m_remote.is_finite()) {
+            return Err(SolveError::NotSupported(format!(
+                "'{}': the remote mass must be zero or more.",
+                load.name
+            )));
+        }
+        for k in 0..3 {
+            fv[k] += m_remote * gravity[k];
+        }
+    }
+    if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
+        return Err(SolveError::NotSupported(format!(
+            "'{}': the remote load has a value that is not a number.",
+            load.name
+        )));
+    }
+    Ok((p, fv, mv))
+}
+
+/// The compiled value of a pressure or force per area; `None` for the other kinds.
+pub(crate) fn compiled_magnitude(
+    load: &Load,
+    systems: &[CoordinateSystem],
+) -> Result<Option<CompiledMagnitude>, SolveError> {
+    Ok(match &load.kind {
+        LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => {
+            Some(field_loads::compile_magnitude(value, systems, &load.name)?)
+        }
+        _ => None,
+    })
+}
+
+/// What a force, pressure, force per area or torque does to the faces it is on, and whether each
+/// face gets all of it. `compiled`: from [`compiled_magnitude`].
+pub(crate) fn area_load<'c>(
+    load: &Load,
+    systems: &[CoordinateSystem],
+    compiled: Option<&'c CompiledMagnitude>,
+) -> Result<(FaceLoad<'c>, bool), SolveError> {
+    Ok(match &load.kind {
+        LoadKind::Force {
+            direction,
+            distribution,
+        } => {
+            let l = match direction {
+                ForceDirection::Vector { force, system } => {
+                    let frame = local_axes::system_frame(systems, *system, &load.name)?;
+                    FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
+                }
+                ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
+            };
+            (l, *distribution == ForceDistribution::PerFace)
+        }
+        LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
+            let direction = match &load.kind {
+                LoadKind::ForcePerArea { direction, .. } => {
+                    field_loads::area_direction(direction, systems, &load.name)?
+                }
+                _ => None,
+            };
+            match (compiled, direction) {
+                // A plain pressure (or an equation that uses no position) keeps the
+                // uniform pressure's rule, so it is solved exactly as before.
+                (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
+                (Some(c), direction) => (
+                    FaceLoad::Field {
+                        value: c,
+                        direction,
+                    },
+                    false,
+                ),
+                (None, _) => {
+                    return Err(SolveError::Numerical("a load was not prepared".into()));
+                }
+            }
+        }
+        LoadKind::Torque { value, axis } => {
+            let d = [axis.direction.x, axis.direction.y, axis.direction.z];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if !(len > 0.0 && len.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the torque axis has no direction.",
+                    load.name
+                )));
+            }
+            (
+                FaceLoad::Torque {
+                    origin: [axis.origin.x, axis.origin.y, axis.origin.z],
+                    axis: [d[0] / len, d[1] / len, d[2] / len],
+                    value: *value,
+                },
+                false,
+            )
+        }
+        _ => {
+            return Err(SolveError::NotSupported(format!(
+                "'{}': this kind of load cannot be solved in this version.",
+                load.name
+            )));
+        }
     })
 }
 
@@ -1367,6 +1393,9 @@ pub(crate) struct LinearSystem<'a> {
     /// For every entry of `couplings` which of its movements a fixture stops (see
     /// `coupling::RefFrame`); empty: none.
     pub held: &'a [RefFrame],
+    /// Nodes from this one on are turning nodes: their three unknowns are the turns (rad) of a
+    /// node of a shell or beam (see `thin`). `usize::MAX`: none.
+    pub turning_from: usize,
 }
 
 /// Takes the nodes of a matrix and the matrix, by rows.
@@ -1390,7 +1419,11 @@ impl LinearSystem<'_> {
     /// Movement of `node` for a unit value of each of the six unknowns of coupling `c`, and
     /// its movement when they are all zero.
     fn columns(&self, c: usize, node: usize) -> ([[f64; 3]; 6], [f64; 3]) {
-        let cols = crate::coupling::columns(&self.couplings[c], self.positions[node]);
+        let cols = if node >= self.turning_from {
+            crate::coupling::TURNING_COLUMNS
+        } else {
+            crate::coupling::columns(&self.couplings[c], self.positions[node])
+        };
         match self.held.get(c) {
             Some(frame) => frame.apply(&cols),
             None => (cols, [0.0; 3]),
@@ -1666,6 +1699,81 @@ impl Assembled {
             .sqrt();
         let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
         checks::relative_residual(r_norm, b_norm)
+    }
+
+    /// [`Assembled::residual`] when turning nodes make the units mixed: the equations of turning
+    /// node `turning_from + i` are divided by the length `arms[i]`, so that a moment counts as a
+    /// force on that arm.
+    pub fn residual_with_turns(
+        &self,
+        x: &[f64],
+        rhs: &[f64],
+        turning_from: usize,
+        arms: &[f64],
+    ) -> f64 {
+        let mut scale = vec![1.0; self.k.n];
+        for (i, arm) in arms.iter().enumerate() {
+            for e in self.eq[3 * (turning_from + i)..][..3].iter().flatten() {
+                scale[*e] = 1.0 / arm;
+            }
+        }
+        let size = |v: &mut dyn Iterator<Item = f64>| v.map(|a| a * a).sum::<f64>().sqrt();
+        let kx = self.k.mul_vec(x);
+        let r = size(&mut (0..x.len()).map(|i| scale[i] * (kx[i] - rhs[i])));
+        let b = size(&mut (0..x.len()).map(|i| scale[i] * rhs[i]));
+        checks::relative_residual(r, b)
+    }
+
+    /// The movement x that K resists least, if that is with less than `limit` of its own diagonal:
+    /// xᵀ K x < limit xᵀ D x. By inverse iteration, x ← (K + σD)⁻¹ D x, where the shift σ makes a
+    /// singular K fit for the factorisation (G. H. Golub and C. F. Van Loan, *Matrix
+    /// Computations*, 4th ed., sec. 8.2.2 — to be checked).
+    pub fn weakest(&self, limit: f64) -> Result<Option<Vec<f64>>, SolveError> {
+        let k = &self.k;
+        let d: Vec<f64> = (0..k.n).map(|c| k.val[k.col_ptr[c]]).collect();
+        if let Some(i) = d.iter().position(|v| *v <= 0.0) {
+            // Nothing at all is joined to this unknown.
+            let mut x = vec![0.0; k.n];
+            x[i] = 1.0;
+            return Ok(Some(x));
+        }
+        for shift in [1e-12, 1e-10, 1e-8] {
+            let mut val = k.val.clone();
+            for c in 0..k.n {
+                val[k.col_ptr[c]] *= 1.0 + shift;
+            }
+            let shifted = SymCsc {
+                n: k.n,
+                col_ptr: k.col_ptr.clone(),
+                row_idx: k.row_idx.clone(),
+                val,
+            };
+            // Round-off can still spoil it; then with a larger shift.
+            let Ok(factor) = Factor::new(&shifted) else {
+                continue;
+            };
+            // Any start that is not square to the wanted movement; always the same one.
+            let mut seed = 1_u64;
+            let mut x: Vec<f64> = (d.iter())
+                .map(|d| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695);
+                    ((seed >> 33) as f64 / f64::from(1_u32 << 31) - 0.5) / d.sqrt()
+                })
+                .collect();
+            let mut share = f64::INFINITY;
+            for _ in 0..8 {
+                x.iter_mut().zip(&d).for_each(|(x, d)| *x *= d);
+                factor.solve(&mut x, 1)?;
+                let size = x.iter().zip(&d).map(|(x, d)| x * x * d).sum::<f64>().sqrt();
+                x.iter_mut().for_each(|x| *x /= size);
+                let kx = k.mul_vec(&x);
+                share = x.iter().zip(&kx).map(|(a, b)| a * b).sum();
+            }
+            return Ok((share.is_nan() || share < limit).then_some(x));
+        }
+        Err(SolveError::FreeToMove)
     }
 
     /// The nodal displacements (3 per node) of a solution, prescribed movements included.

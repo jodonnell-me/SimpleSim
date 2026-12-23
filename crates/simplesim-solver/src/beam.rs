@@ -169,6 +169,7 @@ pub(crate) enum BeamError {
 
 /// The cross-section; see the module notes for the axes.
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub(crate) struct Section {
     /// A (mm²).
     pub area: f64,
@@ -184,6 +185,7 @@ pub(crate) struct Section {
     pub shear_area_z: f64,
 }
 
+#[cfg(test)]
 impl Section {
     /// The same section in the general form.
     fn general(&self) -> GeneralSection {
@@ -313,6 +315,7 @@ impl Beam {
     /// The beam from `ends[0]` to `ends[1]`. `first_axis` says where the section's first axis
     /// (local y) points; only its part square to the beam counts, and its length does not.
     /// For a section with principal axes y and z and the shear centre at the centre.
+    #[cfg(test)]
     pub fn new(
         ends: [Point; 2],
         first_axis: Point,

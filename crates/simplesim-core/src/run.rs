@@ -1161,9 +1161,28 @@ pub struct RunResults {
     /// A study with several parts or connectors: the numbers per part, joint and connector,
     /// the areas where the stress is not reliable, and the notes. `None` for one part.
     pub assembly: Option<Box<crate::assembly_results::AssemblyResults>>,
+    /// A study with shells or frames of beams: turns, stress at both sides of every sheet,
+    /// forces and stress along every beam, warnings and notes. `None` for solids only.
+    pub thin: Option<Box<crate::thin_results::ThinResults>>,
 }
 
 impl RunResults {
+    /// The highest von Mises stress (MPa). For beams it can be between two nodes, where
+    /// `von_mises` does not have it.
+    pub fn highest_von_mises(&self) -> f64 {
+        let nodes = self.von_mises.iter().copied().fold(0.0, f64::max);
+        let place = self.thin.as_ref().and_then(|t| t.highest_stress());
+        place.map_or(nodes, |p| nodes.max(p.value))
+    }
+
+    /// The lowest factor of safety against yield anywhere, also between the nodes of beams;
+    /// `None` as for [`RunResults::factor_of_safety`], infinite without any stress.
+    pub fn lowest_factor_of_safety(&self) -> Option<f64> {
+        let nodes = (self.factor_of_safety()?.iter().copied()).fold(f64::INFINITY, f64::min);
+        let place = self.thin.as_ref().and_then(|t| t.lowest_factor_of_safety());
+        Some(place.map_or(nodes, |p| nodes.min(p.0)))
+    }
+
     /// Displacement magnitude at each node (mm).
     pub fn displacement_magnitude(&self) -> Vec<f64> {
         self.displacement
@@ -1250,6 +1269,21 @@ impl RunResults {
         &self,
         criterion: FosCriterion,
     ) -> Result<Vec<f64>, MissingStrength> {
+        if let Some(t) = &self.thin {
+            // Every part and frame with its own strengths, by its nodes.
+            let mut out = vec![f64::INFINITY; self.von_mises.len()];
+            for item in &t.items {
+                criterion.check(&item.strengths)?;
+                for i in item.nodes.clone() {
+                    let vm = self.von_mises.get(i).copied().unwrap_or(f64::NAN);
+                    let p = self.stress.get(i).map_or([f64::NAN; 3], principal_stresses);
+                    if let Some(to) = out.get_mut(i) {
+                        *to = criterion.factor_of_safety_from(p, vm, &item.strengths)?;
+                    }
+                }
+            }
+            return Ok(out);
+        }
         if let Some(a) = self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
             let mut out = Vec::with_capacity(self.von_mises.len());
             for p in &a.parts {
@@ -1300,7 +1334,7 @@ impl RunResults {
     /// the value is `f64::INFINITY`. With several parts: each part's own yield strength,
     /// `None` when one of them has none.
     pub fn factor_of_safety(&self) -> Option<Vec<f64>> {
-        if self.assembly.as_deref().is_some_and(|a| a.parts.len() > 1) {
+        if self.thin.is_some() || self.assembly.as_deref().is_some_and(|a| a.parts.len() > 1) {
             return self.factor_of_safety_by(FosCriterion::VonMises).ok();
         }
         let sy = self.yield_strength?;
@@ -1760,6 +1794,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1791,6 +1826,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

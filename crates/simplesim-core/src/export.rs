@@ -549,6 +549,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: vec![[0.0; 6]; n],
             reactions: Vec::new(),
             study: StudyId(1),

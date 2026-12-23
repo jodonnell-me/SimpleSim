@@ -154,8 +154,9 @@ impl Movements {
             .collect()
     }
 
-    /// Says which parts can move and how; `None` when nothing is free.
-    pub fn message(&self, free: &[Vec<f64>], names: &[String]) -> Option<String> {
+    /// Says which parts can move and how; `None` when nothing is free. From number `frames` on they
+    /// are frames of beams.
+    pub fn message(&self, free: &[Vec<f64>], names: &[String], frames: usize) -> Option<String> {
         const WAYS: [&str; 6] = [
             "slide in X",
             "slide in Y",
@@ -166,7 +167,7 @@ impl Movements {
         ];
         // For every part the ways it moves: the axis movements that lie in the space of its
         // free ones.
-        let mut said: Vec<(Vec<&str>, Vec<String>)> = Vec::new();
+        let mut said: Vec<(Vec<&str>, bool, Vec<String>)> = Vec::new();
         for p in self.moving(free) {
             let mut basis: Vec<[f64; 6]> = Vec::new();
             for v in free {
@@ -191,9 +192,13 @@ impl Movements {
                 ways.push(WAYS[k]);
             }
             let name = format!("'{}'", names.get(p).map_or("", String::as_str));
-            match said.iter_mut().find(|(w, _)| *w == ways) {
-                Some((_, list)) => list.push(name),
-                None => said.push((ways, vec![name])),
+            let is_frame = p >= frames;
+            match said
+                .iter_mut()
+                .find(|(w, f, _)| *w == ways && *f == is_frame)
+            {
+                Some((_, _, list)) => list.push(name),
+                None => said.push((ways, is_frame, vec![name])),
             }
         }
         if said.is_empty() {
@@ -206,9 +211,14 @@ impl Movements {
         };
         let lines: Vec<String> = said
             .iter()
-            .map(|(ways, parts)| {
+            .map(|(ways, is_frame, parts)| {
                 let ways: Vec<String> = ways.iter().map(|w| (*w).to_string()).collect();
-                let what = if parts.len() == 1 { "part" } else { "parts" };
+                let what = match (is_frame, parts.len()) {
+                    (false, 1) => "part",
+                    (false, _) => "parts",
+                    (true, 1) => "frame",
+                    (true, _) => "frames",
+                };
                 format!("The {what} {} can {}", join(parts), join(&ways))
             })
             .collect();

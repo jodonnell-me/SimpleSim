@@ -189,6 +189,7 @@ use crate::element2d::{TRI_EDGES, shape_2d, tri_rule_degree4};
 use crate::orthotropic::invert;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::Point;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -278,6 +279,7 @@ pub(crate) enum ShellError {
 
 /// Which surface of the sheet the nodes are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) enum Place {
     /// The middle.
     Middle,
@@ -389,8 +391,8 @@ pub(crate) struct Shell {
     v: [Point; 6],
     /// Thickness (mm).
     t: f64,
-    /// From each given node to `x`, along `v` (mm).
-    offset: [f64; 6],
+    /// From each given node to `x` (mm).
+    arm: [Point; 6],
     elasticity: Elasticity,
     /// The two directions of the bubble's movement at the top.
     bubble_axes: [Point; 2],
@@ -403,6 +405,7 @@ pub(crate) struct Shell {
 impl Shell {
     /// The element on `nodes` with the unit or other-length `directions` at them; see the
     /// module notes for both.
+    #[cfg(test)]
     pub fn new(
         nodes: &[Point],
         directions: &[Point],
@@ -421,6 +424,7 @@ impl Shell {
     }
 
     /// As [`Shell::new`], with other numbers than the standard ones.
+    #[cfg(test)]
     pub fn tuned(
         nodes: &[Point],
         directions: &[Point],
@@ -429,33 +433,85 @@ impl Shell {
         elasticity: &Elasticity,
         tuning: &Tuning,
     ) -> Result<Self, ShellError> {
-        let n = nodes.len();
-        if !(n == 3 || n == 6) || directions.len() != n {
+        if nodes.len() > 6 || directions.len() != nodes.len() {
             return Err(ShellError::Nodes);
-        }
-        if !(thickness > 0.0 && thickness.is_finite()) {
-            return Err(ShellError::Thickness);
-        }
-        if !(nodes.iter().chain(directions).flatten()).all(|c| c.is_finite()) {
-            return Err(ShellError::Position);
         }
         let offset = match place {
             Place::Middle => 0.0,
             Place::Top => -thickness / 2.0,
             Place::Bottom => thickness / 2.0,
         };
+        let mut middles = [[0.0; 3]; 6];
+        for ((m, x), v) in middles.iter_mut().zip(nodes).zip(directions) {
+            *m = add_scaled(*x, offset, unit(*v).ok_or(ShellError::Direction)?);
+        }
+        let middles = &middles[..nodes.len()];
+        let mut shell =
+            Self::shape_only(nodes, middles, directions, thickness, elasticity, tuning)?;
+        shell.integrate(tuning)?;
+        Ok(shell)
+    }
+
+    /// The element whose middle goes through `middles` and that is held stiffly by the `nodes`,
+    /// one for each, anywhere near them. That is what a study needs where sheets meet in a fold:
+    /// the middle of each is somewhere else.
+    pub fn held_by(
+        nodes: &[Point],
+        middles: &[Point],
+        directions: &[Point],
+        thickness: f64,
+        elasticity: &Elasticity,
+    ) -> Result<Self, ShellError> {
+        let mut shell = Self::for_loads(nodes, middles, directions, thickness, elasticity)?;
+        shell.integrate(&Tuning::STANDARD)?;
+        Ok(shell)
+    }
+
+    /// The same without its stiffness, for its loads, areas and volume only: much faster.
+    pub fn for_loads(
+        nodes: &[Point],
+        middles: &[Point],
+        directions: &[Point],
+        thickness: f64,
+        elasticity: &Elasticity,
+    ) -> Result<Self, ShellError> {
+        let standard = &Tuning::STANDARD;
+        Self::shape_only(nodes, middles, directions, thickness, elasticity, standard)
+    }
+
+    fn shape_only(
+        nodes: &[Point],
+        middles: &[Point],
+        directions: &[Point],
+        thickness: f64,
+        elasticity: &Elasticity,
+        tuning: &Tuning,
+    ) -> Result<Self, ShellError> {
+        let n = nodes.len();
+        if !(n == 3 || n == 6) || directions.len() != n || middles.len() != n {
+            return Err(ShellError::Nodes);
+        }
+        if !(thickness > 0.0 && thickness.is_finite()) {
+            return Err(ShellError::Thickness);
+        }
+        let numbers = nodes.iter().chain(directions).chain(middles).flatten();
+        if !numbers.into_iter().all(|c| c.is_finite()) {
+            return Err(ShellError::Position);
+        }
         let mut x = [[0.0; 3]; 6];
         let mut v = [[0.0; 3]; 6];
+        let mut arm = [[0.0; 3]; 6];
         for i in 0..n {
             v[i] = unit(directions[i]).ok_or(ShellError::Direction)?;
-            x[i] = add_scaled(nodes[i], offset, v[i]);
+            x[i] = middles[i];
+            arm[i] = sub(middles[i], nodes[i]);
         }
         let mut shell = Self {
             n,
             x,
             v,
             t: thickness,
-            offset: [offset; 6],
+            arm,
             elasticity: *elasticity,
             bubble_axes: [[0.0; 3]; 2],
             k: Vec::new(),
@@ -473,7 +529,6 @@ impl Shell {
         let normal = shell.normal(CENTRE).ok_or(ShellError::Shape)?;
         let first = unit(shell.base(&shape(n, CENTRE), 0.0)[0]).ok_or(ShellError::Shape)?;
         shell.bubble_axes = [first, cross(normal, first)];
-        shell.integrate(tuning)?;
         Ok(shell)
     }
 
@@ -506,7 +561,7 @@ impl Shell {
             let rise = dot(above, self.v[m]);
             let turn = sub(vb, va);
             let lift = rise * dot(turn, turn) / 80.0;
-            self.offset[m] += lift;
+            self.arm[m] = add_scaled(self.arm[m], lift, self.v[m]);
             self.x[m] = add_scaled(self.x[m], lift, self.v[m]);
         }
     }
@@ -521,6 +576,7 @@ impl Shell {
     /// The largest angle, in degrees, between the directions at the two ends of an edge: how
     /// much of a curve one element spans. See "Thin curved sheets" in the module notes for
     /// how large it may be with six nodes.
+    #[cfg(test)]
     pub fn turn(&self) -> f64 {
         let angle = |[a, b]: [usize; 2]| {
             let (a, b) = (self.v[a], self.v[b]);
@@ -533,6 +589,7 @@ impl Shell {
     /// an edge, in thicknesses (the largest of the three edges). On a circle that is L²/8Rt.
     /// See "Thin curved sheets" in the module notes for how large it may be. Zero with six
     /// nodes, which are on the true surface there.
+    #[cfg(test)]
     pub fn rise(&self) -> f64 {
         if self.n != 3 {
             return 0.0;
@@ -957,7 +1014,7 @@ impl Shell {
     pub fn stiffness(&self) -> Vec<f64> {
         let n = self.unknowns();
         let mut k = self.k.clone();
-        if self.offset != [0.0; 6] {
+        if self.arm != [[0.0; 3]; 6] {
             // u(middle) = T u(nodes); K = Tᵀ K T, columns then rows.
             for i in 0..n {
                 self.loads_to_nodes(&mut k[i * n..(i + 1) * n]);
@@ -993,27 +1050,27 @@ impl Shell {
         f
     }
 
-    /// Movements of the nodes → movements of the middle surface: u + θ × (offset V).
+    /// Movements of the nodes → movements of the middle surface: u + θ × arm.
     fn to_middle(&self, movements: &[f64]) -> Row {
         let mut u = [0.0; MAX];
         u[..self.unknowns()].copy_from_slice(&movements[..self.unknowns()]);
         for i in 0..self.n {
             let at = PER_NODE * i;
-            let turn = cross([u[at + 3], u[at + 4], u[at + 5]], self.v[i]);
+            let turn = cross([u[at + 3], u[at + 4], u[at + 5]], self.arm[i]);
             for c in 0..3 {
-                u[at + c] += self.offset[i] * turn[c];
+                u[at + c] += turn[c];
             }
         }
         u
     }
 
-    /// Forces on the middle surface → on the nodes: the moment gains offset V × f.
+    /// Forces on the middle surface → on the nodes: the moment gains arm × f.
     fn loads_to_nodes(&self, f: &mut [f64]) {
         for i in 0..self.n {
             let at = PER_NODE * i;
-            let moment = cross(self.v[i], [f[at], f[at + 1], f[at + 2]]);
+            let moment = cross(self.arm[i], [f[at], f[at + 1], f[at + 2]]);
             for c in 0..3 {
-                f[at + 3 + c] += self.offset[i] * moment[c];
+                f[at + 3 + c] += moment[c];
             }
         }
     }
@@ -1035,27 +1092,99 @@ impl Shell {
     }
 
     /// ∫ f dA over one side, with f from the point and the unit normal there.
+    #[cfg(test)]
     fn over_side(&self, side: Side, f: impl Fn(Point, Point) -> Point) -> Vec<f64> {
         let mut out = vec![0.0; self.unknowns()];
+        let rule = tri_rule_degree4();
+        // `f` cannot fail, so this cannot either.
+        let _ = self.each_on_side(side, rule, |p, zeta, x, normal, area| {
+            self.add_force(&mut out, p, zeta, f(x, normal).map(|c| c * area));
+            Ok::<_, ShellError>(())
+        });
+        self.loads_to_nodes(&mut out);
+        out
+    }
+
+    /// The points of a rule on one side: the shape there, the height ζ, the point, the unit
+    /// normal and the area that the point stands for.
+    fn each_on_side<E>(
+        &self,
+        side: Side,
+        rule: &[([f64; 3], f64)],
+        mut each: impl FnMut(&Shape, f64, Point, Point, f64) -> Result<(), E>,
+    ) -> Result<(), E> {
         let zeta = side.zeta();
-        for (l, w) in tri_rule_degree4() {
+        for (l, w) in rule {
             let p = shape(self.n, [l[1], l[2]]);
             let g = self.base(&p, zeta);
             let area = cross(g[0], g[1]);
             let size = norm(area);
             if size > 0.0 {
-                let force = f(self.position(&p, zeta), area.map(|c| c / size));
-                self.add_force(&mut out, &p, zeta, force.map(|c| c * w * size));
+                let normal = area.map(|c| c / size);
+                each(&p, zeta, self.position(&p, zeta), normal, w * size)?;
             }
         }
+        Ok(())
+    }
+
+    /// The nodal loads of a force per area (MPa, global axes) from the point and the unit
+    /// normal on one side, with a rule of the caller's; stops at the first error.
+    pub fn side_load<E>(
+        &self,
+        side: Side,
+        rule: &[([f64; 3], f64)],
+        force: impl Fn(Point, Point) -> Result<Point, E>,
+    ) -> Result<Vec<f64>, E> {
+        let mut out = vec![0.0; self.unknowns()];
+        self.each_on_side(side, rule, |p, zeta, x, normal, area| {
+            let f = force(x, normal)?;
+            self.add_force(&mut out, p, zeta, f.map(|c| c * area));
+            Ok(())
+        })?;
         self.loads_to_nodes(&mut out);
+        Ok(out)
+    }
+
+    /// ∫ f dA over one side.
+    pub fn over_area(&self, side: Side, f: impl Fn(Point) -> f64) -> f64 {
+        let mut out = 0.0;
+        let _ = self.each_on_side(side, tri_rule_degree4(), |_, _, x, _, area| {
+            out += area * f(x);
+            Ok::<_, ShellError>(())
+        });
         out
+    }
+
+    /// ∫ f dV.
+    pub fn over_volume(&self, f: impl Fn(Point) -> f64) -> f64 {
+        let mut out = 0.0;
+        for zeta in [-GAUSS, GAUSS] {
+            for (l, w) in tri_rule_degree4() {
+                let p = shape(self.n, [l[1], l[2]]);
+                let g = self.base(&p, zeta);
+                out += w * dot(cross(g[0], g[1]), g[2]) * f(self.position(&p, zeta));
+            }
+        }
+        out
+    }
+
+    /// ∫ f ds along edge `edge` of [`TRI_EDGES`], in the middle of the sheet.
+    pub fn over_edge(&self, edge: usize, f: impl Fn(Point) -> f64) -> f64 {
+        edge_points(edge)
+            .map(|(at, along, w)| {
+                let p = shape(self.n, at);
+                let g = self.base(&p, 0.0);
+                w * norm(edge_tangent(&g, along)) * f(self.position(&p, 0.0))
+            })
+            .into_iter()
+            .sum()
     }
 
     /// The nodal loads of a pressure (MPa) at each point of one side. **Above zero it pushes
     /// against the normal n**, from the top towards the bottom, whichever side it acts on; a
     /// pressure inside a tube whose normals point outwards is below zero. The side matters
     /// for curved sheets, whose top and bottom have different areas.
+    #[cfg(test)]
     pub fn pressure(&self, side: Side, pressure: impl Fn(Point) -> f64) -> Vec<f64> {
         self.over_side(side, |x, normal| {
             let p = pressure(x);
@@ -1064,6 +1193,7 @@ impl Shell {
     }
 
     /// The nodal loads of a force per area (MPa, global axes) at each point of one side.
+    #[cfg(test)]
     pub fn surface_force(&self, side: Side, force: impl Fn(Point) -> Point) -> Vec<f64> {
         self.over_side(side, |x, _| force(x))
     }
@@ -1096,21 +1226,14 @@ impl Shell {
         force: impl Fn(Point) -> Point,
         moment: impl Fn(Point) -> Point,
     ) -> Result<Vec<f64>, ShellError> {
-        let [a, b] = *TRI_EDGES.get(edge).ok_or(ShellError::Nodes)?;
-        let along: [f64; 2] = std::array::from_fn(|c| NODES[b][c] - NODES[a][c]);
+        if edge > 2 {
+            return Err(ShellError::Nodes);
+        }
         let mut out = vec![0.0; self.unknowns()];
-        // Three Gauss points: exact to degree 5.
-        let far = 0.5 * FAR;
-        for (place, w) in [
-            (0.5 - far, 5.0 / 18.0),
-            (0.5, 8.0 / 18.0),
-            (0.5 + far, 5.0 / 18.0),
-        ] {
-            let at = std::array::from_fn(|c| NODES[a][c] + place * along[c]);
+        for (at, along, w) in edge_points(edge) {
             let p = shape(self.n, at);
             let g = self.base(&p, 0.0);
-            let tangent: Point = std::array::from_fn(|c| g[0][c] * along[0] + g[1][c] * along[1]);
-            let w = w * norm(tangent);
+            let w = w * norm(edge_tangent(&g, along));
             let x = self.position(&p, 0.0);
             self.add_force(&mut out, &p, 0.0, force(x).map(|c| c * w));
             let m = moment(x).map(|c| c * w);
@@ -1237,6 +1360,30 @@ impl Shell {
     }
 }
 
+/// Three Gauss points on an edge of [`TRI_EDGES`], exact to degree 5: (r, s), its change from one
+/// end of the edge to the other, and the weight.
+fn edge_points(edge: usize) -> [([f64; 2], [f64; 2], f64); 3] {
+    let [a, b] = TRI_EDGES[edge % 3];
+    let along: [f64; 2] = std::array::from_fn(|c| NODES[b][c] - NODES[a][c]);
+    let far = 0.5 * FAR;
+    [
+        (0.5 - far, 5.0 / 18.0),
+        (0.5, 8.0 / 18.0),
+        (0.5 + far, 5.0 / 18.0),
+    ]
+    .map(|(place, w)| {
+        (
+            std::array::from_fn(|c| NODES[a][c] + place * along[c]),
+            along,
+            w,
+        )
+    })
+}
+
+fn edge_tangent(g: &[Point; 3], along: [f64; 2]) -> Point {
+    std::array::from_fn(|c| g[0][c] * along[0] + g[1][c] * along[1])
+}
+
 /// What the interpolations of one height ζ hold.
 struct Tied {
     /// The `values` of [`interpolate`] for every unknown (six nodes only).
@@ -1360,6 +1507,7 @@ fn shape(n: usize, [r, s]: [f64; 2]) -> Shape {
 /// The angle has to tell a fold from the steps between flat elements on a curved sheet (a
 /// circle of 24 straight pieces has 15° steps). Where the CAD shape is known, its normals and
 /// its smooth edges say more than this can.
+#[cfg(test)]
 pub(crate) fn directions(
     positions: &[Point],
     elements: &[Vec<usize>],

@@ -97,6 +97,14 @@ fn sub(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+/// Why a rigid remote load cannot be on points that a support holds.
+pub(crate) fn touches_support(name: &str) -> SolveError {
+    SolveError::NotSupported(format!(
+        "'{name}' is a rigid remote load on faces that touch a support (they share points with \
+         it). Pick faces that do not touch a support, or make the remote load flexible."
+    ))
+}
+
 /// For every node, which coupling (if any) it follows, from the couplings' node lists.
 /// Refuses a node in two remote loads or one that a support also holds (named in plain
 /// English by the caller's `names`).
@@ -114,11 +122,7 @@ pub(crate) fn slave_map(
                 return Err(SolveError::Numerical("bad remote load node".into()));
             }
             if frames[n].is_some() {
-                return Err(SolveError::NotSupported(format!(
-                    "'{name}' is a rigid remote load on faces that touch a support (they \
-                     share points with it). Pick faces that do not touch a support, or make \
-                     the remote load flexible."
-                )));
+                return Err(touches_support(name));
             }
             if of[n].is_some() {
                 return Err(SolveError::NotSupported(format!(
@@ -151,6 +155,16 @@ pub(crate) fn columns(rc: &RigidCoupling, x: Point) -> [[f64; 3]; 6] {
         cross(e(2), r),
     ]
 }
+
+/// [`columns`] for the turning node of a node that follows a coupling: it turns with it.
+pub(crate) const TURNING_COLUMNS: [[f64; 3]; 6] = [
+    [0.0; 3],
+    [0.0; 3],
+    [0.0; 3],
+    [1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 0.0, 1.0],
+];
 
 /// The consistent nodal weights w_i = ∫ N_i dA over `tris` (one entry per node of the
 /// mesh, zero elsewhere) and the total area, from a unit uniform traction.

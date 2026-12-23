@@ -751,7 +751,7 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     let _ = writeln!(
         text,
         "Maximum von Mises stress: {:.6} MPa",
-        max(&results.von_mises)
+        results.highest_von_mises()
     );
     if p1.is_finite() && p3.is_finite() {
         let _ = writeln!(text, "Largest principal stress P1: {p1:.6} MPa");
@@ -779,7 +779,11 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     match results.factor_of_safety_by(criterion) {
         Ok(fos) => {
             let label = criterion.label();
-            let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            let mut min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            if criterion == FosCriterion::VonMises {
+                // Beams can have their lowest value between two nodes.
+                min = results.lowest_factor_of_safety().unwrap_or(min);
+            }
             if fos.iter().any(|v| v.is_nan()) {
                 let _ = writeln!(
                     text,
@@ -1677,6 +1681,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: StudyId(1),

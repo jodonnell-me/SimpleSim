@@ -371,6 +371,7 @@ impl SimpleSimApp {
     /// Stop: cancels the run. The old results stay.
     pub fn stop_run(&mut self) {
         self.auto.queue.clear();
+        self.agent.fine_queue.clear();
         self.auto.logic.cancel_wait();
         if self.design.is_running() {
             self.stop_design_run();

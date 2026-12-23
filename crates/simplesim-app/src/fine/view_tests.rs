@@ -405,6 +405,59 @@ fn an_accepted_suggestion_runs_the_fine_model_and_the_ai_reads_its_results() {
 }
 
 #[test]
+fn stop_also_drops_an_accepted_run_that_waits() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = plate();
+    let id = add(&mut w, box_at_hole(20.0));
+    w.app.start_run();
+    let project = w.app.doc.project().clone();
+    let suggestion = (w.app.agent.assistant)
+        .propose(
+            &project,
+            None,
+            "Look closer.".into(),
+            SuggestedChange::RunFine { model: id },
+            "test".into(),
+        )
+        .unwrap();
+    w.app.apply_suggestion(suggestion).unwrap();
+    assert_eq!(w.app.agent.fine_queue, [id]);
+    w.app.stop_run();
+    // At once: the run can also end by itself in the moment of the click.
+    assert!(w.app.agent.fine_queue.is_empty());
+    finish_run(&mut w);
+    w.frames(3);
+    assert!(!w.app.run.is_running() && w.app.fine.results(id).is_none());
+}
+
+#[test]
+fn no_shear_and_moment_diagram_of_a_fine_area() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = plate();
+    let id = add(&mut w, box_at_hole(20.0));
+    run_fine(&mut w, id);
+    w.app.diagram.open = true;
+    w.app.diagram.kind = crate::diagram::DiagramKind::ShearMoment;
+    w.frames(3);
+    let why = crate::diagram::ONLY_PART_OF_THE_SECTION;
+    assert!(w.shows(why) && !w.shows("Draw graph"));
+    // A graph along a path reads values at places, which a fine area has.
+    w.app.diagram.kind = crate::diagram::DiagramKind::Path;
+    w.frames(3);
+    assert!(!w.shows(why) && w.shows("Draw graph"));
+    w.app.diagram.kind = crate::diagram::DiagramKind::ShearMoment;
+    w.click(view::FULL_PART);
+    w.frames(3);
+    assert!(!w.shows(why) && w.shows("Draw graph"));
+}
+
+#[test]
 fn the_grey_part_never_hides_the_area_or_takes_its_clicks() {
     use crate::screenshot::{headless_device, render_image};
     use crate::view3d::widget::ViewInput;

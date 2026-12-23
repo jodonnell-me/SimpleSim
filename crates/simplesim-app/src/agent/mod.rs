@@ -212,7 +212,7 @@ impl SimpleSimApp {
         let study = study.id;
         self.doc.set_active_study(study);
         self.agent.fine_queue.push(model);
-        if self.run.is_running() || !self.auto.queue.is_empty() {
+        if self.run.is_running() || self.design.is_running() || !self.auto.queue.is_empty() {
             self.status_note = format!("Queued: {summary} (starts after the current run)");
         } else {
             self.start_queued_fine();

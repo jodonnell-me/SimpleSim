@@ -687,6 +687,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    on the same posts. Without the finer mesh (one element across the section) the present form gives
    −9 to +27 %; a note says when the elements are larger than a third of the section.
 
+   *Where a post is less exact.* A thick bar on a thin plate, with the plate held close to it, moves too much:
+   bar Ø 60 on 3 mm +12, +10 % (sideways, down; automatic mesh), +10, +8 % with 4 mm and +8, +7 % with 2 mm
+   elements, against a solid with elements of half the thickness in the plate, settled to 2 %
+   (`foot::table_thick_bars`). From the review: bar Ø 30 on 1 mm +6, +4 %; bar Ø 20 on 0.8 mm +9, +6 %; a foot
+   that is partly beside a free edge, down to −11 % (a note tells the share on the sheet); **draft
+   elements**, tube Ø 40 on 2 mm −7 to −14 %, tube Ø 20 −5 to −8 %, with a note.
+
+   *Memory.* No condition of a joint joins more than about 150 nodes, with elements on one side 15 to 20
+   times as fine as on the other (edges, faces, a beam, a solid) and with bar Ø 80 on elements of 2.5 mm:
+   where one side is much finer, the hats are divided. A joint with a condition of more than 1000 nodes
+   is refused. The mean movement and turn below a section are held besides its hats only where the hats
+   resist a turn less than half as well as the section; leaving them out changes posts by up to 0.7 % with
+   coarse elements, and by less than 0.1 % with fine ones.
+
    *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
    movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
    therefore holds the base at both sides of the web too, if the web is more than 1.2 times as thick and

@@ -452,7 +452,12 @@ fn contacts(
             };
             if let ([What::Sheet(e), What::Sheet(f)], true) = (key, one_sheet) {
                 // How far round the two may be from each other and still be neighbours.
-                let far = NEIGHBOURS * (p.half.max(norm(p.tip)) + q.half.max(norm(q.tip))) + limit;
+                let both = p.half.max(norm(p.tip)) + q.half.max(norm(q.tip));
+                // The two sides of a sharp fold lie in each other up to t/(2 tan(α/2)), about t/α, from
+                // it. Below 8° they are two layers that lie on each other.
+                let turn = norm(cross(p.normal(), q.normal()));
+                let fold = if turn > 0.139 { 1.3 / turn } else { 0.0 };
+                let far = both * NEIGHBOURS.max(fold) + limit;
                 if next_to(e, f, far) {
                     continue;
                 }

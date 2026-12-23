@@ -285,6 +285,77 @@ fn table_posts() {
     }
 }
 
+/// Thick bars on thin plates, where the plate is held close to the bar: (diameter, plate, height).
+const THICK_BARS: [(f64, f64, f64); 1] = [(60.0, 3.0, 200.0)];
+
+/// The half y > 0 of a bar on a plate as a solid, with elements of `share` of the plate's thickness in the
+/// plate: the movement of the top for a load along x and down.
+fn half_solid((d, plate, high): (f64, f64, f64), share: f64) -> [f64; 2] {
+    let script = format!(
+        "Cylinder(1) = {{0,0,{0}, 0,0,{high}, {1}}};
+Box(2) = {{-60,-60,{2}, 120,120,{plate}}};
+BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}
+Box(3) = {{-100,-200,-100, 200,200,{3}}};
+BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{3}}; Delete; }}",
+        plate / 2.0,
+        d / 2.0,
+        -plate / 2.0,
+        high + 200.0
+    );
+    let top = high + plate / 2.0;
+    [[50.0, 0.0, 0.0], [0.0, 0.0, -500.0]].map(|f| {
+        let m = Model::new();
+        let p = m.solid("Solid", &script);
+        let edge = |f: &Face| {
+            f.centroid.z.abs() < 0.1 && (f.centroid.x.abs() > 59.9 || f.centroid.y > 59.9)
+        };
+        m.fix(m.faces(p, edge), FixtureKind::Fixed);
+        m.hold(
+            m.faces(p, |f| f.centroid.y.abs() < 1e-6),
+            [false, true, false],
+        );
+        m.force(m.faces(p, |f| (f.centroid.z - top).abs() < 1e-6), f);
+        let sheet = m.faces(p, |f| f.centroid.z.abs() < plate && f.centroid.y > 1.0);
+        m.mesh(|s| {
+            s.size = MeshSize::Value { size: d / 6.0 };
+            s.element = ElementOrder::Quadratic;
+            s.controls = vec![MeshControl {
+                region: MeshRegion::Target {
+                    target: sheet.clone(),
+                },
+                size: share * plate,
+                growth: 1.4,
+            }];
+        });
+        let r = m.try_run().unwrap();
+        println!("  {} nodes", r.mesh.nodes.len());
+        // Half the plate under half the force moves as the whole.
+        mean_along(&r, 0..r.mesh.nodes.len(), |x| (x[2] - top).abs() < 1e-6, f)
+    })
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_thick_bars() {
+    for case in THICK_BARS {
+        let [a, b] = [0.75, 0.5].map(|share| half_solid(case, share));
+        let mut p = round("Bar", case.0, 0.0, case.1);
+        p.high = case.2;
+        for size in [None, Some(4.0), Some(2.0)] {
+            let (u, _) = p.shell(size);
+            println!(
+                "| Bar {} on {} | {size:?} | {:+.1} | {:+.1} | solid coarser {:+.2} {:+.2} % |",
+                case.0,
+                case.1,
+                100.0 * (u[0] / b[0] - 1.0),
+                100.0 * (u[2] / b[1] - 1.0),
+                100.0 * (a[0] / b[0] - 1.0),
+                100.0 * (a[1] / b[1] - 1.0),
+            );
+        }
+    }
+}
+
 /// ((base, web), movement of the top per solid (mm): x, y, down), from `table_solids`.
 const WEBS: [((f64, f64), [f64; 3]); 6] = [
     ((4.0, 3.0), [0.086585, 0.011817, 0.054220]),
@@ -407,6 +478,43 @@ fn posts_on_plates() {
             near(&what, a[k], solid[k], limit);
             near(&format!("{what}, two meshes"), a[k], b[k], 1.5);
         }
+    }
+}
+
+/// Elements far smaller than the section, as a user can set them: no condition of the joint joins all nodes
+/// below the section, which took 13 GB. A joint with a condition of more than 1000 nodes is refused, so
+/// that this runs is the proof. The movement goes on smoothly from the coarser meshes, over the change
+/// from means to hats alone.
+#[test]
+fn a_foot_on_a_very_fine_mesh() {
+    if !gmsh() {
+        return;
+    }
+    let mut last: Option<[f64; 3]> = None;
+    let draft = |draft: bool| {
+        let m = Model::new();
+        let plate = m.surface("Plate", "Rectangle(1) = {-60,-60,0, 120,120, 0};", 2.0);
+        let s = m.section("Post", SectionShape::RoundBar { diameter: 20.0 });
+        let at = [[0.0, 0.0, 1.0], [0.0, 0.0, 101.0]];
+        let f = m.frame("Post", &at, vec![beam(1, 1, 2, s)]);
+        m.fix(m.edges(plate, |x| x[0].abs() > 59.9), FixtureKind::Fixed);
+        m.force(points(f, &[2]), [100.0, 0.0, 0.0]);
+        m.mesh(|x| x.draft_shells = draft);
+        let notes = m.run().mesh.notes.clone();
+        notes.iter().any(|n| n.contains("more than 10 % off"))
+    };
+    assert!(draft(true) && !draft(false));
+    let mut p = round("Bar 80 on 2", 80.0, 0.0, 2.0);
+    p.high = 300.0;
+    for size in [20.0, 13.0, 9.0, 5.0, 2.5] {
+        let (u, nodes) = p.shell(Some(size));
+        println!("{size}: {u:.6?} {nodes} nodes");
+        if let Some(last) = last {
+            for k in 0..3 {
+                near("next mesh", u[k], last[k], 4.0);
+            }
+        }
+        last = Some(u);
     }
 }
 

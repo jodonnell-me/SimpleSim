@@ -468,7 +468,7 @@ pub(crate) fn report(
             length: Some(j.tie.length).filter(|l| *l > 0.0),
             distance: j.joint.facts.and_then(|f| f.distance),
             gap: j.joint.facts.map_or(0.0, |f| f.gap),
-            pulls: j.tie.pulls(&mesh.nodes, &j.loads, PULLS, NOTHING * top),
+            pulls: j.tie.pulls(&j.loads, PULLS, NOTHING * top),
         };
         notes.extend(j.tie.notes.iter().cloned());
         if let Some(p) = result.pulls {

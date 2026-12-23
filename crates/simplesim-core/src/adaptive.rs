@@ -16,6 +16,7 @@ use crate::ids::{BeamId, EdgeId, FaceId, FrameId, JointId, PartEdgeId, PartId, S
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
 use crate::units::{DisplayUnits, Quantity};
+use crate::{Study, Target, Vec3};
 
 /// The element sizes asked for in the next mesh: a size at every corner node of the mesh
 /// of the pass before, linear in between. The mesher takes the smallest of this, the
@@ -108,6 +109,64 @@ pub struct StudyToMesh<'a> {
     /// How many elements a beam gets, where one is not enough (a beam joined to a shell along
     /// its length). One for every beam that is not here.
     pub beam_elements: BTreeMap<(FrameId, BeamId), usize>,
+    /// Where beams end on shells: the mesh is made finer there.
+    pub feet: Vec<FootToMesh>,
+}
+
+/// The end of a beam on a shell. The joint holds the sheet over the beam's cross-section, so the
+/// elements must be smaller than that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FootToMesh {
+    /// The shell.
+    pub part: PartId,
+    /// The end of the beam (mm).
+    pub at: Vec3,
+    /// The elements are finer up to this distance from it (mm).
+    pub radius: f64,
+    /// Their size (mm).
+    pub size: f64,
+}
+
+/// Elements across a beam's cross-section where it ends on a shell. With 4 to 16 of them the movement
+/// of a post on a plate changes by 1 to 3 % (docs/BENCHMARKS.md, section 16).
+pub const ELEMENTS_ACROSS_A_FOOT: f64 = 6.0;
+
+/// The ends of beams that joints hold on shells.
+fn feet(project: &Project, s: &Study) -> Vec<FootToMesh> {
+    let mut out: Vec<FootToMesh> = Vec::new();
+    for j in s.active_joints().filter(|j| j.holds()) {
+        for (ends, faces) in [(&j.a, &j.b), (&j.b, &j.a)] {
+            let Target::BeamPoints { frame, points } = ends else {
+                continue;
+            };
+            let (Some(part), Some(frame)) = (project.target_part(faces), project.frame(*frame))
+            else {
+                continue;
+            };
+            let far = j.facts.and_then(|f| f.distance).unwrap_or(0.0);
+            for p in points {
+                let at = frame.points.iter().find(|x| x.id == *p).map(|x| x.position);
+                // The largest section that ends there.
+                let reach = (frame.beams.iter())
+                    .filter(|b| b.a == *p || b.b == *p)
+                    .filter_map(|b| {
+                        let id = b.section?;
+                        let section = project.cross_sections.iter().find(|c| c.id == id)?;
+                        Some(section.shape.reach())
+                    })
+                    .fold(0.0, f64::max);
+                if let Some(at) = at.filter(|_| reach > 0.0) {
+                    out.push(FootToMesh {
+                        part,
+                        at,
+                        radius: 1.3 * reach + far,
+                        size: 2.0 * reach / ELEMENTS_ACROSS_A_FOOT,
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 impl<'a> StudyToMesh<'a> {
@@ -122,6 +181,7 @@ impl<'a> StudyToMesh<'a> {
                 .map(|id| project.frame(*id))
                 .collect::<Option<_>>()?,
             beam_elements: BTreeMap::new(),
+            feet: feet(project, s),
         })
     }
 }

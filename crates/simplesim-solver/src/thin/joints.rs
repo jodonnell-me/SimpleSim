@@ -36,7 +36,10 @@
 //! # What each kind of joint holds
 //! * **Edge on a sheet:** ⟦u⟧ along the edge, and ⟦θ⟧ about the edge. The turns about the other axes
 //!   follow from ⟦u⟧ along the edge. c is the middle of the sheet that ends there, so the arm is
-//!   in the other one: half its thickness for a T joint.
+//!   in the other one: half its thickness for a T joint. A web thicker than [`THICKER`] times its base
+//!   also holds ⟦u⟧ along both sides of its end, half its thickness from the middle, if the elements
+//!   of the base are small enough ([`RESOLVES`]). A line alone leaves the base below a thick web free to
+//!   bend.
 //! * **Edge on a solid.** A solid has no turns. The end of the sheet has a thickness, so c goes over
 //!   the strip as wide as the sheet is thick, u_a(c) = u + θ × ζ n, and besides the mean of ⟦u⟧ its
 //!   first moment ∫ ζ ⟦u⟧ dζ is held: square to the face, which carries the bending moment, and along
@@ -52,16 +55,27 @@
 //!   beam. The arm is in the beam: the distance from its line to the middle of the sheet.
 //! * **The end of a beam on a sheet:** a force on one point of a sheet moves it by an amount that grows
 //!   with a finer mesh, and a moment about its normal meets almost no resistance. So the end holds
-//!   the sheet over the beam's cross-section: with the points q of the walls of the section, projected
-//!   onto the sheet, the end moves as their mean and turns as their mean turn,
+//!   the sheet over the beam's cross-section, projected onto the sheet along the beam. The section is
+//!   rigid, and the opening between it and the sheet,
+//!
+//!   ```text
+//!     ⟦u⟧(q) = u(c) + θ × (q − c) − u_sheet(q)          q: a place below the material of the section
+//!   ```
+//!
+//!   is held in the mean under hats that lie on the **section**: products of the usual hats in y and
+//!   z, [`PITCH`] elements apart. With few elements there are few hats and the sheet can still bend
+//!   between them; with many it is held over all walls of the section, and more hats change nothing.
+//!   The mean movement and the mean turn are held besides,
 //!
 //!   ```text
 //!     u(c) = Σ w u(q) ,   θ = J⁻¹ Σ w r × u(q) ,   r = q − c ,   J = Σ w (r² − r rᵀ)
 //!   ```
 //!
-//!   The sheet then gets forces spread over the section as beam theory has them, σ = N/A + M y/I. The
-//!   section does not stiffen the sheet, so the movement there is a little too large, and the stress
-//!   within about the size of the section is not right.
+//!   so that the end is held by the sheet however coarse the mesh is. Alone they would leave the sheet
+//!   free to bend below the section; that made posts on thin plates up to half too soft.
+//!   The mesh is made finer there (`simplesim_core::adaptive::FootToMesh`). A real section is not
+//!   rigid, and it is joined to the top of the sheet and not to its middle; docs/BENCHMARKS.md,
+//!   section 16, has the errors. The stress at the outline of a rigid thing grows with a finer mesh.
 
 use super::{AXES, Thin};
 use crate::coupling::cross;
@@ -75,7 +89,8 @@ use simplesim_core::assembly_results::JointPull;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::patches::{Patch, Patches};
 use simplesim_core::run::{FeMesh, Point};
-use simplesim_core::{BeamPointId, FaceId, PartId, Project, Target};
+use simplesim_core::units::Quantity;
+use simplesim_core::{BeamPointId, DisplayUnits, FaceId, PartId, Project, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How much stiffer a joint is than an element of its softer side. With 1e4 the movements of the tests
@@ -86,6 +101,16 @@ const STIFF: f64 = 1e3;
 const LEAST_ON: f64 = 0.1;
 /// Below this share a note says how much is not.
 const MOSTLY_ON: f64 = 0.9;
+/// A web this many times as thick as its base holds the base over its own width.
+const THICKER: f64 = 1.2;
+/// Elements up to this many times the thickness of the web can do that. Larger ones would be held as
+/// a whole, and the base would be up to a fifth too stiff.
+const RESOLVES: f64 = 1.5;
+/// The hats on a cross-section are this many elements apart, measured on nine posts: with 1 the result
+/// changes more with the mesh.
+const PITCH: f64 = 0.7;
+/// Fewer elements than this across a cross-section get a note.
+const LEAST_ACROSS: f64 = 3.0;
 /// √(3/5) and the weights of the Gauss points of degree 5 on −1..1, for a length of 1.
 const GAUSS: [(f64, f64); 3] = [
     (-0.774_596_669_241_483_4, 5.0 / 18.0),
@@ -120,6 +145,8 @@ pub(crate) struct SheetTie {
     pub centre: Point,
     /// The shell elements at the joint.
     pub shells: BTreeSet<usize>,
+    /// The elements of beams at the joint.
+    pub rods: BTreeSet<usize>,
     /// The nodes of solids at the joint.
     pub solids: BTreeSet<usize>,
     /// Places along it, and how far from them the stress in a solid is not right (mm).
@@ -842,6 +869,7 @@ impl Thin<'_> {
             joint,
             far,
             e_solid,
+            units: project.display_units,
         };
         let mut tie = maker.make(&a, &b)?;
         let name = &joint.name;
@@ -855,10 +883,9 @@ impl Thin<'_> {
                      the joint is less exact."
                 ),
                 (Side::Ends(_), _) | (_, Side::Ends(_)) => format!(
-                    "Joint '{name}': the beam passes its force and moment on to the sheet spread over \
-                     its cross-section, which does not make the sheet stiffer there. The movement at \
-                     the joint is a little too large, and the stress in the sheet within about the \
-                     size of the cross-section is not right."
+                    "Joint '{name}': the sheet is held below the cross-section of the beam as if that \
+                     were rigid. The mesh is finer there. The stress in the sheet near the outline of \
+                     the cross-section, up to about its size away, is not right."
                 ),
                 _ => format!(
                     "Joint '{name}': the middles of its two sides are joined by calculation, with \
@@ -903,6 +930,7 @@ struct Maker<'m> {
     /// The largest distance of the two sides (mm).
     far: f64,
     e_solid: Option<f64>,
+    units: DisplayUnits,
 }
 
 /// Sums the middle of a joint.
@@ -935,6 +963,7 @@ impl Maker<'_> {
             area: 0.0,
             centre: middle.at(),
             shells: BTreeSet::new(),
+            rods: BTreeSet::new(),
             solids: BTreeSet::new(),
             points: Vec::new(),
             reach: 0.0,
@@ -1028,6 +1057,7 @@ impl Maker<'_> {
         let mut gather = Gather::default();
         let mut middle = Middle::default();
         let mut used = BTreeSet::new();
+        let mut without_width = 0.0_f64;
         let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
         for &(e, k) in edges {
             let nodes = self.mesh().shells.nodes_of(e);
@@ -1068,6 +1098,52 @@ impl Maker<'_> {
                             );
                         }
                     }
+                    // A web that is thicker than its base holds it over its own width too.
+                    let ((web, _), (base, _)) = (
+                        self.thin.sheet_of(e),
+                        self.thin.sheet_of(ground.elements[patch]),
+                    );
+                    let size = [0, 1, 2]
+                        .map(|k| self.edge_length(ground.elements[patch], k))
+                        .iter()
+                        .sum::<f64>()
+                        / 3.0;
+                    let across = unit(cross(o.normal, tangent)).unwrap_or_default();
+                    let stands = dot(across, m.normal).abs() > 0.5;
+                    if stands && web > THICKER * base && size > RESOLVES * web {
+                        without_width = without_width.max(web);
+                    } else if stands && web > THICKER * base {
+                        for (n, side) in [-0.5, 0.5].into_iter().enumerate() {
+                            let c = add_scaled(o.at, side * web, across);
+                            let foot = ground.patches.nearest(c, web);
+                            // Not beside the base.
+                            let Some(foot) = foot.filter(|f| f.distance < 0.2 * web) else {
+                                continue;
+                            };
+                            let (second, o) = (self.thin).motion_on(
+                                ground,
+                                &mut shells,
+                                foot.patch,
+                                foot.rs,
+                                self.tm,
+                            )?;
+                            let arm = sub(o.at, m.at);
+                            for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
+                                // Hats of their own, behind those of the line.
+                                let corner = corner + (n + 1) * self.mesh().nodes.len();
+                                gather.weigh(corner, w * hat);
+                                for (i, d) in AXES.iter().enumerate() {
+                                    Self::add(
+                                        &mut gather,
+                                        (corner, i, w * hat),
+                                        (&first, &along(&m, *d, arm)),
+                                        (&second, &less(along(&o, *d, [0.0; 3]))),
+                                        swapped,
+                                    );
+                                }
+                            }
+                        }
+                    }
                     middle.add(w, m.at);
                     let on = ground.elements[patch];
                     used.extend([e, on]);
@@ -1085,6 +1161,15 @@ impl Maker<'_> {
         let mut out = self.tie(holds, &middle);
         out.length = middle.size;
         out.shells = used;
+        if without_width > 0.0 {
+            out.notes.push(format!(
+                "Joint '{}': the sheet that stands on the other one is the thicker one, and the elements \
+                 are too large to take its thickness into account. The movement near the joint is too \
+                 large. Use elements of {} or smaller in the thinner sheet there.",
+                self.joint.name,
+                (self.units).value_text(Quantity::Length, without_width)
+            ));
+        }
         Ok(out)
     }
 
@@ -1416,6 +1501,7 @@ impl Maker<'_> {
         let holds = gather.holds(|i, whole| if i < 3 { u / whole } else { turn / whole });
         let mut out = self.tie(holds, &middle);
         out.length = middle.size;
+        out.rods = rods.iter().copied().collect();
         out.shells = used;
         Ok(out)
     }
@@ -1434,12 +1520,24 @@ impl Maker<'_> {
             let end = self.mesh().nodes[*node];
             // The places on the sheet below the material of every section that ends here.
             let mut places: Vec<(f64, usize, [f64; 2])> = Vec::new();
+            // For each its rod and its place in the section.
+            let mut on_section: Vec<(usize, [f64; 2])> = Vec::new();
+            let mut rods = 0;
+            let mut wide = 0.0_f64;
             let mut whole = 0.0;
             for frame in &self.thin.frames {
-                for r in &self.thin.rods[frame.rods.clone()] {
+                for i in frame.rods.clone() {
+                    let r = &self.thin.rods[i];
                     if !r.nodes.contains(node) {
                         continue;
                     }
+                    // The other pieces of the beam that are near too.
+                    let near = 3.0 * frame.sections[r.section].reach();
+                    out.rods.extend(frame.rods.clone().filter(|k| {
+                        let o = &self.thin.rods[*k];
+                        let far = |n: usize| norm(sub(self.mesh().nodes[n], end));
+                        o.id == r.id && o.nodes.into_iter().any(|n| far(n) <= near)
+                    }));
                     let shape = &frame.sections[r.section].section.shape;
                     let [x, y, z] = r.beam.axes;
                     let size = frame.sections[r.section].reach();
@@ -1454,6 +1552,8 @@ impl Maker<'_> {
                     } else {
                         normal
                     };
+                    rods += 1;
+                    wide = wide.max(2.0 * size);
                     let reach = 2.0 * (self.far + size);
                     // The shortest side of an element there.
                     let step = (ground.elements.iter().zip(&ground.patches.list))
@@ -1483,6 +1583,7 @@ impl Maker<'_> {
                             let x = add_scaled(p, s * far, way);
                             let rs = ground.patches.list[patch].nearest(x).0;
                             places.push((area, patch, rs));
+                            on_section.push((rods, [py, pz]));
                         }
                     }
                 }
@@ -1506,12 +1607,14 @@ impl Maker<'_> {
             }
             // The mean movement and turn of these places.
             let mut found = Vec::with_capacity(places.len());
+            let mut hit = BTreeSet::new();
             let mut centre = [0.0; 3];
             for (area, patch, rs) in places {
                 let e = ground.elements[patch];
                 let (nodes, m) = self.thin.shell_motion(&mut shells, e, rs)?;
                 centre = add_scaled(centre, area / on, m.at);
                 out.shells.insert(e);
+                hit.insert(e);
                 found.push((area / on, nodes, m));
             }
             let mut j = [[0.0; 3]; 3];
@@ -1560,6 +1663,57 @@ impl Maker<'_> {
             let turn = u * spread.max(t_max * t_max);
             out.holds
                 .extend(gather.holds(|i, _| if i < 3 { u } else { turn }));
+            // How far apart the hats are, by the elements there.
+            let edges = (hit.iter()).flat_map(|e| [0, 1, 2].map(|k| self.edge_length(*e, k)));
+            let mean = edges.sum::<f64>() / (3 * hit.len()).max(1) as f64;
+            let pitch = PITCH * mean;
+            let mut g = Gather::default();
+            let cells = (wide / pitch).ceil() as usize + 3;
+            for ((w, nodes, m), (rod, at)) in found.iter().zip(&on_section) {
+                let arm = sub(m.at, end);
+                let [a, b] = at.map(|v| v / pitch + 0.5 * cells as f64);
+                let (i, j) = (a.floor(), b.floor());
+                for (di, wi) in [(0, 1.0 - (a - i)), (1, a - i)] {
+                    for (dj, wj) in [(0, 1.0 - (b - j)), (1, b - j)] {
+                        let hat = (rod * cells + i as usize + di) * cells + j as usize + dj;
+                        let w = w * wi * wj;
+                        g.weigh(hat, w);
+                        for (c, d) in AXES.iter().enumerate() {
+                            let t = cross(arm, *d);
+                            let row = [d[0], d[1], d[2], t[0], t[1], t[2]];
+                            let nothing: (&[usize], &[f64]) = (&[], &[]);
+                            Self::add(&mut g, (hat, c, w), (&own, &row), nothing, swapped);
+                            let row = along(m, *d, [0.0; 3]);
+                            Self::add(&mut g, (hat, c, -w), nothing, (nodes, &row), swapped);
+                        }
+                    }
+                }
+            }
+            out.holds.extend(g.holds(|_, whole| u / whole));
+            if mean > wide / LEAST_ACROSS {
+                out.notes.push(format!(
+                    "Joint '{}': the elements of the sheet are too large for the cross-section at \
+                     point {} of the beams, so the movement there can be far off. Use elements smaller \
+                     than {} there.",
+                    self.joint.name,
+                    id.0,
+                    (self.units).value_text(Quantity::Length, wide / LEAST_ACROSS)
+                ));
+            }
+            // The outline of the section and about one size of it round that.
+            for s in &self.thin.shells {
+                if !hit.iter().any(|e| s.elements.contains(e)) {
+                    continue;
+                }
+                for e in s.elements.clone() {
+                    let nodes = self.mesh().shells.nodes_of(e);
+                    if (nodes.iter())
+                        .any(|n| norm(sub(self.mesh().nodes[*n], centre)) <= 1.5 * wide)
+                    {
+                        out.shells.insert(e);
+                    }
+                }
+            }
             middle.add(1.0, centre);
         }
         out.centre = middle.at();

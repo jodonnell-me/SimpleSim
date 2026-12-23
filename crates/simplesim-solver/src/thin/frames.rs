@@ -90,8 +90,7 @@ pub(super) struct SectionUse<'a> {
 impl SectionUse<'_> {
     /// The distance of the farthest place of the section from the beam's line (mm).
     pub fn reach(&self) -> f64 {
-        let outline = self.section.shape.outline(24).outer;
-        (outline.iter().map(|p| p[0].hypot(p[1]))).fold(0.0, f64::max)
+        self.section.shape.reach()
     }
 
     /// The larger side of the section (mm).

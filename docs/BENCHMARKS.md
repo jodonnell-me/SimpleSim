@@ -527,10 +527,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | The same with a solid as the lower strip | the same | 0.05; 0.03 % | 0.2 % |
    | Plate with a flat bar along it, the bar as a beam; as a second sheet | theory of composite sections, without shear | +1.3; +0.6 % | 1.5; 1 % |
    | Sheet on a thick block, bent; sheared along itself; pulled; elements of 20, 10 and 5 mm | one solid, Tet10 of 3 mm | −4.2 to −1.7; ±1; ±0.6 % | 5 % |
-   | Tube Ø 20 × 2 standing on a plate, sideways and pushed; elements of 20 to 2.5 mm | one solid, Tet10 of 2.5 mm | +5 to +12 % | 13 %, and never less than the solid |
+   | Tube Ø 20 × 2 standing on a plate of 4 mm, sideways and pushed; elements of 20 to 2.5 mm | one solid, Tet10 of 2.5 mm | −3.0 to +1.0 % | 5 % |
+   | Nine posts on plates, see below | solids, Tet10 of 2 mm | −4.4 to +5.9; channel +8.3 % | 6.5; 9 % |
+   | Web of 6 on a base of 2 mm, three loads; elements of 8 and 3 mm | one solid, Tet10 of 1.5 mm | −3.3 to +3.0 % | 5 % |
    | The same with the tube as a sheet, its round edge on the plate; elements of 10 and 5 mm | the same solid | +5.0 to −2.1 % | 6 % |
    | Tube pushed 30 mm into a sleeve, pulled; twisted; elements of 10 and 5 mm, draft ones of 4 mm | thin walls, without bending | +2.4; +0.2 % | 3; 0.5 % |
-   | Torque on a post: turn of the plate, elements of 10 and 5 mm | the same with 2 mm | −4.3; −0.4 % | 5 % |
+   | Torque on a post: turn of the plate, elements of 10 and 5 mm | the same with 2 mm | up to 1.8 % | 5 % |
    | Frame of square tubes, alone; with a cover on it | one solid, Tet10 of 6 mm | −15; −12 % | 16; 12 % |
    | The T without fixtures (inertia relief), pulled at the web: force of the joint | the plate's share of the volume | 1e-7 | 1e-6 |
    | Everything turned as one piece; the two sides swapped | no force; the same with the other sign | round-off | 1e-8 |
@@ -540,14 +542,36 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    web is only 13 times as high as it is thick; it falls with longer plates. The corners of the frame
    of thin tubes give way far more than beams that meet in a point: 15 % with no sheet at all.
 
-   *The end of a beam on a sheet.* Two forms were measured on the post. Holding the sheet stiffly over the
-   cross-section gives −29 % with elements of 20 mm, −3 % with 5 mm and ±4 % with 2.5 mm: it depends
-   on the mesh and is too stiff. The mean over the section, which is used, gives +5 to +12 % and hardly
-   changes with the mesh. A force on a single node would grow without end as the mesh gets finer.
+   *The end of a beam on a sheet.* The top of a post, 100 mm high, on a plate of 120 × 120 mm that is fixed
+   all round, against solids (Tet10 of 2 mm; 3 mm gives up to 1.2 % less). Load along x, along y and
+   down; elements of 20 mm, automatic (8 mm) and 3 mm. The mesh is finer at the foot by itself.
 
-   *Time* (one cloud machine, test build, one run): the T with elements of 0.8 mm, 61 748 nodes, solves in
-   20 s, of which the joint takes 0.2 s. With a solid plate of 6000 mm² bonded below it, 79 914 nodes in all,
-   41 s: 2.5 s for the joints, and 25 instead of 6 s to factorise, as a joint of faces ties many nodes together.
+   | Post (mm) | 20 mm | automatic | 3 mm |
+   |---|---|---|---|
+   | Tube 20 × 1.5 on 2 | −1.2, −1.8, −2.5 | −1.1, −0.7, −2.0 | −1.3, −1.6, −2.4 % |
+   | Bar 10 on 2 | +3.7, +3.8, +1.8 | +3.7, +3.8, +1.8 | +3.7, +3.7, +1.8 % |
+   | Bar 20 on 2 | +5.5, +5.5, +3.5 | +5.9, +5.8, +3.7 | +5.5, +5.8, +3.6 % |
+   | Tube 40 × 2 on 2 | +0.2, −0.5, −0.8 | −0.1, −0.6, −0.9 | −2.7, −2.8, −3.1 % |
+   | Tube 20 × 1.5 on 4 | +0.3, +0.1, −2.9 | +0.1, +0.1, −3.0 | 0.0, 0.0, −3.1 % |
+   | I section 30 × 20 × 3 on 3 | −2.6, +0.3, −2.7 | −2.7, +1.1, −2.5 | −2.8, +0.3, −2.8 % |
+   | Channel 30 × 20 × 3 on 3 | +8.3, −1.6, −3.7 | +8.2, −1.6, −3.9 | +8.0, −0.2, −3.1 % |
+   | Tube 20 × 1.5 on 3, 15 mm from a free side | −3.3, −1.8, −4.2 | −3.4, −2.0, −4.4 | −3.1, −1.9, −4.2 % |
+   | The same leaning 30° | −2.1, −1.4, 0.0 | −1.4, −0.9, +0.9 | −1.5, −1.5, +0.8 % |
+
+   The channel is twisted by the load along x, and beams do not know that their ends cannot warp; its
+   other two loads are as good as the rest. To repeat it:
+   `cargo test -p simplesim-bench --test thin -- --ignored --nocapture foot::table`.
+
+   The form before held only the mean movement and turn of the sheet below the section: +5 to +54 %
+   on the same posts. Without the finer mesh (one element across the section) the present form gives
+   −9 to +27 %; a note says when the elements are larger than a third of the section.
+
+   *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
+   movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
+   therefore holds the base at both sides of the web too, if the web is more than 1.2 times as thick and
+   the elements of the base are up to 1.5 times its thickness: then −3.3 to +3.0 % is left. Larger
+   elements would be held as a whole and make the base up to 21 % too stiff, so they get the line, with up
+   to +11 % (elements of 20 mm) and +8 % (8 mm, 4 on 2) and a note.
 
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.

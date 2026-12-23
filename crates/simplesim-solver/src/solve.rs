@@ -1701,6 +1701,13 @@ impl Assembled {
         checks::relative_residual(r_norm, b_norm)
     }
 
+    /// [`Self::residual`] with forces and moments measured by `size` ([`Self::size_with_turns`]).
+    pub fn residual_in(&self, size: impl Fn(&[f64]) -> f64, x: &[f64], rhs: &[f64]) -> f64 {
+        let kx = self.k.mul_vec(x);
+        let left: Vec<f64> = kx.iter().zip(rhs).map(|(a, b)| a - b).collect();
+        checks::relative_residual(size(&left), size(rhs))
+    }
+
     /// The size of a list of forces and moments, one per equation. Turning nodes make the units mixed,
     /// so the equations of turning node `turning_from + i` are divided by the length `arms[i]`: a
     /// moment counts as a force on that arm.
@@ -2562,6 +2569,30 @@ mod tests {
             eq,
             n_own,
         }
+    }
+
+    /// Large moments (N·mm) do not hide an error in the forces (N) when both are measured as forces.
+    #[test]
+    fn moments_do_not_hide_an_error_in_the_forces() {
+        let system = Assembled {
+            k: SymCsc {
+                n: 6,
+                col_ptr: (0..=6).collect(),
+                row_idx: (0..6).collect(),
+                val: vec![1.0; 6],
+            },
+            rhs: Vec::new(),
+            eq: (0..6).map(Some).collect(),
+            n_own: 6,
+        };
+        // The second node is a turning node.
+        let rhs = [1.0, 0.0, 0.0, 1e6, 0.0, 0.0];
+        let mut x = rhs;
+        x[0] += 1e-3;
+        let size = system.size_with_turns(1, &[1000.0]);
+        let found = system.residual_in(size, &x, &rhs);
+        assert!((found - 1e-6).abs() < 1e-11, "{found:e}");
+        assert!(system.residual(&x, &rhs) < 1e-8);
     }
 
     #[test]

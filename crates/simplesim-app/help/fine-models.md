@@ -1,29 +1,23 @@
 # Fine models
 
-A fine model is a small area of a part with a much finer mesh. It gives a better answer at a detail, for example a hole or a corner, without a fine mesh on the whole part. The cut faces of the area move as they moved in the full study.
+A fine model is a small area of a part with a much finer mesh, for a better answer at a hole or corner. Its cut faces move as they moved in the full study. It works in 3D studies with one part and no connectors.
 
-Fine models work in 3D studies with one part and no connectors.
+## Make and run one
 
-## Make one
-
-- In the **Results** tab, open **Hot spots** and click **Look closer here**.
-- Or select faces of the part, right-click and click **Look closer here**.
-- Or right-click the study in the study manager and click **Add fine model**.
-
-SimpleSim suggests a box round the place. Drag the square handles of the box to move its sides. Click **OK**. In Advanced mode you can also type the centre and size, the element size, the quality and the limit of the cut check.
-
-## Run it
-
-Click the Run button beside the fine model in the work tree. When the full study has no current results, it runs first, and SimpleSim says so. If the full study is set to draft quality, a run at high quality is made first, for the fine model only. Your mesh setting and the study's results do not change.
-
-## Loads and fixtures
-
-The part of each load and fixture that is in the area applies by itself, with the same force per area. You change them only in the full study.
+Click **Look closer here** under **Hot spots** or in the right-click menu of a face, or **Add fine model** in a study's menu. Drag the sides of the suggested box and click **OK**. Then click Run beside the fine model in the work tree. The full study runs first when needed. A draft full study is run at high quality for the fine model only. Loads and fixtures in the area apply by themselves.
 
 ## Read the results
 
-Click the fine model in the work tree. The plots, the probe and the colour bar show the fine area. The **cut check** says how much the stress on the cut faces differs between the full study and the fine model. It is a check, not a proof. If it is above the limit, make the area larger.
+The fine area shows in colour and the rest of the part in see-through grey. **Full part** shows the run of the full study that moved the cut faces. For a draft study this is not the study's result. Click **Results** in the work tree to go back to the study.
 
-A change to the full study marks its results and its fine models **Out of date**.
+The **table** compares highest stress, lowest factor of safety and largest displacement in the area. Its full-run stress can be a little above the colours, as it is read at the fine mesh's points. **Side by side** shows both with one colour scale. Press **Esc** to leave.
+
+## The cut check
+
+It compares the stress on the cut faces of both runs. If it fails, those faces turn magenta: the cut is too close to a detail, or the full study's mesh is too coarse there. **Make the area larger** moves each failing side out by half the box's length, not past the part. Click **OK** and run again.
+
+A failed check **tells you** not to trust the fine model yet. A passed check is **no proof**: if the full study's mesh is too coarse, both can agree and be wrong. In 452 test runs it missed 3 of 128 bad results and flagged 93 of 324 good ones.
+
+A change to the full study marks its fine models **Out of date** and hides their results.
 
 Next step: [Results](results).

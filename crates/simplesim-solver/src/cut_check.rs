@@ -3,8 +3,10 @@
 //!
 //! # The measured difference
 //! At a point of a cut face, Δσ is the stress tensor of the fine run less that of the full run
-//! at the same place, and the difference there is von Mises(Δσ) / (highest von Mises stress of
-//! the fine run). It is the von Mises stress of the difference, not the difference of the von
+//! at the same place, and the difference there is von Mises(Δσ) / (reference stress). The
+//! reference is the highest von Mises stress of the fine run **away from places where the exact
+//! stress has no limit** (`fine_sharp` says which, how far, and what it changes); without such
+//! places it is the plain highest stress. It is the von Mises stress of the difference, not the difference of the von
 //! Mises stresses, so errors that cancel in the latter still count. Both stresses are the
 //! averages at the nodes that the results show, read between the nodes with the element's own
 //! shape functions, curved sides counted (`submodel`).
@@ -37,7 +39,9 @@
 //! fine mesh gets finer where the cut meets a sharp inner corner or the edge of a fixture:
 //! 8 to 26 % for fine models with an error under 1 %. An area that is larger but still cuts
 //! that edge does not cure it. The 95 % were chosen from these same measurements, so expect
-//! somewhat worse on other shapes.
+//! somewhat worse on other shapes. These meshes are made without CAD angles, so all of the
+//! numbers are shares of the plain highest stress; for the cantilevers cut at their held end the
+//! reference of a real run is lower and the check stricter.
 //!
 //! # What it cannot tell
 //! * **A pass is no proof.** A full run that is wrong in the same way everywhere (too stiff:
@@ -48,16 +52,19 @@
 //!   and for Tet4 full runs (55 of their 109 good ones, against 38 of 215 for Tet10), whose
 //!   stress at the cut is off by itself (`submodel`).
 
-use crate::fine_loads::{CutFace, FinePiece, area_element};
+use crate::fine_loads::area_element;
+use crate::fine_sharp::Unlimited;
 use crate::loads::{tri_nodes, tri_rule, tri_shape};
 use crate::solve::{SolveError, SolvedFields, connectivity, dot3};
 use crate::submodel::{Reader, cut_face_nodes};
+use simplesim_core::fine_piece::{CutFace, FinePiece};
 use simplesim_core::fine_results::{
     AreaNumbers, AtPlace, Compared, CutCheck, CutFaceCheck, NearCut,
 };
 use simplesim_core::run::{
     FeMesh, FreePartsUsed, Point, RunResults, TET_EDGES, bounds_of, von_mises,
 };
+use simplesim_core::{FaceGroup, Fixture};
 use std::collections::HashMap;
 
 /// The share of a cut face's area whose difference its number covers (see the module notes).
@@ -107,10 +114,13 @@ impl<'a> FullRun<'a> {
 }
 
 /// Compares the stress on the cut faces (see the module notes). `fine_stress` has one entry per
-/// node of the fine mesh.
+/// node of the fine mesh. `fixtures` and `groups` are those of the full study: they and
+/// `cad_angles` of the mesh tell where the stress has no limit (without angles, only at edges
+/// that a fixture holds).
 pub fn cut_check(
     full: &FullRun,
     piece: &FinePiece,
+    (fixtures, groups): (&[Fixture], &[FaceGroup]),
     fine_stress: &[[f64; 6]],
 ) -> Result<CutCheck, SolveError> {
     full.check()?;
@@ -119,8 +129,10 @@ pub fn cut_check(
     let (_, edges) = connectivity(piece.mesh);
     let highest = |s: &[[f64; 6]]| s.iter().map(von_mises).fold(0.0, f64::max);
     let highest_stress = highest(fine_stress);
+    let unlimited = Unlimited::of(full.mesh, piece, fixtures, groups);
+    let reference = unlimited.reference(piece.mesh, fine_stress);
     // Without any stress there is no difference to tell.
-    let least = highest_stress.max(NO_STRESS * highest(full.stress));
+    let least = reference.stress.max(NO_STRESS * highest(full.stress));
     let share = |d: &[f64; 6]| {
         if least > 0.0 {
             von_mises(d) / least
@@ -183,6 +195,9 @@ pub fn cut_check(
         difference: faces.iter().map(|f| f.difference).fold(0.0, f64::max),
         faces,
         highest_stress,
+        reference_stress: reference.stress,
+        sharp: reference.sharp,
+        all_near_sharp: reference.all_near_sharp,
     })
 }
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::assembly::GAP_LIMIT_MIN;
 use crate::design_table::number_text;
+use crate::fine_piece::{AreaMesh, AreaToMesh};
 use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
@@ -64,6 +65,18 @@ pub trait StudyMesher {
     ) -> Result<FeMesh, String> {
         let _ = (assembly, settings, sizes, control);
         Err("This mesher cannot mesh several parts together.".into())
+    }
+
+    /// The mesh of a fine model: the piece of `part` inside a box. A mesher that cannot do
+    /// this refuses.
+    fn mesh_area(
+        &self,
+        part: &Part,
+        area: &AreaToMesh,
+        control: &RunControl,
+    ) -> Result<AreaMesh, String> {
+        let _ = (part, area, control);
+        Err("This mesher cannot mesh a fine model.".into())
     }
 }
 

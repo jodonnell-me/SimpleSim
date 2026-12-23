@@ -2,13 +2,16 @@
 //! fixtures in its area (`fine_loads`), the solve with the cut faces moved as the full run
 //! moved them (`submodel`), the cut check and the numbers of the table (`cut_check`).
 //!
-//! Meshing the area and running the full study first are the caller's.
+//! Meshing the area and running the full study first are done by `fine_study`, which front ends
+//! call.
 
 use crate::cut_check::{FullRun, area_numbers, cut_check};
-use crate::fine_loads::{FinePiece, loads_in_area};
+use crate::fine_loads::loads_in_area;
 use crate::solve::{SolveError, SolveInput, check_cancel};
 use crate::study::{RunError, resolve_spin_axes};
 use crate::submodel::{CoarseRun, SubmodelFields, cut_face_nodes, solve_submodel};
+use simplesim_core::error_estimate::ErrorEstimate;
+use simplesim_core::fine_piece::FinePiece;
 use simplesim_core::fine_results::{AtPlace, FineOutcome};
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{Fixture, Load, Project, StudyId, fine_model};
@@ -25,6 +28,8 @@ pub struct FineRun {
     pub loads: Vec<Load>,
     /// What became of the loads and fixtures, the cut check and the table.
     pub outcome: FineOutcome,
+    /// The error estimate of the fine mesh, as every run has it; a guide only.
+    pub error_estimate: Option<ErrorEstimate>,
 }
 
 /// Solves a fine model. `study` is the input of the **full run**: its mesh, all the study's
@@ -55,11 +60,15 @@ pub fn solve_fine_model(
     };
     let solved = solve_submodel(&input, &coarse, &cut, control)?;
     check_cancel(control)?;
-    let cut_check = cut_check(full, piece, &solved.fields.stress)?;
+    let held = (study.fixtures, study.face_groups);
+    let cut_check = cut_check(full, piece, held, &solved.fields.stress)?;
     check_cancel(control)?;
     let numbers = area_numbers(full, piece, &solved.fields, study.material.yield_strength)?;
     let mut notes = setup.notes;
     notes.extend(numbers.near_cut_note());
+    notes.extend(cut_check.reference_note());
+    // As in a run of a study: without it the results are still good.
+    let error_estimate = crate::error_estimate::error_estimate(&input, &solved.fields).ok();
     let outcome = FineOutcome {
         items: setup.items,
         cut_check,
@@ -78,6 +87,7 @@ pub fn solve_fine_model(
         fixtures: setup.fixtures,
         loads: setup.loads,
         outcome,
+        error_estimate,
     })
 }
 

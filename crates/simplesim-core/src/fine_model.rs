@@ -27,7 +27,7 @@ use crate::command::{CommandError, Effects};
 use crate::geom::Vec3;
 use crate::ids::{FineModelId, StudyId};
 use crate::model::{ElementOrder, MeshSettings, MeshSize, Project, Study};
-use crate::run::{Point, study_inputs_hash};
+use crate::run::{Point, RunResults, study_inputs_hash};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -139,7 +139,8 @@ pub struct FineModel {
     pub mesh: FineMesh,
     /// Limit of the cut check: the largest accepted difference between the stress on the
     /// cut faces in the full run and in the fine model, as a fraction of the highest stress
-    /// in the fine model (0.05 = 5 %).
+    /// in the fine model (0.05 = 5 %); places where that stress has no limit do not count
+    /// (`fine_results::CutCheck::reference_stress`).
     pub cut_limit: f64,
 }
 
@@ -262,6 +263,34 @@ pub fn fine_model_inputs_hash(p: &Project, id: FineModelId) -> Option<String> {
     };
     let json = serde_json::to_vec(&inputs).ok()?;
     Some(format!("{:x}", Sha256::digest(&json)))
+}
+
+/// Whether these results are those of the fine model `id` as it is now. `inputs_hash` of a fine
+/// model's results is [`fine_model_inputs_hash`], so they never pass for results of the full
+/// study, whose fingerprint is `run::study_inputs_hash`.
+pub fn results_are_current(p: &Project, id: FineModelId, results: &RunResults) -> bool {
+    let study = p.fine_model(id).map(|(s, _)| s.id);
+    study == Some(results.study)
+        && fine_model_inputs_hash(p, id).as_ref() == Some(&results.inputs_hash)
+}
+
+/// Whether the full study is set to draft elements.
+pub fn full_study_is_draft(p: &Project, study: StudyId) -> bool {
+    let cell = p.study(study).and_then(|s| p.mesh_cell(s.mesh_cell));
+    cell.is_some_and(|c| c.settings.element == ElementOrder::Linear)
+}
+
+/// A copy of the project in which `study` has high-quality elements and every other setting is
+/// the same: for a high-quality run that a fine model asks for. The user's project is not
+/// changed. The copy's `run::study_inputs_hash` is that of such a run; it differs from the
+/// project's own, so its results never count as current results of the draft study, but they
+/// do when the user sets the study itself to high quality. `None` if the study is missing.
+pub fn at_high_quality(p: &Project, study: StudyId) -> Option<Project> {
+    let cell = p.study(study)?.mesh_cell;
+    let mut copy = p.clone();
+    let own = copy.mesh_cells.iter_mut().find(|c| c.id == cell)?;
+    own.settings.element = ElementOrder::Quadratic;
+    Some(copy)
 }
 
 // ---------------------------------------------------------------------------------

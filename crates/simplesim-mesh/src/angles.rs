@@ -10,8 +10,8 @@
 //! up from the edge on the outer side of face 2 (an inside corner), and 180° − t otherwise.
 //! 2D: the angle between the two edges' tangents, on the side where the mesh is.
 //!
-//! Only adaptive meshing reads the angles, so only its meshes have them. Reading them does
-//! not touch the mesh.
+//! Adaptive meshing and fine models read the angles, so only their meshes have them. Reading
+//! them does not touch the mesh.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -52,7 +52,8 @@ struct Side {
 }
 
 /// 3D: the angle at every piece of `mesh.edge_lines`, and whether some could not be read
-/// (`None`, like the seams of round faces, which are not real edges).
+/// (`None`, like the seams of round faces, which are not real edges). In the piece of a fine
+/// model several curves can have one edge id: each mesh piece is read on the nearest of them.
 pub(crate) fn of_solid(
     s: &mut Session,
     mesh: &FeMesh,
@@ -89,36 +90,46 @@ pub(crate) fn of_solid(
             }
         }
     }
+    let mut curves_of: BTreeMap<PartEdgeId, Vec<i32>> = BTreeMap::new();
+    for (id, curve) in curves {
+        curves_of.entry(*id).or_default().push(*curve);
+    }
     let mut unread = false;
     let mut sides: BTreeMap<PartEdgeId, Vec<Option<[Side; 2]>>> = BTreeMap::new();
-    for (id, curve) in curves {
+    for (id, curves) in &curves_of {
         let Some(pieces) = mesh.edge_lines.get(id) else {
             continue;
         };
+        let nearest = nearest_curves(s, curves, mesh, pieces);
         let mut list: Vec<Option<[Side; 2]>> = pieces.iter().map(|_| None).collect();
-        let at = faces_at.get(curve).map_or(&[][..], Vec::as_slice);
-        // Exactly two faces meet at an edge of a solid; the seam of a closed face has one.
-        if let &[a, b] = at
-            && let Some(points) = on_curve(s, *curve, mesh, pieces)
-        {
-            let at = [a, b].map(|(_, tag)| normals_along(s, *curve, tag, &points));
-            for (i, &[m, n]) in pieces.iter().enumerate() {
-                let near = tris.get(&pair(m, n)).map_or(&[][..], Vec::as_slice);
-                let side = |j: usize| -> Option<Side> {
-                    let (face, surface) = [a, b][j];
-                    let (_, [facet, into]) = *near.iter().find(|t| t.0 == face)?;
-                    Some(Side {
-                        surface,
-                        normal: (*at[j].get(i)?)?,
-                        facet: unit(facet)?,
-                        into,
-                    })
-                };
-                if near.len() == 2
-                    && a.0 != b.0
-                    && let (Some(p), Some(q)) = (side(0), side(1))
-                {
-                    list[i] = Some([p, q]);
+        for curve in curves {
+            let at = faces_at.get(curve).map_or(&[][..], Vec::as_slice);
+            // Exactly two faces meet at an edge of a solid; the seam of a closed face has one.
+            if let &[a, b] = at
+                && let Some(points) = on_curve(s, *curve, mesh, pieces)
+            {
+                let at = [a, b].map(|(_, tag)| normals_along(s, *curve, tag, &points));
+                for (i, &[m, n]) in pieces.iter().enumerate() {
+                    if nearest.get(i).is_some_and(|c| c != curve) {
+                        continue;
+                    }
+                    let near = tris.get(&pair(m, n)).map_or(&[][..], Vec::as_slice);
+                    let side = |j: usize| -> Option<Side> {
+                        let (face, surface) = [a, b][j];
+                        let (_, [facet, into]) = *near.iter().find(|t| t.0 == face)?;
+                        Some(Side {
+                            surface,
+                            normal: (*at[j].get(i)?)?,
+                            facet: unit(facet)?,
+                            into,
+                        })
+                    };
+                    if near.len() == 2
+                        && a.0 != b.0
+                        && let (Some(p), Some(q)) = (side(0), side(1))
+                    {
+                        list[i] = Some([p, q]);
+                    }
                 }
             }
         }
@@ -175,6 +186,33 @@ fn material(n1: V, n2: V, along: V, into: V) -> f64 {
         up = dot(into, n2);
     }
     if up > 0.0 { 180.0 + turn } else { 180.0 - turn }
+}
+
+/// Which of `curves` each of `pieces` lies on; empty when there is only one, or when Gmsh
+/// cannot tell.
+fn nearest_curves(
+    s: &mut Session,
+    curves: &[i32],
+    mesh: &FeMesh,
+    pieces: &[[usize; 2]],
+) -> Vec<i32> {
+    if curves.len() < 2 {
+        return Vec::new();
+    }
+    let mut best: Vec<(f64, i32)> = vec![(f64::INFINITY, 0); pieces.len()];
+    for &curve in curves {
+        let Some(points) = on_curve(s, curve, mesh, pieces) else {
+            continue;
+        };
+        for ((best, (_, p, _)), &[a, b]) in best.iter_mut().zip(points).zip(pieces) {
+            let middle = scale(add(mesh.nodes[a], mesh.nodes[b]), 0.5);
+            let off = norm(sub(p, middle));
+            if off < best.0 {
+                *best = (off, curve);
+            }
+        }
+    }
+    best.into_iter().map(|b| b.1).collect()
 }
 
 /// The curve parameters of the points on `curve` nearest to the middles of `pieces`, with

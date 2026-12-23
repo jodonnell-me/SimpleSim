@@ -5,6 +5,7 @@
 //! In memory only, never in the project file. Units: mm, N, MPa. `simplesim_solver` fills
 //! it in. "Full run" is the run of the whole part, "fine run" that of the fine model.
 
+use crate::adaptive::SharpCorner;
 use crate::fine_model::FineModel;
 use crate::ids::{FaceId, FixtureId, LoadId};
 use crate::run::Point;
@@ -36,6 +37,20 @@ impl BoxSide {
         Self::ZLow,
         Self::ZHigh,
     ];
+
+    /// 0, 1 or 2: the side is square to X, Y or Z.
+    pub fn axis(self) -> usize {
+        match self {
+            Self::XLow | Self::XHigh => 0,
+            Self::YLow | Self::YHigh => 1,
+            Self::ZLow | Self::ZHigh => 2,
+        }
+    }
+
+    /// Whether it is the side at the higher coordinate.
+    pub fn is_high(self) -> bool {
+        matches!(self, Self::XHigh | Self::YHigh | Self::ZHigh)
+    }
 
     /// For messages, for example "low X side".
     pub fn words(self) -> &'static str {
@@ -109,8 +124,8 @@ pub struct CutFaceCheck {
     pub side: BoxSide,
     /// Its area (mm², of the mesh).
     pub area: f64,
-    /// Its measured difference, as a fraction of the highest stress in the fine model: 95 %
-    /// of its area is within it. This is compared with [`FineModel::cut_limit`].
+    /// Its measured difference, as a fraction of [`CutCheck::reference_stress`]: 95 % of its
+    /// area is within it. This is compared with [`FineModel::cut_limit`].
     pub difference: f64,
     /// The largest difference at a single point of it (same fraction), and where. For
     /// information: this is *not* compared with the limit.
@@ -128,12 +143,52 @@ pub struct CutCheck {
     pub difference: f64,
     /// Every cut face.
     pub faces: Vec<CutFaceCheck>,
-    /// The highest von Mises stress of the fine run (MPa), which the differences are
-    /// fractions of.
+    /// The highest von Mises stress of the fine run (MPa), wherever it is.
     pub highest_stress: f64,
+    /// The stress that the differences are fractions of (MPa): the highest von Mises stress of
+    /// the fine run away from places where the exact stress has no limit (sharp inside
+    /// corners, borders of fixtures; see `cut_check` in `simplesim_solver`). The same as
+    /// `highest_stress` when that is not at such a place. Never above it, so the check is
+    /// never easier to pass than with the plain highest stress.
+    pub reference_stress: f64,
+    /// Such a place when `highest_stress` is at (or close to) one: its `message` says why
+    /// that stress is not reliable, with the position.
+    pub sharp: Option<SharpCorner>,
+    /// The whole area is close to such places, so `reference_stress` had to be the plain
+    /// highest stress and the check can be too easy to pass.
+    pub all_near_sharp: bool,
 }
 
 impl CutCheck {
+    /// A `difference` of this check as a fraction of the plain [`Self::highest_stress`]
+    /// instead of [`Self::reference_stress`]: the second number to show.
+    pub fn of_highest(&self, difference: f64) -> f64 {
+        if self.highest_stress > 0.0 {
+            difference * self.reference_stress / self.highest_stress
+        } else {
+            difference
+        }
+    }
+
+    /// A plain sentence when the reference is not the highest stress, or should not be.
+    pub fn reference_note(&self) -> Option<String> {
+        if self.all_near_sharp {
+            return Some(
+                "The whole area is close to sharp corners or borders of fixtures, where the \
+                 stress rises each time the mesh becomes finer. The cut check compares with the \
+                 highest stress there, so it can pass too easily. Make the area larger."
+                    .into(),
+            );
+        }
+        let sharp = self.sharp.as_ref()?;
+        Some(format!(
+            "The highest stress of the fine model is at or close to {}, where it is not reliable: \
+             it rises each time the mesh becomes finer. The cut check compares with the highest \
+             stress away from such places.",
+            sharp.kind.text()
+        ))
+    }
+
     /// Whether every cut face is within the limit of `model`.
     pub fn passes(&self, model: &FineModel) -> bool {
         model.cut_check_passes(self.difference)
@@ -279,6 +334,9 @@ mod tests {
                 face(3, BoxSide::YLow, 0.06),
             ],
             highest_stress: 100.0,
+            reference_stress: 80.0,
+            sharp: None,
+            all_near_sharp: false,
         };
         let mut model = FineModel {
             id: FineModelId(1),
@@ -298,6 +356,8 @@ mod tests {
         model.cut_limit = 0.08;
         assert!(check.passes(&model));
         assert_eq!(check.warning(&model), None);
+        assert!((check.of_highest(check.difference) - 0.064).abs() < 1e-12);
+        assert_eq!(check.reference_note(), None);
     }
 
     #[test]

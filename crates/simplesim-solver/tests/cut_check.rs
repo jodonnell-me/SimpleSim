@@ -138,7 +138,7 @@ fn the_difference_of_a_known_stress() {
         let whole = fields(&coarse, |_| [0.0; 3], |p| 5.0 * p[2]);
         let fine = fields(&piece.mesh, |_| [0.0; 3], |p| 5.5 * p[2]);
         let full = full_run(&coarse, &whole);
-        let c = cut_check(&full, &piece.get(), &fine.stress).unwrap();
+        let c = cut_check(&full, &piece.get(), (&[], &[]), &fine.stress).unwrap();
         assert!((c.highest_stress - 110.0).abs() < 1e-9);
         assert_eq!(c.faces.len(), 2);
         for (f, area) in c.faces.iter().zip([200.0, 400.0]) {
@@ -157,16 +157,82 @@ fn the_difference_of_a_known_stress() {
         // The same stress: no difference. No stress anywhere: none either.
         let same = fields(&piece.mesh, |_| [0.0; 3], |p| 5.0 * p[2]);
         assert!(
-            cut_check(&full, &piece.get(), &same.stress)
+            cut_check(&full, &piece.get(), (&[], &[]), &same.stress)
                 .unwrap()
                 .difference
                 < 1e-12
         );
         let still = fields(&coarse, |_| [0.0; 3], |_| 0.0);
         let none = fields(&piece.mesh, |_| [0.0; 3], |_| 0.0);
-        let c = cut_check(&full_run(&coarse, &still), &piece.get(), &none.stress).unwrap();
+        let c = cut_check(
+            &full_run(&coarse, &still),
+            &piece.get(),
+            (&[], &[]),
+            &none.stress,
+        )
+        .unwrap();
         assert_eq!((c.difference, c.highest_stress), (0.0, 0.0));
     }
+}
+
+/// Where a fixture holds an edge the stress has no limit: what it is there does not count for
+/// the reference, nor 1 mm (2 % of the part's diagonal of 63.2 mm is 1.26 mm) from it or in the
+/// elements that touch it. Without the fixture, and with nothing further away, all counts.
+#[test]
+fn stress_at_a_held_edge_is_not_the_reference() {
+    let coarse = box_mesh([60.0, 14.0, 14.0], [6, 2, 2], true, 0.0);
+    // Edge 1 of the box lies along X at y = z = 0 (`BOX_EDGES`).
+    let edge = edge_fixture("Line", PART, &[1], FixtureKind::Fixed);
+    let from_edge = |p: Point| p[1].hypot(p[2]);
+    for cells in [[10, 28, 28], [2, 7, 7]] {
+        let mesh = moved(
+            box_mesh([20.0, 14.0, 14.0], cells, true, 0.0),
+            [10.0, 0.0, 0.0],
+        );
+        let piece = Piece::new(mesh, &[(X1, BoxSide::XHigh)]);
+        // Falls with the distance from the edge.
+        let peak = |p: Point| 100.0 / (0.1 + from_edge(p));
+        let whole = fields(&coarse, |_| [0.0; 3], |_| 1.0);
+        let fine = fields(&piece.mesh, |_| [0.0; 3], peak);
+        let full = full_run(&coarse, &whole);
+        let held = [edge.clone()];
+        let c = cut_check(&full, &piece.get(), (&held, &[]), &fine.stress).unwrap();
+        assert!((c.highest_stress - 1000.0).abs() < 1e-9);
+        // The elements are 0.5 or 2 mm wide. Fine: the first node past 1.26 mm; with half-size
+        // steps of 0.25 mm that is less than 1.52 mm away. Coarse: the first node past the
+        // elements at the edge, 2 to 4 mm away.
+        let far = 100.0 / c.reference_stress - 0.1;
+        let want = if cells[1] == 28 { 1.26..1.52 } else { 2.0..4.0 };
+        assert!(want.contains(&far), "{far}");
+        let sharp = c.sharp.as_ref().unwrap();
+        assert_eq!(sharp.kind, simplesim_core::adaptive::SharpKind::HeldEdge);
+        assert!(from_edge(sharp.position) < 1e-12 && !c.all_near_sharp);
+        assert!(
+            c.reference_note()
+                .unwrap()
+                .contains("an edge that a fixture holds")
+        );
+        let plain = cut_check(&full, &piece.get(), (&[], &[]), &fine.stress).unwrap();
+        assert_eq!(
+            (plain.reference_stress, plain.sharp.is_none()),
+            (plain.highest_stress, true)
+        );
+        assert!((c.of_highest(c.difference) - plain.difference).abs() < 1e-12);
+        assert!(c.difference > plain.difference);
+    }
+    // One layer of elements: all of them touch a held edge.
+    let piece = Piece::new(
+        box_mesh([4.0; 3], [1, 1, 1], true, 0.0),
+        &[(X1, BoxSide::XHigh)],
+    );
+    let all: Vec<u32> = (1..=12).collect();
+    let held = [edge_fixture("Lines", PART, &all, FixtureKind::Fixed)];
+    let whole = fields(&coarse, |_| [0.0; 3], |_| 1.0);
+    let fine = fields(&piece.mesh, |_| [0.0; 3], |p| 1.0 + p[0]);
+    let full = full_run(&coarse, &whole);
+    let c = cut_check(&full, &piece.get(), (&held, &[]), &fine.stress).unwrap();
+    assert!(c.all_near_sharp && c.reference_stress == c.highest_stress);
+    assert!(c.reference_note().unwrap().contains("too easily"));
 }
 
 /// Stresses of opposite sign have the same von Mises stress: the check still sees them.
@@ -179,7 +245,13 @@ fn opposite_stresses_do_not_agree() {
     );
     let whole = fields(&coarse, |_| [0.0; 3], |_| 50.0);
     let fine = fields(&piece.mesh, |_| [0.0; 3], |_| -50.0);
-    let c = cut_check(&full_run(&coarse, &whole), &piece.get(), &fine.stress).unwrap();
+    let c = cut_check(
+        &full_run(&coarse, &whole),
+        &piece.get(),
+        (&[], &[]),
+        &fine.stress,
+    )
+    .unwrap();
     assert!((c.difference - 2.0).abs() < 1e-12);
 }
 

@@ -2413,7 +2413,8 @@ pub(crate) fn studies_using_system(p: &Project, cs: CsId) -> Vec<StudyId> {
     })
 }
 
-pub(crate) fn join_and(items: &[String]) -> String {
+/// "a", "a and b" or "a, b and c", for messages.
+pub fn join_and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [a] => a.clone(),

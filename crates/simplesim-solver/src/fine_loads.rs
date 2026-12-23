@@ -61,11 +61,13 @@
 //! **Soft springs** pull on every node of the full run's mesh: forces that the fine model does
 //! not have. Refused.
 
+use crate::fine_near::just_outside;
 use crate::free_parts::mass_and_centre_3d;
 use crate::loads::{EdgeMap, tri_nodes, tri_rule, tri_shape};
 use crate::solve::{SolveError, SolveInput, connectivity, dot3, target_faces};
 use simplesim_core::coords::{face_axis, same_line};
-use simplesim_core::fine_results::{AreaItem, BoxSide, ItemId, ItemInArea};
+use simplesim_core::fine_piece::{FaceInArea, FaceShare, FinePiece};
+use simplesim_core::fine_results::{AreaItem, ItemId, ItemInArea};
 use simplesim_core::run::{FeMesh, FreePartsUsed, INERTIA_SUPPORT_LIMIT, Point, bounds_of};
 use simplesim_core::{
     Axis, Face, FaceId, FaceKind, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load,
@@ -81,53 +83,6 @@ pub const AREA_MISMATCH: f64 = 0.0025;
 /// The id of the loads that stand for inertia relief: they are not loads of the project, whose
 /// ids start at 1.
 const INERTIA: LoadId = LoadId(0);
-
-/// How much of a face of the part is in the piece.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FaceInArea {
-    /// All of it.
-    Whole,
-    /// Some of it.
-    Partly,
-    /// Nothing: the fine mesh has no triangles for it.
-    Outside,
-}
-
-/// A face of the part and its share in the piece.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FaceShare {
-    /// Whole, partly or outside.
-    pub place: FaceInArea,
-    /// Its area inside (mm², from the CAD shape).
-    pub area: f64,
-    /// The area of the whole face (mm², likewise).
-    pub whole_area: f64,
-}
-
-/// A face that the box cut through the part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CutFace {
-    /// Its id in the fine mesh's `face_tris`; not one of the part's.
-    pub id: FaceId,
-    /// The side of the box it lies on.
-    pub side: BoxSide,
-}
-
-/// The piece of the part inside the box, meshed finely: what the solver needs of it.
-#[derive(Debug, Clone, Copy)]
-pub struct FinePiece<'a> {
-    /// The mesh, of one 3D part. `face_tris` and `edge_lines` have the part's own ids for
-    /// all that is left of the part, and the ids of `cut_faces`.
-    pub mesh: &'a FeMesh,
-    /// Every face the box cut through the part.
-    pub cut_faces: &'a [CutFace],
-    /// Every face of the part, also those outside.
-    pub faces: &'a BTreeMap<FaceId, FaceShare>,
-    /// The corner of the box with the lowest coordinates (mm), as it was used for the mesh.
-    pub low: Point,
-    /// Its opposite corner.
-    pub high: Point,
-}
 
 /// The loads and fixtures of a fine model ([`loads_in_area`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -154,42 +109,36 @@ enum Reach {
     None,
 }
 
-impl FinePiece<'_> {
-    /// The share of a face, checked against the mesh.
-    fn share(&self, face: FaceId, name: &str) -> Result<FaceShare, SolveError> {
-        let s = self.faces.get(&face).ok_or_else(|| {
-            refuse(format!(
-                "'{name}' is on face {}, which the part does not have. Pick its faces again.",
-                face.0
-            ))
-        })?;
-        let meshed = self
-            .mesh
-            .face_tris
-            .get(&face)
-            .is_some_and(|t| !t.is_empty());
-        let sound = s.area.is_finite()
-            && s.area >= 0.0
-            && s.whole_area.is_finite()
-            && s.whole_area > 0.0
-            && s.area <= 1.01 * s.whole_area
-            && meshed == (s.place != FaceInArea::Outside);
-        if !sound {
-            return Err(SolveError::Numerical(format!(
-                "the fine mesh and the shape do not agree about face {}.",
-                face.0
-            )));
-        }
-        Ok(FaceShare {
-            place: s.place,
-            area: match s.place {
-                FaceInArea::Whole => s.whole_area,
-                FaceInArea::Partly => s.area.min(s.whole_area),
-                FaceInArea::Outside => 0.0,
-            },
-            whole_area: s.whole_area,
-        })
+/// The share of a face in the piece, checked against its mesh.
+fn share_of(piece: &FinePiece, face: FaceId, name: &str) -> Result<FaceShare, SolveError> {
+    let s = piece.faces.get(&face).ok_or_else(|| {
+        refuse(format!(
+            "'{name}' is on face {}, which the part does not have. Pick its faces again.",
+            face.0
+        ))
+    })?;
+    let meshed = (piece.mesh.face_tris.get(&face)).is_some_and(|t| !t.is_empty());
+    let sound = s.area.is_finite()
+        && s.area >= 0.0
+        && s.whole_area.is_finite()
+        && s.whole_area > 0.0
+        && s.area <= 1.01 * s.whole_area
+        && meshed == (s.place != FaceInArea::Outside);
+    if !sound {
+        return Err(SolveError::Numerical(format!(
+            "the fine mesh and the shape do not agree about face {}.",
+            face.0
+        )));
     }
+    Ok(FaceShare {
+        place: s.place,
+        area: match s.place {
+            FaceInArea::Whole => s.whole_area,
+            FaceInArea::Partly => s.area.min(s.whole_area),
+            FaceInArea::Outside => 0.0,
+        },
+        whole_area: s.whole_area,
+    })
 }
 
 fn reach(shares: &[(FaceId, FaceShare)]) -> Reach {
@@ -236,6 +185,7 @@ pub fn loads_in_area(
         keep(add_load(full, piece, load, &mut out))?;
     }
     if problems.is_empty() {
+        out.notes.extend(just_outside(full, piece)?);
         Ok(out)
     } else {
         Err(refuse(problems.join(" ")))
@@ -344,7 +294,7 @@ fn shares_of(
     }
     faces
         .into_iter()
-        .map(|f| Ok((f, piece.share(f, name)?)))
+        .map(|f| Ok((f, share_of(piece, f, name)?)))
         .collect()
 }
 
@@ -661,6 +611,16 @@ pub(crate) fn area_element(nodes: &[Point], ids: &[usize], l: &[f64; 3]) -> (f64
     (dot3(c, c).sqrt(), x)
 }
 
+/// The refusal of a full study held by soft springs.
+pub(crate) fn no_soft_springs() -> SolveError {
+    refuse(
+        "The full study is held by soft springs, which pull on the whole part. A fine \
+         model cannot include them yet. Hold the part with fixtures and set \"Parts \
+         without enough fixtures\" to Stop, or use inertia relief."
+            .into(),
+    )
+}
+
 /// The body force of inertia relief as loads, or the refusal of soft springs.
 fn add_inertia(
     full: &SolveInput,
@@ -670,12 +630,7 @@ fn add_inertia(
     let (acceleration, angular) = match free_parts {
         None => return Ok(()),
         Some(FreePartsUsed::SoftSprings { .. }) => {
-            return Err(refuse(
-                "The full study is held by soft springs, which pull on the whole part. A fine \
-                 model cannot include them yet. Hold the part with fixtures and set \"Parts \
-                 without enough fixtures\" to Stop, or use inertia relief."
-                    .into(),
-            ));
+            return Err(no_soft_springs());
         }
         Some(FreePartsUsed::InertiaRelief {
             support_share,

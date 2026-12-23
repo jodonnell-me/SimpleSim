@@ -606,6 +606,39 @@ fn draft_quality_and_the_same_mesh_twice() {
     assert_eq!(one, two);
 }
 
+/// The angle of the material at the rim (90°) and the floor (270°) of a blind hole, where the
+/// box leaves several pieces of each circle; and at an edge of the block.
+#[test]
+fn the_angles_of_the_part_are_read() {
+    if !gmsh_ready() {
+        return;
+    }
+    let hole = Solid::cylinder([20.0, 20.0, 10.0], [0.0, 0.0, 15.0], 6.0);
+    let w = World::new(&Solid::cuboid([0.0; 3], [40.0, 40.0, 20.0]).cut(hole));
+    let out = w.cut([10.0, 17.0, -1.0], [30.0, 23.0, 21.0], 1.5);
+    let mut seen = [0, 0];
+    for (id, pieces) in &out.mesh.edge_lines {
+        for (i, &[a, b]) in pieces.iter().enumerate() {
+            let p = out.mesh.nodes[a];
+            // The seam of the hole runs between the circles; it is no real edge.
+            let seam = (out.mesh.nodes[b][2] - p[2]).abs() > 1e-9;
+            if seam || (f64::hypot(p[0] - 20.0, p[1] - 20.0) - 6.0).abs() > 1e-6 {
+                continue;
+            }
+            let angle = out.mesh.cad_angles.lines[id][i];
+            for (k, (z, want)) in [(20.0, 90.0), (10.0, 270.0)].into_iter().enumerate() {
+                if (p[2] - z).abs() < 1e-9 {
+                    near(angle.unwrap(), want, 1e-6);
+                    // On both sides of the hole.
+                    seen[k] |= if p[0] < 20.0 { 1 } else { 2 };
+                }
+            }
+        }
+    }
+    assert_eq!(seen, [3, 3]);
+    assert!(out.mesh.notes.is_empty(), "{:?}", out.mesh.notes);
+}
+
 #[test]
 fn what_cannot_be_cut_is_refused_in_plain_words() {
     if !gmsh_ready() {

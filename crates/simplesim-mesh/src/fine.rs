@@ -54,6 +54,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use simplesim_core::adaptive::SizeField;
+use simplesim_core::fine_piece;
+pub use simplesim_core::fine_results::BoxSide;
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage, tet_volume};
 use simplesim_core::{
     AdaptiveSettings, ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdgeId, timing,
@@ -129,61 +131,6 @@ pub struct FineArea<'a> {
     pub full_mesh: Option<&'a FeMesh>,
 }
 
-/// A side of the box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum BoxSide {
-    /// The side at the lowest X.
-    XLow,
-    /// The side at the highest X.
-    XHigh,
-    /// The side at the lowest Y.
-    YLow,
-    /// The side at the highest Y.
-    YHigh,
-    /// The side at the lowest Z.
-    ZLow,
-    /// The side at the highest Z.
-    ZHigh,
-}
-
-impl BoxSide {
-    /// All six.
-    pub const ALL: [Self; 6] = [
-        Self::XLow,
-        Self::XHigh,
-        Self::YLow,
-        Self::YHigh,
-        Self::ZLow,
-        Self::ZHigh,
-    ];
-
-    /// 0, 1 or 2: the side is square to X, Y or Z.
-    pub fn axis(self) -> usize {
-        match self {
-            Self::XLow | Self::XHigh => 0,
-            Self::YLow | Self::YHigh => 1,
-            Self::ZLow | Self::ZHigh => 2,
-        }
-    }
-
-    /// Whether it is the side at the higher coordinate.
-    pub fn is_high(self) -> bool {
-        matches!(self, Self::XHigh | Self::YHigh | Self::ZHigh)
-    }
-
-    /// For messages, for example "low X side".
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::XLow => "low X side",
-            Self::XHigh => "high X side",
-            Self::YLow => "low Y side",
-            Self::YHigh => "high Y side",
-            Self::ZLow => "low Z side",
-            Self::ZHigh => "high Z side",
-        }
-    }
-}
-
 /// A face that the box cut through the part. One side of the box can have several.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CutFace {
@@ -237,6 +184,34 @@ pub struct FineAreaMesh {
     pub volume: f64,
     /// The largest element size asked of the mesher (mm).
     pub element_size: f64,
+}
+
+/// The one place where the mesher's piece becomes the solver's.
+impl From<FineAreaMesh> for fine_piece::AreaMesh {
+    fn from(m: FineAreaMesh) -> Self {
+        let cut = |c: &CutFace| fine_piece::CutFace {
+            id: c.id,
+            side: c.side,
+        };
+        let share = |s: FaceShare| fine_piece::FaceShare {
+            place: match s.place {
+                FaceInBox::Whole => fine_piece::FaceInArea::Whole,
+                FaceInBox::Partly => fine_piece::FaceInArea::Partly,
+                FaceInBox::Outside => fine_piece::FaceInArea::Outside,
+            },
+            area: s.area,
+            whole_area: s.whole_area,
+        };
+        Self {
+            cut_faces: m.cut_faces.iter().map(cut).collect(),
+            faces: (m.faces.into_iter())
+                .map(|(id, s)| (id, share(s)))
+                .collect(),
+            low: m.low,
+            high: m.high,
+            mesh: m.mesh,
+        }
+    }
 }
 
 fn refuse<T>(text: impl Into<String>) -> Result<T, MeshError> {
@@ -1033,6 +1008,12 @@ fn mesh_piece(
     raw.lines = lines.into_iter().collect();
     let mut mesh = raw.build(&xyz)?;
     mesh.edge_lines = raw.edge_lines(&mesh);
+    // Where the stress has no limit, for the reference of the cut check.
+    let (angles, unread) = crate::angles::of_solid(s, &mesh, &surfaces, &piece.edges)?;
+    mesh.cad_angles = angles;
+    if unread {
+        notes.push(crate::angles::UNREAD_NOTE.to_owned());
+    }
     mesh.notes = notes;
     Ok(FineAreaMesh {
         mesh,

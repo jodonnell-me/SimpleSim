@@ -57,6 +57,36 @@ pub(crate) fn study_data(project: &Project, study: &Study) -> Value {
 }
 
 fn side(project: &Project, target: &Target) -> String {
+    let list = |v: Vec<u32>| v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let frame = |id| {
+        project
+            .frame(id)
+            .map_or_else(String::new, |f| f.name.clone())
+    };
+    match target {
+        Target::Beams { frame: f, beams } => {
+            return format!(
+                "{} beam {}",
+                frame(*f),
+                list(beams.iter().map(|x| x.0).collect())
+            );
+        }
+        Target::BeamPoints { frame: f, points } => {
+            return format!(
+                "{} point {}",
+                frame(*f),
+                list(points.iter().map(|x| x.0).collect())
+            );
+        }
+        Target::PartEdges { part, edges } => {
+            return format!(
+                "{} edge {}",
+                project.part_name(*part),
+                list(edges.iter().map(|x| x.0).collect())
+            );
+        }
+        _ => {}
+    }
     let part = project
         .target_part(target)
         .map_or_else(String::new, |id| project.part_name(id));
@@ -88,6 +118,8 @@ fn joint_line(project: &Project, j: &Joint) -> String {
 pub fn info_lines(project: &Project, study: &Study) -> String {
     let mut text = String::new();
     if !study.is_assembly() {
+        // One shell or a part with beams can have joints of its own.
+        joint_lines(project, study, &mut text);
         return text;
     }
     let _ = writeln!(text, "     Parts:");
@@ -102,12 +134,7 @@ pub fn info_lines(project: &Project, study: &Study) -> String {
             project.part_name(id)
         );
     }
-    if !study.assembly.joints.is_empty() {
-        let _ = writeln!(text, "     Joints:");
-        for j in &study.assembly.joints {
-            let _ = writeln!(text, "       {}", joint_line(project, j));
-        }
-    }
+    joint_lines(project, study, &mut text);
     if !study.assembly.connectors.is_empty() {
         let _ = writeln!(text, "     Connectors:");
         for c in &study.assembly.connectors {
@@ -126,6 +153,15 @@ pub fn info_lines(project: &Project, study: &Study) -> String {
         }
     }
     text
+}
+
+fn joint_lines(project: &Project, study: &Study, text: &mut String) {
+    if !study.assembly.joints.is_empty() {
+        let _ = writeln!(text, "     Joints:");
+        for j in &study.assembly.joints {
+            let _ = writeln!(text, "       {}", joint_line(project, j));
+        }
+    }
 }
 
 fn at(u: DisplayUnits, q: Quantity, v: &Option<AtNode>) -> Value {
@@ -264,6 +300,10 @@ pub fn results_lines(project: &Project, a: &AssemblyResults) -> String {
                 vec(Quantity::Moment, j.moment),
                 val(Quantity::Area, j.area),
             );
+            // Edges and beams on a sheet have a length, not an area.
+            if let Some(length) = j.length {
+                let _ = writeln!(text, "    joined length {}", val(Quantity::Length, length));
+            }
         }
     }
     if !a.connectors.is_empty() {

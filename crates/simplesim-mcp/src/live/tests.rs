@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 53] = [
+const ALLOWED: [&str; 68] = [
     "run_fine_model",
     "list_fine_models",
     "fine_results",
@@ -68,6 +68,21 @@ const ALLOWED: [&str; 53] = [
     "run_study",
     "run_design_study",
     "withdraw_suggestion",
+    "beam_results",
+    "list_joints",
+    "make_shell",
+    "set_shell",
+    "set_part_solid",
+    "add_frame",
+    "add_beams",
+    "move_beam_points",
+    "set_beams",
+    "delete_beams",
+    "add_cross_section",
+    "update_cross_section",
+    "set_study_frames",
+    "set_frame_material",
+    "switch_joint",
 ];
 
 /// Tools the user does themselves, and anything that would move the view.
@@ -1240,4 +1255,38 @@ fn fine_models_are_suggestions_and_their_results_come_from_the_window() {
         json!({"around_faces": [4], "reason": "The load."}),
     );
     assert!(error, "{reply}");
+}
+
+#[test]
+fn shells_and_beams_are_suggested_in_plain_english() {
+    let base = project();
+    let mut host = MemoryHost::new(base.clone());
+    let mut session = connected(&mut host, "x");
+    let (bad, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "add_cross_section",
+        json!({"name": "Bar", "reason": "r",
+            "shape": {"type": "rectangle", "height": 20, "width": 10, "unit": "mm"}}),
+    );
+    assert!(!bad, "{reply}");
+    let (bad, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "add_frame",
+        json!({"name": "Rail", "study": "A", "reason": "r",
+            "points": [{"x": 0, "unit": "mm"}, {"x": 500, "unit": "mm"}]}),
+    );
+    assert!(!bad, "{reply}");
+    let said: Vec<&str> = (host.assistant.pending().iter())
+        .map(|s| s.summary.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Add cross-section 'Bar': Rectangle",
+            "Add frame 'Rail': 2 points, 1 beam"
+        ]
+    );
+    assert_eq!(host.session.project(), &base);
 }

@@ -9,6 +9,7 @@ pub mod assembly_results;
 pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;
+mod assistant_thin;
 pub mod axis_support;
 pub mod beams;
 pub mod bodies;

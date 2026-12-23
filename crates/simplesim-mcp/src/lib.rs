@@ -23,6 +23,8 @@ mod query;
 mod report_tool;
 pub mod splits;
 mod splits_tools;
+pub mod thin_report;
+pub mod thin_tools;
 mod tools;
 mod units;
 

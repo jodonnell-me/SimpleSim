@@ -194,7 +194,12 @@ pub fn definitions() -> Vec<Value> {
             .unwrap_or(Value::Null)
     };
     let mut defs = Vec::new();
-    for name in ["project_info", "results_summary"] {
+    for name in [
+        "project_info",
+        "results_summary",
+        "beam_results",
+        "list_joints",
+    ] {
         defs.push(find(name));
     }
     defs.push(tool(
@@ -246,6 +251,7 @@ pub fn definitions() -> Vec<Value> {
         .iter()
         .chain(&crate::splits_tools::CHANGING)
         .chain(&crate::assembly_tools::CHANGING)
+        .chain(&crate::thin_tools::CHANGING)
     {
         defs.push(suggest_definition(find(name)));
     }
@@ -409,6 +415,8 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
         }
         "app_status" => done(Ok(app_status(host))),
         "list_splits" => done(Ok(tools::list_splits(host.project()))),
+        "list_joints" => done(crate::thin_tools::list_joints(host.project(), args)),
+        "beam_results" => done(crate::thin_report::beam_results(&HostReader(host), args)),
         "list_fine_models" => done(crate::fine_tools::list(&HostReader(host), args)),
         "fine_results" => done(crate::fine_tools::results(&HostReader(host), args)),
         "list_questions" => done(Ok(list_questions(host))),
@@ -504,6 +512,10 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         let (command, lines) = crate::fine_tools::command(&HostReader(host), name, args, false)?;
         about = lines;
         SuggestedChange::Commands(vec![command])
+    } else if crate::thin_tools::CHANGING.contains(&name) {
+        let plan = crate::thin_tools::plan(&project, name, args)?;
+        about = plan.notes;
+        SuggestedChange::Commands(plan.commands)
     } else {
         planned(&project, name, args)?
     };

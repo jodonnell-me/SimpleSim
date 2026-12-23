@@ -24,6 +24,9 @@ pub(crate) enum Query {
     Section(Point, Point),
     /// `hot-spots`.
     HotSpots,
+    /// `beam:FRAME:N`: the forces and highest stress along beam N of a frame (name or id), in
+    /// the project's display units.
+    Beam(String, u32),
     /// `component:QUANTITY:COMPONENT[:SYSTEM]`: the smallest and largest value of a
     /// displacement or stress component along a coordinate system's axes, or radial /
     /// hoop / axial about its Z axis (issue #301), e.g. `component:stress:hoop:2`.
@@ -94,6 +97,11 @@ impl Query {
         if word == "hot-spots" {
             return Ok(Self::HotSpots);
         }
+        if let Some(rest) = word.strip_prefix("beam:") {
+            let bad = || "beam: needs a frame and a beam number, e.g. beam:Frame 1:2.".to_string();
+            let (frame, beam) = rest.rsplit_once(':').ok_or_else(bad)?;
+            return Ok(Self::Beam(frame.into(), beam.parse().map_err(|_| bad())?));
+        }
         if let Some(rest) = word.strip_prefix("component:") {
             return parse_component(rest).map(Self::Component);
         }
@@ -161,6 +169,9 @@ pub(crate) fn query_text(
 ) -> Result<String, String> {
     let mut text = String::new();
     match query {
+        Query::Beam(frame, beam) => {
+            text += &simplesim_mcp::thin_report::beam_lines(project, results, frame, *beam)?;
+        }
         Query::Point(p) => {
             let v = sample_points(results, field, &[*p])?;
             let shown = sampled_text(field, v[0]);

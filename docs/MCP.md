@@ -156,6 +156,40 @@ round faces needs current results of the study there. `fine_results` and reading
 project was opened; results that are out of date are refused. The high-quality run that SimpleSim
 makes of a draft study is never given to the AI as the study's results.
 
+### Shells and beams
+3D studies only; a 2D study refuses with its full reason, as do a joint between beams and a solid
+and a run of a sheet or beam shorter than 3 times its thickness. Every change is one undo step,
+and the joints are found again after it.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list_cad_items` | `path` | Everything in a STEP/IGES file: solid bodies, loose surfaces, loose lines. Changes nothing. |
+| `import_cad` | `path`, `surfaces?`, `lines?`, `bodies?`, `name?`, `study?` | Surfaces become a part calculated as a shell, lines a frame of beams. In a file with solids, surfaces and lines are left out unless `true`. Makes "Study 1" when there is none. |
+| `make_shell` | `faces` or `face_group`, `part?`, `thickness?` | A shell from faces of a thin solid (all the faces of the shell, one side of the sheet). `data.faces` has `measured`, `typed` and `thickness_used` (null when missing); `data.thickness_notes` says why there is no measured one and which walls are left out. |
+| `set_shell` | `part?`, `faces?` (all), `thickness?` (`{value, unit}` or `"measured"`), `position?` (`middle`, `top`, `bottom`; surface files) | Thickness and position of faces of a shell. |
+| `set_part_solid` | `part?` | Back to a solid. |
+| `add_cross_section`, `update_cross_section` | `shape`, `name?` / `section` | `{"type": "rectangle", "height": 20, "width": 10, "unit": "mm"}`; also `round_bar`, `round_tube`, `rectangular_tube`, `i_section`, `channel`, `angle`, `t_section`. |
+| `add_frame` | `points` (vectors), `beams?` (`[[1,2],[2,3]]`; default one after the other), `section?`, `name?`, `study?` | Draws a frame. Points and beams are numbered from 1 as given. |
+| `add_beams`, `move_beam_points`, `delete_beams` | `frame?`, `points`, `beams` | Edits a frame. |
+| `set_beams` | `frame?`, `beams?` (all), `section?`, `direction?`, `hinge_a?`, `hinge_b?`, `a?`, `b?` | Section, its direction, hinges, ends. |
+| `set_study_frames`, `set_frame_material` | `frames`; `frame` and a material | Which frames a study calculates, and their material. |
+| `list_joints` | `study?` | Joints with id, type, whether switched off, and what they join. Changes nothing. |
+| `switch_joint` | `joint`, `on` | Switches a joint off or on. |
+| `beam_results` | `beam`, `frame?`, `study?` | Along one beam: at each place the six forces and the highest stress. Changes nothing. |
+
+**Loads and fixtures** use `add_load` and `add_fixture`: `edges` (with `part?`) for the edges of a
+shell, or `frame` with `beams` or `points` for a frame. `add_joint` also takes `{part, edges}` and
+`{frame, beams}` or `{frame, points}`. `set_mesh` has `shell_quality` (`high` unless set to
+`draft`). Beams need a cross-section before their joints can be found.
+
+**Results.** `results_summary` and `run_study` add `warnings` (those Simple mode shows too; the
+message repeats them after "WARNING:") and `shells_and_beams`: `items` (stress, factor of safety,
+movement and mass per part and frame), `shells` (highest von Mises stress at top, middle, bottom
+and the higher of both sides), `frames` (per beam: forces at both ends and their ranges, highest
+stress, factor of safety), `other_warnings` and every one of the `notes`. Joint forces are in
+`assembly.joints`, reactions in `reactions`. `write_report` has the shells, beams and warnings
+as text and tables.
+
 ### The same from the command line
 
 `simplesim-cli run <file> <script.json>` takes the steps `add_split_line`, `add_split_point`,
@@ -173,6 +207,15 @@ same names (paths are relative to the script's folder). `bodies` lists a file's 
 materials, joints and connectors (`--json yes`: every number), `measure --part` picks the
 part, and `solve` prints the numbers per part, joint and connector with every note. Both the
 command line and the tools find the automatic joints again after every change.
+
+Shells and beams: `import` of a file without a solid makes a shell from its surfaces and a
+frame from its lines, and `bodies` lists them. A script takes the steps `import_cad`,
+`make_shell`, `set_shell`, `set_part_solid`, `add_frame`, `add_beams`, `move_beam_points`,
+`set_beams`, `delete_beams`, `add_cross_section`, `update_cross_section`, `set_study_frames`,
+`set_frame_material` and `switch_joint` with the arguments of the tools; loads and fixtures are
+the commands `add_load` and `add_fixture`. `info` lists shells, frames, cross-sections and
+joints, `solve` prints the warnings, sheet stresses, beam end forces and joint forces, and
+`results <file> "beam:Frame 1:2"` the values along a beam.
 
 ### Fine models from the command line
 Lengths are typed and printed in the project's display units. Nothing is run or saved unless said.
@@ -255,7 +298,7 @@ below). Only one window at a time can hold the pipe.
 - **It cannot move the view.** The AI cannot change the camera, the plot, the section, the
   deformed shape or iso/clip. Only you change those.
 - **Not offered in the app:** `project_new`, `project_open`, `project_save`, `import_part`,
-  `list_bodies`, `import_bodies`, `replace_part`,
+  `list_bodies`, `import_bodies`, `replace_part`, `list_cad_items`, `import_cad`,
   `undo` and `redo`. You do those yourself.
 - **Questions for the AI.** Right-click an item and choose **Ask AI about this**. Items: a
   work tree item, a result plot, a warning or a hot spot. The item goes to the Agent tab's
@@ -302,6 +345,8 @@ the user clicks Apply.` Every number carries its unit.
 | `duplicate_study` | as headless, plus `reason`, `summary?` | Suggests a new study like an existing one. Nothing changes until Apply. |
 | `apply_command` | as headless, plus `reason`, `summary?` | Suggests any change written as a core command. Nothing changes until Apply. |
 | `add_coordinate_system`, `add_design_study`, `set_report_settings` | as headless, plus `reason`, `summary?` | Suggests a coordinate system, a design study or report settings. Nothing changes until Apply. |
+| `list_joints`, `beam_results` | as headless | As headless. Changes nothing. |
+| `make_shell`, `set_shell`, `set_part_solid`, `add_frame`, `add_beams`, `move_beam_points`, `set_beams`, `delete_beams`, `add_cross_section`, `update_cross_section`, `set_study_frames`, `set_frame_material`, `switch_joint` | as headless, plus `reason`, `summary?` | Suggests a change to shells or beams. `make_shell` measures the thickness when it is suggested; the reply says what it found. Nothing changes until Apply. |
 | `run_study` | `study?`, `reason`, `summary?` | Suggests a run. The run starts only when you click Apply. Read the results afterwards with `results_summary`. |
 | `list_fine_models`, `fine_results` | as headless | As headless. Changes nothing. |
 | `add_fine_model`, `update_fine_model`, `delete_fine_model` | as headless, plus `reason`, `summary?` | Suggests a fine model or a change to one. Nothing changes until Apply. |

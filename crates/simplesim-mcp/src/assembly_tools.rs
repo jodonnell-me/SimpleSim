@@ -154,7 +154,7 @@ fn length(args: &Value, key: &str) -> Result<Option<f64>, String> {
 }
 
 /// `{"face_group": id}` or `{"part": .., "faces": [..]}`.
-fn faces_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String> {
+pub(crate) fn faces_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String> {
     if let Some(g) = present(v, "face_group") {
         return Ok(Target::FaceGroup {
             group: FaceGroupId(number(g, "face_group")?),
@@ -211,7 +211,7 @@ fn round_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String
 
 /// A material of the call (`library`, `material_id` or `custom`): the command that adds it
 /// when the project does not have it, and its id. `None` when none is given.
-fn material_pick(
+pub(crate) fn material_pick(
     project: &Project,
     args: &Value,
 ) -> Result<Option<(Vec<Command>, MaterialId)>, String> {
@@ -569,8 +569,8 @@ pub(crate) fn commands(
                 Some(v) => v.as_str().ok_or("\"name\" must be text.")?.to_string(),
                 None => String::new(),
             },
-            a: faces_pick(project, need(args, "a")?, "a")?,
-            b: faces_pick(project, need(args, "b")?, "b")?,
+            a: crate::thin_tools::joint_pick(project, need(args, "a")?, "a")?,
+            b: crate::thin_tools::joint_pick(project, need(args, "b")?, "b")?,
             kind: joint_kind(args)?.unwrap_or_default(),
             gap_limit: gap_of(args)?.flatten(),
         }],
@@ -582,7 +582,7 @@ pub(crate) fn commands(
             let id = JointId(named_id(args, "joint", &all, "joint")?);
             let (_, old) = project.joint(id).ok_or("That joint does not exist.")?;
             let pick = |key: &str, old: &Target| match present(args, key) {
-                Some(v) => faces_pick(project, v, key),
+                Some(v) => crate::thin_tools::joint_pick(project, v, key),
                 None => Ok(old.clone()),
             };
             vec![Command::UpdateJoint {
@@ -955,8 +955,8 @@ pub(crate) fn definitions() -> Vec<Value> {
     };
     let joint = json!({
         "name": {"type": "string"},
-        "a": pick_schema("The faces on one part"),
-        "b": pick_schema("The faces on the other part"),
+        "a": pick_schema("The faces on one part (of shells and beams also {\"part\", \"edges\"} or {\"frame\", \"beams\"|\"points\"})"),
+        "b": pick_schema("The faces on the other part (or edges, as a)"),
         "type": {"type": "string", "enum": ["bonded", "sliding", "not_joined"]},
         "gap_limit": {"description": "The gap that counts as touching for this joint: a length, or \"default\"."},
     });

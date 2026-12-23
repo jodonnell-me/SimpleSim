@@ -84,9 +84,15 @@ GitHub milestone "0.9.6". File format 12.
 - #364 and #365 done (engine branch), reviewed: shells and frames run in a study (solver `thin`), results
   in `RunResults::thin` (`simplesim_core::thin_results`). NAFEMS LE3 and LE5 are gated as shells: fine
   mesh -0.93 % and +2.83 % (limits 1 % and 3 %). `docs/BENCHMARKS.md` has the other cases.
-- #366 (joints between sheets, beams and solids) built, review asks for changes: beams that stand on a
-  thin sheet move up to 54 % too much against solids, and some contacts are not joined without a note.
-- #367 (limits) and #369 (adaptive meshing on shells) started.
+- #366 (joints between sheets, beams and solids) done: beams that stand on a sheet are within about 6 to
+  8 % of solids (before up to 54 %), a thick solid bar on a thin sheet up to 12 %.
+- #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
+- #369 (adaptive meshing on shells) built; the review asks for changes: "target reached" can come too early
+  on thin sheets (says 4.6 %, true 6.7 %).
+- In work: #368 bolts and pins in sheets; the pressure on a sheet as part of its stress (tubes under
+  pressure now show 12 % too little at diameter/thickness 10); #370 design study.
+- Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
+  solid's mesh; then the final engine review and PR, then the screens.
 - To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
   automatic size does not know this (#367). Three-node elements are not fit for thin curved sheets.
 - Solver: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
@@ -136,6 +142,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |
 | 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
 | 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |
 | 2026-12-23 | Owner (0.9.6 question session): shells and beams both in 0.9.6; shells from picked faces and surface files, thickness measured and changeable; beams drawn or from CAD lines, basic sections with typed sizes; beams with shells and shells with solids, not beams with solids; warn below about 10 times, stop below about 3 times, both to be checked against solids; stress plot opens with the higher of both sides; shells start at high quality; bolts, adaptive meshing and design study work with shells. Details: docs/UI.md "0.9.6 — owner decisions 2026-12-23". |

@@ -1056,6 +1056,8 @@ section wins.
   middle surfaces do not touch. The calculation keeps the real distance. Each joint is in the work
   tree and can be switched off.
 - **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice.
+- **Held edges of thin curved sheets** (owner decision 2026-12-23): the automatic mesh becomes finer
+  there, because such a sheet bends in a narrow band; the run takes longer.
 
 ### 2. Beams
 - **Drawn in the app:** points, typed or clicked, connected with lines.
@@ -1067,6 +1069,7 @@ section wins.
   Joints on a line within 0.1 mm of each other are made one point, and lines shorter than that are left
   out, so that no tiny beam is left; the message says so. Ends that miss a line by up to 1 mm are not
   joined; the message gives their number and the largest gap.
+- **Loose lines next to a solid** (owner decision 2026-12-23): they do not change the mesh of the solid.
 - **Cross-sections:** round bar, round tube, rectangle, square and rectangular tube, I, channel (U),
   angle (L) and T, with typed sizes and a small picture.
 - **Joints:** beams that share a point are joined stiffly. In Advanced mode a beam end can be changed
@@ -1084,6 +1087,8 @@ section wins.
 - **Below about 3 times:** the run stops and tells the user to use a solid.
 - Both limits are checked against solid models before they are fixed. If the check gives other values,
   the owner decides.
+- **Small tabs and stubs** (less than 10 % of a part or frame that is thin enough otherwise): one note
+  and no stop, also below 3 (owner decision 2026-12-23).
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held

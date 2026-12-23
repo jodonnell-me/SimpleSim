@@ -1,4 +1,4 @@
-# SimpleSim 0.9.4 (test release)
+# SimpleSim 0.9.5 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -21,6 +21,7 @@ is at the end of these notes.
 - Group faces into face groups.
 - Split a face, so that a load or a fixture can act on a part of it.
 - Put several parts in one 3D study. Move and turn them, and give each its own material.
+- Look closer at a hole or corner with a fine model: a small area with a much finer mesh.
 - Join parts where their faces meet, and connect them with bolts, pins, springs and rigid
   links.
 - Measure areas, lengths, angles, volume and mass.
@@ -82,12 +83,52 @@ is at the end of these notes.
 ### Help and examples
 
 - The **Start page** opens when SimpleSim starts without a file.
-- Nine examples are ready to run. Each one opens as a new copy, with a short guided tour.
+- Ten examples are ready to run. Each one opens as a new copy, with a short guided tour.
 - The help window has pages for each part of the program, with a search box. Press **?**
   or **F1**.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.5
+
+Fine models: a closer look at one small area of a part.
+
+- **What it is.** A box round a hole or a corner gets a much finer mesh. The sides where the
+  box cuts the part move as they moved in your study of the whole part (the **full study**).
+- **Make one.** Click **Look closer here** under **Hot spots**, or right-click a face. You can
+  also use **Add fine model** in the menu of a study. Drag the sides of the box and click
+  **OK**. Then click **Run** beside the fine model in the work tree. The full study runs first
+  if it has to.
+- **Loads and fixtures** in the box apply by themselves. Change them in the full study.
+- **Results.** The box shows in colour. The rest of the part is grey and see-through. A table
+  compares the full study with the fine model. **Side by side** shows both.
+- **Cut check.** SimpleSim compares the stress on the cut sides of both. If they differ by
+  more than 5 %, it warns you, colours the bad sides magenta and offers **Make the area
+  larger**. The results stay on screen.
+- **A new example**, "Look closer at a hole", with a tour, and a Help page on fine models.
+- **Command line and AI.** Both can make and run fine models. The AI only suggests; you click
+  **Apply**.
+- **Project files:** projects saved by 0.9.5 use file version 11. 0.9.4 and older projects
+  open as before. 0.9.4 cannot open a project saved by 0.9.5.
+
+### Accuracy in 0.9.5
+
+No result of an ordinary study changed. The fine model was checked against known answers
+(details in `docs/BENCHMARKS.md`, section "Fine models"):
+
+- **Plate with a hole:** the coarse full study was 10 % low at the hole. The fine model was
+  0.4 % off.
+- **Rounded step in a bar:** the coarse full study was 4.1 % off, the fine model 1.8 %. The
+  reference here is a very fine run of SimpleSim itself, not an independent one.
+- **A box cut too near a hole:** the fine model was 7 % wrong, and the cut check failed.
+
+**A passed cut check is no proof.** If the mesh of the full study is too coarse, both can
+agree and both be wrong. In 452 test runs the check missed 3 of 128 bad results. It also
+warned on 93 of 324 good ones.
+
+On small parts, fine models saved no time.
+Large parts are being measured.
 
 ## What is new in 0.9.4
 
@@ -302,15 +343,19 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.4 is below. The order can change after your comments.
+The plan after 0.9.5 is below. The order can change after your comments.
 
-- **0.9.5:** submodelling, which models one area finely.
 - **0.9.6:** shells and beams.
 - **Later:** welds, natural vibration modes, buckling, heat (thermal) and thermal stress,
   nonlinear behaviour and contact, and fluid flow (CFD).
 
 ## Known limits
 
+- **Fine models:** 3D studies with one part and no connectors only. They do not work in 2D
+  studies or with assemblies. They do not work with soft springs. The box has its sides along
+  X, Y and Z. The fine model uses the same CAD shape as the full study.
+- **Fine models:** a passed cut check is no proof that the answer is right. The PDF report has
+  no section on fine models. A design study does not run them.
 - **Assemblies:** 3D studies only. There is no contact and no friction. A study with several
   parts or a connector cannot use split lines or a design study, and has no welds.
 - **Measure** reads one part at a time. It cannot measure from one part to another.
@@ -353,6 +398,6 @@ The plan after 0.9.4 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.4.
+4. Write the version: 0.9.5.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

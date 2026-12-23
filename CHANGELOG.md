@@ -2,13 +2,30 @@
 
 All notable user-visible changes. Newest first.
 
-## v0.9.5 — fine models (in progress)
-- **Fine models, the engine (#353 to #356).** A fine model is a small area of a part with its own
-  fine mesh; it moves at its cut faces as the full study moved there, and a cut check warns when
-  the cut is too close to a detail. The calculation is there; there are no screens yet.
-- **Project files can hold fine models (#353).** File format 11: projects made with 0.9.4 and
-  earlier open as before, and their results stay valid. Projects saved by this version do not
-  open in 0.9.4.
+## v0.9.5 — fine models (2026-12-23)
+- **Fine models (#353 to #358).** A fine model is a small area of a part with its own much finer
+  mesh. It moves at its cut faces as the full study moved there. Make one with **Look closer
+  here** on a hot spot or on picked faces, or with **Add fine model** in the menu of a study.
+  Drag the sides of the box. Loads and fixtures in the area apply by themselves and are changed
+  only in the full study. Advanced mode adds typed box sizes, the mesh size and the limit of
+  the cut check.
+- **Fine model results (#358).** The area shows in colour and the rest of the part in
+  see-through grey. A table compares the full run and the fine model; **Side by side** shows
+  both with one colour scale. A cut check compares the stress on the cut faces. Above 5 % it
+  warns, colours the failing faces magenta and offers **Make the area larger**. The results
+  stay visible.
+- **Out of date.** A change to the full study marks its fine models "Out of date". A study set
+  to draft quality is run again at high quality, for the fine model only.
+- **Command line and AI tools (#359).** Both can add, change, run and delete fine models and
+  read their results. The AI assistant can suggest a fine model run; it waits for **Apply**.
+- **Limits.** 3D studies with one part and no connectors only. No 2D studies and no
+  assemblies. A passed cut check is no proof that the answer is right. No section in the PDF
+  report.
+  No time was saved on small parts; large parts are being measured.
+- **Project files (#353).** File format 11: projects made with 0.9.4 and earlier open as
+  before, and their results stay valid. Projects saved by 0.9.5 do not open in 0.9.4.
+- **Example and help (#360).** A tenth example, "Look closer at a hole", with a tour; a Help
+  page on fine models; version 0.9.5.
 
 ## v0.9.4 — assemblies (2026-12-23)
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,

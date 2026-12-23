@@ -524,10 +524,8 @@ BooleanUnion{ Volume{1}; Delete; }{ Volume{4}; Delete; }",
                 norm(load),
             );
             let node = nearest(&r, at[1]);
-            // The section does not stiffen the plate, so all movements are too large, with any mesh.
             let moved = r.displacement[node][axis(load)];
-            assert!(moved.abs() > solid.abs());
-            near("against the solid", moved, *solid, 13.0);
+            near("against the solid", moved, *solid, 5.0);
         }
     }
     // The tube as a sheet with its round edge on the plate.

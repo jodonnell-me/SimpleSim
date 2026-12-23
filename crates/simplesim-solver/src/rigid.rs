@@ -259,8 +259,14 @@ impl Movements {
                 format!("The {what} {} can {}", join(parts), join(&ways))
             })
             .collect();
+        // Nothing but a fixture or a joint with a shell can hold beams.
+        let what = if said.iter().all(|(_, is_frame, _)| *is_frame) {
+            "a fixture"
+        } else {
+            "a fixture, a joint or a connector"
+        };
         Some(format!(
-            "{} \u{2014} add a fixture, a joint or a connector that stops it.",
+            "{} \u{2014} add {what} that stops it.",
             lines.join(". ")
         ))
     }

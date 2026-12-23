@@ -356,6 +356,7 @@ pub(crate) fn report(
                 ));
             }
         }
+        out.notes.extend(mirrored(f));
         out.warnings
             .extend(held_warping(project, thin, f, rods, u, &result));
         for chain in chains(f.frame, true, |_| false) {
@@ -637,6 +638,56 @@ fn frame_result(
         sections,
     };
     (result, volume)
+}
+
+/// The note on beams that go on in one line with the same cross-section, but on different sides of it:
+/// a channel or an angle is mirrored when the beam is drawn the other way round.
+fn mirrored(f: &Frame) -> Option<String> {
+    use simplesim_core::cross_section::SectionShape::{Angle, Channel};
+    let least = GOES_ON.to_radians().cos();
+    let axes = |b: &Beam| (f.frame.axes(b)).map(|a| a.map(|v| v.to_array()));
+    let shape = |b: &Beam| (f.sections.iter()).find(|s| Some(s.section.id) == b.section);
+    let mut pairs: Vec<String> = Vec::new();
+    let mut name = "";
+    for (i, a) in f.frame.beams.iter().enumerate() {
+        let Some(section) = shape(a) else { continue };
+        let angle = match section.section.shape {
+            Channel { .. } => false,
+            Angle { .. } => true,
+            _ => continue,
+        };
+        for b in f.frame.beams[i + 1..]
+            .iter()
+            .filter(|b| b.section == a.section)
+        {
+            // Both start or both end at the point, so they run against each other.
+            if a.a != b.a && a.b != b.b {
+                continue;
+            }
+            let (Some([x, y, z]), Some([u, v, w])) = (axes(a), axes(b)) else {
+                continue;
+            };
+            let other_side = dot(z, w) < -least || angle && dot(y, v) < -least;
+            if dot(x, u) < -least && other_side {
+                pairs.push(format!("{} and {}", a.id.0, b.id.0));
+                name = &section.section.name;
+            }
+        }
+    }
+    let more = pairs.len().saturating_sub(5);
+    pairs.truncate(5);
+    let mut list = pairs.join(", ");
+    if more > 0 {
+        list += &format!(" and {more} more pairs");
+    }
+    (!pairs.is_empty()).then(|| {
+        format!(
+            "Frame '{}': beams {list} go on in one line but are drawn in opposite directions, so \
+             cross-section '{name}' points to opposite sides in them. If you do not want that, draw \
+             one of them the other way round.",
+            f.frame.name
+        )
+    })
 }
 
 /// Beams that go on from one to the next, each with whether it runs against the chain: at a

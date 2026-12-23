@@ -216,16 +216,27 @@ pub(crate) struct Kept(Vec<usize>);
 impl Kept {
     /// A message about a control with the number it has in the user's settings.
     pub(crate) fn old(&self, message: &str) -> String {
-        let numbered = (message.strip_prefix("Mesh control ")).and_then(|rest| {
-            let digits = rest
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(rest.len());
-            let (number, rest) = rest.split_at(digits);
-            let place = self.0.get(number.parse::<usize>().ok()?.checked_sub(1)?)?;
+        let numbered = split_number(message).and_then(|(number, rest)| {
+            let place = self.0.get(number.checked_sub(1)?)?;
             Some(format!("Mesh control {}{rest}", place + 1))
         });
         numbered.unwrap_or_else(|| message.to_owned())
     }
+}
+
+/// The number of the control that a message is about, and what comes after it.
+fn split_number(message: &str) -> Option<(usize, &str)> {
+    let rest = message.strip_prefix("Mesh control ")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let (number, rest) = rest.split_at(digits);
+    Some((number.parse().ok()?, rest))
+}
+
+/// The number of the control that a message is about, from 1.
+pub(crate) fn control_number(message: &str) -> Option<usize> {
+    split_number(message).map(|x| x.0)
 }
 
 /// The settings for some parts of a study: without the controls on faces of other parts.

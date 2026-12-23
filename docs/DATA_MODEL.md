@@ -241,7 +241,8 @@ a shell, are refused whichever comes second.
 
 **What runs:** any mix of solids, shells and frames in one 3D study, held by fixtures and joined by
 joints. Things that touch without a joint, or whose joint is switched off, are calculated as not
-joined: a note names them, and one that nothing holds stops the run. Refused before the mesh is
+joined: a note names the faces or beams and the place, for every place where a joint does not hold them,
+also between two places of one sheet; and a part that nothing holds stops the run. Refused before the mesh is
 made (`assembly::run_problems`) are connectors on shells until #368, a material that is stiffer in
 one direction on a shell or a frame, and adaptive meshing with either (#369); and by the solver
 beams that touch a solid (they cannot be joined yet).
@@ -340,15 +341,16 @@ ends on one, and two sheets of one part that touch although they share no edge. 
 soon as it has several parts, a shell of several faces, or a shell and a frame, and again after a
 change of a thickness, a position, a cross-section or a place (`joints_key`). `SHEET_SEARCH` is the
 version of the search in that key: studies saved by a build that could not search sheets are
-searched once more. Not found: a face that touches itself, a fold that lies on another sheet, and a
-beam that goes through a sheet between its ends; two pieces that touch without a joint are named in
-the notes of the run.
+searched once more. Not found, but named in the notes of the run: a face that touches itself, a fold
+that lies on another sheet, the line where a sheet goes through another one, and a beam that goes
+through a sheet between its ends.
 
 *How they are calculated* (`simplesim_solver`, `thin/joints.rs`, with the formulas): a stiff arm between
 the two middles that carries force and moment, for any two meshes. The joint holds the mean opening
 under each hat function of one side, so even forces pass exactly and the joint does not stiffen the
 sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
-end of a beam moves as the mean of the sheet under its cross-section, which it does not stiffen.
+end of a beam holds the sheet below its cross-section as if that were rigid, and the mesh is made finer
+there by itself (`adaptive::FootToMesh`), with any mesh settings.
 **Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
 shell part (two sheets).
 

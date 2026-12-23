@@ -1633,16 +1633,24 @@ pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
 
 /// The sentences for [`loose_items`].
 pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
+    let has_shell = (p.study(study)).is_some_and(|s| s.parts().iter().any(|id| p.is_shell(*id)));
     loose_items(p, study)
         .into_iter()
         .map(|group| match group.as_slice() {
+            // Beams are joined to shells only.
+            [StudyItem::Frame(id)] => format!(
+                "The frame '{}' is not held{}. {}, or remove it from this study.",
+                p.frame_name(*id),
+                if has_shell { " or joined" } else { "" },
+                if has_shell {
+                    "Add a fixture, or a joint with a part calculated as a shell"
+                } else {
+                    "Add a fixture to it (beams cannot be joined to a solid yet)"
+                }
+            ),
             [one] => format!(
-                "The {} '{}' is not held or joined. Add a joint, a connector or a fixture, or \
+                "The part '{}' is not held or joined. Add a joint, a connector or a fixture, or \
                  remove it from this study.",
-                match one {
-                    StudyItem::Part(_) => "part",
-                    StudyItem::Frame(_) => "frame",
-                },
                 p.item_name(*one)
             ),
             many => {

@@ -425,7 +425,8 @@ pub(crate) fn solve<'a>(
     }
     let ties_of = |j: &SheetJoint| j.tie.pieces(&part_of);
     let joined = sheet_joints.iter().flat_map(ties_of).collect();
-    thin.look(project, &part_of, joined)?;
+    let own_ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
+    thin.look(project, &part_of, joined, &own_ties)?;
     thin.hold_idle_turns(&mut supports.cons)?;
     let active = || study.assembly.connectors.iter().filter(|c| !c.suppressed);
     let grounded = active().any(|c| c.kind.is_grounded());
@@ -780,8 +781,11 @@ pub(crate) fn solve<'a>(
         connectors::check(&connected, &u_places, &place)?;
     }
     let mut below = Vec::new();
-    let residual = if thin.is_empty() || !connected.is_empty() {
+    let residual = if thin.is_empty() {
         system.residual(&x, &rhs)
+    } else if !connected.is_empty() {
+        let size = system.size_with_turns(first_turn, thin.residual_scale());
+        system.residual_in(size, &x, &rhs)
     } else {
         let to_nodes = |v: &[f64]| -> Vec<f64> {
             (place.iter())

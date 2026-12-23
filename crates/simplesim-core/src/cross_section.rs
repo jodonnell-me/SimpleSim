@@ -234,6 +234,12 @@ impl SectionShape {
         }
     }
 
+    /// The distance of its farthest place from the centre of its area (mm).
+    pub fn reach(&self) -> f64 {
+        let outline = self.outline(24).outer;
+        (outline.iter().map(|p| p[0].hypot(p[1]))).fold(0.0, f64::max)
+    }
+
     /// The outline, for pictures and for the points where stress is worked out. Circles get
     /// `round_points` points (at least 3) that lie on the circle, the first at +y.
     pub fn outline(&self, round_points: usize) -> SectionOutline {

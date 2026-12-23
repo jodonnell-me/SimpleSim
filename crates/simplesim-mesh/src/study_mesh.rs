@@ -11,14 +11,17 @@
 
 use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyToMesh};
 use simplesim_core::run::{FeMesh, PartKeys, RunControl, Stage};
-use simplesim_core::{MeshSettings, Part};
+use simplesim_core::{MeshControl, MeshRegion, MeshSettings, Part};
 
 use crate::MeshError;
 use crate::beam_mesh::mesh_frames;
-use crate::controls::{controls_on, old_numbers};
+use crate::controls::{control_number, controls_on, old_numbers};
 use crate::shell_mesh::mesh_shell;
 use crate::volume::MESHING_SHARE;
 use crate::{mesh_assembly, mesh_part_sized};
+
+/// How fast the elements grow away from the end of a beam on a shell.
+const FOOT_GROWTH: f64 = 1.3;
 
 /// Meshes everything in a study; see the module notes and
 /// [`simplesim_core::adaptive::StudyMesher::mesh_study`].
@@ -79,8 +82,21 @@ pub fn mesh_study(
         append(&mut mesh, solid, &keys);
     }
     for part in &shells {
-        let (own, kept) = own_settings(&[part]);
+        let (mut own, kept) = own_settings(&[part]);
+        let asked = own.controls.len();
+        for f in study.feet.iter().filter(|f| f.part == part.id) {
+            own.controls.push(MeshControl {
+                region: MeshRegion::Sphere {
+                    centre: f.at,
+                    radius: f.radius,
+                },
+                size: f.size,
+                growth: FOOT_GROWTH,
+            });
+        }
         let mut shell = mesh_shell(part, &own, None, control).map_err(|e| old_numbers(e, &kept))?;
+        // The user did not ask for those at the ends of beams, so a note on them says nothing.
+        (shell.notes).retain(|n| control_number(n).is_none_or(|i| i <= asked));
         shell.notes = (shell.notes.into_iter()).map(|n| kept.old(&n)).collect();
         name_notes(&mut shell, part, several);
         shell.parts = vec![simplesim_core::run::MeshPart {

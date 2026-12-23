@@ -45,7 +45,25 @@ pub enum DesignEvent {
     },
 }
 
-/// Runs one value of `ds`: the row, and the results when it finished.
+/// Why the study of `ds` cannot be run as a design study: it has several parts, shells or beams.
+fn refusal(project: &Project, ds: &DesignStudy) -> Option<String> {
+    let s = project.study(ds.study)?;
+    if s.is_assembly() {
+        return Some(format!(
+            "Study '{}' has several parts. A design study does not work yet with several parts.",
+            s.name
+        ));
+    }
+    simplesim_core::assembly::has_shells_or_beams(project, s).then(|| {
+        format!(
+            "Study '{}' has shells or beams. A design study does not work with them yet.",
+            s.name
+        )
+    })
+}
+
+/// Runs one value of `ds`: the row, and the results when it finished. A study that cannot be run as a
+/// design study ([`run_design`]) gives a failed row.
 pub fn run_design_row(
     project: &Project,
     ds: &DesignStudy,
@@ -62,6 +80,9 @@ pub fn run_design_row(
     };
     if control.is_cancelled() {
         return (stamp(cancelled_row(value)), None);
+    }
+    if let Some(why) = refusal(project, ds) {
+        return (stamp(failed_row(value, why)), None);
     }
     let mut scratch = project.clone();
     if let Err(why) = design::apply(&mut scratch, ds, &value) {
@@ -92,19 +113,8 @@ pub fn run_design(
         .design_study(id)
         .ok_or("That design study no longer exists.")?
         .clone();
-    if let Some(s) = project.study(ds.study).filter(|s| s.is_assembly()) {
-        return Err(format!(
-            "Study '{}' has several parts. A design study does not work yet with several parts.",
-            s.name
-        ));
-    }
-    if let Some(s) = (project.study(ds.study))
-        .filter(|s| simplesim_core::assembly::has_shells_or_beams(project, s))
-    {
-        return Err(format!(
-            "Study '{}' has shells or beams. A design study does not work with them yet.",
-            s.name
-        ));
+    if let Some(why) = refusal(project, &ds) {
+        return Err(why);
     }
     let values = design::expand(&ds.values);
     let total = values.len();
@@ -184,6 +194,21 @@ mod tests {
         };
         let why = run_design(s.project(), id, solve, &RunControl::new(), |_| {}).unwrap_err();
         assert!(why.contains("has shells or beams"), "{why}");
+        // A row by itself, as the program runs it again.
+        let ds = s.project().design_study(id).unwrap().clone();
+        let value = design::expand(&ds.values)[0];
+        let (row, results) = run_design_row(
+            s.project(),
+            &ds,
+            value,
+            &mut |_, _, _| panic!("nothing may run"),
+            &RunControl::new(),
+        );
+        assert!(results.is_none());
+        assert!(
+            format!("{:?}", row.state).contains("has shells or beams"),
+            "{row:?}"
+        );
     }
 
     #[test]

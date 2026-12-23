@@ -40,6 +40,7 @@ use crate::fasteners::{self, MetricSize, StrengthClass};
 use crate::geom::{Axis, Vec3};
 use crate::ids::*;
 use crate::model::*;
+use crate::sheet_holes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -1025,10 +1026,10 @@ fn edge_circle(p: &Project, t: &Target) -> Result<EdgeCircle, String> {
 /// Where a bolt sits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoltPlace {
-    /// Middle of the round edge under the head (mm).
+    /// Middle of the round edge under the head (mm); on a sheet, on the outside of the sheet.
     pub head: Vec3,
-    /// Middle of the edge under the nut; for a threaded hole, the point on the axis level
-    /// with the middle of the thread faces (mm).
+    /// Middle of the edge under the nut, on a sheet on the outside of the sheet; for a threaded
+    /// hole, the point on the axis level with the middle of the thread faces (mm).
     pub end: Vec3,
     /// Unit direction from the head to the end.
     pub direction: Vec3,
@@ -1085,14 +1086,32 @@ pub fn bolt_place(p: &Project, b: &Bolt) -> Result<BoltPlace, String> {
             (on, 2.0 * r)
         }
     };
-    let d = end.minus(head.centre);
-    if d.length() < GAP_LIMIT_MIN {
+    // From the middles of sheets: two that are drawn touching have their edges at one place.
+    let at_head = sheet_holes::sheet_hole(p, &b.head, &head);
+    let at_end = match &b.end {
+        BoltEnd::Nut { edge } => {
+            edge_circle(p, edge).map_or(None, |c| sheet_holes::sheet_hole(p, edge, &c))
+        }
+        BoltEnd::Thread { .. } => None,
+    };
+    let from = at_head.map_or(head.centre, |s| s.middle);
+    let to = at_end.map_or(end, |s| s.middle);
+    let d = to.minus(from);
+    if d.length() < GAP_LIMIT_MIN && [at_head, at_end].iter().flatten().all(|s| s.sure) {
         return Err("its head and its other end are at the same place".into());
     }
+    let direction = d.normalized().unwrap_or(axis.direction);
+    let outside = |at: Vec3, sheet: Option<sheet_holes::SheetHole>, sign: f64| {
+        sheet.map_or(at, |s| {
+            let by = 0.5 * sign * s.thickness;
+            let d = direction;
+            Vec3::new(at.x + by * d.x, at.y + by * d.y, at.z + by * d.z)
+        })
+    };
     Ok(BoltPlace {
-        head: head.centre,
-        end,
-        direction: d.normalized().unwrap_or(axis.direction),
+        head: outside(from, at_head, -1.0),
+        end: outside(to, at_end, 1.0),
+        direction,
         head_hole: 2.0 * head.radius,
         end_hole,
     })
@@ -1100,9 +1119,22 @@ pub fn bolt_place(p: &Project, b: &Bolt) -> Result<BoltPlace, String> {
 
 /// Joints of the study that are Bonded, not switched off, and join two of the parts a pin or
 /// bolt goes through: the editor offers to make them Sliding, as glue would carry the load.
-/// Parts between the head and the nut that the bolt does not name are not known here.
+/// Parts between the head and the nut that the bolt does not name are not known here. Joints along
+/// edges of sheets cannot slide, so they are left out; of two sheets of one part, only a joint
+/// between the sheets with the holes counts.
 pub fn bonded_joints_of(p: &Project, study: StudyId, kind: &ConnectorKind) -> Vec<JointId> {
     let parts = kind.parts(p);
+    let sheets: Vec<(PartId, FaceId)> = (kind.targets().into_iter())
+        .filter_map(|t| {
+            let circle = edge_circle(p, t).ok()?;
+            let face = sheet_holes::sheet_hole(p, t, &circle)?.face;
+            Some((p.target_part(t)?, face))
+        })
+        .collect();
+    let has_hole = |t: &Target| {
+        matches!(t, Target::Faces { part, faces }
+            if sheets.iter().any(|(x, f)| x == part && faces.contains(f)))
+    };
     p.study(study).map_or_else(Vec::new, |s| {
         s.active_joints()
             .filter(|j| j.kind == JointKind::Bonded && !j.suppressed)
@@ -1110,6 +1142,7 @@ pub fn bonded_joints_of(p: &Project, study: StudyId, kind: &ConnectorKind) -> Ve
                 j.parts()
                     .is_some_and(|(a, b)| parts.contains(&a) && parts.contains(&b))
             })
+            .filter(|j| j.is_faces_of_two_parts() || has_hole(&j.a) && has_hole(&j.b))
             .map(|j| j.id)
             .collect()
     })
@@ -1220,6 +1253,9 @@ pub fn connector_problems(p: &Project, kind: &ConnectorKind) -> Vec<String> {
             }
             _ => "it needs faces: pick them again".into(),
         }];
+    }
+    if let Some(why) = sheet_holes::sheet_problem(p, kind) {
+        return vec![why];
     }
     let mut out = Vec::new();
     match kind {
@@ -1675,22 +1711,6 @@ pub fn has_shells_or_beams(p: &Project, s: &Study) -> bool {
     !s.frames().is_empty() || s.parts().iter().any(|id| p.is_shell(*id))
 }
 
-/// Connectors on shells: the solver cannot calculate them yet (#368). Named one by one, so that
-/// none is left out without a word.
-fn thin_connectors_not_yet(p: &Project, s: &Study) -> Vec<String> {
-    let thin = |t: &Target| p.target_part(t).is_some_and(|id| p.is_shell(id));
-    (s.assembly.connectors.iter())
-        .filter(|c| !c.suppressed && c.kind.targets().into_iter().any(thin))
-        .map(|c| {
-            format!(
-                "Connector '{}' is on a part calculated as a shell, which does not work yet. \
-                 Switch it off, or calculate the part as a solid.",
-                c.name
-            )
-        })
-        .collect()
-}
-
 /// True when things in the study can touch, so that its joints must be searched for: several
 /// parts, a shell of several faces, or a shell and a frame.
 fn has_joints(p: &Project, s: &Study) -> bool {
@@ -1721,10 +1741,13 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
             out.extend(crate::beams::problems(f));
         }
         out.extend(crate::beams::lonely_points(p, s));
-        out.extend(thin_connectors_not_yet(p, s));
     }
     for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
-        for why in connector_problems(p, &c.kind) {
+        let problems = connector_problems(p, &c.kind);
+        if problems.is_empty() {
+            out.extend(sheet_holes::not_flat(p, c));
+        }
+        for why in problems {
             out.push(format!("Connector '{}': {why}.", c.name));
         }
     }

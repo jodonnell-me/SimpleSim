@@ -859,6 +859,94 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    five thicknesses. The mesh is not changed (no result may change by this work); a note says so when the
    elements at such an edge are larger than √(R t), and gives half of that as the size to use.
 
+20. **Bolts, pins and other connectors on sheets** (0.9.6, issue #368;
+   `crates/simplesim-bench/tests/thin/holes.rs` and `connectors.rs`), every pull request, with the checks of
+   section 16 on every run and every connector in balance by itself to a relative 1e-8.
+
+   *Against the same model in solids* with the connectors of 0.9.4. All of steel, 40 mm wide, bolts of 8 mm with
+   a head of 14 mm in holes of 9 mm, a pin of 10 mm; the drawings are the functions of `holes.rs`. The
+   solids are Tet10 of 4 mm, 1 mm at the holes. Against 5 and 1.8 mm their movements change by up to 1 % (1.4 %
+   for the lap joint of 1.5 mm and the crossed strips with a Sliding joint, 2.1 % for the hole of the crossed strips
+   with the bolt alone), their forces by up to 0.1 % (1.2 % for the bending in the lap joint of 1.5 mm, 1.1 % for
+   the pull in the crossed strips with a Sliding joint). Differences in %, elements of 10, 5 and 2.5 mm:
+
+   | Case: movement | Solid | 6 nodes: 10 | 5 | 2.5 | 3 nodes: 5 | 2.5 |
+   |---|---|---|---|---|---|---|
+   | Lap joint 3 + 3, one bolt: loaded end, along | 0.01875 mm | +0.6 | +0.5 | +0.4 | −2.5 | −1.7 |
+   | Lap joint 3 + 3, one bolt: hole against hole | 0.01018 mm | +2.0 | +1.7 | +1.6 | −3.5 | −2.2 |
+   | Lap joint 3 + 3, two bolts: loaded end, along | 0.0133 mm | +0.5 | +0.3 | +0.3 | −1.9 | −1.3 |
+   | Lap joint 3 + 3, two bolts: hole against hole | 0.005497 mm | +2.2 | +1.8 | +1.7 | −3.0 | −1.7 |
+   | Lap joint 3 + 3, two bolts: hole against hole, bolt 2 | 0.005423 mm | +2.1 | +1.6 | +1.6 | −3.2 | −1.9 |
+   | Lap joint 2 + 5, one bolt: loaded end, along | 0.01931 mm | +0.4 | +0.7 | +0.3 | −1.7 | −1.3 |
+   | Lap joint 2 + 5, one bolt: hole against hole | 0.01038 mm | +1.0 | +1.5 | +0.9 | −2.5 | −2.0 |
+   | Lap joint 1.5 + 1.5, one bolt: loaded end, along | 0.03204 mm | +0.9 | +0.7 | +0.7 | −3.0 | −1.8 |
+   | Lap joint 1.5 + 1.5, one bolt: hole against hole | 0.0149 mm | +3.4 | +2.8 | +2.6 | −4.7 | −2.4 |
+   | Lap joint 6 + 6, one bolt: loaded end, along | 0.01696 mm | −1.6 | −1.6 | −1.6 | −3.5 | −3.1 |
+   | Lap joint 6 + 6, one bolt: hole against hole | 0.01269 mm | −1.8 | −1.8 | −1.9 | −4.2 | −3.8 |
+   | Lap joint 3 + 3, tightened, free to bend: loaded end, along | 0.05595 mm | −0.1 | +0.1 | 0.0 | −0.9 | −0.8 |
+   | Lap joint 3 + 3, tightened, free to bend: loaded end, up | −2.185 mm | +0.3 | +0.5 | +0.3 | 0.0 | +0.1 |
+   | 2 on a block, the bolt alone, pulled up: loaded end, up | 3.084 mm | +0.4 | +0.5 | +0.5 | −1.4 | −1.0 |
+   | 8 on a block, the bolt alone, pulled up: loaded end, up | 0.5527 mm | −0.5 | −0.5 | −0.5 | −0.8 | −0.7 |
+   | 4 on a block, the bolt alone, pulled along: loaded end, along | 0.2052 mm | −0.3 | −0.2 | −0.1 | −0.3 | −0.2 |
+   | 4 on a block, the bolt alone, pulled along: loaded end, up | −0.7135 mm | −0.3 | −0.2 | −0.1 | +0.1 | +0.1 |
+   | 4 on a block, Sliding, tightened, pulled up: loaded end, up | 0.02788 mm | +0.3 | +1.3 | +1.8 | −4.8 | +0.3 |
+   | 4 on a block, Sliding, tightened, pulled along: loaded end, along | 0.08691 mm | −2.9 | −2.8 | −2.7 | −2.9 | −2.8 |
+   | 4 on a threaded block, pulled up and along: loaded end, up | 0.5096 mm | +0.4 | +0.4 | +0.4 | −1.4 | −1.1 |
+   | Crossed strips of 2, Sliding, tightened: loaded end, up | 0.2373 mm | +1.5 | +3.4 | +2.3 | −4.9 | −1.2 |
+   | Crossed strips of 2, the bolt alone: loaded end, up | 0.5772 mm | +0.5 | +0.6 | +0.6 | −1.5 | −0.7 |
+   | Crossed strips of 2, the bolt alone: hole against hole | −0.01473 mm | −1.9 | −1.8 | −1.9 | −5.2 | −5.2 |
+   | Strips of 2 with a gap, tightened: hole against hole | −0.9412 mm | +1.1 | +1.2 | +1.2 | 0.0 | +0.4 |
+   | Strips of 4 with a gap, tightened: hole against hole | −0.1196 mm | +1.3 | +1.4 | +1.4 | +0.2 | +0.6 |
+   | Lug 5 in a fork 3 + 3, pin: loaded end, along | 0.01915 mm | +0.1 | +0.2 | +0.3 | −1.0 | −0.6 |
+   | Lug 5 in a fork 3 + 3, pin: hole against hole | −0.004109 mm | +0.3 | +0.3 | +0.3 | −2.2 | −2.1 |
+   | Lug 2 in a fork 2 + 2, pin: loaded end, along | 0.03393 mm | −0.1 | 0.0 | +0.1 | −1.3 | −0.9 |
+   | Lug 2 in a fork 2 + 2, pin: hole against hole | −0.003124 mm | −0.1 | 0.0 | 0.0 | −6.6 | −6.5 |
+   | Lap joint 3 + 3, one pin: loaded end, along | 0.01626 mm | +0.4 | +0.2 | +0.2 | −2.3 | −1.5 |
+   | Lap joint 3 + 3, one pin: hole against hole | −0.007492 mm | +1.8 | +1.3 | +1.1 | −3.8 | −2.3 |
+
+   "Hole against hole" is the mean movement of the edge of one hole against the other one, so the give of
+   the joint alone. Tolerances, with elements of 5 mm: 4 %, with 3 nodes 8 %; 10 against 5 mm: 2 %.
+
+   Pull, shear and bending of the bolts and pins in all these cases are within 0.4 % (3 nodes: 0.7 %), but for
+   the pull in the tightened lap joint that is free to bend (+1.0 %) and the bending in the lap joints of 2 + 5 (−1.4 %) and
+   1.5 + 1.5 mm (−1.5 %). Tolerance: 1.5 %. Where there is no joint they follow from statics.
+
+   | Case | Reference | Difference | Tolerance |
+   |---|---|---|---|
+   | Bracket 40 × 40 × 3 mm, its foot bolted to a block and its upright pulled up, 18.5 mm beside the bolt, the bolt alone: movement up; sideways; two surfaces, elements of 10 and 5 mm, and picked faces | solid, Tet10 of 3.5 mm, 1.2 mm at the hole (against 4 and 1.8 mm: 0.4 %) | +0.9 to +1.2; +0.1 to +0.4 % | 2 % |
+   | The same: pull; bending | statics | round-off | 2 % |
+   | Sheets given by their top or bottom surface instead of the middle (4 of the cases) | each other | the same mesh, the same numbers | 0.01 % |
+   | The same 4 cases turned in space | not turned (another mesh) | −0.48 to +0.02 % | 0.5 % |
+   | Four bolts tightened to 10, 14, 6 and 0 kN: force in each; between the sheets (Sliding, 6 and 3 nodes; Bonded) | the typed force; their sum | round-off | 1e-6 % of 14 kN |
+   | Fork of two sheets in one part and a lug on a pin; bolt through two sheets of one part | the same as separate parts; statics | 1e-6; round-off | 0.5 %; 1e-7 |
+   | Lever held by a pin and a spring to the ground only | statics | round-off | 1e-8 |
+   | Spring on the top of a sheet as its only support: force, moment about the picked face | statics | round-off | 1e-8 |
+   | Rigid link, sheet to sheet and to a block: force, moment, distances kept | statics | round-off | 1e-8 |
+   | Lap joint without fixtures: shear in the bolt with inertia relief, pulled at both ends and at one; with soft springs | statics | 0.002 %; round-off | 0.01; 0.5 % |
+   | A post of beams on a sheet that hangs on a bolt | statics | 5e-8 | 1e-6 |
+   | Foils of 0.5 and 0.1 mm, 100 mm long, joined by a bolt: accuracy of the solution; balance of forces | the limits of the solve checks | 5e-14; 1e-7 | 1e-6 |
+
+   *What sheets do not show here:*
+   * **A sideways load also changes the pull of a bolt a little.** In solids that lie on each other (Sliding), 1000 N
+     across press the bolt of the lap joints together with 25 to 85 N. Sheets give 0. That is the +1.0 % of the tightened lap joint. A bolt that is not
+     tightened gets up to 2 MPa less than in solids by that.
+   * **A foot that is glued to the block down to its edge and pulled up at that edge.** The bracket above with a
+     Sliding joint under its foot moves up by 3.7e-3 mm, +2 % against the solid, but its top goes sideways by
+     6.0e-3 (surfaces) or 2.1e-3 mm (picked faces) instead of 4.5e-3: +32 and −53 %. It is not the bolt: with a
+     Bonded joint and **no bolt** it is +16 and −50 %. The corner turns by what happens within one thickness of it,
+     which the joints of section 17 cannot show. In reality the edge would open; a Sliding joint tells that it
+     pulls.
+   * **Contact.** A pin pushes on the wall of a hole on one side and pulls on the other, for sheets as for solids
+     since 0.9.4. Contact is not calculated; the results say so, and the area within one hole diameter is marked
+     and left out of adaptive meshing.
+
+   *Tried and left out:* half the thickness under the head as an elastic layer, against pull, tilting and shear.
+   It made the slip of the lap joints worse: up to +7 % instead of −1.9 to +3.4 %.
+
+   *Solids are unchanged.* 116 runs of the assembly suite were compared bit for bit with the build before
+   (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,
+   notes): 113 are equal. The other three also differ between two runs of the build before. So are the runs of section 16 to 18 and the one-part studies.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

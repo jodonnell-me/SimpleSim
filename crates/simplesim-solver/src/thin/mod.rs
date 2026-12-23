@@ -31,6 +31,7 @@
 
 pub(crate) mod estimate;
 mod frames;
+mod holes;
 mod joints;
 mod limits;
 mod relief;
@@ -54,6 +55,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
+pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
 pub(crate) use report::{Sheets, away_from_joints, report};
 

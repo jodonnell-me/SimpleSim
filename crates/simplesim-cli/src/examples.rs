@@ -1,5 +1,5 @@
-//! `simplesim-cli examples build <out-dir>`: makes the eight example projects of
-//! milestone 8 and their list `examples.json`.
+//! `simplesim-cli examples build <out-dir>`: makes the nine example projects
+//! (milestone 8, and the bolted bracket of 0.9.4) and their list `examples.json`.
 //!
 //! Each example is a script in `examples/scripts/<id>.json` (the same steps `run`
 //! understands) that imports a STEP file kept in the repository, picks a material from the
@@ -22,7 +22,7 @@ struct Recipe {
 }
 
 /// The examples, in the order the Start page shows them.
-const RECIPES: [Recipe; 8] = [
+const RECIPES: [Recipe; 9] = [
     Recipe {
         id: "bracket",
         title: "Bracket",
@@ -70,6 +70,12 @@ const RECIPES: [Recipe; 8] = [
         title: "Pressure vessel (spun)",
         summary: "A round vessel with a domed end, drawn as one wall section spun around its axis.",
         kind: ExampleKind::Axisymmetric,
+    },
+    Recipe {
+        id: "bolted-bracket",
+        title: "Bolted bracket",
+        summary: "A steel bracket held on an aluminium plate by two M8 bolts, and pulled sideways.",
+        kind: ExampleKind::Solid3d,
     },
 ];
 
@@ -155,6 +161,14 @@ fn build_one(source: &Path, recipe: &Recipe) -> Result<Project, CliError> {
                 recipe.id
             ))
         })?;
+        // Joints of touching parts are found, as in the app.
+        let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
+        if let Some(problem) = problems.first() {
+            return Err(CliError::Failed(format!(
+                "error in step {index} of the example '{}': {problem}",
+                recipe.id
+            )));
+        }
     }
     Ok(session.project().clone())
 }

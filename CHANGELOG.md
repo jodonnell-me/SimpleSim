@@ -2,17 +2,49 @@
 
 All notable user-visible changes. Newest first.
 
-## v0.9.4 — assemblies (in progress)
+## v0.9.4 — assemblies (2026-12-23)
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as
   before, and their results stay valid. Projects saved by this version do not open in 0.9.3.
-- **CAD files with several solid bodies can be read (#338, engine only, no window yet).** Each
+- **CAD files with several solid bodies can be read (#338).** Each
   body becomes a part; parts can be moved, turned and put face on face; a changed file is
   matched body by body.
-- **Joints are found automatically (#339, engine only, no window yet).** Faces of different
+- **Joints are found automatically (#339).** Faces of different
   parts that touch, or are closer than the gap limit, get a joint; parts that go too deep into
   each other, and parts that nothing holds, stop the run with their names.
-- **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
+- **Parts on screen (#346).** A file with several bodies opens a tick list; another import adds
+  its part beside the others. The work tree has a Parts folder (tick per study, eye, material).
+  Right-click a part to hide it, make it see-through, show only it, move it (typed values or
+  face on face) or give it its own material (or drop a material on it). An exploded view slider
+  moves the parts apart on screen only. Replacing the file of an assembly shows which body
+  becomes which part and asks where that is not clear. A part that nothing holds is named, and
+  a click selects it.
+- **Joints and connectors on screen (#347).** The work tree of an assembly has Joints and
+  Connectors folders. A joint can be renamed, set Bonded, Sliding or Not joined, switched off or
+  added by picking faces; the gap that counts as touching can be typed (Advanced). Bolts are
+  picked on the round edges of the holes, with a size suggestion, "Same bolt in all equal
+  holes" and a tick that makes a Bonded joint Sliding in the same undo step. Pins, springs and
+  rigid links are picked on faces (Advanced).
+- **Assemblies, corrections before release (#346 to #350).** Fixture, load and mesh editors pick
+  on every part and keep their part when opened again; Measure works on every part, one at a
+  time; the mesh estimate counts all parts; exports say which part each node is of; the report
+  names the part of fixtures and loads; "Run all" waits while joints are being found; redo after
+  an automatic joint gives back exactly the undone state; a turning angle left out by a command
+  or AI tool stays as it is.
+- **Results of assemblies (#348).** Results move with their parts in the exploded view, hidden
+  parts are hidden, and "Show results for" limits the plot, the colour scale and the highest and
+  lowest values to one part. The Results tab lists the values per part, the forces in joints and
+  connectors, the check of pins and bolts with its formula, where the stress is not reliable and
+  every note. The PDF report gets the same sections for an assembly; a report of one part is as
+  before. "Refine the mesh here" and clicks on a fixture work on every part.
+- **Assemblies from the command line and from AI tools (#349).** Importing chosen bodies,
+  the parts of a study, typed and face-to-face placement, a material per part, the gap limit,
+  joints, all four connectors, replacing a CAD file with a chosen body mapping, and the
+  results per part, joint and connector. Face numbers need the part when a study has several.
+  The joints are found again after every change. A material with the same name and values as
+  one in the project is used again instead of being added twice. A command-line project or
+  tool import into a study that has a part now adds the new part beside it, as the app does.
+- **Studies with several parts are solved (#340).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.
   Sliding joints have no friction and say where they pull. No part of a contact stays unjoined
@@ -20,7 +52,7 @@ All notable user-visible changes. Newest first.
 - **A material direction turns with its part (#340).** Typed or picked: when a part of wood or
   another material that is stiffer in one direction is turned, its directions turn too, and the
   texts say where they point now. Parts that are not turned are as before.
-- **Rigid links, springs, pins and tightened bolts (#341, #342, #343, engine only).** Results give
+- **Rigid links, springs, pins and tightened bolts (#341, #342, #343).** Results give
   the forces in each, and for pins and bolts a factor of safety against yield with its formula. The
   force typed for a bolt is the force in it when all bolts are tightened and nothing else loads
   the parts. Contact is not calculated; the results say what that leaves out, and when the head
@@ -29,6 +61,9 @@ All notable user-visible changes. Newest first.
   joints and the areas at connectors are left out of the target and named. 2D, split lines and
   design studies with several parts are refused with a clear message.
 - **The bracket example of the command line is solved in a test (#68).**
+- **Example and help (#350).** A ninth example, "Bolted bracket" (a steel bracket bolted to
+  an aluminium plate), with a tour; Help pages on parts, joints and connectors with their
+  limits; version 0.9.4.
 
 ## v0.9.3 — better meshes, loads on part of a face (2026-12-22)
 - **Split lines: a load, a fixture or a finer mesh on part of a face (#327).** A face can be

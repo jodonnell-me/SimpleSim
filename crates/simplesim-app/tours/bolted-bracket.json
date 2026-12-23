@@ -1,0 +1,15 @@
+{
+  "id": "bolted-bracket",
+  "title": "Bolted bracket",
+  "summary": "A steel bracket bolted to an aluminium plate: two parts, one joint, two bolts.",
+  "steps": [
+    { "target": "viewport", "text": "This study has two parts: a steel bracket and an aluminium plate. Two M8 bolts hold them. This tour does not change your project." },
+    { "target": "tree.part", "text": "Parts. Each part can have its own material. Right-click a part to hide it, see through it or move it." },
+    { "target": "tree.joints", "text": "Joints. SimpleSim found where the parts touch. The joint is Sliding, so the bolts carry the load there." },
+    { "target": "tree.connectors", "text": "Connectors. Here are the two bolts, with their size, strength class and tightening force. Click one to change it." },
+    { "target": "menu.load", "text": "Load. A force of 500 N pulls the bracket sideways. One end of the plate is fixed." },
+    { "target": "action.run", "text": "Run. Click Run to solve both parts together. This can take some seconds." },
+    { "target": "tab.results", "text": "Results. Read each bolt's pull, shear and factor of safety. A bolt check here is not a check to a design code." },
+    { "target": null, "text": "Limits. There is no contact, so stresses close to the bolts are not reliable. The Help pages on joints and connectors say more." }
+  ]
+}

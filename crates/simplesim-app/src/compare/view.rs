@@ -407,6 +407,10 @@ fn draw_panes(app: &mut SimpleSimApp, ui: &mut Ui, rects: &[Rect]) {
         app.compare.probe_click(study, node, point, value);
     }
     if let Some(study) = run {
+        if crate::joint_search::waiting(app) {
+            app.status_note = "Still finding joints. Run again when that is done.".into();
+            return;
+        }
         match app.run.start(app.doc.project(), study) {
             Ok(()) => app.status_note = "Running the study".into(),
             Err(message) => app.error = Some(message),

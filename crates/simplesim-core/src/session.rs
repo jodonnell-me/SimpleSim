@@ -5,8 +5,10 @@
 //! stays cheap because the heavy parts (`Part::faces`, `StepFile::bytes`) are
 //! `Arc`-shared, so a snapshot copies only small setup data.
 //!
-//! Redo re-applies the stored command to the restored state, so new ids come out the
-//! same as the first time (they are allocated from `Project::next_id`).
+//! Redo works the same way: undo keeps the project as it was after the step, and redo
+//! puts it back. It does not run the commands again: [`Session::append_to_step`] may change
+//! the project while redo is kept, which would give new things other ids, and a stored
+//! command would then change the wrong object.
 //!
 //! Several commands that make up one user action (e.g. "import a part" = add the part,
 //! then point the study at it) can be applied as a **group** with [`Session::apply_group`]:
@@ -31,18 +33,16 @@ struct Entry {
     /// The command, or the commands of a group, in order.
     commands: Vec<Command>,
     description: String,
-    /// True for a group: its label is kept on redo (a single command's label is
-    /// rebuilt from the project, so it shows current names).
-    grouped: bool,
     /// Serial number of this step (kept through undo and redo).
     step: u64,
 }
 
 /// An undone step waiting to be redone.
 struct Redo {
+    /// The project as it was after the step; redo puts it back.
+    after: Project,
     commands: Vec<Command>,
     description: String,
-    grouped: bool,
     step: u64,
 }
 
@@ -119,7 +119,6 @@ impl Session {
             before,
             commands: vec![cmd],
             description: outcome.description.clone(),
-            grouped: false,
             step: new_step(),
         });
         self.redo.clear();
@@ -154,11 +153,47 @@ impl Session {
             before,
             commands: group.commands,
             description: description.into(),
-            grouped: true,
             step: new_step(),
         });
         self.redo.clear();
         Ok(value)
+    }
+
+    /// Adds `commands` to the newest undo step, so that they undo and redo with it. For
+    /// data worked out later from what that step changed (the automatic joints, found in
+    /// the background). `step` must still be the newest step ([`Session::last_step`]);
+    /// `None` means there is none, and then nothing is recorded in the history. The redo
+    /// history is kept: redo puts back the project as each undone step left it, so the
+    /// commands added here must only be data that is worked out again when out of date (the
+    /// automatic joints). Returns `false`, changing nothing, when `step` is no longer the
+    /// newest one.
+    pub fn append_to_step(
+        &mut self,
+        step: Option<u64>,
+        commands: Vec<Command>,
+    ) -> Result<bool, CommandError> {
+        if self.last_step() != step {
+            return Ok(false);
+        }
+        if commands.is_empty() {
+            return Ok(true);
+        }
+        let mut group = Group {
+            work: self.project.clone(),
+            commands: Vec::new(),
+        };
+        for command in commands {
+            group.apply(command)?;
+        }
+        self.project = group.work;
+        if let Some(entry) = self.undo.last_mut() {
+            entry.commands.extend(group.commands);
+        }
+        // The project is not the saved one any more.
+        if self.saved_depth == Some(self.undo.len()) {
+            self.saved_depth = None;
+        }
+        Ok(true)
     }
 
     fn try_apply(&self, cmd: &Command) -> Result<(Project, Outcome), CommandError> {
@@ -171,11 +206,11 @@ impl Session {
     /// Undoes the last command; returns what was undone.
     pub fn undo(&mut self) -> Option<String> {
         let entry = self.undo.pop()?;
-        self.project = entry.before;
+        let after = std::mem::replace(&mut self.project, entry.before);
         self.redo.push(Redo {
+            after,
             commands: entry.commands,
             description: entry.description.clone(),
-            grouped: entry.grouped,
             step: entry.step,
         });
         Some(entry.description)
@@ -183,26 +218,15 @@ impl Session {
 
     /// Redoes the last undone command (or group); returns what was redone.
     pub fn redo(&mut self) -> Option<String> {
-        let step = self.redo.last()?;
-        let mut work = self.project.clone();
-        let mut description = step.description.clone();
-        for cmd in &step.commands {
-            let outcome = apply_command(&mut work, cmd).ok()?;
-            check(&work).ok()?;
-            if !step.grouped {
-                description = outcome.description;
-            }
-        }
         let step = self.redo.pop()?;
-        let before = std::mem::replace(&mut self.project, work);
+        let before = std::mem::replace(&mut self.project, step.after);
         self.undo.push(Entry {
             before,
             commands: step.commands,
-            description: description.clone(),
-            grouped: step.grouped,
+            description: step.description.clone(),
             step: step.step,
         });
-        Some(description)
+        Some(step.description)
     }
 
     /// True if there is something to undo.

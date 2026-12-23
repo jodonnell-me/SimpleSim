@@ -807,7 +807,8 @@ impl Project {
         })
     }
 
-    pub(crate) fn part_name(&self, id: PartId) -> String {
+    /// The name of a part, or its number when there is no such part.
+    pub fn part_name(&self, id: PartId) -> String {
         self.part(id)
             .map_or_else(|| id.to_string(), |p| p.name.clone())
     }

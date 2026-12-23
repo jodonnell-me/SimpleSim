@@ -16,6 +16,9 @@ fn the_page_ids_are_the_ones_the_tooltips_use() {
         [
             "getting-started",
             "import-part",
+            "parts",
+            "joints",
+            "connectors",
             "new-study",
             "material",
             "face-groups",

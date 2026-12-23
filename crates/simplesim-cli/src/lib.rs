@@ -29,13 +29,22 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const USAGE: &str = "\
 Usage:
   simplesim-cli new <file.ssim> [--name <project name>]
-  simplesim-cli info <file.ssim>
+  simplesim-cli info <file.ssim> [--json yes]
+      --json yes prints every part, face, edge, joint and connector with its number
   simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
       a script is a list of commands and steps; splits are the steps add_split_line,
       add_split_point, update_split_line, update_split_point and delete_split (mm);
       info lists the pieces. set_adaptive_meshing and set_design_study_adaptive are commands
-  simplesim-cli import <part.step|part.iges> <file.ssim>
+      several parts: the steps import_bodies, set_study_parts, place_part, face_to_face,
+      set_part_material, set_gap_limit, add_joint, update_joint, add_connector,
+      update_connector and replace_part take the arguments of the AI tools of the same name
+      (docs/MCP.md), with paths from the script's folder
+  simplesim-cli bodies <part.step|part.iges>
+      lists the solid bodies of a CAD file
+  simplesim-cli import <part.step|part.iges> <file.ssim> [--bodies <n,n,...>]
+      a file with several bodies gives one part each (all of them without --bodies)
   simplesim-cli reimport <file.ssim> [--part <part name or id>] <new.step|new.iges>
+      [--body <part>=<n or none> ...]  (which body of the new file a part becomes)
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
       mohr-coulomb or max-normal
@@ -60,6 +69,7 @@ Usage:
       solves the study and writes a PDF report: set-up, mesh, results, solve checks, design
       study and notes. With the simplesim program next to this tool it has pictures too.
   simplesim-cli measure <file.ssim> [list] [face:N|edge:N|corner:N ...] [--study <study name>]
+      [--part <part name or id>]  (needed for a study of several parts)
   simplesim-cli examples build <out-dir> [--source <examples-source-folder>]
       makes the example projects (examples.json and one .ssim each) from the
       scripts and STEP files in the source folder (default: the repository's
@@ -104,6 +114,13 @@ enum Step {
     Undo,
     /// Redoes the last undone change.
     Redo,
+    /// A step of the AI tools for several parts, with the tool's arguments.
+    Tool {
+        /// The tool.
+        name: String,
+        /// Its arguments.
+        args: Value,
+    },
 }
 
 /// The steps that only the command line understands (they have a `"step"` key).
@@ -178,6 +195,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "new" => cmd_new(rest, out),
         "info" => cmd_info(rest, out),
         "run" => cmd_run(rest, out),
+        "bodies" => cmd_bodies(rest, out),
         "import" => cmd_import(rest, out),
         "reimport" => cmd_reimport(rest, out),
         "examples" => examples::cmd_examples(rest, out),
@@ -269,7 +287,7 @@ fn cmd_new(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
 /// `import <part> <file.ssim>`: reads a STEP/IGES part through Gmsh (faces and all),
 /// makes a new project with that part and one static study, and saves it.
 fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
-    let (positional, _) = split_args(args, None)?;
+    let (positional, chosen) = split_args(args, Some("--bodies"))?;
     let [part_path, project_path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "import needs a CAD file and a project file, e.g. simplesim-cli import bracket.step bracket.ssim"
@@ -297,6 +315,11 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .filter(|n| !n.is_empty())
         .unwrap_or("Part")
         .to_string();
+    let several = chosen.is_some()
+        || simplesim_mesh::read_bodies(&file_name, &bytes).is_ok_and(|b| b.len() > 1);
+    if several {
+        return import_several(part_path, project_path, chosen.as_deref(), out);
+    }
     let (imported, edges) = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
     let faces = imported.len();
     let mut session = Session::new(Project::new(name.clone()));
@@ -331,6 +354,70 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     .map_err(output_error)
 }
 
+/// `import` of a file with several bodies: one part each, in one study, with the joints
+/// between touching parts.
+fn import_several(
+    part_path: &Path,
+    project_path: &Path,
+    chosen: Option<&str>,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let name = part_path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Project");
+    let mut args = serde_json::json!({"path": part_path.display().to_string()});
+    if let Some(list) = chosen {
+        let numbers = list
+            .split(',')
+            .map(|n| n.trim().parse::<u32>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CliError::Usage("--bodies takes numbers, e.g. 0,2.".into()))?;
+        args["bodies"] = numbers.into();
+    }
+    let mut session = Session::new(Project::new(name));
+    let (text, _) =
+        simplesim_mcp::assembly_tools::run(&mut session, "import_bodies", &args, Path::new(""))
+            .map_err(CliError::Failed)?;
+    let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
+    file::save(session.project(), project_path).map_err(file_error)?;
+    writeln!(out, "{text}").map_err(output_error)?;
+    for problem in problems {
+        writeln!(out, "Note: {problem}").map_err(output_error)?;
+    }
+    writeln!(out, "Saved {}", project_path.display()).map_err(output_error)
+}
+
+/// `bodies <part.step>`: the solid bodies of a CAD file.
+fn cmd_bodies(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
+    let (positional, _) = split_args(args, None)?;
+    let [path] = positional.as_slice() else {
+        return Err(CliError::Usage(
+            "bodies needs one CAD file, e.g. simplesim-cli bodies assembly.step".into(),
+        ));
+    };
+    let path = Path::new(path);
+    let bytes = std::fs::read(path)
+        .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", path.display())))?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step");
+    let bodies = simplesim_mesh::read_bodies(file_name, &bytes)
+        .map_err(|e| CliError::Failed(e.to_string()))?;
+    for b in bodies {
+        writeln!(
+            out,
+            "{}: {} ({} faces)",
+            b.index,
+            b.label(),
+            b.part.faces.len()
+        )
+        .map_err(output_error)?;
+    }
+    Ok(())
+}
+
 /// `reimport <file.ssim> [--part <name or id>] <new.step>`: replaces a part's CAD file
 /// with a newer version (`ReplacePartGeometry`), prints the re-import report (which
 /// faces were found, what lost faces) and saves the project. `--part` may be left out
@@ -338,7 +425,27 @@ fn cmd_import(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
 /// (`simplesim_mesh::reimport_sections`); one that cannot be updated keeps its old shape
 /// and the report says why.
 fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
-    let (positional, part_arg) = split_args(args, Some("--part"))?;
+    // `--body part=n` may come several times.
+    let mut rest = Vec::new();
+    let mut body_choices = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word != "--body" {
+            rest.push(word.clone());
+            continue;
+        }
+        let bad = || CliError::Usage("--body needs <part>=<body number or none>.".into());
+        let (part, body) = words
+            .next()
+            .and_then(|v| v.split_once('='))
+            .ok_or_else(bad)?;
+        let body = match body {
+            "none" => Value::Null,
+            n => n.parse::<u32>().map_err(|_| bad())?.into(),
+        };
+        body_choices.push(serde_json::json!({"part": part_value(part), "body": body}));
+    }
+    let (positional, part_arg) = split_args(&rest, Some("--part"))?;
     let [project_path, part_path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "reimport needs a project file and the new CAD file, e.g. \
@@ -373,6 +480,26 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .and_then(|n| n.to_str())
         .unwrap_or("part.step")
         .to_string();
+    // A file of several bodies, old or new, is matched body by body.
+    if part.body.is_some()
+        || !body_choices.is_empty()
+        || simplesim_mesh::parts_of_file(&project, part_id).len() > 1
+        || simplesim_mesh::read_bodies(&file_name, &bytes).is_ok_and(|b| b.len() > 1)
+    {
+        let args = serde_json::json!({"path": part_path.display().to_string(),
+            "part": part_id.0, "bodies": body_choices});
+        let mut session = Session::new(project);
+        let (text, _) =
+            simplesim_mcp::assembly_tools::run(&mut session, "replace_part", &args, Path::new(""))
+                .map_err(CliError::Failed)?;
+        let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
+        file::save(session.project(), project_path).map_err(file_error)?;
+        writeln!(out, "{text}").map_err(output_error)?;
+        for problem in problems {
+            writeln!(out, "Note: {problem}").map_err(output_error)?;
+        }
+        return writeln!(out, "Saved {}", project_path.display()).map_err(output_error);
+    }
     let (faces, edges) = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
     let step = StepFile::new(file_name, bytes);
     let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
@@ -406,8 +533,18 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             sections: sections.edges,
         })
         .map_err(|e| CliError::Failed(e.to_string()))?;
+    let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
     file::save(session.project(), project_path).map_err(file_error)?;
+    for problem in problems {
+        writeln!(out, "Note: {problem}").map_err(output_error)?;
+    }
     writeln!(out, "Saved {}", project_path.display()).map_err(output_error)
+}
+
+/// A part given on the command line: its number, else its name.
+fn part_value(word: &str) -> Value {
+    word.parse::<u64>()
+        .map_or_else(|_| word.into(), Value::from)
 }
 
 /// Reads a STEP or IGES file through Gmsh and returns its faces and CAD edges. Used by
@@ -449,7 +586,7 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             "solve needs one project file, e.g. simplesim-cli solve bracket.ssim".into(),
         ));
     };
-    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let project = open_for_run(path)?;
     let study = match &study_name {
         Some(name) => project
             .studies
@@ -464,8 +601,21 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             .ok_or_else(|| CliError::Failed("This project has no study to solve.".into()))?,
     };
     let results = solve_study(&project, study)?;
-    let text = results_text(&study.name, &results, criterion);
+    let mut text = results_text(&study.name, &results, criterion);
+    if let Some(assembly) = results.assembly.as_deref() {
+        text.push_str(&simplesim_mcp::assembly_report::results_lines(
+            &project, assembly,
+        ));
+    }
     out.write_all(text.as_bytes()).map_err(output_error)
+}
+
+/// Opens a project to solve it, with the automatic joints found where the file has them
+/// out of date (the file is not changed). A search that fails is reported by the run.
+fn open_for_run(path: &str) -> Result<Project, CliError> {
+    let mut session = Session::new(file::open(Path::new(path)).map_err(file_error)?);
+    simplesim_mcp::assembly_tools::refresh_joints(&mut session);
+    Ok(session.project().clone())
 }
 
 /// Meshes and solves `study` exactly as the app's Run button does.
@@ -518,7 +668,7 @@ fn cmd_results(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         .map(|w| results::Query::parse(w))
         .collect::<Result<Vec<_>, _>>()
         .map_err(CliError::Usage)?;
-    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let project = open_for_run(path)?;
     let study = match study_name {
         Some(name) => project
             .studies
@@ -735,7 +885,7 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             "export needs --vtu <file> or --csv <file> (or both).".into(),
         ));
     }
-    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let project = open_for_run(path)?;
     let study = match &study_name {
         Some(name) => project
             .studies
@@ -780,7 +930,8 @@ fn cmd_export(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
 /// with its number. Values are in the project's display units; nothing is saved.
 fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     use simplesim_mesh::Pick;
-    let (positional, study_name) = split_args(args, Some("--study"))?;
+    let (positional, values) = split_flags(args, &["--study", "--part"])?;
+    let [study_name, part_name] = [&values[0], &values[1]];
     let Some((path, words)) = positional.split_first() else {
         return Err(CliError::Usage(
             "measure needs a project file, e.g. simplesim-cli measure bracket.ssim face:3 face:5"
@@ -788,7 +939,7 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         ));
     };
     let project = file::open(Path::new(path)).map_err(file_error)?;
-    let study = match &study_name {
+    let study = match study_name {
         Some(name) => Some(
             project
                 .studies
@@ -800,16 +951,30 @@ fn cmd_measure(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         ),
         None => project.studies.first(),
     };
-    let part = study
-        .and_then(|s| s.part)
-        .and_then(|id| project.part(id))
+    let named = match part_name {
+        Some(name) => Some(
+            project
+                .parts
+                .iter()
+                .find(|p| &p.name == name || &p.id.0.to_string() == name)
+                .ok_or_else(|| {
+                    CliError::Failed(format!("The project has no part named '{name}'."))
+                })?,
+        ),
+        None if study.is_some_and(|s| s.parts().len() > 1) => {
+            return Err(CliError::Failed(
+                "This study has several parts. Say which one with --part <name>.".into(),
+            ));
+        }
+        None => None,
+    };
+    let part = named
+        .or_else(|| study.and_then(|s| s.part).and_then(|id| project.part(id)))
         .or_else(|| project.parts.first())
         .ok_or_else(|| CliError::Failed("This project has no part to measure.".into()))?;
     let density = study
-        .and_then(|s| project.material_cell(s.material_cell))
-        .and_then(|cell| cell.material)
-        .and_then(|id| project.material(id))
-        .map(|m| m.density);
+        .and_then(|s| project.part_material(s, part.id))
+        .map(|(m, _)| m.density);
     let units = project.display_units;
     let failed = |e: simplesim_mesh::MeshError| CliError::Failed(e.to_string());
 
@@ -927,13 +1092,19 @@ fn cmd_gmsh(out: &mut impl Write) -> Result<(), CliError> {
 }
 
 fn cmd_info(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
-    let (positional, _) = split_args(args, None)?;
+    let (positional, json) = split_args(args, Some("--json"))?;
     let [path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "info needs one file, e.g. simplesim-cli info my-part.ssim".into(),
         ));
     };
     let project = file::open(Path::new(path)).map_err(file_error)?;
+    if json.is_some() {
+        let data = simplesim_mcp::assembly_tools::project_data(project);
+        let text =
+            serde_json::to_string_pretty(&data).map_err(|e| CliError::Failed(e.to_string()))?;
+        return writeln!(out, "{text}").map_err(output_error);
+    }
     out.write_all(summary(&project).as_bytes())
         .map_err(output_error)
 }
@@ -993,11 +1164,22 @@ fn summary(project: &Project) -> String {
             .load_cell(study.load_cell)
             .map_or(0, |cell| cell.loads.len());
         let _ = writeln!(text, "  {}: {}", study.id, study.name);
+        let (part, material) = if study.is_assembly() {
+            (format!("{} (listed below)", study.parts().len()), material)
+        } else {
+            (part, material)
+        };
         let _ = writeln!(
             text,
-            "     Type: {}. Part: {part}. Material: {material}.",
-            dimension_name(&study.dimension)
+            "     Type: {}. {}: {part}. Material: {material}.",
+            dimension_name(&study.dimension),
+            if study.parts().len() > 1 {
+                "Parts"
+            } else {
+                "Part"
+            }
         );
+        text.push_str(&simplesim_mcp::assembly_report::info_lines(project, study));
         let _ = writeln!(
             text,
             "     Fixtures: {fixtures}. Loads: {loads}. Status: {}.",
@@ -1204,6 +1386,9 @@ fn cmd_run(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
             format!(" (new ids: {})", list.join(", "))
         };
         writeln!(out, "ok: {description}{ids}").map_err(output_error)?;
+        for problem in simplesim_mcp::assembly_tools::refresh_joints(&mut session) {
+            writeln!(out, "  Note: {problem}").map_err(output_error)?;
+        }
     }
 
     let target = out_path.map_or_else(|| input.to_path_buf(), PathBuf::from);
@@ -1254,6 +1439,12 @@ fn parse_step(value: Value) -> Result<Step, String> {
         return serde_json::from_value::<cells::CellStep>(value)
             .map(Step::Cell)
             .map_err(|e| e.to_string());
+    }
+    if simplesim_mcp::assembly_tools::is_tool(step_name) {
+        return Ok(Step::Tool {
+            name: step_name.to_string(),
+            args: value,
+        });
     }
     // Some commands have a field called "step" (a CAD file).
     if value.get("command").is_none() && value.get("step").is_some() {
@@ -1449,6 +1640,15 @@ fn apply_step(
             Ok((format!("{description}{notes}"), created))
         }
         Step::Cell(step) => cells::apply(session, step),
+        Step::Tool { name, args } => {
+            let (text, data) =
+                simplesim_mcp::assembly_tools::run(session, &name, &args, script_dir)?;
+            let created = (data["created"].as_array().into_iter().flatten())
+                .filter_map(Value::as_u64)
+                .collect();
+            let text = text.strip_prefix("Done: ").unwrap_or(&text);
+            Ok((text.trim_end_matches('.').to_string(), created))
+        }
         Step::Split(step) => apply_split(session, *step),
         Step::Undo => session
             .undo()

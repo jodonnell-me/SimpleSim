@@ -1,4 +1,4 @@
-# SimpleSim 0.9.3 (test release)
+# SimpleSim 0.9.4 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -20,6 +20,9 @@ is at the end of these notes.
 - Make your own coordinate systems, for load and fixture directions and for results.
 - Group faces into face groups.
 - Split a face, so that a load or a fixture can act on a part of it.
+- Put several parts in one 3D study. Move and turn them, and give each its own material.
+- Join parts where their faces meet, and connect them with bolts, pins, springs and rigid
+  links.
 - Measure areas, lengths, angles, volume and mass.
 - Cut the part with a section view, to see inside it.
 - Simple mode shows the common tools. Advanced mode shows all of them.
@@ -79,12 +82,46 @@ is at the end of these notes.
 ### Help and examples
 
 - The **Start page** opens when SimpleSim starts without a file.
-- Eight examples are ready to run. Each one opens as a new copy, with a short guided tour.
+- Nine examples are ready to run. Each one opens as a new copy, with a short guided tour.
 - The help window has pages for each part of the program, with a search box. Press **?**
   or **F1**.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.4
+
+Assemblies: several parts in one study.
+
+- **Parts.** A CAD file with several solid bodies opens a tick list. Another import adds its
+  part beside the others. Move and turn parts, or put a face against a face. Hide a part,
+  make it see-through, or pull the parts apart on screen with the exploded view.
+- **Joints.** SimpleSim finds the faces that touch and joins them: **Bonded** at the start,
+  or **Sliding** or **Not joined**. A part that nothing holds is named before the run.
+- **Connectors.** Bolts (M3 to M36, strength class 4.6 to 12.9, tightened with a force or a
+  torque), and in Advanced mode pins, springs and rigid links.
+- **Results.** Stress and factor of safety per part, the forces in joints and connectors, and
+  a check of each pin and bolt. The PDF report has the same.
+- **A new example**, "Bolted bracket", with a tour, and Help pages on parts, joints and
+  connectors.
+- **Command line and AI.** Both can do all of the above.
+- **Project files:** projects saved by 0.9.4 use file version 10. 0.9.3 and older projects
+  open as before. 0.9.3 cannot open a project saved by 0.9.4.
+
+### Accuracy in 0.9.4
+
+A study with one part gives the same results as in 0.9.3. The checks of assemblies are
+listed in `docs/BENCHMARKS.md`. In short:
+
+- **No contact.** Faces cannot open, press or rub. A sliding joint warns where it pulls.
+- **Tied joints** (two meshes that could not be one) are less exact within one or two elements
+  of the joint. In the test of a cantilever with such a joint, the movement of the end was
+  0.007 % off the one-mesh answer.
+- **Bolts and pins:** stresses within about one hole diameter are not reliable. A torque gives
+  only an approximate tightening force, about ±25 to 30 %. The check of a bolt or pin is not a
+  check to a design code. Some sources of the formulas are still to be checked.
+- **Joint edges:** the stress there can keep rising with a finer mesh. It is marked, and the
+  highest stress away from joints and connectors is given too.
 
 ## What is new in 0.9.3
 
@@ -265,17 +302,18 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.3 is below. The order can change after your comments.
+The plan after 0.9.4 is below. The order can change after your comments.
 
-- **0.9.4:** assemblies. Parts bonded together. Connectors: bolts, pins, springs, welds and
-  rigid links.
 - **0.9.5:** submodelling, which models one area finely.
 - **0.9.6:** shells and beams.
-- **Later:** natural vibration modes, buckling, heat (thermal) and thermal stress,
+- **Later:** welds, natural vibration modes, buckling, heat (thermal) and thermal stress,
   nonlinear behaviour and contact, and fluid flow (CFD).
 
 ## Known limits
 
+- **Assemblies:** 3D studies only. There is no contact and no friction. A study with several
+  parts or a connector cannot use split lines or a design study, and has no welds.
+- **Measure** reads one part at a time. It cannot measure from one part to another.
 - **Very big models** may not fit in the memory of your computer. SimpleSim then says
   "too big for the memory on this computer" and suggests a larger element size.
 - **Only one processor core** does the meshing, the building of the equations, and the
@@ -315,6 +353,6 @@ The plan after 0.9.3 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.3.
+4. Write the version: 0.9.4.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

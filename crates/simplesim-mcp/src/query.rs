@@ -382,6 +382,7 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
                 "point": shown_vec(units, Quantity::Length, h.point),
                 "node": h.node,
                 "part": h.part.map(|p| p.0),
+                "part_name": h.part.map(|p| state.project().part_name(p)),
                 "face": h.face.map(|f| f.0),
                 "edge": h.edge.map(|e| e.0),
                 "distance_to_boundary": shown(units, Quantity::Length, h.distance_to_boundary),

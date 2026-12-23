@@ -7,54 +7,50 @@ work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you ne
 
 ## Now
 
-**0.9.3 — better meshes, loads on part of a face: done** (version 0.9.3), ready for
-the owner to try. Owner decisions 2026-12-21 in `docs/UI.md` ("0.9.3 —
-owner decisions 2026-12-21"). GitHub milestone "0.9.3": issues #326–#334. Two PRs:
-`feat/0.9.3-engine` (#335), then `feat/0.9.3-screens` (#336). No git release tags until 1.0.
+**0.9.4 — assemblies: done** (version 0.9.4), ready for the owner to try. Owner decisions
+2026-12-22 in `docs/UI.md` ("0.9.4 — owner decisions 2026-12-22"). GitHub milestone "0.9.4":
+issues #337–#350. Two PRs: `feat/0.9.4-engine` (#351), then `feat/0.9.4-screens` (#375). No git
+release tags until 1.0.
 
-What 0.9.3 added (where to look):
-- File format 9 (split lines and points, adaptive settings, the design switch and the
-  unreliable-row mark).
-- Split lines: core `split`, mesh `split` / `split_points`; app `editors/split_line.rs`,
-  `split_point.rs`, `splits.rs`; CLI and MCP `simplesim-mcp` `splits.rs`, `splits_tools.rs`.
-- Adaptive meshing: core `adaptive`, solver `adaptive/`; app `editors/mesh_adaptive.rs`,
-  `convergence/` (graph, table, marks); report `convergence.rs`.
-- Coordinate systems in the 2D editors (`editors/plane_axes.rs`), component plots in the Plot
-  menu and the report; error estimate steadier (#329).
-- Benchmarks: `docs/BENCHMARKS.md` sections 10 and 13. With adaptive meshing off and nothing
-  split, stresses and displacements are unchanged.
-
-The owner confirmed Claude's four 0.9.3 choices (Convergence group in Advanced mode only, sharp-corner
-mark on all stress and strain plots, no "refine here" hint for adaptive results, split lines in mm on
-the command line and MCP) on 2026-12-22.
+What 0.9.4 added (where to look):
+- #337 done: file format 10, assembly data and commands (`docs/DATA_MODEL.md`,
+  "Assemblies").
+- #338 done: `simplesim_mesh::bodies` (`read_bodies`, `new_bodies`,
+  `replace_file`), moved parts and single bodies in every reader of a CAD file
+  (`import::open_part_file`), `Placement::put_face_on`.
+- #339 done: `simplesim_mesh::joints` (`find_joints`, `with_joints`,
+  `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
+  keeps joints up to date (window `joint_search`, CLI and MCP `assembly_tools::refresh_joints`);
+  `assembly::run_problems` stops a run for loose
+  parts, overlaps and joints that are out of date.
+- #346 done: import tick list, Parts folder, hide / see-through / show only,
+  exploded view, Move part editor, material per part, replace-assembly window, loose-part
+  selection (`SIMPLESIM_PARTS` screenshots, `docs/screenshots/0.9.4-parts-*.png`). The joint
+  search after an edit runs on a worker (`joint_search`) and joins the edit's undo step.
+  CLI and MCP are #349. Joint and connector editors (#347): `editors/joint.rs`,
+  `editors/connector.rs`, `status_assembly.rs`, round-edge picking in `view3d/round_edges.rs`,
+  equal holes in core `bolt_holes`. Assembly results (#348):
+  `results/shown_parts.rs`, `layout/results_assembly.rs`, `simplesim-report/src/assembly.rs`.
+  CLI and MCP (#349): `simplesim-mcp/src/assembly_tools.rs` (tools, also the CLI script
+  steps), `assembly_report.rs`, core `assembly_edit.rs` (rules shared with the app).
+  Example and help (#350): `examples/bolted-bracket.*` (script in
+  `simplesim-cli/examples/scripts/`, STEP made by `tests/make_example_step.rs`), tour, help
+  pages `parts`, `joints`, `connectors`, pictures `docs/screenshots/0.9.4-*.png`.
+- #340 done: solver `assembly`, `ties` (two meshes tied by calculation),
+  `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
+  `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
+- #341 to #343 done: solver `rigid`, `patches`, `connectors`.
+- Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
+  part's own face or edge. MCP tools that take face or edge numbers need a `part` argument in a study
+  with several parts (#349).
+- #344 done: adaptive meshing with several parts; refusals in
+  `assembly::run_problems` and `design_run::run_design`.
+- #345 done: `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
+  CLI test (#68).
 
 ## Next
 
-**0.9.4 — assemblies: being built.** Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
-decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, then
-`feat/0.9.4-screens`.
-- #337 done (engine branch): file format 10, assembly data and commands (`docs/DATA_MODEL.md`,
-  "Assemblies").
-- #338 done (engine branch): `simplesim_mesh::bodies` (`read_bodies`, `new_bodies`,
-  `replace_file`), moved parts and single bodies in every reader of a CAD file
-  (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
-- #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
-  `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
-  must apply its commands through the last two; **the window, CLI and MCP do not yet**, that
-  comes with the screens pull request; `assembly::run_problems` stops a run for loose
-  parts, overlaps and joints that are out of date.
-- #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
-  `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
-  `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
-- #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
-- Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
-  part's own face or edge. MCP tools that take face or edge numbers refuse a study with several
-  parts until they have a `part` argument (#349).
-- #344 done (engine branch): adaptive meshing with several parts; refusals in
-  `assembly::run_problems` and `design_run::run_design`.
-- #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
-  CLI test (#68).
-- Next: the screens branch.
+**0.9.5 — submodelling** (`docs/ROADMAP.md`): not started. First a question session with the owner.
 
 **0.9.6 — shells and beams: started** on `feat/0.9.6-engine`, on top of the 0.9.4 engine branch, at the
 same time as 0.9.5. Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
@@ -80,9 +76,9 @@ GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11). No pull request before
   (size, free motion, balance) must leave the turning nodes out or treat them as rotations.
 
 ## Open points (small follow-ups)
-- Assemblies: CLI and MCP print the notes, but not yet the forces per joint and connector. The
-  sources of the tied joints, the pin and bolt formulas and some bolt sizes are marked "to be
-  checked".
+- Assemblies: Measure reads one part at a time (no distance between parts). The sources of the
+  tied joints and some bolt sizes are marked "to be checked". How a hole gives way round a bolt
+  or pin in a normal steel part is not compared with a reference.
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins
   show plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,

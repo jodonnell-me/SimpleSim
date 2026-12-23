@@ -14,8 +14,8 @@
 
 use std::collections::HashMap;
 
-use simplesim_core::Dimension;
 use simplesim_core::run::{FeMesh, PlaneFrame, Point};
+use simplesim_core::{Dimension, PartId};
 
 use crate::results::plots::{self, Plot};
 
@@ -43,8 +43,17 @@ pub enum Reading {
 }
 
 /// Reads `values` (one per node of `mesh`) at the world point `point` (mm). `dimension`
-/// is the kind of study of the result.
-pub fn read_at(mesh: &FeMesh, dimension: Dimension, values: &[f64], point: Point) -> Reading {
+/// is the kind of study of the result. With several parts, `part` is the part the point was
+/// clicked on: parts that touch have nodes at the same place with different values, so only
+/// that part's nodes are read when this mesh has it.
+pub fn read_at(
+    mesh: &FeMesh,
+    dimension: Dimension,
+    values: &[f64],
+    point: Point,
+    part: Option<PartId>,
+) -> Reading {
+    let own = part.and_then(|id| mesh.parts.iter().find(|p| p.keys.part == id));
     let size = part_size(mesh);
     if size <= 0.0 {
         return Reading::Outside;
@@ -66,7 +75,7 @@ pub fn read_at(mesh: &FeMesh, dimension: Dimension, values: &[f64], point: Point
         .nodes
         .iter()
         .enumerate()
-        .filter(|(n, _)| *n < values.len())
+        .filter(|(n, _)| *n < values.len() && own.is_none_or(|p| p.nodes.contains(n)))
         .map(|(n, p)| (n, dist(*p, q)))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {
@@ -419,8 +428,8 @@ mod tests {
         let aluminium: Vec<f64> = steel.iter().map(|v| 2.0 * v).collect();
         // The probe point is the clicked pane's node: node 7 of the shared mesh.
         let point = mesh.nodes[7];
-        let a = read_at(&mesh, Dimension::Solid3d, &steel, point);
-        let b = read_at(&mesh, Dimension::Solid3d, &aluminium, point);
+        let a = read_at(&mesh, Dimension::Solid3d, &steel, point, None);
+        let b = read_at(&mesh, Dimension::Solid3d, &aluminium, point, None);
         match (a, b) {
             (
                 Reading::Value {
@@ -454,7 +463,7 @@ mod tests {
         // the box diagonal, sqrt(40² + 20² + 20²) = 48.99 mm, so 1 % is 0.49 mm.
         let point = [15.0, 7.5, 10.0];
         assert!(fine.nodes.contains(&point));
-        let reading = read_at(&coarse, Dimension::Solid3d, &values(&coarse), point);
+        let reading = read_at(&coarse, Dimension::Solid3d, &values(&coarse), point, None);
         let Reading::Value {
             node,
             value,
@@ -478,6 +487,7 @@ mod tests {
             Dimension::Solid3d,
             &values(&coarse),
             [20.3, 10.0, 10.0],
+            None,
         );
         assert!(matches!(near, Reading::Value { far: false, .. }));
         assert_eq!(reading_text(1, Plot::VonMises, &near), "1: 120 MPa");
@@ -492,12 +502,13 @@ mod tests {
             Dimension::Solid3d,
             &values(&short),
             [30.0, 10.0, 10.0],
+            None,
         );
         assert_eq!(reading, Reading::Outside);
         assert_eq!(reading_text(3, Plot::VonMises, &reading), "3: \u{2014}");
         // A point on the surface, or just off it within 1 %, still reads.
         for p in [[20.0, 10.0, 10.0], [20.2, 10.0, 10.0], [10.0, 10.0, 10.0]] {
-            let r = read_at(&short, Dimension::Solid3d, &values(&short), p);
+            let r = read_at(&short, Dimension::Solid3d, &values(&short), p, None);
             assert!(matches!(r, Reading::Value { .. }), "{p:?}: {r:?}");
         }
         // Boundary from the CAD face triangles gives the same answer.
@@ -509,7 +520,8 @@ mod tests {
                 &with_faces,
                 Dimension::Solid3d,
                 &values(&short),
-                [30.0, 10.0, 10.0]
+                [30.0, 10.0, 10.0],
+                None
             ),
             Reading::Outside
         );
@@ -538,24 +550,24 @@ mod tests {
         let v = vec![1.0, 2.0, 3.0, 4.0];
         // Axisymmetric (axis = Z through the origin): a point at radius 10 on the far side
         // of the axis, at height 20, is the section's node 2 (u = 10, v = 20).
-        let r = read_at(&mesh, Dimension::Axisymmetric, &v, [-6.0, 8.0, 20.0]);
+        let r = read_at(&mesh, Dimension::Axisymmetric, &v, [-6.0, 8.0, 20.0], None);
         assert!(
             matches!(r, Reading::Value { node: 2, distance, .. } if distance < 1e-12),
             "{r:?}"
         );
         // Plane stress, 4 mm thick: 1.5 mm off the plane is inside the plate, 3 mm is not.
         let plate_stress = Dimension::PlaneStress { thickness: 4.0 };
-        let inside = read_at(&mesh, plate_stress, &v, [10.0, 1.5, 0.0]);
+        let inside = read_at(&mesh, plate_stress, &v, [10.0, 1.5, 0.0], None);
         assert!(
             matches!(inside, Reading::Value { node: 1, .. }),
             "{inside:?}"
         );
         assert_eq!(
-            read_at(&mesh, plate_stress, &v, [10.0, 3.0, 0.0]),
+            read_at(&mesh, plate_stress, &v, [10.0, 3.0, 0.0], None),
             Reading::Outside
         );
         // Plane strain is a long body: any distance off the plane is inside.
-        let long = read_at(&mesh, Dimension::PlaneStrain, &v, [0.0, 500.0, 20.0]);
+        let long = read_at(&mesh, Dimension::PlaneStrain, &v, [0.0, 500.0, 20.0], None);
         assert!(matches!(long, Reading::Value { node: 3, .. }), "{long:?}");
         // Beyond the shape's edge (u = 15 > 10) is outside for every kind.
         for d in [
@@ -563,7 +575,10 @@ mod tests {
             plate_stress,
             Dimension::PlaneStrain,
         ] {
-            assert_eq!(read_at(&mesh, d, &v, [15.0, 0.0, 10.0]), Reading::Outside);
+            assert_eq!(
+                read_at(&mesh, d, &v, [15.0, 0.0, 10.0], None),
+                Reading::Outside
+            );
         }
     }
 
@@ -581,5 +596,44 @@ mod tests {
                 .abs()
                 < 1e-12
         );
+    }
+
+    /// Two parts that touch have nodes at the same place: the value read is that of the
+    /// part clicked on.
+    #[test]
+    fn a_point_where_parts_touch_is_read_on_the_clicked_part() {
+        let tet = |z: f64| {
+            [
+                [0.0, 0.0, z],
+                [10.0, 0.0, z],
+                [0.0, 10.0, z],
+                [0.0, 0.0, z + 10.0],
+            ]
+        };
+        let mut mesh = FeMesh {
+            nodes: [tet(0.0), tet(10.0)].concat(),
+            tets: vec![[0, 1, 2, 3], [4, 5, 6, 7]],
+            ..FeMesh::default()
+        };
+        for (i, id) in [1, 2].into_iter().enumerate() {
+            mesh.parts.push(simplesim_core::run::MeshPart {
+                keys: simplesim_core::run::PartKeys {
+                    part: PartId(id),
+                    faces: 0,
+                    edges: 0,
+                },
+                nodes: i * 4..i * 4 + 4,
+                elements: i..i + 1,
+            });
+        }
+        let values: Vec<f64> = (0..8).map(f64::from).collect();
+        let at = [0.0, 0.0, 10.0];
+        for (part, node) in [(1, 3), (2, 4)] {
+            let read = read_at(&mesh, Dimension::Solid3d, &values, at, Some(PartId(part)));
+            assert!(
+                matches!(read, Reading::Value { node: n, .. } if n == node),
+                "{read:?}"
+            );
+        }
     }
 }

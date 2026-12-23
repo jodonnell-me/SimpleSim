@@ -244,7 +244,8 @@ mod tests {
                 "two-study-compare",
                 "nafems-le10",
                 "plate-2d",
-                "vessel-axisymmetric"
+                "vessel-axisymmetric",
+                "bolted-bracket"
             ]
         );
     }

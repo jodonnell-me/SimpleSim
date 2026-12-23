@@ -3,6 +3,7 @@
 //! active study (adding it to the project first if it is not there yet).
 
 use egui::{RichText, ScrollArea, TextEdit, Ui};
+pub use simplesim_core::assembly_edit::project_material;
 use simplesim_core::materials::{MaterialGroup, builtin_materials};
 use simplesim_core::{
     Command, CommandError, DisplayUnits, Material, MaterialId, Project, Quantity, StudyId,
@@ -274,7 +275,12 @@ fn direction_row(app: &mut SimpleSimApp, ui: &mut Ui) {
         "Material direction: {}",
         simplesim_core::orthotropic::describe_orientation_on(
             &cell.orientation,
-            study.part.and_then(|id| project.part(id))
+            match cell.orientation.source {
+                // A direction taken from a face is said for the part of that face.
+                simplesim_core::OrientationSource::Face { part, .. } => Some(part),
+                _ => study.part,
+            }
+            .and_then(|id| project.part(id))
         )
     );
     ui.horizontal_wrapped(|ui| {
@@ -308,7 +314,11 @@ fn material_row(
     let background = ui.painter().add(egui::Shape::Noop);
     let top = ui.cursor().min;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&material.name).strong());
+        // The name can be dragged onto a part (work tree or 3D view).
+        let name = ui
+            .label(RichText::new(&material.name).strong())
+            .interact(egui::Sense::drag());
+        name.dnd_set_drag_payload(material.clone());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let assigned = current == Some(material.name.as_str());
             if assigned {
@@ -604,22 +614,7 @@ pub fn assign_material(
     material: &Material,
 ) -> Result<Assigned, CommandError> {
     doc.apply_group(format!("Assign material '{}'", material.name), |g| {
-        let same = g
-            .project()
-            .materials
-            .iter()
-            .find(|m| m.name == material.name && same_values(m, material))
-            .map(|m| m.id);
-        let (id, name) = match same {
-            Some(id) => (id, material.name.clone()),
-            None => {
-                let name = free_name(g.project(), &material.name);
-                let mut copy = material.clone();
-                copy.name = name.clone();
-                let outcome = g.apply(Command::AddMaterial { material: copy })?;
-                (MaterialId(outcome.created[0]), name)
-            }
-        };
+        let (id, name) = project_material(g, material)?;
         if current_material_id(g.project(), study) != Some(id) {
             g.apply(Command::SetStudyMaterial {
                 study,
@@ -629,30 +624,6 @@ pub fn assign_material(
         let renamed = name != material.name;
         Ok(Assigned { id, name, renamed })
     })
-}
-
-/// True when two materials have the same values (names and ids are not compared).
-fn same_values(a: &Material, b: &Material) -> bool {
-    a.youngs_modulus == b.youngs_modulus
-        && a.poisson_ratio == b.poisson_ratio
-        && a.density == b.density
-        && a.yield_strength == b.yield_strength
-        && a.ultimate_strength == b.ultimate_strength
-        && a.compressive_strength == b.compressive_strength
-        && a.notes == b.notes
-        && a.orthotropic == b.orthotropic
-}
-
-/// `name` if the project has no material with it, else "name (2)", "name (3)" and so on.
-fn free_name(project: &Project, name: &str) -> String {
-    let taken = |candidate: &str| project.materials.iter().any(|m| m.name == candidate);
-    if !taken(name) {
-        return name.to_owned();
-    }
-    (2..)
-        .map(|n| format!("{name} ({n})"))
-        .find(|candidate| !taken(candidate))
-        .unwrap_or_else(|| name.to_owned())
 }
 
 /// The id of the material the study uses, if any.

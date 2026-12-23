@@ -45,6 +45,8 @@ pub struct Flash {
     pub cell: Option<FlashCell>,
     /// The faces that flash in the 3D view.
     pub faces: BTreeSet<FaceId>,
+    /// The part those faces are on, when the item names one.
+    pub part: Option<simplesim_core::PartId>,
 }
 
 impl Flash {
@@ -93,6 +95,23 @@ pub fn faces_of(project: &Project, id: u64) -> BTreeSet<FaceId> {
     }
 }
 
+/// The part a fixture's, load's or face group's faces are on.
+fn part_of(project: &Project, id: u64) -> Option<simplesim_core::PartId> {
+    let fixtures = project.fixture_cells.iter().flat_map(|c| &c.fixtures);
+    let loads = project.load_cells.iter().flat_map(|c| &c.loads);
+    let target = fixtures
+        .map(|f| (f.id.0, &f.target))
+        .chain(loads.map(|l| (l.id.0, &l.target)))
+        .find(|(i, _)| *i == id)
+        .map(|(_, t)| t);
+    match target {
+        Some(t) => project.target_part(t),
+        None => project
+            .face_group(simplesim_core::FaceGroupId(id))
+            .map(|g| g.part),
+    }
+}
+
 /// The study manager cell of a fixture or a load; face and edge groups flash Geometry.
 fn cell_of(project: &Project, id: u64) -> Option<FlashCell> {
     if project
@@ -134,6 +153,7 @@ pub fn click_item(app: &mut SimpleSimApp, id: u64, now: f64) {
         study: app.doc.active_study().map(|s| s.id),
         cell: cell_of(project, id),
         faces,
+        part: part_of(project, id),
     };
     app.studies.flash = Some(flash);
 }
@@ -155,6 +175,7 @@ pub fn click_row(app: &mut SimpleSimApp, title: &str, now: f64) {
         study: app.doc.active_study().map(|s| s.id),
         cell: Some(cell),
         faces: BTreeSet::new(),
+        part: None,
     });
 }
 
@@ -199,6 +220,9 @@ pub fn tick(app: &mut SimpleSimApp, ctx: &Context) {
     }
     if let Some(flash) = &app.studies.flash {
         app.view.selected_faces.extend(flash.faces.iter().copied());
+        if let Some(part) = flash.part {
+            app.view.face_part = Some(part);
+        }
         let value = flash.study.zip(flash.cell).map(|(study, cell)| CellFlash {
             study,
             kind: cell.manager_kind(),

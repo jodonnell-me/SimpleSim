@@ -39,8 +39,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `replace_file`), moved parts and single bodies in every reader of a CAD file
   (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
 - #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
-  `apply_with_joints`: every front end applies its commands through the last two, so joints
-  stay up to date in the same undo step); `assembly::run_problems` stops a run for loose
+  `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
+  must apply its commands through the last two; **the window, CLI and MCP do not yet**, that
+  comes with the screens pull request; `assembly::run_problems` stops a run for loose
   parts, overlaps and joints that are out of date.
 - #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in

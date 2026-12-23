@@ -32,6 +32,7 @@ mod solve;
 mod solve2d;
 mod springs;
 mod study;
+mod submodel;
 mod surface;
 #[cfg(test)]
 mod tests2d;
@@ -42,6 +43,10 @@ pub use free_parts::solve_with_settings;
 pub use orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
 pub use solve::{SolveError, SolveInput, SolvedFields, solve, solve_with_extra_constraints};
 pub use study::{RunError, run_study, run_study_2d};
+pub use submodel::{
+    CoarseRun, CutDisplacements, FixtureDifference, SubmodelFields, cut_displacements,
+    cut_face_nodes, solve_submodel, solve_with_cut_displacements,
+};
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

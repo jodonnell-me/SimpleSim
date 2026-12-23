@@ -17,6 +17,7 @@ use crate::loads::{self, EdgeMap, FaceLoad};
 use crate::local_axes::{self, CylAxis, CylMovements};
 use crate::ordering::{self, NodeGraph};
 use crate::springs::{self, Spring};
+use crate::submodel::CutReaction;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::cholesky::llt::factor::LltError;
 use faer::sparse::linalg::LltError as SparseLltError;
@@ -469,6 +470,19 @@ pub(crate) fn solve_inner(
     free: FreeParts,
     control: &RunControl,
 ) -> Result<SolvedFields, SolveError> {
+    solve_with_cut(input, extra, free, None, control).map(|(fields, _)| fields)
+}
+
+/// [`solve_inner`], and for a submodel (see `submodel`) the movement (mm) that `cut` gives
+/// some nodes: held in the directions no fixture holds. What the cut did comes back apart
+/// from the fixtures' reactions; it is `None` without a cut. 3D and `FreeParts::Stop` only.
+pub(crate) fn solve_with_cut(
+    input: &SolveInput,
+    extra: &[(usize, usize)],
+    free: FreeParts,
+    cut: Option<&[(usize, Point)]>,
+    control: &RunControl,
+) -> Result<(SolvedFields, Option<CutReaction>), SolveError> {
     check_cancel(control)?;
     if let Some(why) = simplesim_core::run::not_solved_yet(input.fixtures, input.loads) {
         return Err(SolveError::NotSupported(why));
@@ -476,7 +490,10 @@ pub(crate) fn solve_inner(
     let mesh = input.mesh;
     mesh.validate().map_err(SolveError::Numerical)?;
     if let Some(frame) = &mesh.plane {
-        return crate::solve2d::solve_2d(input, frame, extra, free, control);
+        if cut.is_some() {
+            return Err(crate::submodel::only_3d());
+        }
+        return crate::solve2d::solve_2d(input, frame, extra, free, control).map(|r| (r, None));
     }
     if input.dimension.is_2d() {
         return Err(SolveError::NotSupported(
@@ -520,6 +537,16 @@ pub(crate) fn solve_inner(
         let mut e = [0.0; 3];
         e[dir] = 1.0;
         cons.add(node, e, 0.0, None)?;
+        any_fixture = true;
+    }
+    // The cut of a submodel, in its own support slot after the fixtures'.
+    let cut_slot = input.fixtures.len();
+    let mut cut_difference = None;
+    if let Some(cut) = cut {
+        if !free.is_stop() {
+            return Err(SolveError::Numerical("bad use of a cut".into()));
+        }
+        cut_difference = crate::submodel::hold_cut(&mut cons, cut, cut_slot)?;
         any_fixture = true;
     }
     if !any_fixture && free.is_stop() {
@@ -589,6 +616,9 @@ pub(crate) fn solve_inner(
                 soft_slot,
             ));
         }
+    }
+    if let Some(cut) = cut {
+        crate::submodel::refuse_rigid_loads(&couplings, &coupling_names, cut)?;
     }
     let frames = cons.into_frames();
     let slave_of = crate::coupling::slave_map(&couplings, &coupling_names, &frames, n_nodes)?;
@@ -700,7 +730,7 @@ pub(crate) fn solve_inner(
     let vm = stress.iter().map(von_mises).collect();
     averaging.end();
     let _reactions = timing::Stage::begin("recover: reactions, moments and checks");
-    let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings);
+    let slots = input.fixtures.len() + usize::from(free == FreeParts::SoftSprings || cut.is_some());
     let (mut reaction_total, mut support_reactions, mut force_scale) =
         reactions_with_springs(&frames, &springs, &u, &mut internal, &f, slots);
     let mut free_used = None;
@@ -749,19 +779,19 @@ pub(crate) fn solve_inner(
             ));
         }
     }
-    let support_moments = crate::reactions::fixture_moments(
+    let mut support_moments = crate::reactions::fixture_moments(
         &frames,
         &springs,
         &u,
         &internal,
         &f,
         &mesh.nodes,
-        input.fixtures.len(),
+        input.fixtures.len() + usize::from(cut.is_some()),
     );
     for rc in &couplings {
         force_scale += dot3(rc.force, rc.force).sqrt();
     }
-    let (applied_moment, reaction_moment) = moments(
+    let (applied_moment, mut reaction_moment) = moments(
         &mesh.nodes,
         &frames,
         &springs,
@@ -770,13 +800,18 @@ pub(crate) fn solve_inner(
         &f,
         &couplings,
     );
-    let displacement = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let displacement: Vec<Point> = u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+    // The least force the checks are judged against (0 without a cut).
+    let least_force = cut.map_or(0.0, |_| {
+        crate::submodel::least_force(&d, &displacement, part_size)
+    });
+    force_scale = force_scale.max(least_force);
     let mut checks = checks::make_checks(
         residual,
         checks::force_balance(applied_total, reaction_total, force_scale),
     );
     checks.free_parts = free_used;
-    checks.moment_balance = Some(checks::moment_balance(
+    let mut moment_balance = checks::moment_balance(
         &checks::MomentTerms {
             positions: &mesh.nodes,
             frames: &frames,
@@ -789,8 +824,24 @@ pub(crate) fn solve_inner(
         },
         checks::box_centre(&mesh.nodes),
         false,
-    ));
-    Ok(SolvedFields {
+    );
+    moment_balance.scale = moment_balance.scale.max(least_force * part_size);
+    checks.moment_balance = Some(moment_balance);
+    // The checks above count the cut's force with the reactions. The results keep it apart:
+    // the reactions are those of the fixtures alone.
+    let cut_reaction = cut.map(|_| {
+        let force = support_reactions.pop().unwrap_or_default();
+        let moment = support_moments.pop().unwrap_or_default();
+        let sum = |all: &[Point]| std::array::from_fn(|k| all.iter().map(|v| v[k]).sum());
+        reaction_total = sum(&support_reactions);
+        reaction_moment = sum(&support_moments);
+        CutReaction {
+            force,
+            moment,
+            difference: cut_difference,
+        }
+    });
+    let fields = SolvedFields {
         displacement,
         stress,
         von_mises: vm,
@@ -803,7 +854,8 @@ pub(crate) fn solve_inner(
         support_reactions,
         support_own,
         checks,
-    })
+    };
+    Ok((fields, cut_reaction))
 }
 
 /// Some of the elements, with one material.

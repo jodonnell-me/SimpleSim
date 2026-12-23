@@ -58,8 +58,14 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
 
 **0.9.5 — submodelling: started** on `feat/0.9.5-engine`, on top of the 0.9.4 engine branch. Owner
 decisions 2026-12-23 in `docs/UI.md` ("0.9.5 — owner decisions 2026-12-23"). GitHub milestone
-"0.9.5". File format 11 (0.9.6, built at the same time, uses 12). No pull request before 0.9.4 is
-merged.
+"0.9.5". File format 11 (0.9.6, built at the same time, uses 12). The 0.9.4 engine is in `main` and
+merged into this branch.
+- #352 done: solver `submodel` (the cut moves as the full run moved it; Tet4 and Tet10).
+- #353 done: core `fine_model` (data, commands, suggested boxes, `fine_model_inputs_hash`).
+- #354 done: mesh `fine` (`mesh_fine_area`).
+- #355 first half done: solver `fine_loads`, `cut_check`, `fine_run`; core `fine_results`. Second
+  half (one entry point, full study first) is being built. Then #356 (benchmarks) and the engine
+  pull request.
 
 ## Open points (small follow-ups)
 - Assemblies: CLI and MCP print the notes, but not yet the forces per joint and connector. The
@@ -97,7 +103,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
-| 2026-12-23 | Owner (0.9.5 question session): a fine model is a box inside its full study, from a hot spot, picked faces or by hand; loads and fixtures copied and locked; cut check warns above 5 % (Advanced can change it) and never hides results; a draft full run is allowed with a warning; out of date = marked, Run does both; results in the see-through part, small table and side by side; 3D with one part only, same CAD shape. Details: docs/UI.md "0.9.5 — owner decisions 2026-12-23". |
+| 2026-12-23 | Owner (0.9.5 question session): a fine model is a box inside its full study, from a hot spot, picked faces or by hand; loads and fixtures copied and locked; cut check warns above 5 % (Advanced can change it) and never hides results; a draft full run is run again at high quality first, for the fine model only (changed the same day after a test showed 58 % error); the cut check uses the difference that 95 % of a cut face stays within; out of date = marked, Run does both; results in the see-through part, small table and side by side; 3D with one part only, same CAD shape. Details: docs/UI.md "0.9.5 — owner decisions 2026-12-23". |
 | 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |
 | 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |
 | 2026-12-20 | Owner (0.9.2 question session): all seven items in 0.9.2; real PDF with the new library krilla; details in docs/UI.md "0.9.2 — owner decisions 2026-12-20". Owner (after 0.9.2 used most of the plan's usage): leaner team rules — Opus builders only for accuracy work, at most two builders at once, reviews scaled to risk, a fixed checklist in every issue (docs/WORKFLOW.md). |

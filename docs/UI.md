@@ -990,8 +990,13 @@ text above, this section wins. On screen the words are **Fine model** and **full
   Above the limit a warning shows, the cut face is coloured and "Make the area larger" is offered.
   The results stay visible, and the measured difference always shows.
 - **Limit:** 5 % of the highest stress in the fine model. Advanced mode can change it.
-- **Draft full run:** allowed, with a clear message and the button "Run the full study at high
-  quality" next to it.
+- **Measure:** the difference that 95 % of the area of a cut face stays within; the largest
+  difference at one point is shown too (owner decision 2026-12-23, after 452 test runs: 3 of 128 bad
+  runs missed, 93 of 324 good runs flagged). The program never calls a passed check a proof.
+- **Draft full run:** SimpleSim first runs the full study again at high quality, for the fine model
+  only, and says so. The user's mesh setting does not change. (Owner decision 2026-12-23. It
+  replaces the first answer, "allow with a warning", after a test: 58 % stress error in the fine
+  model with a draft full run of 2 elements through the depth, 0.1 % with high quality.)
 - **Out of date:** a change to the full study marks its results and those of its fine models "Out
   of date". Run on a fine model then runs the full study first, then the fine model, and says so.
 

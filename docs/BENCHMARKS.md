@@ -29,10 +29,23 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 | LE10 | Same outline as a solid plate 0.6 m thick | 1 MPa on top face | σyy at D, top = −5.38 MPa |
 | LE5 | Z-section cantilever, 10 m long | Torque 1.2 MN·m by two 0.6 MN flange shear forces at free end | σxx at A = −108 MPa (A 2.5 m from the fixed end; side of the section and mid-surface vs outer sizes to confirm) — **tracked, not gated** |
 | LE3 | Hemisphere R 10 m, 0.04 m thick, usually modelled as a quarter (18° polar hole to confirm) | ±2 kN radial point loads at equator | uₓ at load = 0.185 m — **tracked, not gated** |
+| LE5 with shells (`nafems-le5-shell`) | The middles of the walls, 0.1 m thick, high-quality shell elements | The same forces on the end edges of the flanges | the same — **gated** |
+| LE3 with shells (`nafems-le3-shell`) | The whole hemisphere, held at a small patch at the top (a symmetry support on an edge of a shell is not possible yet) | The same: ±4 kN at each of the four points | the same — **gated** |
 | LE11 | Solid cylinder/sphere, temperature gradient | Thermal | σzz = −105 MPa (after thermal lands) |
 
    LE5 and LE3 are thin-shell tests: as solid models they are shown on the scoreboard but
-   do not gate a build until shell elements exist (owner decision 2026-12-17).
+   do not gate a build (owner decision 2026-12-17). Since 0.9.6 they are gated with shell elements,
+   with the pass bands above:
+
+   | Error | Coarse | Medium | Fine | Default |
+   |---|---|---|---|---|
+   | LE5, σxx at A | 2.21 % | 2.62 % | 2.83 % | 2.40 % |
+   | LE3, uₓ at the load | −1.02 % | −0.98 % | −0.93 % (nightly) | −0.98 % |
+
+   LE5 settles about 2.9 % above its target, inside the band for the fine mesh (3 %) but close to
+   its edge. Nothing was adjusted for it. The reason is
+   not known: the target comes from a secondary listing and is still to be checked.
+
    Material for LE1/LE10/LE5: E = 210 GPa, ν = 0.3. LE3 has its own: E = 68.25 GPa, ν = 0.3. The NAFEMS document is copyrighted;
    geometry is built from published dimensions (in SolidCraft, exported to STEP in
    `verification/models/`) and targets are taken from public verification manuals
@@ -428,6 +441,61 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Two meshes, tied | 111 800 | 2.5 s | 22.1 s | 4.30 GB |
    | Sliding, and a rigid link | 111 579 | 2.8 s | 20.2 s | 4.11 GB |
    | Bonded, and two springs | 111 579 | 2.2 s | 23.8 s | 4.24 GB |
+
+15. **Shells and frames of beams** (0.9.6, issues #364 and #365;
+   `crates/simplesim-bench/tests/thin/`), every pull request. Real studies: CAD files, commands, Gmsh
+   and the study run, with high-quality shell elements unless it says draft. References are statics,
+   beam and shell theory derived in the text of each test, or a fine solid model. **Every run** also
+   checks to a relative 1e-8 that forces and moments balance, and that the reactions of the fixtures
+   add up. The elements alone are tested in `simplesim-solver` (`shell_tests.rs`, `beam_tests.rs`,
+   `section_tests.rs`).
+
+   *Shells*
+
+   | Case | Reference | Largest difference | Tolerance |
+   |---|---|---|---|
+   | Square plate on supports under pressure: movement; moment; stress | Navier's series, without shear (which adds about 0.2 % to the movement) | 0.40; 0.19; 0.23 % | 0.5; 1; 1 % |
+   | Tube under pressure, CAD face as the middle, the top and the bottom: hoop force; movement | thin-wall theory for the pressure on the CAD face | 0.13; 0.12 % | 0.2; 0.5 % |
+   | The same tube with a fixed edge: moment at the edge; stress there | edge bending of a long tube | −4.2; −3.9 % | 6 % |
+   | Tank with flat ends: moment at the rim, on the tube and on the lid; bulge; moment in the middle | tube and plate joined at the rim | −1.6, +0.9; −1.1; −0.7 % | 3; 2; 1 % |
+   | Tank with round ends: stress round and along the tube; in the ends; widening | membrane theory | 0.5; 0.02; 0.01 % | 1 % |
+   | Hopper: cone under pressure with a fixed rim, stress round and along it, away from the rim | membrane theory | −0.10; 0.003 % | 1.5 % |
+   | Bent bracket, three loads, picked from the outside and from the inside: tip; stress along the arm | the same bracket as a solid, 19 033 nodes | 0.65; 0.10 % | 1; 2 % |
+   | Strip of two thicknesses, pulled, with flush middles and flush tops: force, stress, moment | statics | 0.8 % | 3; 1 % |
+   | Draft elements, strip in bending: tip; stress half-way | beam theory | −0.08; −3.2 % | 1; 6 % |
+   | Every load on faces, edges and the whole shell against its total force and moment | statics | 1e-7 of it (weight and spinning: the area of the mesh, 1e-7) | 1e-6 |
+   | Fixtures on a strip and a tube; rigid remote load on a flange | statics; torsion; plate theory | 0.006 %; 0.22 % | 0.2; 1 % |
+
+   *Why the edge of a tube reads low.* The moment falls from its peak to nothing within about
+   √(R t). It is −5.0, −3.6 and −2.6 % with elements of 6, 4 and 2.5 mm (R = 100, t = 2 mm:
+   √(R t) = 14 mm). Elements there must be about 0.2 √(R t) for 3 %. The automatic mesh size does not
+   know this.
+
+   *Frames*
+
+   | Case | Reference | Largest difference | Tolerance |
+   |---|---|---|---|
+   | Cantilever with end and line load: forces, stress, factor of safety, tip | statics; Timoshenko | 1e-4 % (tip: the shear factor) | 0.02 % and less |
+   | Beam on two supports, one end a hinge | statics; Timoshenko | −0.07 % (middle) | 0.1 % |
+   | Portal frame with fixed feet and a sideways load: sway, corner moments | frame theory without shear and stretch | 0.05; −0.01 % | 0.3 % |
+   | Truss with hinges: forces, reactions, movement | statics; energy | round-off | 1e-6 % |
+   | Two arms of a channel section in space: torque, bending, stress | statics about the shear centre | round-off | 1e-6 % |
+   | Every load on beams and points against its total force and moment | statics | 1e-13 of it | 1e-8 |
+   | Channel 700 mm long held at one end, 500 N across: estimate of held warping | 11.5 MPa, worked out apart | −0.4 % | 1 % |
+
+   *Side by side.* A block, a plate and an arm in one study give what each gives alone: movements to
+   3e-12, von Mises stress to 5e-12. Bonded solids beside a frame give what they give without it.
+   Without fixtures (soft springs, inertia relief) a shell and a frame give the forces of statics.
+
+   *Solids are unchanged.* A study without shells and beams goes through the same steps as before.
+   For the change that added them, movements, stress, strain, reactions, checks, joints and error
+   estimates of 96 runs of the assembly suite were compared bit for bit with the build before: 94 are
+   equal, and the other two differ by as much from one run of the old build to the next. The
+   one-part studies of `baseline_0_9_3.rs` are bit for bit equal too.
+
+   *Not proven here:* there is no error estimate for studies with shells or beams yet.
+
+   *Sources still to be checked* are marked in the texts of `shell.rs`, `beam.rs` and the tests.
 
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,

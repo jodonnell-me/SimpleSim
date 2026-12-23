@@ -250,3 +250,43 @@ fn progress_moves_on_and_cancel_stops() {
     assert_eq!(run(&c).unwrap_err(), RunError::Cancelled);
     println!("cancelled at {:.2}", seen.join().unwrap());
 }
+
+/// The results of shells and beams can be written to a file with all their elements; readings that
+/// do not know them say so instead of "outside the part" or a wrong sum.
+#[test]
+fn results_are_written_or_refused_and_never_left_out() {
+    use simplesim_core::results_sampling::{ResultField, sample_points};
+    if !gmsh() {
+        return;
+    }
+    let m = Model::new();
+    let p = m.surface("Plate", "Rectangle(1) = {0,0,0, 60,40, 0};", 3.0);
+    m.fix(m.edges(p, |x| x[0].abs() < 1e-6), FixtureKind::Fixed);
+    m.pressure(m.faces(p, |_| true), 0.02);
+    m.size(10.0);
+    let s = m.section("Bar", SectionShape::RoundBar { diameter: 12.0 });
+    let f = m.frame(
+        "Arm",
+        &[[0.0, 200.0, 0.0], [150.0, 200.0, 0.0]],
+        vec![beam(1, 1, 2, s)],
+    );
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    m.force(points(f, &[2]), [0.0, 50.0, 0.0]);
+    let r = m.run();
+    let cells = simplesim_core::export::vtk_cells(&r.mesh);
+    let of = |kind: u8| cells.iter().filter(|c| c.kind == kind).count();
+    assert_eq!(of(22), r.mesh.shells.tris.len());
+    assert_eq!(of(3), r.mesh.beams.elements.len());
+    assert_eq!(cells.len(), of(22) + of(3));
+    let why = sample_points(&r, ResultField::VonMises, &[[30.0, 20.0, 0.0]]).unwrap_err();
+    assert!(
+        why.contains("do not work for shells and beams yet"),
+        "{why}"
+    );
+    let cut =
+        simplesim_core::section_forces::section_forces(&r, [10.0, 20.0, 0.0], [50.0, 20.0, 0.0], 2);
+    assert!(
+        cut.unwrap_err()
+            .contains("do not work in a study with shells or beams yet")
+    );
+}

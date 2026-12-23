@@ -233,9 +233,11 @@ left out of the file while it is at its start value, so a project of solids is s
 studies keep their inputs fingerprint, exactly as before. 3D only: a 2D study, and split lines on
 a shell, are refused whichever comes second.
 
-**Until the solver has shells and beams** a study that holds one is refused before it is meshed
-(`assembly::not_run_yet`), and `stale_studies` leaves it out of the search for joints. The issues
-that add them take both out.
+**What runs:** any mix of solids, shells and frames in one 3D study, each held by its own fixtures.
+Joints and connectors on shells and beams are refused before the mesh is made
+(`assembly::run_problems`), and the search for joints looks at solids only, until #366 and #368 add
+them. Refused too: parts that touch a shell or a frame (they would not be joined), a material that is
+stiffer in one direction on a shell or a frame, and adaptive meshing with either (#369).
 
 **Shells.** `Part.shell` is absent for a solid:
 ```
@@ -735,6 +737,27 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   out-of-plane component along the section normal (σzz of plane strain, the hoop stress
   σθθ of axisymmetric, 0 for plane stress). `section_components()` gives (σuu or σrr,
   σvv or σaa, σnn or σθθ, τuv) per node; `hoop_stress()` gives σθθ (axisymmetric only).
+- **Shells and beams:** `RunResults.thin` (`simplesim_core::thin_results::ThinResults`, never saved;
+  absent in a study of solids only, whose results are as before).
+  - Movements are those of the middle of the sheet or of the beam's line, with `rotation` for the
+    turns of every node. The nodes of the mesh stay on the CAD face. A load on a face acts on the
+    picked face, a load on an edge and every fixture act in the middle of the sheet.
+  - `RunResults::stress` and `von_mises` have at each node the side, sheet or place in the section
+    with the highest von Mises stress. The highest one of a beam can be between nodes: ask
+    `RunResults::highest_von_mises`, `lowest_factor_of_safety` and `ThinResults::items`, which has
+    the numbers and the place for each part and frame, solids too.
+  - `shells[]`: for every node **and sheet** the stress at the top, middle and bottom, the forces and
+    moments per length, the normal and the thickness. Values are averaged only over elements of the
+    same smooth sheet: not over a fold, a line where sheets meet or a change of thickness.
+    `value_of` gives the value of each corner of an element.
+  - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
+    extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
+    stress round the section for a picture of the real shape. Peaks in inside corners count, for a
+    rounding as large as the thinner wall.
+  - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and
+    `in_simple_mode`, the 10 % rule of `docs/UI.md`.
+  - `slenderness[]`: size against thickness of every sheet and length against height of every straight
+    member, for the limits of #367.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the
   results and show "Out of date – Run to update".

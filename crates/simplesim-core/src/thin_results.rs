@@ -13,7 +13,11 @@
 //!   middle of a sheet moves by u + θ × z n, with the turn θ of [`ThinResults::rotation`]; one at
 //!   (y, z) of a beam's section by u + θ × (y e_y + z e_z).
 //! * **Stress:** where the von Mises stress is highest at that node: over the two sides of a sheet
-//!   and all sheets that meet there, or over the section and all beams that meet there.
+//!   and all sheets that meet there, or over the section and all beams that meet there. The strain
+//!   is that of the same place.
+//! * The **principal stresses, Tresca stress and factors of safety** that `RunResults` works out
+//!   from the stress count both sides and the whole section: P1 is the largest and P3 the smallest
+//!   anywhere at the node, the others the worst ([`ThinResults::each_state`]).
 //!
 //! The highest stress of a beam can be between two nodes, so ask
 //! [`crate::run::RunResults::highest_von_mises`] and not the largest value of the list.
@@ -47,7 +51,7 @@ use crate::assembly_results::AtNode;
 use crate::cross_section::SectionShape;
 use crate::ids::{BeamId, BeamPointId, CrossSectionId, FaceId, FrameId, PartId};
 use crate::run::{Point, von_mises};
-use crate::stress::Strengths;
+use crate::stress::{Strengths, principal_stresses};
 
 /// A stress that is not shown is told in Simple mode too when it adds more than this share to
 /// the highest stress shown (owner decision 2026-12-23).
@@ -631,6 +635,41 @@ impl ThinResults {
             .max_by(|a, b| a.value.total_cmp(&b.value))
     }
 
+    /// The stress on both sides of every sheet and round the section at every station of the
+    /// beams, handed to `to` with the node: the principal stresses P1 ≥ P2 ≥ P3 and the von Mises
+    /// stress (MPa). A station between two nodes counts at the node before it.
+    ///
+    /// `RunResults::stress` has only the state with the highest von Mises stress of each node. In
+    /// a bent sheet the other side can have the largest pull.
+    pub fn each_state(&self, mut to: impl FnMut(usize, [f64; 3], f64)) {
+        for v in self.shells.iter().flat_map(|s| &s.values) {
+            for side in [SheetSide::Top, SheetSide::Bottom] {
+                let s = v.stress(side);
+                to(v.node, principal_stresses(s), von_mises(s));
+            }
+        }
+        for f in &self.frames {
+            for b in &f.beams {
+                let Some(section) = f.sections.get(b.section) else {
+                    continue;
+                };
+                let mut at = None;
+                for x in &b.stations {
+                    at = x.node.or(at);
+                    let Some(node) = at else { continue };
+                    for p in section.loops.iter().flatten() {
+                        // One stress along the beam and shear: P = σ/2 ± √(σ²/4 + τ²).
+                        let (s, [a, b]) = p.stress(&x.forces);
+                        let shear = a * a + b * b;
+                        let half = (0.25 * s * s + shear).sqrt();
+                        let ends = [0.5 * s + half, 0.0, 0.5 * s - half];
+                        to(node, ends, (s * s + 3.0 * shear).sqrt());
+                    }
+                }
+            }
+        }
+    }
+
     /// The lowest factor of safety against yield, and the part or frame it is in. `None` when a
     /// part or frame has no yield strength, or nothing has stress.
     pub fn lowest_factor_of_safety(&self) -> Option<(f64, StudyItem)> {
@@ -645,6 +684,7 @@ impl ThinResults {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn warning(with_it: f64, shown: f64) -> StressWarning {
@@ -689,6 +729,121 @@ mod tests {
         };
         assert_eq!(v.highest(), (SheetSide::Bottom, 14.0));
         assert_eq!(v.von_mises(SheetSide::Middle), 2.0);
+    }
+
+    /// A bent sheet of a brittle material: 30 MPa pull at the bottom, 30 MPa push at the top. The
+    /// stress of the node is that of the top, but the pull counts for P1 and the factor of safety.
+    /// And a bar with 40 MPa on one side, −50 on the other.
+    #[test]
+    fn both_sides_count_in_principal_stress_and_factors_of_safety() {
+        use crate::results_sampling::test_meshes::results_with;
+        use crate::run::FeMesh;
+        use crate::stress::FosCriterion;
+        use crate::{Dimension, StudyItem};
+        let along = |s: f64| [s, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let brittle = Strengths {
+            yield_strength: Some(90.0),
+            tensile_strength: Some(60.0),
+            compressive_strength: Some(300.0),
+        };
+        let item = |item, nodes| ItemResult {
+            item,
+            name: String::new(),
+            material: String::new(),
+            strengths: brittle,
+            mass: 0.0,
+            nodes,
+            highest_stress: None,
+            lowest_factor_of_safety: None,
+            largest_displacement: None,
+        };
+        let sheet = SheetValue {
+            node: 0,
+            face: FaceId(1),
+            normal: [0.0, 0.0, 1.0],
+            thickness: 1.0,
+            top: along(-30.0),
+            middle: along(0.0),
+            bottom: along(30.0),
+            membrane: [0.0; 6],
+            moment: [0.0; 6],
+            shear: [0.0; 3],
+        };
+        let point = |y: f64, stress: f64| SectionPoint {
+            at: [y, 0.0],
+            along: along(stress),
+            shear: [[0.0; 6]; 2],
+        };
+        let station = BeamStation {
+            at: 0.0,
+            node: Some(1),
+            forces: BeamForces::from_list([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            von_mises: 50.0,
+        };
+        let bar = BeamResult {
+            beam: BeamId(1),
+            cross_section: CrossSectionId(1),
+            start: [0.0; 3],
+            ranges: [ForceRange::default(); 6],
+            section: 0,
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            length: 1.0,
+            stations: vec![station],
+            highest_stress: BeamStress {
+                von_mises: 50.0,
+                at: 0.0,
+                section: [-1.0, 0.0],
+                along: -50.0,
+                shear: [0.0; 2],
+                in_corner: false,
+            },
+            lowest_factor_of_safety: None,
+        };
+        let thin = ThinResults {
+            items: vec![
+                item(StudyItem::Part(PartId(1)), 0..1),
+                item(StudyItem::Frame(FrameId(1)), 1..2),
+            ],
+            shells: vec![ShellResult {
+                part: PartId(1),
+                elements: 0..0,
+                area: 0.0,
+                values: vec![sheet],
+                value_of: Vec::new(),
+            }],
+            frames: vec![FrameResult {
+                frame: FrameId(1),
+                beams: vec![bar],
+                sections: vec![SectionStress {
+                    cross_section: CrossSectionId(1),
+                    name: String::new(),
+                    shape: SectionShape::RoundBar { diameter: 2.0 },
+                    corner_rounding: None,
+                    loops: vec![vec![point(1.0, 40.0), point(-1.0, -50.0)]],
+                }],
+            }],
+            ..ThinResults::default()
+        };
+        let mesh = FeMesh {
+            nodes: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+            ..FeMesh::default()
+        };
+        let mut r = results_with(mesh, Dimension::Solid3d, vec![along(-30.0), along(-50.0)]);
+        r.thin = Some(Box::new(thin));
+        let p = r.principal_stresses();
+        assert_eq!((p[0][0], p[0][2]), (30.0, -30.0));
+        assert_eq!((p[1][0], p[1][2]), (40.0, -50.0));
+        // The difference within one state, not across the thickness.
+        assert_eq!(r.tresca(), [30.0, 50.0]);
+        for (criterion, want) in [
+            (FosCriterion::VonMises, [3.0, 1.8]),
+            (FosCriterion::Tresca, [3.0, 1.8]),
+            (FosCriterion::MaxNormal, [2.0, 1.5]),
+            (FosCriterion::MohrCoulomb, [2.0, 1.5]),
+        ] {
+            let got = r.factor_of_safety_by(criterion).unwrap();
+            assert!((0..2).all(|i| (got[i] - want[i]).abs() < 1e-12), "{got:?}");
+        }
     }
 
     #[test]

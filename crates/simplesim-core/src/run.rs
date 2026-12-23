@@ -607,6 +607,11 @@ impl FeMesh {
         }
     }
 
+    /// Whether some of it is shells or beams.
+    pub fn has_shells_or_beams(&self) -> bool {
+        !(self.shells.tris.is_empty() && self.beams.elements.is_empty())
+    }
+
     /// Number of equations (3 per node in 3D, 2 per node in 2D; 6 for the nodes of shells and
     /// beams, which can turn).
     pub fn equation_count(&self) -> usize {
@@ -1247,17 +1252,37 @@ impl RunResults {
     }
 
     /// Principal stresses at each node, P1 ≥ P2 ≥ P3 (MPa), from `stress`. For 2D
-    /// results the out-of-plane stress is one of them (0 for plane stress).
+    /// results the out-of-plane stress is one of them (0 for plane stress). For shells and beams
+    /// P1 is the largest and P3 the smallest on both sides or round the section, and P2 that at
+    /// the place of the highest von Mises stress.
     pub fn principal_stresses(&self) -> Vec<[f64; 3]> {
-        self.stress.iter().map(principal_stresses).collect()
+        let mut out: Vec<[f64; 3]> = self.stress.iter().map(principal_stresses).collect();
+        if let Some(t) = &self.thin {
+            t.each_state(|node, p, _| {
+                if let Some(to) = out.get_mut(node) {
+                    to[0] = to[0].max(p[0]);
+                    to[2] = to[2].min(p[2]);
+                }
+            });
+        }
+        out
     }
 
-    /// Tresca stress P1 − P3 at each node (MPa): twice the maximum shear stress.
+    /// Tresca stress P1 − P3 at each node (MPa): twice the maximum shear stress. For shells and
+    /// beams the highest one on either side or round the section.
     pub fn tresca(&self) -> Vec<f64> {
-        self.principal_stresses()
-            .iter()
-            .map(|p| p[0] - p[2])
-            .collect()
+        let one = |p: [f64; 3]| p[0] - p[2];
+        let mut out: Vec<f64> = (self.stress.iter())
+            .map(|s| one(principal_stresses(s)))
+            .collect();
+        if let Some(t) = &self.thin {
+            t.each_state(|node, p, _| {
+                if let Some(to) = out.get_mut(node) {
+                    *to = to.max(one(p));
+                }
+            });
+        }
+        out
     }
 
     /// Factor of safety at each node by `criterion`, or the plain-English reason the
@@ -1282,6 +1307,13 @@ impl RunResults {
                     }
                 }
             }
+            let mut of = vec![None; self.von_mises.len()];
+            for item in &t.items {
+                let own = of.get_mut(item.nodes.clone());
+                own.into_iter()
+                    .for_each(|own| own.fill(Some(&item.strengths)));
+            }
+            Self::count_all_states(t, criterion, |node| *of.get(node)?, &mut out)?;
             return Ok(out);
         }
         if let Some(a) = self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
@@ -1308,6 +1340,32 @@ impl RunResults {
             .collect()
     }
 
+    /// Lowers the factors of safety `out` of all nodes to that of the worst state on either side of
+    /// a sheet or round the section of a beam, at the nodes for which `strengths` gives some.
+    fn count_all_states<'s>(
+        t: &crate::thin_results::ThinResults,
+        criterion: FosCriterion,
+        strengths: impl Fn(usize) -> Option<&'s Strengths>,
+        out: &mut [f64],
+    ) -> Result<(), MissingStrength> {
+        if criterion == FosCriterion::VonMises {
+            // The von Mises stress of a node is the highest of all its states already.
+            return Ok(());
+        }
+        let mut wrong = None;
+        t.each_state(|node, p, vm| {
+            let (Some(to), Some(s)) = (out.get_mut(node), strengths(node)) else {
+                return;
+            };
+            match criterion.factor_of_safety_from(p, vm, s) {
+                Ok(v) if v < *to || v.is_nan() => *to = v,
+                Ok(_) => {}
+                Err(e) => wrong = Some(e),
+            }
+        });
+        wrong.map_or(Ok(()), Err)
+    }
+
     /// The factor of safety by `criterion` at the nodes of one part (`part.nodes`, in order)
     /// with that part's own strengths.
     pub fn part_factor_of_safety(
@@ -1316,8 +1374,7 @@ impl RunResults {
         criterion: FosCriterion,
     ) -> Result<Vec<f64>, MissingStrength> {
         criterion.check(&part.strengths)?;
-        part.nodes
-            .clone()
+        let mut out: Vec<f64> = (part.nodes.clone())
             .map(|i| {
                 let vm = self.von_mises.get(i).copied().unwrap_or(f64::NAN);
                 let principal = match criterion {
@@ -1326,7 +1383,15 @@ impl RunResults {
                 };
                 criterion.factor_of_safety_from(principal, vm, &part.strengths)
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if let Some(t) = &self.thin {
+            let mut all = vec![f64::INFINITY; self.von_mises.len()];
+            let own = |n: usize| part.nodes.contains(&n).then_some(&part.strengths);
+            Self::count_all_states(t, criterion, own, &mut all)?;
+            let own = all.get(part.nodes.clone()).unwrap_or_default();
+            out.iter_mut().zip(own).for_each(|(a, b)| *a = a.min(*b));
+        }
+        Ok(out)
     }
 
     /// Factor of safety at each node: yield strength / von Mises stress (the maximum

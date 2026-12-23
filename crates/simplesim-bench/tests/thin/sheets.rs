@@ -65,6 +65,10 @@ fn a_square_plate_on_supports() {
     let v = at(&r, middle)[0];
     near("moment", v.moment[0].abs(), bend, 1.0);
     near("stress", v.highest().1, 6.0 * bend / (t * t), 1.0);
+    // One side is pulled and the other pushed, and both count, whichever the stress of the node is.
+    let p = r.principal_stresses()[n];
+    near("largest pull", p[0], 6.0 * bend / (t * t), 1.0);
+    near("largest push", p[2], -6.0 * bend / (t * t), 1.0);
     near("total", r.applied_total[2] * -up, q * a * a, 1e-6);
     // Pushed on the top: the top is pressed, the bottom pulled.
     assert!(v.stress(SheetSide::Top)[0] < 0.0 && v.stress(SheetSide::Bottom)[0] > 0.0);

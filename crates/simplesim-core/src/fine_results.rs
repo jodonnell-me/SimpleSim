@@ -274,6 +274,27 @@ pub struct SafetyRow {
     /// The values, as the plots work them out (`f64::INFINITY` where the stress does not count
     /// towards failure), or why the material does not allow them.
     pub values: Result<Compared, MissingStrength>,
+    /// Where the fine run's lowest value is, seen from the cut, as
+    /// [`AreaNumbers::highest_stress_is`] for von Mises. [`NearCut::Away`] when there is no
+    /// value or it has no limit (then it has no place).
+    pub lowest_is: NearCut,
+}
+
+impl SafetyRow {
+    /// A plain sentence when the fine run's lowest value by this criterion is on or next to
+    /// the cut. For von Mises it says what [`AreaNumbers::near_cut_note`] says already.
+    pub fn near_cut_note(&self) -> Option<String> {
+        let place = match self.lowest_is {
+            NearCut::OnCut => "on a cut face",
+            NearCut::NextToCut => "next to a cut face",
+            NearCut::Away => return None,
+        };
+        Some(format!(
+            "The lowest factor of safety of the fine model ({}) is {place}, where it is less \
+             exact. Make the area larger so that the place of interest is well inside it.",
+            self.criterion.label()
+        ))
+    }
 }
 
 /// The numbers of the comparison table: both runs, in the area of the fine model only.

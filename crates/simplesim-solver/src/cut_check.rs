@@ -335,12 +335,21 @@ pub fn area_numbers(
     let away = order.into_iter().find(|&n| near(n) == NearCut::Away);
 
     let lowest_factor_of_safety = (FosCriterion::ALL.into_iter().enumerate())
-        .map(|(k, criterion)| SafetyRow {
-            criterion,
-            values: criterion.check(strengths).map(|()| Compared {
+        .map(|(k, criterion)| {
+            let values = criterion.check(strengths).map(|()| Compared {
                 full: safety_full.0[k],
                 fine: safety_fine.0[k],
-            }),
+            });
+            // A value without a limit has no place.
+            let place = (values.as_ref().ok())
+                .and_then(|c| c.fine)
+                .filter(|a| a.value.is_finite())
+                .and_then(|a| a.node);
+            SafetyRow {
+                criterion,
+                values,
+                lowest_is: place.map_or(NearCut::Away, near),
+            }
         })
         .collect();
     Ok(AreaNumbers {

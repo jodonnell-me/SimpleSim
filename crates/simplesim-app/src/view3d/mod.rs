@@ -39,6 +39,7 @@ pub mod slice;
 pub mod style;
 pub mod surface2d;
 pub mod symbols;
+pub mod thin;
 mod viridis_table;
 pub mod widget;
 
@@ -94,6 +95,16 @@ pub enum ViewEvent {
         /// True when Alt was held: an editor that picks faces hides the face instead.
         hide: bool,
     },
+    /// A left click while points are drawn (the Beams editor): the ray through the pointer,
+    /// and what it hits, if anything.
+    PointClick {
+        /// Where the ray starts (mm).
+        origin: Vec3,
+        /// Its direction.
+        dir: Vec3,
+        /// The part (or stand-in part of a frame) and face under the pointer.
+        hit: Option<(PartId, FaceId)>,
+    },
     /// A left click on a round edge drawn for the bolt editor.
     EdgeOfPart {
         /// The part.
@@ -144,6 +155,9 @@ pub struct ViewState {
     /// A whole part drawn in see-through grey round the plotted results (a fine model in
     /// its full part), deformed like them. Only drawn while results are shown.
     pub context: Option<std::sync::Arc<simplesim_core::run::RunResults>>,
+    /// Clicks place points (the Beams editor): they come as [`ViewEvent::PointClick`], and
+    /// a part that appears does not turn the view.
+    pub point_clicks: bool,
     /// Faces of the plotted results painted in the warning colour (a failed cut check).
     pub marked_faces: BTreeSet<FaceId>,
     /// Faces drawn as selected (a stronger blue). The editors set this.
@@ -263,6 +277,7 @@ impl ViewState {
                 flip: false,
             },
             context: None,
+            point_clicks: false,
             marked_faces: BTreeSet::new(),
             selected_faces: BTreeSet::new(),
             preview: None,
@@ -591,6 +606,7 @@ impl ViewState {
     pub fn reset(&mut self) {
         self.selected_faces.clear();
         self.context = None;
+        self.point_clicks = false;
         self.marked_faces.clear();
         self.preview = None;
         self.hover_face = None;

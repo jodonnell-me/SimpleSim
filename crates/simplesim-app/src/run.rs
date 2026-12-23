@@ -347,6 +347,11 @@ impl SimpleSimApp {
             self.error = Some(crate::design::BUSY.into());
             return;
         }
+        if crate::shell_measure::is_busy(self) {
+            self.status_note =
+                "Still measuring the thickness of a shell. Run again when that is done.".into();
+            return;
+        }
         if crate::joint_search::waiting(self) {
             self.status_note = "Still finding joints. Run again when that is done.".into();
             return;

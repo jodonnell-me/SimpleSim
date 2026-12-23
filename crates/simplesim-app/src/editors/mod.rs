@@ -9,9 +9,11 @@
 //! the work tree), [`tree_menu`] / [`edit_item`] (the right-click menu and double-click on
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
+pub mod beam;
 pub mod centrifugal;
 pub mod connector;
 pub mod coord_system;
+pub mod cross_section_editor;
 pub mod cylindrical;
 pub mod direction;
 pub mod edges;
@@ -20,6 +22,7 @@ pub mod face_menu;
 pub mod fine_model;
 pub mod fixture;
 pub mod fixture_kinds;
+pub mod frame_picks;
 pub mod gravity;
 pub mod joint;
 pub mod load;
@@ -35,6 +38,7 @@ pub mod plane_axes;
 pub mod preview;
 pub mod remote;
 pub mod section;
+pub mod shell;
 pub mod split_line;
 pub mod split_point;
 pub mod splits;
@@ -47,8 +51,8 @@ use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::assembly::JointKind;
 use simplesim_core::{
-    Command, ConnectorId, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, JointId, Load,
-    LoadKind, PartEdgeId, PartId, Project, Study,
+    Command, ConnectorId, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, FrameId, JointId,
+    Load, LoadKind, PartEdgeId, PartId, Project, Study,
 };
 
 use crate::actions::Action;
@@ -56,15 +60,18 @@ use crate::app::{RightTab, SimpleSimApp};
 use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
+pub use beam::BeamEditor;
 pub use centrifugal::CentrifugalEditor;
 pub use connector::{ConnectorEditor, Which};
 pub use coord_system::CoordSystemEditor;
+pub use cross_section_editor::CrossSectionEditor;
 pub use cylindrical::CylindricalEditor;
 pub use direction::DirectionEditor;
 pub use face_group::FaceGroupEditor;
 pub use fine_model::FineModelEditor;
 pub use fixture::{FixtureEditor, SupportType};
 pub use fixture_kinds::{FixtureChoice, FixtureKindEditor};
+pub use frame_picks::FramePicks;
 pub use gravity::GravityEditor;
 pub use joint::{GapEditor, JointEditor};
 pub use load::{LoadChoice, LoadEditor};
@@ -72,6 +79,7 @@ pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
 pub use move_part::MovePartEditor;
 pub use remote::RemoteEditor;
+pub use shell::ShellEditor;
 pub use split_line::SplitLineEditor;
 pub use split_point::SplitPointEditor;
 
@@ -132,6 +140,12 @@ pub enum Editor {
     Connector(Box<ConnectorEditor>),
     /// A fine model: its box, mesh and limit (see [`fine_model`]).
     FineModel(Box<FineModelEditor>),
+    /// A shell: its faces and thicknesses (see [`shell`]).
+    Shell(Box<ShellEditor>),
+    /// A frame of beams (see [`beam`]).
+    Beams(Box<BeamEditor>),
+    /// A cross-section of beams (see [`cross_section_editor`]).
+    CrossSection(Box<CrossSectionEditor>),
 }
 
 impl Editor {
@@ -158,6 +172,9 @@ impl Editor {
             Self::Gap(_) => "Gap that counts as touching",
             Self::Connector(e) => e.which.title(),
             Self::FineModel(_) => "Fine model",
+            Self::Shell(_) => "Shell",
+            Self::Beams(_) => "Beams",
+            Self::CrossSection(_) => "Cross-section",
         }
     }
 
@@ -176,6 +193,8 @@ impl Editor {
             Self::FaceGroup(e) => Some(&e.faces),
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
+            Self::Shell(e) => Some(&e.faces),
+            Self::Beams(_) | Self::CrossSection(_) => None,
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
             Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
             Self::FineModel(_) => None,
@@ -195,6 +214,8 @@ impl Editor {
             Self::FaceGroup(e) => Some(&mut e.faces),
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
+            Self::Shell(e) => Some(&mut e.faces),
+            Self::Beams(_) | Self::CrossSection(_) => None,
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
             Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
             Self::FineModel(_) => None,
@@ -208,6 +229,8 @@ impl Editor {
             Self::Fixture(e) => e.picks_edges().then_some(&e.edges),
             Self::FixtureKind(e) => e.picks_edges().then_some(&e.edges),
             Self::Centrifugal(e) => e.picks_edges().then_some(&e.edges),
+            Self::Load(e) => e.on_shell.then_some(&e.edges),
+            Self::LoadKind(e) => e.picks_edges().then_some(&e.edges),
             _ => None,
         }
     }
@@ -217,6 +240,8 @@ impl Editor {
             Self::Fixture(e) => e.picks_edges().then_some(&mut e.edges),
             Self::FixtureKind(e) => e.picks_edges().then_some(&mut e.edges),
             Self::Centrifugal(e) => e.picks_edges().then_some(&mut e.edges),
+            Self::Load(e) => e.on_shell.then_some(&mut e.edges),
+            Self::LoadKind(e) => e.picks_edges().then_some(&mut e.edges),
             _ => None,
         }
     }
@@ -228,8 +253,48 @@ impl Editor {
             Self::Fixture(e) => e.edges_note = note,
             Self::FixtureKind(e) => e.edges_note = note,
             Self::Centrifugal(e) => e.edges_note = note,
+            Self::Load(e) => e.edges_note = note,
+            Self::LoadKind(e) => e.edges_note = note,
             _ => {}
         }
+    }
+
+    /// The picked beams and points, for the editors that can act on beams.
+    pub fn frame_picks(&self) -> Option<&FramePicks> {
+        match self {
+            Self::Fixture(e) if e.support == SupportType::Fixed => Some(&e.frame),
+            Self::FixtureKind(e) if e.choice == FixtureChoice::Displacement => Some(&e.frame),
+            Self::Load(e) => Some(&e.frame),
+            Self::LoadKind(e) if e.choice == LoadKindChoice::Torque => Some(&e.frame),
+            _ => None,
+        }
+    }
+
+    /// A click on a beam or a point. `None` when the editor takes neither.
+    pub fn frame_clicked(&mut self, frame: FrameId, face: FaceId) -> Option<Result<(), String>> {
+        self.frame_picks()?;
+        let picks = match self {
+            Self::Fixture(e) => &mut e.frame,
+            Self::FixtureKind(e) => &mut e.frame,
+            Self::Load(e) => &mut e.frame,
+            Self::LoadKind(e) => &mut e.frame,
+            _ => return None,
+        };
+        let out = picks.click(frame, face);
+        // A beam has no round face for a torque's axis.
+        if let Self::LoadKind(e) = self
+            && !e.frame.is_empty()
+            && e.axis == load_kinds::TorqueAxis::FromFace
+        {
+            e.axis = load_kinds::TorqueAxis::Z;
+        }
+        // Beams and points have no face to push on: a force gets a direction.
+        if let Self::Load(e) = self
+            && !e.frame.is_empty()
+        {
+            e.direction = load::Direction::Components;
+        }
+        Some(out)
     }
 
     /// The part whose faces can be picked (the study's part when the editor opened).
@@ -251,6 +316,8 @@ impl Editor {
             Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
             Self::Joint(_) | Self::Gap(_) | Self::Connector(_) | Self::FineModel(_) => None,
+            Self::Shell(e) => Some(e.part),
+            Self::Beams(_) | Self::CrossSection(_) => None,
         }
     }
 
@@ -303,6 +370,9 @@ impl Editor {
             Self::Gap(e) => e.verdict(project),
             Self::Connector(e) => e.verdict(project),
             Self::FineModel(e) => e.verdict(project),
+            Self::Shell(e) => e.verdict(project),
+            Self::Beams(e) => e.verdict(project),
+            Self::CrossSection(e) => e.verdict(project),
         }
     }
 
@@ -336,6 +406,9 @@ impl Editor {
         }
         // Joints and connectors name their study and give all their commands.
         match self {
+            Self::Shell(e) => return e.commands(project),
+            Self::Beams(e) => return e.commands(project),
+            Self::CrossSection(e) => return e.commands(project),
             Self::Joint(e) => return e.commands(project),
             Self::Gap(e) => return e.commands(project),
             Self::Connector(e) => return e.commands(project),
@@ -352,8 +425,11 @@ impl Editor {
     }
 
     /// The name of the undo step when OK makes more than one command.
-    fn description(&self) -> String {
+    fn description(&self, project: &Project) -> String {
         match self {
+            Self::Shell(e) => e.description(project),
+            Self::Beams(e) => e.description(),
+            Self::CrossSection(e) => e.description(),
             Self::FaceGroup(e) => e.description(),
             Self::Edge(e) => e.description(),
             Self::CoordSystem(e) => e.description(),
@@ -394,6 +470,17 @@ impl Editor {
             Self::Gap(e) => joint::draw_gap(e, project, ui, verdict),
             Self::Connector(e) => connector::draw(e, project, ui, mode, verdict),
             Self::FineModel(e) => fine_model::draw(e, project, ui, mode, verdict),
+            Self::Shell(e) => {
+                let mut solid_again = false;
+                let click = shell::draw(e, project, ui, mode, verdict, &mut solid_again);
+                if solid_again {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(solid_again_id(), e.part));
+                }
+                click
+            }
+            Self::Beams(e) => beam::draw(e, project, ui, mode, verdict),
+            Self::CrossSection(e) => cross_section_editor::draw(e, project, ui, verdict),
         }
     }
 }
@@ -547,6 +634,8 @@ pub enum HelpArea {
     TwoD,
     /// The Move part editor: the Parts page.
     Part,
+    /// The shell, beam and cross-section editors: the Shells and beams page.
+    Shells,
     /// The joint and gap editors: the Joints page.
     Joint,
     /// The connector editor: the Connectors page.
@@ -567,6 +656,7 @@ impl HelpArea {
             Self::Material => ids::EDITOR_OK_MATERIAL,
             Self::TwoD => ids::EDITOR_OK_TWO_D,
             Self::Part => ids::EDITOR_OK_PART,
+            Self::Shells => ids::EDITOR_OK_SHELLS,
             Self::Joint => ids::EDITOR_OK_JOINT,
             Self::Connector => ids::EDITOR_OK_CONNECTOR,
             Self::FineModel => ids::EDITOR_OK_FINE_MODEL,
@@ -683,7 +773,27 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     if study_parts.is_empty() {
         study_parts.extend(study_part);
     }
+    let frames: Vec<FrameId> = crate::thin_scene::frames(app)
+        .iter()
+        .map(|f| f.id)
+        .collect();
+    study_parts.extend(frames.iter().map(|f| crate::thin_scene::frame_part(*f)));
+    app.view.point_clicks = matches!(app.setup.editor, Some(Editor::Beams(_)));
     for event in app.view.take_events() {
+        if let ViewEvent::PointClick { origin, dir, hit } = &event {
+            if let Some(Editor::Beams(e)) = app.setup.editor.as_mut() {
+                let own = crate::thin_scene::frame_part(e.draft.id);
+                let hit = hit.filter(|(part, _)| *part == own).map(|(_, face)| face);
+                let unit = app
+                    .doc
+                    .project()
+                    .display_units
+                    .from_display(simplesim_core::Quantity::Length, 1.0);
+                let step = if unit > 9.0 { unit / 10.0 } else { unit };
+                e.clicked(app.doc.project(), hit, (*origin, *dir), step);
+            }
+            continue;
+        }
         if let ViewEvent::MeasureClick { part, pick, hide } = &event {
             // The material direction editor picks edges and faces through the same overlay.
             if let Some(Editor::Direction(d)) = app.setup.editor.as_mut()
@@ -759,6 +869,23 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         if !study_parts.contains(&part) {
             continue;
         }
+        // A beam or a point of a frame.
+        if let Some(frame) = frames.iter().find(|f| f.0 == part.0).copied() {
+            if let Some(editor) = app.setup.editor.as_mut() {
+                match editor.frame_clicked(frame, face) {
+                    Some(Err(why)) => app.status_note = why,
+                    Some(Ok(())) => {}
+                    None => app.status_note = NOT_ON_BEAMS.into(),
+                }
+            } else if !hide {
+                if app.setup.idle_part != Some(part) {
+                    app.setup.idle_selection.clear();
+                    app.setup.idle_part = Some(part);
+                }
+                apply_face_click(&mut app.setup.idle_selection, face, add);
+            }
+            continue;
+        }
         // Joints and connectors take faces of several parts.
         let taken = match app.setup.editor.as_mut() {
             Some(Editor::Joint(j)) => Some(j.face_clicked(part, face)),
@@ -830,9 +957,34 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     direction_frame(app, ctx);
     coord_system_frame(app, ctx);
     splits::frame(app, ctx);
+    mark_on_shell(app);
     part_edges::frame(app, ctx);
+    if let Some(Editor::Shell(e)) = app.setup.editor.as_mut() {
+        e.measure(app.doc.project(), Some(ctx));
+    }
+    if matches!(app.setup.editor, Some(Editor::Beams(_))) {
+        beam::repaint(ctx);
+    }
     preview::update(app);
 }
+
+/// Tells the load editors whether their part is a shell, whose edges can carry loads.
+fn mark_on_shell(app: &mut SimpleSimApp) {
+    let project = app.doc.project();
+    match app.setup.editor.as_mut() {
+        Some(Editor::Load(e)) => {
+            e.on_shell = e.part.is_some_and(|p| project.is_shell(p));
+        }
+        Some(Editor::LoadKind(e)) => {
+            e.on_shell = e.part.is_some_and(|p| project.is_shell(p));
+        }
+        _ => {}
+    }
+}
+
+/// Why a beam is not taken.
+pub const NOT_ON_BEAMS: &str =
+    "This cannot be put on beams. Use Fixed, Prescribed displacement, Force or Torque.";
 
 /// Why a click on another part's face is not taken.
 pub const OTHER_PART: &str =
@@ -859,6 +1011,31 @@ fn parts_frame(app: &mut SimpleSimApp) {
         m.update_preview(app.doc.project(), app.parts.get(m.part));
     }
     mark_picks(app);
+    mark_frames(app);
+}
+
+/// Marks the picked beams and points in the drawing of their frame.
+fn mark_frames(app: &mut SimpleSimApp) {
+    let marked: Vec<(FrameId, FaceId)> = match app.setup.editor.as_ref() {
+        Some(Editor::Beams(e)) => (e.picked.iter().map(|b| FaceId(b.0)))
+            .chain(e.last.map(crate::view3d::thin::point_face))
+            .map(|f| (e.draft.id, f))
+            .collect(),
+        Some(e) => e.frame_picks().map_or_else(Vec::new, |p| {
+            let beams = p.beams.iter().map(|b| FaceId(b.0));
+            let points = p.points.iter().map(|x| crate::view3d::thin::point_face(*x));
+            beams
+                .chain(points)
+                .filter_map(|f| Some((p.frame?, f)))
+                .collect()
+        }),
+        None => Vec::new(),
+    };
+    for (frame, face) in marked {
+        app.view
+            .extra_selected
+            .insert((crate::thin_scene::frame_part(frame), face));
+    }
 }
 
 /// The faces and round edges marked for the joint and connector editors.
@@ -931,6 +1108,67 @@ pub(crate) fn show_editor(app: &mut SimpleSimApp, editor: Editor) {
 /// The active study, when it is a 3D one.
 fn solid_study(app: &SimpleSimApp) -> Option<&Study> {
     app.doc.active_study().filter(|s| !s.dimension.is_2d())
+}
+
+/// Why beams cannot be drawn in a 2D study.
+pub const BEAMS_NOT_IN_2D: &str =
+    "Beams work in 3D studies only. Choose a 3D study, or start one with New study.";
+
+/// Opens the Beams editor on `frame`, or for new beams. A project without a study gets one
+/// first (its own undo step).
+pub fn open_beams(app: &mut SimpleSimApp, frame: Option<FrameId>) {
+    if app.doc.active_study().is_some_and(|s| s.dimension.is_2d()) {
+        app.status_note = BEAMS_NOT_IN_2D.into();
+        return;
+    }
+    if app.doc.active_study().is_none() {
+        let made = app.doc.apply(Command::NewStudy {
+            name: "Study 1".into(),
+            dimension: simplesim_core::Dimension::Solid3d,
+            part: None,
+            section: None,
+        });
+        match made {
+            Ok(outcome) => {
+                if let Some(id) = outcome.created.first() {
+                    app.doc.set_active_study(simplesim_core::StudyId(*id));
+                }
+            }
+            Err(e) => {
+                app.error = Some(e.to_string());
+                return;
+            }
+        }
+    }
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    let project = app.doc.project();
+    let editor = match frame {
+        Some(id) => BeamEditor::edit(project, study, id),
+        None => Some(BeamEditor::new(project, study)),
+    };
+    let Some(editor) = editor else {
+        return;
+    };
+    // With nothing to see, look at the space round the origin.
+    if study.parts().is_empty() && study.frames().is_empty() {
+        app.view.camera.fit(glam::Vec3::splat(100.0), 400.0, 1.4);
+        app.view.fit_done();
+    }
+    show_editor(app, Editor::Beams(Box::new(editor)));
+}
+
+/// Opens the editor of a cross-section (`None`: a new one).
+pub fn open_cross_section(app: &mut SimpleSimApp, id: Option<simplesim_core::CrossSectionId>) {
+    let project = app.doc.project();
+    let editor = match id {
+        Some(id) => CrossSectionEditor::edit(project, id),
+        None => Some(CrossSectionEditor::new(project)),
+    };
+    if let Some(editor) = editor {
+        show_editor(app, Editor::CrossSection(Box::new(editor)));
+    }
 }
 
 /// Opens the editor for a new joint.
@@ -1066,6 +1304,8 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         Action::AddGravity => open(app, |p, s| Editor::Gravity(GravityEditor::new(p, s))),
         Action::Mesh => open_mesh(app),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
+        Action::Shell => shell::open_for_selection(app),
+        Action::Beams => open_beams(app, None),
         _ => return false,
     }
     true
@@ -1217,7 +1457,19 @@ fn start_import(app: &mut SimpleSimApp) {
 /// Adds a finished CAD read to the project and frames the new part.
 fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
     match done.result {
-        Ok(mut bodies) => {
+        // Surfaces and lines: the window says what was found and asks for a thickness.
+        Ok(cad) if cad.surfaces.is_some() || cad.lines.is_some() => {
+            app.setup.close_editor();
+            crate::measure::close(app);
+            app.setup.choose_bodies = Some(crate::import_window::BodiesChoice::of_file(
+                done.file_name,
+                done.bytes,
+                cad,
+            ));
+            app.view.zoom_to_fit();
+        }
+        Ok(cad) => {
+            let mut bodies = cad.bodies;
             let file_name = done.file_name.clone();
             // A file with one body opens directly; more open the "Import parts" window.
             let one = match bodies.len() {
@@ -1276,6 +1528,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (_, Editor::Gap(e)) => e.verdict(app.doc.project()),
         (_, Editor::Connector(e)) => e.verdict(app.doc.project()),
         (_, Editor::FineModel(e)) => e.verdict(app.doc.project()),
+        (_, Editor::Shell(e)) => e.verdict(app.doc.project()),
+        (_, Editor::Beams(e)) => e.verdict(app.doc.project()),
+        (_, Editor::CrossSection(e)) => e.verdict(app.doc.project()),
         (Some(study), _) => editor.verdict(app.doc.project(), study),
         (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
@@ -1291,17 +1546,37 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         crate::fine::panel::editor_items(app, e, ui);
     }
     let request = splits::take_request(ui.ctx());
+    let again = ui.ctx().data_mut(|d| {
+        let part = d.get_temp::<PartId>(solid_again_id());
+        d.remove::<PartId>(solid_again_id());
+        part
+    });
+    if let Some(part) = again {
+        apply_and_report(app, Command::SetPartSolid { part });
+        return;
+    }
+    // A new cross-section from the Beams editor: it waits behind the section editor.
+    if let Editor::Beams(e) = &mut editor
+        && e.request.take() == Some(beam::Request::NewSection)
+    {
+        let section = Box::new(CrossSectionEditor::new(app.doc.project()));
+        app.setup.suspended = Some(Box::new(editor));
+        app.setup.editor = Some(Editor::CrossSection(section));
+        return;
+    }
+    let behind_section = matches!(editor, Editor::CrossSection(_));
     match click {
         Click::None => match request {
             Some(request) => splits::start_from_editor(app, editor, request),
             None => app.setup.editor = Some(editor),
         },
+        Click::Cancel if behind_section => back_to_beams(app, None),
         Click::Cancel => splits::resume(app, None),
         Click::Ok => {
             let commands = editor.commands(app.doc.project(), app.doc.active_study());
             match commands {
                 Ok(commands) => {
-                    let description = editor.description();
+                    let description = editor.description(app.doc.project());
                     // For a load or fixture editor that waits behind a split editor.
                     let applied = app
                         .setup
@@ -1315,7 +1590,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                                 app.status_note
                                     .push_str(". Press Run beside it in the work tree");
                             }
-                            splits::resume(app, applied);
+                            if behind_section {
+                                let made = app.doc.project().cross_sections.last().map(|s| s.id);
+                                back_to_beams(app, made);
+                            } else {
+                                splits::resume(app, applied);
+                            }
                         }
                         Err(message) => {
                             app.error = Some(message);
@@ -1327,6 +1607,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         }
     }
+}
+
+/// Where the Shell editor leaves "Calculate as a solid again" for [`show`].
+fn solid_again_id() -> egui::Id {
+    egui::Id::unique("shell_solid_again")
+}
+
+/// Back to the Beams editor that waited for a cross-section; `made` is the new one.
+fn back_to_beams(app: &mut SimpleSimApp, made: Option<simplesim_core::CrossSectionId>) {
+    let Some(mut editor) = app.setup.suspended.take() else {
+        return;
+    };
+    if let Editor::Beams(e) = editor.as_mut()
+        && made.is_some()
+    {
+        e.section = made;
+    }
+    app.setup.editor = Some(*editor);
 }
 
 /// Applies the commands of one OK: nothing, one command, or several as one undo step

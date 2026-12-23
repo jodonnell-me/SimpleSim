@@ -154,6 +154,12 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
                 } else {
                     draw_row(app, ui, row, dark);
                 }
+                if row.title == "Part" {
+                    crate::layout::thin_tree::shell_line(app, ui);
+                }
+                if row.title == "Part" || row.title == parts_tree::FOLDER {
+                    crate::layout::thin_tree::draw(app, ui);
+                }
                 if row.title == "Results" {
                     crate::fine::tree::draw(app, ui);
                 }
@@ -198,6 +204,9 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 editors::open_coord_system(app);
             }
             if row.title == "Part" {
+                if let Some(part) = app.doc.active_study().and_then(|s| s.part) {
+                    crate::layout::thin_tree::shell_menu(app, ui, part);
+                }
                 parts_tree::part_row_menu(app, ui);
                 crate::reimport::part_menu(app, ui);
                 editors::splits::part_menu(app, ui);

@@ -115,6 +115,25 @@ fn read_new_file(
     bytes: Vec<u8>,
 ) -> Result<Answer, String> {
     let failed = |e| import::import_message(&file_name, &e);
+    // A part from a file with surfaces is replaced by the new file's surfaces.
+    let surfaces = project.part(part).and_then(|p| p.shell.as_ref());
+    if surfaces.is_some_and(|s| s.source == simplesim_core::ShellSource::SurfaceFile) {
+        let cad = simplesim_mesh::read_cad(&file_name, &bytes).map_err(failed)?;
+        let Some(found) = cad.surfaces else {
+            return Err(format!(
+                "Could not use '{file_name}'. It has no surfaces, and the part is calculated as \
+                 a shell of surfaces."
+            ));
+        };
+        return Ok(Answer::One(Box::new(Read {
+            file_name,
+            bytes,
+            faces: found.part.faces,
+            edges: found.part.edges,
+            display: found.part.display,
+            sections: SectionUpdates::default(),
+        })));
+    }
     let mut bodies = read_bodies(&file_name, &bytes).map_err(failed)?;
     // A part of a file with several bodies, or a new file with several: match the bodies.
     let assembly = bodies.len() > 1
@@ -150,6 +169,13 @@ pub struct ReimportState {
     pub pending: Option<Pending>,
     /// A read assembly file waiting for the user's choices (see [`crate::replace_window`]).
     pub bodies: Option<BodiesUpdate>,
+    /// The same for beams drawn from CAD lines.
+    pub frames: crate::reimport_frame::FrameReimport,
+}
+
+/// The menu entry for beams drawn from CAD lines.
+pub fn frame_entry(app: &mut SimpleSimApp, ui: &mut Ui, frame: simplesim_core::FrameId) {
+    crate::reimport_frame::frame_entry(app, ui, frame);
 }
 
 /// The right-click menu of the work tree's Part row.
@@ -262,6 +288,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
     dialog(app, ctx);
     crate::replace_window::show(app, ctx);
+    crate::reimport_frame::frame(app, ctx);
 }
 
 /// The re-import report with Replace and Cancel.

@@ -20,6 +20,7 @@ use simplesim_core::{
 };
 
 use super::edges::{edge_target_choice, edge_target_of};
+use super::frame_picks::{FramePicks, NOT_WITH_FACES};
 use super::plane_axes;
 use super::{Click, HelpArea, Verdict, fixture_names, header, input_text, next_name, value_of};
 use super::{face_group, part_edges};
@@ -295,6 +296,8 @@ pub struct FixtureKindEditor {
     pub edges: BTreeSet<PartEdgeId>,
     /// "Reading the part's edges…" or why they cannot be picked, set each frame.
     pub edges_note: Option<String>,
+    /// The picked beams or points (a prescribed displacement).
+    pub frame: FramePicks,
 }
 
 impl FixtureKindEditor {
@@ -312,6 +315,7 @@ impl FixtureKindEditor {
             spring: SpringFields::default(),
             edges: BTreeSet::new(),
             edges_note: None,
+            frame: FramePicks::default(),
         }
     }
 
@@ -328,12 +332,17 @@ impl FixtureKindEditor {
             Target::PartEdges { part, .. } if choice == FixtureChoice::Displacement => {
                 (*part, BTreeSet::new(), None)
             }
+            Target::Beams { .. } | Target::BeamPoints { .. }
+                if choice == FixtureChoice::Displacement =>
+            {
+                (PartId(0), BTreeSet::new(), None)
+            }
             _ => return None,
         };
         let units = project.display_units;
         let mut editor = Self {
             edit: Some(fixture.id),
-            part: Some(part),
+            part: project.part(part).map(|_| part),
             choice,
             name: fixture.name.clone(),
             faces,
@@ -342,6 +351,7 @@ impl FixtureKindEditor {
             spring: SpringFields::default(),
             edges: part_edges::edges_of(&fixture.target),
             edges_note: None,
+            frame: FramePicks::of(&fixture.target),
         };
         match &fixture.kind {
             FixtureKind::Displacement { x, y, z, system } => {
@@ -372,11 +382,20 @@ impl FixtureKindEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = if self.picks_edges() {
-            part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+        let on_beams = self.frame.target().filter(|_| self.picks_edges());
+        let part = self.part;
+        let target = if let Some(target) = on_beams {
+            if !self.faces.is_empty() || self.group.is_some() || !self.edges.is_empty() {
+                return Err(NOT_WITH_FACES.into());
+            }
+            target
         } else {
-            face_group::target_of(project, part, &self.faces, self.group)?
+            let part = part.ok_or_else(|| "Import a part first.".to_owned())?;
+            if self.picks_edges() {
+                part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+            } else {
+                face_group::target_of(project, part, &self.faces, self.group)?
+            }
         };
         let name = self.name.trim();
         if name.is_empty() {
@@ -385,7 +404,9 @@ impl FixtureKindEditor {
         let units = project.display_units;
         let kind = match self.choice {
             FixtureChoice::Hinge => {
-                let faces = target_faces(project, part, &self.faces, self.group);
+                let faces = part.map_or_else(Vec::new, |p| {
+                    target_faces(project, p, &self.faces, self.group)
+                });
                 if let Some(problem) = round_problem(&faces) {
                     return Err(problem);
                 }
@@ -475,15 +496,19 @@ pub fn draw(
             draw_spring(ui, &mut editor.spring, units, Some(area), true);
         }
     }
-    face_group::target_choice(
-        project,
-        editor.part,
-        &mut editor.faces,
-        &mut editor.group,
-        ui,
-    );
+    if editor.part.is_some() || project.frames.is_empty() {
+        face_group::target_choice(
+            project,
+            editor.part,
+            &mut editor.faces,
+            &mut editor.group,
+            ui,
+        );
+    }
     if editor.picks_edges() {
         part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
+        super::frame_picks::hint(project, ui);
+        editor.frame.draw(project, ui);
     }
     click
 }

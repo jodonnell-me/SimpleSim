@@ -18,6 +18,7 @@ fn the_page_ids_are_the_ones_the_tooltips_use() {
             "import-part",
             "parts",
             "joints",
+            "shells-and-beams",
             "connectors",
             "new-study",
             "material",

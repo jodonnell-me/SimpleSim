@@ -310,7 +310,10 @@ impl CentrifugalEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+        // The whole model turns or falls: beams alone need no part (an id that no part
+        // has then stands for "no faces").
+        let beams = (!study.frames().is_empty()).then_some(PartId(0));
+        let part = (self.part.or(beams)).ok_or_else(|| "Import a part first.".to_owned())?;
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the load a name.".into());

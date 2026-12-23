@@ -36,6 +36,10 @@ pub enum Action {
     AddBearing,
     /// Add a remote load / mass (3D).
     AddRemote,
+    /// Make or change a shell from faces of a thin part (3D).
+    Shell,
+    /// Draw beams (3D).
+    Beams,
     /// Create the mesh.
     Mesh,
     /// Make or change a face group.
@@ -107,6 +111,8 @@ impl Action {
             Self::AddCentrifugal => "Centrifugal load",
             Self::AddCylindrical => "Cylindrical fixture",
             Self::AddGravity => "Gravity",
+            Self::Shell => "Shell",
+            Self::Beams => "Beams",
             Self::Mesh => "Mesh",
             Self::FaceGroup => "Face group",
             Self::NewStudy3d => "New 3D study",

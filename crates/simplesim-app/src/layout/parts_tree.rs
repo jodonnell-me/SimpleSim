@@ -62,6 +62,13 @@ fn part_row(app: &mut SimpleSimApp, ui: &mut Ui, id: PartId) {
         Some((m, _)) => format!("{} (study)", m.name),
         None => "no material".to_string(),
     };
+    let material = match &part.shell {
+        Some(shell) => format!(
+            "{} · {material}",
+            crate::layout::thin_tree::shell_text(project, shell)
+        ),
+        None => material,
+    };
     let hidden = app.view.parts_view.hidden.contains(&id);
     let lit = app.view.lit_part == Some(id);
     ui.horizontal(|ui| {
@@ -174,6 +181,7 @@ pub fn menu(app: &mut SimpleSimApp, ui: &mut Ui, id: PartId) {
         }
         ui.separator();
     }
+    crate::layout::thin_tree::shell_menu(app, ui, id);
     if ui.button("Move part…").clicked() {
         ui.close();
         crate::editors::open_move_part(app, id);

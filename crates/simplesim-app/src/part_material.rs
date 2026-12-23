@@ -87,3 +87,31 @@ pub fn assign_in_app(app: &mut SimpleSimApp, part: PartId, material: Option<&Mat
         Err(e) => app.error = Some(e.to_string()),
     }
 }
+
+/// Gives one frame of beams of `study` the material, or (`None`) the study's again, as one
+/// undo step. Returns the line for the status bar.
+pub fn assign_frame(
+    doc: &mut Document,
+    study: StudyId,
+    frame: simplesim_core::FrameId,
+    material: Option<&Material>,
+) -> Result<String, CommandError> {
+    let name = (doc.project().frame(frame)).map_or_else(String::new, |f| f.name.clone());
+    let text = match material {
+        Some(m) => format!("Give '{name}' the material '{}'", m.name),
+        None => format!("Give '{name}' the study's material"),
+    };
+    doc.apply_group(text.clone(), |g| {
+        let id = match material {
+            Some(m) => Some(materials_tab::project_material(g, m)?.0),
+            None => None,
+        };
+        g.apply(Command::SetFrameMaterial {
+            study,
+            frame,
+            material: id,
+        })?;
+        Ok(())
+    })?;
+    Ok(text)
+}

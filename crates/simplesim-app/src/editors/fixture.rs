@@ -10,6 +10,7 @@ use simplesim_core::{
     Study, Target,
 };
 
+use super::frame_picks::{FramePicks, NOT_WITH_FACES};
 use super::{Click, HelpArea, Verdict, fixture_names, header, next_name};
 use super::{face_group, part_edges};
 
@@ -84,6 +85,8 @@ pub struct FixtureEditor {
     pub edges: BTreeSet<PartEdgeId>,
     /// "Reading the part's edges…" or why they cannot be picked, set each frame.
     pub edges_note: Option<String>,
+    /// The picked beams or points (a Fixed support).
+    pub frame: FramePicks,
 }
 
 impl FixtureEditor {
@@ -106,6 +109,7 @@ impl FixtureEditor {
             group: None,
             edges: BTreeSet::new(),
             edges_note: None,
+            frame: FramePicks::default(),
         }
     }
 
@@ -122,17 +126,21 @@ impl FixtureEditor {
             Target::PartEdges { part, .. } if support == SupportType::Fixed => {
                 (*part, BTreeSet::new(), None)
             }
+            Target::Beams { .. } | Target::BeamPoints { .. } if support == SupportType::Fixed => {
+                (PartId(0), BTreeSet::new(), None)
+            }
             _ => return None,
         };
         Some(Self {
             edit: Some(fixture.id),
-            part: Some(part),
+            part: project.part(part).map(|_| part),
             support,
             name: fixture.name.clone(),
             faces,
             group,
             edges: part_edges::edges_of(&fixture.target),
             edges_note: None,
+            frame: FramePicks::of(&fixture.target),
         })
     }
 
@@ -145,11 +153,19 @@ impl FixtureEditor {
     /// existing one. Refused (with the reason) until at least one face or edge is picked
     /// or a face group is chosen, and when faces and edges are both picked.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = if self.picks_edges() {
-            part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+        let on_beams = self.frame.target().filter(|_| self.picks_edges());
+        let target = if let Some(target) = on_beams {
+            if !self.faces.is_empty() || self.group.is_some() || !self.edges.is_empty() {
+                return Err(NOT_WITH_FACES.into());
+            }
+            target
         } else {
-            face_group::target_of(project, part, &self.faces, self.group)?
+            let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+            if self.picks_edges() {
+                part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+            } else {
+                face_group::target_of(project, part, &self.faces, self.group)?
+            }
         };
         let name = self.name.trim();
         if name.is_empty() {
@@ -188,15 +204,19 @@ pub fn draw(
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut editor.name).desired_width(160.0));
     });
-    face_group::target_choice(
-        project,
-        editor.part,
-        &mut editor.faces,
-        &mut editor.group,
-        ui,
-    );
+    if editor.part.is_some() || project.frames.is_empty() {
+        face_group::target_choice(
+            project,
+            editor.part,
+            &mut editor.faces,
+            &mut editor.group,
+            ui,
+        );
+    }
     if editor.picks_edges() {
         part_edges::draw_picked(ui, &mut editor.edges, editor.edges_note.as_deref());
+        super::frame_picks::hint(project, ui);
+        editor.frame.draw(project, ui);
     }
     click
 }

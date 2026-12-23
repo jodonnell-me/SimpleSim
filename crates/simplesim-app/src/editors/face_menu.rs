@@ -61,6 +61,48 @@ pub fn add_here(editor: &mut Option<Editor>, face: FaceId, want: Here) -> Result
     Ok(true)
 }
 
+/// The entries for a beam or a point of a frame.
+fn beam_contents(
+    app: &mut SimpleSimApp,
+    ui: &mut Ui,
+    frame: simplesim_core::FrameId,
+    face: FaceId,
+) {
+    let point = crate::view3d::thin::face_point(face);
+    let title = match point {
+        Some(p) => format!("Point {}", p.0),
+        None => format!("Beam {}", face.0),
+    };
+    ui.label(RichText::new(title).weak());
+    ui.separator();
+    let open = app.setup.editor.is_some();
+    let fixture = ui.add_enabled(!open, Button::new("Add fixture here"));
+    if fixture.clicked() {
+        ui.close();
+        super::open(app, |p, s| Editor::Fixture(FixtureEditor::new(p, s)));
+        pick(app, frame, face);
+    }
+    let load = ui.add_enabled(!open, Button::new("Add load here"));
+    if load.clicked() {
+        ui.close();
+        super::open(app, |p, s| {
+            Editor::Load(LoadEditor::new(p, s, LoadChoice::Force))
+        });
+        pick(app, frame, face);
+    }
+    if point.is_none() && !open {
+        ui.separator();
+        crate::layout::thin_tree::beam_menu(app, ui, frame, face.0);
+    }
+}
+
+fn pick(app: &mut SimpleSimApp, frame: simplesim_core::FrameId, face: FaceId) {
+    if let Some(editor) = app.setup.editor.as_mut() {
+        // A new editor has nothing picked, so nothing can stand in the way.
+        let _ = editor.frame_clicked(frame, face);
+    }
+}
+
 /// The menu's entries for the face in `ViewState::menu_face`. Called from the viewport's
 /// context menu; does nothing when no face is set.
 pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -68,6 +110,14 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.close();
         return;
     };
+    // Beams and their points have entries of their own.
+    if let Some(part) = app.view.menu_part
+        && let Some(frame) = app.doc.project().frame(simplesim_core::FrameId(part.0))
+    {
+        let frame = frame.id;
+        beam_contents(app, ui, frame, face);
+        return;
+    }
     let (kind, groups) = face_info(app, face);
     ui.label(RichText::new(face_label(face, kind)).weak());
     ui.separator();
@@ -120,6 +170,31 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         crate::measure::handle_action(app, Action::Measure);
         if let Some(part) = part {
             crate::measure::choose_part(app, part);
+        }
+    }
+
+    let part = (app.view.menu_part).or_else(|| app.doc.active_study().and_then(|s| s.part));
+    if let Some(part) = part
+        && app.doc.active_study().is_some_and(|s| !s.dimension.is_2d())
+    {
+        let free = match app.setup.editor {
+            Some(_) => Err("Finish or cancel the open editor first".to_owned()),
+            None => Ok(()),
+        };
+        if app.doc.project().is_shell(part) {
+            if free.is_ok() {
+                crate::layout::thin_tree::shell_menu(app, ui, part);
+            }
+        } else {
+            let entry = ui.add_enabled(free.is_ok(), Button::new("Make a shell from this face"));
+            let entry = match free {
+                Ok(()) => entry,
+                Err(why) => entry.on_disabled_hover_text(why),
+            };
+            if entry.clicked() {
+                ui.close();
+                super::shell::open(app, part, Some(face));
+            }
         }
     }
 

@@ -24,6 +24,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("import-part", "Import part"),
     ("parts", "Parts"),
     ("joints", "Joints"),
+    ("shells-and-beams", "Shells and beams"),
     ("connectors", "Connectors"),
     ("new-study", "New study"),
     ("material", "Material"),
@@ -62,6 +63,10 @@ const SOURCES: &[(&str, &str)] = &[
     ("import-part", include_str!("../../help/import-part.md")),
     ("parts", include_str!("../../help/parts.md")),
     ("joints", include_str!("../../help/joints.md")),
+    (
+        "shells-and-beams",
+        include_str!("../../help/shells-and-beams.md"),
+    ),
     ("connectors", include_str!("../../help/connectors.md")),
     ("new-study", include_str!("../../help/new-study.md")),
     ("material", include_str!("../../help/material.md")),

@@ -229,8 +229,9 @@ fn check_stress(mesh: &FeMesh, stress: &[[f64; 6]]) -> Result<(), SolveError> {
 /// The highest and lowest numbers of both runs in the area.
 ///
 /// The full run is read at its own nodes in the piece and at every node of the fine mesh, with
-/// its own shape functions (so its value can be a little above the highest one at a node of
-/// its mesh). Nodes of the fine mesh that lie beyond the flat sides of the full run's mesh
+/// its own shape functions. Quadratic shape functions can go past the values at an element's
+/// nodes, which no plot shows, so a reading counts at most as much as the worst node of its
+/// element (highest stress and displacement, lowest factor of safety). Nodes of the fine mesh that lie beyond the flat sides of the full run's mesh
 /// have no value there and are left to its own nodes.
 ///
 /// The lowest factor of safety is searched over the same places for every criterion on its own
@@ -281,10 +282,14 @@ pub fn area_numbers(
         if let Some(at) = &found {
             let tensor = reader.value(at, full.stress);
             let s = von_mises(&tensor);
-            raise(&mut stress.full, s, *p, Some(n));
-            safety_full.read(&tensor, s, strengths, *p, Some(n));
+            let own = reader.nodes(at.element);
+            let highest = |f: &dyn Fn(usize) -> f64| own.iter().map(|&i| f(i)).fold(0.0, f64::max);
+            let most = highest(&|i| von_mises(&full.stress[i]));
+            raise(&mut stress.full, s.min(most), *p, Some(n));
+            safety_full.read_in_element(&tensor, own, full.stress, strengths, *p, n);
             let u = length(&reader.value(at, full.displacement));
-            raise(&mut moved.full, u, *p, Some(n));
+            let most = highest(&|i| length(&full.displacement[i]));
+            raise(&mut moved.full, u.min(most), *p, Some(n));
         }
         element_size.push(found.map(|at| mean_edge(full.mesh, at.element)));
     }
@@ -389,6 +394,42 @@ impl Lowest {
                     value,
                     position,
                     node,
+                });
+            }
+        }
+    }
+
+    /// Reads a value interpolated in an element with the nodes `own`: never lower than the
+    /// lowest value at those nodes (`field`: the stress at every node of the mesh).
+    fn read_in_element(
+        &mut self,
+        stress: &[f64; 6],
+        own: &[usize],
+        field: &[[f64; 6]],
+        strengths: &Strengths,
+        position: Point,
+        node: usize,
+    ) {
+        let factor = |criterion: FosCriterion, s: &[f64; 6]| {
+            criterion.factor_of_safety_from(principal_stresses(s), von_mises(s), strengths)
+        };
+        for (criterion, best) in FosCriterion::ALL.into_iter().zip(&mut self.0) {
+            let lower = |v: f64| best.is_none_or(|b| v < b.value);
+            let Ok(read) = factor(criterion, stress) else {
+                continue;
+            };
+            if !lower(read) {
+                continue;
+            }
+            let least = (own.iter())
+                .filter_map(|&i| factor(criterion, &field[i]).ok())
+                .fold(f64::INFINITY, f64::min);
+            let value = read.max(least);
+            if lower(value) {
+                *best = Some(AtPlace {
+                    value,
+                    position,
+                    node: Some(node),
                 });
             }
         }

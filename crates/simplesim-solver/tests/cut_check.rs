@@ -446,6 +446,28 @@ fn each_criterion_says_where_its_lowest_value_is_seen_from_the_cut() {
     assert_eq!(row(FosCriterion::MaxNormal).lowest_is, NearCut::Away);
 }
 
+/// Between the nodes of a quadratic element the curve can go past every node value: here the
+/// stress is 100 MPa at the nodes with x = 5 and 10 and 0 elsewhere, so along an edge from
+/// x = 0 to 10 it is 100 (3 t - 2 t²), at most 112.5 at t = 3/4. No plot shows that, so the
+/// table says 100 MPa, as the highest node of the full run; yield 250 MPa gives 2.5.
+#[test]
+fn a_reading_never_goes_past_the_nodes_of_its_element() {
+    let coarse = box_mesh([20.0, 10.0, 10.0], [2, 1, 1], true, 0.0);
+    let piece = Piece::new(
+        box_mesh([10.0, 10.0, 10.0], [8, 8, 8], true, 0.0),
+        &[(X1, BoxSide::XHigh)],
+    );
+    let at = |p: Point| if p[0] > 1.0 && p[0] < 11.0 { 1.0 } else { 0.0 };
+    let whole = fields(&coarse, |p| [at(p), 0.0, 0.0], |p| 100.0 * at(p));
+    let fine = fields(&piece.mesh, |_| [0.0; 3], |_| 90.0);
+    let full = full_run(&coarse, &whole);
+    let n = area_numbers(&full, &piece.get(), &fine, &yield_only(250.0)).unwrap();
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} not {want}");
+    near(n.highest_stress.full.unwrap().value, 100.0);
+    near(n.largest_displacement.full.unwrap().value, 1.0);
+    near(safety(&n, FosCriterion::VonMises).full.unwrap().value, 2.5);
+}
+
 /// A high stress in material that only touches a side of the box is not in the area: here the
 /// piece is a corner of the bar whose box is said to reach over all of its end.
 #[test]

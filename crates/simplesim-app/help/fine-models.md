@@ -10,7 +10,7 @@ Click **Look closer here** under **Hot spots** or in the right-click menu of a f
 
 The fine area shows in colour and the rest of the part in see-through grey. **Full part** shows the run of the full study that moved the cut faces. For a draft study this is not the study's result. Click **Results** in the work tree to go back to the study.
 
-The **table** compares highest stress, lowest factor of safety and largest displacement in the area. Its full-run stress can be a little above the colours, as it is read at the fine mesh's points. **Side by side** shows both with one colour scale. Press **Esc** to leave.
+The **table** compares highest stress, lowest factor of safety and largest displacement in the area. **Side by side** shows both with one colour scale. Press **Esc** to leave.
 
 ## The cut check
 

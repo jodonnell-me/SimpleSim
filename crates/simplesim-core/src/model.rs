@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,7 +60,8 @@ pub struct Project {
     pub report: crate::report::ReportSettings,
 }
 
-/// An embedded STEP file. The bytes are stored in `parts/<id>.step`, not in JSON.
+/// An embedded STEP file. The bytes are stored in `parts/<id>.step`, not in JSON; parts
+/// made from the same file share them (once in memory, once in the project file).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepFile {
     /// Original file name.
@@ -87,7 +88,7 @@ impl StepFile {
     }
 }
 
-/// One CAD part (one body in v1).
+/// One CAD part: one solid body of a CAD file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     /// Part id.
@@ -111,9 +112,77 @@ pub struct Part {
     /// and their pieces. `None` when there are no split lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub division: Option<Arc<crate::split::PartDivision>>,
+    /// Which solid body of the CAD file this part is; `None`: the only one (file format
+    /// version 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<PartBody>,
+    /// Where the part stands, when it was moved from its place in the CAD file (file
+    /// format version 10). `faces` and `edges` are at this place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<crate::placement::Placement>,
+    /// The faces and edges as they are in the CAD file, kept while the part is moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_geometry: Option<Arc<FileGeometry>>,
+}
+
+/// One solid body of a CAD file with several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartBody {
+    /// Its number in the file, in the CAD reader's order, from 0.
+    pub index: u32,
+    /// Its name in the CAD file, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Faces and edges of a part at their place in the CAD file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileGeometry {
+    /// As [`Part::faces`].
+    pub faces: Arc<Vec<Face>>,
+    /// As [`Part::edges`].
+    pub edges: Arc<Vec<PartEdge>>,
 }
 
 impl Part {
+    /// The faces at their place in the CAD file (the same as `faces` unless moved).
+    pub fn file_faces(&self) -> &Arc<Vec<Face>> {
+        self.file_geometry
+            .as_ref()
+            .map_or(&self.faces, |g| &g.faces)
+    }
+
+    /// A direction as it points now, in the part's own axes (as in its CAD file): the
+    /// opposite of [`MaterialOrientation::on`], for an edge picked on a turned part.
+    pub fn own_direction(&self, d: Vec3) -> Vec3 {
+        (self.placement.as_ref()).map_or(d, |place| place.inverse().direction(d))
+    }
+
+    /// The edges at their place in the CAD file.
+    pub fn file_edges(&self) -> &Arc<Vec<PartEdge>> {
+        self.file_geometry
+            .as_ref()
+            .map_or(&self.edges, |g| &g.edges)
+    }
+
+    /// Moves the part to `placement`, always starting from the facts of the CAD file.
+    pub(crate) fn place(&mut self, placement: Option<crate::placement::Placement>) {
+        let (faces, edges) = (self.file_faces().clone(), self.file_edges().clone());
+        self.placement = placement;
+        match placement {
+            None => {
+                self.faces = faces;
+                self.edges = edges;
+                self.file_geometry = None;
+            }
+            Some(x) => {
+                self.faces = Arc::new(faces.iter().map(|f| x.face(f)).collect());
+                self.edges = Arc::new(edges.iter().map(|e| x.edge(e)).collect());
+                self.file_geometry = Some(Arc::new(FileGeometry { faces, edges }));
+            }
+        }
+    }
+
     /// Finds a CAD edge by id.
     pub fn edge(&self, id: PartEdgeId) -> Option<&PartEdge> {
         self.edges.iter().find(|e| e.id == id)
@@ -308,9 +377,38 @@ pub struct MaterialCell {
     pub material: Option<MaterialId>,
     /// Which way the material's directions 1, 2 and 3 point in this cell's studies
     /// (only matters for an orthotropic material). Default: direction 1 along the part's
-    /// X, direction 3 along Z. Added in file format version 4.
+    /// X, direction 3 along Z. In each part's own axes. Added in file format version 4.
     #[serde(default)]
     pub orientation: MaterialOrientation,
+    /// Parts with their own material (file format version 10). Read the material of a part
+    /// with `Project::part_material`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<PartMaterial>,
+}
+
+/// The material of one part, instead of its study's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartMaterial {
+    /// The part.
+    pub part: PartId,
+    /// Its material.
+    pub material: MaterialId,
+    /// Which way the material's directions point (the part's own axes, as
+    /// [`MaterialCell::orientation`]).
+    #[serde(default)]
+    pub orientation: MaterialOrientation,
+}
+
+impl MaterialCell {
+    /// The directions of the study's material, then those of each part's own.
+    pub fn orientations(&self) -> impl Iterator<Item = &MaterialOrientation> {
+        std::iter::once(&self.orientation).chain(self.own.iter().map(|o| &o.orientation))
+    }
+
+    pub(crate) fn orientations_mut(&mut self) -> impl Iterator<Item = &mut MaterialOrientation> {
+        std::iter::once(&mut self.orientation)
+            .chain(self.own.iter_mut().map(|o| &mut o.orientation))
+    }
 }
 
 /// One of the part's (world) axes.
@@ -370,7 +468,8 @@ pub enum OrientationSource {
     /// Direction 1 along a picked straight edge; direction 3 is the `stacked` axis made
     /// square to it.
     Edge {
-        /// Direction of the edge (need not be unit length; must not be zero).
+        /// Direction of the edge in the part's own axes (need not be unit length; must not
+        /// be zero). An edge picked on a turned part is turned back first.
         direction: Vec3,
         /// The axis the layers are stacked along (direction 3, made square to the edge).
         stacked: PartAxis,
@@ -393,8 +492,10 @@ pub enum OrientationSource {
 }
 
 /// The material directions of a material cell: how they were chosen, and the resolved
-/// unit vectors (in world axes, at right angles, right-handed: direction 1 × direction 2
-/// = direction 3), so the solver needs no geometry. Built by
+/// unit vectors (at right angles, right-handed: direction 1 × direction 2 = direction 3).
+/// They are in the part's own axes, as in its CAD file, so that they turn with the part
+/// (owner decision 2026-12-22); for a part that is not turned these are the world axes.
+/// `Project::part_directions` gives them as they point now. Built by
 /// `crate::orthotropic::resolve_orientation`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialOrientation {
@@ -427,6 +528,20 @@ impl MaterialOrientation {
     /// True for the default (direction 1 along X, direction 3 along Z).
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The directions as they point on `part` where it stands now. Exactly the same for a
+    /// part that is not turned.
+    pub fn on(&self, part: &Part) -> Self {
+        let Some(place) = &part.placement else {
+            return self.clone();
+        };
+        Self {
+            source: self.source.clone(),
+            direction1: place.direction(self.direction1),
+            direction2: place.direction(self.direction2),
+            direction3: place.direction(self.direction3),
+        }
     }
 }
 
@@ -1217,7 +1332,8 @@ pub struct Study {
     pub dimension: Dimension,
     /// The section (2D studies only).
     pub section: Option<SectionId>,
-    /// The part analysed.
+    /// The part analysed; the first one of a study with several (see
+    /// [`crate::Study::parts`]).
     pub part: Option<PartId>,
     /// Material cell used.
     pub material_cell: MaterialCellId,
@@ -1231,6 +1347,10 @@ pub struct Study {
     pub solver_settings: SolverSettings,
     /// Current status.
     pub status: StudyStatus,
+    /// More parts, joints and connectors (file format version 10). Left out of the file
+    /// for a study with one part and no connectors.
+    #[serde(default, skip_serializing_if = "crate::assembly::Assembly::is_empty")]
+    pub assembly: crate::assembly::Assembly,
 }
 
 macro_rules! lookups {
@@ -1324,6 +1444,14 @@ impl Project {
         for c in &self.load_cells {
             if let Some(l) = c.loads.iter().find(|l| l.id.0 == id) {
                 return Some(&l.name);
+            }
+        }
+        for s in &self.studies {
+            if let Some(j) = s.joint(JointId(id)) {
+                return Some(&j.name);
+            }
+            if let Some(c) = s.connector(ConnectorId(id)) {
+                return Some(&c.name);
             }
         }
         self.split_names()

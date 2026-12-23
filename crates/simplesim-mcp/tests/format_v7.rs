@@ -280,3 +280,59 @@ fn coordinate_systems_loads_fixtures_design_and_report() {
     c.ok("undo", json!({}));
     c.ok("undo", json!({}));
 }
+
+/// Face and edge numbers repeat from part to part. In a study with several parts a tool that
+/// takes numbers only cannot know the part: it refuses and changes nothing, instead of
+/// putting a load on the first part and answering "Done".
+#[test]
+fn face_and_edge_numbers_are_refused_with_several_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = opened(dir.path());
+    let path = dir.path().join("plate.ssim");
+    let mut s = Session::new(file::open(&path).unwrap());
+    let (one, faces) = (s.project().parts[0].id, s.project().parts[0].faces.to_vec());
+    let study = s.project().studies[0].id;
+    let two = Command::AddPart {
+        name: "Lid".into(),
+        step: StepFile::new("lid.step", b"lid".to_vec()),
+        faces,
+        edges: Vec::new(),
+    };
+    let two = PartId(s.apply(two).unwrap().created[0]);
+    let parts = vec![one, two];
+    s.apply(Command::SetStudyParts { study, parts }).unwrap();
+    let path = dir.path().join("two.ssim");
+    file::save(s.project(), &path).unwrap();
+    c.ok("project_open", json!({"path": path}));
+    let before = c.ok("project_info", json!({}));
+    for (tool, args) in [
+        ("add_fixture", json!({"kind": "fixed", "faces": [1]})),
+        ("add_fixture", json!({"kind": "fixed", "edges": [1]})),
+        (
+            "add_load",
+            json!({"kind": "force", "faces": [2],
+                "force": {"x": 0, "y": 0, "z": -100, "unit": "N"}}),
+        ),
+        (
+            "add_load",
+            json!({"kind": "centrifugal", "rpm": 100,
+                "spin_axis": {"face": 3}}),
+        ),
+        (
+            "add_coordinate_system",
+            json!({"name": "Local", "face": 1, "edge": 1}),
+        ),
+        (
+            "set_material_orientation",
+            json!({"source": "face", "face": 1}),
+        ),
+        (
+            "set_material_orientation",
+            json!({"source": "edge", "edge_direction": {"x": 0, "y": 1, "z": 0}}),
+        ),
+    ] {
+        let why = c.fails(tool, args);
+        assert!(why.contains("several parts"), "{tool}: {why}");
+    }
+    assert_eq!(c.ok("project_info", json!({})), before);
+}

@@ -3,10 +3,13 @@
 //! See `docs/ROADMAP.md` for what this crate will contain and when.
 
 pub mod adaptive;
+pub mod assembly;
+pub mod assembly_results;
 pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod axis_support;
+pub mod bodies;
 pub mod cells;
 pub mod command;
 pub mod coords;
@@ -17,6 +20,7 @@ pub mod error_estimate;
 pub mod examples;
 pub mod export;
 pub mod expr;
+pub mod fasteners;
 pub mod file;
 pub mod geom;
 pub mod hot_spots;
@@ -27,6 +31,7 @@ pub mod materials;
 pub mod mesh_controls;
 pub mod model;
 pub mod orthotropic;
+pub mod placement;
 pub mod reimport;
 pub mod report;
 pub mod result_components;
@@ -43,22 +48,30 @@ pub mod timing;
 pub mod units;
 pub mod validate;
 
+pub use assembly::{
+    Assembly, Bolt, BoltEnd, BoltSize, BoltStrength, Connector, ConnectorKind, FoundJoint,
+    FoundJoints, Joint, JointFacts, JointKind, JointSearch, PartOverlap, Pin, RigidLink, Spring,
+    Tightening,
+};
 pub use assistant::{
     Applied, Assistant, LogEntry, LogKind, Question, QuestionId, SuggestedChange, Suggestion,
     SuggestionId, ago_text,
 };
 pub use assistant_ask::{AskDetails, AskSubject, Spot, ask_details, question_text};
+pub use bodies::{BodyReplacement, NewBody};
 pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
 pub use coords::{CoordinateSystem, CsDefinition};
 pub use design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, DesignValues, FixtureField, LoadField,
     RowState,
 };
+pub use fasteners::StrengthClass;
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use links::CellLink;
 pub use mesh_controls::mesh_control_problems;
 pub use model::*;
+pub use placement::Placement;
 pub use report::{ReportPlot, ReportSettings, ResultComponent};
 pub use session::{Group, Session};
 pub use split::{

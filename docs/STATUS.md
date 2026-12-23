@@ -24,20 +24,42 @@ What 0.9.3 added (where to look):
 - Benchmarks: `docs/BENCHMARKS.md` sections 10 and 13. With adaptive meshing off and nothing
   split, stresses and displacements are unchanged.
 
-Decisions taken by Claude during 0.9.3 (recorded for the owner; please confirm):
-- The "Convergence" group shows in Advanced mode only. Simple mode shows the tick box and
-  plain result text.
-- When the maximum stress is at a sharp corner, every stress and strain plot's max pin is
-  marked, not only von Mises.
-- The "refine here" hint is hidden for adaptive results.
-- Split lines are given to the command line and MCP in mm (MCP also takes `length_unit`).
+The owner confirmed Claude's four 0.9.3 choices (Convergence group in Advanced mode only, sharp-corner
+mark on all stress and strain plots, no "refine here" hint for adaptive results, split lines in mm on
+the command line and MCP) on 2026-12-22.
 
 ## Next
 
-The owner tries 0.9.3 (the rolling "latest" build). Then **0.9.4 — assemblies**
-(`docs/ROADMAP.md`): ask the owner the questions first.
+**0.9.4 — assemblies: being built.** Owner decisions 2026-12-22 in `docs/UI.md` ("0.9.4 — owner
+decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, then
+`feat/0.9.4-screens`.
+- #337 done (engine branch): file format 10, assembly data and commands (`docs/DATA_MODEL.md`,
+  "Assemblies").
+- #338 done (engine branch): `simplesim_mesh::bodies` (`read_bodies`, `new_bodies`,
+  `replace_file`), moved parts and single bodies in every reader of a CAD file
+  (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
+- #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
+  `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
+  must apply its commands through the last two; **the window, CLI and MCP do not yet**, that
+  comes with the screens pull request; `assembly::run_problems` stops a run for loose
+  parts, overlaps and joints that are out of date.
+- #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
+  `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
+  `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
+- #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
+- Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
+  part's own face or edge. MCP tools that take face or edge numbers refuse a study with several
+  parts until they have a `part` argument (#349).
+- #344 done (engine branch): adaptive meshing with several parts; refusals in
+  `assembly::run_problems` and `design_run::run_design`.
+- #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
+  CLI test (#68).
+- Next: the screens branch.
 
 ## Open points (small follow-ups)
+- Assemblies: CLI and MCP print the notes, but not yet the forces per joint and connector. The
+  sources of the tied joints, the pin and bolt formulas and some bolt sizes are marked "to be
+  checked".
 - Local systems: hot spots and kept points do not know them; the component plot's max/min pins
   show plain numbers.
 - Cylindrical fixture: where two non-square conditions of different fixtures meet at one node,
@@ -70,6 +92,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |
 | 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |
 | 2026-12-20 | Owner (0.9.2 question session): all seven items in 0.9.2; real PDF with the new library krilla; details in docs/UI.md "0.9.2 — owner decisions 2026-12-20". Owner (after 0.9.2 used most of the plan's usage): leaner team rules — Opus builders only for accuracy work, at most two builders at once, reviews scaled to risk, a fixed checklist in every issue (docs/WORKFLOW.md). |
 | 2026-12-20 | Owner (0.9.1 question session): 0.9.1 = the owner's fix list from trying 0.9.0 only (top row, work tree, 3D view, view cube, study manager, Results tab, Materials tab, S box, keys and mouse with profiles); load by equation, centrifugal load, local coordinate systems, cylindrical fixtures and the error estimate move to 0.9.2. No release tags until 1.0. Details: docs/UI.md "0.9.1 — owner decisions 2026-12-20". |

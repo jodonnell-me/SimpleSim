@@ -130,6 +130,9 @@ fn le10_mesh(
     order: ElementOrder,
 ) -> simplesim_core::run::FeMesh {
     let part = simplesim_core::Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: simplesim_core::PartId(1),
         name: "le10".into(),
         step: simplesim_core::StepFile::new("nafems_le10_split.step", step.to_vec()),

@@ -145,6 +145,13 @@ pub fn place_text(spot: &HotSpot, part_size: f64) -> String {
     }
 }
 
+/// The part of the spot's face, for a study with several parts.
+fn part_name<'a>(results: &'a RunResults, spot: &HotSpot) -> Option<&'a str> {
+    spot.face?;
+    let part = results.assembly.as_ref()?.part(spot.part?)?;
+    Some(&part.name)
+}
+
 /// The hot spots of `plot`, `count` of them, from the `extreme` end, with default separation. The same list every
 /// time for the same results.
 ///
@@ -167,7 +174,10 @@ pub fn list(
         .map(|(i, spot)| Row {
             rank: i + 1,
             value: plots::value_text(plot, spot.value),
-            place: place_text(&spot, size),
+            place: match part_name(results, &spot) {
+                Some(name) => format!("{} of '{name}'", place_text(&spot, size)),
+                None => place_text(&spot, size),
+            },
             spot,
         })
         .collect())
@@ -194,7 +204,7 @@ pub fn face_normal(
     study_part: Option<simplesim_core::PartId>,
     spot: &HotSpot,
 ) -> Option<[f64; 3]> {
-    let part = project.part(study_part?)?;
+    let part = project.part(spot.part.or(study_part)?)?;
     let face = part.faces.iter().find(|f| Some(f.id) == spot.face)?;
     face.normal.map(|n| [n.x, n.y, n.z])
 }
@@ -282,6 +292,7 @@ mod tests {
         RunResults {
             error_estimate: None,
             adaptive: None,
+            assembly: None,
             study: simplesim_core::StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),
@@ -476,6 +487,7 @@ mod tests {
             node: 0,
             point: [0.0; 3],
             value: 1.0,
+            part: None,
             face: face.map(|f| FaceId(f as u32)),
             edge: None,
             distance_to_boundary: d,

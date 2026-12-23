@@ -342,7 +342,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "set_material_orientation",
-            "Sets which way the material directions 1, 2, 3 point in a study's material cell (shared by the studies linked to it). Only matters for an orthotropic material. Source part_axes: direction 1 along an axis and the layers stacked along another (default: 1 along X, layers in Z). Source edge: direction 1 along a straight edge direction, layers along an axis. Source face: the normal of a flat face of the study's part is direction 1 or 3, and an axis gives the other. One undo step.",
+            "Sets which way the material directions 1, 2, 3 point in a study's material cell (shared by the studies linked to it). Only matters for an orthotropic material. Source part_axes: direction 1 along an axis and the layers stacked along another (default: 1 along X, layers in Z). Source edge: direction 1 along a straight edge direction, layers along an axis. Source face: the normal of a flat face of the study's part is direction 1 or 3, and an axis gives the other. Axes are the part's own (as in its CAD file) and turn with the part; an edge direction is given as the edge lies now. One undo step.",
             json!({
                 "study": study_schema(),
                 "source": {"type": "string", "enum": ["part_axes", "edge", "face"]},
@@ -559,6 +559,20 @@ fn study_id_at(project: &Project, args: &Value, key: &str) -> Result<StudyId, St
     }
 }
 
+/// The part whose faces or edges a tool means. Refused with several parts: the numbers alone
+/// do not say which part they belong to.
+pub(crate) fn only_part(project: &Project, study: StudyId) -> Result<PartId, String> {
+    match project.study(study).map(|s| s.parts()).as_deref() {
+        Some([one]) => Ok(*one),
+        None | Some([]) => Err("The study has no part yet. Import a part first.".into()),
+        Some(_) => Err(
+            "This study has several parts, and this tool cannot tell yet which part you mean. \
+             Nothing was changed. Do this step in the SimpleSim window."
+                .into(),
+        ),
+    }
+}
+
 /// The target of a fixture or load: the faces (or face group) given in `args`.
 fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target, String> {
     if let Some(group) = present(args, "face_group") {
@@ -569,10 +583,7 @@ fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target
             group: FaceGroupId(id),
         });
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = only_part(project, study)?;
     let list = present(args, "faces")
         .and_then(Value::as_array)
         .ok_or_else(|| "Say which faces with \"faces\" (see project_info).".to_string())?;
@@ -604,10 +615,7 @@ fn edge_target(
             "Give either \"edges\" or faces, not both. Add a second fixture for the other.".into(),
         );
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = only_part(project, study)?;
     let edges = list
         .as_array()
         .ok_or_else(|| "\"edges\" must be a list of whole edge numbers.".to_string())?
@@ -718,6 +726,21 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 .material_cell(s.material_cell)
                 .and_then(|c| serde_json::to_value(&c.orientation).ok())
                 .unwrap_or(Value::Null);
+            // As they point now, for every part with an orthotropic material.
+            let directions: Vec<Value> = s
+                .parts()
+                .into_iter()
+                .filter(|id| {
+                    p.part_material(s, *id)
+                        .is_some_and(|(m, _)| m.orthotropic.is_some())
+                })
+                .filter_map(|id| Some((id, p.part_directions(s, id)?)))
+                .map(|(id, o)| {
+                    let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
+                    json!({"part": id.0, "direction1": v(o.direction1),
+                        "direction2": v(o.direction2), "direction3": v(o.direction3)})
+                })
+                .collect();
             let fixtures: Vec<Value> = p
                 .fixture_cell(s.fixture_cell)
                 .map(|c| {
@@ -779,7 +802,8 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 "part": s.part.map(|id| id.0),
                 "section": s.section.map(|id| id.0),
                 "status": status_name(s.status),
-                "material": material, "material_orientation": orientation, "mesh": mesh,
+                "material": material, "material_orientation": orientation,
+                "material_directions_now": directions, "mesh": mesh,
                 "free_parts": serde_json::to_value(s.solver_settings.free_parts).unwrap_or(Value::Null),
                 "fixtures": fixtures, "loads": loads,
                 "has_results": state.has_results(s.id),
@@ -1682,14 +1706,19 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
                         format!("\"edge_direction\" needs \"{k}\" as a number (give x, y and z).")
                     })
             };
+            let now = simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?);
+            // Given as the edge lies now; stored in the part's own axes.
+            let stands = match part {
+                Some(_) => project.part(only_part(project, study)?),
+                None => None,
+            };
             OrientationSource::Edge {
-                direction: simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?),
+                direction: stands.map_or(now, |p| p.own_direction(now)),
                 stacked: part_axis(args, "stacked", PartAxis::Z)?,
             }
         }
         "face" => {
-            let part =
-                part.ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+            let part = only_part(project, study)?;
             let face = present(args, "face")
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
@@ -1733,7 +1762,13 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
     if let Some(c) = state.project().material_cell(cell)
         && let Some(obj) = data.as_object_mut()
     {
-        let o = &c.orientation;
+        // As they point now, on the study's part; with several parts, in each part's own axes
+        // (project_info gives them for every part as they point now).
+        let part = study_id(state.project(), args)
+            .and_then(|id| only_part(state.project(), id))
+            .ok()
+            .and_then(|id| state.project().part(id));
+        let o = part.map_or_else(|| c.orientation.clone(), |p| c.orientation.on(p));
         let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
         obj.insert(
             "directions".into(),

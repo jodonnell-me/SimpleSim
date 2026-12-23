@@ -22,6 +22,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 
 [lints]

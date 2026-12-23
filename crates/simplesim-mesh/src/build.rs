@@ -284,11 +284,18 @@ fn single(out: Vec<i32>) -> Result<i32, MeshError> {
 /// Fails when a dimension is not a positive finite number, when a boolean leaves nothing
 /// or several separate solids, or when Gmsh is not available.
 pub fn build_step(solid: &Solid) -> Result<Vec<u8>, MeshError> {
-    check_dimensions(solid)?;
+    build_step_bodies(std::slice::from_ref(solid))
+}
+
+/// [`build_step`] for a file with several separate solid bodies, in this order.
+pub fn build_step_bodies(solids: &[Solid]) -> Result<Vec<u8>, MeshError> {
+    solids.iter().try_for_each(check_dimensions)?;
     let mut s = Session::new()?;
     s.clear()?;
     s.set_string("Geometry.OCCTargetUnit", "MM")?;
-    let built = add(&mut s, solid).and_then(|_| s.occ_synchronize());
+    let built = (solids.iter())
+        .try_for_each(|solid| add(&mut s, solid).map(|_| ()))
+        .and_then(|()| s.occ_synchronize());
     let result = built.and_then(|()| {
         let file = TempFile::write("step", b"")?;
         s.write(file.path())?;

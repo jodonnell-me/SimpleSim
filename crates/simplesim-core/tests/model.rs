@@ -26,6 +26,9 @@ fn full() -> Project {
     let mut p = Project::new("Bracket");
     let part = PartId(p.allocate_id());
     p.parts.push(Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: part,
         name: "Bracket".into(),
         step: StepFile::new("a.step", b"SECRET-STEP-BYTES".to_vec()),
@@ -63,6 +66,7 @@ fn full() -> Project {
         id: mc,
         name: "mat".into(),
         material: Some(mat),
+        own: Vec::new(),
     });
     let me = MeshCellId(p.allocate_id());
     p.mesh_cells.push(MeshCell {
@@ -223,6 +227,7 @@ fn full() -> Project {
             load_cell: lc,
             solver_settings: SolverSettings::default(),
             status: StudyStatus::default(),
+            assembly: Assembly::default(),
         });
     }
     p
@@ -317,6 +322,9 @@ fn rule3_section_vs_dimension() {
     assert!(has(&p, "'Static plane' is 2D, so it needs a section"));
     let mut p = full();
     p.parts.push(Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: PartId(900),
         name: "Other".into(),
         step: StepFile::new("b.step", vec![]),

@@ -737,10 +737,12 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             PictureSize::Small,
         ));
     }
-    let material = project
-        .material_cell(study.material_cell)
-        .and_then(|c| c.material)
-        .and_then(|id| project.material(id));
+    let material = match study.part {
+        Some(part) => project.part_material(study, part).map(|(m, _)| m),
+        None => (project.material_cell(study.material_cell))
+            .and_then(|c| c.material)
+            .and_then(|id| project.material(id)),
+    };
     blocks.push(Block::SubHeading("Material".into()));
     match material {
         Some(m) => blocks.push(Block::Pairs(material_pairs(project, m))),

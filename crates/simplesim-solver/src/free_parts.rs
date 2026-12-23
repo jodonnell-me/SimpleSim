@@ -371,38 +371,42 @@ pub(crate) struct Relief {
 }
 
 /// Inertia relief for a 3D mesh: the inertia loads that balance the applied nodal loads
-/// `f` (3 per node), and the 3-2-1 hold. `rho` in t/mm³.
+/// `f` (3 per node), and the 3-2-1 hold. `bodies`: the connectivity of each part and its
+/// density (t/mm³).
 pub(crate) fn inertia_relief_3d(
     nodes: &[Point],
-    conn: &[usize],
+    bodies: &[(&[usize], f64)],
     nn: usize,
-    rho: f64,
     f: &[f64],
 ) -> Result<Relief, SolveError> {
     let mut mass = 0.0;
     let mut first = [0.0; 3];
-    for_each_point_3d(nodes, conn, nn, |q| {
-        mass += rho * q.dv;
-        for k in 0..3 {
-            first[k] += rho * q.dv * q.x[k];
-        }
-    })?;
+    for &(conn, rho) in bodies {
+        for_each_point_3d(nodes, conn, nn, |q| {
+            mass += rho * q.dv;
+            for k in 0..3 {
+                first[k] += rho * q.dv * q.x[k];
+            }
+        })?;
+    }
     if !(mass > 0.0 && mass.is_finite()) {
         return Err(SolveError::Numerical("the part has no mass.".into()));
     }
     let c = first.map(|v| v / mass);
     // Inertia tensor about c: J = ∫ ρ (|r|² I − r ⊗ r) dV.
     let mut j = [[0.0; 3]; 3];
-    for_each_point_3d(nodes, conn, nn, |q| {
-        let r = sub(q.x, c);
-        let rr = dot(r, r);
-        for a in 0..3 {
-            for b in 0..3 {
-                let delta = if a == b { rr } else { 0.0 };
-                j[a][b] += rho * q.dv * (delta - r[a] * r[b]);
+    for &(conn, rho) in bodies {
+        for_each_point_3d(nodes, conn, nn, |q| {
+            let r = sub(q.x, c);
+            let rr = dot(r, r);
+            for a in 0..3 {
+                for b in 0..3 {
+                    let delta = if a == b { rr } else { 0.0 };
+                    j[a][b] += rho * q.dv * (delta - r[a] * r[b]);
+                }
             }
-        }
-    })?;
+        })?;
+    }
     let mut force = [0.0; 3];
     let mut moment = [0.0; 3];
     for (i, x) in nodes.iter().enumerate() {
@@ -418,17 +422,19 @@ pub(crate) fn inertia_relief_3d(
         SolveError::Numerical("the part's inertia could not be found (it has no volume).".into())
     })?;
     let mut loads = vec![0.0; f.len()];
-    for_each_point_3d(nodes, conn, nn, |q| {
-        let r = sub(q.x, c);
-        let spin = cross(angular, r);
-        let b: Point = std::array::from_fn(|k| -rho * (acceleration[k] + spin[k]));
-        for (i, &node) in q.nodes.iter().enumerate() {
-            for k in 0..3 {
-                loads[3 * node + k] += q.n[i] * b[k] * q.dv;
+    for &(conn, rho) in bodies {
+        for_each_point_3d(nodes, conn, nn, |q| {
+            let r = sub(q.x, c);
+            let spin = cross(angular, r);
+            let b: Point = std::array::from_fn(|k| -rho * (acceleration[k] + spin[k]));
+            for (i, &node) in q.nodes.iter().enumerate() {
+                for k in 0..3 {
+                    loads[3 * node + k] += q.n[i] * b[k] * q.dv;
+                }
             }
-        }
-    })?;
-    let holds = hold_points_3d(nodes, conn, c)?;
+        })?;
+    }
+    let holds = hold_points_3d(nodes, bodies.iter().flat_map(|b| b.0).copied(), c)?;
     Ok(Relief {
         loads,
         holds,
@@ -452,12 +458,12 @@ fn best_node(candidates: &[usize], score: impl Fn(usize) -> f64) -> Option<(usiz
 /// The 3-2-1 hold of a 3D part (see the module notes): node P1 (furthest from the centre
 /// of mass) in x, y, z; node P2 (furthest from P1) across the line P1P2; node P3
 /// (furthest from that line) across the plane P1P2P3.
-fn hold_points_3d(
+pub(crate) fn hold_points_3d(
     nodes: &[Point],
-    conn: &[usize],
+    conn: impl Iterator<Item = usize>,
     c: Point,
 ) -> Result<Vec<(usize, Point)>, SolveError> {
-    let mut used: Vec<usize> = conn.to_vec();
+    let mut used: Vec<usize> = conn.collect();
     used.sort_unstable();
     used.dedup();
     let flat = || SolveError::Numerical("the part is flat or a line, so it cannot be held.".into());

@@ -1466,6 +1466,7 @@ mod tests {
         RunResults {
             error_estimate: None,
             adaptive: None,
+            assembly: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: StudyId(1),

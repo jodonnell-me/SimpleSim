@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{RichText, Ui};
 use glam::Vec3 as GVec3;
-use simplesim_core::orthotropic::{describe_orientation, resolve_orientation};
+use simplesim_core::orthotropic::{describe_orientation_on, resolve_orientation};
 use simplesim_core::{
     Command, FaceId, MaterialCellId, NormalIs, OrientationSource, PartAxis, PartId, Project, Study,
     Vec3,
@@ -45,7 +45,7 @@ pub enum Way {
 pub struct StraightEdge {
     /// The edge number (as in the Measure tool).
     pub id: u32,
-    /// From the first end to the last end (mm, not unit length).
+    /// From the first end to the last end in the part's own axes (mm, not unit length).
     pub direction: Vec3,
     /// Length (mm).
     pub length: f64,
@@ -225,6 +225,9 @@ impl DirectionEditor {
         if let Edges::Loading(rx) = &self.edges {
             match rx.try_recv() {
                 Ok(Ok(topology)) => {
+                    // The edges are where the part stands; its material directions are in
+                    // its own axes.
+                    let stands = project.part(part_id);
                     self.straight = topology
                         .edges
                         .iter()
@@ -232,9 +235,10 @@ impl DirectionEditor {
                         .map(|e| {
                             let a = e.points[0];
                             let b = e.points[e.points.len() - 1];
+                            let d = Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
                             StraightEdge {
                                 id: e.id,
-                                direction: Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+                                direction: stands.map_or(d, |p| p.own_direction(d)),
                                 length: e.length,
                             }
                         })
@@ -281,9 +285,12 @@ pub fn arrows(editor: &DirectionEditor, project: &Project, center: GVec3) -> Vec
     let Some(source) = editor.source() else {
         return Vec::new();
     };
-    let Ok(o) = resolve_orientation(project, &source) else {
+    let Ok(own) = resolve_orientation(project, &source) else {
         return Vec::new();
     };
+    // As they point now: they turn with the part.
+    let part = editor.part.and_then(|id| project.part(id));
+    let o = part.map_or_else(|| own.clone(), |p| own.on(p));
     [o.direction1, o.direction2, o.direction3]
         .into_iter()
         .zip(ARROW_COLORS)
@@ -388,7 +395,8 @@ pub fn draw(
     if let Some(source) = editor.source()
         && let Ok(o) = resolve_orientation(project, &source)
     {
-        ui.label(RichText::new(describe_orientation(&o)).strong());
+        let part = editor.part.and_then(|id| project.part(id));
+        ui.label(RichText::new(describe_orientation_on(&o, part)).strong());
     }
     click
 }
@@ -502,5 +510,17 @@ mod tests {
         assert!((symbols[0].direction - GVec3::Y).length() < 1e-6);
         assert!((symbols[2].direction - GVec3::Z).length() < 1e-6);
         assert_eq!(symbols[1].label.as_deref(), Some("2"));
+        // On a turned part the arrows point where the directions point now.
+        let mut doc = doc;
+        let part = doc.project().parts[0].id;
+        let placement = Some(simplesim_core::Placement {
+            offset: Vec3::default(),
+            angles_deg: [90.0, 0.0, 0.0],
+        });
+        doc.apply(Command::SetPartPlacement { part, placement })
+            .unwrap();
+        let symbols = arrows(&e, doc.project(), GVec3::ZERO);
+        assert!((symbols[0].direction - GVec3::Z).length() < 1e-6);
+        assert!((symbols[2].direction + GVec3::Y).length() < 1e-6);
     }
 }

@@ -755,7 +755,7 @@ fn needs(who: &str, what: &str) -> String {
 }
 
 /// Every target in the project with who owns it ("Fixture 'Base'"), for editing.
-fn targets_mut(p: &mut Project) -> Vec<(String, &mut Target)> {
+pub(crate) fn targets_mut(p: &mut Project) -> Vec<(String, &mut Target)> {
     let mut out: Vec<(String, &mut Target)> = Vec::new();
     for c in &mut p.fixture_cells {
         for f in &mut c.fixtures {
@@ -772,6 +772,16 @@ fn targets_mut(p: &mut Project) -> Vec<(String, &mut Target)> {
             if let MeshRegion::Target { target } = &mut m.region {
                 out.push((format!("A mesh control in '{}'", c.name), target));
             }
+        }
+    }
+    for a in p.studies.iter_mut().map(|s| &mut s.assembly) {
+        for j in &mut a.joints {
+            out.push((format!("Joint '{}'", j.name), &mut j.a));
+            out.push((format!("Joint '{}'", j.name), &mut j.b));
+        }
+        for c in &mut a.connectors {
+            let who = format!("Connector '{}'", c.name);
+            out.extend(c.kind.targets_mut().into_iter().map(|t| (who.clone(), t)));
         }
     }
     out
@@ -1143,7 +1153,7 @@ fn set_part_splits(
     let touched = p
         .studies
         .iter()
-        .filter(|s| s.part == Some(part) && !s.dimension.is_2d())
+        .filter(|s| s.has_part(part) && !s.dimension.is_2d())
         .map(|s| s.id)
         .collect();
     Ok((touched, change))
@@ -1223,12 +1233,16 @@ fn follow_picks(p: &mut Project, old: &Part, lines: &mut Vec<String>) {
             _ => {}
         }
     }
-    for c in &mut p.material_cells {
+    for o in p
+        .material_cells
+        .iter_mut()
+        .flat_map(MaterialCell::orientations_mut)
+    {
         if let OrientationSource::Face {
             part,
             face: Some(face),
             ..
-        } = &mut c.orientation.source
+        } = &mut o.source
             && *part == old.id
             && let Some(f) = face_now(*face)
         {
@@ -1606,6 +1620,13 @@ pub(crate) fn apply(
         Change::AddLine(part, name, kind, new) => {
             named(name)?;
             let on = p.part(*part).ok_or_else(|| part_missing(*part))?;
+            if on.placement.is_some() {
+                return Err(rejected(format!(
+                    "Part '{}' was moved, and split lines do not work on a moved part yet. Put \
+                     it back at its CAD position first.",
+                    on.name
+                )));
+            }
             let kind = kind.on_whole_faces(on);
             let mut lines = on.split_lines.clone();
             line_ok(on, name, &kind)?;

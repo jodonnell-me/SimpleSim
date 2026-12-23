@@ -36,8 +36,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use simplesim_core::adaptive::{SharpCorner, SharpEvidence, SharpKind};
 use simplesim_core::error_estimate::ErrorEstimate;
-use simplesim_core::run::{FeMesh, Point};
-use simplesim_core::{EdgeId, FaceId, FixtureKind, Movement, PartEdgeId, Project, Study, Target};
+use simplesim_core::run::{FeMesh, PartKeys, Point};
+use simplesim_core::{
+    EdgeId, FaceId, FixtureKind, Movement, PartEdgeId, PartId, Project, Study, Target,
+};
 
 use super::sizes::{corners, distance};
 
@@ -88,35 +90,47 @@ pub(crate) struct Held {
 impl Held {
     /// Reads the unsuppressed fixtures of `study`. Springs are left out: they do not force
     /// a movement, so their border has no such corner. Faces and edges are numbered within
-    /// their part or section, so only those of this study's own are read.
+    /// their part or section, so only those of this study's own are read; those of a part
+    /// under their keys in the mesh.
     pub(crate) fn of(project: &Project, study: &Study) -> Held {
         let mut out = Held::default();
         let Some(cell) = project.fixture_cell(study.fixture_cell) else {
             return out;
         };
+        let parts = study.parts().into_iter().filter_map(|p| project.part(p));
+        let keys = PartKeys::of(parts);
+        let own = |part: PartId| keys.iter().find(|k| k.part == part);
         for f in cell.fixtures.iter().filter(|f| !f.suppressed) {
             let Some(hold) = hold_of(&f.kind, study.dimension.is_2d()) else {
                 continue;
             };
-            let (faces, edges): (&[FaceId], &[EdgeId]) = match &f.target {
-                Target::Faces { part, faces } if Some(*part) == study.part => (faces, &[]),
+            let of_part = |part: PartId, faces: &[FaceId]| -> Vec<FaceId> {
+                let k = own(part);
+                k.map_or_else(Vec::new, |k| faces.iter().map(|f| k.face(*f)).collect())
+            };
+            let (faces, edges): (Vec<FaceId>, &[EdgeId]) = match &f.target {
+                Target::Faces { part, faces } => (of_part(*part, faces), &[]),
                 Target::FaceGroup { group } => match project.face_group(*group) {
-                    Some(g) if Some(g.part) == study.part => (&g.faces, &[]),
+                    Some(g) => (of_part(g.part, &g.faces), &[]),
                     _ => continue,
                 },
-                Target::Edges { section, edges } if Some(*section) == study.section => (&[], edges),
+                Target::Edges { section, edges } if Some(*section) == study.section => {
+                    (Vec::new(), edges)
+                }
                 Target::EdgeGroup { group } => match project.edge_group(*group) {
-                    Some(g) if Some(g.section) == study.section => (&[], &g.edges),
+                    Some(g) if Some(g.section) == study.section => (Vec::new(), &g.edges),
                     _ => continue,
                 },
-                Target::PartEdges { part, edges } if Some(*part) == study.part => {
-                    out.part_edges.extend(edges.iter().copied());
+                Target::PartEdges { part, edges } => {
+                    if let Some(k) = own(*part) {
+                        out.part_edges.extend(edges.iter().map(|e| k.edge(*e)));
+                    }
                     continue;
                 }
                 _ => continue,
             };
             for id in faces {
-                let h = out.faces.entry(*id).or_insert(hold);
+                let h = out.faces.entry(id).or_insert(hold);
                 *h = (*h).max(hold);
             }
             for id in edges {
@@ -441,6 +455,7 @@ pub(crate) struct Zone {
 /// Adds the places that the passes so far show to be sharp corners to `zones`.
 /// `trace_now` belongs to the newest pass, `before` to the earlier ones in order.
 pub(crate) fn find(
+    mesh: &FeMesh,
     trace_now: &Trace,
     before: &[Trace],
     zones: &mut Vec<Zone>,
@@ -483,7 +498,7 @@ pub(crate) fn find(
             continue;
         }
         let (part_edges, edges) = match key {
-            Key::Line(id) => (vec![*id], Vec::new()),
+            Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
             Key::Corner(ids) => (Vec::new(), ids.clone()),
         };
         zones.push(Zone {
@@ -604,6 +619,7 @@ fn middle(mesh: &FeMesh, nodes: &[usize]) -> Point {
 /// stress (`at`): the sharp corner within one element of it, by its shape alone. `None` when the passes showed that it
 /// settles.
 pub(crate) fn by_shape(
+    mesh: &FeMesh,
     trace_now: &Trace,
     before: &[Trace],
     zones: &[Zone],
@@ -626,7 +642,7 @@ pub(crate) fn by_shape(
                 return None;
             }
             let (part_edges, edges) = match key {
-                Key::Line(id) => (vec![*id], Vec::new()),
+                Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
                 Key::Corner(ids) => (Vec::new(), ids.clone()),
             };
             return Some(SharpCorner {
@@ -658,7 +674,7 @@ mod tests {
             position: [x, 0.0, 0.0],
             pieces: vec![[[x, 0.0, 0.0], [x, f64::from(edge), 0.0]]],
             radius: f64::from(edge),
-            part_edges: vec![PartEdgeId(edge)],
+            part_edges: vec![(None, PartEdgeId(edge))],
             edges: Vec::new(),
         };
         let border = SharpKind::FixtureBorder;
@@ -669,7 +685,7 @@ mod tests {
             at(SharpKind::InsideCorner, 1.0, 4),
         ]);
         assert_eq!(found.len(), 3);
-        assert_eq!(found[0].part_edges, vec![PartEdgeId(1), PartEdgeId(2)]);
+        assert_eq!(found[0].part_edges, [1, 2].map(|e| (None, PartEdgeId(e))));
         assert_eq!((found[0].pieces.len(), found[0].radius), (2, 2.0));
     }
 }

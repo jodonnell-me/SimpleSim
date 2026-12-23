@@ -1,0 +1,413 @@
+//! CAD files with several solid bodies: listing them, importing the ticked ones as parts,
+//! and finding them again in a changed file (0.9.4, issue #338).
+//!
+//! [`read_bodies`] reads every body of a file once; [`new_bodies`] turns the ticked ones into
+//! what `Command::AddBodies` takes. A file with one body gives exactly the faces, edges and
+//! numbers of [`import_cad`](crate::import_cad).
+//!
+//! In a file with several bodies, the faces of a body are numbered 1, 2, … in the order of
+//! the CAD kernel's numbers for the whole file, and its edges likewise; that is how
+//! `open_part_file` numbers them again when it takes the body out of the file.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use simplesim_core::bodies::{BodiesReport, BodyFacts, BodyReplacement, NewBody, match_bodies};
+use simplesim_core::run::DisplayMesh;
+use simplesim_core::{Command, FaceId, Part, PartBody, PartId, Project, StepFile, StudyId, Vec3};
+
+use crate::MeshError;
+use crate::fit::{V, norm, sub};
+use crate::import::{
+    self, ImportedPart, TempFile, cad_extension, open_part_file, open_solid, solid_curves,
+};
+use crate::reimport::{SectionUpdates, reimport_body_sections};
+use crate::session::Session;
+
+/// One solid body of a CAD file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CadBody {
+    /// Its place in the file, from 0.
+    pub index: u32,
+    /// Its name in the file, if it has one.
+    pub name: Option<String>,
+    /// Middle of its box (mm).
+    pub centre: Vec3,
+    /// Size of its box, X × Y × Z (mm).
+    pub size: [f64; 3],
+    /// Volume (mm³).
+    pub volume: f64,
+    /// Its faces, edges and drawing, at their place in the file.
+    pub part: ImportedPart,
+}
+
+impl CadBody {
+    /// The name shown in a list: the file's, or "Body 3".
+    pub fn label(&self) -> String {
+        match &self.name {
+            Some(n) => n.clone(),
+            None => format!("Body {}", self.index + 1),
+        }
+    }
+
+    fn facts(&self) -> BodyFacts {
+        BodyFacts {
+            name: self.name.clone(),
+            centre: self.centre,
+            size: self.size,
+            volume: self.volume,
+        }
+    }
+}
+
+/// Every solid of the file, in the CAD kernel's order; sewn from surfaces when it has none.
+fn open_all(s: &mut Session, path: &Path) -> Result<Vec<i32>, MeshError> {
+    let mut volumes = open_solid(s, path, false)?;
+    if volumes.is_empty() {
+        volumes = open_solid(s, path, true)?;
+    }
+    if volumes.is_empty() {
+        return Err(MeshError::Input(
+            "SimpleSim could not find a solid body in this file. Export the part as a solid \
+             (not just surfaces) and try again."
+                .into(),
+        ));
+    }
+    Ok(volumes.into_iter().map(|(_, t)| t).collect())
+}
+
+/// The name of a solid: the last of the names it is under. STEP files without names get
+/// one from the writing library ("Open CASCADE STEP translator 7.7 1.1"), which says nothing.
+fn body_name(path: &str) -> Option<String> {
+    let last = path.rsplit('/').next().unwrap_or_default().trim();
+    let made_up = last.starts_with("Open CASCADE STEP translator");
+    (!last.is_empty() && !made_up).then(|| last.to_string())
+}
+
+fn facts_of(s: &mut Session, volume: i32) -> Result<BodyFacts, MeshError> {
+    let (lo, hi) = s.bounding_box(3, volume)?;
+    let mid = |k: usize| (lo[k] + hi[k]) / 2.0;
+    Ok(BodyFacts {
+        name: body_name(&s.entity_name(3, volume)?),
+        centre: Vec3::new(mid(0), mid(1), mid(2)),
+        size: sub(hi, lo),
+        volume: s.occ_mass(3, volume)?,
+    })
+}
+
+/// Every solid body of a STEP or IGES file with its faces, edges and drawing.
+pub fn read_bodies(file_name: &str, bytes: &[u8]) -> Result<Vec<CadBody>, MeshError> {
+    let ext = cad_extension(file_name, bytes)?;
+    let file = TempFile::write(&ext, bytes)?;
+    import::read_logged(|s| {
+        let volumes = open_all(s, file.path())?;
+        let mut facts = Vec::with_capacity(volumes.len());
+        for v in &volumes {
+            facts.push(facts_of(s, *v)?);
+        }
+        let parts = match volumes.as_slice() {
+            [one] => vec![import::import_opened(s, *one)?],
+            many => import_many(s, many)?,
+        };
+        Ok(parts
+            .into_iter()
+            .zip(facts)
+            .zip(0u32..)
+            .map(|((part, f), index)| CadBody {
+                index,
+                name: f.name,
+                centre: f.centre,
+                size: f.size,
+                volume: f.volume,
+                part,
+            })
+            .collect())
+    })
+}
+
+/// The faces of a solid with their numbers in the body: their order in the file.
+fn faces_of(s: &mut Session, volume: i32) -> Result<Vec<(FaceId, i32)>, MeshError> {
+    let faces: BTreeSet<i32> = (s.boundary(3, volume, false)?.iter())
+        .map(|(_, t)| t.abs())
+        .collect();
+    Ok((1u32..).map(FaceId).zip(faces).collect())
+}
+
+/// Facts and drawings of several solids in the open model.
+fn import_many(s: &mut Session, volumes: &[i32]) -> Result<Vec<ImportedPart>, MeshError> {
+    let (lo, hi) = s.bounding_box(-1, -1)?;
+    let node_xyz = import::coarse_mesh(s, norm(sub(hi, lo)))?;
+    let mut out = Vec::with_capacity(volumes.len());
+    for &volume in volumes {
+        let (lo, hi) = s.bounding_box(3, volume)?;
+        let diag = norm(sub(hi, lo));
+        let mut faces = Vec::new();
+        let mut display = DisplayMesh::default();
+        for (id, tag) in faces_of(s, volume)? {
+            let (tris, outward) = import::face_triangles(s, tag, volume, diag, &node_xyz)?;
+            faces.push(import::face_facts(s, tag, id, diag, outward)?);
+            import::add_face_to_display(&mut display, id, &tris);
+        }
+        let curves = solid_curves(s, volume)?;
+        let numbered: Vec<(u32, i32)> = (1u32..).zip(curves.iter().copied()).collect();
+        let edges = import::part_edge_facts_as(s, numbered, diag)?;
+        import::add_curves(s, &curves, &node_xyz, &mut display)?;
+        out.push(ImportedPart {
+            faces,
+            edges,
+            display,
+        });
+    }
+    Ok(out)
+}
+
+/// The drawing of a part without split lines that is one body of a file or was moved, with
+/// the faces and edges stored in the project. It is made at the part's place in the file and
+/// then moved, so the same part looks the same everywhere.
+pub(crate) fn import_placed(part: &Part) -> Result<ImportedPart, MeshError> {
+    let display = if part.body.is_none() {
+        crate::import_cad(&part.step.file_name, &part.step.bytes)?.display
+    } else {
+        let at_home = Part {
+            placement: None,
+            file_geometry: None,
+            faces: part.file_faces().clone(),
+            edges: part.file_edges().clone(),
+            ..part.clone()
+        };
+        let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
+        let file = TempFile::write(&ext, &part.step.bytes)?;
+        import::read_logged(|s| {
+            let volumes = open_part_file(s, file.path(), &at_home)?;
+            let Some(&(_, volume)) = volumes.first() else {
+                return Err(MeshError::Input("The part has no solid body.".into()));
+            };
+            let (lo, hi): (V, V) = s.bounding_box(3, volume)?;
+            let faces: Vec<(FaceId, Vec<i32>)> = (faces_of(s, volume)?.into_iter())
+                .map(|(id, t)| (id, vec![t]))
+                .collect();
+            import::display_of(s, volume, norm(sub(hi, lo)), &faces)
+        })?
+    };
+    Ok(ImportedPart {
+        faces: part.faces.to_vec(),
+        edges: part.edges.to_vec(),
+        display: match &part.placement {
+            Some(p) => p.display(&display),
+            None => display,
+        },
+    })
+}
+
+/// The part's name in the project for a file with one body: the file name without its
+/// extension.
+fn file_stem(file_name: &str) -> String {
+    Path::new(file_name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Part".into())
+}
+
+/// The bodies with a number in `ticked`, as `Command::AddBodies` takes them. The only body
+/// of a file is named after the file; one of several keeps its own name, with a number behind
+/// it when the project or the list has that name already ("Bolt", "Bolt 2").
+pub fn new_bodies(
+    project: &Project,
+    file_name: &str,
+    bodies: &[CadBody],
+    ticked: &[u32],
+) -> Vec<NewBody> {
+    let mut taken: Vec<String> = project.parts.iter().map(|p| p.name.clone()).collect();
+    let only = bodies.len() == 1;
+    let mut out = Vec::new();
+    for b in bodies.iter().filter(|b| ticked.contains(&b.index)) {
+        let name = if only {
+            file_stem(file_name)
+        } else {
+            let label = b.label();
+            let mut name = label.clone();
+            let mut n = 2;
+            while taken.contains(&name) {
+                name = format!("{label} {n}");
+                n += 1;
+            }
+            name
+        };
+        taken.push(name.clone());
+        out.push(NewBody {
+            name,
+            body: (!only).then(|| PartBody {
+                index: b.index,
+                name: b.name.clone(),
+            }),
+            faces: b.part.faces.clone(),
+            edges: b.part.edges.clone(),
+        });
+    }
+    out
+}
+
+/// A changed CAD file read and compared with the parts made from the old one, ready to show
+/// ([`BodiesUpdate::report`]) and to apply ([`BodiesUpdate::command`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodiesUpdate {
+    /// The new file.
+    pub step: StepFile,
+    /// Every part made from the old file, with its body in the new one.
+    pub parts: Vec<BodyReplacement>,
+    /// Bodies that the old file did not have.
+    pub added: Vec<NewBody>,
+    /// Names of bodies that were in the old file but in no part of the project (not ticked
+    /// at the import, or deleted since). They are not added.
+    pub left_out: Vec<String>,
+    /// New shapes of the parts' 2D sections.
+    pub sections: SectionUpdates,
+    /// The bodies of the new file, for drawing.
+    pub bodies: Vec<CadBody>,
+}
+
+impl BodiesUpdate {
+    /// What the update does, before it is applied.
+    pub fn report(&self, project: &Project) -> Result<BodiesReport, String> {
+        let mut report = simplesim_core::bodies::plan(
+            project,
+            &self.step,
+            &self.parts,
+            &self.added,
+            &self.sections.updated(),
+        )?;
+        for (part, r) in &mut report.matched {
+            for (section, why) in &self.sections.kept_of {
+                if project.section(*section).is_some_and(|s| s.part == *part) {
+                    r.kept_reasons.push(why.clone());
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    /// The command that applies it; the new bodies join the 3D studies `studies`.
+    pub fn command(&self, studies: Vec<StudyId>) -> Command {
+        Command::ReplaceBodies {
+            step: self.step.clone(),
+            parts: self.parts.clone(),
+            added: self.added.clone(),
+            studies,
+            sections: self.sections.edges.clone(),
+        }
+    }
+}
+
+/// The parts made from the same CAD file as `part`, itself included, in project order.
+pub fn parts_of_file(project: &Project, part: PartId) -> Vec<PartId> {
+    let Some(sha) = project.part(part).map(|p| p.step.sha256.as_str()) else {
+        return Vec::new();
+    };
+    (project.parts.iter())
+        .filter(|p| p.step.sha256 == sha)
+        .map(|p| p.id)
+        .collect()
+}
+
+/// Reads a changed version of the CAD file of `part` and finds the bodies of the old file in
+/// it ([`match_bodies`]), for all parts made from that file. A file with one body replaced by
+/// one with one body always matches, as `ReplacePartGeometry` does.
+pub fn replace_file(
+    project: &Project,
+    part: PartId,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<BodiesUpdate, MeshError> {
+    let group = parts_of_file(project, part);
+    let old = project
+        .part(part)
+        .ok_or_else(|| MeshError::Input("The part was not found.".into()))?;
+    let bodies = read_bodies(file_name, bytes)?;
+    let before = {
+        let ext = cad_extension(&old.step.file_name, &old.step.bytes)?;
+        let file = TempFile::write(&ext, &old.step.bytes)?;
+        import::read_logged(|s| {
+            let mut out = Vec::new();
+            for v in open_all(s, file.path())? {
+                out.push(facts_of(s, v)?);
+            }
+            Ok(out)
+        })?
+    };
+    let after: Vec<BodyFacts> = bodies.iter().map(CadBody::facts).collect();
+    let found: Vec<Option<u32>> = if before.len() == 1 && after.len() == 1 {
+        vec![Some(0)]
+    } else {
+        (match_bodies(&before, &after).into_iter())
+            .map(|m| m.map(|(j, _)| j as u32))
+            .collect()
+    };
+    let step = StepFile::new(file_name, bytes.to_vec());
+    let one = |index: u32| new_bodies(project, file_name, &bodies, &[index]).pop();
+    let mut parts = Vec::new();
+    let mut in_project = BTreeSet::new();
+    let mut sections = SectionUpdates::default();
+    for id in group {
+        let Some(p) = project.part(id) else { continue };
+        let index = p.body.as_ref().map_or(0, |b| b.index);
+        in_project.insert(index);
+        let now = (found.get(index as usize).copied().flatten()).and_then(one);
+        if let Some(b) = &now {
+            let own = reimport_body_sections(project, id, &step, b.body.as_ref(), &b.faces);
+            sections.edges.extend(own.edges);
+            sections.kept.extend(own.kept);
+            sections.kept_of.extend(own.kept_of);
+        }
+        parts.push(BodyReplacement { part: id, now });
+    }
+    let new: Vec<u32> = (0..after.len() as u32)
+        .filter(|j| !found.contains(&Some(*j)))
+        .collect();
+    let left_out = (found.iter().zip(0u32..))
+        .filter(|(_, i)| !in_project.contains(i))
+        .filter_map(|(m, _)| Some(bodies.get((*m)? as usize)?.label()))
+        .collect();
+    let mut added = new_bodies(project, file_name, &bodies, &new);
+    if bodies.len() == 1 {
+        // Named after the file; keep the names in the project different.
+        for b in &mut added {
+            b.name = free_name(project, &b.name);
+        }
+    }
+    Ok(BodiesUpdate {
+        step,
+        parts,
+        added,
+        left_out,
+        sections,
+        bodies,
+    })
+}
+
+fn free_name(project: &Project, name: &str) -> String {
+    let taken = |n: &str| project.parts.iter().any(|p| p.name == n);
+    if !taken(name) {
+        return name.to_string();
+    }
+    let mut n = 2;
+    while taken(&format!("{name} {n}")) {
+        n += 1;
+    }
+    format!("{name} {n}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_name;
+
+    #[test]
+    fn names_come_from_the_end_of_the_path() {
+        assert_eq!(body_name("Shapes/Machine/Plate").as_deref(), Some("Plate"));
+        assert_eq!(body_name("Lid").as_deref(), Some("Lid"));
+        assert_eq!(body_name(""), None);
+        let made_up =
+            "Shapes/Open CASCADE STEP translator 7.7 1/Open CASCADE STEP translator 7.7 1.1";
+        assert_eq!(body_name(made_up), None);
+    }
+}

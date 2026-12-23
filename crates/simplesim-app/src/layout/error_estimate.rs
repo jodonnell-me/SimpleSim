@@ -101,6 +101,7 @@ mod tests {
         let share = percent.map(|p| (p / 100.0) * (p / 100.0));
         RunResults {
             adaptive: None,
+            assembly: None,
             error_estimate: share
                 .map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s], vec![1.0])),
             strain: Vec::new(),
@@ -197,7 +198,7 @@ mod tests {
         let mut app = app(UiMode::Advanced, Some(12.0));
         texts(&mut app);
         let hint = app.results.cached_refine_hint().unwrap().clone();
-        assert_eq!(hint.faces, vec![FaceId(1)]);
+        assert_eq!(hint.faces, vec![(None, FaceId(1))]);
         assert!(!app.results.hint_faces_shown(10));
         app.results.show_hint_faces(10);
         assert!(app.results.hint_faces_shown(10) && app.results.hint_faces_shown(11));

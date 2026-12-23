@@ -120,6 +120,34 @@ fn shape_derivs(nn: usize, l: &[f64; 4]) -> [[f64; 3]; MAX_NN] {
     d
 }
 
+/// ∇L_i, the gradients of the four volume coordinates in space at `l`: how a small step in
+/// space changes them. `None` where the element is folded.
+pub(crate) fn volume_gradients(
+    nn: usize,
+    x: &[Point; MAX_NN],
+    l: &[f64; 4],
+) -> Option<[[f64; 3]; 4]> {
+    let dn = shape_derivs(nn, l);
+    // J_ab = ∂x_a/∂ξ_b.
+    let mut j = [[0.0; 3]; 3];
+    for i in 0..nn {
+        for a in 0..3 {
+            for b in 0..3 {
+                j[a][b] += x[i][a] * dn[i][b];
+            }
+        }
+    }
+    let inv = crate::orthotropic::invert(&j)?;
+    let mut g = [[0.0; 3]; 4];
+    for b in 0..3 {
+        g[b + 1] = inv[b];
+        for a in 0..3 {
+            g[0][a] -= inv[b][a];
+        }
+    }
+    Some(g)
+}
+
 /// Jacobian determinant and Cartesian gradients ∇N_i at volume coordinates `l`.
 /// `x` holds the element's `nn` node coordinates. Returns `None` if the Jacobian
 /// is not positive (inverted element).
@@ -171,7 +199,7 @@ pub(crate) fn gradients(
 }
 
 /// Strain-displacement matrix B (6 × 3·nn), Zienkiewicz & Taylor eq. 6.18.
-fn b_matrix(nn: usize, g: &[[f64; 3]; MAX_NN]) -> [[f64; MAX_ND]; 6] {
+pub(crate) fn b_matrix(nn: usize, g: &[[f64; 3]; MAX_NN]) -> [[f64; MAX_ND]; 6] {
     let mut b = [[0.0; MAX_ND]; 6];
     for i in 0..nn {
         let gi = g[i];

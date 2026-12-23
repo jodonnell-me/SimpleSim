@@ -858,6 +858,110 @@ The part's shape does not change; a face is only divided into pieces that can be
   than the first mesh.
 - A pass whose mesh would go over the node limit is made to fit the limit or is not solved.
 
+## 0.9.4 — owner decisions 2026-12-22
+Assemblies: several parts in one study, joined together and with connectors. Decided in a
+question session on 2026-12-22 (eight rounds of multiple-choice questions). No mock-ups. Where
+this section differs from the older text above, this section wins.
+
+### 0. Scope and 0.9.3 feedback
+- **Nothing in 0.9.3 to fix first.** The choices Claude made in 0.9.3 (docs/STATUS.md) are
+  confirmed as they are.
+- **In 0.9.4:** bonded parts, then the connectors **rigid link, spring, pin, bolt, in that
+  order**. If something unexpected happens, the last one moves to a later release and the owner
+  is told. **Welds come later.**
+- **Riding along:** only the test that closes issue #68 (the command-line bracket example).
+- **A study with one part** looks the same and gives exactly the same results as in 0.9.3.
+
+### 1. Parts
+- **A CAD file with several solid bodies** opens a window with a tick list: name (from the CAD
+  file when it has one) and size X × Y × Z per body, all ticked at the start; pointing at a row
+  lights up the body. Each ticked body becomes its own part at its place in the file. A file with
+  one body opens directly, with no window, as before.
+- **More files:** "Import part" adds the new part to the active 3D study, beside the parts already
+  there. The CAD position is kept. A **Move part** editor moves and turns a part with typed
+  values (X, Y, Z and angles) or puts a picked face against a face of another part.
+- **Parts per study:** each study has its own list of parts with ticks.
+- **Replace the CAD file:** old and new bodies are matched by name, position and size, and the
+  list is shown before the user accepts. Loads, fixtures, joints and connectors on matched parts
+  stay. New bodies are added. A missing body is listed, and items that used it are kept as "needs
+  faces". One undo restores everything.
+- **Materials:** the study's material applies to all parts; any part can have its own (right-click
+  the part, or drop a material on it). The factor of safety uses each part's own strength.
+  A material direction (wood, layers), typed or picked, **turns with its part**; the editor and the
+  results show where it points after the turn (owner decision 2026-12-22).
+- **A loose part** (not joined, connected or held) stops the run before it starts, with its name:
+  "The part 'Lid' is not held or joined. Add a joint, a connector or a fixture, or remove it from
+  this study." A click selects the part. The soft-springs setting works as before.
+
+### 2. Joints (accuracy topic)
+- **Found automatically**, and listed in the work tree. The user can change or switch off a joint,
+  or add one by picking faces on two parts.
+- **Three types:** **Bonded** (at the start), **Sliding** (the faces can slide but not separate or
+  go into each other, no friction; a warning shows where the joint pulls, because real faces would
+  open there) and **Not joined**. Real contact comes in a later release.
+- **Mesh:** a shared mesh across the joint where the faces really touch (as exact as one solid). Where
+  that is not possible (small gap, difficult geometry), two separate meshes are tied together by
+  calculation; the results then name the joint and say that the stress within one or two elements
+  of it is less exact.
+- **Gap that counts as touching:** 0.01 mm, or 0.01 % of the assembly size if that is larger. The
+  user can type a larger gap for the study or for one joint; the results name the joint and its
+  gap.
+- **Overlap:** below the gap limit it counts as touching. A larger overlap stops the run with the
+  names of both parts and the depth.
+- **Joint edges:** the stress there can keep rising and never settle. The number stays visible
+  with the "not reliable" mark of 0.9.3, and the results also give the highest stress away from
+  joints and connectors.
+
+### 3. Connectors (accuracy topic)
+Each connects faces of one part to faces of another part.
+- **Rigid link:** picks only; the two places move as one stiff piece. Results: force and moment.
+- **Spring:** between two parts, or a part and the ground. Stiffness along its line; Advanced mode
+  adds sideways and turning stiffness and a starting force. Results: force, moment, and how much
+  it gets longer or shorter.
+- **Pin:** pick the round hole faces it goes through. A real pin at the start (diameter from the
+  hole, material; it bends and shears); a tick makes it fully stiff. The parts can turn round it;
+  two ticks also stop turning and sliding along it.
+- **Bolt:** pick the round edge under the head, then the round edge under the nut, or the hole face
+  for a threaded hole. SimpleSim suggests the size from the hole; "Same bolt in all equal holes"
+  copies it. Size M3 to M36 and strength class 4.6 to 12.9, or a custom diameter and material.
+  Tightening as a force, or as a torque with a friction factor (0.2 at the start); a torque gives
+  only an approximate force (about ±25 to 30 %), and the results say so.
+- **Bolt or pin through a bonded joint:** the editor shows a tick, on at the start, "Change the
+  joint between these parts from Bonded to Sliding" (one undo with the bolt or pin).
+- **Results per bolt and pin:** pull, shear, bending, torque and a factor of safety against yield,
+  with the formula and its source, and a note that this is not a full check to a design code (no
+  thread stripping, fatigue or slip).
+- **Near holes:** without contact the pressure on the hole wall, plates that open and load carried by
+  friction cannot be shown. The stress within about one hole diameter of a bolt or pin gets the
+  "not reliable" mark, with a plain sentence in the results and the report.
+
+### 4. Screens
+- **Work tree:** folders **Parts** (each part's material and an eye icon), **Joints** and
+  **Connectors**. The last two show only when the study has several parts or a connector. With one
+  part the tree looks as before.
+- **Show and hide:** right-click a part in the tree or the 3D view: Hide, See-through, Show only
+  this, Show all; the eye icon hides. View only: a hidden part is still calculated, and the status
+  line says how many are hidden.
+- **Exploded view:** a simple slider that moves the parts away from each other, on screen only;
+  results move with the parts.
+- **Results:** all visible parts have one colour scale; a **"Show results for"** list limits the
+  plot, scale, maximum and minimum to one part. A table gives the highest stress and lowest factor
+  of safety per part. Groups **Joints** and **Connectors** list the forces.
+- **Simple mode:** Parts and Joints folders, Bonded / Not joined, move a part, material per part,
+  bolts with size, class and force, and the bolt's "Bonded to Sliding" tick. **Advanced mode** adds
+  Sliding by hand, the gap limit, pins, springs, rigid links and all extra values.
+- **PDF report:** automatic for an assembly: parts with material and mass, joints, connectors with
+  values, highest stress and factor of safety per part, forces per joint and connector, the bolt and
+  pin check, and the "not reliable" notes. A one-part report stays as before.
+- **Example:** one new example, a bracket bolted to a plate of another material, with a short tour.
+
+### 5. Together with other features
+- **Adaptive meshing works** with assemblies: all parts are refined together, and joint edges and the
+  areas near connectors are left out of the target, like sharp corners.
+- **Refused with a clear message in 0.9.4:** several parts or connectors in a **2D study** (one part, as
+  before), **split lines** on a part of an assembly study, and a **design study** of an assembly study.
+  All three work as before with one part.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

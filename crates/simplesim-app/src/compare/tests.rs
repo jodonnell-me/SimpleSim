@@ -40,6 +40,7 @@ fn results_on(project: &Project, study: StudyId, mesh: &Arc<FeMesh>, scale: f64)
     RunResults {
         error_estimate: None,
         adaptive: None,
+        assembly: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: if mesh.is_2d() {

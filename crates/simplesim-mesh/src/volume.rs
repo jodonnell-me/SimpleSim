@@ -19,7 +19,7 @@ use simplesim_core::{ElementOrder, FaceId, MeshSettings, MeshSize, Part, PartEdg
 use crate::MeshError;
 use crate::controls;
 use crate::fit::{norm, sub};
-use crate::import::{TempFile, cad_extension, open_solid};
+use crate::import::{TempFile, cad_extension, open_part_file, open_solid};
 use crate::session::Session;
 use crate::tet10_mids_from_gmsh;
 use crate::thickness;
@@ -248,10 +248,7 @@ fn mesh_in_session(
     let quadratic = settings.element == ElementOrder::Quadratic;
     let mut notes: Vec<String> = Vec::new();
     let read = timing::Stage::begin("mesh: read the STEP file");
-    let mut volumes = open_solid(s, path, false)?;
-    if volumes.is_empty() {
-        volumes = open_solid(s, path, true)?;
-    }
+    let volumes = open_part_file(s, path, part)?;
     read.end();
     check_cancel(control)?;
     set_progress(control, 0.1);
@@ -312,7 +309,54 @@ fn mesh_in_session(
     }
     controls::set_background(s, &fields)?;
 
-    // Gmsh options persist between runs, so set every one we rely on.
+    set_options(s, size, min_size, curvature, quadratic)?;
+    check_cancel(control)?;
+    timing::time("mesh: Gmsh generate", || s.generate(3))?;
+    check_cancel(control)?;
+    set_progress(control, 0.8);
+
+    let fetch = timing::Stage::begin("mesh: read nodes and elements from Gmsh");
+    let (tags, coords) = s.nodes()?;
+    let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
+    // Only the curves of the solid: a STEP file may hold free curves too (see
+    // `solid_curves`), whose line elements share no node with the tetrahedra.
+    let curves: Vec<(PartEdgeId, i32)> = match curves {
+        Some(ids) => ids.into_iter().collect(),
+        None => {
+            let tags = crate::import::solid_curves(s, volume)?;
+            tags.into_iter()
+                .map(|t| (PartEdgeId(t as u32), t))
+                .collect()
+        }
+    };
+    let raw = read_elements(s, volume, &surfaces, &curves, quadratic, control)?;
+    fetch.end();
+    check_cancel(control)?;
+    let convert = timing::Stage::begin("mesh: convert to our mesh");
+    let mut mesh = raw.build(&xyz)?;
+    convert.end();
+    mesh.edge_lines = timing::time("mesh: edge lines", || raw.edge_lines(&mesh));
+    if settings.adaptive.is_some() {
+        let (angles, unread) = timing::time("mesh: CAD angles at the edges", || {
+            crate::angles::of_solid(s, &mesh, &surfaces, &curves)
+        })?;
+        mesh.cad_angles = angles;
+        if unread {
+            notes.push(crate::angles::UNREAD_NOTE.to_owned());
+        }
+    }
+    mesh.notes = notes;
+    Ok(mesh)
+}
+
+/// Sets every Gmsh option a volume mesh relies on; they persist between runs.
+pub(crate) fn set_options(
+    s: &mut Session,
+    size: f64,
+    min_size: f64,
+    curvature: u32,
+    quadratic: bool,
+) -> Result<(), MeshError> {
     s.set_number("Mesh.MeshSizeMax", size)?;
     s.set_number("Mesh.MeshSizeMin", min_size)?;
     s.set_number("Mesh.MeshSizeFactor", 1.0)?;
@@ -328,74 +372,77 @@ fn mesh_in_session(
     // little, all inside their benchmark bands.
     s.set_number("Mesh.HighOrderOptimize", if quadratic { 1.0 } else { 0.0 })?;
     s.set_number("Mesh.Optimize", 1.0)?;
-    s.set_number("Mesh.SaveAll", 0.0)?;
-    check_cancel(control)?;
-    timing::time("mesh: Gmsh generate", || s.generate(3))?;
-    check_cancel(control)?;
-    set_progress(control, 0.8);
+    s.set_number("Mesh.SaveAll", 0.0)
+}
 
-    let fetch = timing::Stage::begin("mesh: read nodes and elements from Gmsh");
-    let (tags, coords) = s.nodes()?;
-    let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
-    let (tet_type, tet_n) = if quadratic {
-        (GMSH_TET10, 10)
+/// Gmsh's elements of one solid, by node tag.
+pub(crate) struct RawMesh {
+    pub tets: Vec<usize>,
+    pub tris: Vec<(FaceId, Vec<usize>)>,
+    pub lines: Vec<(PartEdgeId, Vec<usize>)>,
+    quadratic: bool,
+}
+
+impl RawMesh {
+    /// Nodes of each triangle in `tris`.
+    pub(crate) fn triangle_nodes(&self) -> usize {
+        if self.quadratic { 6 } else { 3 }
+    }
+
+    /// The mesh, without `edge_lines`.
+    pub(crate) fn build(&self, xyz: &HashMap<usize, Point>) -> Result<FeMesh, MeshError> {
+        let tet_n = if self.quadratic { 10 } else { 4 };
+        build_mesh(
+            xyz,
+            &self.tets,
+            tet_n,
+            &self.tris,
+            self.triangle_nodes(),
+            self.quadratic,
+        )
+    }
+
+    /// The `edge_lines` of the mesh [`RawMesh::build`] gave.
+    pub(crate) fn edge_lines(&self, mesh: &FeMesh) -> BTreeMap<PartEdgeId, Vec<[usize; 2]>> {
+        let line_n = if self.quadratic { 3 } else { 2 };
+        edge_lines(mesh, &self.lines, line_n, &node_index(&self.tets))
+    }
+}
+
+/// Reads the elements of the solid `volume`, of its faces and of its edges.
+pub(crate) fn read_elements(
+    s: &mut Session,
+    volume: i32,
+    surfaces: &[(FaceId, Vec<i32>)],
+    curves: &[(PartEdgeId, i32)],
+    quadratic: bool,
+    control: &RunControl,
+) -> Result<RawMesh, MeshError> {
+    let (tet_type, tri_type, line_type) = if quadratic {
+        (GMSH_TET10, GMSH_TRI6, GMSH_LINE3)
     } else {
-        (GMSH_TET4, 4)
+        (GMSH_TET4, GMSH_TRI3, GMSH_LINE2)
     };
-    let raw_tets = s.element_nodes(tet_type, volume)?;
+    let tets = s.element_nodes(tet_type, volume)?;
     check_cancel(control)?;
-    let (tri_type, tri_n) = if quadratic {
-        (GMSH_TRI6, 6)
-    } else {
-        (GMSH_TRI3, 3)
-    };
-    let mut raw_tris: Vec<(FaceId, Vec<usize>)> = Vec::with_capacity(surfaces.len());
-    for (id, tags) in &surfaces {
+    let mut tris: Vec<(FaceId, Vec<usize>)> = Vec::with_capacity(surfaces.len());
+    for (id, tags) in surfaces {
         let mut nodes = Vec::new();
         for &tag in tags {
             nodes.append(&mut s.element_nodes(tri_type, tag)?);
         }
-        raw_tris.push((*id, nodes));
+        tris.push((*id, nodes));
     }
-    let (line_type, line_n) = if quadratic {
-        (GMSH_LINE3, 3)
-    } else {
-        (GMSH_LINE2, 2)
-    };
-    // Only the curves of the solid: a STEP file may hold free curves too (see
-    // `solid_curves`), whose line elements share no node with the tetrahedra.
-    let curves: Vec<(PartEdgeId, i32)> = match curves {
-        Some(ids) => ids.into_iter().collect(),
-        None => {
-            let tags = crate::import::solid_curves(s, volume)?;
-            tags.into_iter()
-                .map(|t| (PartEdgeId(t as u32), t))
-                .collect()
-        }
-    };
-    let mut raw_lines: Vec<(PartEdgeId, Vec<usize>)> = Vec::with_capacity(curves.len());
-    for &(id, tag) in &curves {
-        raw_lines.push((id, s.element_nodes(line_type, tag)?));
+    let mut lines: Vec<(PartEdgeId, Vec<usize>)> = Vec::with_capacity(curves.len());
+    for &(id, tag) in curves {
+        lines.push((id, s.element_nodes(line_type, tag)?));
     }
-    fetch.end();
-    check_cancel(control)?;
-    let convert = timing::Stage::begin("mesh: convert to our mesh");
-    let mut mesh = build_mesh(&xyz, &raw_tets, tet_n, &raw_tris, tri_n, quadratic)?;
-    convert.end();
-    mesh.edge_lines = timing::time("mesh: edge lines", || {
-        edge_lines(&mesh, &raw_lines, line_n, &node_index(&raw_tets))
-    });
-    if settings.adaptive.is_some() {
-        let (angles, unread) = timing::time("mesh: CAD angles at the edges", || {
-            crate::angles::of_solid(s, &mesh, &surfaces, &curves)
-        })?;
-        mesh.cad_angles = angles;
-        if unread {
-            notes.push(crate::angles::UNREAD_NOTE.to_owned());
-        }
-    }
-    mesh.notes = notes;
-    Ok(mesh)
+    Ok(RawMesh {
+        tets,
+        tris,
+        lines,
+        quadratic,
+    })
 }
 
 /// The steps inside Gmsh's `generate`, from the wall times Gmsh writes in its log
@@ -453,7 +500,7 @@ pub(crate) fn gmsh_log_stages(log: &[String]) -> Vec<(&'static str, f64)> {
 /// The automatic element size (mm) of the solid `volume` with bounding-box diagonal
 /// `diag`: the plain rule, made finer for thin walls (see [`auto_size_for_wall`]). Notes
 /// about walls that could not be measured go to `notes`.
-fn automatic_size_in(
+pub(crate) fn automatic_size_in(
     s: &mut Session,
     volume: i32,
     diag: f64,
@@ -491,10 +538,7 @@ pub fn automatic_element_size(part: &Part) -> Result<f64, MeshError> {
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mut s = Session::new()?;
     let result = (|| {
-        let mut volumes = open_solid(&mut s, file.path(), false)?;
-        if volumes.is_empty() {
-            volumes = open_solid(&mut s, file.path(), true)?;
-        }
+        let volumes = open_part_file(&mut s, file.path(), part)?;
         let [(_, volume)] = volumes.as_slice() else {
             return Err(MeshError::Input("Expected exactly one solid body.".into()));
         };
@@ -515,7 +559,7 @@ pub fn automatic_element_size(part: &Part) -> Result<f64, MeshError> {
 
 /// Gmsh node tag -> compact node number: the tags some tetrahedron uses, numbered in
 /// tag order (the numbering of [`build_mesh`]).
-fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
+pub(crate) fn node_index(raw_tets: &[usize]) -> HashMap<usize, usize> {
     let mut used: Vec<usize> = raw_tets.to_vec();
     used.sort_unstable();
     used.dedup();

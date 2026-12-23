@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::cells::cell_summary;
 use crate::command::CellKind;
-use crate::ids::{EdgeId, FaceId, FixtureId, LoadId, StudyId};
+use crate::ids::{EdgeId, FaceId, FixtureId, LoadId, PartId, StudyId};
 use crate::model::{
     AreaDirection, Fixture, FixtureKind, ForceDirection, ForceDistribution, Load, LoadKind,
     Magnitude, Movement, Project, Study, Target,
@@ -33,6 +33,8 @@ pub struct Spot {
     pub lowest: bool,
     /// Where it is (mm).
     pub point: [f64; 3],
+    /// The part `face` is on, for a study with several parts.
+    pub part: Option<PartId>,
     /// The nearest CAD face (3D).
     pub face: Option<FaceId>,
     /// The nearest edge of the 2D shape (2D).
@@ -252,10 +254,12 @@ impl Ctx<'_> {
     }
 
     fn material(&self) -> Option<&crate::model::Material> {
-        self.p
-            .material_cell(self.s.material_cell)
-            .and_then(|c| c.material)
-            .and_then(|id| self.p.material(id))
+        match self.s.part {
+            Some(part) => self.p.part_material(self.s, part).map(|(m, _)| m),
+            None => (self.p.material_cell(self.s.material_cell))
+                .and_then(|c| c.material)
+                .and_then(|id| self.p.material(id)),
+        }
     }
 
     /// "Steel AISI 1020 (yield 350 MPa)".
@@ -824,7 +828,7 @@ impl Ctx<'_> {
                 let name = lower_first(field);
                 let (title, question, sentence) = match spot {
                     Some(sp) => {
-                        let place = place_text(sp);
+                        let place = self.place_text(sp);
                         let word = extreme_word(field, sp);
                         let title = format!(
                             "Results: {name} {}{}",
@@ -893,7 +897,7 @@ impl Ctx<'_> {
                 spot,
             } => {
                 let name = lower_first(field);
-                let place = place_text(spot);
+                let place = self.place_text(spot);
                 let title = format!(
                     "Hot spot {rank}: {name} {}{}",
                     self.spot_text(spot, unit),
@@ -947,6 +951,15 @@ impl Ctx<'_> {
         }
     }
 
+    /// "on face 12", with "of 'Lid'" in a study with several parts.
+    fn place_text(&self, spot: &Spot) -> String {
+        let place = place_text(spot);
+        match spot.part.and_then(|id| self.p.part(id)) {
+            Some(part) if spot.face.is_some() => format!("{place} of '{}'", part.name),
+            _ => place,
+        }
+    }
+
     fn spot_data(&self, spot: &Spot, unit: &str) -> Value {
         let u = self.units();
         let conv = |v: f64| u.to_display(Quantity::Length, v);
@@ -963,6 +976,7 @@ impl Ctx<'_> {
                 "x": conv(spot.point[0]), "y": conv(spot.point[1]), "z": conv(spot.point[2]),
                 "unit": u.unit_label(Quantity::Length),
             },
+            "part_id": spot.part.map(|p| p.0),
             "face_id": spot.face.map(|f| f.0),
             "edge_id": spot.edge.map(|e| e.0),
             "on_boundary": spot.on_boundary,

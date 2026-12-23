@@ -188,6 +188,22 @@ pub(crate) fn add_cylindrical(
     Ok(())
 }
 
+impl CylAxis {
+    /// A cylindrical fixture's reaction from its forces at points (mm, N): [Σ r̂·F (N),
+    /// moment about the axis Σ (d × F)·â (N·mm), Σ â·F (N)].
+    pub fn reaction(&self, forces: impl Iterator<Item = (Point, Point)>) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        for (p, force) in forces {
+            if let Some((rhat, dist)) = self.radial(p) {
+                out[0] += dot3(rhat, force);
+                out[1] += dist * dot3(self.tangential(rhat), force);
+            }
+            out[2] += dot3(self.direction, force);
+        }
+        out
+    }
+}
+
 /// The reaction of fixture `owner` in its cylindrical directions: [Σ r̂·F (N), moment
 /// about the axis Σ (d × F)·â (N·mm), Σ â·F (N)], from the constrained directions it owns
 /// (as `solve::reactions` shares them out). `internal` holds K u (springs included).

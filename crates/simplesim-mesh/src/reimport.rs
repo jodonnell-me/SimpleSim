@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use simplesim_core::reimport::{check_section_edges, section_source_after};
-use simplesim_core::{Face, Part, PartId, Project, SectionEdges, StepFile};
+use simplesim_core::{Face, Part, PartBody, PartId, Project, SectionEdges, StepFile};
 
 use crate::section::section_shape;
 
@@ -22,6 +22,8 @@ pub struct SectionUpdates {
     pub edges: Vec<SectionEdges>,
     /// One plain-English line per section that keeps its old 2D shape, with the reason.
     pub kept: Vec<String>,
+    /// The section and reason of each line of `kept`.
+    pub kept_of: Vec<(simplesim_core::SectionId, String)>,
 }
 
 impl SectionUpdates {
@@ -39,11 +41,25 @@ pub fn reimport_sections(
     step: &StepFile,
     faces: &[Face],
 ) -> SectionUpdates {
+    reimport_body_sections(project, part, step, None, faces)
+}
+
+/// [`reimport_sections`] for a part that becomes `body` of the new file.
+pub(crate) fn reimport_body_sections(
+    project: &Project,
+    part: PartId,
+    step: &StepFile,
+    body: Option<&PartBody>,
+    faces: &[Face],
+) -> SectionUpdates {
     let mut out = SectionUpdates::default();
     let Some(old) = project.part(part) else {
         return out;
     };
     let new_part = Part {
+        body: body.cloned(),
+        placement: None,
+        file_geometry: None,
         id: old.id,
         name: old.name.clone(),
         step: step.clone(),
@@ -67,10 +83,11 @@ pub fn reimport_sections(
             });
         match result {
             Ok(update) => out.edges.push(update),
-            Err(reason) => out.kept.push(format!(
-                "Section '{}' keeps its old 2D shape: {reason}",
-                s.name
-            )),
+            Err(reason) => {
+                let line = format!("Section '{}' keeps its old 2D shape: {reason}", s.name);
+                out.kept_of.push((s.id, line.clone()));
+                out.kept.push(line);
+            }
         }
     }
     out

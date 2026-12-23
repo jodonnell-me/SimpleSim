@@ -561,3 +561,45 @@ fn run_refuses_targets_on_another_part() {
         "{err}"
     );
 }
+
+/// A study with several parts whose joints are not found, or with a loose part, is refused.
+#[test]
+fn run_refuses_a_study_with_several_parts() {
+    let (mut s, study) = bar_project(true);
+    let first = s.project().study(study).unwrap().part.unwrap();
+    let mut other = s.project().part(first).unwrap().clone();
+    let o = s
+        .apply(Command::AddPart {
+            name: "Other".into(),
+            step: std::mem::replace(&mut other.step, StepFile::new("o.step", b"y".to_vec())),
+            faces: other.faces.to_vec(),
+            edges: Vec::new(),
+        })
+        .unwrap();
+    s.apply(Command::SetStudyParts {
+        study,
+        parts: vec![first, PartId(o.created[0])],
+    })
+    .unwrap();
+    let mesh = box_mesh([100.0, 10.0, 10.0], [2, 1, 1], false, 0.0);
+    let run = |s: &Session| {
+        let mesher = |_: &_, _: &_, _: &_| Ok(mesh.clone());
+        run_study(s.project(), study, mesher, &RunControl::new()).unwrap_err()
+    };
+    let err = run(&s);
+    assert!(matches!(err, RunError::Assembly(_)), "{err}");
+    assert!(err.to_string().contains("Find the joints again"), "{err}");
+    let found = simplesim_core::assembly::FoundJoints {
+        key: simplesim_core::assembly::joints_key(s.project(), study).unwrap(),
+        gap_limit: 0.01,
+        pairs: Vec::new(),
+        by_hand: Vec::new(),
+        overlaps: Vec::new(),
+    };
+    s.apply(Command::SetFoundJoints { study, found }).unwrap();
+    let err = run(&s).to_string();
+    assert!(
+        err.contains("The part 'Other' is not held or joined."),
+        "{err}"
+    );
+}

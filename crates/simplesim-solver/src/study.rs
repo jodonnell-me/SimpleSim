@@ -1,13 +1,16 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
+use crate::assembly_report;
 use crate::solve::{SolveError, SolveInput, SolvedFields};
-use simplesim_core::adaptive::{SizeField, StudyMesher};
+use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyMesher};
+use simplesim_core::assembly::{Connector, ConnectorKind};
 use simplesim_core::run::{
-    FeMesh, FixtureReaction, OwnReaction, PlaneFrame, Point, RunControl, RunResults, Stage,
-    study_inputs_hash,
+    FeMesh, FixtureReaction, MeshPart, OwnReaction, PartKeys, PlaneFrame, Point, RunControl,
+    RunResults, Stage, study_inputs_hash,
 };
 use simplesim_core::{
-    FixtureKind, LoadKind, MeshSettings, Part, Project, Section, SpinAxis, StudyId,
+    FixtureKind, LoadKind, Material, MeshSettings, Part, PartId, Project, Section, SpinAxis,
+    StudyId,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -41,6 +44,10 @@ pub enum RunError {
     /// A fixture, load or mesh control is on faces of a part the study does not analyse.
     #[error("{0}")]
     WrongPart(String),
+    /// A part is not held, two parts overlap, the joints are out of date, or a connector
+    /// cannot be used ([`simplesim_core::assembly::run_problems`]). Holds the full message.
+    #[error("{0}")]
+    Assembly(String),
     /// The mesher failed.
     #[error("The part could not be meshed: {0}")]
     Mesh(String),
@@ -80,6 +87,12 @@ pub fn run_study(
     if s.dimension.is_2d() {
         return Err(RunError::WrongMesher(
             "This is a 2D study, so it needs the 2D mesher.".into(),
+        ));
+    }
+    if s.is_assembly() {
+        assembly_ready(project, study)?;
+        return Err(RunError::WrongMesher(
+            "This study has several parts, so it needs a mesher that joins them.".into(),
         ));
     }
     refuse_adaptive(project, study)?;
@@ -168,7 +181,13 @@ pub(crate) fn run_once(
         )
     } else {
         run_with(project, study, control, |part, settings| {
-            let mesh = mesher.mesh_part(part, settings, sizes, control)?;
+            let mesh = if s.is_assembly() {
+                let job = AssemblyToMesh::of(project, study)
+                    .ok_or_else(|| "A part of the study does not exist.".to_string())?;
+                mesher.mesh_assembly(&job, settings, sizes, control)?
+            } else {
+                mesher.mesh_part(part, settings, sizes, control)?
+            };
             check(&mesh)?;
             Ok(mesh)
         })
@@ -211,6 +230,16 @@ fn resolve_spin_axes<'a>(
     Ok(std::borrow::Cow::Owned(out))
 }
 
+/// What stops a study because of its parts, joints or connectors.
+fn assembly_ready(project: &Project, study: StudyId) -> Result<(), RunError> {
+    let problems = simplesim_core::assembly::run_problems(project, study);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(RunError::Assembly(problems.join(" ")))
+    }
+}
+
 /// The shared body of [`run_study`] and [`run_study_2d`].
 fn run_with(
     project: &Project,
@@ -223,13 +252,11 @@ fn run_with(
         .part
         .and_then(|p| project.part(p))
         .ok_or(RunError::NoPart)?;
-    let material_cell = project
-        .material_cell(s.material_cell)
-        .ok_or(RunError::NoStudy)?;
-    let material = material_cell
-        .material
-        .and_then(|m| project.material(m))
+    let (material, stored) = project
+        .part_material(s, part.id)
         .ok_or(RunError::NoMaterial)?;
+    // As the material's directions point now: they turn with the part.
+    let orientation = stored.on(part);
     let mesh_cell = project.mesh_cell(s.mesh_cell).ok_or(RunError::NoStudy)?;
     let fixtures = &project
         .fixture_cell(s.fixture_cell)
@@ -243,11 +270,31 @@ fn run_with(
     // only sees the mesh and the part's faces).
     let resolved = resolve_spin_axes(project, loads)?;
     let loads: &[simplesim_core::Load] = &resolved;
-    // With soft springs or inertia relief a part may have no fixture at all.
-    if fixtures.iter().all(|f| f.suppressed) && s.solver_settings.free_parts.is_stop() {
+    // Several parts or connectors: solved by `assembly`. Everything else goes the one-part
+    // way, unchanged.
+    let connectors = || s.assembly.connectors.iter().filter(|c| !c.suppressed);
+    let assembled = s.is_assembly() || connectors().next().is_some();
+    if s.parts()
+        .iter()
+        .any(|p| project.part_material(s, *p).is_none())
+    {
+        return Err(RunError::NoMaterial);
+    }
+    // With soft springs or inertia relief a part may have no fixture at all. A spring to the
+    // ground holds its part too.
+    if fixtures.iter().all(|f| f.suppressed)
+        && s.solver_settings.free_parts.is_stop()
+        && !connectors().any(|c| c.kind.is_grounded())
+    {
         return Err(RunError::NoFixtures);
     }
-    if loads.iter().all(|l| l.suppressed) {
+    // A tightened bolt or a spring with a starting force loads the parts by itself.
+    let own_force = |c: &Connector| match &c.kind {
+        ConnectorKind::Bolt(b) => b.preload() != 0.0,
+        ConnectorKind::Spring(s) => s.start_force != 0.0,
+        _ => false,
+    };
+    if loads.iter().all(|l| l.suppressed) && !connectors().any(own_force) {
         return Err(RunError::NoLoads);
     }
     if let Some(problem) = simplesim_core::cells::foreign_part_problems(project, study)
@@ -256,6 +303,7 @@ fn run_with(
     {
         return Err(RunError::WrongPart(problem));
     }
+    assembly_ready(project, study)?;
     let inputs_hash = simplesim_core::timing::time("run: fingerprint of the inputs", || {
         study_inputs_hash(project, study)
     })
@@ -282,6 +330,17 @@ fn run_with(
             RunError::Mesh(e)
         }
     })?;
+    if assembled && mesh.parts.is_empty() {
+        // One part with connectors: its own mesh, told as the only one.
+        mesh.parts = PartKeys::of([part])
+            .into_iter()
+            .map(|keys| MeshPart {
+                keys,
+                nodes: 0..mesh.nodes.len(),
+                elements: 0..mesh.tets.len(),
+            })
+            .collect();
+    }
     let mesh_seconds = t0.elapsed().as_secs_f64();
     simplesim_core::timing::add("total: meshing", mesh_seconds);
     if control.is_cancelled() {
@@ -295,27 +354,44 @@ fn run_with(
     });
 
     let t1 = Instant::now();
-    let input = SolveInput {
-        mesh: &mesh,
-        material,
-        material_orientation: Some(&material_cell.orientation),
-        fixtures,
-        loads,
-        face_groups: &project.face_groups,
-        dimension: s.dimension,
-        edge_groups: &project.edge_groups,
-        part_faces: &part.faces,
-        coordinate_systems: &project.coordinate_systems,
+    let (fields, error_estimate, assembly, solve_seconds) = if assembled {
+        let solved = crate::assembly::solve(project, s, &mesh, fixtures, loads, control)?;
+        let solve_seconds = t1.elapsed().as_secs_f64();
+        // As below: a guide only.
+        let estimate = simplesim_core::timing::time("recover: error estimate", || {
+            assembly_report::error_estimate(project, s, &mesh, &solved).ok()
+        });
+        let report = assembly_report::report(project, s, &mesh, &solved, estimate.as_ref());
+        (
+            solved.fields,
+            estimate,
+            Some(Box::new(report)),
+            solve_seconds,
+        )
+    } else {
+        let input = SolveInput {
+            mesh: &mesh,
+            material,
+            material_orientation: Some(&orientation),
+            fixtures,
+            loads,
+            face_groups: &project.face_groups,
+            dimension: s.dimension,
+            edge_groups: &project.edge_groups,
+            part_faces: &part.faces,
+            coordinate_systems: &project.coordinate_systems,
+        };
+        let fields = crate::free_parts::solve_with_settings(&input, &s.solver_settings, control)?;
+        // The solve time ends here: the estimate below is timed on its own.
+        let solve_seconds = t1.elapsed().as_secs_f64();
+        // A guide only, worked out from the solved fields; it changes none of them. It cannot
+        // fail once the solve has succeeded (same mesh, same material), but if it ever did,
+        // the results are still good, so they are kept without it.
+        let error_estimate = simplesim_core::timing::time("recover: error estimate", || {
+            crate::error_estimate::error_estimate(&input, &fields).ok()
+        });
+        (fields, error_estimate, None, solve_seconds)
     };
-    let fields = crate::free_parts::solve_with_settings(&input, &s.solver_settings, control)?;
-    // The solve time ends here: the estimate below is timed on its own.
-    let solve_seconds = t1.elapsed().as_secs_f64();
-    // A guide only, worked out from the solved fields; it changes none of them. It cannot
-    // fail once the solve has succeeded (same mesh, same material), but if it ever did,
-    // the results are still good, so they are kept without it.
-    let error_estimate = simplesim_core::timing::time("recover: error estimate", || {
-        crate::error_estimate::error_estimate(&input, &fields).ok()
-    });
     let SolvedFields {
         displacement,
         stress,
@@ -331,16 +407,48 @@ fn run_with(
     } = fields;
     simplesim_core::timing::add("total: solve and stresses", solve_seconds);
     let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
-    if material.orthotropic.is_some() && !mesh.notes.iter().any(|n| n == note) {
+    let orthotropic = |p: &PartId| {
+        let own = project.part_material(s, *p);
+        own.is_some_and(|(m, _)| m.orthotropic.is_some())
+    };
+    if s.parts().iter().any(orthotropic) && !mesh.notes.iter().any(|n| n == note) {
         // Shown with the solve checks (and their hover) next to the mesh notes; once,
         // even if the mesher hands back a mesh that already has it.
         mesh.notes.push(note.to_string());
+    }
+    for id in s.parts() {
+        // Where the directions of a turned part point now.
+        let (Some(turned), Some((_, stored))) = (project.part(id), project.part_material(s, id))
+        else {
+            continue;
+        };
+        if orthotropic(&id) && turned.placement.is_some_and(|x| x.axis_angle().is_some()) {
+            mesh.notes.push(format!(
+                "Part '{}': {}.",
+                turned.name,
+                simplesim_core::orthotropic::describe_orientation_on(stored, Some(turned))
+            ));
+        }
     }
     for warning in simplesim_core::axis_support::unheld_axis_warnings(project, s) {
         if !mesh.notes.contains(&warning) {
             mesh.notes.push(warning);
         }
     }
+    for note in assembly.iter().flat_map(|a| &a.notes) {
+        if !mesh.notes.contains(note) {
+            mesh.notes.push(note.clone());
+        }
+    }
+    // Strengths of the whole study only when every part has the same.
+    let shared = |of: fn(&Material) -> Option<f64>| {
+        let mut all = s.parts().into_iter().map(|p| {
+            let own = project.part_material(s, p);
+            own.and_then(|(m, _)| of(m))
+        });
+        let first = all.next().flatten();
+        first.filter(|_| all.all(|v| v == first))
+    };
     let reactions = fixtures
         .iter()
         .zip(support_reactions.iter().zip(&support_moments))
@@ -368,9 +476,9 @@ fn run_with(
         von_mises,
         strain,
         reactions,
-        yield_strength: material.yield_strength,
-        ultimate_strength: material.ultimate_strength,
-        compressive_strength: material.compressive_strength,
+        yield_strength: shared(|m| m.yield_strength),
+        ultimate_strength: shared(|m| m.ultimate_strength),
+        compressive_strength: shared(|m| m.compressive_strength),
         reaction_total,
         applied_total,
         checks,
@@ -378,6 +486,7 @@ fn run_with(
         solve_seconds,
         error_estimate,
         adaptive: None,
+        assembly,
     })
 }
 

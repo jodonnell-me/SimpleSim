@@ -348,7 +348,7 @@ fn edge_match_for(
     used: &[PartEdgeId],
 ) -> EdgeMatch {
     if !old.edges.is_empty() {
-        return match_edges(&old.edges, new_edges);
+        return match_edges(old.file_edges(), new_edges);
     }
     let mut out = EdgeMatch::default();
     if old.step.sha256 == step.sha256 {
@@ -371,6 +371,15 @@ pub(crate) fn edge_lists(p: &Project, part: PartId) -> Vec<(String, Vec<PartEdge
                 && *tp == part
             {
                 out.push((format!("Fixture '{}'", f.name), edges.clone()));
+            }
+        }
+    }
+    for c in p.studies.iter().flat_map(|s| &s.assembly.connectors) {
+        for t in c.kind.targets() {
+            if let Target::PartEdges { part: tp, edges } = t
+                && *tp == part
+            {
+                out.push((format!("Connector '{}'", c.name), edges.clone()));
             }
         }
     }
@@ -636,6 +645,18 @@ pub(crate) fn face_lists(p: &Project, part: PartId) -> Vec<(String, Vec<FaceId>)
             }
         }
     }
+    for s in &p.studies {
+        // The faces of automatic joints are found again, not carried over.
+        for j in s.assembly.joints.iter().filter(|j| j.by_hand) {
+            target(format!("Joint '{}'", j.name), &j.a);
+            target(format!("Joint '{}'", j.name), &j.b);
+        }
+        for c in &s.assembly.connectors {
+            for t in c.kind.targets() {
+                target(format!("Connector '{}'", c.name), t);
+            }
+        }
+    }
     out
 }
 
@@ -684,7 +705,7 @@ pub fn plan(
             picks_kept: Vec::new(),
         });
     }
-    let matching = match_faces(&old.faces, new_faces);
+    let matching = match_faces(old.file_faces(), new_faces);
     let lists = edge_lists(project, part);
     let mut used: Vec<PartEdgeId> = lists.iter().flat_map(|(_, e)| e.iter().copied()).collect();
     used.extend(picked_edges(project, part));
@@ -736,13 +757,15 @@ pub fn plan(
     let orientations_kept = project
         .material_cells
         .iter()
-        .filter(|c| match c.orientation.source {
-            OrientationSource::Face {
-                part: p,
-                face: Some(f),
-                ..
-            } => p == part && matching.new_id(f).is_none(),
-            _ => false,
+        .filter(|c| {
+            c.orientations().any(|o| match o.source {
+                OrientationSource::Face {
+                    part: p,
+                    face: Some(f),
+                    ..
+                } => p == part && matching.new_id(f).is_none(),
+                _ => false,
+            })
         })
         .map(|c| c.name.clone())
         .collect();
@@ -847,6 +870,11 @@ pub fn section_source_after(
         .part(s.part)
         .ok_or_else(|| format!("Section '{}' uses a part that does not exist.", s.name))?;
     // A section is cut from the whole part: its flat face is a whole face.
+    if let Some(place) = &old.placement {
+        let m = match_faces(old.file_faces(), new_faces);
+        let placed: Vec<Face> = new_faces.iter().map(|f| place.face(f)).collect();
+        return source_after(old, &placed, &m, s);
+    }
     let m = match_faces(old.whole_faces(), new_faces);
     source_after(&old.without_splits(), new_faces, &m, s)
 }
@@ -870,13 +898,15 @@ pub fn check_section_edges(project: &Project, new: &SectionEdges) -> Result<(), 
 }
 
 /// Applies `Command::ReplacePartGeometry` (see its documentation). Returns the studies
-/// whose results it makes out of date. On `Err` the caller discards `p`.
+/// whose results it makes out of date. On `Err` the caller discards `p`. `faces` and `edges`
+/// are at their place in the CAD file; a moved part stays moved. `body` is the body of the
+/// new file.
 pub(crate) fn replace_part_geometry(
     p: &mut Project,
     part: PartId,
     step: &StepFile,
-    faces: &[Face],
-    edges: &[PartEdge],
+    body: Option<&PartBody>,
+    (faces, edges): (&[Face], &[PartEdge]),
     sections: &[SectionEdges],
 ) -> Result<Vec<StudyId>, CommandError> {
     let old = p
@@ -917,9 +947,9 @@ pub(crate) fn replace_part_geometry(
             .collect());
     }
     let changed = old.step.sha256 != step.sha256
-        || old.faces.as_slice() != faces
-        || old.edges.as_slice() != edges;
-    let m = match_faces(&old.faces, faces);
+        || old.file_faces().as_slice() != faces
+        || old.file_edges().as_slice() != edges;
+    let m = match_faces(old.file_faces(), faces);
     let mut used: Vec<PartEdgeId> = edge_lists(p, part)
         .into_iter()
         .flat_map(|(_, e)| e)
@@ -953,11 +983,24 @@ pub(crate) fn replace_part_geometry(
             }
         }
     }
+    for a in p.studies.iter_mut().map(|s| &mut s.assembly) {
+        for j in &mut a.joints {
+            remap(&mut j.a);
+            remap(&mut j.b);
+        }
+        for c in &mut a.connectors {
+            c.kind.targets_mut().into_iter().for_each(remap);
+        }
+    }
 
     // Sections on a flat face follow it, or keep its plane when it is gone.
     let old_part = old.clone();
+    let placed: Vec<Face> = match &old.placement {
+        Some(place) => faces.iter().map(|f| place.face(f)).collect(),
+        None => faces.to_vec(),
+    };
     for sec in p.sections.iter_mut().filter(|s| s.part == part) {
-        sec.source = source_after(&old_part, faces, &m, sec).map_err(CommandError::Rejected)?;
+        sec.source = source_after(&old_part, &placed, &m, sec).map_err(CommandError::Rejected)?;
     }
 
     // New section edges, with the UpdateSection rules.
@@ -976,6 +1019,9 @@ pub(crate) fn replace_part_geometry(
         target.step = step.clone();
         target.faces = Arc::new(faces.to_vec());
         target.edges = Arc::new(edges.to_vec());
+        target.file_geometry = None;
+        target.place(old.placement);
+        target.body = body.cloned();
     }
 
     let mut moved_systems = Vec::new();
@@ -1042,42 +1088,44 @@ pub(crate) fn replace_part_geometry(
     // their vectors (Project::warnings says so).
     let mut direction_cells = Vec::new();
     for i in 0..p.material_cells.len() {
-        let OrientationSource::Face {
-            part: on,
-            face: Some(f),
-            normal_is,
-            other,
-        } = p.material_cells[i].orientation.source
-        else {
-            continue;
-        };
-        if on != part {
-            continue;
+        let mut cell = p.material_cells[i].clone();
+        for o in cell.orientations_mut() {
+            let OrientationSource::Face {
+                part: on,
+                face: Some(f),
+                normal_is,
+                other,
+            } = o.source
+            else {
+                continue;
+            };
+            if on != part {
+                continue;
+            }
+            let source = OrientationSource::Face {
+                part,
+                face: m.new_id(f),
+                normal_is,
+                other,
+            };
+            *o = match m.new_id(f) {
+                Some(_) => crate::orthotropic::resolve_orientation(p, &source).map_err(|e| {
+                    CommandError::Rejected(format!(
+                        "Material cell '{}': {e} Set its material direction again first, then \
+                         replace the part.",
+                        p.material_cells[i].name
+                    ))
+                })?,
+                None => MaterialOrientation {
+                    source,
+                    ..o.clone()
+                },
+            };
         }
-        let before = p.material_cells[i].orientation.clone();
-        let source = OrientationSource::Face {
-            part,
-            face: m.new_id(f),
-            normal_is,
-            other,
-        };
-        let after = match m.new_id(f) {
-            Some(_) => crate::orthotropic::resolve_orientation(p, &source).map_err(|e| {
-                CommandError::Rejected(format!(
-                    "Material cell '{}': {e} Set its material direction again first, then \
-                     replace the part.",
-                    p.material_cells[i].name
-                ))
-            })?,
-            None => MaterialOrientation {
-                source,
-                ..before.clone()
-            },
-        };
-        if after != before && crate::command::cell_is_orthotropic(p, p.material_cells[i].id) {
-            direction_cells.push(p.material_cells[i].id);
+        if cell != p.material_cells[i] && crate::command::cell_is_orthotropic(p, cell.id) {
+            direction_cells.push(cell.id);
         }
-        p.material_cells[i].orientation = after;
+        p.material_cells[i] = cell;
     }
 
     if !changed && sections.is_empty() {
@@ -1092,7 +1140,7 @@ pub(crate) fn replace_part_geometry(
     Ok(p.studies
         .iter()
         .filter(|s| {
-            s.part == Some(part)
+            s.has_part(part)
                 || split_studies.contains(&s.id)
                 || s.section.is_some_and(|x| part_sections.contains(&x))
                 || direction_cells.contains(&s.material_cell)

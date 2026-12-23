@@ -381,6 +381,7 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
                 "value": field_value(units, field, h.value),
                 "point": shown_vec(units, Quantity::Length, h.point),
                 "node": h.node,
+                "part": h.part.map(|p| p.0),
                 "face": h.face.map(|f| f.0),
                 "edge": h.edge.map(|e| e.0),
                 "distance_to_boundary": shown(units, Quantity::Length, h.distance_to_boundary),
@@ -571,6 +572,7 @@ mod reliability_tests {
                 stop: AdaptiveStop::PassLimit,
                 sharp_corners: vec![corner],
                 left_out: Vec::new(),
+                left_out_areas: Vec::new(),
                 held_by_min_size: None,
             })),
             error_estimate: None,
@@ -595,6 +597,7 @@ mod reliability_tests {
             checks: Default::default(),
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
+            assembly: None,
         };
         Fake(project, results)
     }

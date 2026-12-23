@@ -36,7 +36,7 @@ use crate::controls;
 use crate::fit::{
     EdgeFingerprintInput, V, add, cross, dot, edge_fingerprint, norm, scale, snapped, sub, unit,
 };
-use crate::import::{TempFile, cad_extension, open_solid};
+use crate::import::{TempFile, cad_extension, open_part_file};
 use crate::section_size::{COARSE_NOTE_2D, EdgeLine, GRADING, Spot, auto_size_2d};
 use crate::session::Session;
 use crate::split_points::{self, LiveSection};
@@ -202,11 +202,8 @@ fn frame_of(
 }
 
 /// Load the part's CAD file and return its one solid and its bounding-box diagonal.
-fn open_part(s: &mut Session, path: &Path) -> Result<(i32, f64), MeshError> {
-    let mut volumes = open_solid(s, path, false)?;
-    if volumes.is_empty() {
-        volumes = open_solid(s, path, true)?;
-    }
+fn open_part(s: &mut Session, path: &Path, part: &Part) -> Result<(i32, f64), MeshError> {
+    let volumes = open_part_file(s, path, part)?;
     let volume = match volumes.as_slice() {
         [] => {
             return Err(MeshError::Input(
@@ -574,7 +571,7 @@ fn make_cut(
 ) -> Result<Cut, MeshError> {
     let source = &on_whole_face(part, source);
     let (point, n) = plane_of(part, source)?;
-    let (volume, part_diag) = open_part(s, path)?;
+    let (volume, part_diag) = open_part(s, path, part)?;
     let axis_dir = match axis {
         Some(a) => Some(axis_in_plane(a, point, n, part_diag)?),
         None => None,
@@ -776,7 +773,7 @@ pub fn suggest_axes(
         return Ok(InPlaneAxes { u: v3(u), v: v3(v) });
     };
     with_part(part, |s, path| {
-        let (volume, part_diag) = open_part(s, path)?;
+        let (volume, part_diag) = open_part(s, path, part)?;
         let d = axis_in_plane(axis, point, n, part_diag)?;
         let o = axis.origin.to_array();
         let w = cross(n, d);
@@ -1218,6 +1215,9 @@ mod tests {
     #[test]
     fn suggested_axes_without_an_axis_stand_upright() {
         let part = Part {
+            body: None,
+            placement: None,
+            file_geometry: None,
             id: simplesim_core::PartId(1),
             name: "p".into(),
             step: simplesim_core::StepFile::new("p.step", Vec::new()),

@@ -8,9 +8,10 @@
 
 use std::sync::Arc;
 
+use crate::assembly::GAP_LIMIT_MIN;
 use crate::design_table::number_text;
-use crate::ids::{EdgeId, PartEdgeId};
-use crate::model::{AdaptiveSettings, MeshSettings, Part, Section};
+use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
+use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
 use crate::units::{DisplayUnits, Quantity};
 
@@ -49,6 +50,83 @@ pub trait StudyMesher {
         sizes: Option<&SizeField>,
         control: &RunControl,
     ) -> Result<FeMesh, String>;
+
+    /// The mesh of a study with several parts: all of them in one [`FeMesh`], with
+    /// `FeMesh::parts` in the order of `assembly.parts` and `FeMesh::matched` for every
+    /// joint of `assembly.joints` that got one mesh across its faces (the others are tied
+    /// by calculation). A mesher that cannot do this refuses.
+    fn mesh_assembly(
+        &self,
+        assembly: &AssemblyToMesh,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String> {
+        let _ = (assembly, settings, sizes, control);
+        Err("This mesher cannot mesh several parts together.".into())
+    }
+}
+
+/// What [`StudyMesher::mesh_assembly`] meshes.
+#[derive(Debug, Clone)]
+pub struct AssemblyToMesh<'a> {
+    /// The parts, in the order of the study.
+    pub parts: Vec<&'a Part>,
+    /// The joints whose faces touch exactly and that hold: each should get one mesh across
+    /// its faces.
+    pub joints: Vec<JointToMesh>,
+}
+
+/// Largest gap or overlap (mm) of a joint whose faces count as touching exactly. CAD files
+/// give positions to about this precision; the mesher finds out whether the faces really
+/// are one face and leaves the joint to be tied by calculation if not.
+pub const TOUCHING: f64 = 1e-4;
+
+impl<'a> AssemblyToMesh<'a> {
+    /// The parts of a study and its joints that hold and touch exactly. `None` when a part
+    /// is missing.
+    pub fn of(project: &'a Project, study: StudyId) -> Option<Self> {
+        let s = project.study(study)?;
+        let parts = s
+            .parts()
+            .into_iter()
+            .map(|id| project.part(id))
+            .collect::<Option<Vec<&Part>>>()?;
+        let joints = s
+            .active_joints()
+            .filter(|j| j.holds())
+            .filter_map(|j| {
+                let facts = j
+                    .facts
+                    .filter(|f| f.gap <= TOUCHING && f.overlap <= TOUCHING)?;
+                let (a, b) = j.parts()?;
+                let faces = |t| project.target_faces(t).iter().map(|f| f.id).collect();
+                Some(JointToMesh {
+                    joint: j.id,
+                    sides: [(a, faces(&j.a)), (b, faces(&j.b))],
+                    area: facts.area,
+                    gap_limit: (j.gap_limit)
+                        .or(s.assembly.gap_limit)
+                        .or(s.assembly.search.as_ref().map(|x| x.gap_limit))
+                        .unwrap_or(GAP_LIMIT_MIN),
+                })
+            })
+            .collect();
+        Some(Self { parts, joints })
+    }
+}
+
+/// A joint in [`AssemblyToMesh`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct JointToMesh {
+    /// The joint.
+    pub joint: JointId,
+    /// Its two sides: a part and its faces.
+    pub sides: [(PartId, Vec<FaceId>); 2],
+    /// The area where they touch (mm²), as the search for joints measured it.
+    pub area: f64,
+    /// Up to this distance (mm) faces count as touching in this joint.
+    pub gap_limit: f64,
 }
 
 /// The numbers of one pass: one row of the table of passes, one point of the convergence
@@ -200,8 +278,8 @@ pub struct SharpCorner {
     /// Elements within this distance (mm) are left out of the target error and not refined
     /// (0 when nothing is left out).
     pub radius: f64,
-    /// 3D: the CAD edges it lies on.
-    pub part_edges: Vec<PartEdgeId>,
+    /// 3D: the CAD edges it lies on, with the part each belongs to for a study with several.
+    pub part_edges: Vec<(Option<PartId>, PartEdgeId)>,
     /// 2D: the edges that meet there.
     pub edges: Vec<EdgeId>,
 }
@@ -255,6 +333,19 @@ fn percent_text(p: f64) -> String {
     }
 }
 
+/// An error above the target `target`, for a message: as [`percent_text`], with more decimals
+/// where rounding would hide that it is above ("12.03 %, above the target of 12 %").
+fn above_text(p: f64, target: f64) -> String {
+    let short = percent_text(p);
+    if short.parse::<f64>().is_ok_and(|v| v > target) || !(p > target && p.is_finite()) {
+        return short;
+    }
+    (1..=6)
+        .map(|digits| format!("{p:.digits$}"))
+        .find(|t| t.parse::<f64>().is_ok_and(|v| v > target))
+        .unwrap_or(short)
+}
+
 /// "X 20, Y 10, Z 5 mm" in display units.
 fn position_text(p: Point, units: DisplayUnits) -> String {
     let v = p.map(|c| {
@@ -286,6 +377,9 @@ pub struct AdaptiveOutcome {
     /// The elements of the last mesh left out of the target error (indices into `tets` or
     /// `tris`), in order.
     pub left_out: Vec<usize>,
+    /// The joint edges and connectors among the places left out, by name ("bolt 'M8'"),
+    /// in a study with several parts or connectors.
+    pub left_out_areas: Vec<String>,
     /// The smallest element size of the mesh settings (mm), when it held the refinement
     /// back in some areas.
     pub held_by_min_size: Option<f64>,
@@ -323,8 +417,12 @@ impl AdaptiveOutcome {
             .last()
             .map_or_else(|| "?".to_string(), |p| percent_text(p.error_percent));
         let target = number(self.settings.target_percent);
+        let above = self.last().map_or_else(
+            || "?".to_string(),
+            |p| above_text(p.error_percent, self.settings.target_percent),
+        );
         let missed =
-            format!("The estimated overall error is {error} %, above the target of {target} %.");
+            format!("The estimated overall error is {above} %, above the target of {target} %.");
         match &self.stop {
             AdaptiveStop::TargetReached => format!(
                 "Target reached after {passes}: the estimated overall error is {error} % \
@@ -354,12 +452,14 @@ impl AdaptiveOutcome {
         (p.peak_error_percent > self.settings.target_percent).then(|| {
             let what = if self.left_out.is_empty() {
                 "at the highest stress"
-            } else {
+            } else if self.left_out_areas.is_empty() {
                 "at the highest stress away from the sharp corners"
+            } else {
+                "at the highest stress away from the areas left out"
             };
             format!(
                 "The estimated error {what} is {} %, above the target of {} % for the whole model.",
-                percent_text(p.peak_error_percent),
+                above_text(p.peak_error_percent, self.settings.target_percent),
                 number(self.settings.target_percent)
             )
         })
@@ -369,8 +469,13 @@ impl AdaptiveOutcome {
     pub fn left_out_text(&self) -> Option<String> {
         let p = self.last()?;
         (!self.left_out.is_empty()).then(|| {
+            let mut places = self.left_out_areas.clone();
+            if places.is_empty() || !self.sharp_corners.is_empty() {
+                places.insert(0, "sharp corners".into());
+            }
+            let places = crate::command::join_and(&places);
             format!(
-                "Left out of the target error at sharp corners: {} % of the volume. With \
+                "Left out of the target error at {places}: {} % of the volume. With \
                  nothing left out the estimated overall error is {} %.",
                 small_percent(p.left_out_percent),
                 percent_text(p.error_percent_all)
@@ -448,8 +553,19 @@ mod tests {
             stop,
             sharp_corners: Vec::new(),
             left_out: Vec::new(),
+            left_out_areas: Vec::new(),
             held_by_min_size: None,
         }
+    }
+
+    #[test]
+    fn an_error_just_above_the_target_never_reads_as_the_target() {
+        assert_eq!(above_text(12.03, 12.0), "12.03");
+        assert_eq!(above_text(12.4, 12.0), "12.4");
+        assert_eq!(above_text(5.04, 5.0), "5.04");
+        assert_eq!(above_text(7.0, 5.0), "7.0");
+        assert_eq!(above_text(15.2, 12.0), "15");
+        assert_eq!(above_text(f64::NAN, 12.0), "?");
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! project.json          pretty-printed JSON of the `Project` (always the first entry)
-//! parts/<part-id>.step  the embedded STEP file of each part
+//! parts/<part-id>.step  the embedded STEP file of each part (parts made from the same
+//!                       file: stored once, with the first of them)
 //! runs/...              reserved for later (mesh and results); ignored when opening
 //! ```
 //!
@@ -61,6 +62,12 @@
 //!   design study (`DesignStudy::adaptive_in_each_run`). A v8 file has none: no splits,
 //!   adaptive meshing off, the switch on. All are left out of the file in that state,
 //!   so the fingerprints of a v8 file's studies do not change.
+//! - 10: SimpleSim 0.9.4, assemblies. Parts that are one body of a file with several
+//!   (`Part::body`), moved parts (`Part::placement`, `Part::file_geometry`), and for a
+//!   study more parts, joints, connectors and a gap limit (`Study::assembly`), own
+//!   materials of parts (`MaterialCell::own`). A v9 file has none; all are left out of the
+//!   file in that state, so the fingerprints of a v9 file's studies do not change. The
+//!   parts of one CAD file share one `parts/` entry.
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -162,7 +169,13 @@ pub fn to_bytes(project: &Project) -> Result<Vec<u8>, FileError> {
     zip.write_all(&json).map_err(|e| {
         FileError::Damaged(format!("The project could not be packed into a file: {e}"))
     })?;
+    let mut stored: Vec<&str> = Vec::new();
     for part in &project.parts {
+        // `check_savable` made sure that the same checksum is the same file.
+        if stored.contains(&part.step.sha256.as_str()) {
+            continue;
+        }
+        stored.push(&part.step.sha256);
         zip.start_file(step_entry(part.id.0), opts)
             .map_err(zip_write_err)?;
         zip.write_all(&part.step.bytes).map_err(|e| {
@@ -257,7 +270,13 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
         crate::links::drop_stale(&mut project);
     }
 
+    let mut read: Vec<(String, std::sync::Arc<Vec<u8>>)> = Vec::new();
     for part in &mut project.parts {
+        if let Some((_, bytes)) = read.iter().find(|(sha, _)| *sha == part.step.sha256) {
+            check_step(&part.name, bytes, part.step.size_bytes, &part.step.sha256)?;
+            part.step.bytes = bytes.clone();
+            continue;
+        }
         let entry_name = step_entry(part.id.0);
         let mut entry = archive.by_name(&entry_name).map_err(|_| {
             FileError::Damaged(format!(
@@ -278,6 +297,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
             })?;
         check_step(&part.name, &buf, part.step.size_bytes, &part.step.sha256)?;
         part.step.bytes = std::sync::Arc::new(buf);
+        read.push((part.step.sha256.clone(), part.step.bytes.clone()));
     }
 
     let problems = project.validate();
@@ -311,6 +331,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         6 => migrate_v6_to_v7(value),
         7 => migrate_v7_to_v8(value),
         8 => migrate_v8_to_v9(value),
+        9 => migrate_v9_to_v10(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -480,5 +501,17 @@ fn migrate_v8_to_v9(mut value: Value) -> Result<Value, FileError> {
         .as_object_mut()
         .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
     obj.insert("format_version".into(), Value::from(9u32));
+    Ok(value)
+}
+
+/// Version 10 (SimpleSim 0.9.4) adds assemblies: bodies of a file, moved parts, more parts,
+/// joints and connectors of a study, own materials of parts. A version 9 file has none of
+/// them, which is what an absent entry means, so only the version number changes (and with
+/// it no study's fingerprint).
+fn migrate_v9_to_v10(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.insert("format_version".into(), Value::from(10u32));
     Ok(value)
 }

@@ -40,6 +40,9 @@ fn plate_with_hole() -> Part {
     .expect("build");
     let imported = import_cad("plate.step", &bytes).expect("import");
     Part {
+        body: None,
+        placement: None,
+        file_geometry: None,
         id: PartId(1),
         name: "plate".into(),
         step: StepFile {

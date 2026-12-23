@@ -9,8 +9,8 @@
 use simplesim_core::error_estimate::{DEFAULT_TARGET_PERCENT, RefineHint, WorstElement};
 use simplesim_core::run::RunResults;
 use simplesim_core::{
-    Command, MeshControl, MeshRegion, MeshSettings, Project, Quantity, StudyId, Target,
-    error_estimate,
+    Command, FaceId, MeshControl, MeshRegion, MeshSettings, PartId, Project, Quantity, StudyId,
+    Target, error_estimate,
 };
 
 use super::reactions::FocusShape;
@@ -103,35 +103,42 @@ pub fn refine_command(
 ) -> Result<Command, String> {
     let size = refine_size(hint).ok_or("No element is above the target error.")?;
     let study = project.study(study).ok_or("This study is gone.")?;
-    let target = if study.dimension.is_2d() {
+    let targets: Vec<Target> = if study.dimension.is_2d() {
         if hint.edges.is_empty() {
             return Err("No edges to refine.".into());
         }
-        Target::Edges {
+        vec![Target::Edges {
             section: study.section.ok_or("This study has no 2D shape yet.")?,
             edges: hint.edges.clone(),
-        }
+        }]
     } else {
         if hint.faces.is_empty() {
             return Err("No faces to refine.".into());
         }
-        Target::Faces {
-            part: study.part.ok_or("This study has no part yet.")?,
-            faces: hint.faces.clone(),
+        // One local size for each part.
+        let mut by_part: std::collections::BTreeMap<PartId, Vec<FaceId>> = Default::default();
+        for (part, face) in &hint.faces {
+            let part = part.or(study.part).ok_or("This study has no part yet.")?;
+            by_part.entry(part).or_default().push(*face);
         }
+        (by_part.into_iter())
+            .map(|(part, faces)| Target::Faces { part, faces })
+            .collect()
     };
     let mut settings: MeshSettings = project
         .mesh_cell(study.mesh_cell)
         .map(|c| c.settings.clone())
         .unwrap_or_default();
-    let region = MeshRegion::Target { target };
-    match settings.controls.iter_mut().find(|c| c.region == region) {
-        Some(existing) => existing.size = existing.size.min(size),
-        None => settings.controls.push(MeshControl {
-            region,
-            size,
-            growth: GROWTH,
-        }),
+    for target in targets {
+        let region = MeshRegion::Target { target };
+        match settings.controls.iter_mut().find(|c| c.region == region) {
+            Some(existing) => existing.size = existing.size.min(size),
+            None => settings.controls.push(MeshControl {
+                region,
+                size,
+                growth: GROWTH,
+            }),
+        }
     }
     if let Some(problem) = simplesim_core::mesh_control_problems(&settings, "Mesh").first() {
         return Err(problem.clone());
@@ -175,7 +182,10 @@ pub fn highlight_shape(results: &RunResults, hint: &RefineHint) -> FocusShape {
         triangles: hint
             .faces
             .iter()
-            .filter_map(|f| mesh.face_tris.get(f))
+            .filter_map(|(part, face)| {
+                let key = part.map_or(Some(*face), |p| mesh.face_key(p, *face))?;
+                mesh.face_tris.get(&key)
+            })
             .flatten()
             .copied()
             .collect(),
@@ -194,7 +204,6 @@ pub fn highlight_shape(results: &RunResults, hint: &RefineHint) -> FocusShape {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use simplesim_core::ids::FaceId;
 
     fn worst(percent: f64, suggested: f64) -> WorstElement {
         WorstElement {
@@ -213,7 +222,7 @@ mod tests {
             target_percent: DEFAULT_TARGET_PERCENT,
             elements_above_target: percents.len(),
             worst: percents.iter().map(|&(p, s)| worst(p, s)).collect(),
-            faces: vec![FaceId(3), FaceId(7)],
+            faces: vec![(None, FaceId(3)), (None, FaceId(7))],
             edges: Vec::new(),
         }
     }
@@ -304,6 +313,33 @@ mod tests {
         let cell = doc.project().mesh_cell(study.mesh_cell).unwrap();
         assert_eq!(cell.settings.controls.len(), 1);
         assert_eq!(cell.settings.controls[0].size, 1.0);
+    }
+
+    /// Face numbers repeat from part to part, so each part gets a local size of its own.
+    #[test]
+    fn faces_of_several_parts_get_a_local_size_for_each_part() {
+        let doc = doc_with_part();
+        let study = doc.active_study().unwrap().id;
+        let mut h = hint(&[(20.0, 2.0)]);
+        let (a, b) = (PartId(1), PartId(2));
+        h.faces = vec![
+            (Some(b), FaceId(3)),
+            (Some(a), FaceId(3)),
+            (Some(b), FaceId(7)),
+        ];
+        let Ok(Command::SetMeshSettings { settings, .. }) =
+            refine_command(doc.project(), study, &h)
+        else {
+            panic!("no command");
+        };
+        let targets: Vec<&MeshRegion> = settings.controls.iter().map(|c| &c.region).collect();
+        let on = |part, faces: &[u32]| MeshRegion::Target {
+            target: Target::Faces {
+                part,
+                faces: faces.iter().map(|f| FaceId(*f)).collect(),
+            },
+        };
+        assert_eq!(targets, [&on(a, &[3]), &on(b, &[3, 7])]);
     }
 
     #[test]

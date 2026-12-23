@@ -493,6 +493,14 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    equal, and the other two differ by as much from one run of the old build to the next. The
    one-part studies of `baseline_0_9_3.rs` are bit for bit equal too.
 
+   *Time* (one cloud machine, release build, one run; solving includes the results):
+
+   | | Nodes | Unknowns | Mesh | Solve |
+   |---|---|---|---|---|
+   | LE5 as a shell, fine | 12 273 | 73 638 | 0.1 s | 2.1 s |
+   | LE3 as a shell, fine | 40 648 | 243 888 | 1.0 s | 7.7 s |
+   | LE10 as a solid (Tet10), fine, for comparison | 57 801 | 173 403 | 1.5 s | 8.6 s |
+
    *Not proven here:* there is no error estimate for studies with shells or beams yet.
 
    *Sources still to be checked* are marked in the texts of `shell.rs`, `beam.rs` and the tests.

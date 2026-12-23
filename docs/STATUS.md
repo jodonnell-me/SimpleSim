@@ -52,9 +52,9 @@ What 0.9.4 added (where to look):
 
 **0.9.5 — submodelling** (`docs/ROADMAP.md`): not started. First a question session with the owner.
 
-**0.9.6 — shells and beams: started** on `feat/0.9.6-engine`, on top of the 0.9.4 engine branch, at the
-same time as 0.9.5. Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
-GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11). No pull request before 0.9.4 is in `main`.
+**0.9.6 — shells and beams: started** on `feat/0.9.6-engine` (0.9.4 is merged in), at the same time as
+0.9.5. Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
+GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11, and is planned to merge first).
 - #361 done (engine branch): solver `beam` (stiffness, uniform line load and end forces of a straight
   beam with shear; axes and signs in its module comment). Not used by a study yet (#365). Channels and
   angles need more than it has.

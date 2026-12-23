@@ -1015,7 +1015,7 @@ section wins.
   the owner decides.
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
-  number**: they name the beam and give an estimate of the extra stress ("up to 10 MPa more at the held
+  number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held
   end"). The full calculation can come in a later release.
 - **Inside corners of beam sections** (angle, channel, I, T, rectangular tube): the highest stress and the
   factor of safety **include the corner peak under twist and shear**, for a normal rounding (as large as

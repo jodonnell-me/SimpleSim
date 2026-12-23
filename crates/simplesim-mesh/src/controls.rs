@@ -290,6 +290,9 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
         (_, Target::PartEdges { .. }) => Err(MeshError::Input(format!(
             "{label} is on edges of the part. A mesh control goes on faces, a sphere or a box."
         ))),
+        (_, Target::Beams { .. } | Target::BeamPoints { .. }) => Err(MeshError::Input(format!(
+            "{label} is on beams. A mesh control goes on faces, a sphere or a box."
+        ))),
         (
             Scope::Volume { .. } | Scope::Volumes(_),
             Target::Edges { .. } | Target::EdgeGroup { .. },

@@ -233,6 +233,8 @@ fn pair(a: PartId, b: PartId) -> FoundJoint {
             area: 36.0,
             gap: 0.0,
             overlap: 0.0,
+            length: None,
+            distance: None,
         },
     }
 }
@@ -275,6 +277,7 @@ impl World {
                 key: joints_key(self.p(), self.study).unwrap(),
                 gap_limit: 0.01,
                 pairs,
+                sheets: Vec::new(),
                 by_hand: Vec::new(),
                 overlaps: Vec::new(),
             },

@@ -43,6 +43,7 @@ fn plate_with_hole() -> Part {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: PartId(1),
         name: "plate".into(),
         step: StepFile {

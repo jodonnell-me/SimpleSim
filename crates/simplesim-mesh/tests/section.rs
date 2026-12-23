@@ -36,6 +36,7 @@ fn part_from(name: &str, solid: &Solid) -> Part {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: PartId(1),
         name: name.into(),
         step: StepFile {

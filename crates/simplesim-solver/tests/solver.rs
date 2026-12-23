@@ -562,6 +562,50 @@ fn run_refuses_targets_on_another_part() {
     );
 }
 
+/// A shell is never calculated as the solid it was made from, and beams are never left out:
+/// until the solver has them, the run is refused before anything is meshed.
+#[test]
+fn run_refuses_a_shell_and_a_frame() {
+    use simplesim_core::{Beam, BeamId, BeamPoint, BeamPointId, ShellFace, Vec3};
+    let run = |s: &Session, study| {
+        let mesher = |_: &_, _: &_, _: &_| panic!("it must not be meshed");
+        let err = run_study(s.project(), study, mesher, &RunControl::new()).unwrap_err();
+        assert!(matches!(err, RunError::Assembly(_)), "{err}");
+        err.to_string()
+    };
+    let (mut s, study) = bar_project(true);
+    let part = s.project().study(study).unwrap().part.unwrap();
+    s.apply(Command::SetPartShell {
+        part,
+        faces: (1..=6).map(|f| ShellFace::new(FaceId(f))).collect(),
+        edges: Vec::new(),
+    })
+    .unwrap();
+    let why = run(&s, study);
+    assert!(
+        why.contains("is calculated as a shell") && why.contains("cannot run yet"),
+        "{why}"
+    );
+    s.undo().unwrap();
+    let at = |id, x| BeamPoint {
+        id: BeamPointId(id),
+        position: Vec3::new(x, 0.0, 0.0),
+    };
+    s.apply(Command::AddFrame {
+        name: "Rack".into(),
+        points: vec![at(1, 0.0), at(2, 100.0)],
+        beams: vec![Beam::new(BeamId(1), BeamPointId(1), BeamPointId(2))],
+        source: None,
+        studies: vec![study],
+    })
+    .unwrap();
+    assert!(run(&s, study).contains("Frame 'Rack' is made of beams"));
+    // Beams only.
+    s.apply(Command::SetStudyPart { study, part: None })
+        .unwrap();
+    assert!(run(&s, study).contains("Frame 'Rack' is made of beams"));
+}
+
 /// A study with several parts whose joints are not found, or with a loose part, is refused.
 #[test]
 fn run_refuses_a_study_with_several_parts() {
@@ -593,6 +637,7 @@ fn run_refuses_a_study_with_several_parts() {
         key: simplesim_core::assembly::joints_key(s.project(), study).unwrap(),
         gap_limit: 0.01,
         pairs: Vec::new(),
+        sheets: Vec::new(),
         by_hand: Vec::new(),
         overlaps: Vec::new(),
     };

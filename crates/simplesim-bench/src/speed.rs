@@ -283,6 +283,7 @@ fn solve(built: &mut Built, element: ElementOrder, size: MeshSize) -> Result<Run
                 curvature: None,
                 controls: Vec::new(),
                 adaptive: None,
+                draft_shells: false,
             },
         })
         .map_err(|e| e.to_string())?;

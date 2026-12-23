@@ -64,6 +64,10 @@ pub fn target_text(project: &Project, target: &Target) -> String {
             "on no edges (needs edges: pick them again)".into()
         }
         Target::PartEdges { edges, .. } => format!("on {}", count(edges.len(), "edge", "edges")),
+        Target::Beams { beams, .. } => format!("on {}", count(beams.len(), "beam", "beams")),
+        Target::BeamPoints { points, .. } => {
+            format!("on {}", count(points.len(), "point", "points"))
+        }
     }
 }
 

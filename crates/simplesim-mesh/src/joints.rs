@@ -385,6 +385,8 @@ fn touching(
         area: 0.0,
         gap: 0.0,
         overlap: 0.0,
+        length: None,
+        distance: None,
     };
     for x in &a.sides {
         for y in &b.sides {
@@ -516,6 +518,10 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
     let (Some(key), Some(st)) = (joints_key(project, study), project.study(study)) else {
         return Ok(None);
     };
+    // The search below takes every part for a solid. The joints of shells and beams are #366.
+    if let Some(why) = simplesim_core::assembly::not_run_yet(project, study) {
+        return Err(MeshError::Input(why));
+    }
     let mut parts = Vec::new();
     for id in st.parts() {
         parts.push(project.part(id).ok_or_else(|| {
@@ -540,6 +546,7 @@ pub fn find_joints(project: &Project, study: StudyId) -> Result<Option<FoundJoin
             key: key.clone(),
             gap_limit,
             pairs: Vec::new(),
+            sheets: Vec::new(),
             by_hand: Vec::new(),
             overlaps: Vec::new(),
         };

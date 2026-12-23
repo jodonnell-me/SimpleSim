@@ -1,5 +1,6 @@
 //! Identifier types. All object ids come from one counter, `Project::next_id`,
-//! so an id is unique across the whole project. `FaceId` and `EdgeId` are local.
+//! so an id is unique across the whole project. `FaceId`, `EdgeId`, `PartEdgeId`,
+//! `BeamPointId` and `BeamId` are local.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -54,6 +55,10 @@ global_id! {
     JointId,
     /// Id of a connector of a study (file format version 10).
     ConnectorId,
+    /// Id of a frame of beams (file format version 12).
+    FrameId,
+    /// Id of a cross-section of beams (file format version 12).
+    CrossSectionId,
 }
 
 /// Id of a CAD face, local to its part.
@@ -71,3 +76,13 @@ pub struct EdgeId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PartEdgeId(pub u32);
+
+/// Id of a point of a frame, local to that frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BeamPointId(pub u32);
+
+/// Id of a beam, local to its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BeamId(pub u32);

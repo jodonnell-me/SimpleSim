@@ -267,6 +267,8 @@ fn target_text(project: &Project, target: &Target) -> String {
             }),
         Target::Body => "the whole part".into(),
         Target::PartEdges { edges, .. } => count(edges.len(), "edge", "edges"),
+        Target::Beams { beams, .. } => count(beams.len(), "beam", "beams"),
+        Target::BeamPoints { points, .. } => count(points.len(), "point", "points"),
     }
 }
 

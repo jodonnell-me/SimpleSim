@@ -27,6 +27,7 @@ fn part_of(solid: &Solid) -> Part {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: PartId(1),
         name: "Test".into(),
         step: StepFile::new("part.step", bytes),

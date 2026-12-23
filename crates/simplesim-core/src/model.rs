@@ -2,7 +2,9 @@
 //!
 //! Units: mm, N, MPa, t, s; Z is up. Every numeric field documents its unit.
 
+use crate::beams::BeamFrame;
 use crate::coords::CoordinateSystem;
+use crate::cross_section::CrossSection;
 use crate::design::DesignStudy;
 use crate::geom::{Axis, STANDARD_GRAVITY, Vec3};
 use crate::ids::*;
@@ -12,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// Current `.ssim` format version.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 12;
 
 /// A whole SimpleSim project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +60,13 @@ pub struct Project {
     /// Settings of the PDF report (file format version 7).
     #[serde(default)]
     pub report: crate::report::ReportSettings,
+    /// Frames of beams (file format version 12). Left out of the file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<crate::beams::BeamFrame>,
+    /// Cross-sections of beams, shared by the frames (file format version 12). Left out of
+    /// the file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross_sections: Vec<crate::cross_section::CrossSection>,
 }
 
 /// An embedded STEP file. The bytes are stored in `parts/<id>.step`, not in JSON; parts
@@ -123,6 +132,10 @@ pub struct Part {
     /// The faces and edges as they are in the CAD file, kept while the part is moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_geometry: Option<Arc<FileGeometry>>,
+    /// Set when the part is calculated as a shell: a surface with a thickness (file format
+    /// version 12, see [`crate::shell`]). `None` for a solid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<crate::shell::Shell>,
 }
 
 /// One solid body of a CAD file with several.
@@ -384,6 +397,19 @@ pub struct MaterialCell {
     /// with `Project::part_material`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<PartMaterial>,
+    /// Frames with their own material (file format version 12). Read the material of a
+    /// frame with `Project::frame_material`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_frames: Vec<FrameMaterial>,
+}
+
+/// The material of one frame of beams, instead of its study's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameMaterial {
+    /// The frame.
+    pub frame: FrameId,
+    /// Its material.
+    pub material: MaterialId,
 }
 
 /// The material of one part, instead of its study's.
@@ -624,6 +650,11 @@ pub struct MeshSettings {
     /// are the mesh the first pass starts from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive: Option<AdaptiveSettings>,
+    /// Draft elements (Tri3) for the parts calculated as shells. They have high-quality
+    /// elements (Tri6) unless this is set, whatever `element` says for the solids (owner
+    /// decision 2026-12-23; file format version 12). Left out of the file when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_shells: bool,
 }
 
 /// When adaptive meshing stops: at the target error, or at a limit, whichever comes
@@ -724,12 +755,27 @@ pub enum Target {
     Body,
     /// CAD edges (curves) of a 3D part: a support along a line. Only fixtures of kind
     /// fixed and prescribed displacement may use it (see `Project::validate`). Added in
-    /// file format version 5.
+    /// file format version 5. On a part calculated as a shell also a force along the edges
+    /// (see [`crate::validate::load_target_problem`]).
     PartEdges {
         /// The part.
         part: PartId,
         /// The edges.
         edges: Vec<PartEdgeId>,
+    },
+    /// Beams of a frame, along their whole length (3D; file format version 12).
+    Beams {
+        /// The frame.
+        frame: FrameId,
+        /// The beams.
+        beams: Vec<BeamId>,
+    },
+    /// Points of a frame (3D; file format version 12).
+    BeamPoints {
+        /// The frame.
+        frame: FrameId,
+        /// The points.
+        points: Vec<BeamPointId>,
     },
 }
 
@@ -737,13 +783,14 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FixtureKind {
-    /// No movement at all.
+    /// No movement at all. On a shell or a beam no turning either.
     Fixed,
     /// Slides in the face plane.
     Roller,
     /// Rotates about a cylinder axis (3D only).
     Hinge,
-    /// Prescribed movement; `None` leaves that direction free.
+    /// Prescribed movement; `None` leaves that direction free. On a shell or a beam it never
+    /// stops turning, so 0 in all three directions is "held in place, free to turn".
     Displacement {
         /// X (or u / r) displacement (mm).
         x: Option<f64>,
@@ -868,7 +915,8 @@ pub enum LoadKind {
         /// Acceleration (mm/s²); default is `STANDARD_GRAVITY`.
         acceleration: Vec3,
     },
-    /// Torque about an axis (3D only).
+    /// Torque about an axis (3D only). On several points of a frame it is the total, shared
+    /// equally; at a point only the direction of the axis matters.
     Torque {
         /// Torque (N·mm).
         value: f64,
@@ -1381,6 +1429,8 @@ lookups! {
     studies, Study, StudyId, study, study_mut;
     coordinate_systems, CoordinateSystem, CsId, coordinate_system, coordinate_system_mut;
     design_studies, DesignStudy, DesignStudyId, design_study, design_study_mut;
+    frames, BeamFrame, FrameId, frame, frame_mut;
+    cross_sections, CrossSection, CrossSectionId, cross_section, cross_section_mut;
 }
 
 impl Project {
@@ -1405,6 +1455,8 @@ impl Project {
             coordinate_systems: Vec::new(),
             design_studies: Vec::new(),
             report: crate::report::ReportSettings::default(),
+            frames: Vec::new(),
+            cross_sections: Vec::new(),
         }
     }
 
@@ -1434,7 +1486,9 @@ impl Project {
             edge_groups,
             studies,
             coordinate_systems,
-            design_studies
+            design_studies,
+            frames,
+            cross_sections
         );
         for c in &self.fixture_cells {
             if let Some(f) = c.fixtures.iter().find(|f| f.id.0 == id) {

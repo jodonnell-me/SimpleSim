@@ -1563,7 +1563,11 @@ pub(crate) fn normalise(p: &mut Project) {
                     expand(edges, |e| x.pieces_of(e));
                 }
             }
-            Target::FaceGroup { .. } | Target::EdgeGroup { .. } | Target::Body => {}
+            Target::FaceGroup { .. }
+            | Target::EdgeGroup { .. }
+            | Target::Body
+            | Target::Beams { .. }
+            | Target::BeamPoints { .. } => {}
         }
     }
     for s in &mut p.sections {

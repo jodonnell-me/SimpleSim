@@ -1218,6 +1218,7 @@ mod tests {
             body: None,
             placement: None,
             file_geometry: None,
+            shell: None,
             id: simplesim_core::PartId(1),
             name: "p".into(),
             step: simplesim_core::StepFile::new("p.step", Vec::new()),

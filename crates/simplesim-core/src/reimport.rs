@@ -361,32 +361,44 @@ fn edge_match_for(
     out
 }
 
-/// Every CAD edge list of `part` in the project (fixtures on edges of the part), with
-/// who owns it, in project order.
+/// Every CAD edge list of `part` in the project (fixtures, loads, joints made by hand and
+/// connectors on edges of the part), with who owns it, in project order.
 pub(crate) fn edge_lists(p: &Project, part: PartId) -> Vec<(String, Vec<PartEdgeId>)> {
     let mut out = Vec::new();
+    let mut target = |who: String, t: &Target| {
+        if let Target::PartEdges { part: tp, edges } = t
+            && *tp == part
+        {
+            out.push((who, edges.clone()));
+        }
+    };
     for c in &p.fixture_cells {
         for f in &c.fixtures {
-            if let Target::PartEdges { part: tp, edges } = &f.target
-                && *tp == part
-            {
-                out.push((format!("Fixture '{}'", f.name), edges.clone()));
-            }
+            target(format!("Fixture '{}'", f.name), &f.target);
         }
     }
-    for c in p.studies.iter().flat_map(|s| &s.assembly.connectors) {
-        for t in c.kind.targets() {
-            if let Target::PartEdges { part: tp, edges } = t
-                && *tp == part
-            {
-                out.push((format!("Connector '{}'", c.name), edges.clone()));
+    for c in &p.load_cells {
+        for l in &c.loads {
+            target(format!("Load '{}'", l.name), &l.target);
+        }
+    }
+    for a in p.studies.iter().map(|s| &s.assembly) {
+        // Automatic joints are found again.
+        for j in a.joints.iter().filter(|j| j.by_hand) {
+            target(format!("Joint '{}'", j.name), &j.a);
+            target(format!("Joint '{}'", j.name), &j.b);
+        }
+        for c in &a.connectors {
+            for t in c.kind.targets() {
+                target(format!("Connector '{}'", c.name), t);
             }
         }
     }
     out
 }
 
-/// What re-importing does to one fixture on CAD edges of the part.
+/// What re-importing does to one item (fixture, load, joint, connector) on CAD edges of the
+/// part.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeChange {
     /// Who it is, for example "Fixture 'Line support'".
@@ -464,6 +476,8 @@ pub struct ReimportReport {
     /// about a face or edge, whose face or edge is gone: plain-English lines. They keep
     /// their axes (as three points, or as a typed line).
     pub picks_kept: Vec<String>,
+    /// What happens to the shell of a part calculated as one: plain-English lines.
+    pub shell: Vec<String>,
 }
 
 impl ReimportReport {
@@ -475,6 +489,7 @@ impl ReimportReport {
             && self.sections_to_plane.is_empty()
             && self.orientations_kept.is_empty()
             && self.picks_kept.is_empty()
+            && self.shell.is_empty()
     }
 
     /// The report as plain-English lines, for the app dialog and the command line.
@@ -510,6 +525,7 @@ impl ReimportReport {
             ));
         }
         out.extend(self.split_items.iter().cloned());
+        out.extend(self.shell.iter().cloned());
         for c in &self.changed {
             let was = match c.lost_descriptions.as_slice() {
                 [one] => format!(" (was {one})"),
@@ -703,6 +719,7 @@ pub fn plan(
             orientations_kept: Vec::new(),
             kept_reasons: Vec::new(),
             picks_kept: Vec::new(),
+            shell: Vec::new(),
         });
     }
     let matching = match_faces(old.file_faces(), new_faces);
@@ -770,6 +787,11 @@ pub fn plan(
         .map(|c| c.name.clone())
         .collect();
     let picks_kept = picks_kept(project, part, &matching, &edge_matching);
+    let shell = if changed_file {
+        crate::shell::replace_lines(old, new_faces, &matching)
+    } else {
+        Vec::new()
+    };
     Some(ReimportReport {
         orientations_kept,
         part_name: old.name.clone(),
@@ -784,6 +806,7 @@ pub fn plan(
         sections_kept,
         kept_reasons: Vec::new(),
         picks_kept,
+        shell,
     })
 }
 
@@ -1021,6 +1044,8 @@ pub(crate) fn replace_part_geometry(
         target.edges = Arc::new(edges.to_vec());
         target.file_geometry = None;
         target.place(old.placement);
+        let same = old.step.sha256 == step.sha256;
+        target.shell = crate::shell::after_replace(&old, faces, same, &m, &em);
         target.body = body.cloned();
     }
 

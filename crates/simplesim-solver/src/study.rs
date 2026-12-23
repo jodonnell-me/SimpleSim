@@ -248,6 +248,10 @@ fn run_with(
     mesher: impl FnOnce(&Part, &MeshSettings) -> Result<FeMesh, String>,
 ) -> Result<RunResults, RunError> {
     let s = project.study(study).ok_or(RunError::NoStudy)?;
+    // First of all, so that a shell is never meshed as the solid it was made from.
+    if let Some(why) = simplesim_core::assembly::not_run_yet(project, study) {
+        return Err(RunError::Assembly(why));
+    }
     let part = s
         .part
         .and_then(|p| project.part(p))

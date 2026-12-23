@@ -60,6 +60,7 @@ pub(crate) fn reimport_body_sections(
         body: body.cloned(),
         placement: None,
         file_geometry: None,
+        shell: None,
         id: old.id,
         name: old.name.clone(),
         step: step.clone(),

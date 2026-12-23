@@ -29,6 +29,7 @@ fn full() -> Project {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: part,
         name: "Bracket".into(),
         step: StepFile::new("a.step", b"SECRET-STEP-BYTES".to_vec()),
@@ -67,6 +68,7 @@ fn full() -> Project {
         name: "mat".into(),
         material: Some(mat),
         own: Vec::new(),
+        own_frames: Vec::new(),
     });
     let me = MeshCellId(p.allocate_id());
     p.mesh_cells.push(MeshCell {
@@ -325,6 +327,7 @@ fn rule3_section_vs_dimension() {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: PartId(900),
         name: "Other".into(),
         step: StepFile::new("b.step", vec![]),

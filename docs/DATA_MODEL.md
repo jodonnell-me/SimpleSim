@@ -19,7 +19,8 @@ Project { format_version, name, display_units }
 ├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[],
 │                            split_lines[], division?,                (file version 9)
 │                            body? { index, name? }, placement?,
-│                            file_geometry? { faces[], edges[] } }    (file version 10)
+│                            file_geometry? { faces[], edges[] },     (file version 10)
+│                            shell? { source, faces[], edges[] } }    (file version 12)
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 │                     PartEdge { id, kind (line | arc | other), length,
@@ -30,6 +31,7 @@ Project { format_version, name, display_units }
 │                               orthotropic? }
 ├─ material_cells[]  { id, name, material, orientation } ┐  Project-level "cells".
 │                     + own[] { part, material, orientation }        (file version 10)
+│                     + own_frames[] { frame, material }             (file version 12)
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
@@ -41,9 +43,12 @@ Project { format_version, name, display_units }
 ├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status,
 │                      assembly { more_parts[], joints[], connectors[],
-│                                 gap_limit?, search? } }              (file version 10)
+│                                 gap_limit?, search?,                 (file version 10)
+│                                 frames[] } }                         (file version 12)
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
+├─ frames[]          BeamFrame { id, name, points[], beams[], source? } (file version 12)
+├─ cross_sections[]  CrossSection { id, name, shape }                  (file version 12)
 ├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7;
 │                                row.inputs_hash = base study inputs fingerprint, file version 8;
 │                                adaptive_in_each_run, file version 9)
@@ -221,6 +226,103 @@ numbers per part, joint and connector, the areas where the stress is not reliabl
 which are in `FeMesh.notes` too. With different materials `RunResults` has a strength for the
 whole study only when all parts share it; each `PartResult` has its own. Fingerprints of
 one-part studies without connectors are those of 0.9.3.
+
+### Shells and beams (file version 12)
+Code: `simplesim_core::shell`, `beams`, `cross_section`; joints in `assembly`. Everything here is
+left out of the file while it is at its start value, so a project of solids is saved, and its
+studies keep their inputs fingerprint, exactly as before. 3D only: a 2D study, and split lines on
+a shell, are refused whichever comes second.
+
+**Until the solver has shells and beams** a study that holds one is refused before it is meshed
+(`assembly::not_run_yet`), and `stale_studies` leaves it out of the search for joints. The issues
+that add them take both out.
+
+**Shells.** `Part.shell` is absent for a solid:
+```
+Shell     { source: solid_faces | surface_file, faces[], edges[] (empty = not known) }
+ShellFace { face, measured? (mm), typed? (mm; wins), position?: middle | top | bottom }
+```
+`face` and `edges` are the numbers of the CAD file, so loads, fixtures, groups and mesh controls on
+them mean the same as on the solid. `Part.faces` keeps all faces of the file. The top of a sheet is
+the side that the face's normal points to. Picked faces of a solid are always the top (the shell is
+half the thickness below them); a surface from a file starts as the middle.
+`SurfacePosition::middle_offset` gives the distance from the CAD face to the middle.
+- `SetPartShell` makes a shell or changes it (it sends all faces); the measured thickness and the
+  edges come from the front end, as the core has no CAD kernel. Items on faces and edges that are
+  not in the shell lose them and "need faces" when none are left; `shell::plan` lists them
+  beforehand. `SetPartSolid` goes back; it is refused for a file with surfaces only
+  (`AddSurfacePart`), and while a load or a joint made by hand needs the shell.
+- A face without a thickness is allowed, is in `Project::warnings` and stops a run.
+- **A changed CAD file:** faces found again keep their typed thickness and position. Measured
+  thicknesses and the list of edges are cleared, and the front end measures again (a face can be the
+  same while the sheet is not). New faces of a surface file join the shell without a thickness, so
+  that a run cannot leave them out without a word; new faces of a solid do not.
+- `MeshSettings.draft_shells`: shells have high-quality elements unless this is set, whatever
+  `element` says for the solids (owner decision 2026-12-23).
+
+**Cross-sections** are shared by all frames. Sizes in mm, height along the section's first axis y,
+width along its second axis z, sharp corners:
+```
+round_bar { diameter }                 round_tube { diameter, wall }
+rectangle { height, width }            rectangular_tube { height, width, wall }
+i_section { height, width, web, flange }      channel { height, width, web, flange }
+angle     { height, width, thickness }        t_section { height, width, web, flange }
+```
+`SectionShape::outline` gives the outside and the hole as loops of (y, z) points about the centre of
+the area, where the beam's line goes. The stiffness values are the solver's.
+
+**Frames.** Points and beams have numbers of their own in the frame, given by the caller:
+```
+BeamFrame { id, name, points[] { id, position }, beams[], source? { step, lines[] } }
+Beam      { id, a, b (points), section?, direction?, hinge_a, hinge_b, line? }
+```
+- x runs from `a` to `b`, y is `direction` made square to x, z = x × y. Without a direction y points
+  up, and for an upright beam (within 1°) along X. The pieces of a curve that is upright somewhere
+  need a direction, or the rule changes along it.
+- Beams that share a point are joined stiffly. A hinge passes on no bending moment, about either
+  axis; twist, pull and shear go through.
+- A beam without a cross-section is allowed, is in `Project::warnings` and stops a run. Two
+  points at the same place, whose beams are therefore not joined, give a warning only.
+- **From a CAD file:** `source` has the embedded file and its lines (with the facts of a part's
+  edges) and `Beam.line` says which line a beam came from. A curve is a chain of straight beams, in
+  order along the line. Moving a point of a line, giving a beam other ends or deleting one beam of
+  a chain turns the beams of that line into drawn ones.
+- **A changed CAD file** (`ReplaceFrameFile`, `beams::plan`): lines are found again by the rules for
+  edges. Their beams keep section, direction and hinges, and their numbers when there are as many
+  as before; when not, a load on all beams of the line stays on all of them, and one on some of
+  them "needs beams". Beams of a line that is gone are removed, new lines become beams without a
+  section, and lines whose beams were deleted or redrawn stay out. Drawn beams stay.
+
+**Studies.** `Study.assembly.frames` holds the frames beside the parts, or alone
+(`Study::items()` gives both). The study's material applies to a frame unless
+`MaterialCell.own_frames` has its own (`Project::frame_material`). Copies and links of the geometry
+take the frames along.
+
+**What loads and fixtures can be on.** Besides faces (as for solids):
+
+| Target | Loads | Fixtures |
+|---|---|---|
+| `part_edges` of a shell | force with a direction, torque | fixed, set movement |
+| `beams { frame, beams[] }` (along their length) | force with a direction | fixed, set movement |
+| `beam_points { frame, points[] }` | force with a direction, torque (a moment at the point) | fixed, set movement |
+
+Everything else is refused with the reason (`validate::load_target_problem`,
+`beam_fixture_problem`). Fixed also stops turning on a shell or a beam; a set movement never does,
+so 0 in all three directions is "held in place, free to turn". A total force is shared by length on
+edges and beams and equally on points; "per face" means per edge, beam or point. A torque is always
+the total. Mesh controls do not go on beams.
+
+**Joints** (`assembly::joint_problem`). Besides faces of two parts, a joint can join edges of a shell
+with faces or edges of another part or of the same shell, two sheets of one shell part, and beams or
+points of a frame with faces of a shell. Refused: beams on a solid, edges of a solid, beams on beams
+(they share a point), beams on edges. Only faces on faces can slide. `JointFacts` has the `length`
+along which edges and beams touch and the `distance` between what is calculated on the two sides
+(middle surface, beam line or solid face). There can be many such joints between two parts: a search
+gives them in `FoundJoints.sheets`, they are found again by their picks (the same parts and kinds of
+pick, at least one pick in common on each side), so a joint that was switched off stays off, and
+they are named after them ("Bracket: edge 7 – face 3").
+**Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
+shell part (two sheets).
 
 ### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
@@ -600,6 +702,8 @@ that would leave the project invalid is refused and changes nothing.
 | Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
 | Assemblies (v10) | `AddBodies`, `ReplaceBodies`, `SetPartPlacement`, `SetStudyParts`, `SetPartMaterial`, `SetGapLimit`, `SetFoundJoints`, `AddJoint`, `UpdateJoint`, `AddConnector`, `UpdateConnector` (`Rename`, `Delete` and `SetSuppressed` work on both; an automatic joint of parts that touch cannot be deleted) |
 | Splits (v9) | `AddSplitLine`, `UpdateSplitLine`, `DeleteSplitLine`, `AddSplitPoint`, `UpdateSplitPoint`, `DeleteSplitPoint` (`Delete` works for the last split of a part or section) |
+| Shells (v12) | `AddSurfacePart`, `SetPartShell`, `SetPartSolid` |
+| Beams (v12) | `AddFrame`, `AddBeams`, `MoveBeamPoints`, `UpdateBeams`, `DeleteBeams`, `ReplaceFrameFile`, `SetStudyFrames`, `SetFrameMaterial`, `AddCrossSection`, `UpdateCrossSection` (`Rename` and `Delete` work on frames and cross-sections) |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial`, `SetMaterialOrientation` |
 | Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetAdaptiveMeshing` (v9), `SetSolverSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
@@ -615,6 +719,7 @@ A zip file:
 ```
 project.json            readable setup: everything above except mesh and results
 parts/<part-id>.step    original CAD files, embedded; each file once, under its first part
+frames/<frame-id>.step  the CAD file of a frame, unless a part has the same file (version 12)
 runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in Save As/Export
 ```
 - Mesh and results are **not saved by default** (small files; draft re-runs are quick).
@@ -644,6 +749,9 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   Version 10 (0.9.4) adds assemblies (above); opening a version 9 file gives one-part studies
   with whole, unmoved files, so its studies keep their fingerprints. Frozen sample
   `crates/simplesim-core/tests/data/format_v9_sample.ssim`, tests `tests/assembly.rs`.
+  Version 11 belongs to 0.9.5. Version 12 (0.9.6) adds shells and beams (above); opening an older
+  file gives none, so its studies keep their fingerprints. Frozen sample
+  `crates/simplesim-core/tests/data/format_v10_sample.ssim`, tests `tests/shells_and_beams.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
 

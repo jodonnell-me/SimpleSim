@@ -7,8 +7,9 @@
 //! fixtures and loads also need the same section, because their targets are edges of
 //! that section.
 
+use crate::assembly::StudyItem;
 use crate::command::CellKind;
-use crate::ids::{PartId, SectionId, StudyId};
+use crate::ids::{SectionId, StudyId};
 use crate::model::{Dimension, ElementOrder, MeshSize, Project, Study, Target};
 use crate::units::Quantity;
 
@@ -76,18 +77,18 @@ fn capitalise(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// Descriptions of the fixtures, loads or mesh controls of `study`'s `cell` that sit on
-/// faces of a part other than `parts`.
-fn on_other_part(
+/// Descriptions of the fixtures, loads or mesh controls of `study`'s `cell` that sit on a
+/// part or frame other than `items`.
+fn on_other_item(
     p: &Project,
     study: &Study,
     cell: CellKind,
-    parts: &[PartId],
-) -> Vec<(String, PartId)> {
+    items: &[StudyItem],
+) -> Vec<(String, StudyItem)> {
     let mut out = Vec::new();
     let mut check = |what: String, t: &Target| {
-        if let Some(on) = p.target_part(t)
-            && !parts.contains(&on)
+        if let Some(on) = p.target_item(t)
+            && !items.contains(&on)
         {
             out.push((what, on));
         }
@@ -122,14 +123,14 @@ fn on_other_part(
 }
 
 /// Plain-English problems for a 3D study whose fixtures, loads or mesh controls sit on
-/// faces of a part other than the study's own. The solver would apply them to the faces
+/// faces of a part (or beams of a frame) other than the study's own. The solver would apply them to the faces
 /// of the study's part with the same numbers, so a run refuses instead.
 pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
     let Some(s) = p.study(study) else {
         return Vec::new();
     };
-    let parts = s.parts();
-    if parts.is_empty() {
+    let (parts, items) = (s.parts(), s.items());
+    if items.is_empty() {
         return Vec::new();
     }
     let names: Vec<String> = parts
@@ -150,10 +151,19 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
             CellKind::Loads => "load",
             _ => "mesh control",
         };
-        for (what, on) in on_other_part(p, s, kind, &parts) {
-            let other = p
-                .part(on)
-                .map_or_else(|| on.to_string(), |x| x.name.clone());
+        for (what, on) in on_other_item(p, s, kind, &items) {
+            let other = p.item_name(on);
+            if parts.is_empty() || matches!(on, StudyItem::Frame(_)) {
+                let noun = match on {
+                    StudyItem::Part(_) => "part",
+                    StudyItem::Frame(_) => "frame",
+                };
+                out.push(format!(
+                    "{what} is on {noun} '{other}', which is not in this study. Add the {noun} to \
+                     the study, or change, switch off or delete the {item}."
+                ));
+                continue;
+            }
             out.push(format!(
                 "{what} is on part '{other}', but this study analyses {word} {own}. \
                  Open the {item} and pick the faces on {on_own} again."
@@ -177,7 +187,8 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
 fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(), String> {
     match cell {
         CellKind::Fixtures | CellKind::Loads | CellKind::Mesh => {
-            if dst.part.is_some() && !on_other_part(p, src, cell, &dst.parts()).is_empty() {
+            let items = dst.items();
+            if !items.is_empty() && !on_other_item(p, src, cell, &items).is_empty() {
                 let what = match cell {
                     CellKind::Fixtures => "These fixtures are",
                     CellKind::Loads => "These loads are",
@@ -187,15 +198,15 @@ fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(),
             }
         }
         CellKind::Geometry => {
-            if src.part.is_some() {
-                let parts = src.parts();
+            if !src.items().is_empty() {
+                let (parts, items) = (src.parts(), src.items());
                 let mut kinds = Vec::new();
                 for (kind, name) in [
                     (CellKind::Fixtures, "fixtures"),
                     (CellKind::Loads, "loads"),
                     (CellKind::Mesh, "mesh controls"),
                 ] {
-                    if !on_other_part(p, dst, kind, &parts).is_empty() {
+                    if !on_other_item(p, dst, kind, &items).is_empty() {
                         kinds.push(name);
                     }
                 }
@@ -316,6 +327,7 @@ pub(crate) fn apply_link(p: &mut Project, from: StudyId, to: StudyId, cell: Cell
         CellKind::Geometry => {
             dst.part = src.part;
             dst.assembly.more_parts = src.assembly.more_parts.clone();
+            dst.assembly.frames = src.assembly.frames.clone();
             if dst.dimension.is_2d() && src.dimension.is_2d() {
                 dst.section = src.section;
             }
@@ -327,12 +339,14 @@ pub(crate) fn apply_link(p: &mut Project, from: StudyId, to: StudyId, cell: Cell
     }
 }
 
-/// The identity of a study's cell: the parts in any order (and section) for geometry, else
+/// The identity of a study's cell: the parts and frames in any order (and section) for geometry, else
 /// the cell id.
 fn identity(s: &Study, cell: CellKind) -> (Vec<u64>, Option<SectionId>) {
     match cell {
         CellKind::Geometry => {
+            // Ids are unique across the project, so a part and a frame never share one.
             let mut parts: Vec<u64> = s.parts().iter().map(|x| x.0).collect();
+            parts.extend(s.frames().iter().map(|x| x.0));
             parts.sort_unstable();
             (parts, s.section)
         }
@@ -382,6 +396,17 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
         return String::new();
     };
     match cell {
+        CellKind::Geometry if !s.frames().is_empty() => {
+            let count = |n: usize, one: &str| match n {
+                1 => format!("1 {one}"),
+                n => format!("{n} {one}s"),
+            };
+            let frames = count(s.frames().len(), "frame");
+            match s.parts().len() {
+                0 => frames,
+                n => format!("{}, {frames}", count(n, "part")),
+            }
+        }
         CellKind::Geometry => match s.part.and_then(|id| p.part(id)) {
             None => "No geometry".into(),
             Some(_) if s.is_assembly() => format!("{} parts", s.parts().len()),
@@ -389,12 +414,14 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
             Some(part) => part.step.file_name.clone(),
         },
         CellKind::Material => {
-            if s.is_assembly() {
+            if s.is_assembly() || !s.frames().is_empty() {
                 let mut names: Vec<&str> = Vec::new();
-                for part in s.parts() {
-                    let name = p
-                        .part_material(s, part)
-                        .map_or("No material", |(m, _)| &m.name);
+                for item in s.items() {
+                    let material = match item {
+                        StudyItem::Part(id) => p.part_material(s, id).map(|(m, _)| m),
+                        StudyItem::Frame(id) => p.frame_material(s, id),
+                    };
+                    let name = material.map_or("No material", |m| &m.name);
                     if !names.contains(&name) {
                         names.push(name);
                     }

@@ -265,6 +265,7 @@ pub(crate) fn add(
             body: b.body.clone(),
             placement: None,
             file_geometry: None,
+            shell: None,
         });
         fx.created.push(id.0);
         new.push(id);

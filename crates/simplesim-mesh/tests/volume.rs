@@ -30,6 +30,7 @@ fn part_from(name: &str, bytes: Vec<u8>) -> Part {
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: PartId(1),
         name: name.into(),
         step: StepFile {

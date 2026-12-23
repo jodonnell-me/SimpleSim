@@ -196,6 +196,10 @@ impl<'a> Thin<'a> {
                     return Err(SolveError::EmptyTarget(fx.name.clone()));
                 }
                 hold(&nodes)?;
+                for n in &nodes {
+                    let to = self.edges_held.entry(*n).or_default();
+                    to.extend(each.iter().map(|x| x.0));
+                }
                 if fx.kind == FixtureKind::Fixed {
                     self.stop_turning(&nodes, fi, cons)?;
                 }

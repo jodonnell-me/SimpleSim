@@ -65,14 +65,18 @@
 //!   is held in the mean under hats that lie on the **section**: products of the usual hats in y and
 //!   z, [`PITCH`] elements apart. With few elements there are few hats and the sheet can still bend
 //!   between them; with many it is held over all walls of the section, and more hats change nothing.
-//!   The mean movement and the mean turn are held besides,
+//!   That holds the mean movement and the mean turn too, as the hats add up to 1 and to any straight
+//!   line. A lumped spring at each hat is softer against a turn when there are only a few; then these
+//!   means are held besides ([`least_share`] decides),
 //!
 //!   ```text
 //!     u(c) = Σ w u(q) ,   θ = J⁻¹ Σ w r × u(q) ,   r = q − c ,   J = Σ w (r² − r rᵀ)
 //!   ```
 //!
-//!   so that the end is held by the sheet however coarse the mesh is. Alone they would leave the sheet
-//!   free to bend below the section; that made posts on thin plates up to half too soft.
+//!   so that the end is held by the sheet however coarse the mesh is. They join all nodes below the
+//!   section in one full matrix, so with a fine mesh they are left out, or taken from [`SAMPLE`]
+//!   elements for a very thin section. Alone they would leave the sheet free to bend below the
+//!   section; that made posts on thin plates up to half too soft.
 //!   The mesh is made finer there (`simplesim_core::adaptive::FootToMesh`). A real section is not
 //!   rigid, and it is joined to the top of the sheet and not to its middle; docs/BENCHMARKS.md,
 //!   section 17, has the errors. The stress at the outline of a rigid thing grows with a finer mesh.
@@ -89,6 +93,7 @@ use simplesim_core::assembly_results::JointPull;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::patches::{Patch, Patches};
 use simplesim_core::run::{FeMesh, Point};
+use simplesim_core::stress::principal_stresses;
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamPointId, DisplayUnits, FaceId, PartId, Project, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -130,8 +135,8 @@ struct Hold {
     k: Vec<f64>,
     /// ∫ψ (mm or mm²).
     size: f64,
-    /// The mesh node of the hat.
-    corner: usize,
+    /// The middle of the hat's share of the joint.
+    at: Point,
 }
 
 /// One joint, ready for the equations.
@@ -187,8 +192,133 @@ struct Ground {
 /// Sums conditions by the hats of the corners.
 #[derive(Default)]
 struct Gather {
-    /// Per corner: ∫ψ, and per condition the numbers for the unknowns of side a and side b.
-    hats: BTreeMap<usize, (f64, Vec<[Numbers; 2]>)>,
+    hats: BTreeMap<Hat, Sum>,
+}
+
+/// Which hat: its kind, the node or element it belongs to, and its number in that element.
+type Hat = [usize; 3];
+
+/// What is summed up for one hat.
+#[derive(Default)]
+struct Sum {
+    /// ∫ψ.
+    size: f64,
+    /// ∫ψ x.
+    place: Point,
+    /// Per condition the numbers for the unknowns of side a and side b.
+    conditions: Vec<[Numbers; 2]>,
+}
+
+/// An edge or a beam whose elements are this many times as long as those of the other side gets more hats
+/// than its nodes, one for every [`SPAN`] elements. A condition is a full matrix of all nodes below its
+/// hat, so its size must not grow with a finer other side.
+const MANY: f64 = 8.0;
+const SPAN: f64 = 4.0;
+/// The same for faces, where the number of nodes grows with the square.
+const MANY_ON_FACES: f64 = 3.0;
+const SPAN_ON_FACES: f64 = 2.0;
+/// No condition may have more nodes (with their turning nodes) than this. With the rules above none has
+/// a third of it.
+const MOST_NODES: usize = 1000;
+/// The mean turn below a beam is held by the hats if they have this share of the section's own
+/// resistance against every turn.
+const TURNS_BY_HATS: f64 = 0.5;
+/// Where they do not, it is taken from this many elements.
+const SAMPLE: usize = 24;
+
+fn parts(own: f64, other: f64, many: f64, span: f64) -> usize {
+    if own > many * other && other > 0.0 {
+        (own / (span * other)).ceil() as usize
+    } else {
+        1
+    }
+}
+
+/// The mean side of the triangle between the corners of a patch.
+fn side(p: &Patch) -> f64 {
+    let [a, b, c] = [p.at[0], p.at[1], p.at[2]];
+    (norm(sub(a, b)) + norm(sub(b, c)) + norm(sub(c, a))) / 3.0
+}
+
+/// The two hats at the share t of an element between two nodes that is divided into `parts`.
+fn on_line(ends: [usize; 2], element: usize, parts: usize, t: f64) -> [(Hat, f64); 2] {
+    let x = t * parts as f64;
+    let i = (x.floor() as usize).min(parts - 1);
+    let part = x - i as f64;
+    let name = |i: usize| match i {
+        0 => [0, ends[0], 0],
+        i if i == parts => [0, ends[1], 0],
+        i => [1, element, i],
+    };
+    [(name(i), 1.0 - part), (name(i + 1), part)]
+}
+
+/// The three hats at (r, s) of a triangle that is divided into `parts`² smaller ones.
+fn on_face(corners: [usize; 3], element: usize, parts: usize, [r, s]: [f64; 2]) -> [(Hat, f64); 3] {
+    if parts == 1 {
+        let hats = [1.0 - r - s, r, s];
+        return std::array::from_fn(|k| ([0, corners[k], 0], hats[k]));
+    }
+    let n = parts as f64;
+    let (a, b) = ((r * n).clamp(0.0, n), (s * n).clamp(0.0, n));
+    let (i, j) = (a.floor(), b.floor());
+    let (u, v) = (a - i, b - j);
+    let name = |i: f64, j: f64| [1, element, i as usize * (parts + 2) + j as usize];
+    if u + v <= 1.0 {
+        [
+            (name(i, j), 1.0 - u - v),
+            (name(i + 1.0, j), u),
+            (name(i, j + 1.0), v),
+        ]
+    } else {
+        [
+            (name(i + 1.0, j + 1.0), u + v - 1.0),
+            (name(i + 1.0, j), 1.0 - v),
+            (name(i, j + 1.0), 1.0 - u),
+        ]
+    }
+}
+
+/// The least share of the resistance `whole` against a turn that `part` has, over all axes: the smallest λ
+/// with part x = λ whole x.
+fn least_share(part: &[[f64; 3]; 3], whole: &[[f64; 3]; 3]) -> f64 {
+    // whole = L Lᵀ, then the eigenvalues of L⁻¹ part L⁻ᵀ.
+    let mut l = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..=i {
+            let left = whole[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+            if i == j {
+                if left.is_nan() || left <= 0.0 {
+                    return 0.0;
+                }
+                l[i][i] = left.sqrt();
+            } else {
+                l[i][j] = left / l[j][j];
+            }
+        }
+    }
+    let solve = |b: Point| -> Point {
+        let x = b[0] / l[0][0];
+        let y = (b[1] - l[1][0] * x) / l[1][1];
+        [x, y, (b[2] - l[2][0] * x - l[2][1] * y) / l[2][2]]
+    };
+    let half = [0, 1, 2].map(|c| solve([part[0][c], part[1][c], part[2][c]]));
+    let a = [0, 1, 2].map(|r| solve([half[0][r], half[1][r], half[2][r]]));
+    principal_stresses(&[a[0][0], a[1][1], a[2][2], a[0][1], a[1][2], a[0][2]])[2]
+}
+
+/// Σ w (r² − r rᵀ): the resistance of places with weights against turns about their middle.
+fn turning(places: impl Iterator<Item = (f64, Point)>) -> [[f64; 3]; 3] {
+    let mut j = [[0.0; 3]; 3];
+    for (w, r) in places {
+        for a in 0..3 {
+            for b in 0..3 {
+                let one = if a == b { dot(r, r) } else { 0.0 };
+                j[a][b] += w * (one - r[a] * r[b]);
+            }
+        }
+    }
+    j
 }
 
 /// For every node of the equations the numbers for its three unknowns.
@@ -196,18 +326,12 @@ type Numbers = HashMap<usize, Point>;
 
 impl Gather {
     /// Adds `weight` times a condition: per side its numbers for the nodes of an element.
-    fn add(
-        &mut self,
-        corner: usize,
-        condition: usize,
-        weight: f64,
-        sides: [(&[usize], &[f64]); 2],
-    ) {
-        let hat = self.hats.entry(corner).or_default();
-        while hat.1.len() <= condition {
-            hat.1.push(Default::default());
+    fn add(&mut self, hat: Hat, condition: usize, weight: f64, sides: [(&[usize], &[f64]); 2]) {
+        let hat = self.hats.entry(hat).or_default();
+        while hat.conditions.len() <= condition {
+            hat.conditions.push(Default::default());
         }
-        for (to, (nodes, row)) in hat.1[condition].iter_mut().zip(sides) {
+        for (to, (nodes, row)) in hat.conditions[condition].iter_mut().zip(sides) {
             for (n, v) in nodes.iter().zip(row.chunks(3)) {
                 let at = to.entry(*n).or_default();
                 (0..3).for_each(|k| at[k] += weight * v[k]);
@@ -215,14 +339,17 @@ impl Gather {
         }
     }
 
-    fn weigh(&mut self, corner: usize, weight: f64) {
-        self.hats.entry(corner).or_default().0 += weight;
+    fn weigh(&mut self, hat: Hat, weight: f64, at: Point) {
+        let hat = self.hats.entry(hat).or_default();
+        hat.size += weight;
+        hat.place = add_scaled(hat.place, weight, at);
     }
 
     /// The conditions, each with the stiffness that `k` gives for its hat's ∫ψ.
     fn holds(self, k: impl Fn(usize, f64) -> f64) -> Vec<Hold> {
         let mut out = Vec::new();
-        for (corner, (whole, conditions)) in self.hats {
+        for hat in self.hats.into_values() {
+            let (whole, conditions) = (hat.size, hat.conditions);
             if whole <= 0.0 {
                 continue;
             }
@@ -250,7 +377,7 @@ impl Gather {
                 rows,
                 k,
                 size: whole,
-                corner,
+                at: hat.place.map(|v| v / whole),
             });
         }
         out
@@ -607,13 +734,7 @@ impl SheetTie {
 
     /// Where a sliding joint pulls on its sides: on more than the share `least` of its largest push,
     /// and more than `nothing` (MPa). `loads`: from [`SheetTie::loads`].
-    pub fn pulls(
-        &self,
-        points: &[Point],
-        loads: &[Vec<f64>],
-        least: f64,
-        nothing: f64,
-    ) -> Option<JointPull> {
+    pub fn pulls(&self, loads: &[Vec<f64>], least: f64, nothing: f64) -> Option<JointPull> {
         let pull = |v: &Vec<f64>| v.first().map_or(0.0, |v| -v);
         let largest = loads.iter().map(|v| pull(v).abs()).fold(0.0, f64::max);
         let limit = (least * largest).max(nothing);
@@ -626,11 +747,11 @@ impl SheetTie {
             let to = out.get_or_insert(JointPull {
                 area: 0.0,
                 stress: 0.0,
-                position: points[h.corner],
+                position: h.at,
             });
             to.area += h.size;
             if stress > to.stress {
-                (to.stress, to.position) = (stress, points[h.corner]);
+                (to.stress, to.position) = (stress, h.at);
             }
         }
         out
@@ -894,6 +1015,15 @@ impl Thin<'_> {
             },
         );
         let what = |h: f64, all: Option<f64>| all.is_some_and(|all| h < 0.9 * all);
+        let largest = tie.holds.iter().map(|h| h.nodes.len()).max().unwrap_or(0);
+        if largest > MOST_NODES {
+            // The rules on the number of hats should not let this happen; it would take all memory.
+            return Err(SolveError::NotSupported(format!(
+                "Joint '{}': the elements on its two sides differ too much in size. Make those on the finer \
+                 side larger, or those on the other side smaller.",
+                joint.name
+            )));
+        }
         if tie.holds.is_empty() {
             return Err(SolveError::NotSupported(format!(
                 "Joint '{}': the meshes of its two sides do not meet anywhere. Use a smaller \
@@ -1033,7 +1163,7 @@ impl Maker<'_> {
     /// comes first here is the joint's second one.
     fn add(
         gather: &mut Gather,
-        (corner, condition, weight): (usize, usize, f64),
+        (hat, condition, weight): (Hat, usize, f64),
         first: (&[usize], &[f64]),
         second: (&[usize], &[f64]),
         swapped: bool,
@@ -1043,7 +1173,15 @@ impl Maker<'_> {
         } else {
             [first, second]
         };
-        gather.add(corner, condition, weight, sides);
+        gather.add(hat, condition, weight, sides);
+    }
+
+    /// Into how many parts the hats of an edge or beam of this length are divided.
+    fn on_the_other(&self, own: f64, there: &[(f64, f64, usize)], ground: &Ground) -> usize {
+        let sides: f64 = (there.iter())
+            .map(|x| side(&ground.patches.list[x.2]))
+            .sum();
+        parts(own, sides / there.len().max(1) as f64, MANY, SPAN)
     }
 
     /// Edges of sheets on the middles of other sheets.
@@ -1069,7 +1207,9 @@ impl Maker<'_> {
                 let foot = ground.patches.nearest(x, reach + largest(&ground.room))?;
                 (foot.distance <= reach + ground.room[foot.patch]).then_some(foot.patch)
             };
-            for (from, to, patch) in stretches(16, find) {
+            let there = stretches(16, find);
+            let parts = self.on_the_other(self.edge_length(e, k), &there, ground);
+            for (from, to, patch) in there {
                 for (t, w) in points((from, to)) {
                     let (rs, way) = on_edge(k, t);
                     let (first, m) = self.thin.shell_motion(&mut shells, e, rs)?;
@@ -1086,12 +1226,13 @@ impl Maker<'_> {
                         .map(|d| [along(&m, *d, [0.0; 3]), less(along(&o, *d, arm))])
                         .chain([[about(&m, tangent), less(about(&o, tangent))]])
                         .collect();
-                    for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
-                        gather.weigh(corner, w * hat);
+                    let hats = on_line(corners, 3 * e + k, parts, t);
+                    for (name, hat) in hats {
+                        gather.weigh(name, w * hat, m.at);
                         for (i, [p, q]) in rows.iter().enumerate() {
                             Self::add(
                                 &mut gather,
-                                (corner, i, w * hat),
+                                (name, i, w * hat),
                                 (&first, p),
                                 (&second, q),
                                 swapped,
@@ -1128,14 +1269,14 @@ impl Maker<'_> {
                                 self.tm,
                             )?;
                             let arm = sub(o.at, m.at);
-                            for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
-                                // Hats of their own, behind those of the line.
-                                let corner = corner + (n + 1) * self.mesh().nodes.len();
-                                gather.weigh(corner, w * hat);
+                            for ([kind, id, sub], hat) in hats {
+                                // Hats of their own, beside those of the line.
+                                let name = [kind + 2 * (n + 1), id, sub];
+                                gather.weigh(name, w * hat, o.at);
                                 for (i, d) in AXES.iter().enumerate() {
                                     Self::add(
                                         &mut gather,
-                                        (corner, i, w * hat),
+                                        (name, i, w * hat),
                                         (&first, &along(&m, *d, arm)),
                                         (&second, &less(along(&o, *d, [0.0; 3]))),
                                         swapped,
@@ -1216,7 +1357,9 @@ impl Maker<'_> {
                     (foot.distance <= reach + z.abs() + ground.room[foot.patch])
                         .then_some(foot.patch)
                 };
-                for (from, to, patch) in stretches(16, find) {
+                let there = stretches(16, find);
+                let parts = self.on_the_other(self.edge_length(e, k), &there, &ground);
+                for (from, to, patch) in there {
                     for (t, w) in points((from, to)) {
                         let (rs, way) = on_edge(k, t);
                         let (first, m) = self.thin.shell_motion(&mut shells, e, rs)?;
@@ -1239,12 +1382,12 @@ impl Maker<'_> {
                                     .map(|d| ([along(&m, d, arm), less(along(&o, d, nothing))], z)),
                             )
                             .collect();
-                        for (corner, hat) in corners.into_iter().zip([1.0 - t, t]) {
-                            gather.weigh(corner, w * hat);
+                        for (name, hat) in on_line(corners, 3 * e + k, parts, t) {
+                            gather.weigh(name, w * hat, x);
                             for (i, ([p, q], by)) in rows.iter().enumerate() {
                                 Self::add(
                                     &mut gather,
-                                    (corner, i, w * hat * by),
+                                    (name, i, w * hat * by),
                                     (&first, p),
                                     (&second, q),
                                     swapped,
@@ -1321,11 +1464,15 @@ impl Maker<'_> {
             let normal = cross(e1, e2);
             let nn = dot(normal, normal);
             let near = grown(&patch.at, 0.0);
-            for j in grid.near(near) {
-                let (lo, hi) = boxes[j];
-                if (0..3).any(|k| lo[k] > near.1[k] || hi[k] < near.0[k]) {
-                    continue;
-                }
+            let mut there = grid.near(near);
+            there.retain(|j| {
+                let (lo, hi) = boxes[*j];
+                (0..3).all(|k| lo[k] <= near.1[k] && hi[k] >= near.0[k])
+            });
+            let sides: f64 = there.iter().map(|j| side(&other.patches.list[*j])).sum();
+            let other_side = sides / there.len().max(1) as f64;
+            let parts = parts(side(patch), other_side, MANY_ON_FACES, SPAN_ON_FACES);
+            for j in there {
                 let over = &other.patches.list[j];
                 let across = cross(sub(over.at[1], over.at[0]), sub(over.at[2], over.at[0]));
                 let c = dot(normal, across) / (nn.sqrt() * norm(across));
@@ -1393,13 +1540,12 @@ impl Maker<'_> {
                                 rows.push([about(&m, d), less(about(&o, d))]);
                             }
                         }
-                        let hats = [1.0 - rs[0] - rs[1], rs[0], rs[1]];
-                        for (corner, hat) in corner_of(i).into_iter().zip(hats) {
-                            gather.weigh(corner, w * hat);
+                        for (name, hat) in on_face(corner_of(i), i, parts, rs) {
+                            gather.weigh(name, w * hat, place);
                             for (n, [x, y]) in rows.iter().enumerate() {
                                 Self::add(
                                     &mut gather,
-                                    (corner, n, w * hat),
+                                    (name, n, w * hat),
                                     (&first, x),
                                     (&second, y),
                                     swapped,
@@ -1460,7 +1606,9 @@ impl Maker<'_> {
                 let foot = (ground.patches).nearest(at(t), self.far + largest(&ground.room))?;
                 (foot.distance <= self.far + ground.room[foot.patch]).then_some(foot.patch)
             };
-            for (from, to, patch) in stretches(16, find) {
+            let there = stretches(16, find);
+            let parts = self.on_the_other(rod.beam.length, &there, ground);
+            for (from, to, patch) in there {
                 for (t, w) in points((from, to)) {
                     let m = rod.beam.motion(ends, t);
                     let w = w * rod.beam.length;
@@ -1475,12 +1623,12 @@ impl Maker<'_> {
                         .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
                         .chain([[about(&m, axis), less(about(&o, axis))]])
                         .collect();
-                    for (corner, hat) in rod.nodes.into_iter().zip([1.0 - t, t]) {
-                        gather.weigh(corner, w * hat);
+                    for (name, hat) in on_line(rod.nodes, r, parts, t) {
+                        gather.weigh(name, w * hat, o.at);
                         for (i, [p, q]) in rows.iter().enumerate() {
                             Self::add(
                                 &mut gather,
-                                (corner, i, w * hat),
+                                (name, i, w * hat),
                                 (&nodes, p),
                                 (&second, q),
                                 swapped,
@@ -1504,6 +1652,76 @@ impl Maker<'_> {
         out.rods = rods.iter().copied().collect();
         out.shells = used;
         Ok(out)
+    }
+
+    /// The mean movement and the mean turn of places on a sheet, with their weights, held at the end of a
+    /// beam; `own`: its nodes.
+    fn mean_hold(
+        &self,
+        places: &[&(f64, Vec<usize>, Motion)],
+        own: [usize; 2],
+        end: Point,
+        (u, thick): (f64, f64),
+        swapped: bool,
+    ) -> Result<Vec<Hold>, SolveError> {
+        let on: f64 = places.iter().map(|p| p.0).sum();
+        let mut centre = [0.0; 3];
+        for (w, _, m) in places {
+            centre = add_scaled(centre, w / on, m.at);
+        }
+        let j = turning(places.iter().map(|(w, _, m)| (w / on, sub(m.at, centre))));
+        let inverse = crate::orthotropic::invert(&j)
+            .ok_or_else(|| SolveError::Numerical("a beam end on a sheet has no size.".into()))?;
+        let mut gather = Gather::default();
+        gather.weigh([0; 3], 1.0, centre);
+        let arm = sub(centre, end);
+        for (c, d) in AXES.iter().enumerate() {
+            // u + θ × arm, and θ, of the beam.
+            let t = cross(arm, *d);
+            let move_ = [d[0], d[1], d[2], t[0], t[1], t[2]];
+            let turn = [0.0, 0.0, 0.0, d[0], d[1], d[2]];
+            let nothing: (&[usize], &[f64]) = (&[], &[]);
+            let name = [0; 3];
+            Self::add(
+                &mut gather,
+                (name, c, 1.0),
+                (&own, &move_),
+                nothing,
+                swapped,
+            );
+            Self::add(
+                &mut gather,
+                (name, 3 + c, 1.0),
+                (&own, &turn),
+                nothing,
+                swapped,
+            );
+            for (w, nodes, m) in places {
+                let r = sub(m.at, centre);
+                let row = along(m, *d, [0.0; 3]);
+                Self::add(
+                    &mut gather,
+                    (name, c, -w / on),
+                    nothing,
+                    (nodes, &row),
+                    swapped,
+                );
+                // d · J⁻¹ (r × u) = u · ((J⁻¹ d) × r)
+                let way = cross(inverse[c], r);
+                let row = along(m, way, [0.0; 3]);
+                Self::add(
+                    &mut gather,
+                    (name, 3 + c, -w / on),
+                    nothing,
+                    (nodes, &row),
+                    swapped,
+                );
+            }
+        }
+        // A turn on an arm of the section.
+        let spread = (j[0][0] + j[1][1] + j[2][2]) / 2.0;
+        let turn = u * spread.max(thick * thick);
+        Ok(gather.holds(|i, _| if i < 3 { u } else { turn }))
     }
 
     /// The ends of beams on the middles of sheets.
@@ -1608,6 +1826,7 @@ impl Maker<'_> {
             // The mean movement and turn of these places.
             let mut found = Vec::with_capacity(places.len());
             let mut hit = BTreeSet::new();
+            let mut of = Vec::new();
             let mut centre = [0.0; 3];
             for (area, patch, rs) in places {
                 let e = ground.elements[patch];
@@ -1615,54 +1834,18 @@ impl Maker<'_> {
                 centre = add_scaled(centre, area / on, m.at);
                 out.shells.insert(e);
                 hit.insert(e);
+                of.push(e);
                 found.push((area / on, nodes, m));
             }
-            let mut j = [[0.0; 3]; 3];
-            for (w, _, m) in &found {
-                let r = sub(m.at, centre);
-                for a in 0..3 {
-                    for b in 0..3 {
-                        let one = if a == b { dot(r, r) } else { 0.0 };
-                        j[a][b] += w * (one - r[a] * r[b]);
-                    }
-                }
-            }
-            let inverse = crate::orthotropic::invert(&j).ok_or_else(|| {
-                SolveError::Numerical("a beam end on a sheet has no size.".into())
-            })?;
-            let mut gather = Gather::default();
-            gather.weigh(0, 1.0);
+            let j = turning(found.iter().map(|(w, _, m)| (*w, sub(m.at, centre))));
             let own = [*node, self.thin.turn(*node)];
-            let arm = sub(centre, end);
-            for (c, d) in AXES.iter().enumerate() {
-                // u + θ × arm, and θ, of the beam.
-                let t = cross(arm, *d);
-                let u = [d[0], d[1], d[2], t[0], t[1], t[2]];
-                let th = [0.0, 0.0, 0.0, d[0], d[1], d[2]];
-                let nothing: (&[usize], &[f64]) = (&[], &[]);
-                Self::add(&mut gather, (0, c, 1.0), (&own, &u), nothing, swapped);
-                Self::add(&mut gather, (0, 3 + c, 1.0), (&own, &th), nothing, swapped);
-                for (w, nodes, m) in &found {
-                    let r = sub(m.at, centre);
-                    let row = along(m, *d, [0.0; 3]);
-                    Self::add(&mut gather, (0, c, -w), nothing, (nodes, &row), swapped);
-                    // d · J⁻¹ (r × u) = u · ((J⁻¹ d) × r)
-                    let way = cross(inverse[c], r);
-                    let row = along(m, way, [0.0; 3]);
-                    Self::add(&mut gather, (0, 3 + c, -w), nothing, (nodes, &row), swapped);
-                }
-            }
             let (mut e_min, mut t_max) = (f64::INFINITY, 0.0_f64);
             for (patch, _) in ground.elements.iter().enumerate() {
                 let (t, young) = self.thin.sheet_of(ground.elements[patch]);
                 (e_min, t_max) = (e_min.min(young), t_max.max(t));
             }
-            // Against the sheet: E t for a movement, and a turn on an arm of the section.
-            let spread = (j[0][0] + j[1][1] + j[2][2]) / 2.0;
+            // Against the sheet: E t for a movement.
             let u = STIFF * e_min * t_max;
-            let turn = u * spread.max(t_max * t_max);
-            out.holds
-                .extend(gather.holds(|i, _| if i < 3 { u } else { turn }));
             // How far apart the hats are, by the elements there.
             let edges = (hit.iter()).flat_map(|e| [0, 1, 2].map(|k| self.edge_length(*e, k)));
             let mean = edges.sum::<f64>() / (3 * hit.len()).max(1) as f64;
@@ -1675,9 +1858,9 @@ impl Maker<'_> {
                 let (i, j) = (a.floor(), b.floor());
                 for (di, wi) in [(0, 1.0 - (a - i)), (1, a - i)] {
                     for (dj, wj) in [(0, 1.0 - (b - j)), (1, b - j)] {
-                        let hat = (rod * cells + i as usize + di) * cells + j as usize + dj;
+                        let hat = [*rod, i as usize + di, j as usize + dj];
                         let w = w * wi * wj;
-                        g.weigh(hat, w);
+                        g.weigh(hat, w, m.at);
                         for (c, d) in AXES.iter().enumerate() {
                             let t = cross(arm, *d);
                             let row = [d[0], d[1], d[2], t[0], t[1], t[2]];
@@ -1689,7 +1872,25 @@ impl Maker<'_> {
                     }
                 }
             }
-            out.holds.extend(g.holds(|_, whole| u / whole));
+            let hats = g.holds(|_, whole| u / whole);
+            let held = turning(hats.iter().map(|h| (h.size, sub(h.at, centre))));
+            out.holds.extend(hats);
+            if least_share(&held, &j) < TURNS_BY_HATS {
+                // Few hats: the mean movement and turn, from all elements or a sample of them.
+                let step = hit.len().div_ceil(SAMPLE).max(1);
+                let some: BTreeSet<usize> = hit.iter().copied().step_by(step).collect();
+                let sample = found.iter().zip(&of).filter(|(_, e)| some.contains(e));
+                let sample: Vec<&(f64, Vec<usize>, Motion)> = sample.map(|x| x.0).collect();
+                let mean = self.mean_hold(&sample, own, end, (u, t_max), swapped)?;
+                out.holds.extend(mean);
+            }
+            if self.mesh().shells.tri_mid.is_empty() {
+                out.notes.push(format!(
+                    "Joint '{}': with draft elements the movement at the end of the beam can be more than \
+                     10 % off. Use high-quality elements.",
+                    self.joint.name
+                ));
+            }
             if mean > wide / LEAST_ACROSS {
                 out.notes.push(format!(
                     "Joint '{}': the elements of the sheet are too large for the cross-section at \
@@ -1826,6 +2027,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The hats of a divided element add up to 1 and to any straight line, also from one side of a
+    /// smaller piece to the other.
+    #[test]
+    fn hats_add_up() {
+        for parts in [1, 2, 5] {
+            for i in 0..=40 {
+                let t = f64::from(i) / 40.0;
+                let at = |hat: Hat| match hat {
+                    [0, 7, 0] => 0.0,
+                    [0, 8, 0] => 1.0,
+                    [1, 3, k] => k as f64 / parts as f64,
+                    other => panic!("{other:?}"),
+                };
+                let hats = on_line([7, 8], 3, parts, t);
+                assert!((hats.iter().map(|h| h.1).sum::<f64>() - 1.0).abs() < 1e-14);
+                assert!((hats.iter().map(|h| h.1 * at(h.0)).sum::<f64>() - t).abs() < 1e-14);
+                for j in 0..=(40 - i) {
+                    let rs = [t, f64::from(j) / 40.0];
+                    let at = |hat: Hat| match hat {
+                        [0, k, 0] => [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]][k - 7],
+                        [_, _, k] => {
+                            [k / (parts + 2), k % (parts + 2)].map(|v| v as f64 / parts as f64)
+                        }
+                    };
+                    let hats = on_face([7, 8, 9], 3, parts, rs);
+                    assert!((hats.iter().map(|h| h.1).sum::<f64>() - 1.0).abs() < 1e-13);
+                    for (k, want) in rs.into_iter().enumerate() {
+                        let got: f64 = hats.iter().map(|h| h.1 * at(h.0)[k]).sum();
+                        assert!((got - want).abs() < 1e-13, "{parts} {rs:?}: {got}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Four hats at the corners of a square against the square itself; and a thin strip whose hats lie on
+    /// its line resist no turn about it.
+    #[test]
+    fn the_share_of_the_turns() {
+        let at = |x: f64, y: f64| (0.25, [x, y, 0.0]);
+        let square =
+            turning([at(1.0, 1.0), at(-1.0, 1.0), at(1.0, -1.0), at(-1.0, -1.0)].into_iter());
+        let small =
+            turning([at(0.5, 1.0), at(-0.5, 1.0), at(0.5, -1.0), at(-0.5, -1.0)].into_iter());
+        assert!((least_share(&square, &square) - 1.0).abs() < 1e-14);
+        assert!((least_share(&small, &square) - 0.25).abs() < 1e-14);
+        let line = turning([at(0.0, 1.0), at(0.0, -1.0)].into_iter());
+        assert!(least_share(&line, &square).abs() < 1e-14);
+        assert!(least_share(&square, &line) < TURNS_BY_HATS);
     }
 
     #[test]

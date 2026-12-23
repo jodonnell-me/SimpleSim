@@ -13,6 +13,7 @@ mod foot;
 mod frames;
 mod holes;
 mod joints;
+mod limits;
 mod loads;
 mod mixed;
 mod refused;

@@ -33,6 +33,7 @@ pub(crate) mod estimate;
 mod frames;
 mod holes;
 mod joints;
+mod limits;
 mod relief;
 mod report;
 mod shells;
@@ -50,6 +51,7 @@ use crate::springs::Spring;
 use crate::surface::{norm, sub};
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage};
 use simplesim_core::{Fixture, Load, Material, PartId, Project, Study, StudyItem, Target};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
@@ -89,6 +91,8 @@ pub(crate) struct Thin<'a> {
     turns_held: Vec<bool>,
     /// Whether a joint holds the turns of a node of a frame.
     turns_tied: Vec<bool>,
+    /// The nodes on edges of sheets with a fixture, and the directions it holds.
+    edges_held: BTreeMap<usize, Vec<Point>>,
     /// Turns held because nothing resists them, by turning node; see `frames::free_turns`.
     idle: Vec<(usize, Point)>,
     /// What moves as one if nothing else holds it, beyond the parts of the mesh.
@@ -163,6 +167,7 @@ impl<'a> Thin<'a> {
             rods: Vec::new(),
             turns_held: Vec::new(),
             turns_tied: Vec::new(),
+            edges_held: BTreeMap::new(),
             idle: Vec::new(),
             pieces: Pieces::default(),
             below: Vec::new(),

@@ -313,7 +313,7 @@ fn loads_on_frames() {
         return;
     }
     let (x0, x1, z, w, h) = (100.0, 400.0, 30.0, 20.0, 40.0);
-    let bar = |points_: &[Point]| {
+    let made = |points_: &[Point], h: f64| {
         let m = Model::new();
         let s = m.section(
             "Bar",
@@ -329,6 +329,7 @@ fn loads_on_frames() {
         m.fix(points(f, &[1]), FixtureKind::Fixed);
         (m, f)
     };
+    let bar = |points_: &[Point]| made(points_, h);
     let straight = [[x0, 0.0, z], [x1, 0.0, z]];
     let area = w * h;
     let g = 9806.65;
@@ -393,13 +394,15 @@ fn loads_on_frames() {
 
     // Moments and forces at points and along beams.
     let corner = [[0.0; 3], [200.0, 0.0, 0.0], [200.0, 100.0, 0.0]];
-    let (m, f) = bar(&corner);
+    // Lower, as a beam must be 3 times as long as high; the forces do not depend on it.
+    let bent = |points_: &[Point]| made(points_, 30.0);
+    let (m, f) = bent(&corner);
     m.load(
         points(f, &[2, 3]),
         torque(5000.0, [9.0, 9.0, 9.0], [0.0, 3.0, 4.0]),
     );
     is("moment", &m.run(), [0.0; 3], [0.0, 3000.0, 4000.0], 1e-6);
-    let (m, f) = bar(&corner);
+    let (m, f) = bent(&corner);
     let v = [0.0, 0.0, -90.0];
     m.force(beams(f, &[1, 2]), v);
     // By length: 60 N on the first and 30 N on the second.
@@ -409,7 +412,7 @@ fn loads_on_frames() {
     );
     is("along beams", &m.run(), v, by_length, 1e-6);
     for (on, want) in [(beams(f, &[1, 2]), -20.0), (points(f, &[2, 3]), -20.0)] {
-        let (m, _) = bar(&corner);
+        let (m, _) = bent(&corner);
         m.load(
             on,
             LoadKind::Force {
@@ -429,7 +432,7 @@ fn loads_on_frames() {
     }
 
     // A beam that is fixed along its length carries nothing itself.
-    let (m, f) = bar(&corner);
+    let (m, f) = bent(&corner);
     m.fix(beams(f, &[1]), FixtureKind::Fixed);
     m.force(beams(f, &[1, 2]), v);
     let r = m.run();

@@ -1,0 +1,1209 @@
+//! How thin a sheet and how long a beam must be: shells and beams against solids (0.9.6, issue #367).
+//! The table in docs/BENCHMARKS.md, section 19, comes from
+//!
+//! ```text
+//! cargo test -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 limits::table
+//! ```
+
+use super::*;
+
+/// Movement of the loaded end (mm) and highest stress in the middle (MPa).
+type Pair = [f64; 2];
+
+/// Runs with the limits of the program's own checks; the tightest ones here are only just above the 1e-8
+/// of [`Model::run`].
+fn go(m: &Model) -> RunResults {
+    let r = m.try_run().unwrap();
+    assert!(r.checks.residual <= 1e-6 && r.checks.force_balance <= 1e-6);
+    r
+}
+
+/// What a case measures, for any kind of model.
+struct Look<'l> {
+    /// The end whose mean movement counts, and the direction.
+    end: &'l dyn Fn(Point) -> bool,
+    way: Point,
+    /// Where the stress is read; the factor takes it to one common place.
+    middle: &'l dyn Fn(Point) -> Option<f64>,
+}
+
+fn read(r: &RunResults, look: &Look) -> Pair {
+    let (mut sum, mut count, mut stress) = (0.0, 0.0, 0.0_f64);
+    for (n, x) in r.mesh.nodes.iter().enumerate() {
+        if (look.end)(*x) {
+            let u = r.displacement[n];
+            sum += (0..3).map(|k| u[k] * look.way[k]).sum::<f64>();
+            count += 1.0;
+        }
+        if let Some(factor) = (look.middle)(*x) {
+            stress = stress.max(factor * r.von_mises[n]);
+        }
+    }
+    assert!(count > 0.0);
+    [sum / count, stress]
+}
+
+type FaceIs<'l> = &'l dyn Fn(&Face) -> bool;
+
+/// A solid with meshes of two sizes: the finer result, and how far the coarser one is off (%).
+fn solid(
+    script: &str,
+    held: FaceIs,
+    loaded: FaceIs,
+    load: &LoadKind,
+    sizes: [f64; 2],
+    look: &Look,
+) -> (Pair, Pair) {
+    let [coarse, finer] = sizes.map(|size| {
+        let m = Model::new();
+        let p = m.solid("Solid", script);
+        m.fix(m.faces(p, held), FixtureKind::Fixed);
+        m.load(m.faces(p, loaded), load.clone());
+        m.mesh(|s| {
+            s.size = MeshSize::Value { size };
+            s.element = ElementOrder::Quadratic;
+        });
+        // Two meshes judge it; the check of the solution can be above its limit for the thinnest.
+        read(&m.try_run().unwrap(), look)
+    });
+    (
+        finer,
+        std::array::from_fn(|k| 100.0 * (coarse[k] / finer[k] - 1.0)),
+    )
+}
+
+/// Prints a line of the table and gives the differences (%).
+fn row(what: &str, ratio: f64, got: Pair, (want, settled): (Pair, Pair)) -> Pair {
+    let off: Pair = std::array::from_fn(|k| 100.0 * (got[k] / want[k] - 1.0));
+    println!(
+        "| {what} | {ratio} | {:+.1} | {:+.1} | {:.2}; {:.2} |",
+        off[0], off[1], settled[0], settled[1]
+    );
+    off
+}
+
+const T: f64 = 10.0;
+/// Those at 2 were measured before the run stopped below 3.
+const RATIOS: [f64; 7] = [3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0];
+
+fn sizes(ratio: f64) -> [f64; 2] {
+    match ratio {
+        r if r <= 5.0 => [3.4, 2.4],
+        r if r <= 10.0 => [5.0, 3.4],
+        _ => [7.0, 5.0],
+    }
+}
+
+/// A flat plate as a cantilever, `length` × `width`.
+fn cantilever(what: &str, ratio: f64, length: f64, width: f64, load: Point) -> Pair {
+    let x0 = length / 2.0;
+    let band = if length > 100.0 { 6.0 } else { 3.6 };
+    let look = Look {
+        end: &|x| x[0] > length - 1e-6,
+        way: load
+            .map(f64::signum)
+            .map(|v| if v == 0.0 { 0.0 } else { v }),
+        middle: &|x| ((x[0] - x0).abs() < band).then_some((length - x0) / (length - x[0])),
+    };
+    let way = Look {
+        way: load.map(|v| v / norm(load)),
+        ..look
+    };
+    let s = solid(
+        &format!("Box(1) = {{0,0,{}, {length},{width},{T}}};", -T / 2.0),
+        &|f| f.centroid.x < 1e-6,
+        &|f| f.centroid.x > length - 1e-6,
+        &force(load),
+        sizes(ratio),
+        &way,
+    );
+    let m = Model::new();
+    let p = m.surface(
+        "Sheet",
+        &format!("Rectangle(1) = {{0,0,0, {length},{width}, 0}};"),
+        T,
+    );
+    m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+    m.force(m.edges(p, |x| x[0] > length - 1e-6), load);
+    m.size((length.min(width) / 6.0).min(8.0));
+    row(what, ratio, read(&go(&m), &way), s)
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_strips() {
+    for r in RATIOS {
+        cantilever(
+            "Square plate as a cantilever, bent",
+            r,
+            r * T,
+            r * T,
+            [0.0, 0.0, 100.0],
+        );
+    }
+    for r in [1.0, 2.0, 3.0, 5.0, 10.0] {
+        cantilever(
+            "Strip 300 mm long, width/thickness, bent",
+            r,
+            300.0,
+            r * T,
+            [0.0, 0.0, 100.0],
+        );
+    }
+    for r in RATIOS {
+        cantilever(
+            "Square plate as a cantilever, pushed in its plane",
+            r,
+            r * T,
+            r * T,
+            [0.0, 100.0, 0.0],
+        );
+    }
+}
+
+/// A square plate held all round, under pressure; the solid is a quarter of it.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_plate() {
+    for r in RATIOS {
+        let a = r * T;
+        let near_middle = |x: Point| x[0].hypot(x[1]) < 0.02 * a;
+        let look = Look {
+            end: &|x| near_middle(x) && x[2].abs() < 0.3 * T,
+            way: [0.0, 0.0, -1.0],
+            middle: &|x| near_middle(x).then_some(1.0),
+        };
+        let made = sizes(r).map(|size| {
+            let m = Model::new();
+            let p = m.solid(
+                "Solid",
+                &format!(
+                    "Box(1) = {{0,0,{}, {},{},{T}}};",
+                    -T / 2.0,
+                    a / 2.0,
+                    a / 2.0
+                ),
+            );
+            m.fix(
+                m.faces(p, |f| {
+                    f.centroid.x > a / 2.0 - 1e-6 || f.centroid.y > a / 2.0 - 1e-6
+                }),
+                FixtureKind::Fixed,
+            );
+            m.hold(m.faces(p, |f| f.centroid.x < 1e-6), [true, false, false]);
+            m.hold(m.faces(p, |f| f.centroid.y < 1e-6), [false, true, false]);
+            m.pressure(m.faces(p, |f| f.centroid.z > T / 2.0 - 1e-6), 1.0);
+            m.mesh(|s| {
+                s.size = MeshSize::Value { size };
+                s.element = ElementOrder::Quadratic;
+            });
+            read(&go(&m), &look)
+        });
+        let settled = std::array::from_fn(|k| 100.0 * (made[0][k] / made[1][k] - 1.0));
+        let m = Model::new();
+        // Divided, so that a node is in the middle.
+        let p = m.surface(
+            "Sheet",
+            &format!(
+                "Rectangle(1) = {{0,0,0, {0},{0}, 0}};
+Rectangle(2) = {{-{0},0,0, {0},{0}, 0}};
+Rectangle(3) = {{0,-{0},0, {0},{0}, 0}};
+Rectangle(4) = {{-{0},-{0},0, {0},{0}, 0}};
+BooleanFragments{{ Surface{{1:4}}; Delete; }}{{}}",
+                a / 2.0
+            ),
+            T,
+        );
+        m.fix(
+            m.edges(p, |x| {
+                x[0].abs() > a / 2.0 - 1e-6 || x[1].abs() > a / 2.0 - 1e-6
+            }),
+            FixtureKind::Fixed,
+        );
+        m.pressure(m.faces(p, |_| true), 1.0);
+        m.size((a / 12.0).min(8.0));
+        let got = read(&go(&m), &look).map(f64::abs);
+        row(
+            "Square plate held all round, under pressure",
+            r,
+            got,
+            (made[1].map(f64::abs), settled),
+        );
+    }
+}
+
+/// Mean of what `value` gives for the nodes of `is`.
+fn mean(r: &RunResults, is: impl Fn(Point) -> bool, value: impl Fn(usize) -> f64) -> f64 {
+    let list: Vec<f64> = (0..r.mesh.nodes.len())
+        .filter(|n| is(r.mesh.nodes[*n]))
+        .map(value)
+        .collect();
+    assert!(!list.is_empty());
+    list.iter().sum::<f64>() / list.len() as f64
+}
+
+/// A strip that is twisted: its turn between a quarter and three quarters of the length.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_twisted_strips() {
+    let l = 200.0;
+    for r in [1.0, 2.0, 3.0, 5.0, 10.0] {
+        let b = r * T;
+        let load = torque(1e4, [0.0; 3], [1.0, 0.0, 0.0]);
+        let twist = |res: &RunResults, band: f64| {
+            // From the movement of the middle plane at both sides.
+            let at = |x0: f64| {
+                let side = |s: f64| {
+                    let on = move |x: Point| {
+                        (x[0] - x0).abs() < band
+                            && (x[1] - s * b / 2.0).abs() < 1e-6
+                            && x[2].abs() < 4.0
+                    };
+                    mean(res, on, |n| res.displacement[n][2])
+                };
+                (side(1.0) - side(-1.0)) / b
+            };
+            at(150.0) - at(50.0)
+        };
+        let solids = [3.4, 2.4].map(|size| {
+            let m = Model::new();
+            let script = format!("Box(1) = {{0,{},{}, {l},{b},{T}}};", -b / 2.0, -T / 2.0);
+            let p = m.solid("Solid", &script);
+            m.fix(m.faces(p, |f| f.centroid.x < 1e-6), FixtureKind::Fixed);
+            m.load(m.faces(p, |f| f.centroid.x > l - 1e-6), load.clone());
+            m.mesh(|s| {
+                s.size = MeshSize::Value { size };
+                s.element = ElementOrder::Quadratic;
+            });
+            twist(&go(&m), 5.0)
+        });
+        let m = Model::new();
+        let script = format!("Rectangle(1) = {{0,{},0, {l},{b}, 0}};", -b / 2.0);
+        let p = m.surface("Sheet", &script, T);
+        m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+        // As the solid takes it: a moment along the edge.
+        m.load(m.edges(p, |x| x[0] > l - 1e-6), load);
+        m.size(b / 6.0);
+        let got = twist(&go(&m), 5.0);
+        println!(
+            "| Strip 200 mm long, width/thickness, twisted | {r} | {:+.1} | | {:.2} |",
+            100.0 * (got / solids[1] - 1.0),
+            100.0 * (solids[0] / solids[1] - 1.0)
+        );
+    }
+}
+
+/// A tube under pressure from inside, away from its ends, against Lamé's thick tube.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_pressure() {
+    for r in RATIOS {
+        let (d, p) = (r * T, 10.0);
+        // The sheet is made from the inner face, as a user picks it.
+        let (a, b) = ((d - T) / 2.0, (d + T) / 2.0);
+        let c = p * a * a / (b * b - a * a);
+        let (hoop, radial) = (c * (1.0 + b * b / (a * a)), -p);
+        let stress = (hoop * hoop + radial * radial - hoop * radial).sqrt();
+        let moved = |x: f64| ((1.0 - NU) * c * x + (1.0 + NU) * c * b * b / x) / E;
+        let m = Model::new();
+        let l = 4.0 * d + 4.0 * T;
+        let script = format!("Circle(1) = {{0,0,0, {a}}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}");
+        let part = m.surface("Tube", &script, T);
+        let outwards = |m: &Model, position| {
+            m.position(part, position);
+            // Which side is the top is found from the run.
+            let r = go(m);
+            let t = thin(&r).shells[0].values[0];
+            let x = r.mesh.nodes[t.node];
+            x[0] * t.normal[0] + x[1] * t.normal[1] > 0.0
+        };
+        m.fix(m.edges(part, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        m.pressure(m.faces(part, |_| true), p);
+        m.size((d / 4.0).min(20.0));
+        m.mesh(|s| s.curvature = Some(32));
+        let out = outwards(&m, SurfacePosition::Bottom);
+        if !out {
+            m.position(part, SurfacePosition::Top);
+        }
+        let r_ = go(&m);
+        let on = |x: Point| (x[2] - l / 2.0).abs() < 0.1 * l;
+        let u = mean(&r_, on, |n| {
+            let (x, u) = (r_.mesh.nodes[n], r_.displacement[n]);
+            (x[0] * u[0] + x[1] * u[1]) / x[0].hypot(x[1])
+        });
+        let s = mean(&r_, on, |n| r_.von_mises[n]);
+        println!(
+            "| Tube under pressure, diameter/thickness | {r} | {:+.1} | {:+.1} | formula |",
+            100.0 * (u.abs() / moved(d / 2.0) - 1.0),
+            100.0 * (s / stress - 1.0)
+        );
+    }
+}
+
+/// A short tube (middle diameter 200 mm, 10 mm thick), held at one end and pushed sideways at the other.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_short_tube() {
+    let d = 200.0;
+    for r in [3.0, 5.0, 10.0, 20.0] {
+        let l = r * T;
+        let load = [0.0, 1000.0, 0.0];
+        let look = Look {
+            end: &|x| x[2] > l - 1e-6,
+            way: [0.0, 1.0, 0.0],
+            middle: &|x| ((x[2] - l / 2.0).abs() < 3.0).then_some(1.0),
+        };
+        let s = solid(
+            &format!(
+                "Cylinder(1) = {{0,0,0, 0,0,{l}, {}}};
+Cylinder(2) = {{0,0,0, 0,0,{l}, {}}};
+BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}",
+                (d + T) / 2.0,
+                (d - T) / 2.0
+            ),
+            &|f| f.centroid.z < 1e-6,
+            &|f| f.centroid.z > l - 1e-6,
+            &force(load),
+            if r > 5.0 { [9.0, 7.0] } else { [6.0, 5.0] },
+            &look,
+        );
+        let m = Model::new();
+        let script = format!(
+            "Circle(1) = {{0,0,0, {}}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}",
+            d / 2.0
+        );
+        let p = m.surface("Tube", &script, T);
+        m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[2] > l - 1e-6), load);
+        m.size((l / 6.0).min(8.0));
+        row(
+            "Short tube, length/thickness, pushed sideways",
+            r,
+            read(&go(&m), &look),
+            s,
+        );
+    }
+}
+
+/// A quarter of a ring, held at one end and pushed outwards at the other: radius against thickness.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_bend() {
+    let w = 20.0;
+    for r in [1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 20.0] {
+        let rad = r * T;
+        let load = [0.0, 100.0, 0.0];
+        // From (R, 0) to (0, R): held at y = 0, loaded at x = 0; read half-way.
+        let half =
+            |x: Point| (x[1].atan2(x[0]).to_degrees() - 45.0).abs() < (150.0 / rad).clamp(3.0, 8.0);
+        let look = Look {
+            end: &|x| x[0].abs() < 1e-6,
+            way: [0.0, 1.0, 0.0],
+            // The moment goes with the distance x from the load.
+            middle: &|x| half(x).then(|| rad * 0.5_f64.sqrt() / (rad * x[1].atan2(x[0]).cos())),
+        };
+        let s = solid(
+            &format!(
+                "Rectangle(1) = {{{},0,0, {T},{w}, 0}};
+Rotate {{ {{1,0,0}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}
+Extrude {{ {{0,0,1}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}",
+                rad - T / 2.0
+            ),
+            &|f| f.centroid.y.abs() < 1e-6,
+            &|f| f.centroid.x.abs() < 1e-6,
+            &force(load),
+            sizes(r),
+            &look,
+        );
+        let m = Model::new();
+        let script = format!(
+            "Point(1) = {{{rad},0,0}};
+Point(2) = {{{rad},0,{w}}};
+Line(1) = {{1,2}};
+Extrude {{ {{0,0,1}}, {{0,0,0}}, Pi/2 }} {{ Curve{{1}}; }}"
+        );
+        let p = m.surface("Bend", &script, T);
+        m.fix(m.edges(p, |x| x[1].abs() < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0].abs() < 1e-6), load);
+        m.size((rad / 5.0).min(5.0));
+        m.mesh(|s| s.curvature = Some(48));
+        row(
+            "Quarter ring, middle radius/thickness, bent",
+            r,
+            read(&go(&m), &look),
+            s,
+        );
+    }
+}
+
+/// An L and a T of two sheets, 20 mm wide; all sheets are `r` times as long as thick.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_corners() {
+    let w = 20.0;
+    for tee in [false, true] {
+        for r in RATIOS {
+            let l = r * T;
+            let load = [100.0, 0.0, 0.0];
+            let band = if r > 10.0 { 6.0 } else { 3.0 };
+            let look = Look {
+                end: &|x| x[2] > l - 1e-6,
+                way: [1.0, 0.0, 0.0],
+                middle: &|x| ((x[2] - l / 2.0).abs() < band).then(|| 0.5 * l / (l - x[2])),
+            };
+            let start = if tee { -l } else { 0.0 };
+            // The foot lies on x, its middle at z = 0; the web stands at its end or in its middle.
+            let (from, to) = if tee { (-l, l) } else { (-l, T / 2.0) };
+            let s = solid(
+                &format!(
+                    "Box(1) = {{{from},0,{}, {},{w},{T}}};
+Box(2) = {{{},0,0, {T},{w},{l}}};
+BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}",
+                    -T / 2.0,
+                    to - from,
+                    -T / 2.0
+                ),
+                &|f| f.centroid.x < -l + 1e-6 || (tee && f.centroid.x > l - 1e-6),
+                &|f| f.centroid.z > l - 1e-6,
+                &force(load),
+                sizes(r),
+                &look,
+            );
+            let m = Model::new();
+            let flat = if tee {
+                format!(
+                    "Rectangle(1) = {{{start},0,0, {l},{w}, 0}};\nRectangle(3) = {{0,0,0, {l},{w}, 0}};"
+                )
+            } else {
+                format!("Rectangle(1) = {{{},0,0, {l},{w}, 0}};", -l)
+            };
+            let script = format!(
+                "Rectangle(2) = {{0,0,0, {l},{w}, 0}};
+Rotate {{ {{0,1,0}}, {{0,0,0}}, -Pi/2 }} {{ Surface{{2}}; }}
+{flat}
+BooleanFragments{{ Surface{{1:{}}}; Delete; }}{{}}",
+                if tee { 3 } else { 2 }
+            );
+            let p = m.surface("Sheets", &script, T);
+            m.fix(
+                m.edges(p, |x| x[0].abs() > l - 1e-6 && x[2].abs() < 1e-6),
+                FixtureKind::Fixed,
+            );
+            m.force(m.edges(p, |x| x[2] > l - 1e-6), load);
+            m.size((l / 6.0).min(6.0));
+            let name = if tee {
+                "T of sheets, each length/thickness"
+            } else {
+                "L of sheets, each length/thickness"
+            };
+            row(name, r, read(&go(&m), &look), s);
+        }
+    }
+}
+
+/// A cross-section 20 mm high as a beam and as a solid, 20 mm = [`HIGH`].
+struct Profile {
+    name: &'static str,
+    shape: SectionShape,
+    /// Gmsh statements for its area in the plane x = 0, about its centre: height along z.
+    area: String,
+    /// The part of the end whose movement counts, and its place (y, z) against the centre.
+    at: (fn(Point) -> bool, [f64; 2]),
+    /// Smallest wall (mm).
+    wall: f64,
+}
+
+const HIGH: f64 = 20.0;
+
+/// Rectangles (y, z, width, height), the second list cut out of the first, turned into the plane x = 0.
+fn area(add: &[[f64; 4]], cut: &[[f64; 4]]) -> String {
+    let mut out = String::new();
+    for (i, [y, z, w, h]) in add.iter().chain(cut).enumerate() {
+        out += &format!("Rectangle({}) = {{{y},{z},0, {w},{h}, 0}};\n", i + 1);
+    }
+    let n = add.len();
+    if n > 1 {
+        out += &format!("BooleanUnion{{ Surface{{1}}; Delete; }}{{ Surface{{2:{n}}}; Delete; }}\n");
+    }
+    if !cut.is_empty() {
+        out += &format!(
+            "BooleanDifference{{ Surface{{1}}; Delete; }}{{ Surface{{{}}}; Delete; }}\n",
+            n + 1
+        );
+    }
+    // (y, z) of the drawing to (y, z) in space.
+    out + "s() = Surface{:};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{s()}; }
+Rotate { {0,0,1}, {0,0,0}, Pi/2 } { Surface{s()}; }\n"
+}
+
+fn round(diameters: [f64; 2]) -> String {
+    let [d, inner] = diameters;
+    let mut out = format!("Disk(1) = {{0,0,0, {}}};\n", d / 2.0);
+    if inner > 0.0 {
+        out += &format!(
+            "Disk(2) = {{0,0,0, {}}};
+BooleanDifference{{ Surface{{1}}; Delete; }}{{ Surface{{2}}; Delete; }}\n",
+            inner / 2.0
+        );
+    }
+    out + "s() = Surface{:};\nRotate { {0,1,0}, {0,0,0}, Pi/2 } { Surface{s()}; }\n"
+}
+
+fn square_tube(t: f64) -> Profile {
+    let h = HIGH;
+    Profile {
+        name: "Square tube",
+        shape: SectionShape::RectangularTube {
+            height: h,
+            width: h,
+            wall: t,
+        },
+        area: area(
+            &[[-h / 2.0, -h / 2.0, h, h]],
+            &[[t - h / 2.0, t - h / 2.0, h - 2.0 * t, h - 2.0 * t]],
+        ),
+        at: (|_| true, [0.0; 2]),
+        wall: t,
+    }
+}
+
+fn round_tube(t: f64) -> Profile {
+    Profile {
+        name: "Round tube",
+        shape: SectionShape::RoundTube {
+            diameter: HIGH,
+            wall: t,
+        },
+        area: round([HIGH, HIGH - 2.0 * t]),
+        at: (|_| true, [0.0; 2]),
+        wall: t,
+    }
+}
+
+fn profiles() -> Vec<Profile> {
+    let h = HIGH;
+    // Channel 20 × 12 × 2: the centre is at 48/80... worked out below from its parts.
+    let (cw, ct) = (12.0, 2.0);
+    let web = (h - 2.0 * ct) * ct;
+    let centre = (web * ct / 2.0 + 2.0 * cw * ct * cw / 2.0) / (web + 2.0 * cw * ct);
+    assert!((centre - 4.0).abs() < 1.0);
+    vec![
+        Profile {
+            name: "Round bar",
+            shape: SectionShape::RoundBar { diameter: h },
+            area: round([h, 0.0]),
+            at: (|_| true, [0.0; 2]),
+            wall: h / 2.0,
+        },
+        Profile {
+            name: "Square bar",
+            shape: SectionShape::Rectangle {
+                height: h,
+                width: h,
+            },
+            area: area(&[[-h / 2.0, -h / 2.0, h, h]], &[]),
+            at: (|_| true, [0.0; 2]),
+            wall: h / 2.0,
+        },
+        round_tube(2.0),
+        square_tube(2.0),
+        Profile {
+            name: "I section",
+            shape: SectionShape::ISection {
+                height: h,
+                width: 16.0,
+                web: 2.0,
+                flange: 2.0,
+            },
+            area: area(
+                &[
+                    [-1.0, -h / 2.0, 2.0, h],
+                    [-8.0, -h / 2.0, 16.0, 2.0],
+                    [-8.0, h / 2.0 - 2.0, 16.0, 2.0],
+                ],
+                &[],
+            ),
+            at: (|x| x[2].abs() < 5.0, [0.0; 2]),
+            wall: 2.0,
+        },
+        Profile {
+            name: "Channel",
+            shape: SectionShape::Channel {
+                height: h,
+                width: cw,
+                web: ct,
+                flange: ct,
+            },
+            // The web is on the side y > 0 of a beam along x with its height upwards.
+            area: area(
+                &[
+                    [centre - ct, -h / 2.0, ct, h],
+                    [centre - cw, -h / 2.0, cw, ct],
+                    [centre - cw, h / 2.0 - ct, cw, ct],
+                ],
+                &[],
+            ),
+            at: (|x| x[2].abs() < 5.0, [centre - ct / 2.0, 0.0]),
+            wall: 2.0,
+        },
+    ]
+}
+
+/// A beam along x with one end held and a force at the other: how a beam and a solid of it move, and
+/// the stress half-way.
+fn beam_against_solid(p: &Profile, ratio: f64, load: Point) -> Pair {
+    let l = ratio * HIGH;
+    let way = load.map(|v| v / norm(load));
+    let band = p.wall.clamp(1.5, 4.0);
+    let look = Look {
+        end: &|x| x[0] > l - 1e-6 && (p.at.0)(x),
+        way,
+        middle: &|x| ((x[0] - l / 2.0).abs() < band).then(|| 0.5 * l / (l - x[0])),
+    };
+    let size = if p.wall < 5.0 {
+        [1.8 * p.wall, 1.3 * p.wall]
+    } else {
+        [5.0, 3.5]
+    };
+    let s = solid(
+        &format!("{}Extrude {{{l},0,0}} {{ Surface{{:}}; }}", p.area),
+        &|f| f.centroid.x < 1e-6,
+        &|f| f.centroid.x > l - 1e-6,
+        &force(load),
+        size,
+        &look,
+    );
+    let m = Model::new();
+    let c = m.section(p.name, p.shape);
+    let f = m.frame("Beam", &[[0.0; 3], [l, 0.0, 0.0]], vec![beam(1, 1, 2, c)]);
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    m.force(points(f, &[2]), load);
+    let r = go(&m);
+    let end = nearest(&r, [l, 0.0, 0.0]);
+    let (u, t) = (r.displacement[end], thin(&r).rotation[end]);
+    // u + θ × (0, y, z)
+    let [y, z] = p.at.1;
+    let at = [u[0] + t[1] * z - t[2] * y, u[1] - t[0] * z, u[2] + t[0] * y];
+    let moved = (0..3).map(|k| at[k] * way[k]).sum::<f64>();
+    let b = &thin(&r).frames[0].beams[0];
+    let near_middle = b
+        .stations
+        .iter()
+        .min_by(|p, q| (p.at - l / 2.0).abs().total_cmp(&(q.at - l / 2.0).abs()));
+    let s0 = near_middle.unwrap();
+    let stress = s0.von_mises * 0.5 * l / (l - s0.at);
+    row(
+        &format!("{}, length/height, bent", p.name),
+        ratio,
+        [moved, stress],
+        s,
+    )
+}
+
+fn nearest(r: &RunResults, x: Point) -> usize {
+    let far = |n: &usize| norm(sub(r.mesh.nodes[*n], x));
+    (0..r.mesh.nodes.len())
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .unwrap()
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_beams() {
+    for p in profiles() {
+        for r in [3.0, 5.0, 7.0, 10.0, 15.0, 20.0] {
+            beam_against_solid(&p, r, [0.0, 0.0, 100.0]);
+        }
+    }
+}
+
+/// How the two members of a corner are made one.
+#[derive(Clone, Copy, PartialEq)]
+enum Corner {
+    /// Both cut at 45°: the hollow goes round the corner.
+    Mitre,
+    /// The second stands on the first, whose wall goes on below it.
+    Butt,
+}
+
+/// Two members of the length `ratio` × height at a right angle, one end held, the other loaded in the
+/// plane of the frame or out of it: beam and solid. `extra`: the corner gives way like this length
+/// of the member, in heights.
+fn corner(p: &Profile, ratio: f64, kind: Corner, load: Point, size: [f64; 2]) {
+    let l = ratio * HIGH;
+    let h = HIGH / 2.0;
+    let first = |to: f64| {
+        format!(
+            "{}a() = Extrude {{{to},0,0}} {{ Surface{{:}}; }};\n",
+            p.area
+        )
+    };
+    let script = match kind {
+        Corner::Mitre => format!(
+            "SetFactory(\"OpenCASCADE\");\n{}Recursive Delete {{ Surface{{s()}}; }}
+b() = Rotate {{ {{0,1,0}}, {{{l},0,0}}, Pi/2 }} {{ Duplicata {{ Volume{{1}}; }} }};
+Box(11) = {{{},-500,-1000, 3000,1000,2000}};
+Rotate {{ {{0,1,0}}, {{{l},0,0}}, -Pi/4 }} {{ Volume{{11}}; }}
+Box(12) = {{{},-500,-1000, 3000,1000,2000}};
+Rotate {{ {{0,1,0}}, {{{l},0,0}}, -Pi/4 }} {{ Volume{{12}}; }}
+BooleanDifference(21) = {{ Volume{{1}}; Delete; }}{{ Volume{{11}}; Delete; }};
+BooleanDifference(22) = {{ Volume{{b(0)}}; Delete; }}{{ Volume{{12}}; Delete; }};
+BooleanUnion{{ Volume{{21}}; Delete; }}{{ Volume{{22}}; Delete; }}",
+            first(l + 2.0 * HIGH),
+            l,
+            l - 3000.0,
+        ),
+        Corner::Butt => {
+            // The first member without its hollow is cut out of the second.
+            let filled = match p.shape {
+                SectionShape::RoundTube { .. } => {
+                    format!("Cylinder(11) = {{-10,0,0, {},0,0, {h}}};", l + 100.0)
+                }
+                _ => format!(
+                    "Box(11) = {{-10,{0},{0}, {1},{2},{2}}};",
+                    -h,
+                    l + 100.0,
+                    HIGH
+                ),
+            };
+            format!(
+                "{}Recursive Delete {{ Surface{{s()}}; }}
+b() = Rotate {{ {{0,1,0}}, {{{l},0,0}}, Pi/2 }} {{ Duplicata {{ Volume{{1}}; }} }};
+{filled}
+Box(12) = {{{},-500,-1000, 1000,1000,1000}};
+BooleanDifference(22) = {{ Volume{{b(0)}}; Delete; }}{{ Volume{{11,12}}; Delete; }};
+BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{22}}; Delete; }}",
+                first(l + h),
+                l - 500.0,
+            )
+        }
+    };
+    let way = load.map(|v| v / norm(load));
+    let look = Look {
+        end: &|x| x[2] > l - 1e-6,
+        way,
+        middle: &|_| Some(0.0),
+    };
+    let (want, settled) = solid(
+        &script,
+        &|f| f.centroid.x < 1e-6,
+        &|f| f.centroid.z > l - 1e-6,
+        &force(load),
+        size,
+        &look,
+    );
+    let m = Model::new();
+    let c = m.section(p.name, p.shape);
+    let at = [[0.0; 3], [l, 0.0, 0.0], [l, 0.0, l]];
+    let mut second = beam(2, 2, 3, c);
+    second.direction = Some(vec3([-1.0, 0.0, 0.0]));
+    let f = m.frame("Frame", &at, vec![beam(1, 1, 2, c), second]);
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    m.force(points(f, &[3]), load);
+    let r = go(&m);
+    let u = r.displacement[nearest(&r, at[2])];
+    let got = (0..3).map(|k| u[k] * way[k]).sum::<f64>();
+    // E I from the straight cantilever: PL³/3EI of slender beams, here by the section's own area.
+    println!(
+        "| {}, {}, {} | {:.0} | {ratio} | {:+.1} | {:.4e} {:.4e} | {:.2} |",
+        p.name,
+        if kind == Corner::Mitre {
+            "mitred"
+        } else {
+            "on top"
+        },
+        if load[1] == 0.0 {
+            "in the plane"
+        } else {
+            "out of the plane"
+        },
+        HIGH / p.wall,
+        100.0 * (got / want[0] - 1.0),
+        got,
+        want[0],
+        settled[0]
+    );
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_frame_corners() {
+    let loads = [[100.0, 0.0, 0.0], [0.0, 100.0, 0.0]];
+    for kind in [Corner::Butt, Corner::Mitre] {
+        for load in loads {
+            for t in [4.0_f64, 2.0, 1.0] {
+                let size = [(1.8 * t).max(4.0), (1.3 * t).max(3.0)];
+                for r in [3.0, 10.0, 20.0] {
+                    for p in [square_tube(t), round_tube(t)] {
+                        corner(&p, r, kind, load, size);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_open_corners() {
+    let i = |t: f64| Profile {
+        name: "I section",
+        shape: SectionShape::ISection {
+            height: HIGH,
+            width: 16.0,
+            web: t,
+            flange: t,
+        },
+        area: area(
+            &[
+                [-t / 2.0, -HIGH / 2.0, t, HIGH],
+                [-8.0, -HIGH / 2.0, 16.0, t],
+                [-8.0, HIGH / 2.0 - t, 16.0, t],
+            ],
+            &[],
+        ),
+        at: (|x| x[2].abs() < 1e9, [0.0; 2]),
+        wall: t,
+    };
+    let bar = Profile {
+        name: "Square bar",
+        shape: SectionShape::Rectangle {
+            height: HIGH,
+            width: HIGH,
+        },
+        area: area(&[[-HIGH / 2.0, -HIGH / 2.0, HIGH, HIGH]], &[]),
+        at: (|_| true, [0.0; 2]),
+        wall: HIGH,
+    };
+    for load in [[100.0, 0.0, 0.0], [0.0, 100.0, 0.0]] {
+        for r in [3.0, 10.0] {
+            corner(&bar, r, Corner::Butt, load, [6.0, 4.0]);
+            for kind in [Corner::Butt, Corner::Mitre] {
+                for t in [2.0, 1.0] {
+                    corner(&i(t), r, kind, load, [4.0, 3.0]);
+                }
+            }
+        }
+    }
+}
+
+/// A tube of radius 100 mm under pressure with a fixed edge: how much of the moment at the edge a mesh
+/// shows. M₀ = p/(2β²) (`sheets::a_tube_with_a_fixed_edge`).
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_held_edges() {
+    let (r, p) = (100.0, 0.5);
+    for l in [200.0, 1000.0] {
+        for t in [0.5, 1.0, 2.0, 5.0, 10.0] {
+            let reach = f64::sqrt(r * t);
+            let mut line = String::new();
+            for share in [None, Some(1.0), Some(0.5), Some(0.3), Some(0.2)] {
+                if share.is_some() && l > 200.0 || share.is_some_and(|s| s * reach < 2.0) {
+                    continue;
+                }
+                let m = Model::new();
+                let script = format!(
+                    "Circle(1) = {{0,0,0, {r}, 0, 2*Pi}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}"
+                );
+                let part = m.surface("Tube", &script, t);
+                m.fix(m.edges(part, |x| x[2].abs() < 1e-6), FixtureKind::Fixed);
+                m.pressure(m.faces(part, |_| true), p);
+                if let Some(s) = share {
+                    m.mesh(|x| {
+                        x.controls = vec![MeshControl {
+                            region: MeshRegion::Box {
+                                min: Vec3::new(-r - 5.0, -r - 5.0, -1.0),
+                                max: Vec3::new(r + 5.0, r + 5.0, reach),
+                            },
+                            size: s * reach,
+                            growth: 1.3,
+                        }];
+                    });
+                }
+                let res = m.try_run().unwrap();
+                let b = (3.0 * (1.0 - NU * NU) / (r * t).powi(2)).powf(0.25);
+                let m0 = p / (2.0 * b * b);
+                let sheet = &thin(&res).shells[0];
+                let at_edge = (sheet.values.iter())
+                    .filter(|v| res.mesh.nodes[v.node][2].abs() < 1e-6)
+                    .map(|v| v.moment[2].abs())
+                    .fold(0.0, f64::max);
+                // The side of the elements at the edge.
+                let side: Vec<f64> = (res.mesh.shells.tris.iter())
+                    .filter(|t| t.iter().any(|n| res.mesh.nodes[*n][2].abs() < 1e-6))
+                    .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]])
+                    .map(|[a, b]| norm(sub(res.mesh.nodes[a], res.mesh.nodes[b])))
+                    .collect();
+                let mean = side.iter().sum::<f64>() / side.len() as f64;
+                line += &format!(
+                    " {:.2}: {:+.0} % ({:.0} mm, {} nodes) |",
+                    mean / reach,
+                    100.0 * (at_edge / m0 - 1.0),
+                    mean,
+                    res.mesh.nodes.len()
+                );
+            }
+            println!("| {l} | {t} |{line}");
+        }
+    }
+}
+
+fn limits_of(r: &RunResults) -> (Vec<String>, Vec<String>) {
+    let t = thin(r);
+    let warned = t
+        .slenderness
+        .iter()
+        .filter_map(|s| s.warning.clone())
+        .collect();
+    for w in &warned {
+        assert!(
+            r.mesh.notes.contains(w),
+            "in the notes, which run, CLI and MCP print"
+        );
+        assert!(t.simple_mode_warnings().contains(&w.as_str()));
+    }
+    let small = r
+        .mesh
+        .notes
+        .iter()
+        .filter(|n| n.contains("less exact") && n.contains(" small ") || n.contains(" short "));
+    (warned, small.cloned().collect())
+}
+
+/// The two limits, on sheets and beams, and what must not have a warning.
+#[test]
+fn the_limits() {
+    if !gmsh() {
+        return;
+    }
+    let plate = |l: f64, w: f64, t: f64| {
+        let m = Model::new();
+        let p = m.surface("Lug", &format!("Rectangle(1) = {{0,0,0, {l},{w}, 0}};"), t);
+        m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0] > l - 1e-6), [0.0, 0.0, 10.0]);
+        m
+    };
+    assert_eq!(limits_of(&plate(100.0, 40.0, 10.0).run()), (vec![], vec![]));
+    // A narrow strip bends as the solid does.
+    assert_eq!(limits_of(&plate(300.0, 10.0, 10.0).run()), (vec![], vec![]));
+    let (warned, _) = limits_of(&plate(40.0, 78.0, 10.0).run());
+    println!("{warned:?}");
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with(
+        "Part 'Lug' (face 1): the sheet is only 7.8 times as long as it is thick (78 mm against 10 mm). Below 10 times"
+    ));
+    let why = plate(29.9, 20.0, 10.0).refused();
+    println!("{why}");
+    assert!(why.contains("only 2.9 times as long as it is thick") && why.contains("as a solid"));
+    plate(30.1, 20.0, 10.0).run();
+
+    // A tube by its diameter: 60 mm in the middle of the wall.
+    let m = Model::new();
+    let p = m.surface(
+        "Tube",
+        "Circle(1) = {0,0,0, 30};\nExtrude {0,0,300} { Curve{1}; }",
+        8.0,
+    );
+    m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    m.force(m.edges(p, |x| x[2] > 299.9), [10.0, 0.0, 0.0]);
+    let (warned, _) = limits_of(&m.run());
+    println!("{warned:?}");
+    assert!(warned[0].contains("only 7.5 times as wide") && warned[0].contains("pressure"));
+    // Half a tube does not close round.
+    let m = Model::new();
+    let p = m.surface(
+        "Half",
+        "Circle(1) = {0,0,0, 30, 0, Pi};\nExtrude {0,0,300} { Curve{1}; }",
+        8.0,
+    );
+    m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    m.force(m.edges(p, |x| x[2] > 299.9), [10.0, 0.0, 0.0]);
+    assert_eq!(limits_of(&m.run()), (vec![], vec![]));
+
+    // A plate with a long low flange and a small tab, folded from it: one note on the tab.
+    let m = Model::new();
+    let p = m.surface(
+        "Tray",
+        "Rectangle(1) = {0,0,0, 200,100, 0};
+Rectangle(2) = {0,0,0, 200,8, 0};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{2}; }
+Rectangle(3) = {90,100,0, 10,10, 0};
+Rotate { {1,0,0}, {0,100,0}, Pi/2 } { Surface{3}; }
+BooleanFragments{ Surface{1:3}; Delete; }{}",
+        4.0,
+    );
+    m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+    m.pressure(m.faces(p, |f| f.centroid.z.abs() < 1e-6), 0.01);
+    let (warned, small) = limits_of(&m.run());
+    println!("{small:?}");
+    assert!(warned.is_empty(), "{warned:?}");
+    assert_eq!(small.len(), 1);
+    assert!(small[0].contains("1 small sheet is less than 10 times"));
+
+    // Beams: a post with a cross-bar near its end is one long member; a short arm has a warning; too
+    // short a one stops, unless it is a small part of the frame.
+    let frame = |arm: f64, post: f64| {
+        let m = Model::new();
+        let s = m.section(
+            "Bar",
+            SectionShape::Rectangle {
+                height: 20.0,
+                width: 10.0,
+            },
+        );
+        let at = [
+            [0.0; 3],
+            [0.0, 0.0, post - 25.0],
+            [0.0, 0.0, post],
+            [arm, 0.0, post - 25.0],
+        ];
+        let f = m.frame(
+            "Frame",
+            &at,
+            vec![beam(1, 1, 2, s), beam(2, 2, 3, s), beam(3, 2, 4, s)],
+        );
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[4]), [0.0, 0.0, -10.0]);
+        m
+    };
+    assert_eq!(limits_of(&frame(250.0, 400.0).run()), (vec![], vec![]));
+    let (warned, _) = limits_of(&frame(110.0, 400.0).run());
+    println!("{warned:?}");
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with(
+        "Frame 'Frame', beam 3: only 5.5 times as long as the cross-section is high (110 mm against 20 mm)."
+    ));
+    let why = frame(50.0, 300.0).refused();
+    println!("{why}");
+    assert!(why.contains("beam 3: only 2.5 times") && why.contains("too short for a beam"));
+    let (warned, small) = limits_of(&frame(50.0, 600.0).run());
+    assert!(
+        warned.is_empty() && small.len() == 1,
+        "{warned:?} {small:?}"
+    );
+}
+
+/// Two members of a thin tube at a right angle: the note tells about how much more the solid moves. The
+/// movements of the solids are from `table_frame_corners`: 200 mm long, 100 N, the softer kind of corner.
+#[test]
+fn soft_corners() {
+    let l = 200.0;
+    let run = |shape, load: Point| {
+        let m = Model::new();
+        let c = m.section("Tube", shape);
+        let f = m.frame(
+            "Frame",
+            &[[0.0; 3], [l, 0.0, 0.0], [l, 0.0, l]],
+            vec![beam(1, 1, 2, c), beam(2, 2, 3, c)],
+        );
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[3]), load);
+        let r = m.run();
+        let k = usize::from(load[1] != 0.0);
+        (
+            r.displacement[nearest(&r, [l, 0.0, l])][k],
+            thin(&r).soft_corners.clone(),
+            r.mesh.notes.clone(),
+        )
+    };
+    let round = |wall| SectionShape::RoundTube {
+        diameter: HIGH,
+        wall,
+    };
+    let square = |wall| SectionShape::RectangularTube {
+        height: HIGH,
+        width: HIGH,
+        wall,
+    };
+    let (x, y) = ([100.0, 0.0, 0.0], [0.0, 100.0, 0.0]);
+    for (shape, load, solid) in [
+        (round(1.0), x, 2.5435),
+        (round(1.0), y, 3.3145),
+        (round(2.0), x, 1.2236),
+        (square(1.0), x, 1.2249),
+        (square(1.0), y, 3.1174),
+        (square(2.0), x, 0.68948),
+        (square(2.0), y, 1.2748),
+    ] {
+        let (moved, soft, notes) = run(shape, load);
+        let (told, real) = (soft[0].share, solid / moved - 1.0);
+        println!(
+            "{shape:?}: told {:.1} %, solid {:.1} %",
+            100.0 * told,
+            100.0 * real
+        );
+        assert!((told - real).abs() < 0.03 + 0.12 * real);
+        assert!(notes.contains(&soft[0].text));
+        assert_eq!(soft[0].in_simple_mode(), told > 0.1);
+    }
+    // Thick walls, and a solid bar, have stiff corners.
+    for shape in [
+        square(4.0),
+        round(4.0),
+        SectionShape::RoundBar { diameter: HIGH },
+    ] {
+        assert!(run(shape, y).1.is_empty());
+    }
+}
+
+/// A long thin tube with a fixed edge and the automatic mesh: the elements are far larger than the length
+/// in which the edge bends, and a note says so, with a size that is right.
+#[test]
+fn a_coarse_mesh_at_a_held_edge() {
+    if !gmsh() {
+        return;
+    }
+    let tube = |size: Option<f64>| {
+        let m = Model::new();
+        let p = m.surface(
+            "Tube",
+            "Circle(1) = {0,0,0, 50};\nExtrude {0,0,600} { Curve{1}; }",
+            1.0,
+        );
+        m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        // Only along itself: this end does not bend.
+        m.hold(m.edges(p, |x| x[2] > 599.9), [false, false, true]);
+        m.pressure(m.faces(p, |_| true), 0.1);
+        if let Some(size) = size {
+            m.mesh(|x| {
+                x.controls = vec![MeshControl {
+                    region: MeshRegion::Box {
+                        min: Vec3::new(-60.0, -60.0, -1.0),
+                        max: Vec3::new(60.0, 60.0, 10.0),
+                    },
+                    size,
+                    growth: 1.3,
+                }];
+            });
+        }
+        let notes = m.run().mesh.notes.clone();
+        notes
+            .into_iter()
+            .find(|n| n.contains("curved sheet is held"))
+    };
+    let note = tube(None).unwrap();
+    println!("{note}");
+    // √(50 × 1) = 7.07 mm; half of it.
+    assert!(note.contains("about 3.5"));
+    assert_eq!(tube(Some(3.5)), None);
+}
+
+/// A few of the cases of the tables, at the limit for a warning and at the one that stops.
+#[test]
+fn at_the_limits_against_solids() {
+    if !gmsh() {
+        return;
+    }
+    let up = [0.0, 0.0, 100.0];
+    for (ratio, moves, stress) in [(3.0, 2.5, 5.0), (10.0, 1.0, 1.5)] {
+        let l = ratio * T;
+        let off = cantilever("Square plate as a cantilever, bent", ratio, l, l, up);
+        assert!(off[0].abs() < moves && off[1].abs() < stress, "{off:?}");
+    }
+    let bar = &profiles()[1];
+    for (ratio, moves, stress) in [(3.0, 3.0, 1.5), (10.0, 1.0, 1.5)] {
+        let off = beam_against_solid(bar, ratio, up);
+        assert!(off[0].abs() < moves && off[1].abs() < stress, "{off:?}");
+    }
+}

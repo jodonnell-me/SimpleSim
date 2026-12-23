@@ -254,6 +254,16 @@ fn a_sheet_that_touches_itself() {
                 .all(|n| n.contains("In 'Bent', face ") && n.contains("near (50 mm"))
         );
     }
+    // Near a sharp fold the two sides are in each other; that is no place of its own.
+    for angle in [10.0_f64, 15.0, 30.0] {
+        let m = Model::new();
+        let (s, c) = angle.to_radians().sin_cos();
+        let ends = [[0.0, 0.0], [100.0, 0.0], [100.0 - 80.0 * c, 80.0 * s]];
+        let p = m.surface("Fold", &profile(&ends), 2.0);
+        m.fix(m.edges(p, |x| x[0].abs() < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[2] > 80.0 * s - 1e-6), [0.0, 0.0, 1.0]);
+        assert_eq!(touches(&m.run()), Vec::<String>::new(), "{angle}");
+    }
     for (open, touch) in [(0.0095, true), (3.0, false)] {
         let m = Model::new();
         let script = format!(

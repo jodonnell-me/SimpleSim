@@ -672,7 +672,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Tube 20 × 1.5 on 2 | −1.2, −1.8, −2.5 | −1.1, −0.7, −2.0 | −1.3, −1.6, −2.4 % |
    | Bar 10 on 2 | +3.7, +3.8, +1.8 | +3.7, +3.8, +1.8 | +3.7, +3.7, +1.8 % |
    | Bar 20 on 2 | +5.5, +5.5, +3.5 | +5.9, +5.8, +3.7 | +5.5, +5.8, +3.6 % |
-   | Tube 40 × 2 on 2 | +0.2, −0.5, −0.8 | −0.1, −0.6, −0.9 | −2.7, −2.8, −3.1 % |
+   | Tube 40 × 2 on 2, 130 mm high | +0.2, −0.6, −0.8 | −0.2, −0.6, −0.9 | −2.7, −2.9, −3.1 % |
    | Tube 20 × 1.5 on 4 | +0.3, +0.1, −2.9 | +0.1, +0.1, −3.0 | 0.0, 0.0, −3.1 % |
    | I section 30 × 20 × 3 on 3 | −2.6, +0.3, −2.7 | −2.7, +1.1, −2.5 | −2.8, +0.3, −2.8 % |
    | Channel 30 × 20 × 3 on 3 | +8.3, −1.6, −3.7 | +8.2, −1.6, −3.9 | +8.0, −0.2, −3.1 % |
@@ -686,6 +686,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The form before held only the mean movement and turn of the sheet below the section: +5 to +54 %
    on the same posts. Without the finer mesh (one element across the section) the present form gives
    −9 to +27 %; a note says when the elements are larger than a third of the section.
+
+   *Where a post is less exact.* A thick bar on a thin plate, with the plate held close to it, moves too much:
+   bar Ø 60 on 3 mm +12, +10 % (sideways, down; automatic mesh), +10, +8 % with 4 mm and +8, +7 % with 2 mm
+   elements, against a solid with elements of half the thickness in the plate, settled to 2 %
+   (`foot::table_thick_bars`). From the review: bar Ø 30 on 1 mm +6, +4 %; bar Ø 20 on 0.8 mm +9, +6 %; a foot
+   that is partly beside a free edge, down to −11 % (a note tells the share on the sheet); **draft
+   elements**, tube Ø 40 on 2 mm −7 to −14 %, tube Ø 20 −5 to −8 %, with a note.
+
+   *Memory.* No condition of a joint joins more than about 150 nodes, with elements on one side 15 to 20
+   times as fine as on the other (edges, faces, a beam, a solid) and with bar Ø 80 on elements of 2.5 mm:
+   where one side is much finer, the hats are divided. A joint with a condition of more than 1000 nodes
+   is refused. The mean movement and turn below a section are held besides its hats only where the hats
+   resist a turn less than half as well as the section; leaving them out changes posts by up to 0.7 % with
+   coarse elements, and by less than 0.1 % with fine ones.
 
    *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
    movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
@@ -754,11 +768,100 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Solids only:* the numbers of 0.9.3 are the same to the last bit (`SIMPLESIM_BASELINE_BITS=1`), and so are eight
    adaptive runs before and after this change (plane strain, axisymmetric, tube and ball, draft and high
    quality: nodes, movements, stresses, estimates).
+19. **How thin a sheet and how long a beam must be** (0.9.6, issue #367;
+   `crates/simplesim-bench/tests/thin/limits.rs`). Shells and beams with fine meshes against solids (Tet10),
+   movement of the loaded end and highest stress in the middle, away from supports, loads and corners:
+   how much more or less they show than the solid, in %. The solids are settled: the next coarser mesh
+   differs by up to 1.6 % in movement and up to 2 % in stress (sheets of ratio 2 and 3: 5 %; I section and
+   channel below 10: 7 %). All sheets are 10 mm thick, all beams 20 mm high. A few cases run on every pull
+   request; the whole table, about 20 minutes, with
+
+   `cargo test -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 limits::table`
+
+   *Sheets: movement; stress*, by the ratio of length (or what is named) to thickness
+
+   | Case | 2 | 3 | 5 | 7 | 10 | 15 | 20 | 30 |
+   |---|---|---|---|---|---|---|---|---|
+   | Square plate as a cantilever, bent | +1.9; −1.2 | +1.4; −0.7 | +0.8; −0.6 | +0.7; −1.0 | +0.5; −0.5 | +0.5; −0.3 | +0.4; −0.6 | +0.2; 0.0 |
+   | The same pushed in its plane | +1.4; −11.9 | +0.9; −13.7 | +0.5; −1.2 | +0.6; −1.2 | +0.4; −0.8 | +0.2; −0.2 | +0.1; −0.1 | +0.1; −0.1 |
+   | Square plate held all round, pressure | +7.6; −14.8 | +4.2; −7.2 | +2.8; −1.3 | +2.4; +0.8 | +1.7; +1.0 | +1.5; +0.8 | +0.9; +0.6 | +0.6; +0.4 |
+   | L of two sheets, each leg | +18.6; −5.0 | +10.8; −2.3 | +5.8; −0.3 | +4.2; −0.4 | +2.8; −0.3 | +1.9; −0.2 | +1.4; −0.2 | +0.9; −0.1 |
+   | T of three sheets with one line in common, each leg | +62.6; −3.1 | +35.0; +0.1 | +17.3; −0.4 | +11.7; −0.5 | +7.5; −0.5 | +5.1; −0.6 | +3.7; −0.5 | +2.4; −0.2 |
+   | Tube under pressure, middle diameter (Lamé's formula) | −0.4; −54.8 | −4.5; −39.5 | −4.2; −24.4 | −3.4; −17.3 | −2.6; −11.9 | −1.8; −7.7 | −1.4; −5.7 | −1.0; −3.7 |
+   | Short tube Ø 200, its length, pushed sideways | +2.6; −1.8 | +1.3; 0.0 | +0.4; −0.3 | | +0.3; +0.6 | | +0.3; +0.1 | |
+   | Quarter ring, middle radius, bent (1: −0.7; −0.8) | 0.0; −1.5 | +0.1; −0.9 | +0.1; −0.4 | | +0.1; −0.4 | | +0.1; −0.1 | |
+   | Strip 300 mm long, its **width**, bent (1: +0.1; −0.1) | +0.1; −0.1 | +0.1; −0.1 | +0.1; +0.1 | | +0.2; 0.0 | | | |
+   | Strip 200 mm long, its **width**, twisted: turn (1: +1.1) | +0.4 | +0.1 | 0.0 | | −0.5 | | | |
+
+   *Beams: movement; stress*, by length to height, held at one end
+
+   | Section | 2 | 3 | 5 | 7 | 10 | 15 | 20 |
+   |---|---|---|---|---|---|---|---|
+   | Round bar | +3.3; −0.6 | +2.3; −0.9 | +1.4; −0.6 | +1.0; −0.7 | +0.7; −0.9 | +0.5; −0.7 | +0.3; −0.7 |
+   | Square bar | +3.4; −1.0 | +2.4; −0.4 | +1.5; −0.3 | +1.1; −0.2 | +0.8; −0.1 | +0.5; −0.1 | +0.4; −0.1 |
+   | Round tube, wall 2 | −0.5; −0.6 | +0.8; −0.5 | +0.8; −0.5 | +0.7; −0.5 | +0.5; −0.5 | +0.3; −0.6 | +0.3; −0.6 |
+   | Square tube, wall 2 | −10.2; +18.4 | −3.1; +16.2 | −0.1; −1.3 | +0.4; −1.0 | +0.4; −0.7 | +0.3; −0.8 | +0.3; −0.5 |
+   | I section, walls 2 | +3.6; +18.5 | +2.1; +34.1 | +1.1; +13.6 | +0.7; −1.1 | +0.5; −1.0 | +0.3; −0.6 | +0.2; −0.5 |
+   | Channel, walls 2, load through the centre of its area | +166; +222 | +74; +140 | +24; +81 | +11; +59 | +4.6; +48 | +1.7; +34 | +0.9; +18 |
+
+   The channel is twisted, and the beam does not know that its end cannot warp: it shows too much movement
+   and too much stress in the middle, and too little at the held end (the held-warping warning).
+
+   *What it says about the limits 10 and 3.* At 10 a plain sheet or beam is within 2 %, and corners of
+   sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
+   to 34 % too much stress. **Not
+   covered: round tubes under pressure.** The stress is higher on the inside, which a sheet cannot show:
+   12 % too little at 10, and 6 % at 20. The width of a long strip does not matter.
+
+   *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
+   other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut
+   at 45°. "On top": one stands on the wall of the other. No stiffening plates.
+
+   | Section, height/wall | Corner | L/height 3 | 10 | 20 |
+   |---|---|---|---|---|
+   | Square tube, 5 | cut | −0.2; +6.1 | −1.2; +1.8 | −0.7; +1.2 |
+   | | on top | +0.3; +7.0 | −1.2; +1.2 | −0.8; +0.8 |
+   | Square tube, 10 | cut | −12.8; −18.7 | −5.8; −7.1 | −3.2; −3.5 |
+   | | on top | −10.8; −15.2 | −5.6; −11.1 | −3.2; −6.5 |
+   | Square tube, 20 | cut | −23.0; −49.3 | −8.8; −25.6 | −4.8; −14.6 |
+   | | on top | −20.2; −46.7 | −8.6; −36.6 | −4.8; −24.4 |
+   | Round tube, 5 | cut | −0.3; +4.6 | −0.9; +0.8 | −0.6; +0.3 |
+   | | on top | +2.2; +5.9 | −0.2; +0.9 | −0.2; +0.3 |
+   | Round tube, 10 | cut | −23.5; −11.6 | −10.1; −4.6 | −5.5; −2.5 |
+   | | on top | −12.5; −5.8 | −6.0; −4.4 | −3.3; −2.6 |
+   | Round tube, 20 | cut | −50.3; −36.4 | −25.7; −15.8 | −15.0; −8.7 |
+   | | on top | −27.4; −25.5 | −13.3; −15.5 | −7.4; −9.2 |
+   | I section, 10 | cut | −16.7; +201 | −7.8; +39 | |
+   | | on top | −16.9; +156 | −8.8; +39 | |
+   | I section, 20 | cut | −25.0; +500 | −10.7; +100 | |
+   | | on top | −24.6; +326 | −11.8; +96 | |
+   | Square bar | on top | +10.7; +11.8 | +2.5; +3.2 | +1.2 |
+
+   The solids are settled to 1 %, those with walls of 1 mm to 5 %. A corner gives way like some more length
+   of the member: `k` times its height, the same for all lengths. From that the program works out the share
+   of the movement that is missing (`thin/limits.rs`), with the softer of the two corners. For seven of
+   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`). Not measured: more than
+   two members, other angles, members of different size, channels, angles and T sections.
+
+   *Curved sheets at a held edge.* A tube of radius R = 100 mm under pressure with a fixed edge: moment at the
+   edge against theory, by the side of the elements over √(R t), 200 mm long:
+
+   | t (mm) | automatic (14 mm) | about 1 | 0.5 | 0.3 | 0.2 |
+   |---|---|---|---|---|---|
+   | 0.5 | 2.0: −11 % | −5 % | −1 % | −1 % | |
+   | 1 | 1.4: −6 % | −6 % | −1 % | −1 % | −1 % |
+   | 2 | 1.0: −4 % | −4 % | −2 % | −2 % | −2 % |
+   | 5 | 0.6: −4 % | | −4 % | −4 % | −4 % |
+   | 10 | 0.4: −8 % | | −8 % | −8 % | −8 % |
+
+   For thicker sheets the rest is the difference of the theory, which is for thin ones. The automatic mesh goes
+   by the size of the part: the same tube 1000 mm long gets 38 mm, and loses 65, 47, 28, 13 and 10 % for the
+   five thicknesses. The mesh is not changed (no result may change by this work); a note says so when the
+   elements at such an edge are larger than √(R t), and gives half of that as the size to use.
 
 20. **Bolts, pins and other connectors on sheets** (0.9.6, issue #368;
    `crates/simplesim-bench/tests/thin/holes.rs` and `connectors.rs`), every pull request, with the checks of
-   section 16 on every run and every connector in balance by itself to a relative 1e-8. (Section 19 is
-   kept for #367.)
+   section 16 on every run and every connector in balance by itself to a relative 1e-8.
 
    *Against the same model in solids* with the connectors of 0.9.4. All of steel, 40 mm wide, bolts of 8 mm with
    a head of 14 mm in holes of 9 mm, a pin of 10 mm; the drawings are the functions of `holes.rs`. The

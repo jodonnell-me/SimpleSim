@@ -20,9 +20,9 @@ struct Post {
     at: f64,
     /// How far it leans towards x (degrees).
     leans: f64,
+    /// Its length (mm).
+    high: f64,
 }
-
-const HIGH: f64 = 100.0;
 
 fn rectangles(list: &[[f64; 4]]) -> String {
     let mut out = String::new();
@@ -52,6 +52,7 @@ fn round(name: &'static str, d: f64, wall: f64, plate: f64) -> Post {
         plate,
         at: 0.0,
         leans: 0.0,
+        high: 100.0,
     }
 }
 
@@ -63,7 +64,11 @@ fn posts() -> Vec<Post> {
         round("Tube 20 x 1.5, plate 2", 20.0, 1.5, 2.0),
         round("Bar 10, plate 2", 10.0, 0.0, 2.0),
         round("Bar 20, plate 2", 20.0, 0.0, 2.0),
-        round("Tube 40 x 2, plate 2", 40.0, 2.0, 2.0),
+        // At least 3 times as high as wide, or the run stops.
+        Post {
+            high: 130.0,
+            ..round("Tube 40 x 2, plate 2", 40.0, 2.0, 2.0)
+        },
         round("Tube 20 x 1.5, plate 4", 20.0, 1.5, 4.0),
         Post {
             name: "I 30 x 20 x 3, plate 3",
@@ -81,6 +86,7 @@ fn posts() -> Vec<Post> {
             plate: 3.0,
             at: 0.0,
             leans: 0.0,
+            high: 100.0,
         },
         Post {
             name: "Channel 30 x 20 x 3, plate 3",
@@ -99,6 +105,7 @@ fn posts() -> Vec<Post> {
             plate: 3.0,
             at: 0.0,
             leans: 0.0,
+            high: 100.0,
         },
         Post {
             at: 45.0,
@@ -121,7 +128,11 @@ impl Post {
     /// The top of its axis.
     fn top(&self) -> Point {
         let (s, c) = self.leans.to_radians().sin_cos();
-        [self.at + HIGH * s, 0.0, self.plate / 2.0 + HIGH * c]
+        [
+            self.at + self.high * s,
+            0.0,
+            self.plate / 2.0 + self.high * c,
+        ]
     }
 
     fn held(&self) -> impl Fn(Point) -> bool {
@@ -146,7 +157,7 @@ Box(51) = {{-60,-60,{}, 120,120,{t}}};
 BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{51}}; Delete; }}",
             self.area,
             -20.0,
-            HIGH + 20.0,
+            self.high + 20.0,
             self.leans.to_radians(),
             self.at,
             t / 2.0,
@@ -229,7 +240,7 @@ const SOLIDS: [[f64; 3]; 9] = [
     [0.60614, 0.60623, 0.37786],
     [1.26041, 1.25971, 0.46462],
     [0.54911, 0.54922, 0.35299],
-    [0.22282, 0.22287, 0.19756],
+    [0.37657, 0.37660, 0.19817],
     [0.12502, 0.12501, 0.05713],
     [0.10548, 0.16837, 0.08699],
     [0.12669, 0.14945, 0.08900],
@@ -269,6 +280,77 @@ fn table_posts() {
             println!(
                 "| {} | {size:?} | {:+.1} | {:+.1} | {:+.1} | {nodes} |",
                 p.name, off[0], off[1], off[2]
+            );
+        }
+    }
+}
+
+/// Thick bars on thin plates, where the plate is held close to the bar: (diameter, plate, height).
+const THICK_BARS: [(f64, f64, f64); 1] = [(60.0, 3.0, 200.0)];
+
+/// The half y > 0 of a bar on a plate as a solid, with elements of `share` of the plate's thickness in the
+/// plate: the movement of the top for a load along x and down.
+fn half_solid((d, plate, high): (f64, f64, f64), share: f64) -> [f64; 2] {
+    let script = format!(
+        "Cylinder(1) = {{0,0,{0}, 0,0,{high}, {1}}};
+Box(2) = {{-60,-60,{2}, 120,120,{plate}}};
+BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}
+Box(3) = {{-100,-200,-100, 200,200,{3}}};
+BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{3}}; Delete; }}",
+        plate / 2.0,
+        d / 2.0,
+        -plate / 2.0,
+        high + 200.0
+    );
+    let top = high + plate / 2.0;
+    [[50.0, 0.0, 0.0], [0.0, 0.0, -500.0]].map(|f| {
+        let m = Model::new();
+        let p = m.solid("Solid", &script);
+        let edge = |f: &Face| {
+            f.centroid.z.abs() < 0.1 && (f.centroid.x.abs() > 59.9 || f.centroid.y > 59.9)
+        };
+        m.fix(m.faces(p, edge), FixtureKind::Fixed);
+        m.hold(
+            m.faces(p, |f| f.centroid.y.abs() < 1e-6),
+            [false, true, false],
+        );
+        m.force(m.faces(p, |f| (f.centroid.z - top).abs() < 1e-6), f);
+        let sheet = m.faces(p, |f| f.centroid.z.abs() < plate && f.centroid.y > 1.0);
+        m.mesh(|s| {
+            s.size = MeshSize::Value { size: d / 6.0 };
+            s.element = ElementOrder::Quadratic;
+            s.controls = vec![MeshControl {
+                region: MeshRegion::Target {
+                    target: sheet.clone(),
+                },
+                size: share * plate,
+                growth: 1.4,
+            }];
+        });
+        let r = m.try_run().unwrap();
+        println!("  {} nodes", r.mesh.nodes.len());
+        // Half the plate under half the force moves as the whole.
+        mean_along(&r, 0..r.mesh.nodes.len(), |x| (x[2] - top).abs() < 1e-6, f)
+    })
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_thick_bars() {
+    for case in THICK_BARS {
+        let [a, b] = [0.75, 0.5].map(|share| half_solid(case, share));
+        let mut p = round("Bar", case.0, 0.0, case.1);
+        p.high = case.2;
+        for size in [None, Some(4.0), Some(2.0)] {
+            let (u, _) = p.shell(size);
+            println!(
+                "| Bar {} on {} | {size:?} | {:+.1} | {:+.1} | solid coarser {:+.2} {:+.2} % |",
+                case.0,
+                case.1,
+                100.0 * (u[0] / b[0] - 1.0),
+                100.0 * (u[2] / b[1] - 1.0),
+                100.0 * (a[0] / b[0] - 1.0),
+                100.0 * (a[1] / b[1] - 1.0),
             );
         }
     }
@@ -396,6 +478,43 @@ fn posts_on_plates() {
             near(&what, a[k], solid[k], limit);
             near(&format!("{what}, two meshes"), a[k], b[k], 1.5);
         }
+    }
+}
+
+/// Elements far smaller than the section, as a user can set them: no condition of the joint joins all nodes
+/// below the section, which took 13 GB. A joint with a condition of more than 1000 nodes is refused, so
+/// that this runs is the proof. The movement goes on smoothly from the coarser meshes, over the change
+/// from means to hats alone.
+#[test]
+fn a_foot_on_a_very_fine_mesh() {
+    if !gmsh() {
+        return;
+    }
+    let mut last: Option<[f64; 3]> = None;
+    let draft = |draft: bool| {
+        let m = Model::new();
+        let plate = m.surface("Plate", "Rectangle(1) = {-60,-60,0, 120,120, 0};", 2.0);
+        let s = m.section("Post", SectionShape::RoundBar { diameter: 20.0 });
+        let at = [[0.0, 0.0, 1.0], [0.0, 0.0, 101.0]];
+        let f = m.frame("Post", &at, vec![beam(1, 1, 2, s)]);
+        m.fix(m.edges(plate, |x| x[0].abs() > 59.9), FixtureKind::Fixed);
+        m.force(points(f, &[2]), [100.0, 0.0, 0.0]);
+        m.mesh(|x| x.draft_shells = draft);
+        let notes = m.run().mesh.notes.clone();
+        notes.iter().any(|n| n.contains("more than 10 % off"))
+    };
+    assert!(draft(true) && !draft(false));
+    let mut p = round("Bar 80 on 2", 80.0, 0.0, 2.0);
+    p.high = 300.0;
+    for size in [20.0, 13.0, 9.0, 5.0, 2.5] {
+        let (u, nodes) = p.shell(Some(size));
+        println!("{size}: {u:.6?} {nodes} nodes");
+        if let Some(last) = last {
+            for k in 0..3 {
+                near("next mesh", u[k], last[k], 4.0);
+            }
+        }
+        last = Some(u);
     }
 }
 

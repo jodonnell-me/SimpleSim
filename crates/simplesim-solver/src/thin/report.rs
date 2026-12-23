@@ -39,9 +39,7 @@ pub(crate) struct Sheets {
     /// Area in the middle and volume of every element.
     sizes: Vec<(f64, f64)>,
     /// For every element the first one of its smooth sheet.
-    region: Vec<usize>,
-    /// Length of the outline of every sheet, by its first element.
-    outline: HashMap<usize, f64>,
+    pub(super) region: Vec<usize>,
 }
 
 impl Sheets {
@@ -62,11 +60,8 @@ impl Sheets {
         }
         let mut same = Groups::new(nodes * count);
         let mut region = Groups::new(count);
-        let mut outline: Vec<(usize, f64)> = Vec::new();
         let least = SMOOTH.to_radians().cos();
-        for ((p, q), there) in &at {
-            let length = norm(sub(mesh.nodes[*p], mesh.nodes[*q]));
-            let mut smooth = false;
+        for there in at.values() {
             if let [(e, k), (g, l)] = there.as_slice() {
                 let sheet = |e: usize| shells.face_of(e).map(|f| (f.thickness, f.position));
                 let alike = match (sheet(*e), sheet(*g)) {
@@ -82,7 +77,7 @@ impl Sheets {
                             .into_iter()
                             .take(if nodes == 6 { 3 } else { 2 })
                     };
-                    smooth = true;
+                    let mut smooth = true;
                     for i in on(*k) {
                         let Some(j) = on(*l).find(|j| gn[*j] == en[i]) else {
                             smooth = false;
@@ -98,9 +93,6 @@ impl Sheets {
                         region.join(*e, *g);
                     }
                 }
-            }
-            if !smooth {
-                outline.extend(there.iter().map(|(e, _)| (*e, length)));
             }
         }
         let mut place: HashMap<usize, u32> = HashMap::new();
@@ -132,17 +124,12 @@ impl Sheets {
             }
         }
         let region: Vec<usize> = (0..count).map(|e| region.root(e)).collect();
-        let mut lengths: HashMap<usize, f64> = HashMap::new();
-        for (e, l) in outline {
-            *lengths.entry(region[e]).or_default() += l;
-        }
         Self {
             nodes,
             value_of,
             sums,
             sizes: vec![(0.0, 0.0); count],
             region,
-            outline: lengths,
         }
     }
 
@@ -223,6 +210,7 @@ pub(crate) fn report(
     study: &Study,
     thin: &Thin,
     sheets: &Sheets,
+    limits: &(Vec<Slenderness>, Vec<String>),
     u: &[f64],
     fields: &mut SolvedFields,
 ) -> ThinResults {
@@ -282,39 +270,6 @@ pub(crate) fn report(
             place,
         ));
         out.shells.push(shell);
-        // Every smooth sheet of one thickness.
-        let mut regions: Vec<(usize, f64, Vec<FaceId>)> = Vec::new();
-        for e in s.elements.clone() {
-            let root = sheets.region[e];
-            let at = match regions.iter().position(|r| r.0 == root) {
-                Some(i) => i,
-                None => {
-                    regions.push((root, 0.0, Vec::new()));
-                    regions.len() - 1
-                }
-            };
-            let r = &mut regions[at];
-            r.1 += sheets.sizes[e].0;
-            let face = mesh.shells.face_of(e).map(|f| mesh.cad_face(f.face).1);
-            if let Some(f) = face.filter(|f| r.2.last() != Some(f) && !r.2.contains(f)) {
-                r.2.push(f);
-            }
-        }
-        for (root, area, faces) in regions {
-            // Twice the area over the outline is the width of a long strip and half of a square
-            // or a disc; a closed skin has no outline.
-            let outline = sheets.outline.get(&root).copied().unwrap_or(0.0);
-            let width = if outline > 0.0 {
-                2.0 * area / outline
-            } else {
-                f64::INFINITY
-            };
-            out.slenderness.push(Slenderness {
-                on: SlenderOn::Sheet { part: s.id, faces },
-                size: width.min(area.sqrt()),
-                thickness: mesh.shells.face_of(root).map_or(0.0, |f| f.thickness),
-            });
-        }
     }
 
     // Frames.
@@ -359,23 +314,7 @@ pub(crate) fn report(
         out.notes.extend(mirrored(f));
         out.warnings
             .extend(held_warping(project, thin, f, rods, u, &result));
-        for chain in chains(f.frame, true, |_| false) {
-            let length = chain
-                .iter()
-                .map(|(b, _)| f.frame.length(b).unwrap_or(0.0))
-                .sum();
-            let section = result
-                .beam(chain[0].0.id)
-                .map(|b| f.sections[b.section].height());
-            out.slenderness.push(Slenderness {
-                on: SlenderOn::Member {
-                    frame: f.frame.id,
-                    beams: chain.iter().map(|(b, _)| b.id).collect(),
-                },
-                size: length,
-                thickness: section.unwrap_or(f64::NAN),
-            });
-        }
+        out.soft_corners.extend(thin.soft_corners(f, u));
         out.frames.push(result);
     }
 
@@ -413,7 +352,13 @@ pub(crate) fn report(
     }
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
+    out.slenderness.clone_from(&limits.0);
     out.notes.extend(thin.side_by_side.iter().cloned());
+    out.notes
+        .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
+    out.notes.extend(limits.1.iter().cloned());
+    out.notes
+        .extend(out.soft_corners.iter().map(|c| c.text.clone()));
     out.notes
         .extend(out.warnings.iter().map(|w| w.text.clone()));
     out
@@ -492,7 +437,7 @@ fn factor(yield_strength: Option<f64>, stress: f64) -> Option<f64> {
 
 /// The movements of an element and the forces at its ends. A beam that is fixed along its length
 /// carries nothing inside.
-fn end_forces(thin: &Thin, r: &Rod, u: &[f64]) -> [Forces; 2] {
+pub(super) fn end_forces(thin: &Thin, r: &Rod, u: &[f64]) -> [Forces; 2] {
     let state = thin.state(u, &thin.below, &r.nodes);
     let state: [f64; 12] = std::array::from_fn(|i| state[i]);
     r.beam.end_forces(&state, r.line)
@@ -695,7 +640,7 @@ fn mirrored(f: &Frame) -> Option<String> {
 /// beam ends. Every beam is in one chain.
 ///
 /// `one_sided`: which beams have a section that is not its own mirror image across its width.
-fn chains(
+pub(super) fn chains(
     frame: &simplesim_core::BeamFrame,
     alone: bool,
     one_sided: impl Fn(&Beam) -> bool,

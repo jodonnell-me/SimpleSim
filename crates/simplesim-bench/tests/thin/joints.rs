@@ -977,3 +977,94 @@ Translate {{ {x}, 0, 0 }} {{ Surface{{1}}; }}"
         }
     }
 }
+
+/// One side of a joint 15 to 20 times as fine as the other, both ways, on edges, faces, beams and a solid:
+/// the conditions stay small (a joint with one of more than 1000 nodes is refused) and the movement is that of
+/// even meshes.
+#[test]
+fn a_very_fine_side() {
+    if !gmsh() {
+        return;
+    }
+    let tip = |r: &RunResults, part| mean_moved(r, part, 2, |x| x[0] > 119.9);
+    // Two strips on each other, one of them sheet or solid; a web below; a bar along it.
+    for kind in ["sheets", "solid", "web", "web on solid", "bar"] {
+        let run = |fine_top: Option<bool>| {
+            let m = Model::new();
+            let top = m.surface("Top", "Rectangle(1) = {0,0,0, 120,40, 0};", 2.0);
+            m.fix(m.edges(top, |x| x[0] < 1e-6), FixtureKind::Fixed);
+            m.force(m.edges(top, |x| x[0] > 119.9), [0.0, 0.0, -10.0]);
+            let upright = "Rectangle(1) = {0,0,0, 120,20, 0};
+Rotate { {1,0,0}, {0,0,0}, -Pi/2 } { Surface{1}; }";
+            let mut low = None;
+            match kind {
+                "sheets" => {
+                    low = Some(m.surface("Low", "Rectangle(1) = {0,0,-2, 120,40, 0};", 2.0))
+                }
+                "solid" => low = Some(m.solid("Low", "Box(1) = {0,0,-5, 120,40,4};")),
+                "web" => {
+                    let at = format!("{upright}\nTranslate {{0,20,-1}} {{ Surface{{1}}; }}");
+                    low = Some(m.surface("Low", &at, 2.0));
+                }
+                "web on solid" => {
+                    // The top is the sheet that stands on the narrow side of a block.
+                    low = Some(m.solid("Low", "Box(1) = {-10,-10,-10, 10,60,20};"));
+                }
+                _ => {
+                    let s = m.section(
+                        "Bar",
+                        SectionShape::Rectangle {
+                            height: 10.0,
+                            width: 4.0,
+                        },
+                    );
+                    let f = m.frame(
+                        "Bar",
+                        &[[0.0, 20.0, -6.0], [120.0, 20.0, -6.0]],
+                        vec![beam(1, 1, 2, s)],
+                    );
+                    m.fix(points(f, &[1]), FixtureKind::Fixed);
+                }
+            }
+            if let Some(low) = low {
+                let is_solid = kind.contains("solid");
+                if is_solid {
+                    m.fix(
+                        m.faces(low, |f| {
+                            f.centroid.x < -9.9 || f.centroid.x < 1e-6 && kind == "solid"
+                        }),
+                        FixtureKind::Fixed,
+                    );
+                } else {
+                    m.fix(m.edges(low, |x| x[0] < 1e-6), FixtureKind::Fixed);
+                }
+            }
+            if kind == "web on solid" {
+                let p = m.project();
+                m.ok(Command::Delete {
+                    id: p.fixture_cells[0].fixtures[0].id.0,
+                });
+            }
+            fine(&m, if fine_top.is_some() { 30.0 } else { 6.0 });
+            match (fine_top, low) {
+                (Some(false), Some(low)) => finer(&m, low, 2.0),
+                (Some(_), _) => finer(&m, top, 2.0),
+                _ => {}
+            }
+            let r = m.run();
+            assert_eq!(only_joint(&r).names.len(), 2);
+            println!(
+                "{kind} {fine_top:?}: {:.5e}, {} nodes",
+                tip(&r, top),
+                r.mesh.nodes.len()
+            );
+            tip(&r, top)
+        };
+        let even = run(None);
+        for fine_top in [true, false] {
+            if kind != "bar" || fine_top {
+                near(kind, run(Some(fine_top)), even, 3.0);
+            }
+        }
+    }
+}

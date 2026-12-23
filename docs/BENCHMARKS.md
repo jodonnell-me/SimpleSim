@@ -697,6 +697,64 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.
 
+18. **Error estimate and adaptive meshing of shells** (0.9.6, issue #369;
+   `crates/simplesim-bench/tests/thin/estimate.rs` and `adaptive.rs`), every pull request. The estimate of
+   section 10, taken over the thickness. The true error is against the exact answer of the shell
+   model itself, derived in the text of each test, on Gmsh's meshes. **Band for estimated over true error:
+   0.8 to 1.25**, that of section 10.
+
+   | Case | Nodes per element | Size (mm): true error, estimate, ratio |
+   |---|---|---|
+   | Flat ring r 10–50, spinning (pull in the plane) | 6 | 12: 1.43, 1.51 %, 1.05 · 6: 0.89, 0.95 %, 1.07 · 3: 0.46, 0.47 %, 1.01 |
+   | | 3 | 6: 12.6, 12.1 %, 0.97 · 3: 7.71, 7.53 %, 0.98 · 1.5: 3.95, 3.91 %, 0.99 |
+   | The same under pressure (bending), 5 thick | 6 | 12: 1.05, 1.16 %, 1.10 · 6: 0.61, 0.76 %, 1.24 · 3: 0.31, 0.35 %, 1.13 |
+   | | 3 | 6: 10.3, 10.1 %, 0.98 · 3: 6.42, 6.28 %, 0.98 · 1.5: 3.30, 3.27 %, 0.99 |
+   | The same, 1 thick | 6 | 12: 1.18, 1.29 %, 1.10 · 6: 0.70, 0.84 %, 1.20 · 3: 0.34, 0.38 %, 1.12 |
+   | | 3 | 6: 10.7, 10.4 %, 0.97 · 3: 6.66, 6.48 %, 0.97 · 1.5: 3.40, 3.37 %, 0.99 |
+   | Both loads together, 3 thick | 6 | 12: 1.09, 1.20 %, 1.10 · 6: 0.63, 0.78 %, 1.23 · 3: 0.32, 0.36 %, 1.13 |
+   | | 3 | 6: 10.5, 10.3 %, 0.97 · 3: 6.55, 6.40 %, 0.98 · 1.5: 3.36, 3.33 %, 0.99 |
+   | Quarter of a circle R 50, loaded at its end (pull, shear and bending), 1 thick | 6 | 20: 0.93, 0.90 %, 0.97 · 12: 0.60, 0.60 %, 1.00 · 6: 0.29, 0.29 %, 1.00 |
+   | | 3 | 6: 7.49, 7.67 %, 1.02 · 3: 3.98, 4.17 %, 1.05 · 1.5: 2.00, 2.12 %, 1.06 |
+   | The same, 5 thick | 6 | 20: 0.70, 0.70 %, 1.00 · 12: 0.37, 0.37 %, 1.00 · 6: 0.21, 0.21 %, 1.00 |
+   | | 3 | 6: 7.12, 7.41 %, 1.04 · 3: 3.84, 4.06 %, 1.06 · 1.5: 1.95, 2.08 %, 1.07 |
+   | Tube R 50, 0.5 thick, pressure inside and a fixed edge | 6 | 6: 3.44, 3.58 %, 1.04 · 4: 1.73, 1.79 %, 1.03 · 2.5: 0.77, 0.73 %, 0.95 |
+   | | 3 | 2.5: 7.33, 6.91 %, 0.94 · 1.5: 4.62, 4.48 %, 0.97 · 1: 2.91, 2.85 %, 0.98 |
+
+   Also: strips with a fold or a step in the thickness, whose exact stress jumps there, have an estimate below
+   1e-9 % (limit 1e-3 %); a sheet given by its middle, top or bottom has the same estimate (1e-8); solids
+   and shells in one study have the energies that they have alone (1e-6).
+
+   *Adaptive meshing*, from a first mesh that is too coarse, up to 5 passes. The true error falls in
+   every pass and ends below the target. Time: test build, one cloud machine, all passes up to this one.
+
+   | Case | Nodes per element, target | Pass: nodes, true error, estimate, ratio, time |
+   |---|---|---|
+   | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.4 s · 2: 6 262, 0.15, 0.15 %, 1.01, 3.2 s |
+   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 685, 4.73, 4.66 %, 0.98, 1.9 s |
+   | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.5 s · 2: 4 852, 0.15, 0.16 %, 1.03, 2.2 s |
+   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 3 010, 3.71, 3.69 %, 0.99, 1.4 s |
+   | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.5 s · 2: 4 665, 0.16, 0.16 %, 1.02, 2.2 s |
+   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 3 009, 3.70, 3.68 %, 0.99, 1.3 s |
+   | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 2.1 s · 3: 4 252, 0.82, 0.77 %, 0.94, 4.1 s |
+   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.5 s · 3: 2 978, 4.44, 4.37 %, 0.98, 2.2 s |
+
+   The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.82 %
+   with 4 252.
+
+   *Cost of the estimate:* 3.4 s of a run of about 40 s with 41 599 elements of six nodes (83 779 nodes).
+
+   | Study | What is checked |
+   |---|---|
+   | L-shaped sheet, loaded in its plane and across it | the inside corner is found from the passes (rate above 0.1), left out and told; with a rounding of 5 mm it is not |
+   | Folded bracket | target of 1 % in 4 passes; the fold is not reported, as its stress settles; two runs are the same to the last bit |
+   | Plate with a pressure on, or a fixture under, a piece inside it | the edge of the load is not reported; the four corners of the held piece are |
+   | Plate joined to a block, with a beam beside them | one target for both; the area of the joint left out and named; the beams told |
+   | Node limit; Cancel during and after the first, second and third mesh | no mesh above the limit is solved; the run stops there |
+
+   *Solids only:* the numbers of 0.9.3 are the same to the last bit (`SIMPLESIM_BASELINE_BITS=1`), and so are eight
+   adaptive runs before and after this change (plane strain, axisymmetric, tube and ball, draft and high
+   quality: nodes, movements, stresses, estimates).
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

@@ -74,6 +74,7 @@ pub use submodel::{
     CoarseRun, CutDisplacements, FixtureDifference, SubmodelFields, cut_displacements,
     cut_face_nodes, solve_submodel, solve_with_cut_displacements,
 };
+pub use thin::estimate::shell_error_against;
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

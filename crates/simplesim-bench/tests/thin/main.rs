@@ -6,6 +6,8 @@
 //! "Round-off" below is a relative 1e-8, as in the tests of assemblies.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod adaptive;
+mod estimate;
 mod foot;
 mod frames;
 mod joints;

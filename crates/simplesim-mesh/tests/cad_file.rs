@@ -692,6 +692,22 @@ Line(2) = {3,4};",
             .any(|n| n.starts_with("1 line shorter than 0.1 mm"))
     );
     accepted(&l, "stub");
+    // A stub beside the end of a post, drawn before or after it: the post keeps its real end.
+    for post_first in [true, false] {
+        let (post, stub) = if post_first { (1, 2) } else { (2, 1) };
+        let l = lines(&format!(
+            "Point(1) = {{0,0,0}};
+Point(2) = {{0,0,100}};
+Point(3) = {{0,0,99.92}};
+Point(4) = {{0.06,0,99.92}};
+Line({post}) = {{1,2}};
+Line({stub}) = {{3,4}};"
+        ));
+        assert_eq!((l.beams.len(), l.points.len()), (1, 2), "{:?}", l.notes);
+        let z: Vec<f64> = l.points.iter().map(|p| p.position.z).collect();
+        assert_eq!(z.iter().copied().fold(0.0, f64::max), 100.0, "{z:?}");
+        accepted(&l, "stub beside the end");
+    }
     // Two stems 0.015 apart on the middle of a post.
     let l = lines(
         "Point(1) = {0,0,0};
@@ -764,6 +780,21 @@ Line(2) = {3,4};",
         "{:?}",
         l.notes
     );
+}
+
+#[test]
+fn a_file_with_tiny_lines_only_says_so() {
+    if !gmsh() {
+        return;
+    }
+    let script = "Point(1) = {0,0,0};
+Point(2) = {0.09,0,0};
+Point(3) = {50,0,0};
+Point(4) = {50,0.09,0};
+Line(1) = {1,2};
+Line(2) = {3,4};";
+    let why = read_cad("tiny.step", &cad_of_script(script, "step").unwrap()).unwrap_err();
+    assert!(why.to_string().contains("too short"), "{why}");
 }
 
 #[test]

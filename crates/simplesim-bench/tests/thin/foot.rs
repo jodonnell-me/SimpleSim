@@ -1,5 +1,5 @@
 //! The end of a beam on a sheet against a solid of the same thing (0.9.6, issue #366): how far the
-//! top of a post moves. The table in docs/BENCHMARKS.md, section 16, comes from
+//! top of a post moves. The table in docs/BENCHMARKS.md, section 17, comes from
 //!
 //! ```text
 //! cargo test -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 foot::table

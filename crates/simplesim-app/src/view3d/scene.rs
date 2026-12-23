@@ -660,7 +660,7 @@ impl ResultsSurface {
 }
 
 /// The value of the element each boundary triangle belongs to (`values` has one value per
-/// tetrahedron). A triangle that belongs to no element gets 0.
+/// tetrahedron, then one per shell element). A triangle that belongs to no element gets 0.
 fn boundary_element_values(mesh: &FeMesh, tris: &[[usize; 3]], values: &[f64]) -> Vec<f32> {
     let key = |mut t: [usize; 3]| {
         t.sort_unstable();
@@ -672,6 +672,9 @@ fn boundary_element_values(mesh: &FeMesh, tris: &[[usize; 3]], values: &[f64]) -
             let face: Vec<usize> = (0..4).filter(|&k| k != skip).map(|k| tet[k]).collect();
             owner.insert(key([face[0], face[1], face[2]]), e);
         }
+    }
+    for (e, t) in mesh.shells.tris.iter().enumerate() {
+        owner.insert(key(*t), mesh.shell_number(e));
     }
     tris.iter()
         .map(|t| {

@@ -20,6 +20,16 @@
 //! from the optimal-mesh literature (e.g. P. Ladevèze, J. P. Pelle, P. Rougeot, 1991;
 //! E. Oñate, G. Bugeda, 1993; L. Y. Li, P. Bettess, 1995 — all from memory, to be checked).
 //!
+//! **Solids and shells together.** A shell element has d = 2 and p of its own (0.9.6). Then the
+//! constant is not the same for all: the fewest nodes for the total error need
+//!
+//! ```text
+//!   r_K = (c f_K / ‖e‖²_K)^(1 / (2p + d)),   f_K = n_K d / p
+//! ```
+//!
+//! with n_K the nodes per element (the same derivative, of Σ n_K r^-d). f only matters against that
+//! of the other kind, so it is 1 for the solids, and for shells alone.
+//!
 //! **Near a singularity** the error falls with the smaller exponent of the exact solution
 //! instead of p. ZZ 1987 use that exponent for the elements that touch the singular point.
 //! SimpleSim does not chase those elements: once found they are left out and keep their
@@ -35,6 +45,9 @@ use std::collections::BinaryHeap;
 
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::{FeMesh, Point, tet_volume, tri_area};
+
+use crate::coupling::cross;
+use crate::surface::{norm, sub};
 
 /// The smallest size ratio of one pass.
 pub(crate) const FINEST: f64 = 0.3;
@@ -58,7 +71,8 @@ const MOST_GROWTH: f64 = 12.0;
 const GMSH_TET: f64 = 1.2;
 const GMSH_TRI: f64 = 0.98;
 
-/// The size of every element (mm, as a mesh setting; see [`GMSH_TET`]).
+/// The size of every element (mm, as a mesh setting; see [`GMSH_TET`]), in the order of the error
+/// estimate: shells after solids, and no beams.
 pub(crate) fn element_sizes(mesh: &FeMesh) -> Vec<f64> {
     match &mesh.plane {
         Some(frame) => mesh
@@ -69,13 +83,16 @@ pub(crate) fn element_sizes(mesh: &FeMesh) -> Vec<f64> {
                 (tri_area(frame, &mesh.nodes, t).abs() * 4.0 / 3f64.sqrt()).sqrt() / GMSH_TRI
             })
             .collect(),
-        None => mesh
-            .tets
-            .iter()
+        None => (mesh.tets.iter())
             .map(|t| {
                 // Regular tetrahedron: volume = a³ / (6√2).
                 (tet_volume(&mesh.nodes, t).abs() * 6.0 * 2f64.sqrt()).cbrt() / GMSH_TET
             })
+            .chain(mesh.shells.tris.iter().map(|t| {
+                let [a, b, c] = t.map(|n| mesh.nodes[n]);
+                let area = 0.5 * norm(cross(sub(b, a), sub(c, a)));
+                (area * 4.0 / 3f64.sqrt()).sqrt() / GMSH_TRI
+            }))
             .collect(),
     }
 }
@@ -85,8 +102,63 @@ pub(crate) fn corners(mesh: &FeMesh, e: usize) -> &[usize] {
     if mesh.is_2d() {
         mesh.tris.get(e).map_or(&[], |t| t.as_slice())
     } else {
-        mesh.tets.get(e).map_or(&[], |t| t.as_slice())
+        match (mesh.tets.get(e), e.checked_sub(mesh.tets.len())) {
+            (Some(t), _) => t.as_slice(),
+            (None, Some(shell)) => mesh.shells.tris.get(shell).map_or(&[], |t| t.as_slice()),
+            (None, None) => &[],
+        }
     }
+}
+
+/// What the sizes of one kind of element go by.
+#[derive(Debug, Clone, Copy)]
+struct Kind {
+    /// The polynomial order.
+    p: f64,
+    /// The dimensions.
+    d: f64,
+    /// f of the module notes.
+    factor: f64,
+    /// Elements and nodes of this kind.
+    elements: f64,
+    nodes: f64,
+}
+
+/// The kinds of the elements before and from the first shell element, whose number is the second
+/// value.
+fn kinds(mesh: &FeMesh) -> ([Kind; 2], usize) {
+    let count = mesh.shells.tris.len();
+    let on_shells: usize = mesh.shells.parts.iter().map(|p| p.nodes.len()).sum();
+    let on_beams: usize = mesh.beams.frames.iter().map(|f| f.nodes.len()).sum();
+    let order = |six: bool| if six { 2.0 } else { 1.0 };
+    let first = Kind {
+        p: order(mesh.is_quadratic()),
+        d: if mesh.is_2d() { 2.0 } else { 3.0 },
+        factor: 1.0,
+        elements: if mesh.is_2d() {
+            mesh.tris.len()
+        } else {
+            mesh.tets.len()
+        } as f64,
+        nodes: (mesh.nodes.len() - on_shells - on_beams) as f64,
+    };
+    let mut shell = Kind {
+        p: order(!mesh.shells.tri_mid.is_empty()),
+        d: 2.0,
+        factor: 1.0,
+        elements: count as f64,
+        nodes: on_shells as f64,
+    };
+    if first.elements > 0.0 && count > 0 {
+        let cost = |k: &Kind| k.nodes / k.elements * k.d / k.p;
+        shell.factor = cost(&shell) / cost(&first);
+    }
+    let from = if mesh.is_2d() {
+        usize::MAX
+    } else {
+        mesh.tets.len()
+    };
+    ([first, shell], from)
 }
 
 /// What the sizes must respect.
@@ -99,6 +171,9 @@ pub(crate) struct Limits<'a> {
     pub min_size: Option<f64>,
     /// Elements that keep their size and do not count (sharp corners).
     pub left_out: &'a [bool],
+    /// Elements that do not count either, but become finer with those around them; see
+    /// `super::shrinks`.
+    pub follows: &'a [bool],
 }
 
 /// The next mesh.
@@ -116,10 +191,11 @@ pub(crate) struct Plan {
 /// Works out the next sizes. `None` when nothing has an error (nothing to do).
 pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Option<Plan> {
     let h = element_sizes(mesh);
-    let p = if mesh.is_quadratic() { 2.0 } else { 1.0 };
-    let d = if mesh.is_2d() { 2.0 } else { 3.0 };
+    let (kinds, shells_from) = kinds(mesh);
+    let kind = |e: usize| &kinds[usize::from(e >= shells_from)];
     let e2 = &est.element_error_energy;
-    let counted = |e: usize| !limits.left_out.get(e).copied().unwrap_or(false);
+    let is = |list: &[bool], e: usize| list.get(e).copied().unwrap_or(false);
+    let counted = |e: usize| !is(limits.left_out, e) && !is(limits.follows, e);
     let n = h.len();
     if n == 0 || e2.len() != n {
         return None;
@@ -133,12 +209,15 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     if !(error > 0.0 && error.is_finite() && worst > 0.0) {
         return None;
     }
-    let power = 1.0 / (2.0 * p + d);
+    let power = |k: &Kind| 1.0 / (2.0 * k.p + k.d);
     let ratio = |c: f64, e: usize| -> f64 {
         if !counted(e) {
             1.0
         } else if e2[e] > 0.0 {
-            (c / e2[e]).powf(power).clamp(FINEST, COARSEST)
+            let k = kind(e);
+            (c * k.factor / e2[e])
+                .powf(power(k))
+                .clamp(FINEST, COARSEST)
         } else {
             COARSEST
         }
@@ -146,23 +225,31 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     let expected = |c: f64| -> f64 {
         (0..n)
             .filter(|&e| counted(e))
-            .map(|e| e2[e] * ratio(c, e).powf(2.0 * p))
+            .map(|e| e2[e] * ratio(c, e).powf(2.0 * kind(e).p))
             .sum()
     };
     let wanted = (AIM * limits.target_percent / 100.0).powi(2) * total;
     // `expected` rises with c: between "everything as fine as allowed" and "as coarse".
-    let positive = e2.iter().copied().filter(|v| *v > 0.0);
-    let least = positive.fold(f64::INFINITY, f64::min);
-    let (low, high) = (
-        (least * FINEST.powf(1.0 / power)).max(f64::MIN_POSITIVE),
-        worst * COARSEST.powf(1.0 / power),
-    );
+    let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
+    for (i, k) in kinds.iter().enumerate().filter(|(_, k)| k.elements > 0.0) {
+        let own = if i == 0 {
+            0..shells_from.min(n)
+        } else {
+            shells_from..n
+        };
+        let positive = e2[own.clone()].iter().copied().filter(|v| *v > 0.0);
+        let least = positive.fold(f64::INFINITY, f64::min);
+        let worst = own.filter(|&e| counted(e)).fold(0.0, |w, e| e2[e].max(w));
+        low = low.min(least * FINEST.powf(1.0 / power(k)) / k.factor);
+        high = high.max(worst * COARSEST.powf(1.0 / power(k)) / k.factor);
+    }
+    let low = low.max(f64::MIN_POSITIVE);
     let c_target = bisect(low, high, 60, |c| expected(c) <= wanted);
 
     let edges = node_links(mesh);
     let sizes_at = |c: f64| -> (Vec<f64>, bool) {
         let ratios: Vec<f64> = (0..n).map(|e| ratio(c, e)).collect();
-        let mut size = node_sizes(mesh, &h, &ratios, limits.left_out);
+        let mut size = node_sizes(mesh, &h, &ratios, limits);
         let mut held = false;
         if let Some(m) = limits.min_size {
             for s in size.iter_mut().map(|(s, _)| s) {
@@ -176,12 +263,18 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     };
     let present = mesh.nodes.len() as f64;
     let nodes_at = |size: &[f64]| -> f64 {
-        let mut count = 0.0;
+        let mut count = [0.0; 2];
         for (e, he) in h.iter().enumerate() {
             let c = corners(mesh, e);
-            count += c.iter().map(|&v| (he / size[v]).powf(d)).sum::<f64>() / c.len() as f64;
+            let d = kind(e).d;
+            count[usize::from(e >= shells_from)] +=
+                c.iter().map(|&v| (he / size[v]).powf(d)).sum::<f64>() / c.len() as f64;
         }
-        present * count / n as f64
+        // The nodes of beams stay.
+        let fixed = present - kinds[0].nodes - kinds[1].nodes;
+        (kinds.iter().zip(count))
+            .filter(|(k, _)| k.elements > 0.0)
+            .fold(fixed, |sum, (k, count)| sum + k.nodes * count / k.elements)
     };
     let cap = NODE_MARGIN * limits.max_nodes;
     let most = cap.min(MOST_GROWTH * present);
@@ -196,7 +289,7 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     for e in (0..n).filter(|&e| counted(e)) {
         let c = corners(mesh, e);
         let new = c.iter().map(|&v| size[v]).sum::<f64>() / c.len() as f64;
-        after += e2[e] * (new / h[e]).powf(2.0 * p);
+        after += e2[e] * (new / h[e]).powf(2.0 * kind(e).p);
     }
     Some(Plan {
         node_size: size,
@@ -216,17 +309,36 @@ fn bisect(mut low: f64, mut high: f64, steps: usize, below: impl Fn(f64) -> bool
 }
 
 /// The size at each node (geometric mean over its elements) and whether it is fixed (a
-/// node of a left-out element takes the mean of those elements only and keeps it).
-fn node_sizes(mesh: &FeMesh, h: &[f64], ratio: &[f64], left_out: &[bool]) -> Vec<(f64, bool)> {
+/// node of a left-out element takes the mean of those elements only and keeps it). Elements that
+/// follow say something only where there are no others.
+fn node_sizes(mesh: &FeMesh, h: &[f64], ratio: &[f64], limits: &Limits) -> Vec<(f64, bool)> {
     let mut sum = vec![(0.0_f64, 0u32); mesh.nodes.len()];
     let mut kept = vec![(0.0_f64, 0u32); mesh.nodes.len()];
+    let mut inside = vec![
+        (0.0_f64, 0u32);
+        if limits.follows.contains(&true) {
+            sum.len()
+        } else {
+            0
+        }
+    ];
     for (e, (&he, &r)) in h.iter().zip(ratio).enumerate() {
-        let out = left_out.get(e).copied().unwrap_or(false);
+        let out = limits.left_out.get(e).copied().unwrap_or(false);
+        let follows = limits.follows.get(e).copied().unwrap_or(false);
         for &v in corners(mesh, e) {
-            let to = if out { &mut kept[v] } else { &mut sum[v] };
+            let to = if out {
+                &mut kept[v]
+            } else if follows {
+                &mut inside[v]
+            } else {
+                &mut sum[v]
+            };
             to.0 += (he * r).max(f64::MIN_POSITIVE).ln();
             to.1 += 1;
         }
+    }
+    for (s, i) in sum.iter_mut().zip(&inside).filter(|(s, _)| s.1 == 0) {
+        *s = *i;
     }
     sum.iter()
         .zip(&kept)

@@ -29,6 +29,7 @@
 //! * Materials that are stiffer in one direction.
 //! * Beams that touch a solid ([`touching`]).
 
+pub(crate) mod estimate;
 mod frames;
 mod joints;
 mod relief;
@@ -444,16 +445,17 @@ impl<'a> Thin<'a> {
     }
 
     /// What the elements need at their nodes, K u, added to `internal`; and the results of the
-    /// shell elements, handed to `each` with the number of the element and the element.
+    /// shell elements, handed to `each` with the number of the element, the element, the movements of its
+    /// nodes and the place of its part among the shells.
     pub fn forces(
         &self,
         u: &[f64],
         below: &[f64],
         internal: &mut [f64],
         control: &RunControl,
-        mut each: impl FnMut(usize, &Shell, Vec<NodeResult>),
+        mut each: impl FnMut(usize, &Shell, &[f64], usize, Vec<NodeResult>),
     ) -> Result<(), SolveError> {
-        for s in &self.shells {
+        for (part, s) in self.shells.iter().enumerate() {
             for e in s.elements.clone() {
                 if e % CANCEL_STRIDE == 0 {
                     check_cancel(control)?;
@@ -463,7 +465,7 @@ impl<'a> Thin<'a> {
                 let state = self.state(u, below, &nodes);
                 self.put(internal, &nodes, &shell.end_forces(&state));
                 let results = shell.results(&state).map_err(|why| s.named(why))?;
-                each(e, &shell, results);
+                each(e, &shell, &state, part, results);
             }
         }
         for r in &self.rods {

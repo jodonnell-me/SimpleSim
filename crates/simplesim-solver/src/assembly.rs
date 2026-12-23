@@ -52,6 +52,7 @@ use crate::solve::{
 };
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
+use crate::thin::estimate::Stresses;
 use crate::thin::{self, SheetTie, Sheets, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
@@ -120,6 +121,8 @@ pub(crate) struct Solved<'a> {
     pub same_material: Vec<usize>,
     /// Shells and frames of beams, if the study has any.
     pub thin: Option<ThinResults>,
+    /// The stresses inside the shell elements, for the error estimate.
+    pub inside: Option<Stresses>,
 }
 
 /// The ties, shells and beams with the nodes numbered as in the equations.
@@ -806,7 +809,7 @@ pub(crate) fn solve<'a>(
                     v[3 * nodes[a / 3] + a % 3] += fe[a];
                 }
             }
-            thin.forces(u, below, &mut v, control, |_, _, _| {})?;
+            thin.forces(u, below, &mut v, control, |_, _, _, _, _| {})?;
             for t in &ties.ties {
                 t.matrices(&tm, &mut |nodes, k| {
                     add_product(nodes, k, u, &mut v);
@@ -928,13 +931,20 @@ pub(crate) fn solve<'a>(
         }
     }
     let mut sheets = Sheets::new(&thin);
+    // For the error estimate; without it the results are as good.
+    let mut inside = Ok(Stresses::default());
     thin.forces(
         &u,
         &thin.below,
         &mut internal,
         control,
-        |e, shell, results| {
+        |e, shell, state, part, results| {
             sheets.add(e, shell, &results);
+            if let Ok(own) = &mut inside
+                && let Err(why) = own.add(shell, state, part)
+            {
+                inside = Err(why);
+            }
         },
     )?;
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
@@ -1271,6 +1281,7 @@ pub(crate) fn solve<'a>(
         place,
         same_material,
         thin,
+        inside: inside.ok(),
     })
 }
 

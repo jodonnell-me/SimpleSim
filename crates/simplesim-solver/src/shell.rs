@@ -184,6 +184,8 @@
 //! So a jump of Q inside one thin element, as beside a point force, is shown too flat; the size
 //! of the elements has to follow it. In thin sheets this stress is small against bending.
 
+pub(crate) mod estimate;
+
 use crate::coupling::cross;
 use crate::element2d::{TRI_EDGES, shape_2d, tri_rule_degree4};
 use crate::orthotropic::invert;

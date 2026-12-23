@@ -1322,3 +1322,109 @@ fn a_narrow_strip_that_folds_over_is_no_tip() {
     let e = mesh_shell(&p, &settings(None), None, &RunControl::default()).unwrap_err();
     assert!(e.to_string().contains("fold over itself"), "{e}");
 }
+
+/// The sizes that a pass of adaptive meshing asks for are those of the next mesh, also where the sheet
+/// is curved; and the mesh knows the angles of the sheet at its corners.
+#[test]
+fn the_sizes_of_a_pass_and_the_angles_at_corners() {
+    use simplesim_core::adaptive::SizeField;
+    use std::sync::Arc;
+
+    if !gmsh() {
+        return;
+    }
+    let run = |p: &Part, s: &MeshSettings, sizes: Option<&SizeField>| {
+        mesh_shell(p, s, sizes, &RunControl::new()).unwrap()
+    };
+    let adaptive = |size: f64| MeshSettings {
+        adaptive: Some(AdaptiveSettings::default()),
+        ..settings(Some(size))
+    };
+    let dist = |a: Point, b: Point| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+    // A tube, finer towards one end, and a plate.
+    let tube = "Circle(1) = {0,0,0, 30, 0, 2*Pi};
+Extrude {0,0,90} { Curve{1}; }";
+    let plate = "Rectangle(1) = {0,0,0, 60,90, 0};
+Rotate { {1,0,0}, {0,0,0}, Pi/2 } { Surface{1}; }";
+    for script in [tube, plate] {
+        let p = thick(part("sheet.step", script, true), 1.0);
+        let first = run(&p, &adaptive(12.0), None);
+        let wanted = |z: f64| 2.0 + 0.06 * z;
+        let field = SizeField {
+            node_size: first.nodes.iter().map(|x| wanted(x[2])).collect(),
+            mesh: Arc::new(first),
+            coarsest: 1.5,
+        };
+        let next = run(&p, &adaptive(12.0), Some(&field));
+        for band in 0..3 {
+            let (lo, hi) = (30.0 * f64::from(band), 30.0 * f64::from(band + 1));
+            let (mut sum, mut want, mut n) = (0.0, 0.0, 0.0);
+            for t in &next.shells.tris {
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    let (a, b) = (next.nodes[t[i]], next.nodes[t[j]]);
+                    let z = 0.5 * (a[2] + b[2]);
+                    if (lo..hi).contains(&z) {
+                        sum += dist(a, b);
+                        want += wanted(z);
+                        n += 1.0;
+                    }
+                }
+            }
+            println!("{lo} to {hi}: {:.2} of {:.2}", sum / n, want / n);
+            assert!((sum / want - 1.0).abs() < 0.15);
+        }
+        // Where little happens, up to 1.5 times the size of the first mesh.
+        let wide = SizeField {
+            node_size: vec![100.0; field.mesh.nodes.len()],
+            ..field.clone()
+        };
+        let coarse = run(&p, &adaptive(6.0), Some(&wide));
+        let usual = run(&p, &adaptive(6.0), None);
+        let share = coarse.shells.tris.len() as f64 / usual.shells.tris.len() as f64;
+        println!("coarser: {share:.2} of the elements");
+        assert!((0.35..0.7).contains(&share));
+    }
+
+    // An L with a rounding of 5 in its corner and a flap folded up at its end.
+    let script = "Point(1) = {0,0,0};
+Point(2) = {60,0,0};
+Point(3) = {60,30,0};
+Point(4) = {35,30,0};
+Point(5) = {35,35,0};
+Point(6) = {30,35,0};
+Point(7) = {30,60,0};
+Point(8) = {0,60,0};
+Line(1) = {1,2};
+Line(2) = {2,3};
+Line(3) = {3,4};
+Circle(4) = {4,5,6};
+Line(5) = {6,7};
+Line(6) = {7,8};
+Line(7) = {8,1};
+Curve Loop(1) = {1:7};
+Plane Surface(1) = {1};
+Extrude {0,0,20} { Curve{2}; }";
+    let p = thick(part("sheet.step", script, true), 1.0);
+    let mesh = run(&p, &adaptive(20.0), None);
+    let at = |x: Point| {
+        let n = (0..mesh.nodes.len()).find(|n| dist(mesh.nodes[*n], x) < 1e-6);
+        mesh.cad_angles.corners[&n.unwrap()]
+    };
+    for (x, want) in [
+        ([0.0, 0.0, 0.0], 90.0),
+        // Where the rounding meets its neighbours, whatever the elements look like.
+        ([35.0, 30.0, 0.0], 180.0),
+        ([30.0, 35.0, 0.0], 180.0),
+        // Both sides of the fold together.
+        ([60.0, 0.0, 0.0], 180.0),
+        ([60.0, 0.0, 20.0], 90.0),
+    ] {
+        assert!((at(x) - want).abs() < 1e-6, "{x:?}: {}", at(x));
+    }
+    assert!(
+        run(&p, &settings(Some(20.0)), None)
+            .cad_angles
+            .corners
+            .is_empty()
+    );
+}

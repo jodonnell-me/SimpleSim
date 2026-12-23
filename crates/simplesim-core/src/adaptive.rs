@@ -141,7 +141,7 @@ pub struct FootToMesh {
 }
 
 /// Elements across a beam's cross-section where it ends on a shell. With 4 to 16 of them the movement
-/// of a post on a plate changes by 1 to 3 % (docs/BENCHMARKS.md, section 16).
+/// of a post on a plate changes by 1 to 3 % (docs/BENCHMARKS.md, section 17).
 pub const ELEMENTS_ACROSS_A_FOOT: f64 = 6.0;
 
 /// The ends of beams that joints hold on shells.
@@ -274,7 +274,8 @@ pub struct AdaptivePass {
     pub max_von_mises_elsewhere: f64,
     /// Where that is (mm).
     pub max_von_mises_elsewhere_at: Point,
-    /// The estimated error at the highest stress (%), at `max_von_mises_elsewhere_at`: the
+    /// The estimated error at the highest stress (%), at `max_von_mises_elsewhere_at` (with beams,
+    /// which have no estimate: at the highest stress of the solids and shells): the
     /// Zienkiewicz–Zhu relative error √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) of the elements that touch
     /// that node only. The stress there may be wrong by about this much, relative to
     /// itself.
@@ -353,6 +354,12 @@ pub enum SharpKind {
     FixtureBorder,
     /// A fixture that holds the part along a line only.
     HeldEdge,
+    /// Shells: a corner of a face that is held, with more than half of the sheet round it free.
+    HeldCorner,
+    /// Shells: a line where sheets meet at an angle.
+    Fold,
+    /// Shells: the border of a load on some of the faces, or an edge with a load.
+    LoadBorder,
 }
 
 impl SharpKind {
@@ -362,6 +369,9 @@ impl SharpKind {
             SharpKind::InsideCorner => "a sharp inside corner",
             SharpKind::FixtureBorder => "the border of a fixture",
             SharpKind::HeldEdge => "an edge that a fixture holds",
+            SharpKind::HeldCorner => "a corner of a fixture",
+            SharpKind::Fold => "a sharp fold",
+            SharpKind::LoadBorder => "the edge of a load",
         }
     }
 }
@@ -431,9 +441,13 @@ impl SharpCorner {
             SharpKind::InsideCorner => {
                 "Add the rounding (fillet) that the real part has to get a true value."
             }
-            SharpKind::FixtureBorder | SharpKind::HeldEdge => {
+            SharpKind::FixtureBorder | SharpKind::HeldEdge | SharpKind::HeldCorner => {
                 "Read the stress a little away from the fixture."
             }
+            SharpKind::Fold => {
+                "Read the stress a little away from the fold, or draw the fold with its rounding."
+            }
+            SharpKind::LoadBorder => "Read the stress a little away from the load.",
         }
     }
 }
@@ -486,6 +500,10 @@ fn position_text(p: Point, units: DisplayUnits) -> String {
     )
 }
 
+/// What the user is told about the beams of an adaptive study.
+pub const BEAMS_LEFT_OUT: &str = "The estimated error is that of the solids and shells only. The error \
+     of the beams is not known, and their elements stay as they are.";
+
 /// What an adaptive run did: kept with the results of its last pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveOutcome {
@@ -497,8 +515,8 @@ pub struct AdaptiveOutcome {
     pub stop: AdaptiveStop,
     /// The places where the stress does not settle.
     pub sharp_corners: Vec<SharpCorner>,
-    /// The elements of the last mesh left out of the target error (indices into `tets` or
-    /// `tris`), in order.
+    /// The elements of the last mesh left out of the target error, in order: numbered as in
+    /// [`crate::error_estimate::ErrorEstimate`] (`tets` and then shells, or `tris`).
     pub left_out: Vec<usize>,
     /// The joint edges and connectors among the places left out, by name ("bolt 'M8'"),
     /// in a study with several parts or connectors.
@@ -506,6 +524,9 @@ pub struct AdaptiveOutcome {
     /// The smallest element size of the mesh settings (mm), when it held the refinement
     /// back in some areas.
     pub held_by_min_size: Option<f64>,
+    /// How many beam elements the study has: they have no estimate, count nowhere in the
+    /// errors above and are not refined.
+    pub beams_left_out: usize,
 }
 
 impl AdaptiveOutcome {
@@ -618,6 +639,9 @@ impl AdaptiveOutcome {
             }
         }
         out.extend(self.left_out_text());
+        if self.beams_left_out > 0 {
+            out.push(BEAMS_LEFT_OUT.to_string());
+        }
         out.extend(self.peak_warning());
         let already = matches!(self.stop, AdaptiveStop::NoImprovement { why } if why.is_size());
         if let Some(size) = self.held_by_min_size.filter(|_| !already) {
@@ -678,6 +702,7 @@ mod tests {
             left_out: Vec::new(),
             left_out_areas: Vec::new(),
             held_by_min_size: None,
+            beams_left_out: 0,
         }
     }
 

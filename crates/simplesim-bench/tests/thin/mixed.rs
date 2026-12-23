@@ -3,14 +3,14 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Which {
+pub(super) enum Which {
     Solid,
     Shell,
     Frame,
 }
 
 /// A block, a plate and an arm, far apart, each with its own fixture and load.
-fn study(with: &[Which]) -> Model {
+pub(super) fn study(with: &[Which]) -> Model {
     let m = Model::new();
     // In another order than that of the nodes.
     if with.contains(&Which::Shell) {

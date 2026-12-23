@@ -12,9 +12,14 @@
 //! So are, from the first pass on, the edges of joints and the areas at connectors
 //! ([`outside_the_target`]); the other elements at a tied joint count and are refined.
 //!
+//! Shells work the same way, alone and beside solids ([`crate::thin::estimate`]; the places on them
+//! are in `sheets`). The areas at their joints are left out too. Beams have no estimate and keep their
+//! elements; [`AdaptiveOutcome::beams_left_out`] says so.
+//!
 //! The solve of each pass is exactly the solve of a normal run on that mesh.
 
 pub(crate) mod sharp;
+mod sheets;
 mod sizes;
 
 use std::sync::Arc;
@@ -151,8 +156,8 @@ fn run_adaptive(
         sharp::move_marks(&now, &mut zones);
         left_out = sharp::left_out(&mesh, &zones, diagonal);
         let corners_only = left_out.clone();
-        for area in outside_the_target(&results) {
-            for &e in &area.elements {
+        for (_, elements) in outside_the_target(&results) {
+            for e in elements {
                 if let Some(out) = left_out.get_mut(e) {
                     *out = true;
                 }
@@ -162,7 +167,7 @@ fn run_adaptive(
         if !areas_left_out {
             // The mesh is too coarse to tell these areas from the rest: all of it counts
             // (an error of 0 % would be false) and becomes finer.
-            left_out = corners_only;
+            left_out = corners_only.clone();
         }
         traces.push(now);
         passes.push(numbers(
@@ -190,6 +195,23 @@ fn run_adaptive(
                 why: NoGain::ErrorStays,
             };
         }
+        // What is left out only because of a joint of a sheet may become finer.
+        let mut follows = vec![false; left_out.len()];
+        if areas_left_out {
+            let mut keeps = corners_only.clone();
+            for (area, elements) in outside_the_target(&results) {
+                let to = if shrinks(area) {
+                    &mut follows
+                } else {
+                    &mut keeps
+                };
+                elements.for_each(|e| to[e] = true);
+            }
+            (follows.iter_mut().zip(&keeps)).for_each(|(f, k)| *f &= !k);
+        }
+        let keeps: Vec<bool> = (left_out.iter().zip(&follows))
+            .map(|(out, follows)| *out && !follows)
+            .collect();
         let plan = sizes::plan(
             &mesh,
             est,
@@ -197,7 +219,8 @@ fn run_adaptive(
                 target_percent: settings.target_percent,
                 max_nodes: limit as f64,
                 min_size: mesh_settings.min_size,
-                left_out: &left_out,
+                left_out: &keeps,
+                follows: &follows,
             },
         );
         let Some(plan) = plan else {
@@ -277,7 +300,7 @@ fn run_adaptive(
     let sharp_corners = sharp::merged(sharp_corners);
     let left_out_areas = outside_the_target(&results)
         .filter(|_| areas_left_out)
-        .map(|a| a.text.clone())
+        .map(|(a, _)| a.text.clone())
         .collect();
     control.update(|p| {
         p.stage = Stage::Done;
@@ -295,16 +318,34 @@ fn run_adaptive(
             .collect(),
         left_out_areas,
         held_by_min_size,
+        beams_left_out: results.mesh.beams.elements.len(),
     }));
     Ok(results)
 }
 
 /// The areas of a study with several parts or connectors that the target error does not
 /// count: the edges of joints and the areas at connectors (docs/UI.md, 0.9.4). Tied joints
-/// themselves stay in: a finer mesh makes the stress there better.
-fn outside_the_target(results: &RunResults) -> impl Iterator<Item = &UnreliableArea> {
+/// themselves stay in: a finer mesh makes the stress there better. That is not so for joints with a
+/// sheet or beams: those are along the edge of a sheet, and the stress near them is that of the
+/// joint's model.
+fn outside_the_target(
+    results: &RunResults,
+) -> impl Iterator<Item = (&UnreliableArea, impl Iterator<Item = usize>)> {
     let areas = results.assembly.iter().flat_map(|a| &a.unreliable);
-    areas.filter(|a| !matches!(a.cause, AreaCause::TiedJoint(_)))
+    let counts = |a: &&UnreliableArea| matches!(a.cause, AreaCause::TiedJoint(_)) && !shrinks(a);
+    areas.filter(move |a| !counts(a)).map(|a| {
+        // Numbered as in the error estimate.
+        let shells = a.shells.iter().map(|e| results.mesh.shell_number(*e));
+        (a, a.elements.iter().copied().chain(shells))
+    })
+}
+
+/// Whether an area is as large as the distance over which its joint disturbs the stress, or as the
+/// elements there if those are larger: the area at a joint with a sheet. Finer elements then
+/// make it smaller, so they are not held. With held ones a coarse first mesh would keep whole layers
+/// round the joint, and what counts beside them, as coarse as they are.
+fn shrinks(area: &UnreliableArea) -> bool {
+    !area.shells.is_empty()
 }
 
 /// The mesh check of a pass: refuses a mesh above the node limit and remembers its count.
@@ -341,7 +382,8 @@ fn numbers(
     // Nodes of the left-out elements: "elsewhere" is every other node.
     let mut in_zone = vec![false; mesh.nodes.len()];
     let (mut error, mut total, mut volume_out) = (0.0, 0.0, 0.0);
-    for e in 0..mesh.element_count() {
+    // Not the beams: they have no estimate.
+    for e in 0..est.element_error_energy.len() {
         if out(e) {
             volume_out += est.element_volume[e];
             for n in all_nodes(mesh, e) {
@@ -367,6 +409,13 @@ fn numbers(
     } else {
         top
     };
+    // The error at the highest stress of what has an estimate: not a node of a beam.
+    let on_beam = |n: usize| mesh.beams.frames.iter().any(|f| f.nodes.contains(&n));
+    let peak = if on_beam(elsewhere.1) {
+        highest(&r.von_mises, |n| !in_zone[n] && !on_beam(n)).unwrap_or(elsewhere)
+    } else {
+        elsewhere
+    };
     let at = |n: usize| -> Point { mesh.nodes.get(n).copied().unwrap_or([0.0; 3]) };
     AdaptivePass {
         pass,
@@ -388,7 +437,7 @@ fn numbers(
         max_von_mises_at: at(top.1),
         max_von_mises_elsewhere: elsewhere.0,
         max_von_mises_elsewhere_at: at(elsewhere.1),
-        peak_error_percent: error_at_node(mesh, est, elsewhere.1),
+        peak_error_percent: error_at_node(mesh, est, peak.1),
         max_displacement: r.displacement_magnitude().into_iter().fold(0.0, f64::max),
         seconds,
     }
@@ -398,6 +447,8 @@ fn numbers(
 fn all_nodes(mesh: &FeMesh, e: usize) -> impl Iterator<Item = usize> + '_ {
     let mid: &[usize] = if mesh.is_2d() {
         mesh.tri_mid.get(e).map_or(&[], |m| m.as_slice())
+    } else if let Some(shell) = e.checked_sub(mesh.tets.len()) {
+        mesh.shells.tri_mid.get(shell).map_or(&[], |m| m.as_slice())
     } else {
         mesh.mid.get(e).map_or(&[], |m| m.as_slice())
     };
@@ -409,7 +460,7 @@ fn all_nodes(mesh: &FeMesh, e: usize) -> impl Iterator<Item = usize> + '_ {
 /// percentage is relative to the stress level of the whole part instead.)
 fn error_at_node(mesh: &FeMesh, est: &ErrorEstimate, node: usize) -> f64 {
     let (mut error, mut total) = (0.0, 0.0);
-    for e in 0..mesh.element_count() {
+    for e in 0..est.element_error_energy.len() {
         if all_nodes(mesh, e).any(|n| n == node) {
             error += est.element_error_energy[e];
             total += est.element_error_energy[e] + est.element_energy[e];

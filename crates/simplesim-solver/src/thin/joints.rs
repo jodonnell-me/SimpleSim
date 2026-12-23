@@ -75,7 +75,7 @@
 //!   free to bend below the section; that made posts on thin plates up to half too soft.
 //!   The mesh is made finer there (`simplesim_core::adaptive::FootToMesh`). A real section is not
 //!   rigid, and it is joined to the top of the sheet and not to its middle; docs/BENCHMARKS.md,
-//!   section 16, has the errors. The stress at the outline of a rigid thing grows with a finer mesh.
+//!   section 17, has the errors. The stress at the outline of a rigid thing grows with a finer mesh.
 
 use super::{AXES, Thin};
 use crate::coupling::cross;

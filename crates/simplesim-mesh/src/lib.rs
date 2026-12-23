@@ -32,6 +32,7 @@ mod section_size;
 mod session;
 mod sheet;
 mod sheet_joints;
+mod shell_adaptive;
 mod shell_mesh;
 mod sides;
 mod skin;

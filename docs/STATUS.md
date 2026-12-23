@@ -50,6 +50,8 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `editors/connector.rs`, `status_assembly.rs`, round-edge picking in `view3d/round_edges.rs`,
   equal holes in core `bolt_holes`. Assembly results (#348):
   `results/shown_parts.rs`, `layout/results_assembly.rs`, `simplesim-report/src/assembly.rs`.
+  CLI and MCP (#349): `simplesim-mcp/src/assembly_tools.rs` (tools, also the CLI script
+  steps), `assembly_report.rs`, core `assembly_edit.rs` (rules shared with the app).
 - #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
   `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).

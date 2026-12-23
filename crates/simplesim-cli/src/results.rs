@@ -304,7 +304,12 @@ pub(crate) fn query_text(
             );
             for (k, h) in spots.iter().enumerate() {
                 let near = match (h.face, h.edge) {
-                    (Some(f), _) => format!("face {}", f.0),
+                    (Some(f), _) => match results.mesh.cad_face(f) {
+                        (Some(part), face) => {
+                            format!("face {} of '{}'", face.0, project.part_name(part))
+                        }
+                        (None, face) => format!("face {}", face.0),
+                    },
                     (_, Some(e)) => format!("edge {}", e.0),
                     _ => "no face".into(),
                 };

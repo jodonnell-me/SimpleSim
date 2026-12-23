@@ -5,9 +5,7 @@
 use std::sync::Arc;
 
 use egui::{RichText, Ui};
-use simplesim_core::{
-    Command, FaceId, Part, PartId, Placement, Project, Quantity, Session, Study, Vec3,
-};
+use simplesim_core::{Command, FaceId, PartId, Placement, Project, Quantity, Session, Study, Vec3};
 
 use super::{Click, HelpArea, Verdict, face_label, header};
 use crate::view3d::{PartDisplay, PartState};
@@ -43,22 +41,6 @@ fn number(v: f64) -> String {
     format!("{}", (v * 1e6).round() / 1e6 + 0.0)
 }
 
-fn middle_of(part: &Part) -> Vec3 {
-    let faces = part.file_faces();
-    let area: f64 = faces.iter().map(|f| f.area).sum();
-    if area <= 0.0 {
-        return Vec3::default();
-    }
-    let mean = |k: usize| {
-        faces
-            .iter()
-            .map(|f| f.centroid.to_array()[k] * f.area)
-            .sum::<f64>()
-            / area
-    };
-    Vec3::new(mean(0), mean(1), mean(2))
-}
-
 impl MovePartEditor {
     /// A new editor on `part`, showing where it is now. `None` if the part is gone.
     pub fn new(project: &Project, part: PartId) -> Option<Self> {
@@ -73,7 +55,7 @@ impl MovePartEditor {
             same_way: false,
             gap: "0".into(),
             problem: None,
-            middle: middle_of(p),
+            middle: p.file_middle(),
             preview: None,
         };
         e.show_place(project, p.placement.unwrap_or_default());

@@ -711,3 +711,35 @@ fn report_text(w: &Window) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// An edit that does not come from the window's own buttons (an AI suggestion applied, any
+/// command) gets its joints found too, in the same undo step.
+#[test]
+fn joints_are_found_after_an_edit_from_anywhere() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = bolted();
+    let study = w.app.doc.active_study().unwrap().id;
+    assert_eq!(joint_kinds(&w).len(), 1);
+    let cover = w.part("Cover");
+    w.app
+        .doc
+        .apply(simplesim_core::Command::SetPartPlacement {
+            part: cover,
+            placement: Some(simplesim_core::Placement::moved(simplesim_core::Vec3::new(
+                0.0, 0.0, 5.0,
+            ))),
+        })
+        .unwrap();
+    w.ready();
+    assert!(joint_kinds(&w).is_empty(), "moved away");
+    assert!(simplesim_core::assembly::joints_current(
+        w.app.doc.project(),
+        study
+    ));
+    w.app.doc.undo();
+    w.ready();
+    assert_eq!(joint_kinds(&w).len(), 1, "one undo takes both back");
+}

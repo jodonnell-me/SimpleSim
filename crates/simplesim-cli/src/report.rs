@@ -6,9 +6,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use simplesim_core::file;
-
-use crate::{CliError, file_error, output_error, split_flags};
+use crate::{CliError, output_error, split_flags};
 
 /// Runs the `report` command.
 pub(crate) fn cmd_report(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
@@ -19,7 +17,7 @@ pub(crate) fn cmd_report(args: &[String], out: &mut impl Write) -> Result<(), Cl
                 .into(),
         ));
     };
-    let project = file::open(Path::new(path)).map_err(file_error)?;
+    let project = crate::open_for_run(path)?;
     let study = match &values[0] {
         Some(name) => project
             .studies

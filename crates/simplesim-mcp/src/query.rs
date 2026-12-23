@@ -377,11 +377,14 @@ fn tool_hot_spots(state: &dyn Reader, args: &Value) -> ToolResult {
     let rows: Vec<Value> = spots
         .iter()
         .map(|h| {
+            // With several parts the mesh numbers faces across all of them.
+            let cad = h.face.map(|f| results.mesh.cad_face(f));
             json!({
                 "value": field_value(units, field, h.value),
                 "point": shown_vec(units, Quantity::Length, h.point),
                 "node": h.node,
-                "face": h.face.map(|f| f.0),
+                "face": cad.map(|(_, f)| f.0),
+                "part": cad.and_then(|(p, _)| p).map(|p| state.project().part_name(p)),
                 "edge": h.edge.map(|e| e.0),
                 "distance_to_boundary": shown(units, Quantity::Length, h.distance_to_boundary),
             })

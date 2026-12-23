@@ -9,6 +9,8 @@
 //! Use [`serve`] to run a whole session, or [`Server::handle_line`] to drive one message
 //! at a time (the tests do this).
 
+pub mod assembly_report;
+pub mod assembly_tools;
 mod base64;
 pub mod design_run;
 mod format7;

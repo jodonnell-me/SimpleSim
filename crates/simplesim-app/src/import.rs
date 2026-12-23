@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+use simplesim_core::assembly_edit::add_parts_to_study;
 use simplesim_core::{Command, CommandError, Dimension, Face, PartEdge, PartId, StepFile, StudyId};
 use simplesim_mesh::{CadBody, MeshError};
 
@@ -143,7 +144,7 @@ pub fn add_part_with_edges(
         let part = PartId(created.created[0]);
         match active {
             Some(study) => {
-                point_at(g, study, &[part])?;
+                add_parts_to_study(g, study, &[part])?;
                 Ok((part, None))
             }
             None => {
@@ -173,30 +174,6 @@ fn free_part_name(doc: &Document, name: &str) -> String {
         n += 1;
     }
     out
-}
-
-/// Gives the new `parts` to `study`: beside its parts in a 3D study that has some,
-/// otherwise as its part.
-fn point_at(
-    g: &mut simplesim_core::Group,
-    study: StudyId,
-    parts: &[PartId],
-) -> Result<(), CommandError> {
-    let Some(s) = g.project().study(study) else {
-        return Ok(());
-    };
-    let beside = !s.dimension.is_2d() && s.part.is_some();
-    if beside || parts.len() > 1 {
-        let mut all = s.parts();
-        all.extend_from_slice(parts);
-        g.apply(Command::SetStudyParts { study, parts: all })?;
-    } else {
-        g.apply(Command::SetStudyPart {
-            study,
-            part: parts.first().copied(),
-        })?;
-    }
-    Ok(())
 }
 
 /// Why several bodies cannot go into a 2D study.
@@ -247,7 +224,7 @@ pub fn add_bodies(
                     (id, Some(id))
                 }
             };
-            point_at(g, study, &parts)?;
+            add_parts_to_study(g, study, &parts)?;
             Ok((parts, made))
         })
         .map_err(|e| e.to_string())?;

@@ -187,12 +187,7 @@ pub(crate) fn spin_axis(
     let spec = present(args, "spin_axis").ok_or_else(|| {
         "A centrifugal load needs \"spin_axis\": {\"face\": n}, {\"edge\": n}, {\"global\": \"z\"} or {\"coordinate_system\": id}.".to_string()
     })?;
-    let part = || {
-        project
-            .study(study)
-            .and_then(|s| s.part)
-            .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())
-    };
+    let part = || crate::assembly_tools::study_part(project, study, spec);
     let number = |v: &Value, key: &str| {
         v.as_u64()
             .and_then(|n| u32::try_from(n).ok())
@@ -257,10 +252,7 @@ pub(crate) fn coordinate_system_command(
     let definition =
         if let (Some(face), Some(edge)) = (present(args, "face"), present(args, "edge")) {
             let study = study_id(project, args)?;
-            let part = project
-                .study(study)
-                .and_then(|s| s.part)
-                .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+            let part = crate::assembly_tools::study_part(project, study, args)?;
             let n = |v: &Value, k: &str| {
                 v.as_u64()
                     .and_then(|n| u32::try_from(n).ok())

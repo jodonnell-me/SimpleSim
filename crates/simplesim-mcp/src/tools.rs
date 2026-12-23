@@ -3,6 +3,7 @@
 
 use crate::units::{quantity, shown, shown_vec, vector};
 use serde_json::{Value, json};
+use simplesim_core::assembly_edit::project_material;
 use simplesim_core::cells::{cell_summary, shared_with};
 use simplesim_core::file;
 use simplesim_core::materials::builtin_materials;
@@ -54,7 +55,7 @@ impl State {
         &self.session
     }
 
-    fn replace_project(&mut self, project: Project, path: Option<PathBuf>) {
+    pub(crate) fn replace_project(&mut self, project: Project, path: Option<PathBuf>) {
         self.session = Session::new(project);
         self.path = path;
         self.results.clear();
@@ -190,8 +191,10 @@ fn target_properties() -> Value {
         "study": study_schema(),
         "name": {"type": "string", "description": "A name for the work tree (optional)."},
         "faces": {"type": "array", "items": {"type": "integer"},
-            "description": "Face numbers of the study's part (see project_info)."},
+            "description": "Face numbers of one part of the study (see project_info)."},
         "face_group": {"type": "integer", "description": "A face group id, instead of faces."},
+        "part": {"description": "The part the face or edge numbers are on (name or id). Needed when the study has several parts.",
+            "oneOf": [{"type": "integer"}, {"type": "string"}]},
     })
 }
 
@@ -350,7 +353,9 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "stacked": axis.clone(),
                 "edge_direction": {"type": "object", "description": "Source edge: the edge direction, x, y, z (no unit).",
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}},
-                "face": {"type": "integer", "description": "Source face: a flat face number of the study's part."},
+                "face": {"type": "integer", "description": "Source face: a flat face number of the part."},
+                "part": {"description": "Several parts: the part that gets these directions (and that the face is on).",
+                    "oneOf": [{"type": "integer"}, {"type": "string"}]},
                 "normal_is": {"type": "string", "enum": ["direction1", "direction3"],
                     "description": "Source face: which direction the face normal gives (default direction3, layers stacked along the normal)."},
                 "other": axis,
@@ -421,6 +426,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     ];
     defs.push(crate::report_tool::definition());
     defs.extend(crate::format7::definitions());
+    defs.extend(crate::assembly_tools::definitions());
     defs.extend(crate::query::definitions());
     defs.extend(crate::splits_tools::definitions());
     defs
@@ -432,9 +438,27 @@ fn merge(into: &mut Value, more: Value) {
     }
 }
 
-/// Runs one tool. `args` is a JSON object.
+/// Runs one tool. `args` is a JSON object. After a change the automatic joints are found
+/// again, as in the window.
 pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
+    let (mut text, mut data) = dispatch(state, name, args)?;
+    let problems = crate::assembly_tools::refresh_joints(&mut state.session);
+    if !problems.is_empty() {
+        for p in &problems {
+            text.push(' ');
+            text.push_str(p);
+        }
+        data["joint_problems"] = json!(problems);
+    }
+    Ok((text, data))
+}
+
+fn dispatch(state: &mut State, name: &str, args: &Value) -> ToolResult {
     match name {
+        "list_bodies" => crate::assembly_tools::list_bodies(state.project(), args, Path::new("")),
+        other if crate::assembly_tools::is_tool(other) => {
+            crate::assembly_tools::run(&mut state.session, other, args, Path::new(""))
+        }
         "project_new" => project_new(state, args),
         "project_open" => project_open(state, args),
         "project_save" => project_save(state, args),
@@ -569,10 +593,7 @@ fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target
             group: FaceGroupId(id),
         });
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = crate::assembly_tools::study_part(project, study, args)?;
     let list = present(args, "faces")
         .and_then(Value::as_array)
         .ok_or_else(|| "Say which faces with \"faces\" (see project_info).".to_string())?;
@@ -604,10 +625,7 @@ fn edge_target(
             "Give either \"edges\" or faces, not both. Add a second fixture for the other.".into(),
         );
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = crate::assembly_tools::study_part(project, study, args)?;
     let edges = list
         .as_array()
         .ok_or_else(|| "\"edges\" must be a list of whole edge numbers.".to_string())?
@@ -698,11 +716,20 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                         "start": shown_vec(u, Quantity::Length, e.start.to_array()),
                         "end": shown_vec(u, Quantity::Length, e.end.to_array()),
                         "midpoint": shown_vec(u, Quantity::Length, e.midpoint.to_array()),
+                        "circle": e.circle.map(|c| json!({
+                            "centre": shown_vec(u, Quantity::Length, c.centre.to_array()),
+                            "radius": shown(u, Quantity::Length, c.radius)})),
                     })
                 })
                 .collect();
             json!({"id": part.id.0, "name": part.name, "file": part.step.file_name,
-                "faces": faces, "edges": edges})
+                "faces": faces, "edges": edges,
+                "body": part.body.as_ref().map(|b| b.index),
+                "placement": part.placement.as_ref().map(|_| {
+                    let (moved, turned) = part.typed_place();
+                    json!({"moved": shown_vec(u, Quantity::Length, moved.to_array()),
+                        "turned": {"x": turned[0], "y": turned[1], "z": turned[2]}})
+                })})
         })
         .collect();
     let studies: Vec<Value> = p
@@ -787,7 +814,7 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 )
             })
             .collect();
-            json!({
+            let mut info = json!({
                 "id": s.id.0, "name": s.name,
                 "cell_info": cell_info,
                 "dimension": dimension_name(&s.dimension),
@@ -803,7 +830,14 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                     "material": s.material_cell.0, "mesh": s.mesh_cell.0,
                     "fixture": s.fixture_cell.0, "load": s.load_cell.0,
                 },
-            })
+            });
+            if let (Some(a), Value::Object(b)) = (
+                info.as_object_mut(),
+                crate::assembly_report::study_data(p, s),
+            ) {
+                a.extend(b);
+            }
+            info
         })
         .collect();
     let named = |items: Vec<(u64, &str)>| -> Vec<Value> {
@@ -1515,19 +1549,12 @@ fn set_material(state: &mut State, args: &Value) -> ToolResult {
     state
         .session
         .apply_group(label.clone(), |group| {
-            let id = group
-                .apply(Command::AddMaterial { material })?
-                .created
-                .first()
-                .copied()
-                .ok_or_else(|| {
-                    simplesim_core::CommandError::Rejected("The material was not added.".into())
-                })?;
+            let (id, _) = project_material(group, &material)?;
             group.apply(Command::SetStudyMaterial {
                 study,
-                material: Some(MaterialId(id)),
+                material: Some(id),
             })?;
-            Ok(id)
+            Ok(id.0)
         })
         .map(|id| (format!("Done: {label}."), json!({"material": id})))
         .map_err(command_error)
@@ -1535,7 +1562,7 @@ fn set_material(state: &mut State, args: &Value) -> ToolResult {
 
 /// Finds a built-in material by name: an exact match (any letter case), else the one
 /// material whose name contains the text. Several matches is an error listing them.
-fn find_builtin(name: &str) -> Result<Material, String> {
+pub(crate) fn find_builtin(name: &str) -> Result<Material, String> {
     let library = builtin_materials();
     let wanted = name.trim().to_lowercase();
     if let Some((_, m)) = library
@@ -1568,7 +1595,7 @@ fn find_builtin(name: &str) -> Result<Material, String> {
     }
 }
 
-fn custom_material(v: &Value) -> Result<Material, String> {
+pub(crate) fn custom_material(v: &Value) -> Result<Material, String> {
     let obj = v
         .as_object()
         .ok_or_else(|| "\"custom\" must be an object.".to_string())?;
@@ -1680,7 +1707,12 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
         .study(study)
         .ok_or_else(|| format!("There is no study with id {}.", study.0))?;
     let cell = s.material_cell;
-    let part = s.part;
+    // The part a face or an edge is on, and, with "part", the part that gets the
+    // directions of its own.
+    let own_part = present(args, "part")
+        .map(|_| crate::assembly_tools::study_part(project, study, args))
+        .transpose()?;
+    let part = own_part.or(s.part);
     let orientation = match required_str(args, "source")? {
         "part_axes" => OrientationSource::PartAxes {
             direction1: part_axis(args, "direction1", PartAxis::X)?,
@@ -1707,8 +1739,7 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
             }
         }
         "face" => {
-            let part =
-                part.ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+            let part = crate::assembly_tools::study_part(project, study, args)?;
             let face = present(args, "face")
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
@@ -1739,25 +1770,39 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
             ));
         }
     };
-    Ok(Command::SetMaterialOrientation { cell, orientation })
+    Ok(match own_part {
+        Some(part) => {
+            let (material, _) = project
+                .part_material(s, part)
+                .ok_or_else(|| "Choose a material for the part or the study first.".to_string())?;
+            Command::SetPartMaterial {
+                study,
+                part,
+                material: Some(material.id),
+                orientation: Some(orientation),
+            }
+        }
+        None => Command::SetMaterialOrientation { cell, orientation },
+    })
 }
 
 fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
     let command = orientation_command(state.project(), args)?;
-    let Command::SetMaterialOrientation { cell, .. } = &command else {
-        return Err("Something went wrong inside SimpleSim while doing that.".into());
-    };
-    let cell = *cell;
     let (message, mut data) = applied(state, command)?;
-    if let Some(c) = state.project().material_cell(cell)
+    let project = state.project();
+    let study = study_id(project, args)?;
+    // As they point now, on the given part (or the study's first).
+    let part = match present(args, "part") {
+        Some(v) => Some(crate::assembly_tools::part_named(project, v)?),
+        None => project.study(study).and_then(|s| s.part),
+    };
+    let now = project
+        .study(study)
+        .zip(part)
+        .and_then(|(s, id)| project.part_directions(s, id));
+    if let Some(o) = now
         && let Some(obj) = data.as_object_mut()
     {
-        // As they point now, on the study's (first) part.
-        let part = study_id(state.project(), args)
-            .ok()
-            .and_then(|id| state.project().study(id)?.part)
-            .and_then(|id| state.project().part(id));
-        let o = part.map_or_else(|| c.orientation.clone(), |p| c.orientation.on(p));
         let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
         obj.insert(
             "directions".into(),
@@ -2073,8 +2118,11 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
             "passes": passes,
         })
     });
+    let assembly =
+        (r.assembly.as_deref()).map(|a| crate::assembly_report::results_data(project, a));
     json!({
         "study": {"id": study.0, "name": name},
+        "assembly": assembly,
         "adaptive": adaptive,
         "mesh": {
             "element": mesh.element_name(),

@@ -31,6 +31,13 @@ All notable user-visible changes. Newest first.
   connectors, the check of pins and bolts with its formula, where the stress is not reliable and
   every note. The PDF report gets the same sections for an assembly; a report of one part is as
   before. "Refine the mesh here" and clicks on a fixture work on every part.
+- **Assemblies from the command line and from AI tools (#349).** Importing chosen bodies,
+  the parts of a study, typed and face-to-face placement, a material per part, the gap limit,
+  joints, all four connectors, replacing a CAD file with a chosen body mapping, and the
+  results per part, joint and connector. Face numbers need the part when a study has several.
+  The joints are found again after every change. A material with the same name and values as
+  one in the project is used again instead of being added twice. A command-line project or
+  tool import into a study that has a part now adds the new part beside it, as the app does.
 - **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.

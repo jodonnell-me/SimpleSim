@@ -19,8 +19,8 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use simplesim_core::run::RunResults;
 use simplesim_core::{
-    Assistant, Command, MaterialId, Project, QuestionId, Session, StudyId, SuggestedChange,
-    SuggestionId, ago_text,
+    Assistant, Command, Project, QuestionId, Session, StudyId, SuggestedChange, SuggestionId,
+    ago_text,
 };
 
 use crate::VERSION;
@@ -228,7 +228,11 @@ pub fn definitions() -> Vec<Value> {
         &[],
     ));
     defs.push(find("list_splits"));
-    for name in SUGGEST_TOOLS.iter().chain(&crate::splits_tools::CHANGING) {
+    for name in SUGGEST_TOOLS
+        .iter()
+        .chain(&crate::splits_tools::CHANGING)
+        .chain(&crate::assembly_tools::CHANGING)
+    {
         defs.push(suggest_definition(find(name)));
     }
     defs.push(tool(
@@ -395,14 +399,13 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
             MaterialChoice::New { study, material } => {
                 // Ids come from `next_id` while commands are applied, so the new material
                 // gets this id (Apply refuses the suggestion if it would not).
-                let id = MaterialId(project.next_id);
-                SuggestedChange::Commands(vec![
-                    Command::AddMaterial { material },
-                    Command::SetStudyMaterial {
-                        study,
-                        material: Some(id),
-                    },
-                ])
+                let plan = simplesim_core::assembly_edit::material_plan(project, &material);
+                let mut commands: Vec<Command> = plan.add.into_iter().collect();
+                commands.push(Command::SetStudyMaterial {
+                    study,
+                    material: Some(plan.id),
+                });
+                SuggestedChange::Commands(commands)
             }
         },
         "update_material" => one(tools::update_material_command(project, args)?),
@@ -423,6 +426,9 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
         "run_design_study" => SuggestedChange::RunDesign {
             design: crate::design_run::find_design_study(project, args)?,
         },
+        other if crate::assembly_tools::CHANGING.contains(&other) => {
+            SuggestedChange::Commands(crate::assembly_tools::commands(project, other, args)?)
+        }
         other if crate::splits_tools::CHANGING.contains(&other) => {
             one(crate::splits_tools::command(project, other, args)?)
         }

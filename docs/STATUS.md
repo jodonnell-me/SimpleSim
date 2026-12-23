@@ -47,6 +47,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
   `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
 - #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
+- Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
+  part's own face or edge. MCP tools that take face or edge numbers refuse a study with several
+  parts until they have a `part` argument (#349).
 - #344 done (engine branch): adaptive meshing with several parts; refusals in
   `assembly::run_problems` and `design_run::run_design`.
 - #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a

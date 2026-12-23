@@ -304,7 +304,12 @@ pub(crate) fn query_text(
             );
             for (k, h) in spots.iter().enumerate() {
                 let near = match (h.face, h.edge) {
-                    (Some(f), _) => format!("face {}", f.0),
+                    (Some(f), _) => {
+                        let assembly = results.assembly.as_ref();
+                        let part = h.part.and_then(|id| assembly?.part(id));
+                        let of = part.map(|p| format!(" of '{}'", p.name));
+                        format!("face {}{}", f.0, of.unwrap_or_default())
+                    }
                     (_, Some(e)) => format!("edge {}", e.0),
                     _ => "no face".into(),
                 };

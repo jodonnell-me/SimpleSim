@@ -512,3 +512,40 @@ fn parts_with_a_small_gap_are_tied() {
     let note = a.notes.iter().find(|n| n.contains("(gap 0.005 mm)"));
     assert!(note.is_some(), "{:?}", a.notes);
 }
+
+/// Face numbers repeat from part to part. What the results say about a place names the part
+/// and the part's own face: hot spots, and where to refine.
+#[test]
+fn places_in_the_results_are_faces_of_their_own_part() {
+    if !gmsh() {
+        return;
+    }
+    let mut m = pulled(JointKind::Bonded);
+    m.force(m.plane(1, 0, 40.0), [0.0, 50.0, 0.0]);
+    m.mesh(5.0, ElementOrder::Linear);
+    let r = m.run();
+    let part = |id: Option<PartId>| m.p.part(id.unwrap()).unwrap();
+    let u: Vec<f64> = r.displacement.iter().map(|u| u[0]).collect();
+    let extreme = simplesim_core::hot_spots::Extreme::Largest;
+    let spots = simplesim_core::hot_spots::hot_spots(&r.mesh, &u, 40, Some(4.0), extreme).unwrap();
+    assert_eq!(spots[0].part, Some(m.p.parts[1].id));
+    for s in &spots {
+        assert_eq!(s.part, r.mesh.part_of_node(s.node));
+        let face = part(s.part).find_face(s.face.unwrap()).unwrap();
+        // All faces are flat: the node is as far from the plane as the spot says.
+        let (n, c) = (face.normal.unwrap().to_array(), face.centroid.to_array());
+        let d = sub(s.point, c);
+        let off = (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]).abs();
+        assert!((off - s.distance_to_boundary).abs() < 1e-9, "{s:?}");
+    }
+    let hint = r
+        .error_estimate
+        .unwrap()
+        .refine_hint(&r.mesh, r.mesh.tets.len(), 0.1);
+    for p in &m.p.parts {
+        assert!(hint.faces.iter().any(|(id, _)| *id == Some(p.id)));
+    }
+    for (id, face) in &hint.faces {
+        assert!(part(*id).find_face(*face).is_some(), "{id:?} {face:?}");
+    }
+}

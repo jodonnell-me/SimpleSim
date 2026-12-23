@@ -155,6 +155,7 @@ fn spot_of(row: &Row, lowest: bool, part_size: f64) -> Spot {
         value_text: row.value.clone(),
         lowest,
         point: row.spot.point,
+        part: row.spot.part,
         face: row.spot.face,
         edge: row.spot.edge,
         on_boundary: row.spot.distance_to_boundary <= 0.01 * part_size,

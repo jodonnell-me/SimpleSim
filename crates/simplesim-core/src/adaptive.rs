@@ -278,9 +278,8 @@ pub struct SharpCorner {
     /// Elements within this distance (mm) are left out of the target error and not refined
     /// (0 when nothing is left out).
     pub radius: f64,
-    /// 3D: the CAD edges it lies on (as keys of the mesh, see
-    /// [`crate::run::PartKeys`]; with one part these are the part's own ids).
-    pub part_edges: Vec<PartEdgeId>,
+    /// 3D: the CAD edges it lies on, with the part each belongs to for a study with several.
+    pub part_edges: Vec<(Option<PartId>, PartEdgeId)>,
     /// 2D: the edges that meet there.
     pub edges: Vec<EdgeId>,
 }

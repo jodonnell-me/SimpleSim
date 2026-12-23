@@ -140,6 +140,7 @@ fn run_adaptive(
         let now = sharp::trace(&mesh, &held, &results.von_mises, est, &h);
         let highest = results.von_mises.iter().copied().fold(0.0, f64::max);
         sharp::find(
+            &mesh,
             &now,
             &traces,
             &mut zones,
@@ -266,6 +267,7 @@ fn run_adaptive(
         && last.peak_error_percent > settings.target_percent
     {
         sharp_corners.extend(sharp::by_shape(
+            &results.mesh,
             now,
             before,
             &zones,

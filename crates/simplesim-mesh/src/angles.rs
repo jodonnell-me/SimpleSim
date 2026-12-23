@@ -32,7 +32,7 @@ pub(crate) const UNREAD_NOTE: &str = "The exact shape could not be read at some 
 /// say which side the material is on.
 const PARALLEL: f64 = 1e-3;
 
-fn degrees_between(a: V, b: V) -> f64 {
+pub(crate) fn degrees_between(a: V, b: V) -> f64 {
     norm(cross(a, b)).atan2(dot(a, b)).to_degrees()
 }
 

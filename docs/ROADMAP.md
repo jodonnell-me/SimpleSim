@@ -188,6 +188,7 @@ Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
 Left out of 0.9.6 by the owner (2026-12-23): automatic middle surface, beam from a long solid, standard
 steel profiles, typed section values, beams joined to solids, beam diagrams in the 3D view, table of
 beams ·
+Held warping of twisted open beam sections in the calculation (0.9.6 only warns; owner, 2026-12-23) ·
 Welds as a connector · assemblies in 2D studies, with split lines and in design studies (left out of
 0.9.4 by the owner, 2026-12-22) ·
 Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·

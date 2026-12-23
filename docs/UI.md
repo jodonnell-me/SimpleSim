@@ -1009,6 +1009,10 @@ section wins.
 - **Below about 3 times:** the run stops and tells the user to use a solid.
 - Both limits are checked against solid models before they are fixed. If the check gives other values,
   the owner decides.
+- **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
+  warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
+  number**: they name the beam and give an estimate of the extra stress ("up to 10 MPa more at the held
+  end"). The full calculation can come in a later release.
 
 ### 5. Results
 - **Shell stress:** the plot opens with the **higher value of the two sides** at each point. A list

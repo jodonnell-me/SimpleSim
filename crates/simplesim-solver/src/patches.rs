@@ -13,10 +13,15 @@
 //! be pushed square to itself: t = n (n · (a + z b)), with n the direction away from the axis
 //! and z the place along it, for the forces across the pin and the turns about them; the pull
 //! along the pin and the torque about it are even forces along the wall.
+//!
+//! On a **sheet** the same fields act on the outside of the sheet, or on the wall of its hole over
+//! the real thickness ([`crate::thin`], `holes`). The nodes are in the middle of the sheet, so they
+//! get moments too.
 
 use crate::SolveError;
 use crate::coupling::cross;
 use crate::loads::{EdgeMap, tri_nodes, tri_rule, tri_shape};
+use crate::shell::Motion;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::Point;
 use std::collections::BTreeMap;
@@ -64,24 +69,23 @@ pub(crate) struct Patch {
     pub area: f64,
 }
 
-fn spots(
+/// The places of the integration over a triangle with these nodes (3 or 6), or over the part of it
+/// within a distance from a line (a point of it, its direction, the distance): the place in the
+/// triangle, the point and its area.
+pub(crate) fn spots(
     nodes: &[Point],
-    tri: &[usize; 3],
-    edges: Option<&EdgeMap>,
     ring: Option<(Point, Point, f64)>,
-    out: &mut Vec<Spot>,
-) -> Result<(), SolveError> {
-    let ids = tri_nodes(tri, edges)?;
-    let nn = ids.len();
+) -> Vec<([f64; 3], Point, f64)> {
+    let mut out = Vec::new();
     let at = |l: &[f64; 3]| {
-        let (n, d) = tri_shape(nn, l);
+        let (n, d) = tri_shape(nodes.len(), l);
         let (mut x, mut s, mut t) = ([0.0; 3], [0.0; 3], [0.0; 3]);
-        for (i, id) in ids.iter().enumerate() {
-            x = add_scaled(x, n[i], nodes[*id]);
-            s = add_scaled(s, d[i][0], nodes[*id]);
-            t = add_scaled(t, d[i][1], nodes[*id]);
+        for (i, node) in nodes.iter().enumerate() {
+            x = add_scaled(x, n[i], *node);
+            s = add_scaled(s, d[i][0], *node);
+            t = add_scaled(t, d[i][1], *node);
         }
-        (n, x, norm(cross(s, t)))
+        (x, norm(cross(s, t)))
     };
     let from_axis = |x: Point, (o, d, _): (Point, Point, f64)| norm(cross(sub(x, o), d));
     // Pieces of the reference triangle, halved until they are inside or outside the ring.
@@ -89,7 +93,7 @@ fn spots(
     while let Some((p, depth)) = pieces.pop() {
         if let Some(ring) = ring {
             let r = ring.2;
-            let x = p.map(|l| at(&l).1);
+            let x = p.map(|l| at(&l).0);
             let size = (0..3)
                 .map(|i| norm(sub(x[(i + 1) % 3], x[i])))
                 .fold(0.0, f64::max);
@@ -98,7 +102,7 @@ fn spots(
             let all_in = far.iter().all(|f| *f <= r);
             if !all_in {
                 let middle: [f64; 3] = std::array::from_fn(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
-                let m = from_axis(at(&middle).1, ring);
+                let m = from_axis(at(&middle).0, ring);
                 if m > r + size {
                     continue;
                 }
@@ -126,16 +130,129 @@ fn spots(
         for (l, w) in tri_rule() {
             let l: [f64; 3] =
                 std::array::from_fn(|k| l[0] * p[0][k] + l[1] * p[1][k] + l[2] * p[2][k]);
-            let (shape, x, jacobian) = at(&l);
-            out.push(Spot {
-                x,
-                area: w * share * jacobian,
-                nodes: ids.clone(),
-                shape,
-            });
+            let (x, jacobian) = at(&l);
+            out.push((l, x, w * share * jacobian));
         }
     }
-    Ok(())
+    out
+}
+
+/// A place of a loaded area on a sheet.
+pub(crate) struct SheetSpot {
+    /// Where the force acts: on the outside of the sheet, or on the wall of its hole.
+    pub x: Point,
+    pub area: f64,
+    /// The element, and the place in it below or beside `x`.
+    pub element: usize,
+    pub at: [f64; 2],
+}
+
+/// A place with a share of the area.
+trait Place {
+    fn place(&self) -> (Point, f64);
+}
+
+impl Place for Spot {
+    fn place(&self) -> (Point, f64) {
+        (self.x, self.area)
+    }
+}
+
+impl Place for SheetSpot {
+    fn place(&self) -> (Point, f64) {
+        (self.x, self.area)
+    }
+}
+
+/// The forces per area of the six unit forces and moments (module notes).
+struct Spread {
+    area: f64,
+    size: f64,
+    point: Point,
+    axes: Axes,
+    shape: Shape,
+    /// Which fields give each of them, by rows.
+    c: Vec<f64>,
+}
+
+impl Spread {
+    /// `None` when the area cannot carry every force and moment.
+    fn new(list: &[impl Place], point: Point, axes: &Axes, shape: Shape) -> Option<Self> {
+        let area: f64 = list.iter().map(|s| s.place().1).sum();
+        if area.is_nan() || area <= 0.0 {
+            return None;
+        }
+        // Lengths are measured in the size of the area.
+        let size = (list.iter().map(Place::place))
+            .map(|(x, area)| area * dot(sub(x, point), sub(x, point)))
+            .sum::<f64>();
+        let size = (size / area).sqrt();
+        if size.is_nan() || size <= 0.0 {
+            return None;
+        }
+        let mut out = Self {
+            area,
+            size,
+            point,
+            axes: *axes,
+            shape,
+            c: vec![0.0; 36],
+        };
+        // R: the six resultants of the six fields (moments over `size`).
+        let mut r = [[0.0; 6]; 6];
+        for (x, own) in list.iter().map(Place::place) {
+            let arm = sub(x, point).map(|v| v / size);
+            for (j, t) in out.fields(x).into_iter().enumerate() {
+                let m = cross(arm, t);
+                for k in 0..3 {
+                    r[k][j] += own / area * dot(axes[k], t);
+                    r[3 + k][j] += own / area * dot(axes[k], m);
+                }
+            }
+        }
+        let mut matrix: Vec<f64> = r.as_flattened().to_vec();
+        (0..6).for_each(|i| out.c[7 * i] = 1.0);
+        crate::connectors::small_solve(&mut matrix, 6, &mut out.c, 6)?;
+        (!out.c.iter().any(|v| v.abs() > 1e6)).then_some(out)
+    }
+
+    /// The six fields at a place.
+    fn fields(&self, x: Point) -> [Point; 6] {
+        let (axes, d) = (&self.axes, self.axes[2]);
+        let r = sub(x, self.point).map(|v| v / self.size);
+        let turn = |k: usize| cross(axes[k], r);
+        match self.shape {
+            Shape::Wall => {
+                let z = dot(r, d);
+                let n = unit(add_scaled(r, -z, d)).unwrap_or([0.0; 3]);
+                let push = |k: usize, s: f64| n.map(|v| v * s * dot(n, axes[k]));
+                // A turn about axis 0 moves the wall along −axis 1 with z, about axis 1
+                // along +axis 0.
+                [
+                    push(0, 1.0),
+                    push(1, 1.0),
+                    d,
+                    push(1, -z),
+                    push(0, z),
+                    turn(2),
+                ]
+            }
+            _ => [axes[0], axes[1], axes[2], turn(0), turn(1), turn(2)],
+        }
+    }
+
+    /// The forces per area at a place: Σ_j c_ji t_j / area (a moment: per `size`).
+    fn at(&self, x: Point) -> [Point; 6] {
+        let f = self.fields(x);
+        std::array::from_fn(|i| {
+            let unit = if i < 3 {
+                self.area
+            } else {
+                self.area * self.size
+            };
+            std::array::from_fn(|k| (0..6).map(|j| self.c[6 * j + i] * f[j][k]).sum::<f64>() / unit)
+        })
+    }
 }
 
 /// The share of a flat ring about `middle`, square to `axes[2]`, from radius `inner` to
@@ -200,71 +317,24 @@ impl Patch {
         };
         let mut list = Vec::new();
         for t in tris {
-            spots(nodes, t, edges, ring, &mut list)?;
-        }
-        let area: f64 = list.iter().map(|s| s.area).sum();
-        if area.is_nan() || area <= 0.0 {
-            return Ok(None);
-        }
-        // Lengths are measured in the size of the area.
-        let size = (list.iter())
-            .map(|s| s.area * dot(sub(s.x, point), sub(s.x, point)))
-            .sum::<f64>();
-        let size = (size / area).sqrt();
-        if size.is_nan() || size <= 0.0 {
-            return Ok(None);
-        }
-        let d = axes[2];
-        let fields = |x: Point| -> [Point; 6] {
-            let r = sub(x, point).map(|v| v / size);
-            let turn = |k: usize| cross(axes[k], r);
-            match shape {
-                Shape::Wall => {
-                    let z = dot(r, d);
-                    let n = unit(add_scaled(r, -z, d)).unwrap_or([0.0; 3]);
-                    let push = |k: usize, s: f64| n.map(|v| v * s * dot(n, axes[k]));
-                    // A turn about axis 0 moves the wall along −axis 1 with z, about axis 1
-                    // along +axis 0.
-                    [
-                        push(0, 1.0),
-                        push(1, 1.0),
-                        d,
-                        push(1, -z),
-                        push(0, z),
-                        turn(2),
-                    ]
-                }
-                _ => [axes[0], axes[1], axes[2], turn(0), turn(1), turn(2)],
+            let ids = tri_nodes(t, edges)?;
+            let own: Vec<Point> = ids.iter().map(|n| nodes[*n]).collect();
+            for (l, x, area) in spots(&own, ring) {
+                let (shape, _) = tri_shape(ids.len(), &l);
+                list.push(Spot {
+                    x,
+                    area,
+                    nodes: ids.clone(),
+                    shape,
+                });
             }
+        }
+        let Some(spread) = Spread::new(&list, point, axes, shape) else {
+            return Ok(None);
         };
-        // R: the six resultants of the six fields (moments over `size`).
-        let mut r = [[0.0; 6]; 6];
-        for s in &list {
-            let arm = sub(s.x, point).map(|v| v / size);
-            for (j, t) in fields(s.x).into_iter().enumerate() {
-                let m = cross(arm, t);
-                for k in 0..3 {
-                    r[k][j] += s.area / area * dot(axes[k], t);
-                    r[3 + k][j] += s.area / area * dot(axes[k], m);
-                }
-            }
-        }
-        let mut matrix: Vec<f64> = r.as_flattened().to_vec();
-        let mut c = vec![0.0; 36];
-        (0..6).for_each(|i| c[7 * i] = 1.0);
-        if crate::connectors::small_solve(&mut matrix, 6, &mut c, 6).is_none()
-            || c.iter().any(|v| v.abs() > 1e6)
-        {
-            return Ok(None);
-        }
         let mut sums: BTreeMap<usize, [Point; 6]> = BTreeMap::new();
         for s in &list {
-            let f = fields(s.x);
-            // Field that gives resultant i: Σ_j c_ji t_j / area (a moment: per `size`).
-            let t: [Point; 6] = std::array::from_fn(|i| {
-                let unit = if i < 3 { area } else { area * size };
-                std::array::from_fn(|k| (0..6).map(|j| c[6 * j + i] * f[j][k]).sum::<f64>() / unit)
-            });
+            let t = spread.at(s.x);
             for (n, shape) in s.nodes.iter().zip(&s.shape) {
                 let to = sums.entry(*n).or_insert([[0.0; 3]; 6]);
                 for i in 0..6 {
@@ -275,7 +345,46 @@ impl Patch {
         Ok(Some(Self {
             unit: std::array::from_fn(|i| sums.iter().map(|(n, f)| (*n, f[i])).collect()),
             nodes: sums.into_keys().collect(),
-            area,
+            area: spread.area,
+        }))
+    }
+
+    /// The patch on places of sheets about `point`. The force at a place acts on the arm from the
+    /// middle of the sheet to it, so the nodes get forces and, at their turning nodes, moments: the
+    /// transpose of u + θ × arm. `motion`: the nodes of the equations of an element, two for each of
+    /// its nodes, and its movement at a place in it. `mesh_nodes`: turning nodes have higher numbers.
+    pub fn on_sheets(
+        list: &[SheetSpot],
+        mut motion: impl FnMut(usize, [f64; 2]) -> Result<(Vec<usize>, Motion), SolveError>,
+        mesh_nodes: usize,
+        point: Point,
+        axes: &Axes,
+        shape: Shape,
+    ) -> Result<Option<Self>, SolveError> {
+        let Some(spread) = Spread::new(list, point, axes, shape) else {
+            return Ok(None);
+        };
+        let mut sums: BTreeMap<usize, [Point; 6]> = BTreeMap::new();
+        for s in list {
+            let (nodes, m) = motion(s.element, s.at)?;
+            let arm = sub(s.x, m.at);
+            let forces = spread.at(s.x).map(|t| t.map(|v| v * s.area));
+            let moments = forces.map(|f| cross(arm, f));
+            for (j, n) in nodes.iter().enumerate() {
+                let to = sums.entry(*n).or_insert([[0.0; 3]; 6]);
+                for (to, (f, r)) in to.iter_mut().zip(forces.iter().zip(&moments)) {
+                    for k in 0..3 {
+                        to[k] += (0..3)
+                            .map(|c| f[c] * m.moves[c][3 * j + k] + r[c] * m.turns[c][3 * j + k])
+                            .sum::<f64>();
+                    }
+                }
+            }
+        }
+        Ok(Some(Self {
+            unit: std::array::from_fn(|i| sums.iter().map(|(n, f)| (*n, f[i])).collect()),
+            nodes: sums.into_keys().filter(|n| *n < mesh_nodes).collect(),
+            area: spread.area,
         }))
     }
 }

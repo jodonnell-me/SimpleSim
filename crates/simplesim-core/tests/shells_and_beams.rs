@@ -1279,6 +1279,63 @@ fn bolts_and_pins_go_through_holes_in_sheets() {
     w.ok(connect(&w, ConnectorKind::Bolt(bolt)));
 }
 
+/// The holes are in the tops of two sheets of 2 mm at z = 2 and 4, so the middles are at 1 and 3; the head
+/// and the nut are on the outsides, at 4 and 0. The bolt is as long as both sheets are thick.
+#[test]
+fn a_bolt_goes_from_outside_to_outside_of_its_sheets() {
+    let mut w = world();
+    w.both_shells();
+    let bolt = Bolt {
+        head: edges(w.b, &[RING]),
+        end: BoltEnd::Nut {
+            edge: edges(w.a, &[RING]),
+        },
+        size: BoltSize::Metric { m: 8 },
+        strength: BoltStrength::Class {
+            class: StrengthClass::C8_8,
+        },
+        tightening: Tightening::None,
+    };
+    let place = assembly::bolt_place(w.p(), &bolt).unwrap();
+    assert_eq!(
+        (place.head, place.end),
+        (v(20.0, 20.0, 4.0), v(20.0, 20.0, 0.0))
+    );
+    assert_eq!(place.direction, v(0.0, 0.0, -1.0));
+    // Nothing stops a study with it any more.
+    w.ok(Command::AddConnector {
+        study: w.study,
+        name: "Bolt".into(),
+        kind: ConnectorKind::Bolt(bolt.clone()),
+    });
+    let stops = run_problems(w.p(), w.study);
+    assert!(!stops.iter().any(|t| t.contains("Connector")), "{stops:?}");
+    // A sheet has no wall for a thread or a pin.
+    let mut thread = bolt;
+    thread.end = BoltEnd::Thread {
+        hole: on(w.a, &[TOP]),
+    };
+    let no = |w: &mut World, kind| {
+        w.no(Command::AddConnector {
+            study: w.study,
+            name: "C".into(),
+            kind,
+        })
+    };
+    let e = no(&mut w, ConnectorKind::Bolt(thread));
+    assert!(e.contains("has no wall for a thread"), "{e}");
+    let pin = Pin {
+        holes: vec![on(w.a, &[TOP]), edges(w.b, &[RING])],
+        diameter: None,
+        material: None,
+        stiff: true,
+        hold_turning: false,
+        hold_sliding: false,
+    };
+    let e = no(&mut w, ConnectorKind::Pin(pin));
+    assert!(e.contains("given by its round edge"), "{e}");
+}
+
 #[test]
 fn a_pin_can_go_through_two_sheets_of_one_surface_file() {
     let mut w = world();

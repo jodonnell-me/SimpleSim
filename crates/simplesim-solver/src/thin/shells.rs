@@ -143,7 +143,7 @@ impl<'a> Thin<'a> {
     }
 
     /// The nodes of some faces (keys), each once.
-    fn nodes_on(&self, faces: &[FaceId], name: &str) -> Result<Vec<usize>, SolveError> {
+    pub(super) fn nodes_on(&self, faces: &[FaceId], name: &str) -> Result<Vec<usize>, SolveError> {
         let mut out = Vec::new();
         for t in faces
             .iter()

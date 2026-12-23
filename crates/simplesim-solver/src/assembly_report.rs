@@ -6,7 +6,7 @@ use crate::assembly::{Solved, SolvedJoint, sorted, triangles};
 use crate::element;
 use crate::solve::{SolveError, SolveInput, SolvedFields};
 use crate::surface::{add_scaled, dot, norm, sub};
-use crate::thin::SheetTie;
+use crate::thin::{SheetTie, sheets_at};
 use crate::ties::Grid;
 use simplesim_core::assembly::{self, ConnectorKind, JointKind, StudyItem, Tightening};
 use simplesim_core::assembly_results::{
@@ -236,13 +236,13 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
         out.push(UnreliableArea {
             cause: AreaCause::Connector(l.connector.id),
             elements: elements_at(mesh, l.nodes.iter().copied()),
-            shells: Vec::new(),
+            shells: sheets_at(mesh, l.nodes.iter().copied()),
             pieces: Vec::new(),
             text: format!("rigid link '{}'", l.connector.name),
         });
     }
     for c in &solved.connected {
-        let elements = match (c.line(), c.hole) {
+        let (elements, shells) = match (c.line(), c.hole) {
             (Some([a, b]), Some(hole)) => {
                 let length = norm(sub(b, a));
                 let d = if length > 0.0 {
@@ -257,14 +257,18 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
                         && norm(add_scaled(r, -z, d)) <= NEAR * hole
                 };
                 let nodes = (0..mesh.nodes.len()).filter(|n| near(mesh.nodes[*n]));
-                elements_at(mesh, nodes.chain(c.nodes()))
+                let nodes: Vec<usize> = nodes.chain(c.nodes()).collect();
+                (
+                    elements_at(mesh, nodes.iter().copied()),
+                    sheets_at(mesh, nodes.into_iter()),
+                )
             }
-            _ => elements_at(mesh, c.nodes()),
+            _ => (elements_at(mesh, c.nodes()), sheets_at(mesh, c.nodes())),
         };
         out.push(UnreliableArea {
             cause: AreaCause::Connector(c.connector.id),
             elements,
-            shells: Vec::new(),
+            shells,
             pieces: Vec::new(),
             text: format!("{} '{}'", c.connector.kind.noun(), c.connector.name),
         });

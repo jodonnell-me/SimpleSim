@@ -521,8 +521,9 @@ struct OnePoint {
 }
 
 /// Finds neighbours on a line that are nearer to each other than `short` and makes them one
-/// point. The end of the line is kept rather than a point on its middle. No point moves by more
-/// than `short`, so a row of close points does not shrink into one.
+/// point, the lines from the longest to the shortest. The end of the longest line is kept, and
+/// the end of a line rather than a point on its middle. No point moves by more than `short`, so a row
+/// of close points does not shrink into one; by twice that where a long line would lose its end.
 fn near_joints(
     curves: &[Curve],
     points: &[BeamPoint],
@@ -531,28 +532,47 @@ fn near_joints(
 ) -> OnePoint {
     let place = |id: BeamPointId| points[id.0 as usize - 1].position.to_array();
     let mut of: BTreeMap<BeamPointId, BeamPointId> = points.iter().map(|p| (p.id, p.id)).collect();
+    // The length of the longest line that ends at a point.
+    let mut ends_of: BTreeMap<BeamPointId, f64> = BTreeMap::new();
+    for (c, own) in curves.iter().zip(stops) {
+        for (_, id) in own.first().into_iter().chain(own.last()) {
+            let l = ends_of.entry(*id).or_default();
+            *l = l.max(c.length);
+        }
+    }
+    let ends_of = |id: BeamPointId| ends_of.get(&id).copied().unwrap_or(0.0);
+    let mut by_length: Vec<_> = curves.iter().zip(stops).collect();
+    by_length.sort_by(|a, b| b.0.length.total_cmp(&a.0.length));
     loop {
         let mut changed = false;
-        for (c, own) in curves.iter().zip(stops) {
+        for (c, own) in &by_length {
             let ends = [own.first(), own.last()].map(|x| x.map(|x| x.1));
             for w in own.windows(2) {
                 let (a, b) = (of[&w[0].1], of[&w[1].1]);
                 let far = norm(sub(place(a), place(b)));
-                if a == b || far >= short || c.length_of(w[0].0, w[1].0) > 2.0 * short {
+                let length = c.length_of(w[0].0, w[1].0);
+                // One end of a line that is too short itself may have moved away already.
+                if a == b || (far >= short && length >= short) || length > 2.0 * short {
                     continue;
                 }
                 let is_end = |x: BeamPointId| ends.contains(&Some(x));
                 let mut order = [(a, b), (b, a)];
-                if is_end(b) && !is_end(a) {
+                // Lengths that differ by round-off only are the same.
+                let (la, lb) = (ends_of(a), ends_of(b));
+                let differ = (la - lb).abs() > 1e-6 * la.max(lb);
+                if (differ && lb > la) || (!differ && is_end(b) && !is_end(a)) {
                     order.reverse();
                 }
                 // Points that near would make a beam that no frame takes.
                 let must = far < 2.0 * GAP_LIMIT_MIN;
-                let fits = |keep: BeamPointId, drop: BeamPointId| {
+                let fits = |(keep, drop): (BeamPointId, BeamPointId), most: f64| {
                     (of.iter().filter(|(_, to)| **to == drop))
-                        .all(|(id, _)| norm(sub(place(*id), place(keep))) <= short)
+                        .all(|(id, _)| norm(sub(place(*id), place(keep))) <= most)
+                        .then_some((keep, drop))
                 };
-                let found = order.into_iter().find(|(keep, drop)| fits(*keep, *drop));
+                let found = fits(order[0], short)
+                    .or_else(|| fits(order[0], 2.0 * short).filter(|_| differ))
+                    .or_else(|| fits(order[1], short));
                 if let Some((keep, drop)) = found.or(must.then_some(order[0])) {
                     for to in of.values_mut().filter(|to| **to == drop) {
                         *to = keep;

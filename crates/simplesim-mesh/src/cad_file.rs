@@ -25,7 +25,7 @@ use crate::import::{
     ImportedPart, TempFile, add_curves, add_face_to_display, cad_extension, coarse_mesh,
     face_facts, open_solid, part_edge_facts_as, read_logged,
 };
-use crate::lines::{CadLines, beams_of};
+use crate::lines::{CadLines, SHORTEST_BEAM, beams_of};
 use crate::loose::{Surfaces, loose, open_surface_part, open_surfaces};
 use crate::session::Session;
 use crate::sides::consistent;
@@ -149,10 +149,14 @@ pub fn read_cad(file_name: &str, bytes: &[u8]) -> Result<CadFile, MeshError> {
             ));
             wrong.get_or_insert(e);
         };
+        let mut too_short = false;
         let lines = match curves.as_slice() {
             [] => None,
             some => match beams_of(s, some) {
-                Ok(l) => Some(l).filter(|l| !l.beams.is_empty()),
+                Ok(l) => {
+                    too_short = l.beams.is_empty();
+                    Some(l).filter(|l| !l.beams.is_empty())
+                }
                 Err(e) => {
                     leave_out("The lines", e, &mut notes);
                     None
@@ -183,6 +187,13 @@ pub fn read_cad(file_name: &str, bytes: &[u8]) -> Result<CadFile, MeshError> {
         }
         if bodies.is_empty() && surfaces.is_none() && lines.is_none() {
             return Err(wrong.unwrap_or_else(|| {
+                if too_short {
+                    return MeshError::Input(format!(
+                        "There are only lines in \"{file_name}\", and all of them are too short to be \
+                         beams (shorter than about {SHORTEST_BEAM} mm). Check the units in the CAD \
+                         program and save the file again."
+                    ));
+                }
                 MeshError::Input(format!(
                     "There is no solid body, surface or line in \"{file_name}\". Save the part \
                      again from the CAD program and try once more."

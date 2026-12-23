@@ -514,10 +514,29 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    section 5.5 (**to be checked**). Hooke's law needs none. There is no independent reference
    for the fillet or for the movements marked "equally fine full run".
 
+   *Time and memory on a larger part* (`time_and_memory_on_a_larger_part`, run by hand; release
+   build, the same kind of machine, three runs; inputs chosen before the first run). A block of
+   400 x 200 x 40 with three through holes of radius 15 at x = 100, 200, 300, held at one end
+   and pulled with 400 kN; full run 8 mm; at each hole a fine model of 70 x 70 mm through the
+   thickness, 3 mm. "One full run" has a box mesh control of the same size and 3 mm there.
+
+   | What | Nodes | Time | Most memory |
+   |---|---|---|---|
+   | Full run + fine model 1 | 49 135 + 47 911 | 11.8–12.7 s | 0.98 GB |
+   | Fine model 2, from the same full run | 48 191 | 6.1–6.3 s | 0.99–1.01 GB |
+   | Fine model 3, from the same full run | 47 997 | 5.8–6.2 s | 0.98 GB |
+   | One full run, fine at hole 1 | 144 327 | 30.1–30.8 s | 4.64 GB |
+   | One full run, fine at all three | 222 635 | 57.0–58.7 s | 8.25–8.30 GB |
+
+   Stress along X at the side of each hole, mid-thickness (MPa): full run of 8 mm 147.6, 152.9,
+   149.5; fine models 151.5, 145.0, 153.3; one full run fine at all three 151.9, 145.8, 155.2.
+   So the fine models are 0.3, 0.5 and 1.2 % below it (cut checks 0.49 to 0.54 %). This is one
+   part and a comparison of SimpleSim with itself, not a reference.
+
    *What these benchmarks do not show.*
-   - **No time saving.** On these small parts a full run refined with a box mesh control takes
-     about as long as the full run and the fine model together. Large parts, and a second or
-     third fine model that reuses one full run, are not measured. A full run with a fine mesh
+   - **No time saving on small parts.** On the gated cases a full run refined with a box mesh
+     control takes about as long as the full run and the fine model together. The saving on a
+     larger part is measured on one block only (above). A full run with a fine mesh
      everywhere is not measured either.
    - "As fine" is the same typed element size. By node count the fine model is 1.1 to 2.4 times
      finer inside the area (a small piece meshed alone gets smaller elements at its sides).

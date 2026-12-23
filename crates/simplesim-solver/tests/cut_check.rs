@@ -295,6 +295,11 @@ fn the_numbers_of_the_table_are_those_of_the_area() {
         near(b.value, 0.35);
         assert_eq!(n.highest_stress_is, NearCut::OnCut);
         assert!(n.near_cut_note().unwrap().contains("on a cut face"));
+        for row in &n.lowest_factor_of_safety {
+            if row.values.is_ok() {
+                assert_eq!(row.lowest_is, NearCut::OnCut, "{:?}", row.criterion);
+            }
+        }
         // The box is only 10 mm high, less than an element of the full run (mean edge
         // (3 + 2 √2 + √3) 10 / 6 = 12.6 mm), so nothing in it is away from the cut.
         assert_eq!(n.highest_stress_away_from_cut, None);
@@ -401,6 +406,66 @@ fn each_criterion_has_its_own_lowest_factor_of_safety() {
             assert!(at.position[0] <= 20.0, "{c:?}: {at:?}");
         }
     }
+}
+
+/// A pull of 100 MPa in the middle (von Mises and Tresca 100) and a shear of 55 MPa next to the
+/// cut (von Mises 95.3, Tresca 110): the lowest Tresca factor is there, the highest von Mises
+/// stress is not.
+#[test]
+fn each_criterion_says_where_its_lowest_value_is_seen_from_the_cut() {
+    let coarse = box_mesh([60.0, 10.0, 10.0], [12, 2, 2], true, 0.0);
+    let piece = Piece::new(
+        box_mesh([40.0, 10.0, 10.0], [40, 4, 4], true, 0.0),
+        &[(X1, BoxSide::XHigh)],
+    );
+    let whole = fields(&coarse, |_| [0.0; 3], |_| 1.0);
+    let mut fine = fields(&piece.mesh, |_| [0.0; 3], |_| 1.0);
+    for (s, p) in fine.stress.iter_mut().zip(&piece.mesh.nodes) {
+        if (p[0] - 20.0).abs() < 0.1 {
+            *s = [100.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        } else if (p[0] - 39.0).abs() < 0.1 {
+            *s = [0.0, 0.0, 0.0, 55.0, 0.0, 0.0];
+        }
+    }
+    fine.von_mises = fine.stress.iter().map(von_mises).collect();
+    let n = area_numbers(
+        &full_run(&coarse, &whole),
+        &piece.get(),
+        &fine,
+        &yield_only(250.0),
+    )
+    .unwrap();
+    assert_eq!(n.highest_stress_is, NearCut::Away);
+    let row = |c| n.safety_by(c).unwrap();
+    assert_eq!(row(FosCriterion::VonMises).lowest_is, NearCut::Away);
+    assert_eq!(row(FosCriterion::VonMises).near_cut_note(), None);
+    assert_eq!(row(FosCriterion::Tresca).lowest_is, NearCut::NextToCut);
+    let note = row(FosCriterion::Tresca).near_cut_note().unwrap();
+    assert!(note.contains("next to a cut face"), "{note}");
+    // Without a strength there is no value and no place.
+    assert_eq!(row(FosCriterion::MaxNormal).lowest_is, NearCut::Away);
+}
+
+/// Between the nodes of a quadratic element the curve can go past every node value: here the
+/// stress is 100 MPa at the nodes with x = 5 and 10 and 0 elsewhere, so along an edge from
+/// x = 0 to 10 it is 100 (3 t - 2 t²), at most 112.5 at t = 3/4. No plot shows that, so the
+/// table says 100 MPa, as the highest node of the full run; yield 250 MPa gives 2.5.
+#[test]
+fn a_reading_never_goes_past_the_nodes_of_its_element() {
+    let coarse = box_mesh([20.0, 10.0, 10.0], [2, 1, 1], true, 0.0);
+    let piece = Piece::new(
+        box_mesh([10.0, 10.0, 10.0], [8, 8, 8], true, 0.0),
+        &[(X1, BoxSide::XHigh)],
+    );
+    let at = |p: Point| if p[0] > 1.0 && p[0] < 11.0 { 1.0 } else { 0.0 };
+    let whole = fields(&coarse, |p| [at(p), 0.0, 0.0], |p| 100.0 * at(p));
+    let fine = fields(&piece.mesh, |_| [0.0; 3], |_| 90.0);
+    let full = full_run(&coarse, &whole);
+    let n = area_numbers(&full, &piece.get(), &fine, &yield_only(250.0)).unwrap();
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} not {want}");
+    near(n.highest_stress.full.unwrap().value, 100.0);
+    near(n.largest_displacement.full.unwrap().value, 1.0);
+    near(safety(&n, FosCriterion::VonMises).full.unwrap().value, 2.5);
 }
 
 /// A high stress in material that only touches a side of the box is not in the area: here the

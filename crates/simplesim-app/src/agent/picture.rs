@@ -111,6 +111,21 @@ impl SimpleSimApp {
         if self.compare.is_on() {
             parts.push("The studies are shown side by side (Compare).".into());
         } else if self.view.showing_results() {
+            if let Some((_, f)) =
+                (self.results.fine_model()).and_then(|id| self.doc.project().fine_model(id))
+            {
+                parts.push(if self.results.fine_area().is_some() {
+                    format!(
+                        "Fine model '{}': its fine area in colour, the rest of the part in grey.",
+                        f.name
+                    )
+                } else {
+                    format!(
+                        "The full run that drove fine model '{}' is shown, not the fine model.",
+                        f.name
+                    )
+                });
+            }
             let plot = self.results.plots().current();
             let unit = plot.unit();
             parts.push(if unit.is_empty() {

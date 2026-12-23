@@ -69,6 +69,7 @@ pub fn pane_settings(app: &SimpleSimApp) -> PaneSettings {
         show_thickness: app.results.show_thickness(),
         show_deformed: app.view.show_deformed,
         true_scale: app.view.deform_scale == 1.0,
+        scale: Some(app.view.deform_scale),
         animate: app.view.animate.then_some(app.view.animation_phase),
         style: app.settings.display_style,
         section: app.view.section_plane(),
@@ -88,6 +89,12 @@ pub fn kind_label(dimension: Dimension) -> &'static str {
 /// Draws Compare in the 3D view's place. Leaves Compare when a set-up editor or the
 /// Measure tool opens (they pick on the single view) or the project has one study left.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
+    crate::fine::side::drop_if_stale(app);
+    if !app.compare.is_on() {
+        // The single view is drawn again from the next frame.
+        ui.ctx().request_repaint();
+        return;
+    }
     let design = app.compare.design_runs().is_some();
     if crate::editors::is_open(app)
         || app.measure.open
@@ -164,6 +171,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
 pub struct BarModel {
     /// Every study: id, name, ticked.
     pub studies: Vec<(StudyId, String, bool)>,
+    /// What is compared, when it is not studies to tick (a fine model).
+    pub heading: Option<String>,
     /// The shown plot.
     pub plot: Plot,
     /// The plots every ticked study can show.
@@ -198,7 +207,9 @@ pub(crate) fn bar_model(app: &SimpleSimApp) -> BarModel {
     let project = app.doc.project();
     let compare = &app.compare;
     BarModel {
+        heading: compare.fine_pair().map(|f| f.name.clone()),
         studies: match compare.design_runs() {
+            _ if compare.fine_pair().is_some() => Vec::new(),
             Some(runs) => runs.iter().map(|r| (r.id, r.label.clone(), true)).collect(),
             None => project
                 .studies
@@ -231,6 +242,9 @@ pub fn bar_ui(ui: &mut Ui, bar: Rect, model: &BarModel) -> BarClicks {
         |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label(RichText::new(format!("{} Compare", icons::SIDEBAR)).strong());
+                if let Some(heading) = &model.heading {
+                    ui.label(heading.as_str());
+                }
                 for (id, name, ticked) in &model.studies {
                     let mut on = *ticked;
                     if ui.checkbox(&mut on, name.as_str()).changed() {

@@ -184,6 +184,9 @@ fn show_running(app: &mut SimpleSimApp, ui: &mut Ui) {
         if let Some(text) = app.auto.queue.progress_text() {
             ui.label(RichText::new(format!("{text} \u{b7}")).strong());
         }
+        if let Some(step) = progress.step {
+            ui.label(RichText::new(format!("{} \u{b7}", step.text())).strong());
+        }
         if let Some(pass) = progress.pass_text() {
             ui.label(RichText::new(format!("{pass} \u{b7}")).strong());
         }

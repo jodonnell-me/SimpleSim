@@ -123,6 +123,8 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         }
     }
 
+    look_closer_entry(app, ui, face);
+
     let editing_group = matches!(app.setup.editor, Some(Editor::FaceGroup(_)));
     let mut chosen: Option<FaceGroupId> = None;
     if groups.is_empty() {
@@ -194,6 +196,32 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
                 app.ask_ai(&ctx, subject);
             }
         }
+    }
+}
+
+/// "Look closer here": a fine model round the clicked face, or round all the selected faces
+/// when the clicked one is among them.
+fn look_closer_entry(app: &mut SimpleSimApp, ui: &mut Ui, face: FaceId) {
+    let why = match (app.setup.editor.is_some(), app.doc.active_study()) {
+        (true, _) => Some("Finish or cancel the open editor first".to_owned()),
+        (false, Some(study)) => crate::fine::refusal(study),
+        (false, None) => Some("Add a study first.".to_owned()),
+    };
+    let button = ui.add_enabled(why.is_none(), Button::new(crate::fine::LOOK_CLOSER));
+    let button = crate::ui_help::meta(ui, button, crate::ui_help::more::ids::FINE_LOOK_CLOSER);
+    let button = match why {
+        Some(why) => button.on_disabled_hover_text(why),
+        None => button,
+    };
+    if button.clicked() {
+        ui.close();
+        let picked = &app.setup.idle_selection;
+        let faces = if picked.contains(&face) && app.setup.idle_part == app.view.menu_part {
+            picked.iter().copied().collect()
+        } else {
+            vec![face]
+        };
+        crate::fine::look_closer_faces(app, &faces);
     }
 }
 

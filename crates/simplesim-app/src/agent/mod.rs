@@ -10,7 +10,7 @@ pub mod picture;
 
 use std::time::{Instant, SystemTime};
 
-use simplesim_core::{Applied, Assistant, StudyId, SuggestionId};
+use simplesim_core::{Applied, Assistant, FineModelId, StudyId, SuggestionId};
 
 use crate::app::SimpleSimApp;
 
@@ -59,6 +59,8 @@ pub struct AgentState {
     /// Screenshots only: the bridge program's path to show in "How to connect" instead of
     /// the real one.
     pub bridge_override: Option<String>,
+    /// Accepted runs of fine models that wait for the current run to end.
+    pub(crate) fine_queue: Vec<FineModelId>,
     /// The ghost preview of the selected suggestion.
     pub ghost: crate::view3d::ghost::GhostState,
 }
@@ -76,6 +78,7 @@ impl Default for AgentState {
             picture_timeout: picture::CAPTURE_TIMEOUT,
             toasted: 0,
             bridge_override: None,
+            fine_queue: Vec::new(),
             ghost: Default::default(),
         }
     }
@@ -107,6 +110,7 @@ impl SimpleSimApp {
                 self.status_note = format!("Applied: {description}");
             }
             Ok(Applied::RunRequested { study }) => self.run_requested(*study, &summary),
+            Ok(Applied::FineRunRequested { model }) => self.fine_run_requested(*model, &summary),
             Ok(Applied::DesignRunRequested { design }) => self.start_design_run(*design),
             Err(why) if summary.is_empty() => self.status_note = why.clone(),
             Err(why) => self.status_note = format!("Could not apply: {summary}. {why}"),
@@ -196,6 +200,39 @@ impl SimpleSimApp {
         self.agent.assistant.clear_for_new_project(reason);
         self.agent.selected = None;
         self.agent.toast = None;
+        self.agent.fine_queue.clear();
+    }
+
+    /// Starts an accepted run of a fine model like its Run button (making its study the
+    /// active one first), or keeps it until the current run has ended.
+    fn fine_run_requested(&mut self, model: FineModelId, summary: &str) {
+        let Some((study, _)) = self.doc.project().fine_model(model) else {
+            return;
+        };
+        let study = study.id;
+        self.doc.set_active_study(study);
+        self.agent.fine_queue.push(model);
+        if self.run.is_running() || self.design.is_running() || !self.auto.queue.is_empty() {
+            self.status_note = format!("Queued: {summary} (starts after the current run)");
+        } else {
+            self.start_queued_fine();
+        }
+    }
+
+    /// Starts the next accepted fine model run, when nothing else runs or waits to.
+    pub(crate) fn start_queued_fine(&mut self) {
+        while !self.run.is_running()
+            && self.auto.queue.is_empty()
+            && !self.design.is_running()
+            && !self.agent.fine_queue.is_empty()
+        {
+            let model = self.agent.fine_queue.remove(0);
+            if let Some((study, _)) = self.doc.project().fine_model(model) {
+                let study = study.id;
+                self.doc.set_active_study(study);
+                crate::fine::run(self, model);
+            }
+        }
     }
 
     /// Starts an accepted run of `study` like the Run button (making it the active study

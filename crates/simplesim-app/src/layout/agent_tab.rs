@@ -376,7 +376,7 @@ fn suggestions(app: &SimpleSimApp, ui: &mut Ui, dark: bool, actions: &mut Vec<Ta
     weak(
         ui,
         "Apply = one undo step. Reject tells Claude no. A run starts only after you apply \
-         'Run study'.",
+         it.",
     );
 }
 

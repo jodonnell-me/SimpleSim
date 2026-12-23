@@ -7,6 +7,22 @@ work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you ne
 
 ## Now
 
+**0.9.5 — submodelling: done** (version 0.9.5), ready for the owner to try. Owner decisions 2026-12-23
+in `docs/UI.md` ("0.9.5 — owner decisions 2026-12-23"). GitHub milestone "0.9.5". File format
+11 (0.9.6, built at the same time, uses 12). Two PRs: engine `feat/0.9.5-engine` (#377),
+then screens `feat/0.9.5-screens` (#378).
+- #352 done: solver `submodel` (the cut moves as the full run moved it; Tet4 and Tet10).
+- #353 done: core `fine_model` (data, commands, suggested boxes, `fine_model_inputs_hash`).
+- #354 done: mesh `fine` (`mesh_fine_area`).
+- #355 done: solver `run_fine_study` is the one entry point (runs the full study first when
+  needed, at high quality when it is set to draft); `fine_loads`, `cut_check`, `fine_sharp`;
+  core `fine_piece`, `fine_results`.
+- #356 done: `docs/BENCHMARKS.md` section 15.
+- #357, #358 done: window screens (`simplesim-app/src/fine/`, `SIMPLESIM_FINE` pictures).
+- #359 done: `simplesim-cli fine`, MCP `fine_tools` and `fine_report`.
+- #360 done: example `examples/plate-fine-model.*` (tested in
+  `simplesim-cli/tests/example_fine.rs`), tour, help, release notes, version 0.9.5.
+
 **0.9.4 — assemblies: done** (version 0.9.4), ready for the owner to try. Owner decisions
 2026-12-22 in `docs/UI.md` ("0.9.4 — owner decisions 2026-12-22"). GitHub milestone "0.9.4":
 issues #337–#350. Two PRs: `feat/0.9.4-engine` (#351), then `feat/0.9.4-screens` (#375). No git
@@ -48,25 +64,23 @@ What 0.9.4 added (where to look):
 - #345 done: `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
   CLI test (#68).
 
+Fixed after the first 0.9.4 build (#379): the factor of safety of assemblies whose parts have
+different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
+
 ## Next
 
-**0.9.5 — submodelling: started** on `feat/0.9.5-engine`. Owner
-decisions 2026-12-23 in `docs/UI.md` ("0.9.5 — owner decisions 2026-12-23"). GitHub milestone
-"0.9.5". File format 11 (0.9.6, built at the same time, uses 12). 0.9.4 is in `main` and
-merged into this branch.
-- #352 done: solver `submodel` (the cut moves as the full run moved it; Tet4 and Tet10).
-- #353 done: core `fine_model` (data, commands, suggested boxes, `fine_model_inputs_hash`).
-- #354 done: mesh `fine` (`mesh_fine_area`).
-- #355 done: solver `run_fine_study` is the one entry point (runs the full study first when needed,
-  at high quality when it is set to draft); `fine_loads`, `cut_check`, `fine_sharp`; core
-  `fine_piece`, `fine_results`.
-- #356 done: `docs/BENCHMARKS.md` section 15.
-- Next: the engine pull request, then the screens branch.
+The owner tries 0.9.4 and 0.9.5 (the rolling "latest" build). **0.9.6 — shells and beams** is being
+built on `feat/0.9.6-engine` (file format 12).
 
 ## Open points (small follow-ups)
-- Fine models: the "cut too near" benchmark is close to the limit (5.07 % against 5 %); no time
-  saving is shown on small parts, large parts are not measured; the test helper `box_mesh` can fold
-  an element at high distortion.
+- Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a
+  right answer; the benchmark now uses inputs with a clear margin); no time is saved on
+  small parts (one larger block: 25 s and 1 GB against 58 s and 8.3 GB, `docs/BENCHMARKS.md`
+  section 15); a passed cut check is no proof (452 runs: 3 of
+  128 bad results missed, 93 of 324 good ones flagged); the test helper `box_mesh` can fold an
+  element at high distortion. Two cut faces on one side of the box get the same name in the
+  command line's list ("low Y side" twice). The `cut-warning` pictures' box fails at 5.01 %
+  against 5 %, so another computer's mesh can make it pass.
 - Assemblies: Measure reads one part at a time (no distance between parts). The sources of the
   tied joints and some bolt sizes are marked "to be checked". How a hole gives way round a bolt
   or pin in a normal steel part is not compared with a reference.

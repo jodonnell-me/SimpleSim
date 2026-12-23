@@ -169,10 +169,10 @@ Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decis
 - [x] 2. [L] Connectors: rigid links, springs, pins, bolts (in this order)
 - [x] 3. [M] Adaptive meshing for assemblies
 
-### 0.9.5 — Submodelling
+### 0.9.5 — Submodelling (done, version 0.9.5)
 Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.5 — owner decisions
 2026-12-23"); GitHub milestone "0.9.5". 3D studies with one part only.
-- [ ] 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
+- [x] 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
 
 ### 0.9.6 — Shells and beams
 1. [XL] Shells and beams

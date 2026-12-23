@@ -134,12 +134,26 @@ impl SimpleSimApp {
         if !self.can_export() {
             return;
         }
-        let stem = format!("{} results", self.doc.display_name());
-        let stem = stem.trim_end_matches(".ssim").to_owned();
+        let stem = self.export_stem();
         let Some(path) = pick_path(kind, &stem) else {
             return;
         };
         self.export_results_to(ctx, kind, &path);
+    }
+
+    /// The file name offered, without its ending. A fine model's results, and the full run
+    /// shown for it (not the study's results for a draft study), say so.
+    pub(crate) fn export_stem(&self) -> String {
+        let project = self.doc.display_name();
+        let project = project.trim_end_matches(".ssim");
+        let fine = (self.results.fine_model()).and_then(|id| self.doc.project().fine_model(id));
+        match fine {
+            Some((_, f)) if self.results.fine_area().is_some() => {
+                format!("{project} {} results", f.name)
+            }
+            Some((_, f)) => format!("{project} full run for {}", f.name),
+            None => format!("{project} results"),
+        }
     }
 
     /// Exports to a known path (no dialog).

@@ -70,5 +70,13 @@
     "file": "bolted-bracket.ssim",
     "picture": "bolted-bracket.png",
     "kind": "3D"
+  },
+  {
+    "id": "plate-fine-model",
+    "title": "Look closer at a hole",
+    "summary": "The plate with a hole, with a fine model: a much finer mesh at one side of the hole.",
+    "file": "plate-fine-model.ssim",
+    "picture": "plate-fine-model.png",
+    "kind": "3D"
   }
 ]

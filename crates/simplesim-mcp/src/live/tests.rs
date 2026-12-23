@@ -14,7 +14,13 @@ use std::sync::Arc;
 
 /// Every tool the live set offers, read and suggest. A new tool must be added here
 /// consciously (and checked against the owner's rule: the AI never moves the view).
-const ALLOWED: [&str; 47] = [
+const ALLOWED: [&str; 53] = [
+    "run_fine_model",
+    "list_fine_models",
+    "fine_results",
+    "add_fine_model",
+    "update_fine_model",
+    "delete_fine_model",
     "list_splits",
     "add_split_line",
     "update_split_line",
@@ -1137,4 +1143,64 @@ fn the_tools_for_several_parts_are_suggestions() {
         commands.as_slice(),
         [Command::SetGapLimit { gap_limit: Some(g), .. }] if *g == 1.0
     ));
+}
+
+#[test]
+fn fine_models_are_suggestions_and_their_results_come_from_the_window() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bracket.ssim");
+    let project = simplesim_core::file::open(&file).unwrap();
+    let mut host = MemoryHost::new(project);
+    let mut session = connected(&mut host, "claude");
+    let v = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z, "unit": "mm"});
+    let before = host.session.project().clone();
+    let (error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "add_fine_model",
+        json!({"centre": v(5.0, 25.0, 45.0), "size": v(20.0, 30.0, 30.0), "reason": "The root."}),
+    );
+    assert!(!error, "{reply}");
+    assert_eq!(host.session.project(), &before);
+    assert_eq!(host.assistant.pending().len(), 1);
+    let id = host.assistant.pending()[0].id;
+    host.assistant.apply(id, &mut host.session).unwrap();
+    let (error, reply, _) = call_tool(&mut session, &mut host, "list_fine_models", json!({}));
+    assert!(!error, "{reply}");
+    assert_eq!(reply["data"]["fine_models"][0]["results"], "not run");
+    let (error, reply, _) = call_tool(&mut session, &mut host, "fine_results", json!({}));
+    assert!(error);
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .contains("run_fine_model"),
+        "{reply}"
+    );
+    // A run is a suggestion: nothing changes and nothing runs before Apply.
+    let project = host.session.project().clone();
+    let (error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "run_fine_model",
+        json!({"reason": "Look at the root."}),
+    );
+    assert!(!error, "{reply}");
+    assert_eq!(host.session.project(), &project);
+    let pending = &host.assistant.pending()[0];
+    assert!(pending.is_run(), "{pending:?}");
+    assert!(pending.summary.starts_with("Run fine model 'Fine model 1'"));
+    let id = pending.id;
+    let applied = host.assistant.apply(id, &mut host.session).unwrap();
+    assert!(matches!(
+        applied,
+        simplesim_core::Applied::FineRunRequested { .. }
+    ));
+    // Faces need results here: the window never meshes for a suggestion.
+    let (error, reply, _) = call_tool(
+        &mut session,
+        &mut host,
+        "add_fine_model",
+        json!({"around_faces": [4], "reason": "The load."}),
+    );
+    assert!(error, "{reply}");
 }

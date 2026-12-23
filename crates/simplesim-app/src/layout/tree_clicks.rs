@@ -161,6 +161,9 @@ pub fn click_item(app: &mut SimpleSimApp, id: u64, now: f64) {
 /// Single click on a row without faces (Part, Material, Mesh, Results): only its cell flashes.
 pub fn click_row(app: &mut SimpleSimApp, title: &str, now: f64) {
     app.setup.selected_cs = None;
+    if title == "Results" {
+        crate::fine::close_results(app);
+    }
     let cell = match title {
         "Part" => Some(FlashCell::Kind(CellKind::Geometry)),
         "Material" => Some(FlashCell::Kind(CellKind::Material)),

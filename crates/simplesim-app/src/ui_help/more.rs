@@ -26,6 +26,14 @@ pub mod ids {
     pub const EDITOR_OK_JOINT: UiId = "editor.ok.joint";
     /// `editor.ok.connector`.
     pub const EDITOR_OK_CONNECTOR: UiId = "editor.ok.connector";
+    /// `editor.ok.fine-model`.
+    pub const EDITOR_OK_FINE_MODEL: UiId = "editor.ok.fine-model";
+    /// `fine.look-closer`.
+    pub const FINE_LOOK_CLOSER: UiId = "fine.look-closer";
+    /// `fine.area`.
+    pub const FINE_AREA: UiId = "fine.area";
+    /// `fine.cut-limit`.
+    pub const FINE_CUT_LIMIT: UiId = "fine.cut-limit";
     /// `editor.cancel`.
     pub const EDITOR_CANCEL: UiId = "editor.cancel";
     /// `editor.formula`.
@@ -241,6 +249,26 @@ pub const TABLE: &[UiInfo] = &[
         EDITOR_OK_CONNECTOR,
         "Keep this connector and close the editor. Undo takes it back.",
         Some("connectors"),
+    ),
+    e(
+        FINE_LOOK_CLOSER,
+        "Make a fine model here: a small area with a much finer mesh, moved by the full study.",
+        Some("fine-models"),
+    ),
+    e(
+        FINE_AREA,
+        "The box round the small area that gets a much finer mesh. Drag its sides in the 3D view.",
+        Some("fine-models"),
+    ),
+    e(
+        FINE_CUT_LIMIT,
+        "How much the stress on the cut faces may differ between the full study and the fine model.",
+        Some("fine-models"),
+    ),
+    e(
+        EDITOR_OK_FINE_MODEL,
+        "Keep this fine model and close the editor. Undo takes it back.",
+        Some("fine-models"),
     ),
     e(EDITOR_CANCEL, "Close without changing anything.", None),
     e(EDITOR_REMOVE_FACE, "Take this face out of the list.", None),

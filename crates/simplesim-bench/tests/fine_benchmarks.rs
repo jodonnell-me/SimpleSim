@@ -680,3 +680,90 @@ fn a_total_force_on_a_cut_face_of_the_part() {
         ),
     );
 }
+
+// ---------------------------------------------------------------------------------
+// Not a benchmark: time and memory on a larger part.
+
+/// The most memory used (GB) since the last call; `None` where the system does not say.
+fn peak_memory() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    // "5" sets the peak back to the memory in use now.
+    std::fs::write("/proc/self/clear_refs", "5").ok()?;
+    Some(kb / 1024.0 / 1024.0)
+}
+
+/// A block of 400 x 200 x 40 mm with three holes, pulled at one end: a full run of 8 mm and a
+/// fine model of 3 mm at each hole, all three from the one full run, against one full run with
+/// a box mesh control of 3 mm at the first hole and at all three. It only prints.
+#[test]
+#[ignore = "a measurement of time and memory, run by hand on a quiet machine"]
+fn time_and_memory_on_a_larger_part() {
+    let Some(_g) = alone() else { return };
+    let centres = [100.0, 200.0, 300.0];
+    let mut solid = Solid::cuboid([0.0; 3], [400.0, 200.0, 40.0]);
+    for x in centres {
+        let hole = Solid::cylinder([x, 100.0, -1.0], [0.0, 0.0, 42.0], 15.0);
+        solid = solid.cut(hole);
+    }
+    let mut w = World::new(&solid, 8.0);
+    let held = w.flat(0, 0.0);
+    w.fix("Held", held, FixtureKind::Fixed);
+    let end = w.flat(0, 400.0);
+    w.load(end, force([400_000.0, 0.0, 0.0]));
+    let size = 3.0;
+    let areas = centres.map(|x| ([x - 35.0, 65.0, -1.0], [x + 35.0, 135.0, 41.0]));
+    let models = areas.map(|a| w.fine_model(a, size));
+    let peaks =
+        |r: &RunResults| centres.map(|x| (stress_at([x, 115.0, 20.0], 0)(r) * 10.0).round() / 10.0);
+    let print = |what: &str, nodes: usize, seconds: f64| {
+        println!(
+            "  {what}: {nodes} nodes, {seconds:.1} s, at most {:.2} GB",
+            peak_memory().unwrap_or(f64::NAN)
+        );
+    };
+    println!("larger part");
+    peak_memory();
+
+    let mut full: Option<RunResults> = None;
+    let mut fine_peaks = Vec::new();
+    for (k, model) in models.into_iter().enumerate() {
+        let kept: Vec<&RunResults> = full.iter().collect();
+        let request = FineRequest { model, full: &kept };
+        let started = Instant::now();
+        let out = run_fine_study(w.s.project(), &request, &GmshMesher, &RunControl::new());
+        let seconds = started.elapsed().as_secs_f64();
+        let fine = out.result.unwrap();
+        let c = &fine.outcome.cut_check;
+        let what = if k == 0 { "full run and " } else { "" };
+        print(
+            &format!("{what}fine model {}", k + 1),
+            fine.results.mesh.nodes.len(),
+            seconds,
+        );
+        println!("    cut check {:.2} %", 100.0 * c.difference);
+        fine_peaks.push(peaks_of(&fine.results, centres[k]));
+        if let Some(new) = out.new_full {
+            println!("    full run: {} nodes", new.results.mesh.nodes.len());
+            full = Some(new.results);
+        }
+    }
+    println!("  SX at the holes: full {:?}", peaks(&full.unwrap()));
+    println!("  SX at the holes: fine models {fine_peaks:.1?}");
+    for (what, areas) in [("one area", &areas[..1]), ("three areas", &areas[..])] {
+        let controls = areas.iter().map(|a| box_control(*a, size)).collect();
+        let (equal, seconds) = w.full_with(size, controls);
+        print(
+            &format!("one full run, as fine in {what}"),
+            equal.mesh.nodes.len(),
+            seconds,
+        );
+        println!("    SX at the holes {:?}", peaks(&equal));
+    }
+}
+
+/// The stress along X at the side of the hole at `x`, in the middle of the thickness (MPa).
+fn peaks_of(r: &RunResults, x: f64) -> f64 {
+    stress_at([x, 115.0, 20.0], 0)(r)
+}

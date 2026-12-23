@@ -1022,6 +1022,14 @@ text above, this section wins. On screen the words are **Fine model** and **full
 - The warning names both possible causes: the cut is too near the detail, or the mesh of the full
   run is too coarse there.
 
+### 6. As built (#357, #358; details chosen by Claude, the owner can change them)
+- **Work tree:** one click on a fine model shows its results; a double-click opens its editor.
+  **Run** is beside the name.
+- **Back to the full study:** click **Results** in the work tree.
+- **3D view:** the grey, see-through part is drawn behind the coloured fine area.
+- **Failing cut check:** the failing cut faces are painted magenta, a colour that neither
+  colour map uses, with "Cut check failed here" beside the switch.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

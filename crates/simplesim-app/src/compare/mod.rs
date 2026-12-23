@@ -26,7 +26,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use simplesim_core::run::{PlaneFrame, Point, RunResults};
 use simplesim_core::stress::FosCriterion;
-use simplesim_core::{Dimension, Project, StudyId};
+use simplesim_core::{Dimension, FineModelId, Project, StudyId};
 
 use crate::results::plots::{self, Plot, PlotData};
 use crate::results::{ResultsStore, Shape, Spin};
@@ -34,6 +34,11 @@ use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, StandardV
 
 pub use camera::LinkedCameras;
 pub use probe::Reading;
+
+/// Plots with a value per element, not per node.
+fn per_element(plot: Plot) -> bool {
+    matches!(plot, Plot::MeshQuality | Plot::ErrorEstimate)
+}
 
 /// Hover text of the greyed Compare button while the project has only one study.
 pub const NEEDS_TWO: &str = "Needs two studies";
@@ -56,6 +61,20 @@ pub struct DesignRun {
     pub label: String,
     /// The run's results.
     pub results: Arc<RunResults>,
+}
+
+/// The two panes of a fine model: the full run and the fine model, the same place. Panes
+/// are [`DesignRun`]s; this says what else holds for them.
+#[derive(Debug, Clone)]
+pub struct FinePair {
+    /// The fine model.
+    pub model: FineModelId,
+    /// Its name.
+    pub name: String,
+    /// The fingerprint of the fine model's run that is shown.
+    pub inputs_hash: String,
+    /// The lowest and highest corner of its box (mm): what of the full run is drawn.
+    pub area: (Point, Point),
 }
 
 /// The id of design-run pane `k`: counted down from the largest id, which no study has.
@@ -140,6 +159,8 @@ pub struct PaneSettings {
     pub show_deformed: bool,
     /// True when the single view shows the deformed shape at true size.
     pub true_scale: bool,
+    /// The single view's scale of the deformed shape.
+    pub scale: Option<f64>,
     /// Animation on, and where it is (0 to 1).
     pub animate: Option<f64>,
     /// Display style.
@@ -157,6 +178,7 @@ impl Default for PaneSettings {
             show_thickness: false,
             show_deformed: false,
             true_scale: false,
+            scale: None,
             animate: None,
             style: DisplayStyle::default(),
             section: None,
@@ -280,6 +302,8 @@ pub struct CompareState {
     motion: (bool, f64),
     /// Runs of a design study instead of studies (`enter_design`).
     design: Option<Vec<DesignRun>>,
+    /// The two panes are those of a fine model (`enter_fine`).
+    fine: Option<FinePair>,
 }
 
 impl Default for CompareState {
@@ -297,6 +321,7 @@ impl Default for CompareState {
             motion: (false, 0.0),
             probe: None,
             design: None,
+            fine: None,
         }
     }
 }
@@ -368,6 +393,29 @@ impl CompareState {
             design: Some(runs),
             ..Self::default()
         };
+    }
+
+    /// Opens Compare with the full run and a fine model of the same place.
+    pub fn enter_fine(
+        &mut self,
+        pair: FinePair,
+        runs: Vec<DesignRun>,
+        plot: Plot,
+        start: crate::view3d::Camera,
+    ) {
+        // A plot with a value per element cannot be cut to the box.
+        let plot = if per_element(plot) {
+            Plot::VonMises
+        } else {
+            plot
+        };
+        self.enter_design(runs, (plot, FosCriterion::default()), start);
+        self.fine = Some(pair);
+    }
+
+    /// The fine model whose two panes are shown.
+    pub fn fine_pair(&self) -> Option<&FinePair> {
+        self.fine.as_ref()
     }
 
     /// The design runs shown, when Compare shows runs of a design study.
@@ -455,7 +503,11 @@ impl CompareState {
                     .is_none_or(|r| r.results.check_strengths(criterion).is_ok())
             }),
         };
-        scale::common_plots(&dims, fos_ok)
+        let mut plots = scale::common_plots(&dims, fos_ok);
+        if self.fine.is_some() {
+            plots.retain(|p| !per_element(*p));
+        }
+        plots
     }
 
     /// Once per frame: matches the panes to the ticked studies, builds each pane's plot
@@ -483,7 +535,10 @@ impl CompareState {
         }
         let plot = self.plot;
         let design = self.design.clone();
-        for pane in &mut self.panes {
+        let area = self.fine.as_ref().map(|f| f.area);
+        for (index, pane) in self.panes.iter_mut().enumerate() {
+            // The full run of a fine model's pair is drawn in the box only.
+            let crop = area.filter(|_| index == 0);
             let fresh = match &design {
                 Some(runs) => runs
                     .iter()
@@ -518,7 +573,17 @@ impl CompareState {
                 pane.data = scale::pane_data(r, k.plot, k.criterion);
                 pane.max_displacement = scale::max_displacement(r);
                 if let Some(flat) = plots::build_view(r, k.plot, k.criterion, settings.color_map) {
-                    let shaped = crate::results::plane2d::shaped_view(flat, k.shape);
+                    let mut shaped = crate::results::plane2d::shaped_view(flat, k.shape);
+                    if let Some((lo, hi)) = crop {
+                        shaped.view = crate::fine::crop::crop(&shaped.view, lo, hi);
+                        // The scale and the numbers are those of what is drawn.
+                        if let Some(data) = &mut pane.data {
+                            scale::keep_drawn(k.plot, data, &shaped.view);
+                        }
+                        pane.max_displacement = (shaped.view.displacement.iter())
+                            .map(|u| u.iter().map(|c| c * c).sum::<f64>().sqrt())
+                            .reduce(f64::max);
+                    }
                     pane.built = Some(shaped.view);
                     pane.source = shaped.source;
                 }
@@ -536,6 +601,9 @@ impl CompareState {
         self.shared_range = shared;
         self.deform_scale = if settings.true_scale {
             1.0
+        } else if let Some(scale) = settings.scale.filter(|_| self.fine.is_some()) {
+            // As the single view shows the fine area.
+            scale
         } else {
             self.panes
                 .iter()
@@ -662,6 +730,19 @@ impl CompareState {
         let Some(data) = &clicked.data else {
             return;
         };
+        // A fine model's pair: both panes read the same place of the part.
+        if self.fine.is_some() {
+            let scale = clicked.view.drawn_scale().unwrap_or(0.0);
+            let drawn = clicked.built.as_ref();
+            let moved = (drawn.and_then(|b| b.displacement.get(node)))
+                .map_or([0.0; 3], |u| u.map(|c| c * scale));
+            let point = std::array::from_fn(|k| hit[k] - moved[k]);
+            self.probe_point(point);
+            if let Some(probe) = &mut self.probe {
+                probe.hit = hit;
+            }
+            return;
+        }
         let deformed = clicked.view.drawn_scale().is_some();
         let own_node = match &clicked.source {
             Some(source) => match source.get(node) {
@@ -758,7 +839,8 @@ impl CompareState {
         let pane = self.panes.get(index)?;
         let (_, reading) = probe.readings.iter().find(|(s, _)| *s == pane.study)?;
         let text = probe::reading_text(index + 1, self.plot, reading);
-        if pane.study == probe.clicked {
+        // One camera and the same place: both panes mark the point that was clicked.
+        if pane.study == probe.clicked || self.fine.is_some() {
             return Some((probe.hit, text));
         }
         let Reading::Value { node, .. } = reading else {

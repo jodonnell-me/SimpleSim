@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use simplesim_core::assembly_edit::project_material;
 use simplesim_core::cells::{cell_summary, shared_with};
 use simplesim_core::file;
+use simplesim_core::fine_model;
+use simplesim_core::fine_results::FineOutcome;
 use simplesim_core::materials::builtin_materials;
 use simplesim_core::model::{
     Dimension, ElementOrder, FixtureKind, ForceDirection, ForceDistribution, FreeParts, LoadKind,
@@ -14,9 +16,10 @@ use simplesim_core::model::{
 };
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
 use simplesim_core::{
-    Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, MaterialId, PartEdgeId, PartId,
-    Quantity, Session, StudyId, Vec3,
+    Axis, CellKind, Command, DisplayUnits, FaceGroupId, FaceId, FineModelId, MaterialId,
+    PartEdgeId, PartId, Quantity, Session, StudyId, Vec3,
 };
+use simplesim_solver::{FineModelResults, FullRunKind};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +33,11 @@ pub(crate) struct State {
     path: Option<PathBuf>,
     /// The last results of each study (by id) with the inputs they were made from.
     results: HashMap<u64, (String, RunResults)>,
+    /// For each study set to draft: the last run at high quality made for its fine models.
+    /// Never the study's results.
+    high_quality: HashMap<u64, RunResults>,
+    /// The last results of each fine model (by id).
+    fine: HashMap<u64, FineModelResults>,
 }
 
 impl State {
@@ -38,6 +46,8 @@ impl State {
             session: Session::new(Project::new("Untitled project")),
             path: None,
             results: HashMap::new(),
+            high_quality: HashMap::new(),
+            fine: HashMap::new(),
         }
     }
 
@@ -59,6 +69,29 @@ impl State {
         self.session = Session::new(project);
         self.path = path;
         self.results.clear();
+        self.high_quality.clear();
+        self.fine.clear();
+    }
+
+    /// The study's last results and its kept high-quality run, current or not.
+    pub(crate) fn full_runs(&self, study: StudyId) -> (Option<&RunResults>, Option<&RunResults>) {
+        (
+            self.results.get(&study.0).map(|(_, r)| r),
+            self.high_quality.get(&study.0),
+        )
+    }
+
+    /// Keeps `results` as the study's results, made from the inputs `hash`.
+    pub(crate) fn keep_study_results(&mut self, study: StudyId, hash: String, results: RunResults) {
+        self.results.insert(study.0, (hash, results));
+    }
+
+    pub(crate) fn keep_high_quality(&mut self, study: StudyId, results: RunResults) {
+        self.high_quality.insert(study.0, results);
+    }
+
+    pub(crate) fn keep_fine_results(&mut self, results: FineModelResults) {
+        self.fine.insert(results.model.0, results);
     }
 
     pub(crate) fn project(&self) -> &Project {
@@ -87,6 +120,34 @@ impl State {
     }
 }
 
+/// The results of a fine model as the report tools read them, wherever they are kept: by
+/// the headless server, the command line or the window.
+#[derive(Debug, Clone, Copy)]
+pub struct FineResultsRef<'a> {
+    /// The fine model.
+    pub model: FineModelId,
+    /// The fields on the fine mesh.
+    pub results: &'a RunResults,
+    /// Loads and fixtures, cut check, table and notes.
+    pub outcome: &'a FineOutcome,
+    /// Which full run drove it.
+    pub full_run: FullRunKind,
+    /// `RunResults::inputs_hash` of that full run.
+    pub full_inputs_hash: &'a str,
+}
+
+impl<'a> From<&'a FineModelResults> for FineResultsRef<'a> {
+    fn from(r: &'a FineModelResults) -> Self {
+        Self {
+            model: r.model,
+            results: &r.results,
+            outcome: &r.outcome,
+            full_run: r.full_run,
+            full_inputs_hash: &r.full_inputs_hash,
+        }
+    }
+}
+
 /// What the read tools need: the project and the results of its studies. The headless
 /// [`State`] and the app's live host both provide it.
 pub(crate) trait Reader {
@@ -97,6 +158,30 @@ pub(crate) trait Reader {
     fn fresh_results(&self, study: StudyId) -> Result<&RunResults, String>;
     /// True if `study` has results (current or not).
     fn has_results(&self, study: StudyId) -> bool;
+    /// The last results of the fine model `id`, current or not.
+    fn stored_fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>>;
+    /// A kept run at high quality of a study set to draft, for the study as it is now.
+    fn fresh_high_quality(&self, _study: StudyId) -> Option<&RunResults> {
+        None
+    }
+    /// The last results of a fine model and whether they are current.
+    fn fine_results(&self, id: FineModelId) -> Option<(FineResultsRef<'_>, bool)> {
+        self.stored_fine_results(id).map(|r| {
+            let current = fine_model::results_are_current(self.project(), id, r.results);
+            (r, current)
+        })
+    }
+    /// The results of a fine model if they are current, else why there are none.
+    fn fresh_fine_results(&self, id: FineModelId) -> Result<FineResultsRef<'_>, String> {
+        match self.fine_results(id) {
+            Some((r, true)) => Ok(r),
+            Some((_, false)) => Err("The fine model or its full study changed after the last \
+                 run, so those results are out of date. Run it again (run_fine_model; it runs \
+                 the full study first when needed)."
+                .into()),
+            None => Err("This fine model has no results yet. Run it with run_fine_model.".into()),
+        }
+    }
     /// The project's file, if it has one.
     fn file(&self) -> Option<String>;
     /// Whether undo and redo have something to do.
@@ -116,6 +201,18 @@ impl Reader for State {
     }
     fn has_results(&self, study: StudyId) -> bool {
         self.results.contains_key(&study.0)
+    }
+    fn stored_fine_results(&self, id: FineModelId) -> Option<FineResultsRef<'_>> {
+        self.fine.get(&id.0).map(FineResultsRef::from)
+    }
+    fn fresh_high_quality(&self, study: StudyId) -> Option<&RunResults> {
+        let project = self.session.project();
+        if !fine_model::full_study_is_draft(project, study) {
+            return None;
+        }
+        let run = self.high_quality.get(&study.0)?;
+        let copy = fine_model::at_high_quality(project, study)?;
+        (study_inputs_hash(&copy, study).as_ref() == Some(&run.inputs_hash)).then_some(run)
     }
     fn file(&self) -> Option<String> {
         self.path.as_ref().map(|x| x.display().to_string())
@@ -419,8 +516,8 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "results_summary",
-            "The main results of the last run of a study: maximum von Mises stress, maximum displacement, factor of safety and the solve checks.",
-            json!({"study": study_schema()}),
+            "The main results of the last run of a study: maximum von Mises stress, maximum displacement, factor of safety and the solve checks. With \"fine_model\" it gives the report of that fine model instead (as fine_results).",
+            json!({"study": study_schema(), "fine_model": crate::fine_tools::model_schema()}),
             &[],
         ),
     ];
@@ -429,6 +526,7 @@ pub(crate) fn definitions() -> Vec<Value> {
     defs.extend(crate::assembly_tools::definitions());
     defs.extend(crate::query::definitions());
     defs.extend(crate::splits_tools::definitions());
+    defs.extend(crate::fine_tools::definitions());
     defs
 }
 
@@ -501,6 +599,19 @@ fn dispatch(state: &mut State, name: &str, args: &Value) -> ToolResult {
             applied(state, c)
         }
         "list_splits" => Ok(list_splits(state.project())),
+        "list_fine_models" => crate::fine_tools::list(&*state, args),
+        "fine_results" => crate::fine_tools::results(&*state, args),
+        "run_fine_model" => crate::fine_tools::run_tool(state, args),
+        other if crate::fine_tools::CHANGING.contains(&other) => {
+            let (command, notes) = crate::fine_tools::command(&*state, other, args, true)?;
+            let (mut text, mut json) = applied(state, command)?;
+            for line in &notes {
+                text.push(' ');
+                text.push_str(line);
+            }
+            json["notes"] = json!(notes);
+            Ok((text, json))
+        }
         other if crate::splits_tools::CHANGING.contains(&other) => {
             let command = crate::splits_tools::command(state.project(), other, args)?;
             let lost = crate::splits::needs_picking(state.project(), &command);
@@ -820,8 +931,13 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 )
             })
             .collect();
+            let fine_models: Vec<Value> = s
+                .fine_models
+                .iter()
+                .map(|f| crate::fine_report::model_data(u, s, f))
+                .collect();
             let mut info = json!({
-                "id": s.id.0, "name": s.name,
+                "id": s.id.0, "name": s.name, "fine_models": fine_models,
                 "cell_info": cell_info,
                 "dimension": dimension_name(&s.dimension),
                 "part": s.part.map(|id| id.0),
@@ -1995,6 +2111,10 @@ fn run_design_study(state: &mut State, args: &Value) -> ToolResult {
 
 /// The `results_summary` reply.
 pub(crate) fn results_summary(state: &dyn Reader, args: &Value) -> ToolResult {
+    if present(args, "fine_model").is_some() {
+        let (text, data) = crate::fine_tools::results(state, args)?;
+        return Ok((format!("Read from the fine model. {text}"), data));
+    }
     let study = study_id(state.project(), args)?;
     let results = state.fresh_results(study)?;
     let summary = summarize(state.units(), state.project(), study, results);

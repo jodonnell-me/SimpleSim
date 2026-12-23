@@ -344,11 +344,15 @@ impl SimpleSimApp {
                 }
                 self.start_next_queued();
             }
-            Some(RunEnd::Stopped) => self.auto.queue.clear(),
+            Some(RunEnd::Stopped) => {
+                self.auto.queue.clear();
+                self.agent.fine_queue.clear();
+            }
             // Studies left waiting for the joints.
             None if !self.auto.queue.is_empty() => self.start_next_queued(),
             None => {}
         }
+        self.start_queued_fine();
 
         let searching = crate::joint_search::waiting(self);
         let project = self.doc.project();
@@ -366,7 +370,9 @@ impl SimpleSimApp {
                 took: s.took,
             }),
             // No run starts by itself while the joints are being found: it waits.
-            running: (self.run.running_study()).or_else(|| active.filter(|_| searching)),
+            // A fine model's run also keeps the worker busy.
+            running: (self.run.running_study())
+                .or_else(|| active.filter(|_| searching || self.run.is_running())),
         };
         let decision = self.auto.logic.update(&frame);
         match decision {

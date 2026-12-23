@@ -74,6 +74,14 @@ fn parse_id(s: &str, prefix: char) -> Option<u64> {
     digits.parse().ok()
 }
 
+fn missing_fine(model: crate::ids::FineModelId) -> String {
+    CommandError::NotFound {
+        kind: "fine model",
+        id: model.0,
+    }
+    .to_string()
+}
+
 /// What a suggestion would do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SuggestedChange {
@@ -83,6 +91,11 @@ pub enum SuggestedChange {
     Run {
         /// The study to run.
         study: StudyId,
+    },
+    /// Run a fine model (starts only after Apply; changes no setting).
+    RunFine {
+        /// The fine model to run.
+        model: crate::ids::FineModelId,
     },
     /// Run a design study: its base study once per value (starts only after Apply; the
     /// set-up is not changed, the table is filled in by the runs).
@@ -121,7 +134,9 @@ impl Suggestion {
     pub fn is_run(&self) -> bool {
         matches!(
             self.change,
-            SuggestedChange::Run { .. } | SuggestedChange::RunDesign { .. }
+            SuggestedChange::Run { .. }
+                | SuggestedChange::RunFine { .. }
+                | SuggestedChange::RunDesign { .. }
         )
     }
 }
@@ -138,6 +153,11 @@ pub enum Applied {
     RunRequested {
         /// The study to run.
         study: StudyId,
+    },
+    /// The user accepted a fine model's run: the caller starts it. Nothing changed.
+    FineRunRequested {
+        /// The fine model to run.
+        model: crate::ids::FineModelId,
     },
     /// The user accepted a design study run: the caller starts it. Nothing changed.
     DesignRunRequested {
@@ -327,6 +347,15 @@ impl Assistant {
                     Vec::new(),
                 )
             }
+            SuggestedChange::RunFine { model } => {
+                let Some((s, f)) = project.fine_model(*model) else {
+                    return Err(missing_fine(*model));
+                };
+                (
+                    format!("Run fine model '{}' of study '{}'", f.name, s.name),
+                    Vec::new(),
+                )
+            }
             SuggestedChange::RunDesign { design } => {
                 let Some(d) = project.design_study(*design) else {
                     return Err(CommandError::NotFound {
@@ -390,7 +419,9 @@ impl Assistant {
             SuggestedChange::Commands(commands) => {
                 try_commands(project, commands).map(|(p, _, _)| p)
             }
-            SuggestedChange::Run { .. } | SuggestedChange::RunDesign { .. } => Ok(project.clone()),
+            SuggestedChange::Run { .. }
+            | SuggestedChange::RunFine { .. }
+            | SuggestedChange::RunDesign { .. } => Ok(project.clone()),
         }
     }
 
@@ -420,6 +451,13 @@ impl Assistant {
                     .to_string())
                 }
             }
+            SuggestedChange::RunFine { model } => {
+                if session.project().fine_model(*model).is_some() {
+                    Ok(Applied::FineRunRequested { model: *model })
+                } else {
+                    Err(missing_fine(*model))
+                }
+            }
             SuggestedChange::RunDesign { design } => {
                 if session.project().design_study(*design).is_some() {
                     Ok(Applied::DesignRunRequested { design: *design })
@@ -438,9 +476,11 @@ impl Assistant {
                 undo_len: session.undo_len(),
                 step: session.last_step().unwrap_or(0),
             },
-            Ok(Applied::RunRequested { .. } | Applied::DesignRunRequested { .. }) => {
-                LogKind::RunStarted
-            }
+            Ok(
+                Applied::RunRequested { .. }
+                | Applied::FineRunRequested { .. }
+                | Applied::DesignRunRequested { .. },
+            ) => LogKind::RunStarted,
             Err(why) => LogKind::Failed(why.clone()),
         };
         self.log_entry(&s, kind);

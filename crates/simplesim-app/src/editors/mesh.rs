@@ -255,6 +255,8 @@ pub struct MeshEditor {
     pub auto_each: Vec<f64>,
     /// The automatic size is only the plain rule (2D studies).
     pub auto_is_approximate: bool,
+    /// Shells have draft elements (high quality at the start, unlike solids).
+    pub draft_shells: bool,
     /// Adaptive meshing: the tick box and its limits.
     pub adaptive: AdaptiveDraft,
     /// The local sizes.
@@ -290,6 +292,7 @@ impl MeshEditor {
         };
         let mut editor = Self {
             element: settings.element,
+            draft_shells: settings.draft_shells,
             stored: settings.size,
             touched: false,
             slider: CENTRE,
@@ -511,6 +514,7 @@ impl MeshEditor {
             .unwrap_or_default();
         let settings = MeshSettings {
             element: self.element,
+            draft_shells: self.draft_shells,
             size: self.overall(project.display_units)?,
             controls: self.controls()?,
             adaptive: self.adaptive.settings()?,
@@ -855,6 +859,22 @@ pub fn draw(
                 .then_some("Tri6 elements: slower, more accurate results."),
         );
     });
+    // Shells have their own choice: they start at high quality, solids at draft.
+    let shells = study.is_some_and(|s| crate::thin_scene::has_shell(project, s));
+    if shells {
+        ui.horizontal(|ui| {
+            ui.label("Shells:");
+            ui.radio_value(&mut editor.draft_shells, true, "Draft (fast)");
+            ui.radio_value(&mut editor.draft_shells, false, "High quality");
+        });
+        ui.label(
+            RichText::new(
+                "\"Element\" above is for the solids. Draft shells have flat elements, which \
+                 are not exact enough for curved sheets.",
+            )
+            .weak(),
+        );
+    }
     editor.adaptive.draw(ui, mode, &mut editor.element);
     ui.add_space(6.0);
     ui.label(RichText::new("Overall size").strong());

@@ -38,6 +38,8 @@ pub fn needs_faces(project: &Project, target: &Target) -> bool {
         Target::FaceGroup { group } => project
             .face_group(*group)
             .is_some_and(|g| g.faces.is_empty()),
+        Target::Beams { beams, .. } => beams.is_empty(),
+        Target::BeamPoints { points, .. } => points.is_empty(),
         _ => false,
     }
 }
@@ -46,7 +48,12 @@ pub fn needs_faces(project: &Project, target: &Target) -> bool {
 /// "on no faces (needs faces)".
 pub fn target_text(project: &Project, target: &Target) -> String {
     if needs_faces(project, target) {
-        return "on no faces (needs faces: pick them again)".into();
+        let what = match target {
+            Target::Beams { .. } => "beams",
+            Target::BeamPoints { .. } => "points",
+            _ => "faces",
+        };
+        return format!("on no {what} (needs {what}: pick them again)");
     }
     match target {
         Target::Faces { faces, .. } => format!("on {}", count(faces.len(), "face", "faces")),

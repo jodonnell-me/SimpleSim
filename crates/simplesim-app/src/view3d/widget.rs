@@ -112,7 +112,7 @@ impl ViewState {
         // A different part: look at it from the isometric view.
         let shown = input.part.map(|(id, _)| id);
         let known = shown.is_some_and(|id| self.gpu.scene_parts.contains(&id));
-        if shown.is_some() && shown != self.gpu.shown_part && !known {
+        if shown.is_some() && shown != self.gpu.shown_part && !known && !self.point_clicks {
             // Another assembly (or one more part) keeps the direction of view.
             if self.assembly.is_none() || self.gpu.shown_part.is_none() {
                 self.stop_glide();
@@ -524,6 +524,15 @@ pub fn show(
                     node: hit.node,
                     point: hit.point.to_array().map(f64::from),
                     value: hit.value,
+                });
+            }
+        } else if view.point_clicks {
+            if let Some(p) = response.interact_pointer_pos() {
+                let (origin, dir) = view.camera.ray(ndc(p), aspect);
+                view.push_event(ViewEvent::PointClick {
+                    origin,
+                    dir,
+                    hit: picked_part.zip(picked.map(|(_, f)| f)),
                 });
             }
         } else if let Some((part, edge)) = edge_hit {

@@ -1120,6 +1120,37 @@ section wins.
 - **Examples:** two new ones with a short tour: a sheet metal bracket as a shell, and a small tube frame
   drawn as beams.
 
+**As built (#371; details chosen by Claude).**
+- **Toolbar:** a new group with **Shell** and **Beams**, stacked, between New study and Material; in
+  both modes, grey with "3D studies only" in a 2D study. Also: right-click a face → "Make a shell
+  from this face"; right-click a Part row → "Calculate as a shell…", "Change the shell…",
+  "Calculate as a solid again".
+- **Shell editor:** one row per face (name, thickness box with the measured value in grey, ×),
+  "All faces … Set all" for several faces, the reader's notes and what would lose faces below.
+  While it is open the CAD shape is shown; after OK the sheet with its thickness. "Surface is the
+  middle / top / bottom" (Advanced, surfaces from a file) is one choice for all picked faces.
+- **CAD files:** a file with surfaces or lines opens the Import window: solids ticked at the start
+  when there are any, one tick for all surfaces with one thickness for them (change single faces
+  afterwards), one tick for all lines, and the reader's messages under the list. A file with solids
+  only imports as before.
+- **Beams editor:** clicks put points on a drawing plane (X–Y, X–Z or Y–Z at a typed height) with a
+  grid; positions are rounded to 1 mm (0.1 in). "Join each new point to the one before" is on.
+  A click on a beam picks it; its cross-section, turn and hinges are changed in the editor. A point
+  typed on the middle of a line is named, with a button that divides the line there. OK is one
+  undo step.
+- **Cross-section editor:** kind, name (made from the sizes when left empty), sizes and a picture.
+  "New cross-section…" in the Beams editor comes back to it.
+- **Turning a section** and **end hinges** show in Advanced mode, and in Simple mode when already
+  set.
+- **Fixtures and loads on beams:** Fixed, Prescribed displacement, Force and Torque take clicked
+  beams or points of one frame (a torque: points only); Force and Torque also edges of a shell.
+- **Work tree:** a shell has a line "Shell, 2 mm" under the part; folders **Beams** (frames, their
+  beams) and **Cross-sections**; **Joints** shows also for one shell with joints, or shells with
+  beams. A frame's menu: Edit, Rename, Material, Replace with a newer STEP file, Remove from this
+  study, Delete.
+- **Mesh editor:** in a study with a shell, "Shells: Draft / High quality"; "Element" is then for
+  the solids.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

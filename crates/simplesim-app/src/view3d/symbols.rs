@@ -245,7 +245,13 @@ fn anchor_on_face(
     face: FaceId,
     display: &PartDisplay,
 ) -> Option<(Vec3, Vec3)> {
-    let f = project.part(part)?.faces.iter().find(|f| f.id == face)?;
+    let on = project.part(part)?;
+    let f = on.faces.iter().find(|f| f.id == face)?;
+    // On a sheet the symbol stands on its top side, not inside its thickness.
+    let lift = (on.shell.as_ref())
+        .and_then(|s| s.face(face).map(|x| (s.position(x), x.thickness())))
+        .and_then(|(p, t)| t.map(|t| (p.middle_offset(t) + t / 2.0) as f32))
+        .unwrap_or(0.0);
     let centroid = Vec3::new(
         f.centroid.x as f32,
         f.centroid.y as f32,
@@ -254,7 +260,7 @@ fn anchor_on_face(
     if let Some(n) = f.normal {
         let n = Vec3::new(n.x as f32, n.y as f32, n.z as f32).normalize_or_zero();
         if n != Vec3::ZERO {
-            return Some((centroid, n));
+            return Some((centroid + n * lift, n));
         }
     }
     // Nearest triangle (by its centre) of this face to the centroid.
@@ -271,6 +277,7 @@ fn anchor_on_face(
             best = Some((d, middle, n));
         }
     }
+    // The drawing of a sheet has both sides already.
     best.map(|(_, p, n)| (p, n))
 }
 
@@ -328,90 +335,8 @@ pub fn symbols_for_only(
                     )
                     .collect();
             for (face, anchor, normal) in places {
-                match &fixture.kind {
-                    FixtureKind::Hinge => {
-                        let Some((axis, radius, extent, end)) =
-                            face.and_then(|face| round_geometry(project, part, face))
-                        else {
-                            continue;
-                        };
-                        out.push(Symbol {
-                            axis,
-                            radius,
-                            extent,
-                            ..Symbol::new(SymbolKind::Hinge, end, axis, normal)
-                        });
-                    }
-                    FixtureKind::Displacement { x, y, z, system } => {
-                        let units = project.display_units;
-                        // The arrows follow the axes of the coordinate system, if one is
-                        // used (a system that no longer exists draws nothing).
-                        let Some(axes) = axes_of(project, *system) else {
-                            continue;
-                        };
-                        let set: Vec<(Vec3, f64)> = [(axes[0], x), (axes[1], y), (axes[2], z)]
-                            .into_iter()
-                            .filter_map(|(unit, v)| v.map(|v| (unit, v)))
-                            .collect();
-                        let count = set.len() as f32;
-                        for (i, (unit, value)) in set.into_iter().enumerate() {
-                            let mut symbol = if value == 0.0 {
-                                // Held still in that direction: the fixed-support cone.
-                                let mut c = Symbol::new(SymbolKind::Fixture, anchor, unit, normal);
-                                c.label = Some("held".into());
-                                c
-                            } else {
-                                let mut a = Symbol::new(
-                                    SymbolKind::Displacement,
-                                    anchor,
-                                    unit * value.signum() as f32,
-                                    normal,
-                                );
-                                a.label = Some(format!(
-                                    "{} {}",
-                                    crate::summary::fmt_number(
-                                        units.to_display(simplesim_core::Quantity::Length, value)
-                                    ),
-                                    units.unit_label(simplesim_core::Quantity::Length)
-                                ));
-                                a
-                            };
-                            symbol.slot = i as f32 - (count - 1.0) * 0.5;
-                            out.push(symbol);
-                        }
-                    }
-                    FixtureKind::Elastic { .. } => {
-                        // A row of three springs under the face.
-                        for slot in [-1.0, 0.0, 1.0] {
-                            let mut sp = Symbol::new(SymbolKind::Spring, anchor, normal, normal);
-                            sp.slot = slot;
-                            out.push(sp);
-                        }
-                    }
-                    FixtureKind::Roller => {
-                        out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
-                    }
-                    FixtureKind::Cylindrical {
-                        radial,
-                        tangential,
-                        axial,
-                    } => {
-                        let Some((axis, radius, extent, end)) =
-                            face.and_then(|face| round_geometry(project, part, face))
-                        else {
-                            continue;
-                        };
-                        out.extend(cylindrical_symbols(
-                            project,
-                            [*radial, *tangential, *axial],
-                            (axis, radius, extent, end),
-                            normal,
-                        ));
-                    }
-                    FixtureKind::Fixed => {
-                        out.push(Symbol::new(SymbolKind::Fixture, anchor, normal, normal));
-                    }
-                }
+                let at = (face, anchor, normal);
+                fixture_symbols_at(project, fixture, part, at, &mut out);
             }
         }
     }
@@ -452,10 +377,20 @@ pub fn symbols_for_only(
                 ));
                 continue;
             }
-            for face in target_faces(project, &load.target, part) {
-                let Some((anchor, normal)) = anchor_on_face(project, part, face, display) else {
-                    continue;
-                };
+            let places: Vec<(Option<FaceId>, Vec3, Vec3)> =
+                target_faces(project, &load.target, part)
+                    .into_iter()
+                    .filter_map(|face| {
+                        anchor_on_face(project, part, face, display)
+                            .map(|(a, n)| (Some(face), a, n))
+                    })
+                    .chain(
+                        anchors_on_edges(project, &load.target, part, display)
+                            .into_iter()
+                            .map(|(a, n)| (None, a, n)),
+                    )
+                    .collect();
+            for (face, anchor, normal) in places {
                 match &load.kind {
                     LoadKind::Remote { point, .. } => {
                         let to = to_vec3(*point);
@@ -472,7 +407,8 @@ pub fn symbols_for_only(
                             let origin = to_vec3(axis.origin);
                             let centre = origin + dir * (anchor - origin).dot(dir);
                             // On a round face the symbol stands at its upper end.
-                            let (centre, radius) = match round_geometry(project, part, face) {
+                            let round = face.and_then(|f| round_geometry(project, part, f));
+                            let (centre, radius) = match round {
                                 Some((_, radius, _, end)) => {
                                     (origin + dir * (end - origin).dot(dir), radius)
                                 }
@@ -492,7 +428,7 @@ pub fn symbols_for_only(
                             continue;
                         }
                         if let Some((axis, radius, extent, end)) =
-                            round_geometry(project, part, face)
+                            face.and_then(|f| round_geometry(project, part, f))
                         {
                             out.push(Symbol {
                                 axis,
@@ -563,6 +499,189 @@ pub fn symbols_for_only(
         }
     }
     out
+}
+
+/// The symbols of the study's fixtures and loads on the beams and points of a frame.
+pub fn frame_symbols(
+    project: &Project,
+    study: &Study,
+    frame: simplesim_core::FrameId,
+) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    let Some(f) = project.frame(frame) else {
+        return out;
+    };
+    let points: Vec<Vec3> = f.points.iter().map(|p| to_vec3(p.position)).collect();
+    let middle = points.iter().copied().sum::<Vec3>() / points.len().max(1) as f32;
+    let reach = |point: simplesim_core::BeamPointId| {
+        (f.beams.iter())
+            .filter(|b| b.a == point || b.b == point)
+            .filter_map(|b| project.cross_section(b.section?))
+            .map(|s| s.shape.reach() as f32)
+            .fold(0.0, f32::max)
+    };
+    // Where a target's symbols go: the point and how thick the beams are there.
+    let places = |target: &Target| -> Vec<(Vec3, f32)> {
+        match target {
+            Target::BeamPoints { frame: on, points } if *on == frame => (points.iter())
+                .filter_map(|id| Some((to_vec3(f.point(*id)?.position), reach(*id))))
+                .collect(),
+            Target::Beams { frame: on, beams } if *on == frame => (beams.iter())
+                .filter_map(|id| f.beam(*id))
+                .filter_map(|b| {
+                    let (a, z) = f.ends(b)?;
+                    let (a, z) = (to_vec3(a), to_vec3(z));
+                    let r = (b.section.and_then(|s| project.cross_section(s)))
+                        .map_or(0.0, |s| s.shape.reach() as f32);
+                    Some([0.2, 0.5, 0.8].map(|t| (a.lerp(z, t), r)))
+                })
+                .flatten()
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    if let Some(cell) = project.fixture_cell(study.fixture_cell) {
+        for fixture in cell.fixtures.iter().filter(|x| !x.suppressed) {
+            for (point, r) in places(&fixture.target) {
+                let away = (point - middle).normalize_or_zero();
+                let normal = if away == Vec3::ZERO {
+                    Vec3::NEG_Z
+                } else {
+                    away
+                };
+                let at = (None, point + normal * r, normal);
+                fixture_symbols_at(project, fixture, PartId(frame.0), at, &mut out);
+            }
+        }
+    }
+    if let Some(cell) = project.load_cell(study.load_cell) {
+        for load in cell.loads.iter().filter(|l| !l.suppressed) {
+            for (point, r) in places(&load.target) {
+                match &load.kind {
+                    LoadKind::Force {
+                        direction: ForceDirection::Vector { force, system },
+                        ..
+                    } => {
+                        let Some(axes) = coords::frame_of(project, *system) else {
+                            continue;
+                        };
+                        let way = to_vec3(axes.vector_to_global(*force)).normalize_or_zero();
+                        if way != Vec3::ZERO {
+                            let tip = point - way * r;
+                            out.push(Symbol::new(SymbolKind::Force, tip, way, -way));
+                        }
+                    }
+                    LoadKind::Torque { axis, .. } => {
+                        let way = to_vec3(axis.direction).normalize_or_zero();
+                        if way != Vec3::ZERO {
+                            out.push(Symbol {
+                                axis: way,
+                                radius: r,
+                                ..Symbol::new(SymbolKind::Torque, point, way, way)
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The symbols of one fixture at one place: on a face (`face` given), along an edge, or on a
+/// beam or point of a frame.
+fn fixture_symbols_at(
+    project: &Project,
+    fixture: &simplesim_core::Fixture,
+    part: PartId,
+    (face, anchor, normal): (Option<FaceId>, Vec3, Vec3),
+    out: &mut Vec<Symbol>,
+) {
+    match &fixture.kind {
+        FixtureKind::Hinge => {
+            let Some((axis, radius, extent, end)) =
+                face.and_then(|face| round_geometry(project, part, face))
+            else {
+                return;
+            };
+            out.push(Symbol {
+                axis,
+                radius,
+                extent,
+                ..Symbol::new(SymbolKind::Hinge, end, axis, normal)
+            });
+        }
+        FixtureKind::Displacement { x, y, z, system } => {
+            let units = project.display_units;
+            // The arrows follow the axes of the coordinate system, if one is
+            // used (a system that no longer exists draws nothing).
+            let Some(axes) = axes_of(project, *system) else {
+                return;
+            };
+            let set: Vec<(Vec3, f64)> = [(axes[0], x), (axes[1], y), (axes[2], z)]
+                .into_iter()
+                .filter_map(|(unit, v)| v.map(|v| (unit, v)))
+                .collect();
+            let count = set.len() as f32;
+            for (i, (unit, value)) in set.into_iter().enumerate() {
+                let mut symbol = if value == 0.0 {
+                    // Held still in that direction: the fixed-support cone.
+                    let mut c = Symbol::new(SymbolKind::Fixture, anchor, unit, normal);
+                    c.label = Some("held".into());
+                    c
+                } else {
+                    let mut a = Symbol::new(
+                        SymbolKind::Displacement,
+                        anchor,
+                        unit * value.signum() as f32,
+                        normal,
+                    );
+                    a.label = Some(format!(
+                        "{} {}",
+                        crate::summary::fmt_number(
+                            units.to_display(simplesim_core::Quantity::Length, value)
+                        ),
+                        units.unit_label(simplesim_core::Quantity::Length)
+                    ));
+                    a
+                };
+                symbol.slot = i as f32 - (count - 1.0) * 0.5;
+                out.push(symbol);
+            }
+        }
+        FixtureKind::Elastic { .. } => {
+            // A row of three springs under the face.
+            for slot in [-1.0, 0.0, 1.0] {
+                let mut sp = Symbol::new(SymbolKind::Spring, anchor, normal, normal);
+                sp.slot = slot;
+                out.push(sp);
+            }
+        }
+        FixtureKind::Roller => {
+            out.push(Symbol::new(SymbolKind::Roller, anchor, normal, normal));
+        }
+        FixtureKind::Cylindrical {
+            radial,
+            tangential,
+            axial,
+        } => {
+            let Some((axis, radius, extent, end)) =
+                face.and_then(|face| round_geometry(project, part, face))
+            else {
+                return;
+            };
+            out.extend(cylindrical_symbols(
+                project,
+                [*radial, *tangential, *axial],
+                (axis, radius, extent, end),
+                normal,
+            ));
+        }
+        FixtureKind::Fixed => {
+            out.push(Symbol::new(SymbolKind::Fixture, anchor, normal, normal));
+        }
+    }
 }
 
 /// The symbols of a cylindrical fixture on a round face: for each of radial, round the

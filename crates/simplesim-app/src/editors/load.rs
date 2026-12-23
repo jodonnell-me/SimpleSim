@@ -11,11 +11,13 @@ use std::collections::BTreeSet;
 use egui::{RichText, Ui};
 use simplesim_core::{
     AreaDirection, Command, CsId, FaceGroupId, FaceId, ForceDirection, ForceDistribution, Load,
-    LoadId, LoadKind, PartId, Project, Quantity, Study, Target, Vec3,
+    LoadId, LoadKind, PartEdgeId, PartId, Project, Quantity, Study, Target, Vec3,
 };
 
 use super::face_group;
+use super::frame_picks::{FramePicks, NOT_WITH_FACES};
 use super::magnitude::{self, RangeNote};
+use super::part_edges;
 use super::{Click, HelpArea, Verdict, header, input_text, load_names, next_name, value_of};
 use crate::settings::UiMode;
 
@@ -94,6 +96,14 @@ pub struct LoadEditor {
     /// The smallest and largest value of the formula on the picked faces, or why there is
     /// none. Set each frame by [`super::preview`]; not saved.
     pub range: Option<RangeNote>,
+    /// The picked CAD edges of a shell.
+    pub edges: BTreeSet<PartEdgeId>,
+    /// True while the part is a shell, whose edges can be picked. Set each frame.
+    pub on_shell: bool,
+    /// "Reading the part's edges…" or why they cannot be picked, set each frame.
+    pub edges_note: Option<String>,
+    /// The picked beams or points.
+    pub frame: FramePicks,
 }
 
 impl LoadEditor {
@@ -115,6 +125,10 @@ impl LoadEditor {
             direction_system: None,
             force_system: None,
             range: None,
+            edges: BTreeSet::new(),
+            on_shell: false,
+            edges_note: None,
+            frame: FramePicks::default(),
         }
     }
 
@@ -127,12 +141,14 @@ impl LoadEditor {
                 let g = project.face_group(*group)?;
                 (g.part, BTreeSet::new(), Some(*group))
             }
+            Target::PartEdges { part, .. } => (*part, BTreeSet::new(), None),
+            Target::Beams { .. } | Target::BeamPoints { .. } => (PartId(0), BTreeSet::new(), None),
             _ => return None,
         };
         let units = project.display_units;
         let mut editor = Self {
             edit: Some(load.id),
-            part: Some(part),
+            part: project.part(part).map(|_| part),
             name: load.name.clone(),
             faces,
             choice: LoadChoice::Force,
@@ -145,6 +161,10 @@ impl LoadEditor {
             direction_system: None,
             force_system: None,
             range: None,
+            edges: part_edges::edges_of(&load.target),
+            on_shell: project.is_shell(part),
+            edges_note: None,
+            frame: FramePicks::of(&load.target),
         };
         match &load.kind {
             LoadKind::Force {
@@ -198,8 +218,20 @@ impl LoadEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = face_group::target_of(project, part, &self.faces, self.group)?;
+        let with_faces = !self.faces.is_empty() || self.group.is_some();
+        let target = if let Some(target) = self.frame.target() {
+            if with_faces || !self.edges.is_empty() {
+                return Err(NOT_WITH_FACES.into());
+            }
+            target
+        } else {
+            let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+            if self.edges.is_empty() {
+                face_group::target_of(project, part, &self.faces, self.group)?
+            } else {
+                part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+            }
+        };
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the load a name.".into());
@@ -292,6 +324,9 @@ impl LoadEditor {
                 }
             }
         };
+        if let Some(why) = simplesim_core::validate::load_target_problem(project, &kind, &target) {
+            return Err(format!("This load {why}"));
+        }
         let name = name.to_owned();
         Ok(Some(match self.edit {
             Some(id) => Command::UpdateLoad {
@@ -424,13 +459,25 @@ pub fn draw(
             ui.label("A positive value pushes the way the direction says.");
         }
     }
-    face_group::target_choice(
-        project,
-        editor.part,
-        &mut editor.faces,
-        &mut editor.group,
-        ui,
-    );
+    if editor.part.is_some() || project.frames.is_empty() {
+        face_group::target_choice(
+            project,
+            editor.part,
+            &mut editor.faces,
+            &mut editor.group,
+            ui,
+        );
+    }
+    if editor.on_shell {
+        part_edges::draw_picked_titled(
+            ui,
+            &mut editor.edges,
+            editor.edges_note.as_deref(),
+            "Or click edges of the sheet",
+        );
+    }
+    super::frame_picks::hint(project, ui);
+    editor.frame.draw(project, ui);
     click
 }
 

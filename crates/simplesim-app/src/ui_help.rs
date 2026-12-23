@@ -317,6 +317,16 @@ pub const TABLE: &[UiInfo] = &[
         Some("loads"),
     ),
     e(
+        "action.shell",
+        "Shell: calculate a thin part as a surface with a thickness. Pick its faces on one side. 3D only.",
+        Some("shells-and-beams"),
+    ),
+    e(
+        "action.beams",
+        "Beams: draw points and the lines between them, each with a cross-section. 3D only.",
+        Some("shells-and-beams"),
+    ),
+    e(
         "action.mesh",
         "Mesh: cut the part into small elements so it can be solved.",
         Some("mesh"),
@@ -908,6 +918,8 @@ pub fn action_id(action: Action) -> UiId {
         Action::AddTorque => "action.add-torque",
         Action::AddBearing => "action.add-bearing",
         Action::AddRemote => "action.add-remote",
+        Action::Shell => "action.shell",
+        Action::Beams => "action.beams",
         Action::Mesh => "action.mesh",
         Action::FaceGroup => "action.face-group",
         Action::NewStudy3d => "action.new-study-3d",

@@ -638,6 +638,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // `screenshot_split`).
         return crate::screenshot_split::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_THIN") {
+        // For checks: the screens of shells and beams (see `screenshot_thin`).
+        return crate::screenshot_thin::run(out, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_PARTS") {
         // For checks: the screens of a study with several parts (see `screenshot_parts`).
         return crate::screenshot_parts::run(out, &text);

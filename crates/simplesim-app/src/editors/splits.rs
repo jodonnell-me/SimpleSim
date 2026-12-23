@@ -467,7 +467,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
     // For example by a toolbar command, which discards any open editor.
     if !matches!(
         app.setup.editor,
-        Some(Editor::SplitLine(_) | Editor::SplitPoint(_))
+        Some(Editor::SplitLine(_) | Editor::SplitPoint(_) | Editor::CrossSection(_))
     ) {
         app.setup.suspended = None;
     }

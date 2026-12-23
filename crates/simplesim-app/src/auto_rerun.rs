@@ -200,7 +200,9 @@ impl RunQueue {
         self.waiting = project
             .studies
             .iter()
-            .filter(|s| s.part.is_some() && !store.is_fresh(project, s.id))
+            .filter(|s| {
+                (s.part.is_some() || !s.frames().is_empty()) && !store.is_fresh(project, s.id)
+            })
             .map(|s| s.id)
             .collect();
         self.total = self.waiting.len();

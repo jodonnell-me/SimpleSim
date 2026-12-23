@@ -12,12 +12,14 @@ use std::collections::BTreeSet;
 
 use egui::{RichText, TextEdit, Ui};
 use simplesim_core::{
-    Axis, Command, FaceGroupId, FaceId, Load, LoadId, LoadKind, PartId, Project, Quantity, Study,
-    Target, Vec3,
+    Axis, Command, FaceGroupId, FaceId, Load, LoadId, LoadKind, PartEdgeId, PartId, Project,
+    Quantity, Study, Target, Vec3,
 };
 
 use super::face_group;
 use super::fixture_kinds::{is_round, target_faces, tidy};
+use super::frame_picks::{FramePicks, NOT_WITH_FACES};
+use super::part_edges;
 use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 
 /// Which load the editor makes.
@@ -101,6 +103,14 @@ pub struct LoadKindEditor {
     pub reverse: bool,
     /// The bearing force components typed by the user, in display force units.
     pub force: [String; 3],
+    /// The picked CAD edges of a shell (a torque).
+    pub edges: BTreeSet<PartEdgeId>,
+    /// True while the part is a shell, whose edges can be picked. Set each frame.
+    pub on_shell: bool,
+    /// "Reading the part's edges…" or why they cannot be picked, set each frame.
+    pub edges_note: Option<String>,
+    /// The picked points of a frame (a torque).
+    pub frame: FramePicks,
 }
 
 impl LoadKindEditor {
@@ -119,6 +129,10 @@ impl LoadKindEditor {
             point: ["0".into(), "0".into(), "0".into()],
             reverse: false,
             force: [String::new(), String::new(), String::new()],
+            edges: BTreeSet::new(),
+            on_shell: false,
+            edges_note: None,
+            frame: FramePicks::default(),
         }
     }
 
@@ -132,12 +146,14 @@ impl LoadKindEditor {
                 let g = project.face_group(*group)?;
                 (g.part, BTreeSet::new(), Some(*group))
             }
+            Target::PartEdges { part, .. } => (*part, BTreeSet::new(), None),
+            Target::BeamPoints { .. } => (PartId(0), BTreeSet::new(), None),
             _ => return None,
         };
         let units = project.display_units;
         let mut editor = Self {
             edit: Some(load.id),
-            part: Some(part),
+            part: project.part(part).map(|_| part),
             choice: LoadKindChoice::Torque,
             name: load.name.clone(),
             faces,
@@ -147,6 +163,10 @@ impl LoadKindEditor {
             point: ["0".into(), "0".into(), "0".into()],
             reverse: false,
             force: [String::new(), String::new(), String::new()],
+            edges: part_edges::edges_of(&load.target),
+            on_shell: project.is_shell(part),
+            edges_note: None,
+            frame: FramePicks::of(&load.target),
         };
         match &load.kind {
             LoadKind::Torque { value, axis } => {
@@ -193,8 +213,13 @@ impl LoadKindEditor {
         Some(editor)
     }
 
+    /// True when this editor may pick edges: a torque on a shell.
+    pub fn picks_edges(&self) -> bool {
+        self.choice == LoadKindChoice::Torque && self.on_shell
+    }
+
     /// The axis of a torque, in mm, or the plain reason there is none yet.
-    fn torque_axis(&self, project: &Project, part: PartId) -> Result<Axis, String> {
+    fn torque_axis(&self, project: &Project, part: Option<PartId>) -> Result<Axis, String> {
         let units = project.display_units;
         let mut axis = match self.axis.world() {
             Some(direction) => {
@@ -214,7 +239,9 @@ impl LoadKindEditor {
                 }
             }
             None => {
-                let faces = target_faces(project, part, &self.faces, self.group);
+                let faces = part.map_or_else(Vec::new, |p| {
+                    target_faces(project, p, &self.faces, self.group)
+                });
                 if let Some(flat) = faces.iter().find(|f| !is_round(f)) {
                     return Err(format!(
                         "Face {} is not round, so it has no axis. Pick round faces only, or \
@@ -259,8 +286,21 @@ impl LoadKindEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
-        let target = face_group::target_of(project, part, &self.faces, self.group)?;
+        let on_points = (self.frame.target()).filter(|_| self.choice == LoadKindChoice::Torque);
+        let part = self.part;
+        let target = if let Some(target) = on_points {
+            if !self.faces.is_empty() || self.group.is_some() || !self.edges.is_empty() {
+                return Err(NOT_WITH_FACES.into());
+            }
+            target
+        } else {
+            let part = part.ok_or_else(|| "Import a part first.".to_owned())?;
+            if self.picks_edges() && !self.edges.is_empty() {
+                part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
+            } else {
+                face_group::target_of(project, part, &self.faces, self.group)?
+            }
+        };
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the load a name.".into());
@@ -304,6 +344,9 @@ impl LoadKindEditor {
                 }
             }
         };
+        if let Some(why) = simplesim_core::validate::load_target_problem(project, &kind, &target) {
+            return Err(format!("This load {why}"));
+        }
         let name = name.to_owned();
         Ok(Some(match self.edit {
             Some(id) => Command::UpdateLoad {
@@ -388,13 +431,27 @@ pub fn draw(
             }
         }
     }
-    face_group::target_choice(
-        project,
-        editor.part,
-        &mut editor.faces,
-        &mut editor.group,
-        ui,
-    );
+    if editor.part.is_some() || project.frames.is_empty() {
+        face_group::target_choice(
+            project,
+            editor.part,
+            &mut editor.faces,
+            &mut editor.group,
+            ui,
+        );
+    }
+    if editor.picks_edges() {
+        part_edges::draw_picked_titled(
+            ui,
+            &mut editor.edges,
+            editor.edges_note.as_deref(),
+            "Or click edges of the sheet",
+        );
+    }
+    if editor.choice == LoadKindChoice::Torque {
+        super::frame_picks::hint(project, ui);
+        editor.frame.draw(project, ui);
+    }
     click
 }
 

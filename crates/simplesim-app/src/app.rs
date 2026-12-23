@@ -107,6 +107,10 @@ pub struct SimpleSimApp {
     pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
+    /// The drawings of sheets and beams.
+    pub thin: crate::thin_scene::ThinCache,
+    /// Shells whose thickness is measured again.
+    pub shells: crate::shell_measure::ShellMeasurer,
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
     /// the Materials tab's search.
     pub setup: editors::Setup,
@@ -221,6 +225,8 @@ impl SimpleSimApp {
             convergence: Default::default(),
             auto: Default::default(),
             parts: PartDisplays::new(),
+            thin: Default::default(),
+            shells: Default::default(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
             diagram: crate::diagram::DiagramState::default(),
@@ -640,7 +646,9 @@ impl eframe::App for SimpleSimApp {
         crate::measure::frame(self, &ctx);
         editors::section::frame(self, &ctx);
         editors::frame(self, &ctx);
+        crate::shell_measure::frame(self, &ctx);
         crate::joint_search::frame(self, &ctx);
+        crate::thin_scene::sync(self);
         crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));

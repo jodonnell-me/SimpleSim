@@ -1,7 +1,7 @@
 //! Adaptive meshing on shells, alone and beside solids and beams (issue #369). docs/BENCHMARKS.md,
 //! section 18, has the numbers.
 
-use super::estimate::{Disc, Exact, compare};
+use super::estimate::{Disc, Exact, compare, energies, exact_energy, plate_held_up};
 use super::*;
 use simplesim_core::adaptive::{
     AdaptiveOutcome, AdaptiveStop, BEAMS_LEFT_OUT, SharpEvidence, SharpKind,
@@ -117,6 +117,78 @@ fn the_true_error_of_a_tube_falls_to_the_target() {
     m.size(15.0);
     converge("tube, fixed edge", &m, &exact, false, 1.0);
     converge("tube, fixed edge", &m, &exact, true, 5.0);
+}
+
+/// True overall error (%) from the energies; for loads only.
+fn true_error(r: &RunResults, exact: f64) -> f64 {
+    100.0 * (1.0 - energies(r).0 / exact).sqrt()
+}
+
+/// A plate with a layer at its edges that is a third of its thickness wide. The first meshes used to say that the
+/// target was met, with 4.6 and 4.6 % for 6.7 and 10.4 %.
+#[test]
+fn a_plate_held_up_at_its_edges_meets_the_target_in_truth() {
+    if !gmsh() {
+        return;
+    }
+    let m = plate_held_up(1.0);
+    let exact = exact_energy(&m, 4.0, 0.3);
+    for size in [MeshSize::Auto, MeshSize::Value { size: 25.0 }] {
+        for target in [5.0, 3.0] {
+            m.mesh(|s| {
+                s.size = size;
+                s.adaptive = Some(settings(target, 5, 100_000));
+            });
+            let r = m.run();
+            m.mesh(|s| s.adaptive = None);
+            let a = outcome(&r);
+            say(a);
+            let (says, truth) = (a.last().unwrap().error_percent, true_error(&r, exact));
+            println!("{size:?}, target {target} %: says {says:.2} %, true {truth:.2} %");
+            assert_eq!(a.stop, AdaptiveStop::TargetReached);
+            assert!(says <= target && truth < 1.05 * says);
+            assert!(a.passes.len() <= 4 && r.mesh.nodes.len() < 20_000);
+        }
+    }
+}
+
+/// A thin tube pushed sideways at its free end, with a first mesh of 20 mm: it bends in bands 2 mm wide at both ends. The
+/// first estimate is less than half of the truth, and the energy of the second mesh shows it.
+#[test]
+fn a_coarse_first_mesh_hides_no_error() {
+    if !gmsh() {
+        return;
+    }
+    let m = Model::new();
+    let script = "Circle(1) = {0,0,0, 50, 0, 2*Pi}; Extrude {0,0,150} { Curve{1}; }";
+    let p = m.surface("Tube", script, 0.1);
+    m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    m.force(m.edges(p, |x| x[2] > 149.9), [10.0, 0.0, 0.0]);
+    let exact = exact_energy(&m, 2.5, 0.6);
+    m.size(20.0);
+    for target in [30.0, 10.0] {
+        m.mesh(|s| s.adaptive = Some(settings(target, 6, 100_000)));
+        let r = m.run();
+        let a = outcome(&r);
+        say(a);
+        let (says, truth) = (a.last().unwrap().error_percent, true_error(&r, exact));
+        println!("target {target} %: says {says:.2} %, true {truth:.2} %");
+        assert_eq!(a.stop, AdaptiveStop::TargetReached);
+        assert!(a.passes[0].error_percent < 30.0 && a.passes[1].error_percent > 40.0);
+        assert!(says <= target && truth < 1.05 * says);
+    }
+    // An error just above the target is no reason to stop: this used to say that no area was left that
+    // a finer mesh would improve.
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size: 10.0 };
+        s.adaptive = None;
+    });
+    let first = m.run().error_estimate.unwrap().overall_percent;
+    m.mesh(|s| s.adaptive = Some(settings(0.99 * first, 5, 100_000)));
+    let r = m.run();
+    let a = outcome(&r);
+    say(a);
+    assert!(a.passes.len() > 1 && a.stop == AdaptiveStop::TargetReached);
 }
 
 /// An L of 60 × 60 with arms 30 wide, held at one end and loaded at the other, with a rounding in the

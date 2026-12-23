@@ -126,6 +126,28 @@ pub struct StudyToMesh<'a> {
     pub feet: Vec<FootToMesh>,
 }
 
+/// An edge or a face of a shell that something holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldSheet {
+    /// The shell.
+    pub part: PartId,
+    /// What is held.
+    pub on: HeldOn,
+    /// The directions in which it is held (unit vectors); empty for all.
+    pub directions: Vec<Vec3>,
+}
+
+/// See [`HeldSheet::on`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeldOn {
+    /// An edge.
+    Edge(PartEdgeId),
+    /// A face: the sheets beside it are held at its border.
+    Face(FaceId),
+    /// A line on a face, where the edge of another sheet is joined to it: places along that edge (mm).
+    Line(FaceId, Vec<Vec3>),
+}
+
 /// The end of a beam on a shell. The joint holds the sheet over the beam's cross-section, so the
 /// elements must be smaller than that.
 #[derive(Debug, Clone, PartialEq)]

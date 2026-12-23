@@ -75,6 +75,9 @@ pub struct ThinResults {
     pub slenderness: Vec<Slenderness>,
     /// Frames whose corners are softer than calculated.
     pub soft_corners: Vec<SoftCorners>,
+    /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
+    /// are larger than the narrow band in which it bends. A note says where.
+    pub coarse_edges: bool,
     /// Plain-English notes: every approximation and warning, each once. They are in
     /// `FeMesh::notes` too, for places that show only those.
     pub notes: Vec<String>,

@@ -252,6 +252,11 @@ as the energies of both add up. Its lists have the tetrahedra first and then the
 (`FeMesh::shell_number`). On a sheet it counts the stress over the whole thickness, so both sides,
 and never takes a mean over a fold, a step in the thickness or a joint. **Beams have no estimate:**
 `beams_left_out` gives their number and the text says "without the beams".
+At an edge where a sheet ends or folds it adds the error of the thin layer there, about a third of the
+thickness wide, which larger elements cannot show (`thin/rims.rs`); `in_edge_layer` names the elements in which
+that is the larger part, so that adaptive meshing makes them small enough at once. For curved sheets whose elements are
+too large at a held edge, adaptive meshing makes a second pass also when the first one meets the
+target, and raises the estimate if the energy of the second mesh shows that the first was too low.
 
 **Shells.** `Part.shell` is absent for a solid:
 ```

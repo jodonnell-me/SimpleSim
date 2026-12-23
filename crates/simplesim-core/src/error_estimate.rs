@@ -48,7 +48,7 @@
 //! (it has the element shape functions); this module holds the results and everything
 //! built from them. Units: N·mm for energies, mm for sizes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{EdgeId, FaceId, PartId};
 use crate::run::{FeMesh, Point};
@@ -82,6 +82,10 @@ pub struct ErrorEstimate {
     /// How many beam elements the study has. **Their error is not known and not in here**, neither
     /// as an error nor as energy, so every percentage is that of the solids and shells alone.
     pub beams_left_out: usize,
+    /// The elements of shells whose error lies mostly in the thin layer at an edge of the sheet, with
+    /// their size there against the length over which the layer falls (about a third of the thickness).
+    /// It only becomes smaller once the elements are about as small as the sheet is thick.
+    pub in_edge_layer: BTreeMap<usize, f64>,
 }
 
 /// One element with a large error, for the "refine here" hint.
@@ -109,6 +113,8 @@ pub struct WorstElement {
 pub struct RefineHint {
     /// The overall estimated error (%).
     pub overall_percent: f64,
+    /// How many elements of beams are not in it ([`ErrorEstimate::beams_left_out`]).
+    pub beams_left_out: usize,
     /// The error asked for (%).
     pub target_percent: f64,
     /// How many elements have a plotted error above `target_percent`.
@@ -158,6 +164,7 @@ impl ErrorEstimate {
             element_energy,
             element_volume,
             element_percent,
+            in_edge_layer: BTreeMap::new(),
             overall_percent,
             beams_left_out: 0,
         }
@@ -175,18 +182,32 @@ impl ErrorEstimate {
         }
     }
 
+    /// Makes every error larger by the same: `by` times as an energy.
+    pub fn raise(&mut self, by: f64) {
+        let energies = std::mem::take(&mut self.element_error_energy);
+        let raised = Self::from_energies(
+            energies.into_iter().map(|e| by * e).collect(),
+            std::mem::take(&mut self.element_energy),
+            std::mem::take(&mut self.element_volume),
+        );
+        *self = Self {
+            beams_left_out: self.beams_left_out,
+            in_edge_layer: std::mem::take(&mut self.in_edge_layer),
+            ..raised
+        };
+    }
+
     /// The one-line summary, e.g. "Estimated overall error: 4 %" (below 1 %, one decimal:
     /// "Estimated overall error: 0.4 %"). With beams in the study it says that they are not in it.
     pub fn overall_line(&self) -> String {
-        format!(
-            "Estimated overall error: {} %{}",
-            percent_text(self.overall_percent),
-            if self.beams_left_out > 0 {
-                " (without the beams)"
-            } else {
-                ""
-            }
-        )
+        let mut line = format!(
+            "Estimated overall error: {} %",
+            percent_text(self.overall_percent)
+        );
+        if self.beams_left_out > 0 {
+            line += &format!(" ({WITHOUT_BEAMS})");
+        }
+        line
     }
 
     /// The error at every node (%), for a smooth plot and for reading at points: the
@@ -279,6 +300,7 @@ impl ErrorEstimate {
             )
         };
         RefineHint {
+            beams_left_out: self.beams_left_out,
             overall_percent: self.overall_percent,
             target_percent,
             elements_above_target,
@@ -288,6 +310,16 @@ impl ErrorEstimate {
         }
     }
 }
+
+/// A percentage of the kind of [`ErrorEstimate::overall_percent`] once the error is `by` times as large as an
+/// energy.
+pub fn raised_percent(percent: f64, by: f64) -> f64 {
+    let share = (percent / 100.0).powi(2);
+    100.0 * (by * share / (1.0 - share + by * share)).sqrt()
+}
+
+/// What is said with an overall error that beams are not in.
+pub const WITHOUT_BEAMS: &str = "without the beams";
 
 /// A percentage as text: whole numbers from 1 % up, one decimal below.
 pub fn percent_text(p: f64) -> String {

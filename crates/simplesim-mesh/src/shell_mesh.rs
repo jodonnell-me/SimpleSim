@@ -570,6 +570,10 @@ fn mesh_opened(
                 fields.push(controls::add_constant(s, 2, *t, c.size.max(least), size)?);
             }
         }
+        // Gmsh takes the sizes on the border of a face all the way across it. Fine edges would then make
+        // the whole face fine. With fields the sizes grow away from fine lines, as fast as elsewhere.
+        fields.extend(grow_from_curves(s, &sizes.wanted, min_size, size)?);
+        s.set_number("Mesh.MeshSizeExtendFromBoundary", 0.0)?;
         controls::set_background(s, &fields)?;
         check_cancel(control)?;
         s.generate(1)?;
@@ -640,6 +644,44 @@ fn mesh_opened(
     }
     mesh.notes = notes;
     Ok(mesh)
+}
+
+/// Fields with sizes that grow away from the curves in `wanted` and the borders of its faces.
+fn grow_from_curves(
+    s: &mut Session,
+    wanted: &[(i32, i32, f64)],
+    least: f64,
+    size: f64,
+) -> Result<Vec<f64>, MeshError> {
+    let mut at: BTreeMap<i32, f64> = BTreeMap::new();
+    for (dim, tag, h) in wanted {
+        let h = h.max(least);
+        if h >= size {
+            continue;
+        }
+        let curves = match dim {
+            1 => vec![*tag],
+            _ => (s.boundary(2, *tag, false)?.iter())
+                .map(|c| c.1.abs())
+                .collect(),
+        };
+        for c in curves {
+            let to = at.entry(c).or_insert(h);
+            *to = to.min(h);
+        }
+    }
+    // One field for all with about the same size.
+    let mut alike: BTreeMap<i64, (f64, Vec<(i32, f64)>)> = BTreeMap::new();
+    for (c, h) in at {
+        let length = s.occ_mass(1, c)?;
+        let to = alike.entry((h.ln() / 1.1_f64.ln()).floor() as i64);
+        let to = to.or_insert((h, Vec::new()));
+        to.0 = to.0.min(h);
+        to.1.push((c, length));
+    }
+    (alike.values())
+        .map(|(h, curves)| controls::add_growing(s, curves, *h, size))
+        .collect()
 }
 
 /// Swaps two corners of a triangle, with the nodes on its edges.

@@ -34,12 +34,17 @@
 //!   of a tube then stays the same number all round, and gives no error. The place of a point in a
 //!   patch is its direction from the middle in the tangent plane there, at its true distance.
 //!
+//! # Edges
+//! A thin sheet has a layer at its edges that elements larger than the thickness cannot follow, and
+//! that this recovery does not see. [`super::rims`] adds its energy.
+//!
 //! # What is left out
 //! **Beams.** Their elements are exact for the loads between their nodes, but not for everything (a
 //! curved line of straight pieces), so they have no estimate, and are not counted as exact:
 //! [`simplesim_core::error_estimate::ErrorEstimate::beams_left_out`] says so.
 
 use super::Thin;
+use super::rims::{self, AtRim, Rim};
 use crate::coupling::cross;
 use crate::error_estimate::{quadratic_basis, solve_small};
 use crate::shell::Shell;
@@ -51,6 +56,7 @@ use crate::surface::{add_scaled, dot, norm, sub};
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults};
 use simplesim_core::thin_results::ShellResult;
 use simplesim_core::{Project, StudyId};
+use std::collections::BTreeMap;
 
 /// Values at a point: a [`Layer`] at each of the three heights.
 const C: usize = 15;
@@ -74,6 +80,8 @@ struct Own {
 pub(crate) struct Stresses {
     elements: Vec<Own>,
     materials: Vec<Compliance>,
+    /// The edges with a thin layer; see `super::rims`.
+    pub rims: Vec<Rim>,
 }
 
 /// The energies of the shell elements, in order (N·mm and mm³).
@@ -82,6 +90,8 @@ pub(crate) struct Energies {
     pub error: Vec<f64>,
     pub energy: Vec<f64>,
     pub volume: Vec<f64>,
+    /// See [`simplesim_core::error_estimate::ErrorEstimate::in_edge_layer`], by the number of the shell element.
+    pub in_edge_layer: BTreeMap<usize, f64>,
 }
 
 impl Stresses {
@@ -115,7 +125,7 @@ impl Stresses {
         let places = Places::of(mesh, shells)?;
         let better = self.recover(mesh, &places, control)?;
         let nodes = places.per_element;
-        self.energies(control, |e, l, p| {
+        let mut out = self.energies(control, |e, l, p| {
             let own = &places.of[nodes * e..nodes * (e + 1)];
             let mut out = [0.0; C];
             for (i, h) in shape(nodes, l).into_iter().enumerate().take(nodes) {
@@ -124,7 +134,19 @@ impl Stresses {
                 (0..C).for_each(|k| out[k] += h * there[k]);
             }
             out
-        })
+        })?;
+        let of = |e: usize| {
+            let own = &self.elements[e];
+            let thickness = mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+            AtRim {
+                samples: &own.samples,
+                compliance: &self.materials[own.material],
+                thickness,
+                area: out.volume[e] / thickness,
+            }
+        };
+        out.in_edge_layer = rims::add(&self.rims, nodes == 6, of, &mut out.error);
+        Ok(out)
     }
 
     /// The energies of the difference to `better`, which gives the stresses at a point of an element

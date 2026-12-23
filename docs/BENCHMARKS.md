@@ -625,8 +625,6 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | LE3 as a shell, fine | 40 648 | 243 888 | 1.0 s | 7.7 s |
    | LE10 as a solid (Tet10), fine, for comparison | 57 801 | 173 403 | 1.5 s | 8.6 s |
 
-   *Not proven here:* there is no error estimate for studies with shells or beams yet.
-
    *Sources still to be checked* are marked in the texts of `shell.rs`, `beam.rs` and the tests.
 
 17. **Joints of sheets and beams** (0.9.6, issue #366;
@@ -714,8 +712,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 18. **Error estimate and adaptive meshing of shells** (0.9.6, issue #369;
    `crates/simplesim-bench/tests/thin/estimate.rs` and `adaptive.rs`), every pull request. The estimate of
    section 10, taken over the thickness. The true error is against the exact answer of the shell
-   model itself, derived in the text of each test, on Gmsh's meshes. **Band for estimated over true error:
-   0.8 to 1.25**, that of section 10.
+   model itself, derived in the text of each test, on Gmsh's meshes. **For the cases of the two tables below
+   estimated over true error is 0.8 to 1.25**, the band of section 10. It does not hold everywhere; see "Outside
+   the band".
 
    | Case | Nodes per element | Size (mm): true error, estimate, ratio |
    |---|---|---|
@@ -734,6 +733,40 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Tube R 50, 0.5 thick, pressure inside and a fixed edge | 6 | 6: 3.44, 3.58 %, 1.04 · 4: 1.73, 1.79 %, 1.03 · 2.5: 0.77, 0.73 %, 0.95 |
    | | 3 | 2.5: 7.33, 6.91 %, 0.94 · 1.5: 4.62, 4.48 %, 0.97 · 1: 2.91, 2.85 %, 0.98 |
 
+   *The layer at edges.* Where a sheet can turn freely at its edge, also along the edge, and at folds, the twisting moment goes
+   to zero in a layer about a third of the thickness wide. Elements larger than the thickness cannot
+   follow it, and patch recovery alone sees nothing. The estimate adds the energy of that layer, from
+   the twisting moment that the elements have at the edge (`thin/rims.rs`, derived there). The true error is
+   from the energies here (loads only: that of the exact solution less that of the mesh), against a mesh with
+   0.3 to 1 mm at the edges. "Before" is without the layer. Plate 100 × 100 with pressure, held up at all
+   edges; fold: 50 × 40 with a leg of 40, 1 thick.
+
+   | Case | Nodes per element | Size (mm): true error, before, estimate, ratio |
+   |---|---|---|
+   | Plate held up, 1 thick | 6 | 25: 10.4, 4.6, 9.9 %, 0.96 · 12: 8.3, 4.0, 8.9 %, 1.08 · automatic: 6.7, 4.6, 7.7 %, 1.14 · 3: 4.9, 4.2, 5.7 %, 1.18 |
+   | | 3 | 12: 19.5, 14.0, 15.9 %, 0.82 · 6: 11.9, 8.8, 11.4 %, 0.96 · automatic: 11.5, 8.5, 11.2 %, 0.97 · 3: 8.3, 6.2, 9.1 %, 1.09 |
+   | The same, 5 thick | 6 | 25: 14.8, 11.0, 16.4 %, 1.11 · 12: 8.5, 8.3, 10.0 %, 1.19 · automatic: 3.8, 4.0, 4.5 %, 1.18 · 3: 1.4, 1.4, 1.6 %, 1.12 |
+   | | 3 | 12: 23.6, 16.0, 20.4 %, 0.86 · 6: 15.0, 11.6, 15.1 %, 1.00 · automatic: 14.5, 11.4, 14.8 %, 1.02 · 3: 8.9, 8.0, 10.0 %, 1.12 |
+   | Fold | 6 | 12: 4.8, –, 4.2 %, 0.88 · automatic: 2.0, 1.8, 2.3 %, 1.14 |
+   | | 3 | 12: 8.8, –, 9.9 %, 1.12 · automatic: 4.1, 4.1, 4.8 %, 1.16 |
+
+   Two numbers in it are measured and not derived: how much of the layer patch recovery sees too.
+
+   *Outside the band* (measured in the review of #369 and after it; the first number is what the estimate says over
+   what is true):
+
+   | Case | Nodes per element | Ratio |
+   |---|---|---|
+   | Curved sheets with elements clearly larger than √(R t) at held or pushed edges (tube R 50, 0.1 thick, even meshes of 5 to 20 mm) | 6 | 0.47 at 20, 0.73 at 10, 1.31 at 5 |
+   | | 3 | 0.40 to 0.58; 1 thick: 0.67 to 0.86 |
+   | Very tight bends (R 5, 4 thick) | 6 | 0.60, at an error of 0.12 % |
+   | | 3 | 1.4 to 2.6 |
+   | Ratio of radius to thickness 2500 | 6; 3 | 0.80; 0.78 |
+   | Hole in a pulled plate | 3 | 0.78 |
+   | Clamped plate, 5 thick; a load on a spot of 2 × 2 mm; near joints | 6 | 1.4 to 1.9; up to 6; up to 2 |
+
+   Too low matters most in the first line: there is the note of section 19, and adaptive meshing looks again (below).
+
    Also: strips with a fold or a step in the thickness, whose exact stress jumps there, have an estimate below
    1e-9 % (limit 1e-3 %); a sheet given by its middle, top or bottom has the same estimate (1e-8); solids
    and shells in one study have the energies that they have alone (1e-6).
@@ -743,17 +776,34 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Case | Nodes per element, target | Pass: nodes, true error, estimate, ratio, time |
    |---|---|---|
-   | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.4 s · 2: 6 262, 0.15, 0.15 %, 1.01, 3.2 s |
-   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 685, 4.73, 4.66 %, 0.98, 1.9 s |
-   | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.5 s · 2: 4 852, 0.15, 0.16 %, 1.03, 2.2 s |
-   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 3 010, 3.71, 3.69 %, 0.99, 1.4 s |
-   | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.5 s · 2: 4 665, 0.16, 0.16 %, 1.02, 2.2 s |
-   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 3 009, 3.70, 3.68 %, 0.99, 1.3 s |
-   | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 2.1 s · 3: 4 252, 0.82, 0.77 %, 0.94, 4.1 s |
-   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.5 s · 3: 2 978, 4.44, 4.37 %, 0.98, 2.2 s |
+   | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.5 s · 2: 3 062, 0.22, 0.23 %, 1.01, 1.3 s |
+   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 635, 4.81, 4.73 %, 0.99, 2.6 s |
+   | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.4 s · 2: 2 688, 0.21, 0.22 %, 1.02, 1.5 s |
+   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 1 720, 4.06, 4.04 %, 0.99, 1.0 s |
+   | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.4 s · 2: 2 665, 0.21, 0.22 %, 1.02, 1.4 s |
+   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 1 713, 4.06, 4.04 %, 0.99, 0.8 s |
+   | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 1.0 s · 3: 3 744, 0.86, 0.80 %, 0.93, 3.5 s |
+   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.7 s · 3: 2 497, 4.56, 4.51 %, 0.99, 2.0 s |
 
-   The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.82 %
-   with 4 252.
+   The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.86 %
+   with 3 744.
+
+   *"Target reached" is true.* Until the review of #369 the first two rows stopped after one pass, with 4.6 % told.
+
+   | Case | Target | Pass: nodes, told; at the end true (from the energies) |
+   |---|---|---|
+   | Plate held up, 1 thick, automatic first mesh | 5 % | 1 617, 7.7 % · 3 300, 3.2 %; 2.6 % |
+   | The same, first size 25 mm | 5 % | 105, 9.9 % · 917, 6.8 % · 2 981, 3.4 %; 2.8 % |
+   | The same, automatic | 3 % | 1 617, 7.7 % · 11 678, 1.2 %; 1.0 % |
+   | Tube R 50, 0.1 thick, pushed sideways, first size 20 mm | 30 % | 652, 26 % · 732, 50 % · 894, 47 % · 1 143, 26 %; 21 % |
+   | | 10 % | 652, 26 % · 826, 58 % · 2 075, 21 % · 3 389, 6.0 %; 1.9 % |
+
+   In the layer at an edge the error does not fall until the elements are about as small as the sheet is thick,
+   so their size is chosen by the measured fall there and not by the size rule. In the last case the first estimate is half of the
+   truth. **Where a curved sheet has elements larger than √(R t) at a held or pushed edge, there is always a second
+   pass, and its energy shows what the first estimate missed**: for loads ‖e₁‖² = U₂ − U₁ + ‖e₂‖². If that is more than 1.25
+   times the first estimate, the second one is raised as much. A run that stops one step above the target chooses its sizes again
+   (it used to say that no area was left that a finer mesh would improve).
 
    *Cost of the estimate:* 3.4 s of a run of about 40 s with 41 599 elements of six nodes (83 779 nodes).
 

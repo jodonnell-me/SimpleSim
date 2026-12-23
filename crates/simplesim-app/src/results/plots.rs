@@ -1093,7 +1093,7 @@ mod tests {
             element_volume: vec![1.0; n],
             element_percent: (0..n).map(|i| 1.0 + i as f64).collect(),
             overall_percent: 4.0,
-            beams_left_out: 0,
+            ..ErrorEstimate::default()
         });
         let data = plot_data(&r, Plot::ErrorEstimate, FosCriterion::VonMises).unwrap();
         assert_eq!(data.element_values.as_ref().unwrap().len(), n);

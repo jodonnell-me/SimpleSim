@@ -31,10 +31,12 @@
 
 pub(crate) mod estimate;
 mod frames;
+mod held;
 mod joints;
 mod limits;
 mod relief;
 mod report;
+mod rims;
 mod shells;
 #[cfg(test)]
 mod tests;
@@ -89,7 +91,7 @@ pub(crate) struct Thin<'a> {
     turns_held: Vec<bool>,
     /// Whether a joint holds the turns of a node of a frame.
     turns_tied: Vec<bool>,
-    /// The nodes on edges of sheets with a fixture, and the directions it holds.
+    /// The nodes on edges of sheets that a fixture or joint holds or a force pushes, and the directions.
     edges_held: BTreeMap<usize, Vec<Point>>,
     /// Turns held because nothing resists them, by turning node; see `frames::free_turns`.
     idle: Vec<(usize, Point)>,
@@ -179,6 +181,7 @@ impl<'a> Thin<'a> {
         out.turns_held = vec![false; n];
         out.turns_tied = vec![false; n];
         out.add_shells(project, study)?;
+        out.edges_held = held::nodes(project, study, mesh);
         out.add_frames(project, study)?;
         let nodes = (mesh.shells.parts.iter().map(|p| p.nodes.clone()))
             .chain(mesh.beams.frames.iter().map(|f| f.nodes.clone()));

@@ -170,15 +170,15 @@ fn bracket(r: f64, t: f64, more: f64, width: f64, share: f64, outside: bool) -> 
 
 const SHARES: [f64; 3] = [0.2, 0.45, 0.55];
 
-#[test]
-fn tubes_that_are_thicker_on_one_side_have_no_one_thickness() {
+/// The four tubes of the review with their own steps, a very small step and one of half the thickness.
+/// Every pull request runs a part of them, `nightly` the others: the large step, and those with more than
+/// half of the face thicker, but for one tube.
+fn thicker_tubes(nightly: bool) {
     if !gmsh() {
         return;
     }
     let mut bad = Vec::new();
     let mut count = 0;
-    // The four tubes of the review with their own steps, and a very small step. More than half of
-    // the face at one tube only: there the thicker part is what most of the sheet has.
     for (r, t, own) in [
         (10.0, 2.0, 2.5),
         (3.0, 1.0, 1.5),
@@ -186,10 +186,11 @@ fn tubes_that_are_thicker_on_one_side_have_no_one_thickness() {
         (20.0, 3.0, 3.4),
     ] {
         for share in SHARES {
-            if share > 0.5 && r != 10.0 {
-                continue;
-            }
-            for more in [own, 1.1 * t] {
+            for more in [own, 1.1 * t, 1.5 * t] {
+                let late = more == 1.5 * t || share > 0.5 && r != 10.0;
+                if late != nightly {
+                    continue;
+                }
                 // The step of the review itself at one share is enough.
                 if more == own && share != 0.45 {
                     continue;
@@ -221,13 +222,33 @@ fn tubes_that_are_thicker_on_one_side_have_no_one_thickness() {
 }
 
 #[test]
+fn tubes_that_are_thicker_on_one_side_have_no_one_thickness() {
+    thicker_tubes(false);
+}
+
+#[test]
+#[ignore = "nightly: a minute"]
+fn more_tubes_that_are_thicker_on_one_side() {
+    thicker_tubes(true);
+}
+
+#[test]
 fn bends_that_are_thicker_over_a_part_have_no_one_thickness() {
+    // Radius 4, 2 thick, 60 wide, and 3 thick over 24.
+    thicker_bends(4.0, 2.0);
+}
+
+#[test]
+#[ignore = "nightly: half a minute"]
+fn tight_bends_that_are_thicker_over_a_part() {
+    thicker_bends(0.4, 2.0);
+}
+
+fn thicker_bends(r: f64, t: f64) {
     if !gmsh() {
         return;
     }
     let mut bad = Vec::new();
-    // Radius 4, 2 thick, 60 wide, and 3 thick over 24.
-    let (r, t) = (4.0, 2.0);
     for share in [0.2, 0.4, 0.45, 0.55] {
         for more in [1.1 * t, 1.5 * t] {
             for outside in [true, false] {
@@ -597,6 +618,15 @@ fn round_bosses_on_a_flat_sheet_are_left_out_and_told() {
     let boss = s.add("Cone(#) = {20,30,-8, 0,0,8, 2, 2.4};");
     s.two("Union", plate, boss);
     bossed("conical", &s.part(), area(2.4));
+    // 2 wide at the sheet and 16 at its other end: there is material behind the sheet beside its foot.
+    let mut s = Script::new();
+    let plate = s.block([0.0, 0.0, 0.0], [80.0, 60.0, 2.0]);
+    let boss = s.add("Cone(#) = {20,30,-8, 0,0,8, 8, 1};");
+    s.two("Union", plate, boss);
+    let p = s.part();
+    let (_, r) = picked(&p, top(&p));
+    println!("flared: {:?}", r.notes);
+    assert!(!r.notes.iter().any(|n| n.contains("boss")), "{:?}", r.notes);
 
     // Hollow: a nut with a thread hole through the sheet, and one up to the sheet.
     for depth in [12.0, 8.0] {

@@ -537,6 +537,11 @@ pub(crate) fn solve<'a>(
         coupling_names.push(c.name.clone());
         links.push((c, parts, nodes));
     }
+    // What rigid loads and links hold, for the error estimate of sheets.
+    let stiff: BTreeSet<usize> = (couplings.iter())
+        .filter(|_| !thin.is_empty())
+        .flat_map(|c| c.nodes.iter().copied())
+        .collect();
     for c in &mut couplings {
         c.nodes = c.nodes.iter().map(|n| place[*n]).collect();
         c.nodes.sort_unstable();
@@ -950,6 +955,12 @@ pub(crate) fn solve<'a>(
             }
         },
     )?;
+    if let Ok(own) = &mut inside {
+        let joined: BTreeSet<usize> = (sheet_joints.iter())
+            .flat_map(|j| j.tie.shells.iter().copied())
+            .collect();
+        own.rims = thin.rims(&sheets, &joined, &stiff);
+    }
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
     let stress: Vec<[f64; 6]> = slot_of
         .iter()

@@ -2,6 +2,7 @@
 //! ([`simplesim_core::thin_results`]).
 
 use super::frames::{Frame, Rod};
+use super::limits::Limits;
 use super::{Groups, Thin};
 use crate::assembly_report::{highest, volume_of};
 use crate::beam::Forces;
@@ -210,7 +211,7 @@ pub(crate) fn report(
     study: &Study,
     thin: &Thin,
     sheets: &Sheets,
-    limits: &(Vec<Slenderness>, Vec<String>),
+    limits: &Limits,
     u: &[f64],
     fields: &mut SolvedFields,
 ) -> ThinResults {
@@ -352,11 +353,12 @@ pub(crate) fn report(
     }
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
-    out.slenderness.clone_from(&limits.0);
+    out.coarse_edges = limits.coarse_edges;
+    out.slenderness.clone_from(&limits.slenderness);
     out.notes.extend(thin.side_by_side.iter().cloned());
     out.notes
         .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
-    out.notes.extend(limits.1.iter().cloned());
+    out.notes.extend(limits.notes.iter().cloned());
     out.notes
         .extend(out.soft_corners.iter().map(|c| c.text.clone()));
     out.notes

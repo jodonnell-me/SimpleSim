@@ -57,6 +57,14 @@ const CORNER: f64 = 15.0;
 /// Extra movement below this share is not told.
 const SOFT: f64 = 0.05;
 
+/// What [`Thin::limits`] finds.
+pub(crate) struct Limits {
+    pub slenderness: Vec<Slenderness>,
+    pub notes: Vec<String>,
+    /// See [`simplesim_core::thin_results::ThinResults::coarse_edges`].
+    pub coarse_edges: bool,
+}
+
 /// A smooth sheet of one thickness.
 struct Region {
     faces: Vec<FaceId>,
@@ -126,13 +134,10 @@ fn list(numbers: impl Iterator<Item = u32>) -> String {
 impl Thin<'_> {
     /// The ratios of all sheets and members, with the warnings; refuses what is too thick or too short.
     /// Needs nothing but the mesh, so it runs before the solution.
-    pub fn limits(
-        &self,
-        project: &Project,
-        sheets: &Sheets,
-    ) -> Result<(Vec<Slenderness>, Vec<String>), SolveError> {
+    pub fn limits(&self, project: &Project, sheets: &Sheets) -> Result<Limits, SolveError> {
         let mut out = Vec::new();
         let mut details = Vec::new();
+        let mut coarse_edges = false;
         let mut stop = Vec::new();
         let units = project.display_units;
         let mm = |v: f64| units.value_text(Quantity::Length, v);
@@ -202,9 +207,11 @@ impl Thin<'_> {
                 ));
             }
             out.extend(own.into_iter().map(|x| x.0));
-            details.extend(self.coarse_edges(s, sheets).map(|(is, wanted)| {
+            let coarse = self.coarse_edges(s, sheets);
+            coarse_edges |= coarse.is_some();
+            details.extend(coarse.map(|(is, wanted)| {
                 format!(
-                    "Part '{}': where a curved sheet is held or meets another one, it bends within a short \
+                    "Part '{}': where a curved sheet is held, pushed or meets another one, it bends within a short \
                      distance, and the elements there ({}) are too large for that. The stress at these \
                      edges is lower than it really is. Use elements of about {} there.",
                     s.name,
@@ -280,7 +287,11 @@ impl Thin<'_> {
         if !stop.is_empty() {
             return Err(SolveError::NotSupported(stop.join(" ")));
         }
-        Ok((out, details))
+        Ok(Limits {
+            slenderness: out,
+            notes: details,
+            coarse_edges,
+        })
     }
 
     /// The bending of a curved sheet at an edge that is held falls to nothing within about √(R t) (S. P.
@@ -306,13 +317,13 @@ impl Thin<'_> {
                 at.get(&tri[k]).is_some_and(|r| r.len() > 1)
                     || (self.edges_held.get(&tri[k])).is_some_and(|list| list.iter().any(across))
             };
-            // A side of the element lies on the edge.
-            if (0..3).filter(|k| held(*k)).count() < 2 {
-                continue;
-            }
             let sides = [[0, 1], [1, 2], [2, 0]].map(|[a, b]| {
-                let long = norm(sub(mesh.nodes[tri[a]], mesh.nodes[tri[b]]));
-                (long, norm(sub(normals[a], normals[b])) / long)
+                let way = sub(mesh.nodes[tri[a]], mesh.nodes[tri[b]]);
+                let long = norm(way);
+                // How much the sheet turns along the edge, for a side on it: the band is only there if it
+                // does. Beside the straight edge of a half tube the sheet bends over a longer way.
+                let bend = dot(sub(normals[a], normals[b]), way).abs() / (long * long);
+                (long, if held(a) && held(b) { bend } else { 0.0 })
             });
             let size = sides.iter().map(|x| x.0).sum::<f64>() / 3.0;
             let bend = sides.iter().map(|x| x.1).fold(0.0, f64::max);

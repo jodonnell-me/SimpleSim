@@ -109,6 +109,7 @@ pub(crate) fn error_estimate(
             volume[e] = part.element_volume[i];
         }
     }
+    let mut in_edge_layer = BTreeMap::new();
     if !mesh.shells.tris.is_empty() {
         let missing = || SolveError::Numerical("the shells have no results.".into());
         let (inside, thin) =
@@ -117,8 +118,12 @@ pub(crate) fn error_estimate(
         error.extend(shells.error);
         energy.extend(shells.energy);
         volume.extend(shells.volume);
+        in_edge_layer = shells.in_edge_layer;
     }
     let mut out = ErrorEstimate::from_energies(error, energy, volume);
+    out.in_edge_layer = (in_edge_layer.into_iter())
+        .map(|(e, x)| (n + e, x))
+        .collect();
     out.beams_left_out = mesh.beams.elements.len();
     Ok(out)
 }

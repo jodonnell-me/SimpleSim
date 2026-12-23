@@ -44,6 +44,9 @@ fn row(label: String, c: Option<&Compared>, value: impl Fn(f64) -> String) -> Ro
     let percent = c.and_then(Compared::percent).map_or_else(
         || "\u{2013}".into(),
         |p| {
+            if p != 0.0 && p.abs() < 0.01 {
+                return "under 0.01 %".into();
+            }
             let sign = match p {
                 p if p > 0.0 => "+",
                 p if p < 0.0 => "\u{2212}",
@@ -263,5 +266,35 @@ pub(crate) fn show(
     Asked {
         larger,
         side_by_side,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simplesim_core::fine_results::AtPlace;
+
+    #[test]
+    fn the_difference_is_written_in_plain_numbers() {
+        let at = |value| {
+            Some(AtPlace {
+                value,
+                position: [0.0; 3],
+                node: None,
+            })
+        };
+        for (fine, text) in [
+            (102.0, "+2 %"),
+            (98.0, "\u{2212}2 %"),
+            (100.0, "0 %"),
+            (99.9997, "under 0.01 %"),
+        ] {
+            let c = Compared {
+                full: at(100.0),
+                fine: at(fine),
+            };
+            let r = row(String::new(), Some(&c), |v| v.to_string());
+            assert_eq!(r.difference, text);
+        }
     }
 }

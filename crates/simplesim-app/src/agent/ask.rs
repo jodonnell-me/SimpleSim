@@ -75,6 +75,10 @@ impl SimpleSimApp {
     /// lowest factor of safety, the highest value of any other plot) with its place. `None`
     /// while no current results are shown.
     pub fn results_subject(&mut self) -> Option<AskSubject> {
+        // A question names the study's results; a fine model's are not asked about.
+        if self.results.fine_model().is_some() {
+            return None;
+        }
         if self.results.freshness() != Freshness::Current || self.results.results().is_none() {
             return None;
         }
@@ -98,7 +102,7 @@ impl SimpleSimApp {
 
     /// One row of the hot-spot list as a subject.
     pub fn hot_spot_subject(&mut self, rank: usize) -> Option<AskSubject> {
-        if self.results.freshness() != Freshness::Current {
+        if self.results.fine_model().is_some() || self.results.freshness() != Freshness::Current {
             return None;
         }
         let plot = self.results.plots().current();

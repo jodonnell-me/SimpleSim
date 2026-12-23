@@ -439,7 +439,10 @@ pub fn open_cell(app: &mut SimpleSimApp, study: StudyId, cell: Option<CellKind>)
         return;
     };
     match cell {
-        None => app.right_tab = RightTab::Results,
+        None => {
+            crate::fine::close_results(app);
+            app.right_tab = RightTab::Results;
+        }
         Some(CellKind::Material) => {
             app.right_tab = RightTab::Materials;
             app.status_note = "Pick a material, then click Assign".into();

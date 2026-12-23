@@ -35,10 +35,10 @@ mod tests_store;
 use std::sync::Arc;
 
 use egui::{Rect, Ui};
-use simplesim_core::PartId;
 use simplesim_core::run::{RunResults, study_inputs_hash};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Dimension, Project};
+use simplesim_core::{FineModelId, PartId, fine_model};
 
 use crate::app::SimpleSimApp;
 use crate::layout::attention_color;
@@ -182,6 +182,8 @@ pub struct ResultsPanel {
     /// The shown results are a design study run (made on a scratch copy of the project),
     /// so they count as current although their inputs differ from the project's.
     design_run: bool,
+    /// The shown results are those of this fine model (on its fine mesh).
+    fine: Option<FineModelId>,
     plots: PlotCycle,
     /// How the factor of safety is worked out. A display choice for this session, not
     /// saved in the project (so no command).
@@ -719,6 +721,7 @@ impl ResultsPanel {
         view.animate = false;
         self.poor_elements = Some(plots::poor_element_count(&results));
         self.results = Some(results);
+        self.fine = None;
         self.revision += 1;
         self.plots.reset_current();
         self.probe = None;
@@ -754,27 +757,57 @@ impl ResultsPanel {
         }
     }
 
+    /// Makes the panel show the results of the fine model `model`, on its fine mesh. They
+    /// are current only while their fingerprint is that of the fine model.
+    pub fn show_fine(
+        &mut self,
+        model: FineModelId,
+        results: Arc<RunResults>,
+        view: &mut ViewState,
+    ) {
+        let same = self.fine == Some(model)
+            && self
+                .results
+                .as_ref()
+                .is_some_and(|shown| Arc::ptr_eq(&results, shown));
+        if !same {
+            self.set_shared_results(results, view);
+            self.fine = Some(model);
+        }
+    }
+
+    /// The fine model whose results are shown, if it is one's.
+    pub fn fine_model(&self) -> Option<FineModelId> {
+        self.fine
+    }
+
     /// Makes the panel show `stored` (the active study's entry in the store, or `None`
     /// for a study that has not run). Does nothing when it already shows those results,
     /// so the plot, ticks and probe stay put from frame to frame.
     pub fn show_stored(&mut self, stored: Option<&StoredRun>, view: &mut ViewState) {
+        if self.fine.take().is_some() {
+            self.forget_shown(view);
+        }
         match (stored, &self.results) {
             (Some(run), Some(shown)) if Arc::ptr_eq(&run.results, shown) => {}
             (Some(run), _) => self.set_shared_results(Arc::clone(&run.results), view),
             (None, None) => {}
-            (None, Some(_)) => {
-                self.results = None;
-                self.revision += 1;
-                self.reactions.focus = None;
-                self.hot.pin = None;
-                self.poor_elements = None;
-                self.plots.reset_current();
-                self.probe = None;
-                self.shown = None;
-                self.aimed = None;
-                view.animate = false;
-            }
+            (None, Some(_)) => self.forget_shown(view),
         }
+    }
+
+    /// Takes the shown results away.
+    fn forget_shown(&mut self, view: &mut ViewState) {
+        self.results = None;
+        self.revision += 1;
+        self.reactions.focus = None;
+        self.hot.pin = None;
+        self.poor_elements = None;
+        self.plots.reset_current();
+        self.probe = None;
+        self.shown = None;
+        self.aimed = None;
+        view.animate = false;
     }
 
     /// Places the probe at a node picked in the 3D view. `value` is the value at the point
@@ -836,7 +869,11 @@ impl ResultsPanel {
             Some(_) if self.design_run => Freshness::Current,
             Some(r) => freshness(
                 &r.inputs_hash,
-                study_inputs_hash(project, r.study).as_deref(),
+                match self.fine {
+                    Some(model) => fine_model::fine_model_inputs_hash(project, model),
+                    None => study_inputs_hash(project, r.study),
+                }
+                .as_deref(),
             ),
         };
         self.freshness = Some(state);
@@ -936,6 +973,9 @@ fn shown_only(
 /// The note over out-of-date results: "Out of date – re-running…" while an automatic
 /// re-run is on its way, otherwise "Out of date – Run to update".
 pub fn out_of_date_text(app: &SimpleSimApp) -> &'static str {
+    if app.results.fine_model().is_some() {
+        return crate::fine::OUT_OF_DATE;
+    }
     if app.auto.rerunning {
         crate::auto_rerun::RERUNNING
     } else {

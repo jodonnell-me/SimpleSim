@@ -103,7 +103,12 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
     if editors::is_open(app) {
         // Keep the same height as the tree. A shorter editor would shrink the overlay, and
         // the tree would come back cut short.
-        let full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
+        let mut full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
+        // The fine model editor ends where the tree ends and scrolls: its words would
+        // otherwise lie over the study manager's.
+        if matches!(app.setup.editor, Some(editors::Editor::FineModel(_))) {
+            full = full.min(ui.available_height());
+        }
         ui.set_min_height(full);
         // A tall editor in a low window scrolls, so that nothing is cut off.
         egui::ScrollArea::vertical()
@@ -149,6 +154,9 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
                 } else {
                     draw_row(app, ui, row, dark);
                 }
+                if row.title == "Results" {
+                    crate::fine::tree::draw(app, ui);
+                }
             }
         });
 }
@@ -193,6 +201,9 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 parts_tree::part_row_menu(app, ui);
                 crate::reimport::part_menu(app, ui);
                 editors::splits::part_menu(app, ui);
+            }
+            if row.title == "Results" || row.title == "Mesh" {
+                add_fine_entry(app, ui);
             }
             if row.title == "Results" {
                 if let Some(subject) = app.results_subject() {
@@ -264,6 +275,23 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         });
         crate::ui_help::meta_text(ui, header_response, row_id(row.title), Some(&row.summary));
     });
+}
+
+/// "Add fine model…" for the active study, grey with the reason when it cannot have one.
+fn add_fine_entry(app: &mut SimpleSimApp, ui: &mut Ui) {
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    let (id, why) = (study.id, crate::fine::refusal(study));
+    let button = ui.add_enabled(why.is_none(), egui::Button::new("Add fine model…"));
+    let button = match why {
+        Some(why) => button.on_disabled_hover_text(why),
+        None => button,
+    };
+    if button.clicked() {
+        ui.close();
+        crate::fine::add(app, id);
+    }
 }
 
 /// The [`crate::ui_help`] id of the row called `title`.

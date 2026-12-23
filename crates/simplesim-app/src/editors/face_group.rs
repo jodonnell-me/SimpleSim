@@ -233,6 +233,13 @@ pub fn rename_window(app: &mut SimpleSimApp, ctx: &egui::Context) {
         .is_some()
     {
         "Rename edge group"
+    } else if app
+        .doc
+        .project()
+        .fine_model(simplesim_core::FineModelId(dialog.id))
+        .is_some()
+    {
+        "Rename fine model"
     } else {
         "Rename face group"
     };

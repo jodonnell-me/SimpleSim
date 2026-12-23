@@ -366,7 +366,9 @@ impl SimpleSimApp {
                 took: s.took,
             }),
             // No run starts by itself while the joints are being found: it waits.
-            running: (self.run.running_study()).or_else(|| active.filter(|_| searching)),
+            // A fine model's run also keeps the worker busy.
+            running: (self.run.running_study())
+                .or_else(|| active.filter(|_| searching || self.run.is_running())),
         };
         let decision = self.auto.logic.update(&frame);
         match decision {

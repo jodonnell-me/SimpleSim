@@ -18,7 +18,13 @@ use crate::view3d::ColorMap;
 /// Draws the tab.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let dark = app.settings.dark;
+    let fine = crate::fine::panel::show(app, ui);
     match app.results.freshness() {
+        // The fine model's part above has said so, with its own Run button.
+        Freshness::OutOfDate if fine => {
+            colour_choice(app, ui);
+            return;
+        }
         Freshness::NoResults => {
             ui.label(
                 RichText::new("Results and plots appear here after a run. Press Run (F5).").weak(),
@@ -53,7 +59,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     let Some(results) = app.results.results() else {
         return;
     };
-    let draft = app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
+    // Re-running the study at high quality does nothing for a fine model's own mesh.
+    let draft = !fine && app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
     let dimension = results.dimension;
     let is_2d = dimension.is_2d();
     let current = app.results.plots().current();
@@ -101,7 +108,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     if current == Plot::FactorOfSafety {
         ui.label(RichText::new(format!("Criterion: {}", criterion.label())).weak());
     }
-    crate::layout::error_estimate::hint(app, ui);
+    // The hint changes the study's mesh: not for a fine model's results.
+    if !fine {
+        crate::layout::error_estimate::hint(app, ui);
+    }
     ui.separator();
     crate::layout::results_assembly::groups(app, ui);
     crate::convergence::group(app, ui);

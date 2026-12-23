@@ -202,7 +202,13 @@ impl Model {
     /// Makes a shell of picked faces of a thin solid, with the measured thickness.
     fn shell_of(&self, part: PartId, faces: &[FaceId]) {
         let p = self.project();
-        let picked = pick_shell(p.part(part).unwrap(), faces, DisplayUnits::default()).unwrap();
+        let picked = pick_shell(
+            p.part(part).unwrap(),
+            faces,
+            DisplayUnits::default(),
+            &RunControl::default(),
+        )
+        .unwrap();
         self.ok(Command::SetPartShell {
             part,
             faces: picked.faces,

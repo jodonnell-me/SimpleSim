@@ -26,6 +26,8 @@ pub(crate) struct Sides {
     /// One entry per face: turn its triangles over.
     pub turn: Vec<bool>,
     pub one_sided: bool,
+    /// For each face the first face of its connected sheet.
+    pub sheet: Vec<usize>,
     /// Somewhere three or more faces meet without a rule for which sides belong together.
     pub unclear: bool,
 }
@@ -158,6 +160,7 @@ pub(crate) fn consistent(faces: &[Vec<[usize; 3]>], at: impl Fn(usize) -> V) -> 
     Sides {
         turn,
         one_sided,
+        sheet: sheet.iter().zip(0..).map(|(s, i)| s.unwrap_or(i)).collect(),
         unclear,
     }
 }

@@ -679,21 +679,30 @@ lines do not change how a solid is read.
   the middle of another one is not joined. Where a line ends on the middle of another (measured to the
   curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
   that only cross are not joined, and of lines on each other one is kept; notes tell both.
+  An end nearer than 0.1 mm (`SHORTEST_BEAM`) to the end of the line it touches is joined to that end.
+  A note tells ends that miss a line by up to 1 mm.
 - *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
   radius away from the curve at most). `CadLines::deviation` has the measured distance. Where the
   automatic section direction would jump along the curve, the beams get directions of their own.
 
-**`pick_shell`** measures the sheet below picked faces at up to 16 × 16 points a face and beside every
-edge of its back, on the exact CAD surfaces. The result is one of:
-- *constant:* the thinnest places agree within 1 % (`SAME_THICKNESS`), and anything thicker is a wall or
-  rib that stands behind, at most 3 thicknesses across (`NARROW`), like the side walls of a box. A note
-  says how much of the face that is and between which faces, unless a side of that wall is picked too,
-  as the shell leaves it out;
+**`pick_shell`** measures the sheet below picked faces at about 10 000 points a flat face (2 500 a curved
+one) and beside every edge of its back. The triangles of the part's skin find the back quickly, and
+curved backs are then measured on the exact CAD surface. The result is one of:
+- *constant:* the thinnest places agree within 1 % (`SAME_THICKNESS`), and everything else is a wall or rib
+  that stands behind, like the side walls of a box, or a chamfer, rounding or countersink of the back
+  along a hole or the border. In a wall no circle wider than 3 thicknesses fits (`NARROW`). Notes say how
+  much of the face that is and between which faces, as the shell leaves it out; not for a wall of which
+  a side is picked too;
 - *varies* (smallest and largest value): a step, a pad, a boss, a pocket. It stays open and must be typed;
+- *varies, because walls cover most of the face:* more than half (`COVERED`), counted with the clear strips
+  that are narrower than the walls beside them. A block with grooves is no sheet with ribs;
+- *unknown:* the part has too many details to be measured in a sensible time. The thickness must be typed;
 - *no opposite face*, *the rim of a sheet*, or *too thick to be a sheet*: refused in words.
 
 Both sides of one sheet, and one arm of a bracket from outside with the other from inside, are refused
-too; the message names the face to pick instead.
+too; the message names the face to pick instead. When picked faces are parts of one sheet but not what
+is between them, like the bend of a bracket, a note names that. Both functions take a `RunControl` for
+Cancel.
 
 **`FeMesh.shells`:** triangles with 6 nodes (3 with `draft_shells`) on the CAD faces. The nodes stay on
 the picked face; `ShellFaceMesh` has the thickness and the position, and `ShellMesh::middle_of` gives the
@@ -707,6 +716,8 @@ same distance from both to a millionth of the edge (`SLIP`).
 - *Size:* the automatic size of the shape, and on bends 4 elements in 90° (`curvature` changes it), but
   none below a quarter of the thickness (`LEAST_ON_BENDS`) and in total up to about 40 000 elements with
   the automatic size; a note says when a bend gets less.
+  Mesh controls come on top: they do not count in that limit and do not make other bends finer. A tube gets
+  at least about 6 elements round it. A mesh of more than about 80 000 elements gets a note with the number.
 - *Tight bends:* with an inside radius below half the thickness a note says that a shell does not give the
   real stress inside the bend. A sheet thicker than the outside radius of its bend is refused. At the tip
   of a cone that always happens on a small spot, so there it is a note.

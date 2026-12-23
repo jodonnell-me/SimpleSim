@@ -390,6 +390,59 @@ Line(4) = {7,5};",
 }
 
 #[test]
+fn an_end_just_beside_an_end_makes_no_tiny_beam_and_small_gaps_are_told() {
+    if !gmsh() {
+        return;
+    }
+    // A stem that ends 0.015 below the top of a post.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,99.985};
+Point(4) = {80,0,99.985};
+Line(1) = {1,2};
+Line(2) = {3,4};",
+    );
+    assert_eq!((l.beams.len(), l.points.len(), l.joined), (2, 3, 0));
+    assert_eq!(l.notes.len(), 1);
+    assert!(
+        l.notes[0].contains("0.01 mm") || l.notes[0].contains("0.02 mm"),
+        "{:?}",
+        l.notes
+    );
+    assert!((total(&l) - 180.0).abs() < 1e-3);
+    // 0.5 lower it is a joint of its own.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,99.5};
+Point(4) = {80,0,99.5};
+Line(1) = {1,2};
+Line(2) = {3,4};",
+    );
+    assert_eq!((l.beams.len(), l.joined, l.notes.len()), (3, 1, 1));
+    // Three bars that miss the post by 0.02, 0.3 and 5.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0.02,0,20};
+Point(4) = {80,0,20};
+Point(5) = {0.3,0,50};
+Point(6) = {80,0,50};
+Point(7) = {5,0,70};
+Point(8) = {80,0,70};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Line(3) = {5,6};
+Line(4) = {7,8};",
+    );
+    assert_eq!((l.beams.len(), l.joined), (4, 0));
+    assert_eq!(l.notes.len(), 1);
+    assert!(l.notes[0].starts_with("In 2 places a line ends close to another"));
+    assert!(l.notes[0].contains("0.300 mm"), "{:?}", l.notes);
+}
+
+#[test]
 fn an_end_on_an_arc_is_joined_on_the_arc_itself() {
     if !gmsh() {
         return;
@@ -584,4 +637,24 @@ fn two_surfaces_on_each_other_are_no_solid() {
         let bytes = cad_of_script(script, ext).unwrap();
         assert!(read_bodies(&format!("f.{ext}"), &bytes).is_err());
     }
+}
+
+#[test]
+fn a_large_plate_with_tiny_roundings_is_read_in_seconds() {
+    if !gmsh() {
+        return;
+    }
+    // It took two minutes and gave 2.4 million triangles for the drawing.
+    let script = "Box(1) = {0,0,0, 100,100,2};\nFillet{1}{1:12}{0.5}";
+    let bytes = cad_of_script(script, "step").unwrap();
+    let start = std::time::Instant::now();
+    let p = import_cad("plate.step", &bytes).unwrap();
+    println!(
+        "{} triangles in {:?}",
+        p.display.triangles.len(),
+        start.elapsed()
+    );
+    assert_eq!(p.faces.len(), 26);
+    assert!(p.display.triangles.len() < 600_000);
+    assert!(start.elapsed().as_secs() < 40);
 }

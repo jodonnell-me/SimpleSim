@@ -1,31 +1,37 @@
 //! The thickness of a thin solid below picked faces (0.9.6, issue #363).
 //!
 //! # How it is measured
-//! At points of a grid over the whole face ([`POINTS`] × [`POINTS`] over its parameters, those
-//! inside its outline), a line goes into the solid, square to the face there, up to the first
-//! place where it leaves the solid. Where it leaves is worked out on the exact surfaces of the
-//! CAD file: the line is cut with the tangent plane at the nearest point of the surface, and
-//! again from there, until it is on the surface to a billionth of the part (Newton's method). So bent sheets,
-//! tubes and balls are measured as exactly as flat ones.
+//! From many points spread evenly over the face ([`SAMPLES`], fewer on a curved one), a line goes
+//! into the solid, square to the face there, up to the first place where it leaves the solid. The
+//! triangles of the [`Skin`] say where that is; on a curved back the place is then worked out on
+//! the exact surface of the CAD file: the line is cut with the tangent plane at the nearest point
+//! of the surface, and again from there, until it is on the surface to a billionth of the part
+//! (Newton's method). So bent sheets, tubes and balls are measured as exactly as flat ones.
 //! More lines go in beside the edges of the back of the sheet, so that a rib, a boss or a pocket
-//! between the points of the grid is found too. (A dent without an edge, smaller than a cell of
-//! the grid, can still be missed.)
+//! between the points is found too. (A dent without an edge, smaller than the distance of the
+//! points, can still be missed.) Every point stands for the area around it.
 //!
 //! Straight through a round bar or a ball the line also comes out on the other side, but there
 //! is no sheet: its middle would be a line or a point. Such points count as nothing found.
 //!
 //! # Constant or not
-//! The thickness is that of the thinnest places, when all of them are within
-//! [`SAME_THICKNESS`] of each other. Everywhere else there is more material behind the face:
+//! The thickness is that of the thinnest places where the back is parallel to the face, when all
+//! of them are within [`SAME_THICKNESS`] of each other. Everything else must be one of these:
 //! - a **wall or rib** that stands on the back of the sheet, also the side wall of a box or
-//!   a tube along the border of the face. It is narrow: no more than [`NARROW`] times the
-//!   thickness across, measured just behind the sheet. The sheet itself goes on in front of
+//!   a tube along the border of the face. It is narrow: no circle wider than [`NARROW`] times
+//!   the thickness fits into it, just behind the sheet. The sheet itself goes on in front of
 //!   it, so this does not change the thickness. [`FaceThickness::extra`] says where and how
 //!   much, because a shell of this face leaves that material out;
-//! - a **thicker part** of the sheet, a pad or a boss: wider than that. Then the thickness is
-//!   not constant, and the smallest and largest values are reported, never one number.
+//! - a **chamfer, rounding or countersink** of the back along a hole or the border of the face:
+//!   thinner, with a slanting back, and at most twice the thickness wide
+//!   ([`FaceThickness::thinner`]).
 //!
-//! At least [`SHARE`] of the face must be measured directly.
+//! Anything wider is a **thicker or thinner part** of the sheet: a pad, a boss, a pocket. Then the
+//! thickness is not constant, and the smallest and largest values are reported, never one number.
+//!
+//! The same when more than half of the face is covered by such walls and chamfers, together with
+//! the clear strips between two walls that are narrower than those walls
+//! ([`FaceThickness::covered`]). A block with grooves is no sheet with ribs.
 //!
 //! # Faces that are no side of a sheet
 //! A narrow face along the rim of a sheet is less wide than the solid is thick behind it, and
@@ -33,8 +39,9 @@
 //! over into its neighbours smoothly.) A face that is about as long as it is wide, with more
 //! material behind it than that, belongs to a part that is no sheet: a cube.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use simplesim_core::run::RunControl;
 use simplesim_core::{DisplayUnits, FaceId, Part, PartEdgeId, Quantity, ShellFace};
 
 use crate::MeshError;
@@ -44,16 +51,26 @@ use crate::joints::inner_points;
 use crate::loose::TOUCHING_LINES;
 use crate::measure::with_unit;
 use crate::session::Session;
+use crate::skin::{Hit, Skin, Triangle};
+use crate::volume::check_cancel;
 
-/// Points along each side of the grid over a face.
-pub const POINTS: usize = 16;
+/// About how many points of a flat face are measured.
+pub const SAMPLES: usize = 10_000;
+/// The same for a curved face, where each takes longer.
+pub const SAMPLES_CURVED: usize = 2_500;
 /// Largest difference from the middle value, as a share of it, of a constant thickness.
 pub const SAME_THICKNESS: f64 = 0.01;
-/// The least share of a face that must be measured directly.
-pub const SHARE: f64 = 0.1;
+/// The largest share of a face that walls, ribs and chamfers may cover.
+pub const COVERED: f64 = 0.5;
 /// Material behind a sheet that is at most this many times the thickness across is a wall or
 /// rib, not a thicker part of the sheet.
 pub const NARROW: f64 = 3.0;
+/// A chamfer or countersink is at most this many times the thickness wide.
+const CHAMFER: f64 = 2.0;
+/// A back is parallel to the face when the cosine of the angle is above this (about 6°).
+const PARALLEL: f64 = 0.995;
+/// The most lines through the part for one question. A line takes one or two microseconds.
+const MOST_LINES: usize = 12_000_000;
 /// A rim is at least this many times as long as wide.
 const RIM_LENGTH: f64 = 3.0;
 /// The most faces that are measured to see whether picked faces are on one side of a sheet.
@@ -74,6 +91,8 @@ pub enum SheetThickness {
     Rim,
     /// The part is too thick here to be a sheet (mm).
     TooThick(f64),
+    /// The part has too many details to be measured in a sensible time.
+    Unknown,
 }
 
 /// A wall or rib that stands on the back of a sheet.
@@ -98,6 +117,11 @@ pub struct FaceThickness {
     pub share: f64,
     /// The walls and ribs behind the rest, when the thickness is constant.
     pub extra: Vec<WallBehind>,
+    /// The share of the face where a chamfer, rounding or countersink makes the sheet thinner.
+    pub thinner: f64,
+    /// The share of the face covered by walls, chamfers and the narrow gaps between walls; 0 when
+    /// the sheet itself is not equally thick.
+    pub covered: f64,
 }
 
 impl FaceThickness {
@@ -115,6 +139,18 @@ impl FaceThickness {
         let mm = |t| with_unit(units, Quantity::Length, t);
         match self.found {
             SheetThickness::Constant(_) => None,
+            SheetThickness::Unknown => Some(format!(
+                "The thickness below face {id} could not be measured, because the part has too many \
+                 details. Type the thickness to calculate with, or keep the part a solid."
+            )),
+            SheetThickness::Varies(a, b) if self.covered > COVERED => Some(format!(
+                "Walls, ribs or chamfers cover most of face {id} from behind ({:.0} %), so the sheet \
+                 there has no one thickness: from {} to {}. Type the thickness to calculate with, or \
+                 keep the part a solid.",
+                100.0 * self.covered,
+                mm(a),
+                mm(b)
+            )),
             SheetThickness::Varies(a, b) => Some(format!(
                 "The sheet below face {id} is not equally thick: from {} to {}. Type the \
                  thickness to calculate with, or keep the part a solid.",
@@ -138,33 +174,42 @@ impl FaceThickness {
 }
 
 impl FaceThickness {
-    /// What a shell of the faces `picked` leaves out behind this one, in a sentence. A wall of
+    /// What a shell of the faces `picked` leaves out behind this one, in sentences. A wall of
     /// which a side is picked too is in the shell.
-    fn left_out(&self, picked: &[FaceId]) -> Option<String> {
+    fn left_out(&self, picked: &[FaceId]) -> Vec<String> {
+        let share_of = |x: f64| match (100.0 * x).round() {
+            y if y < 1.0 => "less than 1".to_string(),
+            y => format!("about {y}"),
+        };
+        let id = self.face.0;
+        let mut notes = Vec::new();
         let out: Vec<&WallBehind> = (self.extra.iter())
             .filter(|w| !w.sides.iter().any(|f| picked.contains(f)))
             .collect();
-        let share: f64 = out.iter().map(|w| w.share).sum();
-        if out.is_empty() {
-            return None;
+        if !out.is_empty() {
+            let share: f64 = out.iter().map(|w| w.share).sum();
+            let mut names: Vec<String> = (out.iter().take(3))
+                .map(|w| format!("between faces {} and {}", w.sides[0].0, w.sides[1].0))
+                .collect();
+            if out.len() > 3 {
+                names.push(format!("{} more", out.len() - 3));
+            }
+            notes.push(format!(
+                "A wall or rib stands behind {} % of face {id} ({}). The shell leaves it out: it \
+                 has only the thickness of the sheet there. To include the wall, pick one of its \
+                 sides too.",
+                share_of(share),
+                names.join(", ")
+            ));
         }
-        let mut names: Vec<String> = (out.iter().take(3))
-            .map(|w| format!("between faces {} and {}", w.sides[0].0, w.sides[1].0))
-            .collect();
-        if out.len() > 3 {
-            names.push(format!("{} more", out.len() - 3));
+        if self.thinner > 0.0 && self.constant().is_some() {
+            notes.push(format!(
+                "A chamfer, rounding or countersink makes the sheet thinner on {} % of face {id}. \
+                 The shell has the full thickness there.",
+                share_of(self.thinner)
+            ));
         }
-        Some(format!(
-            "A wall or rib stands behind {} % of face {} ({}). The shell leaves it out: it \
-             has only the thickness of the sheet there. To include the wall, pick one of its sides \
-             too.",
-            match (100.0 * share).round() {
-                x if x < 5.0 => "less than 5".to_string(),
-                x => format!("about {x}"),
-            },
-            self.face.0,
-            names.join(", ")
-        ))
+        notes
     }
 }
 
@@ -285,6 +330,8 @@ struct Exit {
     face: i32,
     /// Distance along the line (mm).
     at: f64,
+    /// How exact that is (mm).
+    slack: f64,
     /// The outward normal there.
     normal: V,
 }
@@ -294,164 +341,266 @@ struct Probe {
     from: V,
     /// Into the solid.
     way: V,
-    /// How much of the face it stands for.
+    /// The area of the face that it stands for (mm²).
     weight: f64,
     /// 1/radius of the face where it bulges out of the solid, else 0.
     bulge: f64,
     exit: Option<Exit>,
 }
 
-/// How far the material goes along the sheet from a point behind it.
-#[derive(Default)]
-struct Across {
-    /// The sides of a wall around it.
-    wall: Option<[i32; 2]>,
-    /// Two near faces at an angle to each other.
-    corner: Option<[i32; 2]>,
-    /// The middles of the long ways through the material.
-    middles: Vec<V>,
+impl Probe {
+    /// Whether the back is parallel to the face.
+    fn is_parallel(&self) -> bool {
+        self.exit
+            .is_some_and(|e| dot(e.normal, self.way) > PARALLEL)
+    }
 }
 
 /// What the probes of a face saw.
 struct Seen {
-    /// The area of the whole face, in the unit of the weights.
-    all: f64,
     thinnest: f64,
     thickest: f64,
     /// The middle value by area.
     middle: f64,
     /// The middle value of the thinnest places.
     sheet: f64,
-    /// The faces behind the places with that thickness, with their area.
-    behind: BTreeMap<i32, f64>,
 }
 
 impl Seen {
     /// `None` when most of the face has nothing opposite.
     fn of(probes: &[Probe]) -> Option<Self> {
         let all: f64 = probes.iter().map(|p| p.weight).sum();
-        let mut found: Vec<(f64, f64, i32)> = (probes.iter())
-            .filter_map(|p| Some((p.exit?.at, p.weight, p.exit?.face)))
+        let mut found: Vec<(f64, f64, bool)> = (probes.iter())
+            .filter_map(|p| Some((p.exit?.at, p.weight, p.is_parallel())))
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (thinnest, thickest) = (found.first()?.0, found.last()?.0);
+        let thickest = found.last()?.0;
         if all <= 0.0 || found.iter().map(|x| x.1).sum::<f64>() < 0.5 * all {
             return None;
         }
-        // The middle value by area, of all places up to `limit`.
-        let middle_of = |limit: f64| {
-            let those = || found.iter().take_while(|x| x.0 <= limit);
-            let half = those().map(|x| x.1).sum::<f64>() / 2.0;
+        // The middle value by area of a sorted list.
+        let middle_of = |list: &[(f64, f64, bool)]| {
+            let half = list.iter().map(|x| x.1).sum::<f64>() / 2.0;
             let mut below = 0.0;
-            let middle = those().find(|x| {
+            let middle = list.iter().find(|x| {
                 below += x.1;
                 below >= half
             });
-            middle.map_or(thinnest, |x| x.0)
+            middle.map(|x| x.0)
         };
-        let mut out = Self {
-            all,
+        let middle = middle_of(&found)?;
+        // A slanting back is no measure of the sheet, unless there is nothing else.
+        let parallel: Vec<(f64, f64, bool)> = found.iter().filter(|x| x.2).copied().collect();
+        let sheets = if parallel.is_empty() {
+            &found
+        } else {
+            &parallel
+        };
+        let thinnest = sheets.first()?.0;
+        let up_to = sheets.partition_point(|x| x.0 <= thinnest * (1.0 + 2.0 * SAME_THICKNESS));
+        Some(Self {
             thinnest,
             thickest,
-            middle: middle_of(f64::INFINITY),
-            sheet: middle_of(thinnest * (1.0 + 2.0 * SAME_THICKNESS)),
-            behind: BTreeMap::new(),
-        };
-        let mut behind: BTreeMap<i32, f64> = BTreeMap::new();
-        for (_, w, face) in found.iter().filter(|x| out.same(x.0)) {
-            *behind.entry(*face).or_default() += w;
-        }
-        out.behind = behind;
-        Some(out)
+            middle,
+            sheet: middle_of(&sheets[..up_to])?,
+        })
     }
 
-    fn same(&self, t: f64) -> bool {
-        (t - self.sheet).abs() <= SAME_THICKNESS * self.sheet
+    fn same(&self, e: &Exit) -> bool {
+        (e.at - self.sheet).abs() <= SAME_THICKNESS * self.sheet + e.slack
     }
+}
+
+/// What picked faces have to do with each other.
+enum Pieces {
+    /// Nothing to say.
+    Fine,
+    /// A picked face, one on the other side of the sheet, and the one to pick instead of that.
+    TwoSides([FaceId; 3]),
+    /// Two picked faces, and the ones between them that are not picked.
+    Apart([FaceId; 2], Vec<FaceId>),
+    /// It would take too long to find out.
+    Unknown,
 }
 
 /// The measuring of one solid.
-struct Solid {
-    volume: i32,
+struct Solid<'a> {
     diagonal: f64,
-    /// Every face with its box and, once needed, the sign of its outward normal.
-    faces: BTreeMap<i32, ((V, V), Option<f64>)>,
+    faces: BTreeSet<i32>,
     /// The faces at each curve.
     at_curve: BTreeMap<i32, Vec<i32>>,
+    skin: Skin,
+    /// The sign of the outward normal of each face, once needed.
+    signs: BTreeMap<i32, f64>,
     /// What was measured so far.
     measured: BTreeMap<FaceId, FaceThickness>,
+    /// Lines sent through the part so far.
+    lines: usize,
+    control: &'a RunControl,
 }
 
-impl Solid {
+impl Solid<'_> {
+    /// Counts lines and gives false when there were too many. Stops when cancelled.
+    fn may_go_on(&mut self, lines: usize) -> Result<bool, MeshError> {
+        check_cancel(self.control)?;
+        self.lines += lines;
+        Ok(self.lines <= MOST_LINES)
+    }
+
+    /// +1 when Gmsh's normals of a face point out of the solid, −1 when they point into it.
     fn sign(&mut self, s: &mut Session, face: i32) -> Result<f64, MeshError> {
-        if let Some((_, Some(sign))) = self.faces.get(&face) {
+        if let Some(sign) = self.signs.get(&face) {
             return Ok(*sign);
         }
-        let sign = outward_sign(s, self.volume, face, self.diagonal)?;
-        if let Some(f) = self.faces.get_mut(&face) {
-            f.1 = Some(sign);
-        }
+        let own: Vec<&Triangle> = (self.skin.triangles.iter())
+            .filter(|t| t.face == face)
+            .take(20)
+            .collect();
+        let middles: Vec<V> = own.iter().map(|t| middle_of(&t.corners)).collect();
+        let on = s.closest_on_surface(face, &middles)?;
+        let sum: f64 = (own.iter().zip(normals_at(s, face, &on)?))
+            .filter_map(|(t, n)| Some(dot(t.normal, n?)))
+            .sum();
+        let sign = if sum < 0.0 { -1.0 } else { 1.0 };
+        self.signs.insert(face, sign);
         Ok(sign)
     }
 
-    /// The measuring points of a face, with what is behind them.
-    fn probes(&mut self, s: &mut Session, face: i32) -> Result<Vec<Probe>, MeshError> {
-        let sign = self.sign(s, face)?;
-        // A long narrow face that is bent has few points of the grid inside.
-        let mut points = Vec::new();
-        let mut across = POINTS;
-        for n in [1, 3, 9].map(|k| k * POINTS) {
-            points = points_in(s, face, n)?;
-            across = n;
-            if points.len() >= POINTS {
-                break;
+    /// Points spread evenly over a face, with what is behind them, and their distance.
+    fn probes(&mut self, s: &mut Session, face: i32) -> Result<(Vec<Probe>, f64), MeshError> {
+        let own: Vec<usize> = (0..self.skin.triangles.len())
+            .filter(|i| self.skin.triangles[*i].face == face)
+            .collect();
+        let area_of = |t: &Triangle| {
+            let [a, b, c] = t.corners;
+            norm(cross(sub(b, a), sub(c, a))) / 2.0
+        };
+        let area: f64 = own.iter().map(|i| area_of(&self.skin.triangles[*i])).sum();
+        let flat = own.iter().all(|i| self.skin.triangles[*i].slack == 0.0);
+        let wanted = if flat { SAMPLES } else { SAMPLES_CURVED };
+        let apart = (area / wanted as f64).sqrt();
+        // Of very many small triangles each takes the area of some before it too.
+        let every = (own.len() / wanted).max(1);
+        let mut probes = Vec::new();
+        for group in own.chunks(every) {
+            let areas = group.iter().map(|i| area_of(&self.skin.triangles[*i]));
+            let weight: f64 = areas.sum();
+            let t = &self.skin.triangles[group[group.len() / 2]];
+            let k = (area_of(t).sqrt() / apart).ceil().clamp(1.0, 200.0) as usize;
+            let [a, b, c] = t.corners;
+            let (u, v) = (
+                scale(sub(b, a), 1.0 / k as f64),
+                scale(sub(c, a), 1.0 / k as f64),
+            );
+            for i in 0..k {
+                for j in 0..k - i {
+                    // The middles of the k² equal parts, which are the right way up or not.
+                    for (more, there) in [(1.0 / 3.0, true), (2.0 / 3.0, i + j + 2 <= k)] {
+                        if there {
+                            let (x, y) = (i as f64 + more, j as f64 + more);
+                            probes.push(Probe {
+                                from: add(a, add(scale(u, x), scale(v, y))),
+                                way: scale(t.normal, -1.0),
+                                weight: weight / (k * k) as f64,
+                                bulge: t.bulge,
+                                exit: None,
+                            });
+                        }
+                    }
+                }
             }
         }
-        let uv: Vec<[f64; 2]> = points.iter().map(|p| p.1).collect();
-        let stretch = s.surface_stretch(face, &uv)?;
-        let normals: Vec<Option<V>> = s.normals(face, &uv)?.into_iter().map(unit).collect();
-        let place: BTreeMap<usize, usize> = (points.iter().enumerate())
-            .filter_map(|(i, p)| Some((p.0?, i)))
-            .collect();
-        // How much the face bulges out of the solid at a point: 1/radius, from the normals at
-        // the next points of the grid (on an arc that is exact).
-        let bulge = |i: usize| -> f64 {
-            let next = points[i]
-                .0
-                .map(|k| [k + 1, k + across].map(|n| place.get(&n)));
-            (next.into_iter().flatten().flatten())
-                .filter_map(|j| {
-                    let along = sub(points[*j].2, points[i].2);
-                    let turn = scale(sub(normals[*j]?, normals[i]?), sign);
-                    Some(dot(turn, along) / dot(along, along))
-                })
-                .filter(|x| x.is_finite())
-                .fold(0.0, f64::max)
-        };
-        let mut probes: Vec<Probe> = Vec::with_capacity(points.len());
-        for (i, (p, weight)) in points.iter().zip(stretch).enumerate() {
-            if let Some(n) = normals[i] {
-                probes.push(Probe {
-                    from: p.2,
-                    way: scale(n, -sign),
-                    weight,
-                    bulge: bulge(i),
-                    exit: None,
-                });
+        if !flat {
+            let sign = self.sign(s, face)?;
+            for some in probes.chunks_mut(500) {
+                check_cancel(self.control)?;
+                let places: Vec<V> = some.iter().map(|p| p.from).collect();
+                let on = s.closest_on_surface(face, &places)?;
+                let normals = normals_at(s, face, &on)?;
+                for ((p, on), n) in some.iter_mut().zip(on).zip(normals) {
+                    p.from = on;
+                    if let Some(n) = n {
+                        p.way = scale(n, -sign);
+                    }
+                }
             }
         }
         self.leave(s, face, &mut probes)?;
-        Ok(probes)
+        Ok((probes, apart))
     }
 
     /// Finds where lines from a face leave the solid.
     fn leave(&mut self, s: &mut Session, face: i32, probes: &mut [Probe]) -> Result<(), MeshError> {
-        let others: Vec<(i32, (V, V))> = (self.faces.iter())
-            .filter(|(t, _)| **t != face)
-            .map(|(t, (b, _))| (*t, *b))
-            .collect();
-        for (tag, around) in others {
-            self.meet(s, probes, tag, around)?;
+        let least = 1e-9 * self.diagonal;
+        // On curved faces the triangles are a little off, so the nearest one can be the wrong
+        // one. The exact place then decides, and the next one is tried.
+        let mut open: Vec<(usize, f64)> =
+            (0..probes.len()).map(|i| (i, -self.skin.slack)).collect();
+        for _ in 0..4 {
+            if open.is_empty() {
+                break;
+            }
+            check_cancel(self.control)?;
+            self.lines += open.len();
+            let mut curved: BTreeMap<i32, Vec<(usize, Hit)>> = BTreeMap::new();
+            for (i, from) in &open {
+                let p = &probes[*i];
+                let skin = &self.skin;
+                let mut best: Option<Hit> = None;
+                skin.meet(p.from, p.way, *from, f64::INFINITY, |h| {
+                    let t = &skin.triangles[h.triangle];
+                    // Not the triangles that the line starts on.
+                    let starts = t.face == face && h.at <= 2.0 * t.slack + least;
+                    if h.out
+                        && !starts
+                        && h.at > least - t.slack
+                        && best.is_none_or(|b| h.at < b.at)
+                    {
+                        best = Some(h);
+                    }
+                    best.map_or(f64::INFINITY, |b| b.at)
+                });
+                let Some(h) = best else { continue };
+                let t = &skin.triangles[h.triangle];
+                if t.slack == 0.0 {
+                    probes[*i].exit = Some(Exit {
+                        face: t.face,
+                        at: h.at,
+                        slack: 0.0,
+                        normal: t.normal,
+                    });
+                } else {
+                    curved.entry(t.face).or_default().push((*i, h));
+                }
+            }
+            open.clear();
+            for (tag, hits) in curved {
+                let start = hits.iter().map(|(i, h)| (*i, h.at)).collect();
+                let exact: BTreeMap<usize, f64> =
+                    self.cross(s, probes, tag, start)?.into_iter().collect();
+                let mut found = Vec::with_capacity(hits.len());
+                for (i, h) in hits {
+                    let slack = self.skin.triangles[h.triangle].slack;
+                    let near = |d: &f64| (d - h.at).abs() <= 4.0 * slack + 1e-6 * self.diagonal;
+                    match exact.get(&i).copied().filter(near) {
+                        Some(d) if d <= least => open.push((i, h.at + least)),
+                        Some(d) => found.push((i, d, 0.0, h.triangle)),
+                        None => found.push((i, h.at, slack, h.triangle)),
+                    }
+                }
+                let places: Vec<V> = (found.iter())
+                    .map(|(i, d, ..)| add(probes[*i].from, scale(probes[*i].way, *d)))
+                    .collect();
+                let sign = self.sign(s, tag)?;
+                for ((i, at, slack, t), n) in found.into_iter().zip(normals_at(s, tag, &places)?) {
+                    probes[i].exit = Some(Exit {
+                        face: tag,
+                        at,
+                        slack,
+                        normal: n.map_or(self.skin.triangles[t].normal, |n| scale(n, sign)),
+                    });
+                }
+            }
         }
         for p in probes {
             // Straight through a round bar or a ball there is no sheet: its middle would shrink
@@ -459,45 +608,36 @@ impl Solid {
             if p.exit.is_some_and(|e| e.at / 2.0 * p.bulge > 0.95) {
                 p.exit = None;
             }
-            // What is between must be the solid.
-            if let Some(e) = p.exit {
-                let middle = add(p.from, scale(p.way, e.at / 2.0));
-                if !s.is_inside(self.volume, middle)? {
-                    p.exit = None;
-                }
-            }
         }
         Ok(())
     }
 
     /// More lines, just beside the edges of the back of the sheet: whatever stands on the back
-    /// or is cut into it starts at such an edge, however small it is, and the grid can miss it.
-    /// They stand for no area.
+    /// or is cut into it starts at such an edge, however small it is, and the points can miss
+    /// it. They stand for no area.
     fn beside_the_back(
         &mut self,
         s: &mut Session,
         face: i32,
         sheet: f64,
-        behind: &[i32],
+        behind: &BTreeSet<i32>,
     ) -> Result<Vec<Probe>, MeshError> {
-        let mut border = Vec::new();
-        for (_, c) in s.boundary(2, face, false)? {
-            border.push(c.abs());
-        }
-        let mut places = Vec::new();
         // The wall of a through hole and the rim go from the back to the face itself, so nothing
         // stands behind the sheet there.
-        let touching: BTreeSet<i32> = (border.iter())
-            .flat_map(|c| self.at_curve.get(c).into_iter().flatten().copied())
-            .collect();
+        let mut touching = BTreeSet::new();
+        for (_, c) in s.boundary(2, face, false)? {
+            touching.extend(self.at_curve.get(&c.abs()).into_iter().flatten().copied());
+        }
+        let mut places = Vec::new();
         for back in behind {
             for (_, c) in s.boundary(2, *back, false)? {
                 let on = self.at_curve.get(&c.abs()).into_iter().flatten();
                 if on.into_iter().any(|t| t != back && touching.contains(t)) {
                     continue;
                 }
+                check_cancel(self.control)?;
                 let (a, b) = s.curve_bounds(c.abs())?;
-                let t = [0.1, 0.3, 0.5, 0.7, 0.9].map(|x| a + x * (b - a));
+                let t = [0.1, 0.5, 0.9].map(|x| a + x * (b - a));
                 let points = s.curve_points(c.abs(), &t)?;
                 let along = s.curve_directions(c.abs(), &t)?;
                 let normals = normals_at(s, *back, &points)?;
@@ -506,10 +646,7 @@ impl Solid {
                         continue;
                     };
                     for by in [-0.25, -0.05, 0.05, 0.25] {
-                        let q = add(*p, scale(out, by * sheet));
-                        if !s.is_on_surface(*back, q)? {
-                            places.push(q);
-                        }
+                        places.push(add(*p, scale(out, by * sheet)));
                     }
                 }
             }
@@ -517,97 +654,32 @@ impl Solid {
         if places.is_empty() {
             return Ok(Vec::new());
         }
-        let mut on = Vec::new();
-        for p in s.closest_on_surface(face, &places)? {
-            if s.is_on_surface(face, p)? {
-                on.push(p);
-            }
-        }
+        let on = s.closest_on_surface(face, &places)?;
+        let normals = normals_at(s, face, &on)?;
         let sign = self.sign(s, face)?;
-        let mut probes: Vec<Probe> = (on.iter().zip(normals_at(s, face, &on)?))
-            .filter_map(|(p, n)| {
-                Some(Probe {
-                    from: *p,
-                    way: scale(n?, -sign),
+        let mut probes: Vec<Probe> = Vec::new();
+        for (p, n) in on.into_iter().zip(normals) {
+            let Some(n) = n else { continue };
+            let way = scale(n, -sign);
+            // Only inside the outline: a line through the face there meets one of its triangles.
+            let far = 2.0 * self.skin.slack + 1e-6 * self.diagonal;
+            let mut inside = false;
+            self.skin.meet(p, way, -far, far, |h| {
+                inside |= self.skin.triangles[h.triangle].face == face;
+                far
+            });
+            if inside {
+                probes.push(Probe {
+                    from: p,
+                    way,
                     weight: 0.0,
                     bulge: 0.0,
                     exit: None,
-                })
-            })
-            .collect();
-        self.leave(s, face, &mut probes)?;
-        // Along the border of the face the back often has a chamfer or a rounding. Those do not
-        // make the sheet thinner.
-        let mut out = Vec::new();
-        for p in probes {
-            let Some(e) = p.exit else { continue };
-            let mut at_border = false;
-            if e.at < sheet * (1.0 - SAME_THICKNESS) {
-                for c in &border {
-                    let near = s.closest_on_curve(*c, &[p.from])?;
-                    at_border |= (near.first()).is_some_and(|x| norm(sub(x.1, p.from)) < sheet);
-                }
-            }
-            if !at_border {
-                out.push(p);
-            }
-        }
-        Ok(out)
-    }
-
-    /// Finds where the probes leave the solid through the face `tag`.
-    fn meet(
-        &mut self,
-        s: &mut Session,
-        probes: &mut [Probe],
-        tag: i32,
-        around: (V, V),
-    ) -> Result<(), MeshError> {
-        let wide = 1e-6 * self.diagonal;
-        // A line can cross a round surface twice, so it is followed from both ends of the box.
-        let ways: Vec<(usize, (f64, f64))> = (0..probes.len())
-            .filter_map(|i| Some((i, hits_box(probes[i].from, probes[i].way, around, wide)?)))
-            .collect();
-        let forth = self.cross(
-            s,
-            probes,
-            tag,
-            ways.iter().map(|(i, _)| (*i, 0.0)).collect(),
-        )?;
-        let back = ways.iter().map(|(i, (_, end))| (*i, *end)).collect();
-        let back = self.cross(s, probes, tag, back)?;
-        let least = 1e-6 * self.diagonal;
-        let mut leaves: Vec<(usize, f64, V)> = Vec::new();
-        for (i, d) in forth.into_iter().chain(back) {
-            if d <= least {
-                continue;
-            }
-            let p = &probes[i];
-            let there = add(p.from, scale(p.way, d));
-            if p.exit.is_none_or(|x| d < x.at) && s.is_on_surface(tag, there)? {
-                leaves.push((i, d, there));
-            }
-        }
-        if leaves.is_empty() {
-            return Ok(());
-        }
-        // Only where the line comes out: from inside, towards the outside of the face.
-        let sign = self.sign(s, tag)?;
-        let places: Vec<V> = leaves.iter().map(|x| x.2).collect();
-        for ((i, d, _), n) in leaves.iter().zip(normals_at(s, tag, &places)?) {
-            let p = &mut probes[*i];
-            let Some(normal) = n.map(|n| scale(n, sign)) else {
-                continue;
-            };
-            if dot(p.way, normal) > 0.0 && p.exit.is_none_or(|x| *d < x.at) {
-                p.exit = Some(Exit {
-                    face: tag,
-                    at: *d,
-                    normal,
                 });
             }
         }
-        Ok(())
+        self.leave(s, face, &mut probes)?;
+        Ok(probes)
     }
 
     /// Where the lines of some probes cross the surface of face `tag`, also outside its
@@ -655,102 +727,110 @@ impl Solid {
         Ok(done)
     }
 
-    /// For points just behind a sheet, each with the direction square to it: whether they are in
-    /// a wall that is at most `most` across, and then the faces on its two sides. Eight
-    /// directions along the sheet are tried, so a wall can seem up to 8 % wider.
-    ///
-    /// The two sides must look away from each other. Where two walls meet, only sides at an angle
-    /// are near, as at the corner of a wide pad. There the middles of the longer ways through the
-    /// material must be in a wall.
-    fn walls(
-        &mut self,
-        s: &mut Session,
-        points: &[(V, V)],
-        most: f64,
-    ) -> Result<Vec<Option<[i32; 2]>>, MeshError> {
-        let mut found = self.across(s, points, most)?;
-        let mut middles = Vec::new();
-        for (i, a) in found.iter().enumerate() {
-            if let (None, Some(_)) = (a.wall, a.corner) {
-                middles.extend(a.middles.iter().map(|m| (i, (*m, points[i].1))));
+    /// How far it is from a point in the material to its side, along the sheet, at most `most`.
+    /// Stops looking when that is not more than `least`.
+    fn side_distance(&mut self, p: V, way: V, most: f64, least: f64) -> f64 {
+        let mut far = most;
+        // Every fifth direction, all the way round: the near side is met sooner.
+        let ways: Vec<V> = directions_along(way, WAYS).collect();
+        for i in 0..WAYS {
+            self.lines += 1;
+            let hit = self.skin.way_out(p, ways[5 * i % WAYS], far);
+            far = hit.map_or(far, |h| h.at);
+            if far <= least {
+                break;
             }
         }
-        let places: Vec<(V, V)> = middles.iter().map(|m| m.1).collect();
-        let there = self.across(s, &places, most)?;
-        for a in found.iter_mut().filter(|a| a.middles.is_empty()) {
-            a.corner = None;
-        }
-        for ((i, _), a) in middles.iter().zip(there) {
-            if a.wall.is_none() {
-                found[*i].corner = None;
-            }
-        }
-        Ok(found.into_iter().map(|a| a.wall.or(a.corner)).collect())
+        far
     }
 
-    /// How far the material goes in eight directions from each point; see [`Solid::walls`].
-    fn across(
-        &mut self,
-        s: &mut Session,
-        points: &[(V, V)],
-        most: f64,
-    ) -> Result<Vec<Across>, MeshError> {
-        let mut out: Vec<Across> = points.iter().map(|_| Across::default()).collect();
-        let near: Vec<(i32, (V, V))> = (self.faces.iter())
-            .map(|(t, (b, _))| (*t, *b))
-            .filter(|(_, (lo, hi))| {
-                (points.iter())
-                    .any(|(p, _)| (0..3).all(|k| p[k] >= lo[k] - most && p[k] <= hi[k] + most))
-            })
+    fn are_opposite(&self, a: &Hit, b: &Hit) -> bool {
+        let normal = |h: &Hit| self.skin.triangles[h.triangle].normal;
+        dot(normal(a), normal(b)) < -0.5
+    }
+
+    /// The same, with the two faces between which the material is the thinnest there.
+    fn sides(&mut self, p: V, way: V, most: f64) -> (f64, [i32; 2]) {
+        self.lines += WAYS;
+        let ways: Vec<Option<Hit>> = directions_along(way, WAYS)
+            .map(|along| self.skin.way_out(p, along, 3.0 * most))
             .collect();
-        // One degree off, so that no line runs exactly into the edge between two walls.
-        for turn in [1.0, 91.0, 46.0, 136.0_f64] {
-            let open: Vec<usize> = (0..points.len())
-                .filter(|i| out[*i].wall.is_none())
-                .collect();
-            let (sine, cosine) = turn.to_radians().sin_cos();
-            let mut probes = Vec::with_capacity(2 * open.len());
-            for i in &open {
-                let (p, across) = points[*i];
-                // Two directions along the sheet: the first one square to the axis that is the
-                // least square to it, as walls mostly run along the axes.
-                let axis = (0..3).min_by(|a, b| across[*a].abs().total_cmp(&across[*b].abs()));
-                let mut along = [0.0; 3];
-                along[axis.unwrap_or(0)] = 1.0;
-                let u = unit(sub(along, scale(across, dot(along, across)))).unwrap_or(along);
-                let way = add(scale(u, cosine), scale(cross(across, u), sine));
-                for way in [way, scale(way, -1.0)] {
-                    probes.push(Probe {
-                        from: p,
-                        way,
-                        weight: 0.0,
-                        bulge: 0.0,
-                        exit: None,
-                    });
-                }
+        let far = (ways.iter().flatten()).fold(most, |a, h| a.min(h.at));
+        let (one, other) = ways.split_at(WAYS / 2);
+        // Two sides that look away from each other come first, so not the end of a rib.
+        let across = (one.iter().zip(other))
+            .filter_map(|(a, b)| Some((a.as_ref()?, b.as_ref()?)))
+            .map(|(a, b)| (a, b, !self.are_opposite(a, b)))
+            .min_by(|x, y| (x.2.cmp(&y.2)).then((x.0.at + x.1.at).total_cmp(&(y.0.at + y.1.at))));
+        let face = |h: &Hit| self.skin.triangles[h.triangle].face;
+        let sides = match across {
+            Some((a, b, _)) => [face(a), face(b)],
+            None => [ways.iter().flatten().next().map_or(0, face); 2],
+        };
+        (far, [sides[0].min(sides[1]), sides[0].max(sides[1])])
+    }
+
+    /// Moves a point in the material behind a sheet to where the sides are the farthest, along the
+    /// sheet; at most `most`.
+    fn widest_near(&mut self, mut p: V, way: V, most: f64) -> (V, f64) {
+        let mut far = self.side_distance(p, way, most, 0.0);
+        let mut step = 0.5 * far.max(0.02 * most);
+        for _ in 0..60 {
+            if far >= most || step < 0.01 * most {
+                break;
             }
-            for (tag, around) in &near {
-                self.meet(s, &mut probes, *tag, *around)?;
-            }
-            for (i, both) in open.iter().zip(probes.chunks_exact(2)) {
-                let (Some(a), Some(b)) = (both[0].exit, both[1].exit) else {
+            let mut moved = false;
+            for along in directions_along(way, 8) {
+                self.lines += 1;
+                if self.skin.way_out(p, along, step).is_some() {
                     continue;
-                };
-                let sides = Some([a.face.min(b.face), a.face.max(b.face)]);
-                let there = &mut out[*i];
-                if a.at + b.at > most {
-                    let by = (a.at - b.at) / 2.0;
-                    there
-                        .middles
-                        .push(add(both[0].from, scale(both[0].way, by)));
-                } else if dot(a.normal, b.normal) < -0.5 {
-                    there.wall = sides;
-                } else {
-                    there.corner = sides;
                 }
+                let q = add(p, scale(along, step));
+                let there = self.side_distance(q, way, most, far);
+                if there > far * (1.0 + 1e-6) {
+                    (p, far, moved) = (q, there, true);
+                    break;
+                }
+            }
+            step *= if moved { 1.2 } else { 0.5 };
+        }
+        (p, far)
+    }
+
+    /// Whether a point with nothing behind the sheet is in a gap between two walls that is
+    /// narrower than both. `p`: just behind the sheet.
+    fn in_a_gap(&mut self, p: V, way: V, most: f64) -> bool {
+        let half = WAYS / 2;
+        let ways: Vec<V> = directions_along(way, WAYS).collect();
+        for along in &ways[..half] {
+            let mut gap = 0.0;
+            let mut walls = f64::INFINITY;
+            let mut last: Option<Hit> = None;
+            for along in [*along, scale(*along, -1.0)] {
+                self.lines += 1;
+                let Some(h) = self.skin.first(p, along, most).filter(|h| !h.out) else {
+                    walls = 0.0;
+                    break;
+                };
+                if last.is_some_and(|l| !self.are_opposite(&l, &h)) {
+                    walls = 0.0;
+                    break;
+                }
+                last = Some(h);
+                gap += h.at;
+                let inside = add(p, scale(along, h.at + 1e-6 * most));
+                self.lines += 1;
+                walls = walls.min(
+                    self.skin
+                        .way_out(inside, along, most)
+                        .map_or(most, |h| h.at),
+                );
+            }
+            if gap < walls {
+                return true;
             }
         }
-        Ok(out)
+        false
     }
 
     /// [`Solid::measure_new`], each face once.
@@ -764,57 +844,131 @@ impl Solid {
     }
 
     fn measure_new(&mut self, s: &mut Session, id: FaceId) -> Result<FaceThickness, MeshError> {
+        let face = id.0 as i32;
         let nothing = |found| FaceThickness {
             face: id,
             found,
             opposite: Vec::new(),
             share: 0.0,
             extra: Vec::new(),
+            thinner: 0.0,
+            covered: 0.0,
         };
-        let mut probes = self.probes(s, id.0 as i32)?;
+        if !self.may_go_on(0)? {
+            return Ok(nothing(SheetThickness::Unknown));
+        }
+        let (mut probes, apart) = self.probes(s, face)?;
         let Some(first) = Seen::of(&probes) else {
             return Ok(nothing(SheetThickness::NoOpposite));
         };
-        let backs: Vec<i32> = first.behind.keys().copied().collect();
-        probes.extend(self.beside_the_back(s, id.0 as i32, first.sheet, &backs)?);
+        let backs: BTreeSet<i32> = (probes.iter().filter_map(|p| p.exit))
+            .filter(|e| first.same(e))
+            .map(|e| e.face)
+            .collect();
+        probes.extend(self.beside_the_back(s, face, first.sheet, &backs)?);
         let Some(seen) = Seen::of(&probes) else {
             return Ok(nothing(SheetThickness::NoOpposite));
         };
-        let (sheet, all) = (seen.sheet, seen.all);
-        let share = seen.behind.values().sum::<f64>() / all;
-        // Places with more behind them, and a point there just behind the sheet.
-        let mut deeper: Vec<(&Probe, V)> = Vec::new();
+        let sheet = seen.sheet;
+        let all: f64 = probes.iter().map(|p| p.weight).sum();
+        let wide = 0.5 * NARROW * sheet;
+
+        // What every point has behind it.
+        let mut behind: BTreeMap<i32, f64> = BTreeMap::new();
+        let mut clear: Vec<&Probe> = Vec::new();
+        // Places with more behind them, with a point just behind the sheet, how far the side is
+        // from it, and the sides.
+        let mut deeper: Vec<(&Probe, V, f64, [i32; 2])> = Vec::new();
         let mut uneven = false;
-        for p in probes
-            .iter()
-            .filter(|p| !p.exit.is_some_and(|e| seen.same(e.at)))
-        {
+        let mut thinner = 0.0;
+        let mut chamfered = false;
+        for (n, p) in probes.iter().enumerate() {
+            if n % 500 == 0 && !self.may_go_on(0)? {
+                return Ok(nothing(SheetThickness::Unknown));
+            }
+            if let Some(e) = p.exit.filter(|e| seen.same(e)) {
+                *behind.entry(e.face).or_default() += p.weight / all;
+                clear.push(p);
+                continue;
+            }
             let more = p.exit.map_or(0.5 * sheet, |e| e.at - sheet);
-            if more <= SAME_THICKNESS * sheet {
-                uneven = true;
+            if more < 0.0 {
+                let near = self.skin.border_distance(face, p.from) <= CHAMFER * sheet;
+                if near && !p.is_parallel() {
+                    thinner += p.weight / all;
+                    chamfered = true;
+                } else {
+                    uneven = true;
+                }
                 continue;
             }
             let depth = sheet + (0.5 * more).min(0.5 * sheet);
-            deeper.push((p, add(p.from, scale(p.way, depth))));
+            let q = add(p.from, scale(p.way, depth));
+            let (far, sides) = self.sides(q, p.way, 1.01 * wide);
+            deeper.push((p, q, far, sides));
         }
-        let mut walls: BTreeMap<[i32; 2], f64> = BTreeMap::new();
-        let mut thicker: Vec<f64> = Vec::new();
-        if !uneven {
-            let points: Vec<(V, V)> = deeper.iter().map(|(p, q)| (*q, p.way)).collect();
-            for ((p, _), wall) in deeper.iter().zip(self.walls(s, &points, NARROW * sheet)?) {
-                match wall {
-                    Some(sides) => *walls.entry(sides).or_default() += p.weight / all,
-                    None => thicker.push(p.exit.map_or(seen.thickest, |e| e.at)),
+
+        // The widest circles that fit into the material behind. Where one is wider than a wall,
+        // the sheet is thicker.
+        let mut thicker: Vec<f64> = (deeper.iter())
+            .filter(|(_, _, far, _)| *far >= wide)
+            .map(|(p, ..)| p.exit.map_or(seen.thickest, |e| e.at))
+            .collect();
+        if thicker.is_empty() && !uneven {
+            let mut seeds: Vec<(V, V, f64)> = Vec::new();
+            let dense: Vec<V> = (deeper.iter())
+                .filter(|(p, ..)| p.weight > 0.0)
+                .map(|(p, ..)| p.from)
+                .collect();
+            let mut by_width: Vec<&(&Probe, V, f64, [i32; 2])> = deeper.iter().collect();
+            by_width.sort_by(|a, b| b.2.total_cmp(&a.2));
+            for (p, q, far, _) in by_width {
+                // Two circles that wide are not nearer to each other than this.
+                let taken = |r: &(V, V, f64)| norm(sub(r.0, *q)) < 0.5 * wide;
+                let small =
+                    p.weight == 0.0 && !dense.iter().any(|d| norm(sub(*d, p.from)) < 1.5 * apart);
+                if (far + apart >= wide || small) && !seeds.iter().any(taken) {
+                    seeds.push((*q, p.way, norm(sub(*q, p.from))));
+                }
+            }
+            for (q, way, depth) in seeds {
+                if !self.may_go_on(0)? {
+                    return Ok(nothing(SheetThickness::Unknown));
+                }
+                let (middle, far) = self.widest_near(q, way, 1.01 * wide);
+                if far >= wide {
+                    let more = self.skin.way_out(middle, way, f64::INFINITY);
+                    thicker.push(more.map_or(seen.thickest, |h| h.at + depth));
+                    break;
                 }
             }
         }
-        let constant = !uneven && thicker.is_empty() && share >= SHARE;
-        let depth = if constant { sheet } else { seen.middle };
-        if let Some(what) = self.no_side(s, id.0 as i32, depth)? {
+
+        let mut walls: BTreeMap<[i32; 2], f64> = BTreeMap::new();
+        for (p, _, _, sides) in &deeper {
+            *walls.entry(*sides).or_default() += p.weight / all;
+        }
+        let mut covered = walls.values().sum::<f64>() + thinner;
+        if thicker.is_empty() && !uneven && !walls.is_empty() && covered <= COVERED {
+            for (n, p) in clear.iter().filter(|p| p.weight > 0.0).enumerate() {
+                if n % 500 == 0 && !self.may_go_on(0)? {
+                    return Ok(nothing(SheetThickness::Unknown));
+                }
+                let q = add(p.from, scale(p.way, sheet * (1.0 + 5.0 * SAME_THICKNESS)));
+                if self.in_a_gap(q, p.way, 2.0 * NARROW * sheet) {
+                    covered += p.weight / all;
+                }
+            }
+        }
+        let even = !uneven && thicker.is_empty();
+        let constant = even && covered <= COVERED;
+        let depth = if even { sheet } else { seen.middle };
+        if let Some(what) = self.no_side(s, face, depth)? {
             return Ok(nothing(what));
         }
         let by_share = |a: f64, b: f64| b.total_cmp(&a);
-        let mut opposite: Vec<(i32, f64)> = seen.behind.into_iter().collect();
+        let share = behind.values().sum();
+        let mut opposite: Vec<(i32, f64)> = behind.into_iter().collect();
         opposite.sort_by(|a, b| by_share(a.1, b.1));
         let mut extra: Vec<WallBehind> = (walls.into_iter())
             .filter(|_| constant)
@@ -843,6 +997,9 @@ impl Solid {
                 .collect(),
             share,
             extra,
+            // Never less than a trace, so that a note comes also for the smallest one.
+            thinner: if chamfered { thinner.max(1e-9) } else { 0.0 },
+            covered: if even { covered } else { 0.0 },
         })
     }
 
@@ -854,11 +1011,10 @@ impl Solid {
     /// that side, up to the rims. Where one of those has a picked face as its back, that one is
     /// on the wrong side. It must be the whole back and have no other front: on a plate with a
     /// wall, the back of the plate and a side of the wall belong together.
-    fn two_sides(
-        &mut self,
-        s: &mut Session,
-        picked: &[FaceId],
-    ) -> Result<Option<[FaceId; 3]>, MeshError> {
+    ///
+    /// Where it comes to a picked face of another group, those are one side of the sheet with
+    /// something between them that was not picked, like the bend of a bracket.
+    fn two_sides(&mut self, s: &mut Session, picked: &[FaceId]) -> Result<Pieces, MeshError> {
         let mut next_to: BTreeMap<i32, BTreeSet<i32>> = BTreeMap::new();
         for on in self.at_curve.values() {
             for (a, b) in on.iter().flat_map(|a| on.iter().map(move |b| (*a, *b))) {
@@ -881,6 +1037,7 @@ impl Solid {
         };
         let is_picked = |t: i32| picked.contains(&FaceId(t as u32));
         let mut done: BTreeSet<i32> = BTreeSet::new();
+        let mut apart = Pieces::Fine;
         for first in picked.iter().map(|f| f.0 as i32) {
             if done.contains(&first) {
                 continue;
@@ -888,32 +1045,52 @@ impl Solid {
             let own = group(first, &is_picked);
             done.extend(&own);
             if own.len() == picked.len() {
-                return Ok(None);
+                return Ok(Pieces::Fine);
             }
-            let mut side = own.clone();
-            let mut open: Vec<i32> = own.iter().copied().collect();
-            while let Some(f) = open.pop() {
+            // Every face with the one it was reached from; the nearest ones first.
+            let mut side: BTreeMap<i32, i32> = own.iter().map(|f| (*f, 0)).collect();
+            let mut open: VecDeque<i32> = own.iter().copied().collect();
+            while let Some(f) = open.pop_front() {
                 for n in next_to.get(&f).into_iter().flatten() {
-                    if side.contains(n) || side.len() >= MOST_FACES {
+                    if side.contains_key(n) {
                         continue;
                     }
-                    side.insert(*n);
+                    if side.len() >= MOST_FACES || !self.may_go_on(0)? {
+                        return Ok(Pieces::Unknown);
+                    }
+                    side.insert(*n, f);
                     let m = self.measure(s, FaceId(*n as u32))?;
+                    if m.found == SheetThickness::Unknown {
+                        return Ok(Pieces::Unknown);
+                    }
                     let SheetThickness::Constant(_) = m.found else {
                         continue;
                     };
-                    open.push(*n);
+                    if is_picked(*n) {
+                        if matches!(apart, Pieces::Fine) {
+                            let mut between = Vec::new();
+                            let mut at = f;
+                            while !own.contains(&at) {
+                                between.push(FaceId(at as u32));
+                                at = side.get(&at).copied().unwrap_or(first);
+                            }
+                            between.reverse();
+                            apart = Pieces::Apart([FaceId(at as u32), m.face], between);
+                        }
+                        continue;
+                    }
+                    open.push_back(*n);
                     if let [back] = m.opposite.as_slice()
                         && is_picked(back.0 as i32)
                         && !own.contains(&(back.0 as i32))
                         && self.measure(s, *back)?.opposite == [m.face]
                     {
-                        return Ok(Some([FaceId(first as u32), *back, m.face]));
+                        return Ok(Pieces::TwoSides([FaceId(first as u32), *back, m.face]));
                     }
                 }
             }
         }
-        Ok(None)
+        Ok(apart)
     }
 
     /// What a face is that is less wide than the solid is deep behind it and meets its
@@ -974,26 +1151,35 @@ impl Solid {
     }
 }
 
-/// From where to where the line from `p` along `way` is in a box widened by `wide`.
-fn hits_box(p: V, way: V, (lo, hi): (V, V), wide: f64) -> Option<(f64, f64)> {
-    let (mut a, mut b) = (0.0_f64, f64::INFINITY);
-    for k in 0..3 {
-        let (lo, hi) = (lo[k] - wide - p[k], hi[k] + wide - p[k]);
-        if way[k].abs() < 1e-12 {
-            if lo > 0.0 || hi < 0.0 {
-                return None;
-            }
-            continue;
-        }
-        let (x, y) = (lo / way[k], hi / way[k]);
-        a = a.max(x.min(y));
-        b = b.min(x.max(y));
-    }
-    (a <= b).then_some((a, b))
+/// Directions looked at for the sides of a wall: every 15°.
+const WAYS: usize = 24;
+
+/// Unit directions square to `across`, evenly spread over a full circle. They start a little off
+/// the axes, so that no line runs exactly into the edge between two walls.
+fn directions_along(across: V, count: usize) -> impl Iterator<Item = V> {
+    let axis = (0..3).min_by(|a, b| across[*a].abs().total_cmp(&across[*b].abs()));
+    let mut along = [0.0; 3];
+    along[axis.unwrap_or(0)] = 1.0;
+    let u = unit(sub(along, scale(across, dot(along, across)))).unwrap_or(along);
+    let v = cross(across, u);
+    (0..count).map(move |i| {
+        let angle = 0.01 + std::f64::consts::TAU * i as f64 / count as f64;
+        let (sine, cosine) = angle.sin_cos();
+        add(scale(u, cosine), scale(v, sine))
+    })
+}
+
+fn middle_of([a, b, c]: &[V; 3]) -> V {
+    scale(add(add(*a, *b), *c), 1.0 / 3.0)
 }
 
 /// Opens the solid of a part.
-fn open_solid_of(s: &mut Session, file: &TempFile, part: &Part) -> Result<Solid, MeshError> {
+fn open_solid_of<'a>(
+    s: &mut Session,
+    file: &TempFile,
+    part: &Part,
+    control: &'a RunControl,
+) -> Result<Solid<'a>, MeshError> {
     let volumes = open_part_file(s, file.path(), part)?;
     let [(_, volume)] = volumes.as_slice() else {
         return Err(MeshError::Input(format!(
@@ -1002,27 +1188,34 @@ fn open_solid_of(s: &mut Session, file: &TempFile, part: &Part) -> Result<Solid,
         )));
     };
     let (lo, hi) = s.bounding_box(3, *volume)?;
-    let mut faces = BTreeMap::new();
+    let diagonal = norm(sub(hi, lo));
+    let mut faces = BTreeSet::new();
     let mut at_curve: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
     for (_, t) in s.boundary(3, *volume, false)? {
         let t = t.abs();
-        faces.insert(t, (s.bounding_box(2, t)?, None));
+        faces.insert(t);
         for (_, c) in s.boundary(2, t, false)? {
             at_curve.entry(c.abs()).or_default().push(t);
         }
     }
+    check_cancel(control)?;
+    let tags: Vec<i32> = faces.iter().copied().collect();
     Ok(Solid {
-        volume: *volume,
-        diagonal: norm(sub(hi, lo)),
+        diagonal,
+        skin: Skin::of(s, *volume, &tags, diagonal)?,
         faces,
         at_curve,
+        signs: BTreeMap::new(),
         measured: BTreeMap::new(),
+        lines: 0,
+        control,
     })
 }
 
 fn with_solid<T>(
     part: &Part,
     faces: &[FaceId],
+    control: &RunControl,
     f: impl FnOnce(&mut Session, &mut Solid) -> Result<T, MeshError>,
 ) -> Result<T, MeshError> {
     if !part.split_lines.is_empty() {
@@ -1035,8 +1228,8 @@ fn with_solid<T>(
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
     read_logged(|s| {
-        let mut solid = open_solid_of(s, &file, part)?;
-        if let Some(f) = (faces.iter()).find(|f| !solid.faces.contains_key(&(f.0 as i32))) {
+        let mut solid = open_solid_of(s, &file, part, control)?;
+        if let Some(f) = (faces.iter()).find(|f| !solid.faces.contains(&(f.0 as i32))) {
             return Err(MeshError::Input(format!(
                 "Part '{}' has no face {}.",
                 part.name, f.0
@@ -1046,27 +1239,33 @@ fn with_solid<T>(
     })
 }
 
-/// Measures the thickness of a thin solid below these faces; see the module notes.
-pub fn measure_thickness(part: &Part, faces: &[FaceId]) -> Result<Vec<FaceThickness>, MeshError> {
-    with_solid(part, faces, |s, solid| {
+/// Measures the thickness of a thin solid below these faces; see the module notes. Cancel stops
+/// it soon.
+pub fn measure_thickness(
+    part: &Part,
+    faces: &[FaceId],
+    control: &RunControl,
+) -> Result<Vec<FaceThickness>, MeshError> {
+    with_solid(part, faces, control, |s, solid| {
         faces.iter().map(|f| solid.measure(s, *f)).collect()
     })
 }
 
 /// Makes a shell of picked faces of a thin solid. Refused, with what to do instead, when a
 /// face is the rim of a sheet or has nothing opposite, or when both sides of a sheet are
-/// picked. A thickness that is not one number is left open, with a note.
+/// picked. A thickness that is not one number is left open, with a note. Cancel stops it soon.
 pub fn pick_shell(
     part: &Part,
     faces: &[FaceId],
     units: DisplayUnits,
+    control: &RunControl,
 ) -> Result<PickedShell, MeshError> {
     if faces.is_empty() {
         return Err(MeshError::Input(
             "Pick at least one face for the shell.".into(),
         ));
     }
-    let (measured, edges, mixed) = with_solid(part, faces, |s, solid| {
+    let (measured, edges, pieces) = with_solid(part, faces, control, |s, solid| {
         let mut measured = Vec::with_capacity(faces.len());
         let mut edges = BTreeSet::new();
         for f in faces {
@@ -1075,13 +1274,13 @@ pub fn pick_shell(
                 edges.insert(PartEdgeId(c.unsigned_abs()));
             }
         }
-        let mixed = solid.two_sides(s, faces)?;
-        Ok((measured, edges, mixed))
+        let pieces = solid.two_sides(s, faces)?;
+        Ok((measured, edges, pieces))
     })?;
     for m in &measured {
         let is_sheet = matches!(
             m.found,
-            SheetThickness::Constant(_) | SheetThickness::Varies(..)
+            SheetThickness::Constant(_) | SheetThickness::Varies(..) | SheetThickness::Unknown
         );
         if let (false, Some(why)) = (is_sheet, m.problem(units)) {
             return Err(MeshError::Input(why));
@@ -1094,7 +1293,7 @@ pub fn pick_shell(
             )));
         }
     }
-    if let Some([first, wrong, instead]) = mixed {
+    if let Pieces::TwoSides([first, wrong, instead]) = pieces {
         return Err(MeshError::Input(format!(
             "Faces {} and {} are on different sides of the same sheet, so the shell would come \
              out in two pieces. Pick face {} instead of face {}.",
@@ -1102,7 +1301,26 @@ pub fn pick_shell(
         )));
     }
     let mut notes: Vec<String> = measured.iter().filter_map(|m| m.problem(units)).collect();
-    notes.extend(measured.iter().filter_map(|m| m.left_out(faces)));
+    notes.extend(measured.iter().flat_map(|m| m.left_out(faces)));
+    match pieces {
+        Pieces::Apart([one, other], between) if !between.is_empty() => {
+            let list: Vec<String> = between.iter().map(|f| f.0.to_string()).collect();
+            notes.push(format!(
+                "Faces {} and {} are parts of one sheet, but not what is between them, so the shell \
+                 comes out in separate pieces. To get one piece, pick face{} {} too.",
+                one.0,
+                other.0,
+                if list.len() == 1 { "" } else { "s" },
+                list.join(", ")
+            ));
+        }
+        Pieces::Unknown => notes.push(
+            "The part has too many details to check whether all picked faces are on the same side \
+             of their sheet. Look at the shell before you use it."
+                .into(),
+        ),
+        _ => {}
+    }
     Ok(PickedShell {
         faces: (measured.iter())
             .map(|m| ShellFace {
@@ -1114,4 +1332,40 @@ pub fn pick_shell(
         measured,
         notes,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use simplesim_core::{Command, Project, StepFile};
+
+    #[test]
+    fn too_much_work_gives_no_number() {
+        if !crate::is_available() {
+            assert!(std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err());
+            return;
+        }
+        let bytes = crate::testing::box_step([50.0, 40.0, 2.0]).unwrap();
+        let bodies = crate::read_bodies("p.step", &bytes).unwrap();
+        let mut p = simplesim_core::Session::new(Project::new("t"));
+        p.apply(Command::AddBodies {
+            bodies: crate::new_bodies(p.project(), "p.step", &bodies, &[0]),
+            step: StepFile::new("p.step", bytes),
+            studies: vec![],
+        })
+        .unwrap();
+        let part = &p.project().parts[0];
+        let largest = |f: &&simplesim_core::Face| (f.area > 1999.0).then_some(f.id);
+        let face = part.faces.iter().find_map(|f| largest(&f)).unwrap();
+        let control = RunControl::default();
+        let m = with_solid(part, &[face], &control, |s, solid| {
+            solid.lines = MOST_LINES + 1;
+            solid.measure(s, face)
+        });
+        let m = m.unwrap();
+        assert_eq!(m.found, SheetThickness::Unknown);
+        let why = m.problem(DisplayUnits::default()).unwrap();
+        assert!(why.contains("could not be measured") && why.contains("Type the thickness"));
+    }
 }

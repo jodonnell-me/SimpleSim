@@ -255,6 +255,28 @@ pub(crate) fn old_numbers(e: MeshError, kept: &Kept) -> MeshError {
     }
 }
 
+/// A field with the size `inner` on a surface (`dim` 2) or curve (1) and its border, and `outer`
+/// everywhere else. The mesh grows from there by itself.
+pub(crate) fn add_constant(
+    s: &mut Session,
+    dim: i32,
+    tag: i32,
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let f = s.field_add("Constant")?;
+    let list = if dim == 2 {
+        "SurfacesList"
+    } else {
+        "CurvesList"
+    };
+    s.field_set_numbers(f, list, &[f64::from(tag)])?;
+    s.field_set_number(f, "IncludeBoundary", 1.0)?;
+    s.field_set_number(f, "VIn", inner)?;
+    s.field_set_number(f, "VOut", outer)?;
+    Ok(f64::from(f))
+}
+
 /// Make the smallest of `fields` Gmsh's background size. Nothing is set without fields.
 pub(crate) fn set_background(s: &mut Session, fields: &[f64]) -> Result<(), MeshError> {
     if fields.is_empty() {

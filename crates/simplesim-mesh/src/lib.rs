@@ -32,6 +32,7 @@ mod session;
 mod sheet;
 mod shell_mesh;
 mod sides;
+mod skin;
 pub mod split;
 mod split_points;
 mod stdio;
@@ -51,7 +52,7 @@ pub use cad_file::{CadFile, CadItem, CadItemKind, CadSurfaces, draw_lines, read_
 pub use estimate::estimate_element_count;
 pub use import::{ImportedPart, import_cad};
 pub use joints::{JointUpdate, apply_with_joints, find_joints, with_joints};
-pub use lines::{CadLines, MOST_TURN_DEG};
+pub use lines::{CadLines, MOST_TURN_DEG, SHORTEST_BEAM};
 pub use loose::{TOUCHING_LINES, TOUCHING_SHARE};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
@@ -70,8 +71,8 @@ pub use section::{
 pub use section_size::COARSE_NOTE_2D;
 pub use session::{is_available, library_path, wait_idle};
 pub use sheet::{
-    FaceThickness, NARROW, POINTS, PickedShell, SAME_THICKNESS, SHARE, SheetThickness, WallBehind,
-    measure_thickness, pick_shell,
+    COVERED, FaceThickness, NARROW, PickedShell, SAME_THICKNESS, SAMPLES, SAMPLES_CURVED,
+    SheetThickness, WallBehind, measure_thickness, pick_shell,
 };
 pub use shell_mesh::{
     COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, LEAST_ON_BENDS, MOST_ELEMENTS, ONE_SIDED_NOTE,

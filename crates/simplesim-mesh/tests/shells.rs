@@ -83,7 +83,13 @@ fn face(p: &Part, id: FaceId) -> &Face {
 
 /// The part with its shell made of picked faces.
 fn shell_of(mut p: Part, faces: &[FaceId]) -> Part {
-    let picked = pick_shell(&p, faces, DisplayUnits::default()).unwrap();
+    let picked = pick_shell(
+        &p,
+        faces,
+        DisplayUnits::default(),
+        &run::RunControl::default(),
+    )
+    .unwrap();
     assert!(picked.notes.is_empty(), "{:?}", picked.notes);
     p.shell = Some(Shell {
         source: ShellSource::SolidFaces,
@@ -306,7 +312,7 @@ fn a_bent_bracket_from_its_inside_and_its_outside() {
         let p = bracket(ri);
         let picked = bracket_side(&p, ri, outside);
         assert_eq!(picked.len(), 3);
-        for m in measure_thickness(&p, &picked).unwrap() {
+        for m in measure_thickness(&p, &picked, &run::RunControl::default()).unwrap() {
             println!("bracket: {m:?}");
             assert!((m.constant().unwrap() - 2.0).abs() < 1e-9);
         }
@@ -357,12 +363,16 @@ fn a_rim_or_both_sides_of_a_sheet_are_refused_in_words() {
     let units = DisplayUnits::default();
     let mut both = bracket_side(&p, 3.0, true);
     both.extend(bracket_side(&p, 3.0, false));
-    let e = pick_shell(&p, &both, units).unwrap_err().to_string();
+    let e = pick_shell(&p, &both, units, &run::RunControl::default())
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("two sides of the same sheet"), "{e}");
     // The four rims: two ends and the two sides along the bend.
     let wide = both;
     for f in p.faces.iter().filter(|f| !wide.contains(&f.id)) {
-        let e = pick_shell(&p, &[f.id], units).unwrap_err().to_string();
+        let e = pick_shell(&p, &[f.id], units, &run::RunControl::default())
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("narrow rim"), "face {}: {e}", f.id.0);
     }
 }
@@ -389,7 +399,7 @@ BooleanDifference{ Volume{1}; Delete; }{ Volume{2}; Delete; }";
         let round = faces(&p, |f| {
             f.kind != FaceKind::Plane && (f.radius.unwrap() - r).abs() < 1e-9
         });
-        let got = measure_thickness(&p, &round).unwrap();
+        let got = measure_thickness(&p, &round, &run::RunControl::default()).unwrap();
         println!("{what}: {got:?}");
         assert!((got[0].constant().unwrap() - t).abs() < 1e-9);
         let p = shell_of(p, &round);
@@ -545,7 +555,7 @@ fn a_box_of_thin_walls_keeps_its_folds() {
         on.into_iter().any(|x| x) && n.z < 0.5
     });
     assert_eq!(outside.len(), 5);
-    for m in measure_thickness(&p, &outside).unwrap() {
+    for m in measure_thickness(&p, &outside, &run::RunControl::default()).unwrap() {
         println!("tray: {m:?}");
         assert!((m.constant().unwrap() - 1.5).abs() < 1e-9);
     }
@@ -586,7 +596,13 @@ BooleanDifference{ Volume{1}; Delete; }{ Volume{2,3}; Delete; }",
     assert!(slip(&m) < SLIP);
     // The edge of a hole is a rim, not a side.
     let hole = faces(&p, |f| f.kind == FaceKind::Cylinder);
-    let e = pick_shell(&p, &hole[..1], DisplayUnits::default()).unwrap_err();
+    let e = pick_shell(
+        &p,
+        &hole[..1],
+        DisplayUnits::default(),
+        &run::RunControl::default(),
+    )
+    .unwrap_err();
     println!("{e}");
 
     // A rib of 5 below a plate of 3: the plate is still 3 thick; the back carried on says so.
@@ -598,7 +614,7 @@ BooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
     let top = faces(&ribbed, |f| {
         f.normal.is_some_and(|n| n.z > 0.9) && f.centroid.z > 2.9
     });
-    let found = measure_thickness(&ribbed, &top).unwrap();
+    let found = measure_thickness(&ribbed, &top, &run::RunControl::default()).unwrap();
     println!("ribbed: {found:?}");
     assert!((found[0].constant().unwrap() - 3.0).abs() < 1e-9);
 }
@@ -624,7 +640,7 @@ Extrude {0,50,0} { Surface{1}; }
 Recursive Delete { Surface{1}; }",
     );
     let bottom = faces(&p, |f| f.normal.is_some_and(|n| n.z < -0.99));
-    let found = &measure_thickness(&p, &bottom).unwrap()[0];
+    let found = &measure_thickness(&p, &bottom, &run::RunControl::default()).unwrap()[0];
     println!("wedge: {found:?}");
     let SheetThickness::Varies(lo, hi) = found.found else {
         panic!("{found:?}");
@@ -634,7 +650,13 @@ Recursive Delete { Surface{1}; }",
         (2.0..2.2).contains(&lo) && (3.8..=4.0).contains(&hi),
         "{lo} {hi}"
     );
-    let picked = pick_shell(&p, &bottom, DisplayUnits::default()).unwrap();
+    let picked = pick_shell(
+        &p,
+        &bottom,
+        DisplayUnits::default(),
+        &run::RunControl::default(),
+    )
+    .unwrap();
     assert_eq!(picked.faces[0].thickness(), None);
     assert!(
         picked.notes[0].contains("not equally thick"),
@@ -643,7 +665,8 @@ Recursive Delete { Surface{1}; }",
     );
 
     let ball = solid("Sphere(1) = {0,0,0, 20};");
-    let found = &measure_thickness(&ball, &faces(&ball, |_| true)).unwrap()[0];
+    let found =
+        &measure_thickness(&ball, &faces(&ball, |_| true), &run::RunControl::default()).unwrap()[0];
     assert_eq!(found.found, SheetThickness::NoOpposite);
     let halves = solid(
         "Point(1) = {5,0,0};
@@ -656,14 +679,19 @@ Plane Surface(1) = {1};
 Extrude {0,0,100} { Surface{1}; }
 Recursive Delete { Surface{1}; }",
     );
-    for f in measure_thickness(&halves, &faces(&halves, |f| f.kind == FaceKind::Cylinder)).unwrap()
+    for f in measure_thickness(
+        &halves,
+        &faces(&halves, |f| f.kind == FaceKind::Cylinder),
+        &run::RunControl::default(),
+    )
+    .unwrap()
     {
         println!("bar: {f:?}");
         assert_eq!(f.found, SheetThickness::NoOpposite);
     }
     let bar = solid("Cylinder(1) = {0,0,0, 0,0,100, 5};");
     let round = faces(&bar, |f| f.kind == FaceKind::Cylinder);
-    let found = &measure_thickness(&bar, &round).unwrap()[0];
+    let found = &measure_thickness(&bar, &round, &run::RunControl::default()).unwrap()[0];
     assert_eq!(found.found, SheetThickness::NoOpposite);
 }
 
@@ -1215,4 +1243,82 @@ Extrude {0,500,0} { Curve{1,2,3}; }";
     );
     assert!((m.shells.tris.len() as f64) < 1.1 * MOST_ELEMENTS);
     assert_eq!(m.notes, [COARSE_BENDS_NOTE]);
+
+    // A coarse control on a flat face does not switch the limit off, also not a fine one on a
+    // small spot.
+    let bend = (p.faces.iter())
+        .find(|f| f.kind == FaceKind::Cylinder)
+        .unwrap()
+        .id;
+    let flat = p.faces.iter().find(|f| f.id != bend).unwrap().id;
+    let with = |region: MeshRegion, size: f64| MeshSettings {
+        controls: vec![MeshControl {
+            region,
+            size,
+            growth: 1.4,
+        }],
+        ..settings(None)
+    };
+    let on = |face: FaceId| MeshRegion::Target {
+        target: Target::Faces {
+            part: p.id,
+            faces: vec![face],
+        },
+    };
+    let c = mesh(&p, &with(on(flat), 20.0));
+    println!("control of 20: {} {:?}", c.shells.tris.len(), c.notes);
+    assert!((c.shells.tris.len() as f64) < 1.5 * MOST_ELEMENTS);
+    assert_eq!(c.notes, [COARSE_BENDS_NOTE]);
+    let spot = MeshRegion::Sphere {
+        centre: Vec3::new(250.0, 250.0, 0.0),
+        radius: 2.0,
+    };
+    let c = mesh(&p, &with(spot, 0.1));
+    println!("spot of 0.1: {} {:?}", c.shells.tris.len(), c.notes);
+    let near = |p: &&Point| norm(sub(**p, [250.0, 250.0, 0.0])) < 2.0;
+    assert!(c.nodes.iter().filter(near).count() > 1500);
+    assert!((c.shells.tris.len() as f64) < 2.0 * MOST_ELEMENTS);
+    // A control on the bend does what the note says, and the size of the mesh is told.
+    let c = mesh(&p, &with(on(bend), 0.08));
+    println!("bend of 0.08: {} {:?}", c.shells.tris.len(), c.notes);
+    assert_eq!(c.notes.len(), 1);
+    let count = c.shells.tris.len();
+    assert!(c.notes[0].contains(&format!("has {count} elements")));
+}
+
+#[test]
+fn a_long_thin_tube_gets_enough_elements_round_it() {
+    if !gmsh() {
+        return;
+    }
+    let tube = "Cylinder(1) = {0,0,0, 0,0,3000, 0.5};
+Delete { Volume{1}; }
+Recursive Delete { Surface{2,3}; }";
+    let p = thick(part("tube.step", tube, true), 0.02);
+    let m = mesh(&p, &settings(None));
+    let area = middle_area(&m);
+    println!("{} elements, {:?}", m.shells.tris.len(), m.notes);
+    assert!((area / (PI * 3000.0) - 1.0).abs() < 1e-2);
+    assert!(slip(&m) < SLIP);
+}
+
+#[test]
+fn a_narrow_strip_that_folds_over_is_no_tip() {
+    if !gmsh() {
+        return;
+    }
+    // A bend of radius 1.2 and 1 wide, typed 4 thick.
+    let p = angle(0.2, [20.0, 20.0], 1.0);
+    let bend = faces(&p, |f| f.radius.is_some_and(|r| (r - 2.2).abs() < 1e-9));
+    let mut p = p;
+    p.shell = Some(Shell {
+        source: ShellSource::SolidFaces,
+        faces: vec![ShellFace {
+            typed: Some(4.0),
+            ..ShellFace::new(bend[0])
+        }],
+        edges: vec![],
+    });
+    let e = mesh_shell(&p, &settings(None), None, &RunControl::default()).unwrap_err();
+    assert!(e.to_string().contains("fold over itself"), "{e}");
 }

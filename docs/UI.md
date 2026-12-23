@@ -996,6 +996,9 @@ section wins.
   SimpleSim divides the other line there and **joins the beams stiffly**, and the import message says
   in how many places. Lines that only cross are not joined (braces often pass each other); the message
   gives their number. Of two lines on the same place one is kept, and the message says so.
+  An end within 0.1 mm of the end of the line it touches is joined to that end, so that no tiny beam
+  is left. Ends that miss a line by up to 1 mm are not joined; the message gives their number and the
+  largest gap.
 - **Cross-sections:** round bar, round tube, rectangle, square and rectangular tube, I, channel (U),
   angle (L) and T, with typed sizes and a small picture.
 - **Joints:** beams that share a point are joined stiffly. In Advanced mode a beam end can be changed

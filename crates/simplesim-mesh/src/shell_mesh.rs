@@ -29,7 +29,8 @@
 //! smaller than [`LEAST_ON_BENDS`] of the thickness: a bend that asks for less is not a thin
 //! sheet, and [`TIGHT_BENDS_NOTE`] says so. The middle of the sheet keeps its shape there, as it
 //! comes from the exact normals. And with the automatic size there are at most about
-//! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`].
+//! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`]. The user's mesh controls come on top of that:
+//! they do not count in it, and do not make the bends finer. A very large mesh gets a note.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -94,6 +95,14 @@ pub const UNCLEAR_SIDES_NOTE: &str = "Three or more surfaces of this shell meet 
 pub const TIGHT_BENDS_NOTE: &str = "The inside radius of a bend is less than half the thickness of \
      the sheet. A shell does not give the real stress inside such a bend; movement and the stress \
      away from it are right. Use a solid if the stress in the bend matters.";
+
+/// The note about a very large mesh.
+fn large_mesh_note(elements: usize) -> String {
+    format!(
+        "The mesh of this shell has {elements} elements, many more than a shell usually needs, so the \
+         run takes long. If the size or a mesh control is finer than you need, make it larger."
+    )
+}
 
 /// How fast Gmsh lets elements grow away from a fine edge: size per distance, measured on the
 /// flat sides beside a bend.
@@ -237,10 +246,11 @@ fn open_shell(
 }
 
 /// The smallest radius (mm) at places all over a face, with the area that each stands for,
-/// from how fast the normals turn over a grid; nothing for a flat face.
-fn radii(s: &mut Session, tag: i32) -> Result<Vec<(f64, f64)>, MeshError> {
+/// from how fast the normals turn over a grid; nothing for a flat face. And whether the face
+/// turns by more than about 100°, like a tube.
+fn radii(s: &mut Session, tag: i32) -> Result<(Vec<(f64, f64)>, bool), MeshError> {
     if s.entity_type(2, tag)? == "Plane" {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     const N: usize = 12;
     let (lo, hi) = s.parametrization_bounds(tag)?;
@@ -266,7 +276,10 @@ fn radii(s: &mut Session, tag: i32) -> Result<Vec<(f64, f64)>, MeshError> {
         }
         out.push((area * stretch[c] / all, 1.0 / most));
     }
-    Ok(out)
+    let normals: Vec<V> = normals.into_iter().filter_map(unit).collect();
+    let far = |n: &V| normals.iter().any(|m| dot(*m, *n) < -0.17);
+    let round = normals.iter().any(far);
+    Ok((out, round))
 }
 
 /// The smallest radius (mm) with which an edge turns within a face, like that of a hole;
@@ -307,8 +320,34 @@ struct Sizes {
     coarse: bool,
     /// The most elements, when the size is automatic.
     most: Option<f64>,
+    /// The smallest size never gets larger than this: a tube needs some elements round it.
+    round: f64,
+    /// The sizes that the curves ask for: the dimension, the entity and the size.
+    wanted: Vec<(i32, i32, f64)>,
 }
 
+impl Sizes {
+    /// A larger smallest size, for fewer elements; `None` when it cannot be larger.
+    fn coarser(&self, least: f64, by: f64) -> Option<f64> {
+        let next = (least * by).min(self.largest).min(self.round);
+        (next > least).then_some(next)
+    }
+}
+
+/// The radius that no more than a tenth of a face is below; `None` for a flat face.
+fn usual_radius(cells: &[(f64, f64)]) -> Option<f64> {
+    let mut sorted = cells.to_vec();
+    sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let tenth = sorted.iter().map(|x| x.0).sum::<f64>() / 10.0;
+    let mut below = 0.0;
+    let at = sorted.iter().find(|x| {
+        below += x.0;
+        below >= tenth
+    })?;
+    at.1.is_finite().then_some(at.1)
+}
+
+/// The element sizes without the user's controls: those have sizes of their own.
 fn element_sizes(
     s: &mut Session,
     settings: &MeshSettings,
@@ -332,11 +371,15 @@ fn element_sizes(
             least: controls::effective_min_size(settings, size),
             coarse: false,
             most: None,
+            round: f64::INFINITY,
+            wanted: Vec::new(),
         });
     }
     // As fine as the curves ask for, unless that takes too many elements. Not finer: at the
     // tip of a cone Gmsh would go on for ever.
     let mut least = size;
+    let mut round = f64::INFINITY;
+    let mut asked = Vec::new();
     let mut curved = Vec::new();
     // Lengths along which the mesh gets coarser from this size on.
     let mut graded = Vec::new();
@@ -346,7 +389,15 @@ fn element_sizes(
             let thickness = shell.face(*id).and_then(ShellFace::thickness);
             let floor = LEAST_ON_BENDS * thickness.unwrap_or(0.0);
             let mut finest = size;
-            for (area, radius) in radii(s, *t)? {
+            let (cells, is_round) = radii(s, *t)?;
+            if is_round {
+                let radius = cells.iter().map(|x| x.1).fold(f64::INFINITY, f64::min);
+                round = round.min(radius);
+            }
+            if let Some(h) = usual_radius(&cells).map(wanted) {
+                asked.push((2, *t, h.max(floor)));
+            }
+            for (area, radius) in cells {
                 let h = wanted(radius).max(floor).min(size);
                 least = least.min((0.5 * h).max(floor));
                 finest = finest.min(h);
@@ -355,7 +406,11 @@ fn element_sizes(
             for (_, c) in s.boundary(2, *t, false)? {
                 let c = c.abs();
                 let length = s.occ_mass(1, c)?;
-                least = least.min(0.5 * wanted(radius_in_face(s, *t, c)?));
+                let h = wanted(radius_in_face(s, *t, c)?);
+                if h < size {
+                    asked.push((1, c, h));
+                }
+                least = least.min(0.5 * h);
                 if finest < size {
                     graded.push((length, finest));
                 }
@@ -372,7 +427,7 @@ fn element_sizes(
     };
     let mut coarse = false;
     let mut limit = None;
-    if settings.size == MeshSize::Auto && settings.controls.is_empty() {
+    if settings.size == MeshSize::Auto {
         let most = MOST_ELEMENTS.max(2.0 * count(size));
         limit = Some(most);
         if count(least) > most {
@@ -389,12 +444,13 @@ fn element_sizes(
             least = b;
         }
     }
-    let finest = (settings.controls.iter().map(|c| c.size)).filter(|x| *x > 0.0);
     Ok(Sizes {
         largest: size,
-        least: finest.fold(least, f64::min),
+        least: least.min(round),
         coarse,
         most: limit,
+        round,
+        wanted: asked,
     })
 }
 
@@ -411,49 +467,106 @@ fn mesh_opened(
     let curvature = settings.curvature.unwrap_or(SHELL_CURVATURE);
     let sizes = element_sizes(s, settings, shell, &opened, curvature)?;
     let (size, mut min_size, mut coarse) = (sizes.largest, sizes.least, sizes.coarse);
-    let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
-        .map(|(id, t)| (*id, vec![*t]))
-        .collect();
-    let scope = controls::Scope::Volume {
-        part: part.id,
-        surfaces,
+    let per = if six { 6 } else { 3 };
+    let element = TRIANGLE[usize::from(six)];
+    let count = |s: &mut Session| -> Result<f64, MeshError> {
+        let mut nodes = 0;
+        for t in &opened.faces {
+            nodes += s.element_nodes(element, t.1)?.len();
+        }
+        Ok((nodes / per) as f64)
     };
-    let fields = controls::add_fields(s, &scope, &settings.controls, size, min_size, &mut notes)?;
-    controls::set_background(s, &fields)?;
     set_options(s, size, min_size, curvature, six)?;
     // `halfway` puts the nodes on the edges where they belong.
     s.set_number("Mesh.HighOrderOptimize", 0.0)?;
     check_cancel(control)?;
-    s.generate(2)?;
-    // The count before was an estimate.
-    for _ in 0..4 {
-        check_cancel(control)?;
-        let mut count = 0;
-        for t in &opened.faces {
-            count += s.element_nodes(TRIANGLE[usize::from(six)], t.1)?.len();
+    let has_controls = !settings.controls.is_empty();
+    // With controls, a mesh without them shows how fine the bends can be: the limit is for what
+    // the user did not ask for.
+    if !has_controls || sizes.most.is_some() {
+        s.generate(2)?;
+    }
+    if let Some(most) = sizes.most {
+        // The count before was an estimate.
+        for _ in 0..4 {
+            check_cancel(control)?;
+            let more = count(s)? / most;
+            if more <= 1.1 {
+                break;
+            }
+            let Some(next) = sizes.coarser(min_size, more.max(1.3)) else {
+                break;
+            };
+            coarse = true;
+            min_size = next;
+            s.set_number("Mesh.MeshSizeMin", min_size)?;
+            s.generate(1)?;
+            s.generate(2)?;
         }
-        let count = (count / if six { 6 } else { 3 }) as f64;
-        let Some(most) = sizes.most.filter(|most| count > 1.1 * most) else {
-            break;
+    }
+    if has_controls {
+        let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
+            .map(|(id, t)| (*id, vec![*t]))
+            .collect();
+        let scope = controls::Scope::Volume {
+            part: part.id,
+            surfaces,
         };
-        coarse = true;
-        min_size = (min_size * (count / most).max(1.3)).min(size);
-        s.set_number("Mesh.MeshSizeMin", min_size)?;
+        let finest = (settings.controls.iter().map(|c| c.size))
+            .filter(|x| *x > 0.0)
+            .fold(min_size, f64::min);
+        let least = if settings.min_size.is_some() {
+            min_size
+        } else {
+            finest
+        };
+        let mut fields =
+            controls::add_fields(s, &scope, &settings.controls, size, least, &mut notes)?;
+        if least < min_size {
+            // Gmsh has one smallest size for all. So that the bends do not get the size of a finer
+            // control, their sizes are given one by one here.
+            s.set_number("Mesh.MeshSizeFromCurvature", 0.0)?;
+            s.set_number("Mesh.MeshSizeMin", least)?;
+            for (dim, tag, h) in &sizes.wanted {
+                fields.push(controls::add_constant(
+                    s,
+                    *dim,
+                    *tag,
+                    h.max(min_size),
+                    size,
+                )?);
+            }
+        }
+        // The distance to a face is worked out from points on it, which are far apart on a long
+        // narrow one. So the face itself gets the size directly too.
+        for c in settings.controls.iter().filter(|c| c.size < size) {
+            let simplesim_core::MeshRegion::Target {
+                target: simplesim_core::Target::Faces { faces, .. },
+            } = &c.region
+            else {
+                continue;
+            };
+            for (_, t) in opened.faces.iter().filter(|(id, _)| faces.contains(id)) {
+                fields.push(controls::add_constant(s, 2, *t, c.size.max(least), size)?);
+            }
+        }
+        controls::set_background(s, &fields)?;
+        check_cancel(control)?;
         s.generate(1)?;
         s.generate(2)?;
     }
-    if coarse {
-        notes.push(COARSE_BENDS_NOTE.to_owned());
+    let elements = count(s)?;
+    if elements > 2.0 * MOST_ELEMENTS {
+        notes.push(large_mesh_note(elements as usize));
     }
     check_cancel(control)?;
     set_progress(control, 0.7);
 
     let (node_tags, coords) = s.nodes()?;
     let mut xyz: HashMap<usize, Point> = node_tags.into_iter().zip(coords).collect();
-    let per = if six { 6 } else { 3 };
     let mut raw: Vec<Vec<Vec<usize>>> = Vec::with_capacity(opened.faces.len());
     for (id, tag) in &opened.faces {
-        let nodes = s.element_nodes(TRIANGLE[usize::from(six)], *tag)?;
+        let nodes = s.element_nodes(element, *tag)?;
         if nodes.is_empty() {
             return Err(MeshError::Gmsh(format!("face {} got no elements", id.0)));
         }
@@ -490,7 +603,13 @@ fn mesh_opened(
         notes.push(note.to_owned());
     }
     let mut mesh = build(s, part, shell, &opened.faces, &raw, &lines, &xyz)?;
-    check_shape(&mesh, part, &mut notes)?;
+    // Where the limit made bends coarse, clearly more than the usual turn counts.
+    let turn = if coarse && curvature > 0 {
+        (1.8 * 360.0 / f64::from(curvature)).min(MOST_TURN)
+    } else {
+        MOST_TURN
+    };
+    check_shape(&mesh, part, turn, &mut notes)?;
     mesh.notes = notes;
     Ok(mesh)
 }
@@ -801,7 +920,12 @@ fn build(
 
 /// Refuses sheets that fold over themselves and adds the notes about elements that are too
 /// coarse for a curved sheet.
-fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<(), MeshError> {
+fn check_shape(
+    mesh: &FeMesh,
+    part: &Part,
+    most_turn: f64,
+    notes: &mut Vec<String>,
+) -> Result<(), MeshError> {
     let shells = &mesh.shells;
     let mut flat = false;
     let mut coarse = false;
@@ -832,7 +956,7 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
                 if tips.is_empty() && turn > 0.01 && radius < 0.999 * t {
                     face_tight = true;
                 }
-                face_coarse |= turn.to_degrees() > MOST_TURN && !at_tip;
+                face_coarse |= turn.to_degrees() > most_turn && !at_tip;
                 // The rise of an arc over its chord: L²/8R, with R = L / angle.
                 let rise = norm(sub(nodes[j], nodes[i])) * turn / 8.0;
                 flat |= shells.tri_mid.is_empty() && rise > MOST_RISE * t;
@@ -840,7 +964,12 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
         }
         // At the tip of a cone the inside always folds over, on a spot as large as the sheet is
         // thick. Along a bend it is a whole strip.
-        if folded > std::f64::consts::PI * t * t {
+        let spot = if tips.is_empty() {
+            0.0
+        } else {
+            std::f64::consts::PI * t * t
+        };
+        if folded > spot {
             return Err(MeshError::Input(format!(
                 "The sheet of face {} of part '{}' is thicker than the radius of its bend, so it \
                  would fold over itself. Type a smaller thickness, or keep the part a solid.",
@@ -860,7 +989,7 @@ fn check_shape(mesh: &FeMesh, part: &Part, notes: &mut Vec<String>) -> Result<()
     }
     if flat {
         notes.push(FLAT_ELEMENTS_NOTE.to_owned());
-    } else if coarse && !notes.iter().any(|n| n == COARSE_BENDS_NOTE) {
+    } else if coarse {
         notes.push(COARSE_BENDS_NOTE.to_owned());
     }
     Ok(())

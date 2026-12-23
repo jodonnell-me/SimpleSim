@@ -1013,6 +1013,13 @@ section wins.
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("up to 10 MPa more at the held
   end"). The full calculation can come in a later release.
+- **Inside corners of beam sections** (angle, channel, I, T, rectangular tube): the highest stress and the
+  factor of safety **include the corner peak under twist and shear**, for a normal rounding (as large as
+  the thinner wall). Bending stress does not change. A note says which rounding was used.
+- **Both warnings about stress that is higher than shown** (held warping, and any corner effect that is not
+  included) show **in Simple mode too when the missing stress is more than about 10 %** of the highest
+  stress shown; below that only in Advanced mode. This differs from the rule above that accuracy warnings
+  are for Advanced mode only.
 
 ### 5. Results
 - **Shell stress:** the plot opens with the **higher value of the two sides** at each point. A list

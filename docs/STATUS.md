@@ -65,15 +65,15 @@ GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11). No pull request before
 - #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
   `docs/DATA_MODEL.md` "Shells and beams". `migrate_v10_to_v11` is a placeholder for the 0.9.5 one.
   Studies with a shell or frame are refused (`assembly::not_run_yet`) until #363 to #366.
-- #363 being built (shells from faces and surface files, beams from lines, meshes).
-- #365 first part built (engine branch), in review: solver `section_values`, `Beam::general` (channel and
-  angle sections, hinges, forces along the beam). To do in the second part: the warning for held warping
-  with an estimated stress (owner decision 2026-12-23), a note about inside corners, points where all
-  beams are hinged (rule in the module comment of `beam`).
-- #364 first part built (engine branch), in review: solver `shell` (six and three nodes), not used by a
-  study yet. LE3 is within 0.1 % and LE5 within 2.8 % on the fine mesh (bands 1 % and 3 %). The mesher
-  (#363) must give the exact CAD normals and mid-edge nodes halfway along the arc: with averaged normals
-  the movement of thin tubes is far off. At most 90°/4 per six-node element on curved sheets.
+- #363 built (engine branch), in review: `simplesim_mesh` reads solids, surfaces and lines of a CAD file
+  (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames (`mesh_study`); `FeMesh.shells`
+  and `FeMesh.beams`.
+- #364 first part done (engine branch): solver `shell`. LE3 is within 0.1 % and LE5 within 2.8 % on the
+  fine mesh (bands 1 % and 3 %). At most 90°/4 per six-node element on curved sheets; thin cones need 8 or
+  more in 90°; three-node elements are not fit for thin curved sheets.
+- #365 first part done (engine branch): solver `section_values` (work values out once per section and
+  material: up to 0.15 s each), `Beam::general`, `held_warping_stress`, `inside_corner_factor`.
+- Being built: shells and beams in a study run (second parts of #364 and #365).
 - Plan for the solver: a shell or beam node gets a second "turning" node at the same point, whose three
   unknowns are its rotations. Ordering, constraints and assembly then stay as they are, with three
   unknowns per node, and studies of solids do not change. Checks that use positions or movements
@@ -115,6 +115,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
 | 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |
 | 2026-12-23 | Owner (0.9.6 question session): shells and beams both in 0.9.6; shells from picked faces and surface files, thickness measured and changeable; beams drawn or from CAD lines, basic sections with typed sizes; beams with shells and shells with solids, not beams with solids; warn below about 10 times, stop below about 3 times, both to be checked against solids; stress plot opens with the higher of both sides; shells start at high quality; bolts, adaptive meshing and design study work with shells. Details: docs/UI.md "0.9.6 — owner decisions 2026-12-23". |
 | 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |

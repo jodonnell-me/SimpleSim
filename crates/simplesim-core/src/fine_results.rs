@@ -5,10 +5,11 @@
 //! In memory only, never in the project file. Units: mm, N, MPa. `simplesim_solver` fills
 //! it in. "Full run" is the run of the whole part, "fine run" that of the fine model.
 
-use crate::adaptive::SharpCorner;
+use crate::adaptive::{SharpCorner, beside_text};
 use crate::fine_model::FineModel;
 use crate::ids::{FaceId, FixtureId, LoadId};
 use crate::run::Point;
+use crate::stress::{FosCriterion, MissingStrength};
 
 /// A side of the box of a fine model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -199,20 +200,39 @@ impl CutCheck {
         (self.faces.iter()).filter(|f| !model.cut_check_passes(f.difference))
     }
 
+    /// A measured `difference` (a fraction) in % for showing beside the limit of `model`: a
+    /// difference that fails never reads as within the limit, one that passes never as above it.
+    /// Every place that shows the difference uses this.
+    pub fn difference_text(difference: f64, model: &FineModel) -> String {
+        let limit = limit_percent(model);
+        let p = 100.0 * difference;
+        // The verdict decides the side, also where the change to % rounds across the limit.
+        let p = if model.cut_check_passes(difference) {
+            p.min(limit)
+        } else {
+            p.max(limit * (1.0 + 4.0 * f64::EPSILON))
+        };
+        beside_text(p, limit)
+    }
+
     /// The warning for a check that fails, with both possible causes; `None` when it passes.
     pub fn warning(&self, model: &FineModel) -> Option<String> {
         let worst = (self.failing(model)).max_by(|a, b| a.difference.total_cmp(&b.difference))?;
         Some(format!(
-            "The stress on the cut face at the {} of the area differs by {:.1} % between the full \
+            "The stress on the cut face at the {} of the area differs by {} % between the full \
              study and the fine model (limit {} %). The cut is too close to a detail, or the \
              mesh of the full study is too coarse there. Make the area larger, or give the full \
              study a finer mesh.",
             worst.side.words(),
-            100.0 * worst.difference,
-            // At most three decimals, without the zeros at the end.
-            (1e5 * model.cut_limit).round() / 1e3
+            Self::difference_text(worst.difference, model),
+            limit_percent(model)
         ))
     }
+}
+
+/// The limit of `model` in %, without the noise of the last digits (7, not 7.000000000000001).
+fn limit_percent(model: &FineModel) -> f64 {
+    (1e11 * model.cut_limit).round() / 1e9
 }
 
 /// Where a place is, seen from the cut.
@@ -246,18 +266,28 @@ impl Compared {
     }
 }
 
+/// The lowest factor of safety of both runs by one criterion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SafetyRow {
+    /// The criterion.
+    pub criterion: FosCriterion,
+    /// The values, as the plots work them out (`f64::INFINITY` where the stress does not count
+    /// towards failure), or why the material does not allow them.
+    pub values: Result<Compared, MissingStrength>,
+}
+
 /// The numbers of the comparison table: both runs, in the area of the fine model only.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AreaNumbers {
     /// The highest von Mises stress (MPa).
     pub highest_stress: Compared,
-    /// The lowest factor of safety against yield (yield strength / von Mises stress);
-    /// both `None` when the material has no yield strength or there is no stress.
-    pub lowest_factor_of_safety: Compared,
+    /// The lowest factor of safety by every criterion, in the order of [`FosCriterion::ALL`].
+    /// Each has its own places.
+    pub lowest_factor_of_safety: Vec<SafetyRow>,
     /// The largest displacement (mm).
     pub largest_displacement: Compared,
-    /// Where the fine run's highest stress (and so its lowest factor of safety) is, seen
-    /// from the cut.
+    /// Where the fine run's highest von Mises stress (and so its lowest factor of safety by
+    /// von Mises) is, seen from the cut.
     pub highest_stress_is: NearCut,
     /// The fine run's highest von Mises stress among the places that are
     /// [`NearCut::Away`]; `None` when there are none.
@@ -265,6 +295,11 @@ pub struct AreaNumbers {
 }
 
 impl AreaNumbers {
+    /// The lowest factors of safety by `criterion`, the one that the plots use.
+    pub fn safety_by(&self, criterion: FosCriterion) -> Option<&SafetyRow> {
+        (self.lowest_factor_of_safety.iter()).find(|r| r.criterion == criterion)
+    }
+
     /// A plain sentence when the fine run's highest stress is on or next to the cut.
     pub fn near_cut_note(&self) -> Option<String> {
         let place = match self.highest_stress_is {
@@ -358,6 +393,47 @@ mod tests {
         assert_eq!(check.warning(&model), None);
         assert!((check.of_highest(check.difference) - 0.064).abs() < 1e-12);
         assert_eq!(check.reference_note(), None);
+    }
+
+    /// The text and the verdict agree, however close to the limit.
+    #[test]
+    fn the_difference_reads_on_its_side_of_the_limit() {
+        let mut model = FineModel {
+            id: FineModelId(1),
+            name: "Fine model 1".into(),
+            area: FineBox::from_bounds([0.0; 3], [1.0; 3]),
+            mesh: FineMesh::default(),
+            cut_limit: 0.05,
+        };
+        for limit in [0.05, 0.07, 0.02, 0.125, 0.0496, 0.0500004] {
+            model.cut_limit = limit;
+            for by in [-1e-3, -1e-5, -1e-9, 0.0, 1e-9, 1e-5, 4e-4, 1e-3] {
+                let d = limit + by;
+                let text = CutCheck::difference_text(d, &model);
+                let read: f64 = text.parse().unwrap_or(f64::NAN);
+                assert_eq!(
+                    read > limit_percent(&model),
+                    !model.cut_check_passes(d),
+                    "{text} of {d} against {limit}"
+                );
+            }
+        }
+        model.cut_limit = 0.05;
+        assert_eq!(CutCheck::difference_text(0.050_04, &model), "5.004");
+        assert_eq!(CutCheck::difference_text(0.049_96, &model), "5.0");
+        let check = CutCheck {
+            difference: 0.050_04,
+            faces: vec![face(1, BoxSide::XLow, 0.050_04)],
+            highest_stress: 100.0,
+            reference_stress: 100.0,
+            sharp: None,
+            all_near_sharp: false,
+        };
+        let text = check.warning(&model).unwrap_or_default();
+        assert!(
+            text.contains("differs by 5.004 %") && text.contains("(limit 5 %)"),
+            "{text}"
+        );
     }
 
     #[test]

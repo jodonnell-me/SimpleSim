@@ -2,6 +2,14 @@
 
 All notable user-visible changes. Newest first.
 
+## v0.9.5 — fine models (in progress)
+- **Fine models, the engine (#353 to #356).** A fine model is a small area of a part with its own
+  fine mesh; it moves at its cut faces as the full study moved there, and a cut check warns when
+  the cut is too close to a detail. The calculation is there; there are no screens yet.
+- **Project files can hold fine models (#353).** File format 11: projects made with 0.9.4 and
+  earlier open as before, and their results stay valid. Projects saved by this version do not
+  open in 0.9.4.
+
 ## v0.9.4 — assemblies (2026-12-23)
 - **Project files can hold assemblies (#337).** Several parts in one 3D study, moved parts,
   joints, connectors and a material per part. Projects made with 0.9.3 and earlier open as

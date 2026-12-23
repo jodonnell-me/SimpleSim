@@ -4,7 +4,8 @@
 //! full run whose mesh is as fine in the area. Needs Gmsh; without it the tests are skipped
 //! unless `SIMPLESIM_REQUIRE_GMSH=1`.
 //!
-//! The boxes, the sizes and the places that are read were chosen before the first run.
+//! The boxes, the sizes and the places that are read were chosen before the first run, except
+//! the near cut and the full run of `a_cut_too_near_the_hole`.
 //!
 //! The "equally fine full run" is the coarse full run's settings plus one mesh control: a box
 //! the size of the fine model's area with the fine model's element size (growth 1.5), with 24
@@ -370,8 +371,10 @@ const PLATE: (f64, f64, f64, f64) = (20.0, 60.0, 5.0, 1.0);
 const PULL: f64 = 100.0;
 /// The cut 3 hole radii from the centre.
 const HOLE_AREA: Area = ([-1.0, -1.0, -1.0], [15.0, 15.0, 2.0]);
-/// The cut 1.3 hole radii from the centre.
-const NEAR_AREA: Area = ([-1.0, -1.0, -1.0], [6.5, 6.5, 2.0]);
+/// The cut 1.05 hole radii from the centre.
+const NEAR_AREA: Area = ([-1.0, -1.0, -1.0], [5.25, 5.25, 2.0]);
+/// The element size of the full run of the cut-too-near case (mm).
+const NEAR_FULL: f64 = 8.0;
 
 /// The highest stress at the hole of a strip of finite width in tension (MPa): the gross
 /// stress times `Ktn / (1 - d / W)`, `Ktn = 3.00 - 3.13 (d/W) + 3.66 (d/W)^2 - 1.53 (d/W)^3`.
@@ -425,15 +428,27 @@ fn plate_with_a_hole() {
     );
 }
 
-/// 4: a cut too near the hole fails the cut check; with the larger area of case 1 it passes and
-/// the stress is inside the band.
+/// 4: a cut too near the hole fails the cut check, and the fine model's stress is then more than
+/// 5 % wrong; with the larger area of case 1 and the same full run it passes and the stress is
+/// inside the band.
+///
+/// **The near cut and the full run of 8 mm were chosen after seeing results**, to get a failure
+/// with a clear margin (9.2 % against the limit of 5 %) on a fine model that is really wrong
+/// (-7.0 %). The first inputs (full run 5 mm, box up to 6.5), chosen before any run, failed at
+/// 5.07 % with a fine model that was right (+0.01 %): a known false alarm of the check.
+/// docs/BENCHMARKS.md, section 15, lists what was tried.
 #[test]
 fn a_cut_too_near_the_hole() {
     let Some(_g) = alone() else { return };
     println!("cut too near the hole");
     let at = stress_at([0.0, PLATE.2, 0.0], 0);
     let reference = finite_width_peak();
-    let [near, far] = [NEAR_AREA, HOLE_AREA].map(|area| plate().pair(area, 0.75));
+    let [near, far] = [NEAR_AREA, HOLE_AREA].map(|area| {
+        let mut w = plate();
+        w.full = sized(NEAR_FULL);
+        w.mesh(sized(NEAR_FULL));
+        w.pair(area, 0.75)
+    });
     for (name, p) in [("near", &near), ("larger", &far)] {
         println!(
             "  {name}: SX {:.3} ({:+.3} %), full run {:+.3} %, cut check {:.2} %, {}, {} nodes",
@@ -446,6 +461,7 @@ fn a_cut_too_near_the_hole() {
         );
     }
     assert!(!near.passes, "the cut check must fail");
+    assert!((at(&near.fine.results) / reference - 1.0).abs() > 0.05);
     assert!(far.passes, "the cut check must pass");
     assert!((at(&far.fine.results) / reference - 1.0).abs() < STRESS_BAND);
 }

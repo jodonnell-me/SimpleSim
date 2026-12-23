@@ -5,8 +5,9 @@
 mod common;
 
 use common::*;
-use simplesim_core::fine_results::{BoxSide, NearCut};
+use simplesim_core::fine_results::{AreaNumbers, BoxSide, Compared, NearCut};
 use simplesim_core::run::{FeMesh, Point, RunControl, TET_EDGES, von_mises};
+use simplesim_core::stress::{FosCriterion, Strengths};
 use simplesim_core::*;
 use simplesim_solver::{
     CoarseRun, CutDisplacements, CutFace, FaceInArea, FaceShare, FinePiece, FineRun, FullRun,
@@ -277,16 +278,16 @@ fn the_numbers_of_the_table_are_those_of_the_area() {
         let whole = fields(&coarse, move_x, |p| 2.0 * p[0]);
         let fine = fields(&piece.mesh, move_x, |p| 2.2 * p[0]);
         let full = full_run(&coarse, &whole);
-        let n = area_numbers(&full, &piece.get(), &fine, Some(250.0)).unwrap();
+        let n = area_numbers(&full, &piece.get(), &fine, &yield_only(250.0)).unwrap();
         let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} not {want}");
-        let row = |c: simplesim_core::fine_results::Compared| (c.full.unwrap(), c.fine.unwrap());
+        let row = |c: Compared| (c.full.unwrap(), c.fine.unwrap());
         let (a, b) = row(n.highest_stress);
         near(a.value, 70.0);
         near(b.value, 77.0);
         near(a.position[0], 35.0);
         near(b.position[0], 35.0);
         near(n.highest_stress.percent().unwrap(), 10.0);
-        let (a, b) = row(n.lowest_factor_of_safety);
+        let (a, b) = row(safety(&n, FosCriterion::VonMises));
         near(a.value, 250.0 / 70.0);
         near(b.value, 250.0 / 77.0);
         let (a, b) = row(n.largest_displacement);
@@ -297,10 +298,108 @@ fn the_numbers_of_the_table_are_those_of_the_area() {
         // The box is only 10 mm high, less than an element of the full run (mean edge
         // (3 + 2 √2 + √3) 10 / 6 = 12.6 mm), so nothing in it is away from the cut.
         assert_eq!(n.highest_stress_away_from_cut, None);
-        let none = area_numbers(&full, &piece.get(), &fine, None).unwrap();
-        assert_eq!(none.lowest_factor_of_safety.full, None);
-        assert_eq!(none.lowest_factor_of_safety.fine, None);
-        assert_eq!(none.lowest_factor_of_safety.percent(), None);
+        let none = area_numbers(&full, &piece.get(), &fine, &Strengths::default()).unwrap();
+        for c in FosCriterion::ALL {
+            let row = none.safety_by(c).unwrap();
+            assert_eq!(row.values, Err(c.check(&Strengths::default()).unwrap_err()));
+        }
+    }
+}
+
+fn yield_only(y: f64) -> Strengths {
+    Strengths {
+        yield_strength: Some(y),
+        ..Default::default()
+    }
+}
+
+fn safety(n: &AreaNumbers, c: FosCriterion) -> Compared {
+    n.safety_by(c).unwrap().values.clone().unwrap()
+}
+
+/// Each criterion has its lowest factor of safety where its own stress is worst. Both runs have
+/// a pull of 190 MPa at x < 20, a shear of 105 MPa (von Mises 181.9, Tresca 210) at x > 30 and
+/// little in between, and a push of 400 MPa at the top.
+#[test]
+fn each_criterion_has_its_own_lowest_factor_of_safety() {
+    let tensor = |p: Point| {
+        if p[2] > 19.0 {
+            [-400.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        } else if p[0] < 20.0 {
+            [190.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        } else if p[0] > 30.0 {
+            [0.0, 0.0, 0.0, 105.0, 0.0, 0.0]
+        } else {
+            [10.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        }
+    };
+    let coarse = box_mesh([60.0, 20.0, 20.0], [12, 4, 4], true, 0.0);
+    let mesh = moved(
+        box_mesh([30.0, 20.0, 20.0], [6, 4, 4], true, 0.0),
+        [10.0, 0.0, 0.0],
+    );
+    let sides = [(X0, BoxSide::XLow), (X1, BoxSide::XHigh)];
+    let piece = Piece::new(mesh, &sides);
+    let with = |mesh: &FeMesh| {
+        let mut f = fields(mesh, |_| [0.0; 3], |_| 0.0);
+        f.stress = mesh.nodes.iter().map(|p| tensor(*p)).collect();
+        f.von_mises = f.stress.iter().map(von_mises).collect();
+        f
+    };
+    let (whole, fine) = (with(&coarse), with(&piece.mesh));
+    // Without the push at the top, the pull has the highest von Mises stress of the two.
+    let below = |f: &mut SolvedFields, mesh: &FeMesh| {
+        for (s, p) in f.stress.iter_mut().zip(&mesh.nodes) {
+            if p[2] > 19.0 {
+                *s = [0.0; 6];
+            }
+        }
+        f.von_mises = f.stress.iter().map(von_mises).collect();
+    };
+    let (mut low_whole, mut low_fine) = (whole.clone(), fine.clone());
+    below(&mut low_whole, &coarse);
+    below(&mut low_fine, &piece.mesh);
+    let n = area_numbers(
+        &full_run(&coarse, &low_whole),
+        &piece.get(),
+        &low_fine,
+        &yield_only(250.0),
+    )
+    .unwrap();
+    for (c, worst, x) in [
+        (FosCriterion::VonMises, 190.0, (10.0, 20.0)),
+        (FosCriterion::Tresca, 210.0, (30.0, 40.0)),
+    ] {
+        let row = safety(&n, c);
+        for at in [row.full.unwrap(), row.fine.unwrap()] {
+            assert!((at.value - 250.0 / worst).abs() < 1e-9, "{c:?}: {at:?}");
+            let x_there = at.position[0];
+            assert!(x.0 <= x_there && x_there <= x.1, "{c:?}: {at:?}");
+        }
+    }
+    // The highest stress stays von Mises.
+    let highest = n.highest_stress.fine.unwrap().value;
+    assert!((highest - 190.0).abs() < 1e-9, "{highest}");
+
+    // Cast iron: only the tensile and the compressive strength.
+    let iron = Strengths {
+        yield_strength: None,
+        tensile_strength: Some(200.0),
+        compressive_strength: Some(600.0),
+    };
+    let n = area_numbers(&full_run(&coarse, &whole), &piece.get(), &fine, &iron).unwrap();
+    for c in [FosCriterion::VonMises, FosCriterion::Tresca] {
+        let why = n.safety_by(c).unwrap().values.clone().unwrap_err();
+        assert_eq!(why, c.check(&iron).unwrap_err());
+        assert!(why.to_string().contains("needs a yield strength"), "{why}");
+    }
+    // The pull: 190 / 200 (the shear, 105 / 200 + 105 / 600 = 0.7; the push, 400 / 600).
+    for c in [FosCriterion::MohrCoulomb, FosCriterion::MaxNormal] {
+        let row = safety(&n, c);
+        for at in [row.full.unwrap(), row.fine.unwrap()] {
+            assert!((at.value - 200.0 / 190.0).abs() < 1e-9, "{c:?}: {at:?}");
+            assert!(at.position[0] <= 20.0, "{c:?}: {at:?}");
+        }
     }
 }
 
@@ -327,7 +426,13 @@ fn material_that_touches_the_box_is_not_in_the_area() {
         },
     );
     let fine = fields(&piece.mesh, |_| [0.0; 3], |_| 10.0);
-    let n = area_numbers(&full_run(&coarse, &whole), &piece.get(), &fine, None).unwrap();
+    let n = area_numbers(
+        &full_run(&coarse, &whole),
+        &piece.get(),
+        &fine,
+        &Strengths::default(),
+    )
+    .unwrap();
     assert!((n.highest_stress.full.unwrap().value - 10.0).abs() < 1e-9);
 }
 
@@ -347,7 +452,13 @@ fn the_highest_stress_can_be_next_to_the_cut_or_away() {
         (30.0, NearCut::Away),
     ] {
         let fine = fields(&piece.mesh, |_| [0.0; 3], |p| 100.0 - (p[0] - at).abs());
-        let n = area_numbers(&full_run(&coarse, &whole), &piece.get(), &fine, None).unwrap();
+        let n = area_numbers(
+            &full_run(&coarse, &whole),
+            &piece.get(),
+            &fine,
+            &Strengths::default(),
+        )
+        .unwrap();
         assert_eq!(n.highest_stress_is, want);
         assert_eq!(n.near_cut_note().is_none(), want == NearCut::Away);
         let away = n.highest_stress_away_from_cut.unwrap();

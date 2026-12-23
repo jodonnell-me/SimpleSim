@@ -59,11 +59,12 @@ use crate::solve::{SolveError, SolvedFields, connectivity, dot3};
 use crate::submodel::{Reader, cut_face_nodes};
 use simplesim_core::fine_piece::{CutFace, FinePiece};
 use simplesim_core::fine_results::{
-    AreaNumbers, AtPlace, Compared, CutCheck, CutFaceCheck, NearCut,
+    AreaNumbers, AtPlace, Compared, CutCheck, CutFaceCheck, NearCut, SafetyRow,
 };
 use simplesim_core::run::{
     FeMesh, FreePartsUsed, Point, RunResults, TET_EDGES, bounds_of, von_mises,
 };
+use simplesim_core::stress::{FosCriterion, Strengths, principal_stresses};
 use simplesim_core::{FaceGroup, Fixture};
 use std::collections::HashMap;
 
@@ -230,7 +231,10 @@ fn check_stress(mesh: &FeMesh, stress: &[[f64; 6]]) -> Result<(), SolveError> {
 /// The full run is read at its own nodes in the piece and at every node of the fine mesh, with
 /// its own shape functions (so its value can be a little above the highest one at a node of
 /// its mesh). Nodes of the fine mesh that lie beyond the flat sides of the full run's mesh
-/// have no value there and are left to its own nodes. `yield_strength` in MPa.
+/// have no value there and are left to its own nodes.
+///
+/// The lowest factor of safety is searched over the same places for every criterion on its own
+/// ([`FosCriterion::factor_of_safety_from`] with `strengths`, as the plots).
 ///
 /// A place counts as next to the cut when the nearest node of a cut face is closer than the
 /// mean edge length of the full run's element there: the error that the full run's elements
@@ -239,7 +243,7 @@ pub fn area_numbers(
     full: &FullRun,
     piece: &FinePiece,
     fine: &SolvedFields,
-    yield_strength: Option<f64>,
+    strengths: &Strengths,
 ) -> Result<AreaNumbers, SolveError> {
     full.check()?;
     check_stress(piece.mesh, &fine.stress)?;
@@ -265,15 +269,20 @@ pub fn area_numbers(
             });
         }
     };
+    let mut safety_full = Lowest::default();
+    let mut safety_fine = Lowest::default();
     // The full run's element size at each fine node.
     let mut element_size: Vec<Option<f64>> = Vec::with_capacity(nodes.len());
     for (n, p) in nodes.iter().enumerate() {
         raise(&mut stress.fine, von_mises(&fine.stress[n]), *p, Some(n));
+        safety_fine.read(&fine.stress[n], fine.von_mises[n], strengths, *p, Some(n));
         raise(&mut moved.fine, length(&fine.displacement[n]), *p, Some(n));
         let found = reader.read(*p);
         if let Some(at) = &found {
-            let s = von_mises(&reader.value(at, full.stress));
+            let tensor = reader.value(at, full.stress);
+            let s = von_mises(&tensor);
             raise(&mut stress.full, s, *p, Some(n));
+            safety_full.read(&tensor, s, strengths, *p, Some(n));
             let u = length(&reader.value(at, full.displacement));
             raise(&mut moved.full, u, *p, Some(n));
         }
@@ -290,7 +299,9 @@ pub fn area_numbers(
         // On a side of the box a node can belong to material that only touches the box.
         let edge = 1e-6 * size;
         if within(p, edge) || (within(p, -edge) && own.read(*p).is_some()) {
-            raise(&mut stress.full, von_mises(&full.stress[n]), *p, None);
+            let s = von_mises(&full.stress[n]);
+            raise(&mut stress.full, s, *p, None);
+            safety_full.read(&full.stress[n], s, strengths, *p, None);
             raise(&mut moved.full, length(&full.displacement[n]), *p, None);
         }
     }
@@ -323,18 +334,17 @@ pub fn area_numbers(
     order.sort_by(|a, b| vm[*b].total_cmp(&vm[*a]));
     let away = order.into_iter().find(|&n| near(n) == NearCut::Away);
 
-    let safety = |at: Option<AtPlace>| {
-        let strength = yield_strength.filter(|y| *y > 0.0 && y.is_finite())?;
-        at.filter(|a| a.value > 0.0).map(|a| AtPlace {
-            value: strength / a.value,
-            ..a
+    let lowest_factor_of_safety = (FosCriterion::ALL.into_iter().enumerate())
+        .map(|(k, criterion)| SafetyRow {
+            criterion,
+            values: criterion.check(strengths).map(|()| Compared {
+                full: safety_full.0[k],
+                fine: safety_fine.0[k],
+            }),
         })
-    };
+        .collect();
     Ok(AreaNumbers {
-        lowest_factor_of_safety: Compared {
-            full: safety(stress.full),
-            fine: safety(stress.fine),
-        },
+        lowest_factor_of_safety,
         highest_stress: stress,
         largest_displacement: moved,
         highest_stress_is: highest.map_or(NearCut::Away, near),
@@ -346,7 +356,37 @@ pub fn area_numbers(
     })
 }
 
-fn mean_edge(mesh: &FeMesh, element: usize) -> f64 {
+/// The lowest factor of safety by each criterion of [`FosCriterion::ALL`] and its place; `None`
+/// for one that the material does not allow.
+#[derive(Default)]
+struct Lowest([Option<AtPlace>; FosCriterion::ALL.len()]);
+
+impl Lowest {
+    fn read(
+        &mut self,
+        stress: &[f64; 6],
+        von_mises: f64,
+        strengths: &Strengths,
+        position: Point,
+        node: Option<usize>,
+    ) {
+        let principal = principal_stresses(stress);
+        for (criterion, best) in FosCriterion::ALL.into_iter().zip(&mut self.0) {
+            let Ok(value) = criterion.factor_of_safety_from(principal, von_mises, strengths) else {
+                continue;
+            };
+            if best.is_none_or(|b| value < b.value) {
+                *best = Some(AtPlace {
+                    value,
+                    position,
+                    node,
+                });
+            }
+        }
+    }
+}
+
+pub(crate) fn mean_edge(mesh: &FeMesh, element: usize) -> f64 {
     let t = mesh.tets[element];
     let length = |[a, b]: &[usize; 2]| {
         let (a, b) = (mesh.nodes[t[*a]], mesh.nodes[t[*b]]);

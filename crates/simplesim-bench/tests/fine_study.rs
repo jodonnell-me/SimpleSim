@@ -18,6 +18,7 @@ use simplesim_core::placement::Placement;
 use simplesim_core::run::{
     FeMesh, Point, RunControl, RunResults, RunStep, Stage, study_inputs_hash,
 };
+use simplesim_core::stress::FosCriterion;
 use simplesim_core::*;
 use simplesim_mesh::{
     GmshMesher, LIMITED_NOTE, Solid, build_step, build_step_bodies, import_cad, read_bodies, split,
@@ -363,6 +364,18 @@ fn sound(w: &World, r: &FineModelResults) {
     assert!(res.mesh.notes.iter().all(|n| out.notes.contains(n)));
     let c = &out.cut_check;
     assert!(c.reference_stress <= c.highest_stress && c.reference_stress > 0.0);
+    // The lowest factors of safety are those of the plots of these results.
+    for criterion in FosCriterion::ALL {
+        let row = &out.numbers.safety_by(criterion).unwrap().values;
+        match res.factor_of_safety_by(criterion) {
+            Ok(all) => {
+                let lowest = all.into_iter().fold(f64::INFINITY, f64::min);
+                let fine = row.as_ref().unwrap().fine.unwrap();
+                assert_eq!(fine.value, lowest, "{criterion:?}");
+            }
+            Err(why) => assert_eq!(row.as_ref().unwrap_err(), &why),
+        }
+    }
 }
 
 fn has(notes: &[String], what: &str) -> bool {
@@ -808,6 +821,49 @@ fn notes_reach_the_user_once() {
     }
 }
 
+const NOT_FINER: &str = "is not clearly finer than the mesh of the full study";
+const DRAFT_MODEL: &str = "The fine model has a draft quality mesh";
+
+/// A note when the fine mesh is not clearly finer than the full run's where the area is, or is of draft
+/// quality; the sizes of the elements count, not the typed number.
+#[test]
+fn notes_on_the_mesh_of_the_fine_model() {
+    let Some(_g) = alone() else { return };
+    let mut w = cantilever(HIGH, 5.0);
+    let full = w.full();
+    let area = ([20.0, -1.0, -1.0], [60.0, 21.0, 21.0]);
+    for (element, size, finer, draft) in [
+        (HIGH, None, true, false),
+        (HIGH, Some(2.5), true, false),
+        (HIGH, Some(5.0), false, false),
+        (DRAFT, Some(2.5), true, true),
+        (DRAFT, Some(8.0), false, true),
+    ] {
+        let id = w.fine(area.0, area.1, size);
+        if element == DRAFT {
+            let (_, m) = w.p().fine_model(id).unwrap();
+            let (name, area, cut_limit) = (m.name.clone(), m.area, m.cut_limit);
+            let mesh = FineMesh {
+                element,
+                size: size.map_or(MeshSize::Auto, |size| MeshSize::Value { size }),
+            };
+            w.made(Command::UpdateFineModel {
+                id,
+                name,
+                area,
+                mesh,
+                cut_limit,
+            });
+        }
+        let r = w.go(id, &[&full]).result.unwrap();
+        sound(&w, &r);
+        assert_eq!(r.results.mesh.is_quadratic(), !draft);
+        let notes = &r.outcome.notes;
+        assert_eq!(has(notes, NOT_FINER), !finer, "{size:?}: {notes:?}");
+        assert_eq!(has(notes, DRAFT_MODEL), draft, "{notes:?}");
+    }
+}
+
 /// The fine model of an adaptive full study uses its last pass.
 #[test]
 fn an_adaptive_full_study() {
@@ -834,6 +890,8 @@ fn an_adaptive_full_study() {
     let r = out.result.unwrap();
     sound(&w, &r);
     assert!(r.results.adaptive.is_none());
+    // The adaptive run is as fine as the fine model where the stress is highest.
+    assert!(has(&r.outcome.notes, NOT_FINER), "{:?}", r.outcome.notes);
     let again = w.go(id, &[&full]);
     assert!(again.new_full.is_none());
     assert_eq!(again.result.unwrap().results.stress, r.results.stress);

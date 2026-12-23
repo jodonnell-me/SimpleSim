@@ -436,7 +436,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    full run**: the coarse full run plus one box mesh control as large as the area, with the
    fine model's element size (growth 1.5), 24 elements round a circle and the same smallest
    element size. Bands: **displacement 1 %, stress 3 %** for the fine model. The boxes, sizes
-   and places that are read were chosen before the first run.
+   and places that are read were chosen before the first run, **except the near cut and the full
+   run of the cut-too-near case** (see below).
 
    *Run them:* `SIMPLESIM_REQUIRE_GMSH=1 cargo test --release -p simplesim-bench --test
    fine_benchmarks -- --nocapture --test-threads 1` (prints every number below). The nightly
@@ -451,7 +452,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Cantilever, loaded end partly in the area | 100 x 20 x 20, fixed at x = 0, 500 N total force down on x = 100 | 40..101, −1..12, −1..21 | 10 / 4 | Stress: beam theory, 15. Movement: equally fine full run |
    | Cantilever, wall in the area | The same | −1..50, −1..21, −1..21 | 10 / 4 | Stress: beam theory, 26.25. Movement: equally fine full run |
    | Total force on a cut face | Bar 100 x 20 x 20 on three planes of rollers, 40 000 N pull | 70..101, −1..12, −1..12 | 10 / 4 | Hooke's law (exact): 100, 0.05 |
-   | Cut too near the hole | The plate | −1..6.5, −1..6.5, −1..2, then the plate's area | 5 / 0.75 | Cut check must fail, then pass |
+   | Cut too near the hole | The plate | −1..5.25, −1..5.25, −1..2, then the plate's area | **8** / 0.75 | Near: cut check fails **and** the stress is more than 5 % wrong. Larger: passes, within 3 % |
 
    *Results* (error against the reference; all inside the bands, all cut checks as asked):
 
@@ -466,8 +467,28 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Wall, SX at (30, 10, 20) | +0.45 % | −0.26 % | +0.11 % | 1.97 %, passes |
    | Wall, UZ at (30, 10, 10) | −0.98 % | −0.88 % | (reference) | |
    | Cut face force, SX and UX | 0.000 % | 0.000 % | 0.000 % | 0.00 %, passes |
-   | Cut too near, SX at the hole | −10.08 % | +0.01 % | | **5.07 %, fails** (limit 5 %) |
-   | The same, larger area | −10.08 % | +0.43 % | | 0.39 %, passes |
+   | Cut too near, SX at the hole | −8.65 % | **−7.04 %** | | **9.19 %, fails** (limit 5 %) |
+   | The same, larger area | −8.65 % | +0.40 % | | 0.43 %, passes |
+
+   *The inputs of the cut-too-near case were chosen after seeing results*, to get a failure
+   with a clear margin (1.8 times the limit, so that another computer's mesh does not turn it)
+   on a fine model that really is wrong. The first inputs, chosen before any run, were a full
+   run of 5 mm and the area −1..6.5: **the check failed at 5.07 % although the fine model was
+   right (+0.01 %). That is a known false alarm of the check.** What was tried (fine size 0.75;
+   the area is −1..edge in X and Y; SX at the hole; a full run of 10 mm gave the mesh of 8 mm):
+
+   | Edge | Full 5 mm: fine model, cut check | Full 8 mm: fine model, cut check |
+   |---|---|---|
+   | 6.5 | +0.01 %, 5.07 % fails | +0.32 %, 3.96 % passes |
+   | 6.0 | −0.42 %, 4.91 % passes | −0.02 %, 5.10 % fails |
+   | 5.75 | −0.95 %, 7.33 % fails | −0.77 %, 6.39 % fails |
+   | 5.5 | −2.13 %, 8.42 % fails | −2.21 %, 8.35 % fails |
+   | 5.4 | −3.31 %, 9.05 % fails | −3.45 %, 9.01 % fails |
+   | **5.25** | −7.46 %, 7.69 % fails | **−7.04 %, 9.19 % fails (used)** |
+
+   With a fine size of 1.0 the numbers at 5.25 and 5.4 are the same as with 0.75; with 0.5 they
+   are −6.5 % and 8.9 % (full 5), −6.5 % and 10.5 % (full 8) at 5.25, and −3.5 % and 9.6 %,
+   −3.7 % and 9.4 % at 5.4. The larger area passed in every run tried (0.39 to 0.43 %).
 
    *Size and time* (release build, one quiet cloud machine with 4 processors, three runs;
    "full + fine" is both runs together, mesh and solve):
@@ -503,11 +524,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    - A fine model is only as right as the movement of its cut faces. In the wall case its
      movement is off by 0.88 %, nearly the full run's 0.98 % and close to the 1 % band: a
      coarser full run would probably fail it, and a finer fine mesh would not cure that.
-   - The cut-too-near case is **marginal**: 5.07 % against a limit of 5 %, and the fine model it
-     flags has the right stress at the hole (+0.01 %). It shows that the check reacts to a near
-     cut, not that it finds a wrong result. Small changes of the size or box move it to either
-     side of the limit. The `cut_check` module notes of the solver have the measured misses and
-     false alarms.
+   - The cut-too-near case shows one clear failure, chosen for its margin; it says nothing
+     about how often the check is right. The `cut_check` module notes of the solver have the
+     measured misses and false alarms.
    - Every full run here is Tet10 and fairly regular. No draft full run, no free-form faces, no
      curved cut, no sharp corner, no orthotropic material, no gravity, no inertia relief and
      no adaptive full run is measured here (several are tested in `tests/fine_study.rs`).

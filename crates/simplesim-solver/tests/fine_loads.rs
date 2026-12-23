@@ -1026,6 +1026,14 @@ fn a_study_of_a_project() {
         close(full.displacement[nearest(&full.mesh, *p)], *u, 1e-12);
     }
 
+    // A draft run may not drive a fine model.
+    let draft = run_study(s.project(), study, |_, _, _| Ok(block(false)), &control).unwrap();
+    let out = run_fine_model(s.project(), study, &draft, &piece.get(), &control);
+    let Err(RunError::Solve(e)) = out else {
+        panic!("{out:?}");
+    };
+    assert!(refusal::<()>(Err(e)).contains("draft quality"));
+
     s.apply(Command::AddLoad {
         study,
         name: "Weight".into(),

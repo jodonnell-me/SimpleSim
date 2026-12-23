@@ -7,6 +7,7 @@
 
 use crate::cut_check::{FullRun, area_numbers, cut_check};
 use crate::fine_loads::loads_in_area;
+use crate::fine_notes::mesh_notes;
 use crate::solve::{SolveError, SolveInput, check_cancel};
 use crate::study::{RunError, resolve_spin_axes};
 use crate::submodel::{CoarseRun, SubmodelFields, cut_face_nodes, solve_submodel};
@@ -14,6 +15,7 @@ use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::fine_piece::FinePiece;
 use simplesim_core::fine_results::{AtPlace, FineOutcome};
 use simplesim_core::run::{RunControl, RunResults, study_inputs_hash};
+use simplesim_core::stress::Strengths;
 use simplesim_core::{Fixture, Load, Project, StudyId, fine_model};
 
 /// What a run of a fine model gives.
@@ -35,6 +37,9 @@ pub struct FineRun {
 /// Solves a fine model. `study` is the input of the **full run**: its mesh, all the study's
 /// fixtures and loads, the CAD faces of the whole part (see [`loads_in_area`]); `full` is what
 /// it gave.
+///
+/// For meshes made by hand, as tests make them. **Front ends must not call this**: they call
+/// `run_fine_study`, which keeps the rules of when a full run may drive a fine model.
 pub fn solve_fine_model(
     study: &SolveInput,
     full: &FullRun,
@@ -63,8 +68,10 @@ pub fn solve_fine_model(
     let held = (study.fixtures, study.face_groups);
     let cut_check = cut_check(full, piece, held, &solved.fields.stress)?;
     check_cancel(control)?;
-    let numbers = area_numbers(full, piece, &solved.fields, study.material.yield_strength)?;
+    let strengths = Strengths::of(study.material);
+    let numbers = area_numbers(full, piece, &solved.fields, &strengths)?;
     let mut notes = setup.notes;
+    notes.extend(mesh_notes(full.mesh, piece.mesh, &solved.fields.von_mises));
     notes.extend(numbers.near_cut_note());
     notes.extend(cut_check.reference_note());
     // As in a run of a study: without it the results are still good.
@@ -92,7 +99,9 @@ pub fn solve_fine_model(
 }
 
 /// [`solve_fine_model`] for a study of a project. `full` must be the results of the study as
-/// it is now: out-of-date results are refused.
+/// it is now: out-of-date results are refused, and so are those of a draft (Tet4) run, which
+/// may not drive a fine model (owner decision 2026-12-23). `run_fine_study` is the one entry
+/// point of the front ends; it makes the high-quality run that such a study needs.
 pub fn run_fine_model(
     project: &Project,
     study: StudyId,
@@ -109,6 +118,13 @@ pub fn run_fine_model(
     {
         return Err(refuse(format!(
             "The results of study '{}' are out of date. Run it again before its fine model.",
+            s.name
+        )));
+    }
+    if !full.mesh.is_quadratic() {
+        return Err(refuse(format!(
+            "The results of study '{}' are of draft quality, which is not exact enough to drive \
+             a fine model. Run the study at high quality first.",
             s.name
         )));
     }

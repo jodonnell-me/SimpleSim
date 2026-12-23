@@ -1825,8 +1825,9 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
     let shells = (s.parts().into_iter())
         .filter_map(|id| Some((id, shell_inputs(p.part(id)?)?)))
         .collect();
+    let joined: Vec<&Target> = s.active_joints().flat_map(|j| [&j.a, &j.b]).collect();
     let frames = (s.frames().iter())
-        .filter_map(|id| Some((*id, frame_shape(p, p.frame(*id)?))))
+        .filter_map(|id| Some((*id, frame_shape(p, p.frame(*id)?, &joined))))
         .collect();
     let sheet_gaps = (s.active_joints())
         .filter(|j| !j.by_hand && !j.is_faces_of_two_parts())
@@ -1916,10 +1917,11 @@ fn shell_inputs(part: &Part) -> Option<ShellInputs> {
     Some(out)
 }
 
-/// What a frame is, without names and without the lines it came from.
+/// What a frame is, without names, without the lines it came from and without the points
+/// that nothing uses.
 #[derive(Serialize)]
 struct FrameShape<'a> {
-    points: &'a [crate::beams::BeamPoint],
+    points: Vec<&'a crate::beams::BeamPoint>,
     beams: Vec<BeamInputs>,
 }
 
@@ -1932,7 +1934,16 @@ struct BeamInputs {
     hinges: (bool, bool),
 }
 
-fn frame_shape<'a>(p: &Project, f: &'a crate::beams::BeamFrame) -> FrameShape<'a> {
+/// `on`: the targets whose points count as used, besides the ends of the beams.
+fn frame_shape<'a>(p: &Project, f: &'a crate::beams::BeamFrame, on: &[&Target]) -> FrameShape<'a> {
+    let mut used: BTreeSet<BeamPointId> = f.beams.iter().flat_map(|b| [b.a, b.b]).collect();
+    for t in on {
+        if let Target::BeamPoints { frame, points } = t
+            && *frame == f.id
+        {
+            used.extend(points);
+        }
+    }
     let beam = |b: &crate::beams::Beam| BeamInputs {
         id: b.id,
         ends: (b.a, b.b),
@@ -1941,7 +1952,7 @@ fn frame_shape<'a>(p: &Project, f: &'a crate::beams::BeamFrame) -> FrameShape<'a
         hinges: (b.hinge_a, b.hinge_b),
     };
     FrameShape {
-        points: &f.points,
+        points: f.points.iter().filter(|x| used.contains(&x.id)).collect(),
         beams: f.beams.iter().map(beam).collect(),
     }
 }
@@ -2036,12 +2047,22 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
         (kind, on, pick_numbers(t))
     };
     let cell = p.material_cell(s.material_cell);
+    let fixtures = (p.fixture_cell(s.fixture_cell).into_iter())
+        .flat_map(|c| &c.fixtures)
+        .filter(|f| !f.suppressed)
+        .map(|f| &f.target);
+    let loads = (p.load_cell(s.load_cell).into_iter())
+        .flat_map(|c| &c.loads)
+        .filter(|l| !l.suppressed)
+        .map(|l| &l.target);
+    let joined = (s.active_joints().filter(|j| j.holds())).flat_map(|j| [&j.a, &j.b]);
+    let used: Vec<&Target> = fixtures.chain(loads).chain(joined).collect();
     let frames = (s.frames().iter())
         .filter_map(|id| p.frame(*id))
         .map(|f| {
             let material = (p.frame_material(s, f.id))
                 .and_then(|m| material_text(m, cell.map(|c| &c.orientation)));
-            (f.id, frame_shape(p, f), material)
+            (f.id, frame_shape(p, f, &used), material)
         })
         .collect();
     let mut on = Vec::new();

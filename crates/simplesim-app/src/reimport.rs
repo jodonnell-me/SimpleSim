@@ -188,7 +188,7 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
     app.parts
         .insert_ready(app.doc.project(), part, Arc::new(read.display));
     app.setup.idle_selection.clear();
-    app.status_note = outcome.description;
+    app.status_note = outcome.text();
     Ok(())
 }
 

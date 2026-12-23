@@ -984,6 +984,9 @@ pub(crate) fn parse_command(args: &Value) -> Result<Command, String> {
                 .into(),
         );
     }
+    if let Some(why) = command.refused_from_json() {
+        return Err(why);
+    }
     Ok(command)
 }
 
@@ -995,9 +998,15 @@ fn apply_command(state: &mut State, args: &Value) -> ToolResult {
 /// Applies one command and shapes the reply.
 fn applied(state: &mut State, command: Command) -> ToolResult {
     let outcome = state.session.apply(command).map_err(command_error)?;
+    let mut text = format!("Done: {}.", outcome.description);
+    for note in &outcome.notes {
+        text.push(' ');
+        text.push_str(note);
+    }
     Ok((
-        format!("Done: {}.", outcome.description),
-        json!({"description": outcome.description, "created": outcome.created}),
+        text,
+        json!({"description": outcome.description, "created": outcome.created,
+            "notes": outcome.notes}),
     ))
 }
 

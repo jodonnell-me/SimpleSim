@@ -1094,3 +1094,39 @@ fn a_split_waits_for_apply_and_a_stale_one_is_refused() {
     assert!(why.contains("split lines changed"), "{why}");
     assert_eq!(host.session.project().parts[0].split_lines.len(), 1);
 }
+
+#[test]
+fn a_suggestion_says_what_else_it_changes_before_and_after_apply() {
+    let mut p = project();
+    let mut s = Session::new(p.clone());
+    let study = study_a(&p);
+    s.apply(Command::AddLoad {
+        study,
+        name: "Push".into(),
+        target: simplesim_core::Target::Faces {
+            part: PartId(1),
+            faces: vec![FaceId(1), FaceId(2)],
+        },
+        kind: simplesim_core::LoadKind::Pressure { value: 1.0.into() },
+    })
+    .unwrap();
+    p = s.project().clone();
+    let mut host = MemoryHost::new(p);
+    let mut session = connected(&mut host, "claude-code");
+    let command =
+        json!({"command": "set_part_shell", "part": 1, "faces": [{"face": 1, "typed": 2}]});
+    let args = json!({"command": command, "reason": "A thin plate"});
+    let (bad, body, _) = call_tool(&mut session, &mut host, "apply_command", args);
+    assert!(!bad, "{body}");
+    let line = "Load 'Push' loses 1 of its 2 faces, which are not in the shell.";
+    assert!(body["message"].as_str().unwrap().contains(line), "{body}");
+    assert_eq!(body["data"]["notes"], json!([line]));
+    let (_, list) = super::list_suggestions(&mut host);
+    assert!(list.to_string().contains(line), "{list}");
+    let id = host.assistant().pending()[0].id;
+    let applied = host.assistant.apply(id, &mut s).unwrap();
+    let simplesim_core::Applied::Changed { description } = applied else {
+        panic!("{applied:?}");
+    };
+    assert!(description.contains(line), "{description}");
+}

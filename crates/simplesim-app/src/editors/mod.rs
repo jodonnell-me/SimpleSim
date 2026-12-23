@@ -986,19 +986,21 @@ fn apply_commands(
         1 => {
             let command = commands.remove(0);
             let outcome = app.doc.apply(command).map_err(|e| e.to_string())?;
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             Ok(())
         }
         _ => {
-            app.doc
+            let notes = app
+                .doc
                 .apply_group(description, |group| {
+                    let mut notes = Vec::new();
                     for command in commands {
-                        group.apply(command)?;
+                        notes.extend(group.apply(command)?.notes);
                     }
-                    Ok(())
+                    Ok(notes)
                 })
                 .map_err(|e| e.to_string())?;
-            app.status_note = description.to_owned();
+            app.status_note = simplesim_core::command::with_notes(description, &notes);
             Ok(())
         }
     }
@@ -1209,7 +1211,7 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
 /// Applies a command from a menu, reporting the result in the status line or as a message.
 pub(crate) fn apply_and_report(app: &mut SimpleSimApp, command: Command) {
     match app.doc.apply(command) {
-        Ok(outcome) => app.status_note = outcome.description,
+        Ok(outcome) => app.status_note = outcome.text(),
         Err(e) => app.error = Some(e.to_string()),
     }
 }

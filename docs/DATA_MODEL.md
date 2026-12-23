@@ -290,13 +290,14 @@ Beam      { id, a, b (points), section?, direction?, hinge_a, hinge_b, line? }
 - **A changed CAD file** (`ReplaceFrameFile`, `beams::plan`): lines are found again by the rules for
   edges. Their beams keep section, direction and hinges, and their numbers when there are as many
   as before; when not, a load on all beams of the line stays on all of them, and one on some of
-  them "needs beams". Beams of a line that is gone are removed, new lines become beams without a
+  them "needs beams" and a hinge inside the line is gone (the report names it). Beams of a line that is gone are removed, new lines become beams without a
   section, and lines whose beams were deleted or redrawn stay out. Drawn beams stay.
 
 **Studies.** `Study.assembly.frames` holds the frames beside the parts, or alone
 (`Study::items()` gives both). The study's material applies to a frame unless
 `MaterialCell.own_frames` has its own (`Project::frame_material`). Copies and links of the geometry
-take the frames along.
+take the frames along. The inputs fingerprint has the points that a beam, a load, a fixture or a
+joint uses, not the others, and `draft_shells` only in a study with a shell.
 
 **What loads and fixtures can be on.** Besides faces (as for solids):
 
@@ -689,6 +690,15 @@ Every change is a **Command** (e.g. `AddFixture`, `SetMaterial`, `LinkCell`) run
 session. The GUI, MCP and command line all use the same commands. Unlimited undo/redo,
 including AI changes. In the app, AI changes arrive as **pending** commands that the user
 applies or rejects. Commands are serializable so they can be logged and tested.
+
+`Outcome::notes` says in plain sentences what else a command changed that the user made, for
+example a load that lost some of its faces, or beams that no longer follow their CAD file. Every
+front end shows them with the result (the app's status line and suggestion card, the CLI's `Note:`
+lines, `notes` in MCP). The commands of version 12 fill it; older ones have a plan to show
+beforehand instead.
+
+A command that brings in a CAD file cannot come from JSON, because the contents of the file are not
+in it (`Command::refused_from_json`, asked by MCP and the CLI).
 
 Undo uses snapshots of the project (cheap: faces and STEP bytes are `Arc`-shared). Commands
 carry no new ids; ids are allocated on apply and returned in `Outcome::created`. One user

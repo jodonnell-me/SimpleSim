@@ -2037,3 +2037,315 @@ fn a_design_study_of_a_shell_and_a_frame_is_possible() {
         values: DesignValues::List { values: vec![2.0] },
     });
 }
+
+// ---------------------------------------------------------------- after the review of #362
+
+impl World {
+    fn rename(&mut self, id: u64, name: &str) {
+        self.ok(Command::Rename {
+            id,
+            name: name.into(),
+        });
+    }
+
+    /// The names of the study's automatic joint and of one made by hand, made the same.
+    fn same_names(&mut self) -> (JointId, JointId) {
+        let joints = &self.st().assembly.joints;
+        let id = |by_hand| joints.iter().find(|j| j.by_hand == by_hand).unwrap().id;
+        let (found, own) = (id(false), id(true));
+        self.rename(own.0, "Same");
+        self.rename(found.0, "Same");
+        (found, own)
+    }
+
+    fn joint_by_id(&self, id: JointId) -> &Joint {
+        self.st().joint(id).unwrap()
+    }
+}
+
+fn delete_beams(frame: FrameId, list: &[u32], corners: &[u32]) -> Command {
+    Command::DeleteBeams {
+        frame,
+        beams: list.iter().map(|b| BeamId(*b)).collect(),
+        points: corners.iter().map(|x| BeamPointId(*x)).collect(),
+    }
+}
+
+#[test]
+fn a_joint_made_by_hand_keeps_its_beams_whatever_it_is_called() {
+    let mut w = world();
+    let frame = w.rack();
+    w.bracket_shell();
+    w.ok(w.add_joint(points(frame, &[4]), on(w.a, &[TOP]), JointKind::Bonded));
+    w.ok(w.found(
+        vec![],
+        vec![sheet_joint(points(frame, &[1]), on(w.a, &[TOP]))],
+    ));
+    let (_, own) = w.same_names();
+    assert_eq!(
+        w.no(delete_beams(frame, &[3], &[4])),
+        "Point 4 of frame 'Rack' is used by joint 'Same'. Remove that use first."
+    );
+    assert_eq!(w.joint_by_id(own).a, points(frame, &[4]));
+}
+
+#[test]
+fn a_joint_made_by_hand_that_loses_picks_is_named_whatever_it_is_called() {
+    // Faces that leave the shell.
+    let mut w = world();
+    w.both_shells();
+    w.ok(w.add_joint(on(w.a, &[WALL]), on(w.a, &[TOP]), JointKind::Bonded));
+    w.ok(w.found(
+        vec![],
+        vec![sheet_joint(edges(w.a, &[FOLD]), on(w.b, &[TOP]))],
+    ));
+    w.same_names();
+    let faces = [measured(TOP, 2.0)];
+    let own_edges = [PartEdgeId(RING), PartEdgeId(FOLD)];
+    let plan = shell::plan(w.p(), w.a, &faces, &own_edges).unwrap();
+    assert_eq!(
+        plan,
+        [
+            "Joint 'Same' is on faces that are not in the shell. It is kept and marked \"needs \
+             faces\": pick its faces again or delete it."
+        ]
+    );
+
+    // Beams that a new CAD file does not have.
+    let mut w = world();
+    let frame = w.wire();
+    w.bracket_shell();
+    w.ok(w.add_joint(beams(frame, &[1]), on(w.a, &[TOP]), JointKind::Bonded));
+    w.ok(w.found(
+        vec![],
+        vec![sheet_joint(points(frame, &[5]), on(w.a, &[TOP]))],
+    ));
+    w.same_names();
+    let mut fewer = wire(2, 0.0);
+    fewer.step = StepFile::new("wire.step", b"fewer".to_vec());
+    fewer.lines.remove(0);
+    fewer.beams.remove(0);
+    let report = beams::plan(w.p(), frame, &fewer).unwrap();
+    assert_eq!(
+        report.items,
+        [
+            "Joint 'Same' lost all its beams. It is kept and marked \"needs beams\": pick its \
+             beams again or delete it."
+        ]
+    );
+}
+
+#[test]
+fn what_no_result_depends_on_is_not_in_the_fingerprint() {
+    let mut w = world();
+    let frame = w.rack();
+    w.bracket_shell();
+    let before = (w.hash(), joints_key(w.p(), w.study));
+    w.done();
+    // A point that nothing uses.
+    w.ok(Command::AddBeams {
+        frame,
+        points: vec![point(9, 0.0, 0.0, 900.0)],
+        beams: vec![],
+    });
+    assert_eq!((w.hash(), joints_key(w.p(), w.study)), before);
+    w.ok(Command::MoveBeamPoints {
+        frame,
+        points: vec![point(9, 0.0, 0.0, 950.0)],
+    });
+    assert_eq!(w.hash(), before.0);
+    assert!(!w.needs_run(), "the results still hold");
+    // Used by a load, a joint or a beam it is an input.
+    let load = w.ok(w.load("Air", points(frame, &[9]), force(1.0)));
+    let with_load = w.hash();
+    let up = |z| Command::MoveBeamPoints {
+        frame,
+        points: vec![point(9, 0.0, 0.0, z)],
+    };
+    w.done();
+    w.ok(up(960.0));
+    assert_ne!(w.hash(), with_load);
+    assert!(w.needs_run());
+    w.ok(Command::Delete {
+        id: load.created[0],
+    });
+    assert_eq!(w.hash(), before.0);
+    let joint = w.ok(w.add_joint(points(frame, &[9]), on(w.a, &[TOP]), JointKind::Bonded));
+    let (with_joint, key) = (w.hash(), joints_key(w.p(), w.study));
+    w.ok(up(970.0));
+    assert_ne!(w.hash(), with_joint);
+    assert_ne!(joints_key(w.p(), w.study), key);
+    w.ok(Command::Delete {
+        id: joint.created[0],
+    });
+    assert_eq!(w.hash(), before.0);
+    w.ok(delete_beams(frame, &[], &[9]));
+    assert_eq!(w.hash(), before.0);
+
+    // Draft elements for shells in a study that has none.
+    let mut w = world();
+    let before = w.hash();
+    let settings = MeshSettings {
+        draft_shells: true,
+        ..MeshSettings::default()
+    };
+    w.ok(Command::SetMeshSettings {
+        study: w.study,
+        settings,
+    });
+    assert_eq!(w.hash(), before);
+    w.rack();
+    let with_frame = w.hash();
+    let settings = MeshSettings::default();
+    w.ok(Command::SetMeshSettings {
+        study: w.study,
+        settings,
+    });
+    assert_eq!(w.hash(), with_frame);
+}
+
+#[test]
+fn a_hinge_inside_a_line_that_is_cut_differently_is_named() {
+    let mut w = world();
+    let frame = w.wire();
+    // At the start of the curve and between its two beams.
+    let hinged = |id, a, b, hinge_b, tube| Beam {
+        section: Some(tube),
+        hinge_a: true,
+        hinge_b,
+        ..beam(id, a, b)
+    };
+    w.ok(Command::UpdateBeams {
+        frame,
+        beams: vec![
+            hinged(2, 2, 3, true, w.tube),
+            hinged(3, 3, 4, false, w.tube),
+        ],
+    });
+    let new = wire(3, 0.0);
+    let report = beams::plan(w.p(), frame, &new).unwrap();
+    assert_eq!(
+        report.lines(),
+        [
+            "3 of 3 lines found in the new file, which has 3 lines.",
+            "The hinge of beam 2 at point 3 is gone, because its line is now cut into another \
+             number of beams. Set it again where it must be.",
+            "The hinge of beam 3 at point 3 is gone, because its line is now cut into another \
+             number of beams. Set it again where it must be.",
+        ]
+    );
+    // The same number of beams keeps them all.
+    let report = beams::plan(w.p(), frame, &wire(2, 3.0)).unwrap();
+    assert_eq!(report.lines().len(), 1);
+    w.ok(Command::ReplaceFrameFile { frame, file: new });
+    let f = w.p().frame(frame).unwrap();
+    let ends: Vec<(bool, bool)> = (f.beams_of_line(PartEdgeId(2)).iter())
+        .map(|b| (b.hinge_a, b.hinge_b))
+        .collect();
+    assert_eq!(ends, [(true, false), (false, false), (false, false)]);
+}
+
+#[test]
+fn a_command_says_what_else_it_changed() {
+    let mut w = world();
+    let none: [String; 0] = [];
+    w.ok(w.load("Both", on(w.a, &[TOP, SIDE]), force(5.0)));
+    let faces = vec![measured(TOP, 2.0), measured(WALL, 2.0)];
+    let out = w.ok(World::shell(w.a, faces, &[RING, FOLD]));
+    let line = "Load 'Both' loses 1 of its 2 faces, which are not in the shell.";
+    assert_eq!(out.notes, [line]);
+    assert_eq!(
+        out.text(),
+        format!("Set the shell of part 'Bracket'. {line}")
+    );
+    // Back to a solid: an automatic joint of the shell goes, named if the user changed it.
+    let fold = sheet_joint(edges(w.a, &[FOLD]), on(w.a, &[TOP]));
+    let id = w.ok(w.found(vec![], vec![fold])).created[0];
+    let solid = Command::SetPartSolid { part: w.a };
+    assert_eq!(w.ok(solid.clone()).notes, none);
+    w.s.undo().unwrap();
+    w.rename(id, "Fold");
+    assert_eq!(
+        w.ok(solid).notes,
+        ["Joint 'Fold' only works on a shell, so it is deleted, with what you changed on it."]
+    );
+    w.s.undo().unwrap();
+
+    let frame = w.wire();
+    let one = "Beam 4 of frame 'Wire' no longer follows its line in the CAD file: it stays as \
+               it is when the file is replaced.";
+    let moved = Command::MoveBeamPoints {
+        frame,
+        points: vec![point(5, 250.0, 300.0, 0.0)],
+    };
+    assert_eq!(w.ok(moved.clone()).notes, [one]);
+    assert_eq!(w.ok(moved).notes, none, "it is a drawn beam already");
+    w.s.undo().unwrap();
+    w.s.undo().unwrap();
+    let two = "Beams 2 and 3 of frame 'Wire' no longer follow their line in the CAD file: they \
+               stay as they are when the file is replaced.";
+    let turned = Command::UpdateBeams {
+        frame,
+        beams: vec![beam(2, 3, 2)],
+    };
+    assert_eq!(w.ok(turned).notes, [two]);
+    w.s.undo().unwrap();
+    // One beam of the curve goes, the other one is cut loose; with both there is nothing.
+    let out = w.ok(delete_beams(frame, &[3], &[]));
+    assert_eq!(
+        out.notes,
+        [two.replace("Beams 2 and 3", "Beam 2")
+            .replace("no longer follow their", "no longer follows its")
+            .replace("they stay as they are", "it stays as it is")]
+    );
+    w.s.undo().unwrap();
+    assert_eq!(w.ok(delete_beams(frame, &[2, 3], &[])).notes, none);
+    w.s.undo().unwrap();
+    // An automatic joint that the user renamed says that it loses a point.
+    let ends = sheet_joint(points(frame, &[1, 5]), on(w.a, &[TOP]));
+    let c = w.found(vec![], vec![ends]);
+    let created = w.ok(c).created;
+    let id = *created.last().unwrap();
+    w.rename(id, "Feet");
+    let out = w.ok(delete_beams(frame, &[4], &[5]));
+    assert_eq!(out.notes, ["Joint 'Feet' lost what is deleted."]);
+    w.s.undo().unwrap();
+    // A replaced file gives its whole report.
+    let new = wire(3, 0.0);
+    let report = beams::plan(w.p(), frame, &new).unwrap();
+    let out = w.ok(Command::ReplaceFrameFile { frame, file: new });
+    assert_eq!(out.notes, report.lines());
+}
+
+#[test]
+fn commands_with_a_cad_file_are_refused_from_json() {
+    let new = wire(2, 0.0);
+    let source = FrameSource {
+        step: new.step.clone(),
+        lines: Arc::new(new.lines.clone()),
+    };
+    let frame = |source| Command::AddFrame {
+        name: "F".into(),
+        points: vec![],
+        beams: vec![],
+        source,
+        studies: vec![],
+    };
+    let surface = Command::AddSurfacePart {
+        name: "S".into(),
+        step: step("s"),
+        faces: vec![],
+        edges: vec![],
+        studies: vec![],
+    };
+    let replace = Command::ReplaceFrameFile {
+        frame: FrameId(1),
+        file: new,
+    };
+    for c in [surface, replace, frame(Some(source))] {
+        // The JSON names the checksum of the file wherever the command holds one.
+        assert!(serde_json::to_string(&c).unwrap().contains("sha256"));
+        assert!(c.refused_from_json().unwrap().contains("JSON"), "{c:?}");
+    }
+    assert_eq!(frame(None).refused_from_json(), None);
+}

@@ -137,9 +137,17 @@ impl SimpleSimApp {
             .iter()
             .map(|s| s.id)
             .collect();
+        let mut notes = Vec::new();
         let results: Vec<_> = ids
             .into_iter()
-            .map(|id| (id, self.apply_suggestion(id)))
+            .map(|id| {
+                let own = self.agent.assistant.get(id).map(|s| s.notes.clone());
+                let result = self.apply_suggestion(id);
+                if result.is_ok() {
+                    notes.extend(own.unwrap_or_default());
+                }
+                (id, result)
+            })
             .collect();
         let failed = results.iter().filter(|(_, r)| r.is_err()).count();
         if results.len() > 1 {
@@ -152,6 +160,7 @@ impl SimpleSimApp {
                     results.len()
                 )
             };
+            self.status_note = simplesim_core::command::with_notes(&self.status_note, &notes);
         }
         results
     }

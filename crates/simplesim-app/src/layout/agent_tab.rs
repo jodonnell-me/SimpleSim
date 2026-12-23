@@ -350,6 +350,9 @@ fn suggestions(app: &SimpleSimApp, ui: &mut Ui, dark: bool, actions: &mut Vec<Ta
                     format!("Claude: \"{}\"", glyphs(&s.reason))
                 };
                 ui.add(egui::Label::new(RichText::new(reason).weak()).wrap());
+                for note in &s.notes {
+                    ui.add(egui::Label::new(glyphs(note)).wrap());
+                }
                 ui.horizontal(|ui| {
                     let apply = egui::Button::new("Apply").fill(apply_fill(dark));
                     if ui.add(apply).clicked() {

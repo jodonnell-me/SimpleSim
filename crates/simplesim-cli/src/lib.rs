@@ -1229,12 +1229,18 @@ fn read_script(path: &Path) -> Result<Vec<Step>, CliError> {
         .into_iter()
         .enumerate()
         .map(|(index, value)| {
-            parse_step(value).map_err(|reason| {
-                CliError::Failed(format!(
-                    "Step {} is not a known command: {reason}",
-                    index + 1
-                ))
-            })
+            let number = index + 1;
+            let step = parse_step(value).map_err(|reason| {
+                CliError::Failed(format!("Step {number} is not a known command: {reason}"))
+            })?;
+            if let Step::Core(command) = &step
+                && let Some(why) = command.refused_from_json()
+            {
+                return Err(CliError::Failed(format!(
+                    "Step {number} cannot be used. {why} The step import_step reads a part's file."
+                )));
+            }
+            Ok(step)
         })
         .collect()
 }
@@ -1249,7 +1255,8 @@ fn parse_step(value: Value) -> Result<Step, String> {
             .map(Step::Cell)
             .map_err(|e| e.to_string());
     }
-    if value.get("step").is_some() {
+    // Some commands have a field called "step" (a CAD file).
+    if value.get("command").is_none() && value.get("step").is_some() {
         let step = serde_json::from_value::<CliStep>(value).map_err(|e| e.to_string())?;
         Ok(match step {
             CliStep::ImportStep { name, path } => Step::Import { name, path },
@@ -1398,7 +1405,10 @@ fn apply_step(
     match step {
         Step::Core(command) => {
             let outcome = session.apply(*command).map_err(|e| e.to_string())?;
-            Ok((outcome.description, outcome.created))
+            let notes: String = (outcome.notes.iter())
+                .map(|n| format!("\n  Note: {n}"))
+                .collect();
+            Ok((format!("{}{notes}", outcome.description), outcome.created))
         }
         Step::Import { name, path } => {
             let file_path = script_dir.join(&path);

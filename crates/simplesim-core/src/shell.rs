@@ -343,7 +343,7 @@ pub(crate) fn set(
 
 /// Takes the faces and edges that are not in the part's shell out of every item on the part.
 /// An item that loses all of them is kept and needs faces or edges, as after a changed CAD
-/// file. Automatic joints are not named: they are found again.
+/// file. Automatic joints that the user never changed are not named: they are found again.
 fn drop_items_off_shell(p: &mut Project, part: PartId) -> Vec<String> {
     let Some(shell) = p.part(part).and_then(|x| x.shell.clone()) else {
         return Vec::new();
@@ -375,12 +375,7 @@ fn drop_items_off_shell(p: &mut Project, part: PartId) -> Vec<String> {
             g.faces.len(),
         );
     }
-    let automatic: BTreeSet<String> = (p.studies.iter())
-        .flat_map(|s| &s.assembly.joints)
-        .filter(|j| !j.by_hand)
-        .map(|j| format!("Joint '{}'", j.name))
-        .collect();
-    for (who, t) in crate::split::targets_mut(p) {
+    for (owner, t) in crate::split::owned_targets_mut(p) {
         let (what, before, after) = match t {
             Target::Faces { part: on, faces } if *on == part => {
                 let before = faces.len();
@@ -394,8 +389,8 @@ fn drop_items_off_shell(p: &mut Project, part: PartId) -> Vec<String> {
             }
             _ => continue,
         };
-        if !automatic.contains(&who) {
-            say(&who, what, before, after);
+        if !owner.untouched {
+            say(&owner.who, what, before, after);
         }
     }
     out
@@ -413,7 +408,8 @@ pub fn plan(
     set(&mut trial, part, faces, edges, &mut Effects::default()).map_err(|e| e.to_string())
 }
 
-/// `Command::SetPartSolid`: back to a solid. Automatic joints that only a shell can have go;
+/// `Command::SetPartSolid`: back to a solid. Automatic joints that only a shell can have go,
+/// with a note for each that the user had changed;
 /// items on its edges and joints made by hand are left to `Project::validate`, which names
 /// the ones that need a shell.
 pub(crate) fn make_solid(
@@ -436,9 +432,17 @@ pub(crate) fn make_solid(
     for i in 0..p.studies.len() {
         let mut joints = std::mem::take(&mut p.studies[i].assembly.joints);
         joints.retain(|j| {
-            j.by_hand
+            let stays = j.by_hand
                 || !j.is_on_part(part)
-                || crate::assembly::joint_problem(p, &j.a, &j.b, j.kind).is_none()
+                || crate::assembly::joint_problem(p, &j.a, &j.b, j.kind).is_none();
+            if !stays && j.edited {
+                fx.notes.push(format!(
+                    "Joint '{}' only works on a shell, so it is deleted, with what you changed \
+                     on it.",
+                    j.name
+                ));
+            }
+            stays
         });
         p.studies[i].assembly.joints = joints;
     }

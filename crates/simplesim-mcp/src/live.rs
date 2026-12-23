@@ -466,6 +466,7 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         .get(id)
         .map(|s| s.summary.clone())
         .unwrap_or_default();
+    let notes: Vec<String> = (host.assistant().get(id)).map_or_else(Vec::new, |s| s.notes.clone());
     let lost: Vec<String> = match &change_copy {
         SuggestedChange::Commands(commands) => commands
             .iter()
@@ -473,14 +474,16 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
             .collect(),
         _ => Vec::new(),
     };
-    let after = if lost.is_empty() {
+    let said: Vec<&str> = lost.iter().chain(&notes).map(String::as_str).collect();
+    let after = if said.is_empty() {
         String::new()
     } else {
-        format!(" After Apply: {}", lost.join(" "))
+        format!(" After Apply: {}", said.join(" "))
     };
     Ok((
         format!("Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{after}"),
-        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost}),
+        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost,
+            "notes": notes}),
     ))
 }
 
@@ -577,6 +580,7 @@ fn list_suggestions(host: &mut dyn LiveHost) -> (String, Value) {
         .iter()
         .map(|s| {
             json!({"id": s.id.to_string(), "summary": s.summary, "reason": s.reason,
+                "notes": s.notes,
                 "kind": if s.is_run() { "run" } else { "change" },
                 "client": s.client, "suggested": ago_text(s.created, now)})
         })

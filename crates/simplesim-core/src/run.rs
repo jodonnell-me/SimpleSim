@@ -1305,6 +1305,11 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
                 .map(|e| (e.id, e.fingerprint.as_str()))
                 .collect(),
         });
+    // Draft elements for shells change nothing in a study without a shell.
+    let mut mesh = std::borrow::Cow::Borrowed(&project.mesh_cell(s.mesh_cell)?.settings);
+    if mesh.draft_shells && !s.parts().iter().any(|id| project.is_shell(*id)) {
+        mesh.to_mut().draft_shells = false;
+    }
     let inputs = Inputs {
         systems,
         splits,
@@ -1316,7 +1321,7 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         material,
         orthotropic,
         orientation,
-        mesh: &project.mesh_cell(s.mesh_cell)?.settings,
+        mesh: &mesh,
         fixtures: project
             .fixture_cell(s.fixture_cell)?
             .fixtures

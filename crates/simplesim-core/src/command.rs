@@ -53,6 +53,27 @@ pub struct Outcome {
     pub created: Vec<u64>,
     /// Plain-English label of what was done (also shown in the undo menu).
     pub description: String,
+    /// What else changed that the user made: a load that lost faces, beams that no longer
+    /// follow their CAD file. One plain-English sentence each, empty for most commands. Every
+    /// front end shows them with the result. Commands from before file format 12 do not fill
+    /// it yet; they have a plan to show beforehand (`crate::split::plan`,
+    /// `crate::reimport::plan`, `crate::bodies::plan`).
+    pub notes: Vec<String>,
+}
+
+impl Outcome {
+    /// The description, with the notes after it: "Set the shell of part 'P'. Load 'L' ...".
+    pub fn text(&self) -> String {
+        with_notes(&self.description, &self.notes)
+    }
+}
+
+/// `text`, then the notes as sentences; just `text` when there are none.
+pub fn with_notes(text: &str, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return text.to_string();
+    }
+    format!("{text}. {}", notes.join(" "))
 }
 
 /// Why a command was refused. Messages are plain English; the project is unchanged.
@@ -823,6 +844,37 @@ pub enum Command {
 }
 
 impl Command {
+    /// The CAD file that the command brings into the project.
+    pub fn cad_file(&self) -> Option<&StepFile> {
+        match self {
+            Self::AddPart { step, .. }
+            | Self::ReplacePartGeometry { step, .. }
+            | Self::AddBodies { step, .. }
+            | Self::ReplaceBodies { step, .. }
+            | Self::AddSurfacePart { step, .. } => Some(step),
+            Self::AddFrame {
+                source: Some(source),
+                ..
+            } => Some(&source.step),
+            Self::ReplaceFrameFile { file, .. } => Some(&file.step),
+            _ => None,
+        }
+    }
+
+    /// Why a command read from JSON cannot be applied: it brings in a CAD file, and the
+    /// contents of a file are never in the JSON, so the project could not be saved
+    /// afterwards. `None` when it can. Every front end that reads commands from JSON asks
+    /// this.
+    pub fn refused_from_json(&self) -> Option<String> {
+        self.cad_file().map(|step| {
+            format!(
+                "This command brings in the CAD file '{}', and the contents of a file cannot be \
+                 given as JSON. Import the file itself instead.",
+                step.file_name
+            )
+        })
+    }
+
     /// The change of the splits this command makes, if it is a split command.
     pub(crate) fn split_change(&self) -> Option<crate::split::Change<'_>> {
         use crate::split::Change;
@@ -1266,6 +1318,8 @@ fn study_cell(s: &Study, kind: CellKind) -> Option<u64> {
 pub(crate) struct Effects {
     pub(crate) created: Vec<u64>,
     pub(crate) touched: Vec<StudyId>,
+    /// See [`Outcome::notes`].
+    pub(crate) notes: Vec<String>,
 }
 
 /// Applies `cmd` to `p`. On `Err` the caller discards `p` (the session works on a copy).
@@ -1292,6 +1346,7 @@ pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, C
     Ok(Outcome {
         created: fx.created,
         description: deleted.unwrap_or_else(|| cmd.describe_in(p)),
+        notes: fx.notes,
     })
 }
 
@@ -1947,7 +2002,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             studies,
         } => crate::shell::add_surface_part(p, name, step, (faces, edges), studies, fx)?,
         Command::SetPartShell { part, faces, edges } => {
-            crate::shell::set(p, *part, faces, edges, fx)?;
+            fx.notes = crate::shell::set(p, *part, faces, edges, fx)?;
         }
         Command::SetPartSolid { part } => crate::shell::make_solid(p, *part, fx)?,
         Command::AddFrame {
@@ -1974,7 +2029,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             points,
         } => crate::beams::delete_beams(p, *frame, beams, points, fx)?,
         Command::ReplaceFrameFile { frame, file } => {
-            crate::beams::replace_file(p, *frame, file, fx)?;
+            fx.notes = crate::beams::replace_file(p, *frame, file, fx)?.lines();
         }
         Command::SetStudyFrames { study: sid, frames } => {
             study_mut(p, *sid)?.assembly.frames = frames.clone();

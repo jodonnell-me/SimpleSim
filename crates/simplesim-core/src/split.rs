@@ -754,34 +754,60 @@ fn needs(who: &str, what: &str) -> String {
     )
 }
 
+/// Who owns a target.
+pub(crate) struct Owner {
+    /// "Fixture 'Base'". Names need not differ, so never tell owners apart by it.
+    pub who: String,
+    /// Nothing of the user is in it: an automatic joint that was never changed. A search
+    /// finds it again.
+    pub untouched: bool,
+}
+
 /// Every target in the project with who owns it ("Fixture 'Base'"), for editing.
 pub(crate) fn targets_mut(p: &mut Project) -> Vec<(String, &mut Target)> {
-    let mut out: Vec<(String, &mut Target)> = Vec::new();
+    (owned_targets_mut(p).into_iter())
+        .map(|(owner, t)| (owner.who, t))
+        .collect()
+}
+
+/// As [`targets_mut`], with what kind of owner it is.
+pub(crate) fn owned_targets_mut(p: &mut Project) -> Vec<(Owner, &mut Target)> {
+    let user = |who: String| Owner {
+        who,
+        untouched: false,
+    };
+    let mut out: Vec<(Owner, &mut Target)> = Vec::new();
     for c in &mut p.fixture_cells {
         for f in &mut c.fixtures {
-            out.push((format!("Fixture '{}'", f.name), &mut f.target));
+            out.push((user(format!("Fixture '{}'", f.name)), &mut f.target));
         }
     }
     for c in &mut p.load_cells {
         for l in &mut c.loads {
-            out.push((format!("Load '{}'", l.name), &mut l.target));
+            out.push((user(format!("Load '{}'", l.name)), &mut l.target));
         }
     }
     for c in &mut p.mesh_cells {
         for m in &mut c.settings.controls {
             if let MeshRegion::Target { target } = &mut m.region {
-                out.push((format!("A mesh control in '{}'", c.name), target));
+                out.push((user(format!("A mesh control in '{}'", c.name)), target));
             }
         }
     }
     for a in p.studies.iter_mut().map(|s| &mut s.assembly) {
         for j in &mut a.joints {
-            out.push((format!("Joint '{}'", j.name), &mut j.a));
-            out.push((format!("Joint '{}'", j.name), &mut j.b));
+            for t in [&mut j.a, &mut j.b] {
+                let owner = Owner {
+                    who: format!("Joint '{}'", j.name),
+                    untouched: !j.by_hand && !j.edited,
+                };
+                out.push((owner, t));
+            }
         }
         for c in &mut a.connectors {
             let who = format!("Connector '{}'", c.name);
-            out.extend(c.kind.targets_mut().into_iter().map(|t| (who.clone(), t)));
+            let targets = c.kind.targets_mut().into_iter();
+            out.extend(targets.map(|t| (user(who.clone()), t)));
         }
     }
     out

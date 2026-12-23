@@ -26,7 +26,8 @@
 //! - the beams of a line found again get their new place and keep their section, direction and
 //!   hinges, and their numbers when there are as many as before. A line that is now cut into
 //!   another number of beams gets new numbers; a load on all its beams stays on all of them,
-//!   one on some of them needs beams again;
+//!   one on some of them needs beams again, and a hinge inside the line is gone
+//!   ([`FrameReport::hinges_lost`]);
 //! - the beams of a line that is gone are removed; a new line gives beams without a section;
 //! - a line whose beams the user deleted or changed into drawn ones stays out;
 //! - drawn beams stay, and follow the points that they share with the file's lines.
@@ -489,16 +490,33 @@ pub(crate) fn add_beams(
     // A beam drawn in the window does not come from a line of the file.
     f.beams
         .extend(beams.iter().map(|b| Beam { line: None, ..*b }));
-    touch(p, frame, fx);
+    // Nothing uses a new point without a beam yet, so results stay as they are.
+    if !beams.is_empty() {
+        touch(p, frame, fx);
+    }
     Ok(())
 }
 
-/// Turns the beams of these lines into drawn ones.
-fn detach(f: &mut BeamFrame, lines: &BTreeSet<PartEdgeId>) {
+/// Turns the beams of these lines into drawn ones. Gives the note about it, if there are any.
+fn detach(f: &mut BeamFrame, lines: &BTreeSet<PartEdgeId>) -> Option<String> {
+    let mut cut = Vec::new();
     for b in &mut f.beams {
         if b.line.is_some_and(|l| lines.contains(&l)) {
             b.line = None;
+            cut.push(b.id.0.to_string());
         }
+    }
+    let (list, name) = (crate::command::join_and(&cut), &f.name);
+    match cut.len() {
+        0 => None,
+        1 => Some(format!(
+            "Beam {list} of frame '{name}' no longer follows its line in the CAD file: it stays as \
+             it is when the file is replaced."
+        )),
+        _ => Some(format!(
+            "Beams {list} of frame '{name}' no longer follow their line in the CAD file: they stay \
+             as they are when the file is replaced."
+        )),
     }
 }
 
@@ -509,8 +527,16 @@ pub(crate) fn move_points(
     points: &[BeamPoint],
     fx: &mut Effects,
 ) -> Result<(), CommandError> {
+    // Points that something uses; the others change no result.
+    let on = (crate::command::all_targets(p).into_iter()).filter_map(|(_, t)| match t {
+        Target::BeamPoints { frame: on, points } if *on == frame => Some(points),
+        _ => None,
+    });
+    let mut used: BTreeSet<BeamPointId> = on.flatten().copied().collect();
     let f = get_mut(p, frame)?;
+    used.extend(f.beams.iter().flat_map(|b| [b.a, b.b]));
     let mut lines = BTreeSet::new();
+    let mut matters = false;
     for new in points {
         let old = (f.points.iter_mut().find(|x| x.id == new.id))
             .ok_or_else(|| missing("beam point", new.id.0.into()))?;
@@ -518,11 +544,14 @@ pub(crate) fn move_points(
             continue;
         }
         old.position = new.position;
+        matters |= used.contains(&new.id);
         let there = f.beams.iter().filter(|b| b.a == new.id || b.b == new.id);
         lines.extend(there.filter_map(|b| b.line));
     }
-    detach(f, &lines);
-    touch(p, frame, fx);
+    fx.notes.extend(detach(f, &lines));
+    if matters {
+        touch(p, frame, fx);
+    }
     Ok(())
 }
 
@@ -544,7 +573,7 @@ pub(crate) fn update_beams(
         }
         *old = Beam { line, ..*new };
     }
-    detach(f, &lines);
+    fx.notes.extend(detach(f, &lines));
     touch(p, frame, fx);
     Ok(())
 }
@@ -574,11 +603,13 @@ pub(crate) fn delete_beams(
             )));
         }
     }
-    let automatic: BTreeSet<String> = (p.studies.iter())
+    // The joints that a search finds again, by themselves: names need not differ.
+    let automatic: Vec<&Target> = (p.studies.iter())
         .flat_map(|s| &s.assembly.joints)
         .filter(|j| !j.by_hand)
-        .map(|j| format!("joint '{}'", j.name))
+        .flat_map(|j| [&j.a, &j.b])
         .collect();
+    let found_again = |t: &Target| automatic.iter().any(|x| std::ptr::eq(*x, t));
     for (who, t) in crate::command::all_targets(p) {
         let used = match t {
             Target::Beams {
@@ -595,7 +626,7 @@ pub(crate) fn delete_beams(
                 .map(|id| format!("Point {}", id.0)),
             _ => None,
         };
-        if let Some(what) = used.filter(|_| !automatic.contains(&who)) {
+        if let Some(what) = used.filter(|_| !found_again(t)) {
             return Err(CommandError::InUse(format!(
                 "{what} of frame '{name}' is used by {who}. Remove that use first."
             )));
@@ -606,24 +637,48 @@ pub(crate) fn delete_beams(
     let lines: BTreeSet<PartEdgeId> = gone.filter_map(|b| b.line).collect();
     f.beams.retain(|b| !beams.contains(&b.id));
     f.points.retain(|x| !points.contains(&x.id));
-    detach(f, &lines);
-    // Automatic joints are found again.
-    for (_, t) in crate::split::targets_mut(p) {
-        match t {
+    fx.notes.extend(detach(f, &lines));
+    // Only automatic joints are left on them. They are found again.
+    let mut matters = !beams.is_empty();
+    for (owner, t) in crate::split::owned_targets_mut(p) {
+        let before = match t {
+            Target::Beams { beams, .. } => beams.len(),
+            Target::BeamPoints { points, .. } => points.len(),
+            _ => continue,
+        };
+        let after = match t {
             Target::Beams {
                 frame: on,
                 beams: x,
             } if *on == frame => {
                 x.retain(|id| !beams.contains(id));
+                x.len()
             }
             Target::BeamPoints {
                 frame: on,
                 points: x,
-            } if *on == frame => x.retain(|id| !points.contains(id)),
-            _ => {}
+            } if *on == frame => {
+                x.retain(|id| !points.contains(id));
+                x.len()
+            }
+            _ => before,
+        };
+        matters |= after < before;
+        if after < before && !owner.untouched {
+            fx.notes.push(if after == 0 {
+                format!(
+                    "{} was only on what is deleted. It is kept: pick what it joins again or \
+                     delete it.",
+                    owner.who
+                )
+            } else {
+                format!("{} lost what is deleted.", owner.who)
+            });
         }
     }
-    touch(p, frame, fx);
+    if matters {
+        touch(p, frame, fx);
+    }
     Ok(())
 }
 
@@ -659,6 +714,9 @@ pub struct FrameReport {
     /// Lines cut into another number of beams, whose beams did not all have the same section
     /// and direction: both must be chosen again.
     pub sections_unset: usize,
+    /// Hinges inside a line that is now cut into another number of beams, as (beam, point) of
+    /// the old frame: there is no such end any more, so they are gone.
+    pub hinges_lost: Vec<(BeamId, BeamPointId)>,
     /// One line for each fixture, load and joint that loses beams or points.
     pub items: Vec<String>,
 }
@@ -699,6 +757,13 @@ impl FrameReport {
             out.push(format!(
                 "{n} now cut into another number of beams: choose the cross-section and its \
                  direction again."
+            ));
+        }
+        for (beam, point) in &self.hinges_lost {
+            out.push(format!(
+                "The hinge of beam {} at point {} is gone, because its line is now cut into \
+                 another number of beams. Set it again where it must be.",
+                beam.0, point.0
             ));
         }
         out.extend(self.items.iter().cloned());
@@ -781,12 +846,7 @@ pub(crate) fn replace_file(
     if let Some(f) = p.frame_mut(frame) {
         *f = frame_now;
     }
-    let automatic: BTreeSet<String> = (p.studies.iter())
-        .flat_map(|s| &s.assembly.joints)
-        .filter(|j| !j.by_hand)
-        .map(|j| format!("Joint '{}'", j.name))
-        .collect();
-    for (who, t) in crate::split::targets_mut(p) {
+    for (owner, t) in crate::split::owned_targets_mut(p) {
         let (what, left, lost) = match t {
             Target::Beams { frame: on, beams } if *on == frame => {
                 let (now, lost) = followed.beams(beams);
@@ -800,9 +860,10 @@ pub(crate) fn replace_file(
             }
             _ => continue,
         };
-        if !lost || automatic.contains(&who) {
+        if !lost || owner.untouched {
             continue;
         }
+        let who = owner.who;
         report.items.push(if left == 0 {
             format!(
                 "{who} lost all its {what}. It is kept and marked \"needs {what}\": pick its \
@@ -957,6 +1018,14 @@ fn rebuild(
         let alike = |x: &&Beam| (x.section, x.direction) == (first.section, first.direction);
         let uniform = was.iter().all(alike);
         report.sections_unset += usize::from(!uniform);
+        for (i, b) in was.iter().enumerate() {
+            let inside = [
+                (b.hinge_a && i > 0, b.a),
+                (b.hinge_b && i + 1 < was.len(), b.b),
+            ];
+            let lost = inside.into_iter().filter(|(hinge, _)| *hinge);
+            report.hinges_lost.extend(lost.map(|(_, at)| (b.id, at)));
+        }
         let count = chain.len();
         let mut ids = Vec::new();
         for (i, n) in chain.into_iter().enumerate() {

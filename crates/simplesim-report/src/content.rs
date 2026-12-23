@@ -723,7 +723,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
         ),
         ("Units shown".to_owned(), units_text(project)),
     ];
-    if let Some(part) = part {
+    let several = crate::assembly::applies(study);
+    if several && study.is_assembly() {
+        pairs.push(("Parts".to_owned(), study.parts().len().to_string()));
+    } else if let Some(part) = part {
         pairs.push(("Part".to_owned(), part.name.clone()));
         pairs.push(("CAD file".to_owned(), part.step.file_name.clone()));
     } else {
@@ -733,7 +736,11 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     if let Some(picture) = &input.pictures.part {
         blocks.push(picture_block(
             picture,
-            "The part".into(),
+            if study.is_assembly() {
+                "The parts".into()
+            } else {
+                "The part".into()
+            },
             PictureSize::Small,
         ));
     }
@@ -743,10 +750,24 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             .and_then(|c| c.material)
             .and_then(|id| project.material(id)),
     };
-    blocks.push(Block::SubHeading("Material".into()));
-    match material {
-        Some(m) => blocks.push(Block::Pairs(material_pairs(project, m))),
-        None => blocks.push(Block::Text("No material is chosen.".into())),
+    if several {
+        blocks.extend(crate::assembly::set_up(project, study, input.results));
+    }
+    if study.is_assembly() {
+        let used = crate::assembly::materials(project, study);
+        blocks.push(Block::SubHeading("Materials".into()));
+        if used.is_empty() {
+            blocks.push(Block::Text("No material is chosen.".into()));
+        }
+        for m in used {
+            blocks.push(Block::Pairs(material_pairs(project, m)));
+        }
+    } else {
+        blocks.push(Block::SubHeading("Material".into()));
+        match material {
+            Some(m) => blocks.push(Block::Pairs(material_pairs(project, m))),
+            None => blocks.push(Block::Text("No material is chosen.".into())),
+        }
     }
     let columns = vec![
         Column::text("Name", 3.0),
@@ -995,6 +1016,8 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 blocks.push(Block::SubHeading("Not included".into()));
                 blocks.push(Block::Bullets(left_out));
             }
+
+            blocks.extend(crate::assembly::results(project, results));
 
             // 4. Solve checks.
             blocks.push(Block::Heading("Solve checks".into()));

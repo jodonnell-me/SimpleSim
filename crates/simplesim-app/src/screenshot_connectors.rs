@@ -1,9 +1,10 @@
 //! The joint and connector screens of the `SIMPLESIM_PARTS` hook (0.9.4): `bolt`, `joint`,
-//! `pin`, `spring` and `folders`, each also with `-advanced`. Two plates with two holes of
-//! 9 mm, one on the other.
+//! `pin`, `spring`, `folders` and, solved, `results`, `results-explode`, `results-part`,
+//! `results-joints` and `results-connectors`; each also with `-advanced`. Two plates with
+//! two holes of 9 mm, one on the other.
 
-use simplesim_core::PartId;
 use simplesim_core::assembly::{BoltSize, ConnectorKind};
+use simplesim_core::{Command, FixtureKind, LoadKind, Magnitude, PartId, Target};
 use simplesim_mesh::Solid;
 
 use crate::app::SimpleSimApp;
@@ -18,7 +19,71 @@ pub(crate) fn is_ours(screen: &str) -> bool {
     matches!(
         screen.trim_end_matches("-advanced"),
         "bolt" | "joint" | "pin" | "spring" | "folders"
-    )
+    ) || screen.starts_with("results")
+}
+
+/// How far the Results tab is scrolled for `screen`.
+pub(crate) fn scroll(screen: &str) -> f32 {
+    match screen.trim_end_matches("-advanced") {
+        "results-joints" => 620.0,
+        "results-connectors" => 1100.0,
+        _ => 0.0,
+    }
+}
+
+/// Two bolts, fixtures and a load, then solved and shown.
+fn solve(app: &mut SimpleSimApp, screen: &str, base: PartId, cover: PartId) -> Result<(), String> {
+    let study = app.doc.active_study().map(|s| s.id).ok_or("no study")?;
+    let materials = simplesim_core::materials::starter_materials();
+    let steel = materials.first().ok_or("no materials")?;
+    crate::layout::materials_tab::assign_material(&mut app.doc, study, steel)
+        .map_err(|e| e.to_string())?;
+    let face = |app: &SimpleSimApp, part: PartId, up: f64| {
+        (app.doc.project().part(part)?.faces.iter())
+            .find(|f| f.normal.is_some_and(|n| n.z * up > 0.9))
+            .map(|f| f.id)
+    };
+    let target = |part, face: Option<simplesim_core::FaceId>| Target::Faces {
+        part,
+        faces: face.into_iter().collect(),
+    };
+    let commands = [
+        Command::AddFixture {
+            study,
+            name: "Held".into(),
+            target: target(base, face(app, base, -1.0)),
+            kind: FixtureKind::Fixed,
+        },
+        Command::AddLoad {
+            study,
+            name: "Push".into(),
+            target: target(cover, face(app, cover, 1.0)),
+            kind: LoadKind::Pressure {
+                value: Magnitude::Value(2.0),
+            },
+        },
+    ];
+    for command in commands {
+        app.doc.apply(command).map_err(|e| e.to_string())?;
+    }
+    crate::joint_search::finish(app);
+    let control = simplesim_core::run::RunControl::new();
+    let results =
+        crate::run::solve_study(app.doc.project(), study, &control).map_err(|e| e.to_string())?;
+    app.results.set_results(results, &mut app.view);
+    app.right_tab = crate::app::RightTab::Results;
+    match screen.trim_end_matches("-advanced") {
+        "results-explode" => app.view.parts_view.explode = 0.8,
+        "results-part" => app.results.show_part(Some(cover)),
+        _ => {}
+    }
+    app.results.sync(
+        app.doc.project(),
+        &mut app.view,
+        crate::view3d::ColorMap::Viridis,
+        false,
+    );
+    Ok(())
 }
 
 /// The two plates.
@@ -82,6 +147,14 @@ pub(crate) fn arrange(
 ) -> Result<(), String> {
     if screen.ends_with("-advanced") {
         app.settings.mode = UiMode::Advanced;
+    }
+    if screen.starts_with("results") {
+        // The bolts first, then solved.
+        arrange(app, "folders", base, cover)?;
+        if screen.ends_with("-advanced") {
+            app.settings.mode = UiMode::Advanced;
+        }
+        return solve(app, screen, base, cover);
     }
     match screen.trim_end_matches("-advanced") {
         "joint" => {

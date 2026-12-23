@@ -17,6 +17,7 @@ pub mod plots;
 pub mod probe;
 pub mod reactions;
 pub mod refine;
+pub mod shown_parts;
 pub mod spin;
 pub mod store;
 pub mod strain;
@@ -34,6 +35,7 @@ mod tests_store;
 use std::sync::Arc;
 
 use egui::{Rect, Ui};
+use simplesim_core::PartId;
 use simplesim_core::run::{RunResults, study_inputs_hash};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Dimension, Project};
@@ -220,6 +222,12 @@ pub struct ResultsPanel {
     component: Option<component::ComponentPlot>,
     /// What the component pickers of the Results tab say now (shown or not).
     component_draft: Option<simplesim_core::report::ResultComponent>,
+    /// "Show results for": one part of an assembly.
+    shown_part: Option<PartId>,
+    /// What of the parts is drawn now.
+    choice: shown_parts::Choice,
+    /// Where the parts are drawn now.
+    placing: shown_parts::Placing,
 }
 
 /// The hot spots found for one plot and row count.
@@ -349,7 +357,7 @@ impl ResultsPanel {
             criterion: key.2,
             count: key.3,
             extreme: key.4,
-            rows: hot_spots::list(results, key.1, key.2, key.3, key.4),
+            rows: hot_spots::list_for(results, &self.choice, key.1, key.2, key.3, key.4),
         });
     }
 
@@ -374,6 +382,11 @@ impl ResultsPanel {
     /// Forgets the kept points.
     pub fn clear_picked(&mut self) {
         self.picked.clear();
+    }
+
+    /// The latest results to keep hold of, if any.
+    pub fn shared_results(&self) -> Option<Arc<RunResults>> {
+        self.results.clone()
     }
 
     /// The latest results, if any (they may be out of date).
@@ -622,12 +635,34 @@ impl ResultsPanel {
 
     /// The values of the shown plot.
     pub fn current_plot_data(&self) -> Option<PlotData> {
-        plots::plot_data_with(
-            self.results.as_deref()?,
+        let results = self.results.as_deref()?;
+        let data = plots::plot_data_with(
+            results,
             self.plots.current(),
             self.criterion,
             self.component.as_ref(),
-        )
+        )?;
+        Some(shown_parts::limit(
+            &results.mesh,
+            &self.choice,
+            self.plots.current(),
+            data,
+        ))
+    }
+
+    /// "Show results for": one part of an assembly, or all.
+    pub fn shown_part(&self) -> Option<PartId> {
+        self.shown_part
+    }
+
+    /// Sets "Show results for".
+    pub fn show_part(&mut self, part: Option<PartId>) {
+        self.shown_part = part;
+    }
+
+    /// Where the parts of the results are drawn.
+    pub fn placing(&self) -> &shown_parts::Placing {
+        &self.placing
     }
 
     /// The factor-of-safety criterion in use.
@@ -819,9 +854,17 @@ impl ResultsPanel {
                 .then(|| self.component.as_ref().map(|c| (c.rc, c.frame)))
                 .flatten(),
         });
-        if key == self.shown {
+        let choice = self.results.as_ref().map_or_else(Default::default, |r| {
+            shown_parts::Choice::new(&r.mesh, self.shown_part, &view.parts_view)
+        });
+        if key == self.shown && choice == self.choice {
             return;
         }
+        let only_changed = choice.only != self.choice.only;
+        self.placing = self.results.as_ref().map_or_else(Default::default, |r| {
+            shown_parts::Placing::new(&r.mesh, &choice)
+        });
+        self.choice = choice;
         self.shown = key;
         self.probe = None;
         self.extremes = None;
@@ -836,15 +879,13 @@ impl ResultsPanel {
                     .map(|flat| {
                         let shaped = plane2d::shaped_view(flat, k.shape);
                         self.source = shaped.source;
-                        shaped.view
+                        self.placing.arrange(shaped.view)
                     })
             }
             _ => None,
         };
         if let Some(k) = key
-            && let Some(data) = self.results.as_ref().and_then(|r| {
-                plots::plot_data_with(r, k.plot, k.criterion, self.component.as_ref())
-            })
+            && let Some(data) = self.current_plot_data()
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
@@ -857,12 +898,39 @@ impl ResultsPanel {
                 let corner = crate::convergence::at_sharp_corner(r, pins.min.node);
                 maxmin::mark_unreliable(pins, k.plot, maximum, corner);
             }
+            // Pins in areas the solver marked: joint edges, near bolts and pins.
+            if let Some(pins) = &mut self.extremes
+                && let Some(a) = self.results.as_ref().and_then(|r| r.assembly.as_ref())
+                && crate::convergence::follows_stress(k.plot, component)
+            {
+                for pin in [&mut pins.max, &mut pins.min] {
+                    let marked = a.unreliable_nodes.get(pin.node) == Some(&true)
+                        && !pin.text.ends_with(crate::convergence::UNRELIABLE_MARK);
+                    if marked {
+                        pin.text = format!("{} {}", pin.text, crate::convergence::UNRELIABLE_MARK);
+                    }
+                }
+            }
+        }
+        if only_changed {
+            self.hot_rows = None;
         }
         view.set_results(built);
         // A new plot has other hot spots: a pin from the old list would point at the wrong
         // place.
         self.hot.pin = None;
     }
+}
+
+/// The shape without what lies on hidden parts.
+fn shown_only(
+    placing: &shown_parts::Placing,
+    shape: &reactions::FocusShape,
+) -> reactions::FocusShape {
+    let mut shape = shape.clone();
+    shape.triangles.retain(|t| placing.draws(t[0]));
+    shape.segments.retain(|s| placing.draws(s[0]));
+    shape
 }
 
 /// The note over out-of-date results: "Out of date – re-running…" while an automatic
@@ -929,7 +997,8 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
             {
                 let now = ui.ctx().input(|i| i.time);
                 let age = now - focus.since;
-                reactions::draw_focus(&painter, area, &app.view, shape, &focus.label, age, dark);
+                let shape = shown_only(app.results.placing(), shape);
+                reactions::draw_focus(&painter, area, &app.view, &shape, &focus.label, age, dark);
                 if age < reactions::FLASH_SECONDS {
                     ui.ctx().request_repaint();
                 }
@@ -940,6 +1009,7 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
             {
                 // The steady light tint, no arrow.
                 let shape = refine::highlight_shape(results, hint);
+                let shape = shown_only(app.results.placing(), &shape);
                 reactions::draw_focus(
                     &painter,
                     area,
@@ -970,11 +1040,15 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
             if app.settings.max_min_pins
                 && let Some(pins) = app.results.extremes()
             {
-                maxmin::draw(&painter, area, &app.view, pins, dark);
+                // A pin on a hidden part is not drawn; its value stays in the Results tab.
+                let placing = app.results.placing();
+                let drawn = [&pins.max, &pins.min].map(|p| placing.draws(p.node));
+                maxmin::draw_some(&painter, area, &app.view, pins, drawn, dark);
             }
             if let Some(rank) = app.results.hot().pin
                 && let Ok(rows) = app.results.hot_rows()
                 && let Some(row) = rows.iter().find(|r| r.rank == rank)
+                && app.results.placing().draws(row.spot.node)
             {
                 // Marked like the max pin: at a sharp corner, or the top of the list
                 // (the watched end) when the maximum is not reliable.

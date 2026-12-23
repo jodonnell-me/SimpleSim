@@ -206,7 +206,15 @@ pub fn focus_shape(
         Target::EdgeGroup { group } => (Vec::new(), project.edge_group(*group)?.edges.clone()),
         _ => return None,
     };
+    // In a mesh of several parts the faces are numbered by key.
+    let part = project.target_part(&fx.target);
     let triangles: Vec<[usize; 3]> = faces
+        .iter()
+        .filter_map(|f| match part {
+            Some(p) => mesh.face_key(p, *f),
+            None => Some(*f),
+        })
+        .collect::<Vec<_>>()
         .iter()
         .filter_map(|f| mesh.face_tris.get(f))
         .flatten()

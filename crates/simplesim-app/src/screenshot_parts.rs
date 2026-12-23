@@ -184,6 +184,28 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The colour bar and pins, and the Results tab at the right.
+fn results_overlay(app: &mut SimpleSimApp, ui: &mut egui::Ui, area: egui::Rect, screen: &str) {
+    let rect = egui::Rect::from_min_max(egui::pos2(area.max.x - 300.0, area.min.y), area.max);
+    let view = egui::Rect::from_min_max(area.min, egui::pos2(rect.min.x, area.max.y));
+    crate::results::draw_overlays(app, ui, view);
+    egui::Area::new(egui::Id::unique("results_tab_picture"))
+        .fixed_pos(rect.min)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::NONE
+                .fill(egui::Color32::from_gray(245))
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_min_size(rect.size() - egui::vec2(16.0, 16.0));
+                    ui.set_max_size(rect.size() - egui::vec2(16.0, 16.0));
+                    egui::ScrollArea::vertical()
+                        .id_salt("results_tab_picture_scroll")
+                        .vertical_scroll_offset(connectors::scroll(screen))
+                        .show(ui, |ui| layout::results_tab::show(app, ui));
+                });
+        });
+}
+
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     let screen = text.trim().to_string();
@@ -220,7 +242,10 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     if screen == "import" {
         app.view.lit_part = app.setup.choose_bodies.as_ref().and_then(BodiesChoice::lit);
     }
-    app.view.assembly = Some(shown.scene);
+    // Results draw all their parts themselves.
+    if !app.view.showing_results() {
+        app.view.assembly = Some(shown.scene);
+    }
     let input = ViewInput {
         part: first.as_ref().map(|(id, d)| (*id, d.as_ref())),
         symbols: &symbols,
@@ -255,6 +280,9 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
         layout::explode_slider::show(&mut app, &ctx, area);
         crate::import_window::show(&mut app, &ctx);
         crate::replace_window::show(&mut app, &ctx);
+        if app.view.showing_results() {
+            results_overlay(&mut app, ui, area, &screen);
+        }
         if screen == "menu"
             && let Ok(block) = id(&app, NAMES[2])
         {

@@ -25,6 +25,12 @@ All notable user-visible changes. Newest first.
   picked on the round edges of the holes, with a size suggestion, "Same bolt in all equal
   holes" and a tick that makes a Bonded joint Sliding in the same undo step. Pins, springs and
   rigid links are picked on faces (Advanced).
+- **Results of assemblies (#348).** Results move with their parts in the exploded view, hidden
+  parts are hidden, and "Show results for" limits the plot, the colour scale and the highest and
+  lowest values to one part. The Results tab lists the values per part, the forces in joints and
+  connectors, the check of pins and bolts with its formula, where the stress is not reliable and
+  every note. The PDF report gets the same sections for an assembly; a report of one part is as
+  before. "Refine the mesh here" and clicks on a fixture work on every part.
 - **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.

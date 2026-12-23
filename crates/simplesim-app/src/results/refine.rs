@@ -7,10 +7,10 @@
 //! `SetMeshSettings` (one undo step); the user runs again themselves.
 
 use simplesim_core::error_estimate::{DEFAULT_TARGET_PERCENT, RefineHint, WorstElement};
-use simplesim_core::run::RunResults;
+use simplesim_core::run::{FeMesh, RunResults};
 use simplesim_core::{
-    Command, MeshControl, MeshRegion, MeshSettings, Project, Quantity, StudyId, Target,
-    error_estimate,
+    Command, FaceId, MeshControl, MeshRegion, MeshSettings, PartId, Project, Quantity, StudyId,
+    Target, error_estimate,
 };
 
 use super::reactions::FocusShape;
@@ -96,42 +96,65 @@ fn round3(v: f64) -> f64 {
 /// local size already on exactly those faces or edges is made finer instead of being
 /// listed twice. Nothing else in the settings changes. An error says in plain English
 /// why there is nothing to do.
+///
+/// `mesh` is the mesh of the results the hint came from: with several parts its faces are
+/// numbered by key, and each part gets a local size of its own.
 pub fn refine_command(
     project: &Project,
     study: StudyId,
     hint: &RefineHint,
+    mesh: Option<&FeMesh>,
 ) -> Result<Command, String> {
     let size = refine_size(hint).ok_or("No element is above the target error.")?;
     let study = project.study(study).ok_or("This study is gone.")?;
-    let target = if study.dimension.is_2d() {
+    let targets = if study.dimension.is_2d() {
         if hint.edges.is_empty() {
             return Err("No edges to refine.".into());
         }
-        Target::Edges {
+        vec![Target::Edges {
             section: study.section.ok_or("This study has no 2D shape yet.")?,
             edges: hint.edges.clone(),
-        }
+        }]
     } else {
         if hint.faces.is_empty() {
             return Err("No faces to refine.".into());
         }
-        Target::Faces {
-            part: study.part.ok_or("This study has no part yet.")?,
-            faces: hint.faces.clone(),
+        match mesh.filter(|m| !m.parts.is_empty()) {
+            None => vec![Target::Faces {
+                part: study.part.ok_or("This study has no part yet.")?,
+                faces: hint.faces.clone(),
+            }],
+            Some(mesh) => {
+                let mut parts: Vec<(PartId, Vec<FaceId>)> = Vec::new();
+                for key in &hint.faces {
+                    let (Some(part), face) = mesh.cad_face(*key) else {
+                        continue;
+                    };
+                    match parts.iter_mut().find(|p| p.0 == part) {
+                        Some(p) => p.1.push(face),
+                        None => parts.push((part, vec![face])),
+                    }
+                }
+                (parts.into_iter())
+                    .map(|(part, faces)| Target::Faces { part, faces })
+                    .collect()
+            }
         }
     };
     let mut settings: MeshSettings = project
         .mesh_cell(study.mesh_cell)
         .map(|c| c.settings.clone())
         .unwrap_or_default();
-    let region = MeshRegion::Target { target };
-    match settings.controls.iter_mut().find(|c| c.region == region) {
-        Some(existing) => existing.size = existing.size.min(size),
-        None => settings.controls.push(MeshControl {
-            region,
-            size,
-            growth: GROWTH,
-        }),
+    for target in targets {
+        let region = MeshRegion::Target { target };
+        match settings.controls.iter_mut().find(|c| c.region == region) {
+            Some(existing) => existing.size = existing.size.min(size),
+            None => settings.controls.push(MeshControl {
+                region,
+                size,
+                growth: GROWTH,
+            }),
+        }
     }
     if let Some(problem) = simplesim_core::mesh_control_problems(&settings, "Mesh").first() {
         return Err(problem.clone());
@@ -149,9 +172,10 @@ pub fn apply_refine(
     doc: &mut crate::document::Document,
     study: StudyId,
     hint: &RefineHint,
+    mesh: Option<&FeMesh>,
 ) -> Result<String, String> {
     let size = refine_size(hint).ok_or("No element is above the target error.")?;
-    let command = refine_command(doc.project(), study, hint)?;
+    let command = refine_command(doc.project(), study, hint, mesh)?;
     doc.apply(command)
         .map_err(|e| format!("Could not change the mesh. {e}"))?;
     let units = doc.project().display_units;
@@ -273,7 +297,7 @@ mod tests {
         let study = doc.active_study().unwrap().clone();
         let before = doc.project().clone();
         let h = hint(&[(20.0, 1.0), (15.0, 2.0), (9.0, 3.0)]);
-        let note = apply_refine(&mut doc, study.id, &h).unwrap();
+        let note = apply_refine(&mut doc, study.id, &h, None).unwrap();
         assert!(note.contains("2 mm") && note.contains("faces"), "{note}");
         let cell = doc.project().mesh_cell(study.mesh_cell).unwrap();
         assert_eq!(cell.settings.controls.len(), 1);
@@ -298,9 +322,9 @@ mod tests {
     fn pressing_twice_makes_the_same_size_finer_instead_of_listing_it_twice() {
         let mut doc = doc_with_part();
         let study = doc.active_study().unwrap().clone();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 2.0)])).unwrap();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 1.0)])).unwrap();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 3.0)])).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 2.0)]), None).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 1.0)]), None).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 3.0)]), None).unwrap();
         let cell = doc.project().mesh_cell(study.mesh_cell).unwrap();
         assert_eq!(cell.settings.controls.len(), 1);
         assert_eq!(cell.settings.controls[0].size, 1.0);
@@ -311,7 +335,7 @@ mod tests {
         let mut doc = doc_with_part();
         let study = doc.active_study().unwrap().clone();
         let before = doc.project().clone();
-        let err = apply_refine(&mut doc, study.id, &hint(&[(2.0, 4.0)])).unwrap_err();
+        let err = apply_refine(&mut doc, study.id, &hint(&[(2.0, 4.0)]), None).unwrap_err();
         assert!(err.contains("above the target"), "{err}");
         assert_eq!(doc.project(), &before);
     }

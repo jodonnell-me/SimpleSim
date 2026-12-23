@@ -8,7 +8,10 @@ use crate::app::SimpleSimApp;
 
 /// Draws the slider over `area`.
 pub fn show(app: &mut SimpleSimApp, ctx: &Context, area: Rect) {
-    let several = app.view.assembly.as_ref().is_some_and(|s| s.all.len() > 1);
+    let several = app.view.assembly.as_ref().is_some_and(|s| s.all.len() > 1)
+        // Results of several parts move apart with them.
+        || (app.view.showing_results()
+            && app.results.results().is_some_and(|r| r.mesh.parts.len() > 1));
     if !several || app.view.measure.is_some() || app.setup.choose_bodies.is_some() {
         return;
     }

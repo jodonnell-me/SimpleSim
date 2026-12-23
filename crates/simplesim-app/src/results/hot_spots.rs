@@ -130,6 +130,9 @@ pub struct Row {
     pub value: String,
     /// Where it is, in plain English: "on face 12", "on edge 3" or "inside the part".
     pub place: String,
+    /// In results of several parts, the part it is on; the face and edge of `spot` are
+    /// that part's.
+    pub part: Option<simplesim_core::PartId>,
 }
 
 /// "on face 12" / "on edge 3", or "inside the part" when the node is more than a few
@@ -157,18 +160,54 @@ pub fn list(
     count: usize,
     extreme: Extreme,
 ) -> Result<Vec<Row>, String> {
+    let all = super::shown_parts::Choice::default();
+    list_for(results, &all, plot, criterion, count, extreme)
+}
+
+/// [`list`] limited to the part chosen in "Show results for".
+pub fn list_for(
+    results: &RunResults,
+    choice: &super::shown_parts::Choice,
+    plot: Plot,
+    criterion: FosCriterion,
+    count: usize,
+    extreme: Extreme,
+) -> Result<Vec<Row>, String> {
     let data = plots::plot_data(results, plot, criterion)
         .ok_or_else(|| "This plot is not available for these results.".to_string())?;
+    let data = super::shown_parts::limit(&results.mesh, choice, plot, data);
     let spots = hot_spots(&results.mesh, &data.values, count, None, extreme)?;
     let size = simplesim_core::results_sampling::mesh_size(&results.mesh);
     Ok(spots
         .into_iter()
         .enumerate()
-        .map(|(i, spot)| Row {
-            rank: i + 1,
-            value: plots::value_text(plot, spot.value),
-            place: place_text(&spot, size),
-            spot,
+        .map(|(i, mut spot)| {
+            // Several parts: the mesh numbers faces and edges by key.
+            let mut part = None;
+            if !results.mesh.parts.is_empty() {
+                if let Some(key) = spot.face {
+                    let (p, face) = results.mesh.cad_face(key);
+                    (part, spot.face) = (p, Some(face));
+                }
+                part = (results.mesh.parts.iter())
+                    .find(|p| p.nodes.contains(&spot.node))
+                    .map(|p| p.keys.part)
+                    .or(part);
+            }
+            let mut place = place_text(&spot, size);
+            let name = (results.assembly.as_ref())
+                .and_then(|a| part.and_then(|p| a.part(p)))
+                .map(|p| p.name.clone());
+            if let Some(name) = name {
+                place = format!("{place} of '{name}'");
+            }
+            Row {
+                rank: i + 1,
+                value: plots::value_text(plot, spot.value),
+                place,
+                spot,
+                part,
+            }
         })
         .collect())
 }

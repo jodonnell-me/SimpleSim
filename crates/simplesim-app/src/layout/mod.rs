@@ -22,6 +22,7 @@ pub mod parts_tree;
 pub mod profile_question;
 pub mod quick_access;
 pub mod report_window;
+pub mod results_assembly;
 pub mod results_component;
 pub mod results_extra;
 pub mod results_tab;

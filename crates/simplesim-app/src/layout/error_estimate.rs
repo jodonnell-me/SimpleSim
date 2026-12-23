@@ -67,7 +67,11 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.ctx().request_repaint();
     }
     if button.clicked() {
-        match refine::apply_refine(&mut app.doc, study, &hint) {
+        let mesh = app
+            .results
+            .results()
+            .map(|r| std::sync::Arc::clone(&r.mesh));
+        match refine::apply_refine(&mut app.doc, study, &hint, mesh.as_deref()) {
             Ok(note) => app.status_note = note,
             Err(problem) => app.status_note = problem,
         }

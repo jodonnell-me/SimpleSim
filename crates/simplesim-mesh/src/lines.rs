@@ -7,8 +7,17 @@
 //! distance measured in this file.
 //!
 //! Ends of lines that are within `TOUCHING_LINES` of each other become one point, so the beams
-//! there are joined. A line that ends **on** another one, but not at its end, is not joined to
-//! it; a note says so.
+//! there are joined.
+//!
+//! Where a line **ends on the middle of another line**, that one is divided there and the beams
+//! are joined (owner decision 2026-12-23). A curve is measured itself, not its straight pieces,
+//! and gets a point exactly there. A note says how many places were joined.
+//!
+//! Lines that only **cross**, with no end there, are not joined: braces often pass each other. A
+//! note says how many places there are.
+//!
+//! Where two lines **lie on each other**, the beam would be there twice and twice as stiff. One is
+//! kept, and a note says so.
 //!
 //! # Which way the sections point
 //! Without a direction, the first axis of a section points up (Z), or along X on an upright
@@ -16,10 +25,12 @@
 //! to the next. There, every beam of the chain gets a direction of its own: the one of the
 //! first beam, carried along the curve without twisting.
 
+use std::collections::BTreeSet;
+
 use simplesim_core::orthotropic::PARALLEL_LIMIT_DEG;
 use simplesim_core::{
-    Beam, BeamFrame, BeamId, BeamPoint, BeamPointId, Command, EdgeKind, FrameId, FrameSource,
-    NewFrameFile, PartEdge, PartEdgeId, StepFile, StudyId, Vec3,
+    Beam, BeamId, BeamPoint, BeamPointId, Command, FrameSource, NewFrameFile, PartEdge, StepFile,
+    StudyId, Vec3,
 };
 
 use crate::MeshError;
@@ -47,6 +58,8 @@ pub struct CadLines {
     pub beams: Vec<Beam>,
     /// The largest distance between a curve and its beams (mm); 0 with straight lines only.
     pub deviation: f64,
+    /// In how many places the end of a line was joined to the middle of another.
+    pub joined: usize,
     /// What the user should know, in plain sentences.
     pub notes: Vec<String>,
 }
@@ -81,10 +94,85 @@ fn v3(v: V) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
 
-/// Points along a curve so that it turns by at most [`MOST_TURN_DEG`] between two, with the
-/// largest distance of the curve from the straight pieces.
-fn chain(s: &mut Session, tag: i32) -> Result<(Vec<V>, f64), MeshError> {
-    let (a, b) = s.curve_bounds(tag)?;
+/// A curve of the file.
+struct Curve {
+    tag: i32,
+    straight: bool,
+    /// The range of its parameter.
+    from: f64,
+    to: f64,
+    start: V,
+    end: V,
+    /// Its box.
+    lo: V,
+    hi: V,
+}
+
+impl Curve {
+    fn read(s: &mut Session, tag: i32) -> Result<Self, MeshError> {
+        let (from, to) = s.curve_bounds(tag)?;
+        let ends = s.curve_points(tag, &[from, to])?;
+        let &[start, end] = ends.as_slice() else {
+            return Err(MeshError::Gmsh("a curve could not be read".into()));
+        };
+        let (lo, hi) = s.bounding_box(1, tag)?;
+        Ok(Self {
+            tag,
+            straight: s.entity_type(1, tag)? == "Line",
+            from,
+            to,
+            start,
+            end,
+            lo,
+            hi,
+        })
+    }
+
+    /// The parameter of the nearest place on the curve when `p` is within `near` of it.
+    fn touches(&self, s: &mut Session, p: V, near: f64) -> Result<Option<f64>, MeshError> {
+        if (0..3).any(|k| p[k] < self.lo[k] - near || p[k] > self.hi[k] + near) {
+            return Ok(None);
+        }
+        let t = if self.straight {
+            let along = sub(self.end, self.start);
+            let share = dot(sub(p, self.start), along) / dot(along, along);
+            self.from + share * (self.to - self.from)
+        } else {
+            let found = s.closest_on_curve(self.tag, &[p])?;
+            found.first().map_or(self.from, |x| x.0)
+        };
+        let t = t.clamp(self.from.min(self.to), self.from.max(self.to));
+        let on = s.curve_points(self.tag, &[t])?;
+        Ok((on.first())
+            .filter(|q| norm(sub(p, **q)) <= near)
+            .map(|_| t))
+    }
+
+    /// Whether the boxes of two curves are within `near`.
+    fn is_near(&self, other: &Curve, near: f64) -> bool {
+        (0..3).all(|k| self.lo[k] <= other.hi[k] + near && other.lo[k] <= self.hi[k] + near)
+    }
+}
+
+/// A piece of a curve between two points where beams are joined.
+struct Piece {
+    /// Its range of the parameter.
+    from: f64,
+    to: f64,
+    /// The points at its ends.
+    a: BeamPointId,
+    b: BeamPointId,
+}
+
+/// The parameters inside a piece of a curve that divide it so that it turns by at most
+/// [`MOST_TURN_DEG`] between two, but in no less than `least` pieces; and the largest distance
+/// of the curve from the straight pieces.
+fn chain(
+    s: &mut Session,
+    tag: i32,
+    (a, b): (f64, f64),
+    least: usize,
+) -> Result<(Vec<f64>, f64), MeshError> {
     let t: Vec<f64> = (0..=SAMPLES)
         .map(|i| a + (b - a) * i as f64 / SAMPLES as f64)
         .collect();
@@ -103,8 +191,6 @@ fn chain(s: &mut Session, tag: i32) -> Result<(Vec<V>, f64), MeshError> {
         turned[i] = turned[i - 1] + step;
     }
     let total = turned[SAMPLES];
-    let closed = norm(sub(on[0], on[SAMPLES])) <= 1e-9 * (1.0 + norm(on[0]));
-    let least = if closed { 3 } else { 1 };
     let pieces = ((total / MOST_TURN_DEG - 1e-6).ceil() as usize).max(least);
     let mut at = vec![t[0]];
     let mut i = 0;
@@ -131,7 +217,9 @@ fn chain(s: &mut Session, tag: i32) -> Result<(Vec<V>, f64), MeshError> {
         let share = dot(sub(*p, a), chord) / dot(chord, chord);
         off = off.max(norm(sub(*p, add(a, scale(chord, share.clamp(0.0, 1.0))))));
     }
-    Ok((points, off))
+    at.pop();
+    at.remove(0);
+    Ok((at, off))
 }
 
 /// The directions of the sections along a chain, where the automatic rule would make them
@@ -179,57 +267,98 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
     let (lo, hi) = box_of(s, 1, curves)?;
     let diagonal = norm(sub(hi, lo));
     let near = touching(diagonal);
-    let mut kept: Vec<i32> = Vec::new();
+    let mut read: Vec<Curve> = Vec::new();
     for c in curves {
         if s.occ_mass(1, *c)? > near {
-            kept.push(*c);
+            read.push(Curve::read(s, *c)?);
         }
     }
     let mut notes = Vec::new();
-    if kept.len() < curves.len() {
-        notes.push(format!(
-            "{} line(s) without length were left out.",
-            curves.len() - kept.len()
-        ));
+    if read.len() < curves.len() {
+        notes.push(match curves.len() - read.len() {
+            1 => "1 line without length was left out.".to_string(),
+            n => format!("{n} lines without length were left out."),
+        });
     }
-    let numbered = (1u32..).zip(kept.iter().copied());
-    let lines = part_edge_facts_as(s, numbered, diagonal)?;
+
+    // The points where lines end, and the points of each line: those and the ends of others on
+    // its middle.
     let mut points: Vec<BeamPoint> = Vec::new();
+    let mut ends: Vec<[BeamPointId; 2]> = Vec::with_capacity(read.len());
+    for c in &read {
+        ends.push([c.start, c.end].map(|p| {
+            let there = (points.iter())
+                .find(|q| norm(sub(p, q.position.to_array())) <= near)
+                .map(|q| q.id);
+            there.unwrap_or_else(|| add_point(&mut points, p))
+        }));
+    }
+    let mut pieces: Vec<Vec<Piece>> = Vec::with_capacity(read.len());
+    for (c, [first, last]) in read.iter().zip(&ends) {
+        let mut stops = vec![(c.from, *first)];
+        for p in points.iter().filter(|p| p.id != *first && p.id != *last) {
+            if let Some(t) = c.touches(s, p.position.to_array(), near)? {
+                stops.push((t, p.id));
+            }
+        }
+        stops.push((c.to, *last));
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let own = (stops.windows(2)).map(|w| Piece {
+            from: w[0].0,
+            to: w[1].0,
+            a: w[0].1,
+            b: w[1].1,
+        });
+        pieces.push(own.collect());
+    }
+    let twice = drop_doubles(s, &read, &mut pieces, near)?;
+    let ends_at = |own: &[Piece], id: BeamPointId| {
+        own.first().is_some_and(|p| p.a == id) || own.last().is_some_and(|p| p.b == id)
+    };
+    let mut joined = 0;
+    for (i, own) in pieces.iter().enumerate() {
+        let inside = own.iter().skip(1).map(|p| p.a);
+        let of_another = |id: &BeamPointId| {
+            (pieces.iter().enumerate()).any(|(j, other)| j != i && ends_at(other, *id))
+        };
+        joined += inside.filter(of_another).count();
+    }
+
+    let left: Vec<usize> = (0..read.len()).filter(|i| !pieces[*i].is_empty()).collect();
+    let numbered = (1u32..).zip(left.iter().map(|i| read[*i].tag));
+    let lines = part_edge_facts_as(s, numbered, diagonal)?;
     let mut beams: Vec<Beam> = Vec::new();
     let mut deviation = 0.0_f64;
-    // The points that are ends of lines; only those are joined.
-    let mut ends: Vec<(BeamPointId, V)> = Vec::new();
-    for (line, tag) in lines.iter().zip(&kept) {
-        let places = if line.kind == EdgeKind::Line {
-            vec![line.start.to_array(), line.end.to_array()]
+    let mut off_by: Vec<f64> = Vec::with_capacity(lines.len());
+    for (line, i) in lines.iter().zip(&left) {
+        let (c, own) = (&read[*i], &pieces[*i]);
+        let closed = own[0].a == own[own.len() - 1].b;
+        let least = if closed {
+            3_usize.div_ceil(own.len())
         } else {
-            let (places, off) = chain(s, *tag)?;
-            deviation = deviation.max(off);
-            places
+            1
         };
-        let turned = if places.len() > 2 {
-            directions(&places)
-        } else {
-            None
-        };
-        let mut ids = Vec::with_capacity(places.len());
-        for (i, p) in places.iter().enumerate() {
-            let is_end = i == 0 || i + 1 == places.len();
-            let there = (ends.iter()).find(|(_, q)| is_end && norm(sub(*p, *q)) <= near);
-            if let Some((id, _)) = there {
-                ids.push(*id);
-                continue;
+        let mut ids = vec![own[0].a];
+        let mut off = 0.0_f64;
+        for piece in own {
+            if !c.straight {
+                let (at, by) = chain(s, c.tag, (piece.from, piece.to), least)?;
+                off = off.max(by);
+                for p in s.curve_points(c.tag, &at)? {
+                    ids.push(add_point(&mut points, p));
+                }
             }
-            let id = BeamPointId(points.len() as u32 + 1);
-            points.push(BeamPoint {
-                id,
-                position: v3(*p),
-            });
-            if is_end {
-                ends.push((id, *p));
-            }
-            ids.push(id);
+            ids.push(piece.b);
         }
+        deviation = deviation.max(off);
+        off_by.push(off);
+        let place = |id: &BeamPointId| points[id.0 as usize - 1].position.to_array();
+        let places: Vec<V> = ids.iter().map(place).collect();
+        let turned = if c.straight {
+            None
+        } else {
+            directions(&places)
+        };
         for (i, w) in ids.windows(2).enumerate() {
             beams.push(Beam {
                 line: Some(line.id),
@@ -238,64 +367,228 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
             });
         }
     }
-    notes.extend(ends_on_lines(&points, &beams, near));
+    let curves: Vec<(&Curve, f64)> = left.iter().map(|i| &read[*i]).zip(off_by).collect();
+    let crossings = crossings(s, &curves, &lines, &points, &beams, near)?;
+    notes.extend(told(joined, &twice, crossings));
     Ok(CadLines {
         lines,
         points,
         beams,
         deviation,
+        joined,
         notes,
     })
 }
 
-/// A note for the ends of lines that lie on another line but not at its end.
-fn ends_on_lines(points: &[BeamPoint], beams: &[Beam], near: f64) -> Option<String> {
-    let frame = BeamFrame {
-        id: FrameId(0),
-        name: String::new(),
-        points: points.to_vec(),
-        beams: beams.to_vec(),
-        source: None,
-    };
-    let mut found: Vec<(PartEdgeId, PartEdgeId)> = Vec::new();
-    for b in beams {
-        for end in [b.a, b.b] {
-            let Some(p) = frame.point(end).map(|p| p.position.to_array()) else {
+fn add_point(points: &mut Vec<BeamPoint>, p: V) -> BeamPointId {
+    let id = BeamPointId(points.len() as u32 + 1);
+    points.push(BeamPoint {
+        id,
+        position: v3(p),
+    });
+    id
+}
+
+/// How many lines lie on others.
+struct Twice {
+    whole: usize,
+    parts: usize,
+    /// Those that could not be left out.
+    kept: usize,
+}
+
+/// Leaves out the pieces of lines that lie on a piece of another line. What is left of a line
+/// stays in one part.
+fn drop_doubles(
+    s: &mut Session,
+    curves: &[Curve],
+    pieces: &mut [Vec<Piece>],
+    near: f64,
+) -> Result<Twice, MeshError> {
+    let mut parts: BTreeSet<usize> = BTreeSet::new();
+    let mut kept = 0;
+    for i in 0..curves.len() {
+        for j in 0..i {
+            if !curves[i].is_near(&curves[j], near) {
                 continue;
-            };
-            for other in beams.iter().filter(|o| o.line != b.line) {
-                let Some((u, v)) = frame
-                    .ends(other)
-                    .filter(|_| other.a != end && other.b != end)
-                else {
+            }
+            let mut k = 0;
+            while k < pieces[i].len() {
+                let mut same = None;
+                for (m, other) in pieces[j].iter().enumerate() {
+                    let one = &pieces[i][k];
+                    let ends = |p: &Piece| (p.a.min(p.b), p.a.max(p.b));
+                    if ends(one) == ends(other)
+                        && lies_on(s, (&curves[i], one), (&curves[j], other), near)?
+                    {
+                        same = Some(m);
+                        break;
+                    }
+                }
+                let Some(m) = same else {
+                    k += 1;
                     continue;
                 };
-                let (u, chord) = (u.to_array(), v.minus(u).to_array());
-                let share = dot(sub(p, u), chord) / dot(chord, chord);
-                let on = (0.0..=1.0).contains(&share)
-                    && norm(sub(p, add(u, scale(chord, share)))) <= near;
-                if let (true, Some(x), Some(y)) = (on, b.line, other.line)
-                    && !found.contains(&(x, y))
-                {
-                    found.push((x, y));
+                let at_end = |list: &[Piece], k: usize| k == 0 || k + 1 == list.len();
+                if at_end(&pieces[i], k) {
+                    pieces[i].remove(k);
+                    parts.insert(i);
+                } else if at_end(&pieces[j], m) {
+                    pieces[j].remove(m);
+                    parts.insert(j);
+                    k += 1;
+                } else {
+                    kept += 1;
+                    k += 1;
                 }
             }
         }
     }
-    let list: Vec<String> = (found.iter().take(5))
-        .map(|(x, y)| format!("line {} on line {}", x.0, y.0))
-        .collect();
-    let more = found.len().saturating_sub(5);
-    (!found.is_empty()).then(|| {
-        format!(
-            "Some lines end on another line, but not at its end: {}{}. The beams are not joined \
-             there. Divide the other line at that point in the CAD file to join them.",
-            list.join(", "),
-            if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            }
-        )
+    let whole = parts.iter().filter(|i| pieces[**i].is_empty()).count();
+    Ok(Twice {
+        whole,
+        parts: parts.len() - whole,
+        kept,
     })
+}
+
+/// Whether a piece of a curve with the same ends as a piece of another lies on it.
+fn lies_on(
+    s: &mut Session,
+    (curve, piece): (&Curve, &Piece),
+    (other, there): (&Curve, &Piece),
+    near: f64,
+) -> Result<bool, MeshError> {
+    let t = [0.25, 0.5, 0.75].map(|x| piece.from + x * (piece.to - piece.from));
+    for p in s.curve_points(curve.tag, &t)? {
+        let on = other.touches(s, p, near)?;
+        if !on.is_some_and(|t| t > there.from && t < there.to) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The nearest points of two straight pieces: the smallest distance of two lines, with the
+/// parameters kept inside the pieces (least squares in two unknowns, then one after the other).
+fn nearest(p: [V; 2], q: [V; 2]) -> (V, V) {
+    let (u, v, w) = (sub(p[1], p[0]), sub(q[1], q[0]), sub(p[0], q[0]));
+    let (a, b, c, d, e) = (dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w));
+    let den = a * c - b * b;
+    let mut x = if den > 1e-12 * a * c {
+        ((b * e - c * d) / den).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let y = ((b * x + e) / c).clamp(0.0, 1.0);
+    x = ((b * y - d) / a).clamp(0.0, 1.0);
+    (add(p[0], scale(u, x)), add(q[0], scale(v, y)))
+}
+
+/// The number of places where lines touch without a common point there.
+fn crossings(
+    s: &mut Session,
+    curves: &[(&Curve, f64)],
+    lines: &[PartEdge],
+    points: &[BeamPoint],
+    beams: &[Beam],
+    near: f64,
+) -> Result<usize, MeshError> {
+    let place = |id: BeamPointId| points[id.0 as usize - 1].position.to_array();
+    let own: Vec<Vec<&Beam>> = (lines.iter())
+        .map(|l| beams.iter().filter(|b| b.line == Some(l.id)).collect())
+        .collect();
+    let ids =
+        |i: usize| -> BTreeSet<BeamPointId> { own[i].iter().flat_map(|b| [b.a, b.b]).collect() };
+    let mut count = 0;
+    for i in 0..curves.len() {
+        for j in 0..i {
+            let ((one, off), (other, by)) = (curves[i], curves[j]);
+            if !one.is_near(other, near) {
+                continue;
+            }
+            let common: Vec<V> = ids(i).intersection(&ids(j)).map(|p| place(*p)).collect();
+            let mut found: Vec<V> = Vec::new();
+            for b in &own[i] {
+                for c in &own[j] {
+                    let (mut p, mut q) =
+                        nearest([place(b.a), place(b.b)], [place(c.a), place(c.b)]);
+                    if norm(sub(p, q)) > near + off + by {
+                        continue;
+                    }
+                    if !(one.straight && other.straight) {
+                        // On the curves themselves: from one to the other and back.
+                        for _ in 0..50 {
+                            let last = p;
+                            let on = |c: &Curve, s: &mut Session, p: V| {
+                                let near = s.closest_on_curve(c.tag, &[p])?;
+                                Ok::<V, MeshError>(near.first().map_or(p, |x| x.1))
+                            };
+                            q = on(other, s, p)?;
+                            p = on(one, s, q)?;
+                            if norm(sub(p, last)) < 1e-3 * near {
+                                break;
+                            }
+                        }
+                    }
+                    let far = |x: &V| norm(sub(*x, p)) > 10.0 * near;
+                    if norm(sub(p, q)) <= near && common.iter().all(far) && found.iter().all(far) {
+                        found.push(p);
+                    }
+                }
+            }
+            count += found.len();
+        }
+    }
+    Ok(count)
+}
+
+/// The notes about lines that touch.
+fn told(joined: usize, twice: &Twice, crossings: usize) -> Vec<String> {
+    let mut notes = Vec::new();
+    match joined {
+        0 => {}
+        1 => notes.push(
+            "In 1 place a line ends on the middle of another line. The other line was divided \
+             there and the beams are joined."
+                .to_string(),
+        ),
+        n => notes.push(format!(
+            "In {n} places a line ends on the middle of another line. The other line was divided \
+             there and the beams are joined."
+        )),
+    }
+    let doubled = twice.whole + twice.parts;
+    if doubled > 0 {
+        let what = match (twice.whole, twice.parts) {
+            (1, 0) => "1 line lies on another line".to_string(),
+            (n, 0) => format!("{n} lines lie on other lines"),
+            (0, 1) => "A part of 1 line lies on another line".to_string(),
+            (0, n) => format!("Parts of {n} lines lie on other lines"),
+            (_, _) => format!("{doubled} lines lie on other lines, some of them only in part"),
+        };
+        notes.push(format!(
+            "{what}. Only one beam was made there, or it would be twice as stiff."
+        ));
+    }
+    if twice.kept > 0 {
+        notes.push(format!(
+            "In {} places two lines lie on each other and both are there, so the beam is twice as \
+             stiff. Delete one of them in the CAD file.",
+            twice.kept
+        ));
+    }
+    match crossings {
+        0 => {}
+        n => notes.push(format!(
+            "In {} lines cross but none ends there. The beams are not joined there. To join them, \
+             divide the lines at that point in the CAD file.",
+            if n == 1 {
+                "1 place".to_string()
+            } else {
+                format!("{n} places")
+            }
+        )),
+    }
+    notes
 }

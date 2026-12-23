@@ -992,6 +992,10 @@ section wins.
 ### 2. Beams
 - **Drawn in the app:** points, typed or clicked, connected with lines.
 - **From a CAD file:** the lines of a STEP or IGES file; each line becomes a beam.
+- **Lines that touch** (owner decision 2026-12-23): where a line ends on the middle of another line,
+  SimpleSim divides the other line there and **joins the beams stiffly**, and the import message says
+  in how many places. Lines that only cross are not joined (braces often pass each other); the message
+  gives their number. Of two lines on the same place one is kept, and the message says so.
 - **Cross-sections:** round bar, round tube, rectangle, square and rectangular tube, I, channel (U),
   angle (L) and T, with typed sizes and a small picture.
 - **Joints:** beams that share a point are joined stiffly. In Advanced mode a beam end can be changed

@@ -249,10 +249,15 @@ fn say(what: &str, m: &FeMesh, area: f64, exact: f64, n: (f64, f64)) {
 /// An L of sheet metal, 2 mm thick, 40 wide, with straight arms of 60 (along X) and 50
 /// (along Z) and an inside radius `ri`.
 fn bracket(ri: f64) -> Part {
+    angle(ri, [60.0, 50.0], 40.0)
+}
+
+/// The same with other arms and another width.
+fn angle(ri: f64, arms: [f64; 2], width: f64) -> Part {
     let (t, ro) = (2.0, ri + 2.0);
     // The centre of the bend is (0, 0, ro); the arms start there.
     solid(&format!(
-        "Point(1) = {{60,0,0}};
+        "Point(1) = {{{x},0,0}};
 Point(2) = {{0,0,0}};
 Point(3) = {{0,0,{ro}}};
 Point(4) = {{-{ro},0,{ro}}};
@@ -260,7 +265,7 @@ Point(5) = {{-{ro},0,{z}}};
 Point(6) = {{-{ri},0,{z}}};
 Point(7) = {{-{ri},0,{ro}}};
 Point(8) = {{0,0,{t}}};
-Point(9) = {{60,0,{t}}};
+Point(9) = {{{x},0,{t}}};
 Line(1) = {{1,2}};
 Circle(2) = {{2,3,4}};
 Line(3) = {{4,5}};
@@ -271,9 +276,10 @@ Line(7) = {{8,9}};
 Line(8) = {{9,1}};
 Curve Loop(1) = {{1,2,3,4,5,6,7,8}};
 Plane Surface(1) = {{1}};
-Extrude {{0,40,0}} {{ Surface{{1}}; }}
+Extrude {{0,{width},0}} {{ Surface{{1}}; }}
 Recursive Delete {{ Surface{{1}}; }}",
-        z = ro + 50.0
+        x = arms[0],
+        z = ro + arms[1]
     ))
 }
 
@@ -798,6 +804,12 @@ Rotate { {0,1,0}, {0,0,0}, 4*Pi/3 } { Surface{3}; }";
             let m = mesh(&p, &settings(None));
             let found = middle_area(&m);
             if what == "star" {
+                assert_eq!(m.notes, [UNCLEAR_SIDES_NOTE]);
+                // Then the surfaces can only be the middle of the sheets.
+                let mut p = p.clone();
+                p.shell.as_mut().unwrap().faces[1].position = Some(SurfacePosition::Top);
+                let e = mesh_shell(&p, &settings(None), None, &RunControl::default());
+                assert!(e.unwrap_err().to_string().contains("must be the middle"));
                 // The common edge is one row of nodes.
                 let on_edge = m.nodes.iter().filter(|p| p[0].hypot(p[2]) < 1e-9).count();
                 let on_side = m
@@ -1063,4 +1075,144 @@ fn a_study_with_solids_only_gets_exactly_the_mesh_it_had() {
     let new = mesh_study(&job, &set, None, &control).unwrap();
     assert_eq!(new, old);
     assert!(new.shells.tris.is_empty() && new.beams.elements.is_empty());
+}
+
+/// The normal at the first corner of every face.
+fn tops(m: &FeMesh) -> Vec<Point> {
+    (m.shells.faces.iter())
+        .map(|f| m.shells.normals[f.elements.start][0])
+        .collect()
+}
+
+#[test]
+fn walls_between_faces_do_not_part_the_sides_of_a_sheet() {
+    if !gmsh() {
+        return;
+    }
+    // A plate in two halves drawn in opposite directions, with a wall on the line between.
+    let halves = "Rectangle(1) = {0,0,0, 50,40};
+Rectangle(2) = {50,-40,0, 50,40};
+Rotate { {1,0,0}, {50,0,0}, Pi } { Surface{2}; }
+Rectangle(3) = {50,0,0, 30,40};
+Rotate { {0,1,0}, {50,0,0}, -Pi/2 } { Surface{3}; }";
+    for ext in ["step", "iges"] {
+        let p = thick(part(&format!("halves.{ext}"), halves, true), 1.0);
+        let m = mesh(&p, &settings(None));
+        let n = tops(&m);
+        println!("{n:?} {:?}", m.notes);
+        assert!(n[0][2] > 0.999 && n[1][2] > 0.999, "{n:?}");
+        assert!(m.notes.is_empty());
+        // The project says the same as the mesh.
+        assert!(p.faces[..2].iter().all(|f| f.normal.unwrap().z > 0.999));
+        // So "top" puts the middle below both halves.
+        let mut p = p;
+        for f in &mut p.shell.as_mut().unwrap().faces {
+            f.position = Some(SurfacePosition::Top);
+        }
+        let m = mesh(&p, &settings(None));
+        for f in &m.shells.faces[..2] {
+            let e = f.elements.start;
+            assert!((m.shells.middle_of(e, &m.nodes).unwrap()[0][2] + 0.5).abs() < 1e-9);
+        }
+    }
+    // A box in two cells: the skin has its top outside all the way round.
+    let cells = "Box(1) = {0,0,0, 50,40,30};
+Box(2) = {50,0,0, 50,40,30};
+BooleanFragments{ Volume{1}; Delete; }{ Volume{2}; Delete; }
+Delete { Volume{1,2}; }";
+    let p = thick(part("cells.step", cells, true), 1.0);
+    assert_eq!(p.faces.len(), 11);
+    let m = mesh(&p, &settings(None));
+    assert!(m.notes.is_empty(), "{:?}", m.notes);
+    for (f, n) in m.shells.faces.iter().zip(tops(&m)) {
+        let c = face(&p, f.face).centroid.to_array();
+        let out = sub(c, [50.0, 20.0, 15.0]);
+        let baffle = (c[0] - 50.0).abs() < 1e-6 && (c[1] - 20.0).abs() < 1e-6 && c[2] == 15.0;
+        assert!(baffle || dot(out, n) > 0.0, "face {}: {n:?}", f.face.0);
+    }
+}
+
+#[test]
+fn very_tight_bends_keep_the_mesh_small_and_the_middle_right() {
+    if !gmsh() {
+        return;
+    }
+    for ri in [0.2, 0.05] {
+        for outside in [false, true] {
+            let p = angle(ri, [500.0, 500.0], 500.0);
+            let ro = ri + 2.0;
+            let r = if outside { ro } else { ri };
+            let picked = faces(&p, |f| match f.kind {
+                FaceKind::Cylinder => (f.radius.unwrap() - r).abs() < 1e-9,
+                _ => {
+                    let (n, c) = (f.normal.unwrap(), f.centroid);
+                    let k = if outside { -1.0 } else { 1.0 };
+                    (n.z * k > 0.9 && c.z < 3.0) || (n.x * k > 0.9 && c.x < 0.0)
+                }
+            });
+            let p = shell_of(p, &picked);
+            let start = std::time::Instant::now();
+            let m = mesh(&p, &settings(None));
+            let time = start.elapsed();
+            let exact = 500.0 * (1000.0 + (ri + 1.0) * PI / 2.0);
+            let area = middle_area(&m);
+            // The bend itself, and how far its middle is from the exact arc.
+            let bend = m
+                .shells
+                .faces
+                .iter()
+                .find(|f| face(&p, f.face).kind == FaceKind::Cylinder);
+            let mut off = 0.0_f64;
+            let mut bent = 0.0;
+            for e in bend.unwrap().elements.clone() {
+                let q = m.shells.middle_of(e, &m.nodes).unwrap();
+                for x in &q {
+                    off = off.max((x[0].hypot(x[2] - ro) - (ri + 1.0)).abs());
+                }
+                // Halfway along each edge the curved element is at (3a + 6m - b) / 8.
+                for (a, b, c) in [(0, 1, 3), (1, 2, 4), (2, 0, 5)] {
+                    for (a, b) in [(a, b), (b, a)] {
+                        let x: Point = std::array::from_fn(|k| {
+                            (3.0 * q[a][k] + 6.0 * q[c][k] - q[b][k]) / 8.0
+                        });
+                        bent = f64::max(bent, (x[0].hypot(x[2] - ro) - (ri + 1.0)).abs());
+                    }
+                }
+            }
+            println!(
+                "ri {ri} outside {outside}: {} elements in {time:?}, area {:+.1e}, middle of the \
+                 bend off by {off:.1e} at nodes and {bent:.1e} between, slip {:.1e}, {:?}",
+                m.shells.tris.len(),
+                area / exact - 1.0,
+                slip(&m),
+                m.notes
+            );
+            assert!((m.shells.tris.len() as f64) < 1.1 * MOST_ELEMENTS);
+            assert!((area / exact - 1.0).abs() < 1e-4);
+            assert!(off < 1e-9 && bent < 0.02 * 2.0);
+            assert_eq!(m.notes, [TIGHT_BENDS_NOTE]);
+        }
+    }
+    // A foil of 0.02 is thin in the same bend: there the limit makes the elements coarser.
+    let foil = "Point(1) = {500,0,0};
+Point(2) = {0,0,0};
+Point(3) = {0,0,0.2};
+Point(4) = {-0.2,0,0.2};
+Point(5) = {-0.2,0,500};
+Line(1) = {1,2};
+Circle(2) = {2,3,4};
+Line(3) = {4,5};
+Extrude {0,500,0} { Curve{1,2,3}; }";
+    let p = thick(part("foil.step", foil, true), 0.02);
+    let start = std::time::Instant::now();
+    let m = mesh(&p, &settings(None));
+    println!(
+        "foil: {} elements in {:?}, slip {:.1e}, {:?}",
+        m.shells.tris.len(),
+        start.elapsed(),
+        slip(&m),
+        m.notes
+    );
+    assert!((m.shells.tris.len() as f64) < 1.1 * MOST_ELEMENTS);
+    assert_eq!(m.notes, [COARSE_BENDS_NOTE]);
 }

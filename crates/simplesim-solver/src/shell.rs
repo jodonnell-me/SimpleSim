@@ -129,6 +129,10 @@
 //! t = 0.1), nothing on ellipses and tank ends. On cones with free ends and only 4 elements
 //! in 90° the movement got worse, from 26 to 36 % at 100/t = 100; with 8 it is 1.3 and 1.0 %.
 //!
+//! **Thin cones with free ends need a fine mesh.** At 100/t = 1000 the movement is about 65 % off
+//! with 8 elements in 90° when both ends are free, and 5 to 11 % when an end is held round. With 16
+//! elements it is 1 to 3.4 %.
+//!
 //! Neighbours lift a node they share by the same amount if it lies on a smooth sheet. At a fold,
 //! or where thicknesses change with the nodes on the top or bottom, they do not, and the pull
 //! goes over with a small offset. At the rim of a flat lid and at a step from t = 2 to 1 at

@@ -49,14 +49,6 @@ pub fn mesh_study(
     if shells.is_empty() && study.frames.is_empty() {
         return mesh_solids(settings);
     }
-    if let (Some(shell), true) = (shells.first(), sizes.is_some()) {
-        return Err(MeshError::Input(format!(
-            "Adaptive meshing does not work with shells yet, and part '{}' is one. Turn it off \
-             for this study.",
-            shell.name
-        )));
-    }
-
     let keys = PartKeys::of(all.iter().copied());
     let several = all.len() + study.frames.len() > 1;
     let mut mesh = FeMesh::default();
@@ -94,7 +86,8 @@ pub fn mesh_study(
                 growth: FOOT_GROWTH,
             });
         }
-        let mut shell = mesh_shell(part, &own, None, control).map_err(|e| old_numbers(e, &kept))?;
+        let mut shell =
+            mesh_shell(part, &own, sizes, control).map_err(|e| old_numbers(e, &kept))?;
         // The user did not ask for those at the ends of beams, so a note on them says nothing.
         (shell.notes).retain(|n| control_number(n).is_none_or(|i| i <= asked));
         shell.notes = (shell.notes.into_iter()).map(|n| kept.old(&n)).collect();
@@ -184,6 +177,11 @@ fn append(mesh: &mut FeMesh, own: FeMesh, keys: &[PartKeys]) {
     }
     for (id, angles) in own.cad_angles.lines {
         mesh.cad_angles.lines.insert(new_edge(id), angles);
+    }
+    let corners = own.cad_angles.corners.into_iter();
+    (mesh.cad_angles.corners).extend(corners.map(|(n, angle)| (n + first, angle)));
+    for ((n, face), angle) in own.cad_angles.of_faces {
+        (mesh.cad_angles.of_faces).insert((n + first, new_face(face)), angle);
     }
     mesh.notes.extend(own.notes);
     for mut m in own.matched {

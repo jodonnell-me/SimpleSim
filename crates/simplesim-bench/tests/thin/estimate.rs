@@ -13,10 +13,10 @@ const LOW: f64 = 0.8;
 const HIGH: f64 = 1.25;
 
 /// The exact stress for a point in the middle of the sheet and a height above it.
-type Exact<'a> = &'a dyn Fn(Point, f64) -> [f64; 6];
+pub(super) type Exact<'a> = &'a dyn Fn(Point, f64) -> [f64; 6];
 
 /// Estimated and true overall error (%), and estimated over true.
-fn compare(m: &Model, r: &RunResults, exact: Exact) -> [f64; 3] {
+pub(super) fn compare(m: &Model, r: &RunResults, exact: Exact) -> [f64; 3] {
     let est = r.error_estimate.as_ref().unwrap();
     assert_eq!(est.element_percent.len(), r.mesh.shells.tris.len());
     let truth = shell_error_against(&m.project(), m.study, r, exact).unwrap();
@@ -64,13 +64,13 @@ fn tensor(a: Point, b: Point, n: Point, [aa, bb, an]: [f64; 3]) -> [f64; 6] {
 /// *Bending:* the plate carries Q = q (r² − a²)/(2r), and the turn ψ of the normal follows from
 /// D (ψ'' + ψ'/r − ψ/r²) = Q (which holds with the shear of the model too, as ψ is the turn and not
 /// the slope): ψ = c₁ r + c₂/r + q/(2D) (r³/8 − a² r ln r/2), with ψ(b) = 0 and M_r(a) = 0.
-struct Disc {
-    a: f64,
-    b: f64,
-    t: f64,
+pub(super) struct Disc {
+    pub a: f64,
+    pub b: f64,
+    pub t: f64,
     /// ρω² (N/mm⁴) and the pressure on the top (MPa).
-    spin: f64,
-    q: f64,
+    pub spin: f64,
+    pub q: f64,
 }
 
 impl Disc {
@@ -112,14 +112,14 @@ impl Disc {
         ]
     }
 
-    fn stress(&self, x: Point, z: f64) -> [f64; 6] {
+    pub(super) fn stress(&self, x: Point, z: f64) -> [f64; 6] {
         let r = x[0].hypot(x[1]);
         let (a, b) = ([x[0] / r, x[1] / r, 0.0], [-x[1] / r, x[0] / r, 0.0]);
         let [nr, nt, mr, mt, q] = self.at(r);
         tensor(a, b, [0.0, 0.0, 1.0], [nr + z * mr, nt + z * mt, q])
     }
 
-    fn model(&self) -> Model {
+    pub(super) fn model(&self) -> Model {
         let m = Model::new();
         let Self { a, b, t, spin, q } = *self;
         let script = format!(
@@ -267,11 +267,7 @@ Extrude {{0,0,{width}}} {{ Curve{{1}}; }}"
 /// give M''''/k − M''/S + M/D = 0 with k = E t/R², so M = Re(C e^(−λx)), λ⁴/k − λ²/S + 1/D = 0, and
 /// w = (M'' + p)/k. C follows from w = β = 0 at the fixed end; the other one is far away.
 /// Curvature terms t/R of the model are left out here: 0.5 % of the stress.
-#[test]
-fn the_estimate_of_a_tube() {
-    if !gmsh() {
-        return;
-    }
+pub(super) fn tube() -> (Model, impl Fn(Point, f64) -> [f64; 6]) {
     let (r, t, l) = (50.0, 0.5, 40.0);
     let m = Model::new();
     let script = format!(
@@ -293,7 +289,7 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
     let d = E * t.powi(3) / (12.0 * (1.0 - NU * NU));
     // Complex numbers as pairs.
     type Z = [f64; 2];
-    let mul = |a: Z, b: Z| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    let mul = move |a: Z, b: Z| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
     // λ² = k (1/S + √(1/S² − 4/(k D)))/2, with a negative number under the root.
     let square = [
         k / (2.0 * s),
@@ -310,7 +306,7 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
     let q: Z = std::array::from_fn(|i| -lambda[i] / s + cube[i] / k);
     let det = square[1] * q[0] - square[0] * q[1];
     let c: Z = [p * q[1] / det, p * q[0] / det];
-    let at = |z: f64| -> [f64; 3] {
+    let at = move |z: f64| -> [f64; 3] {
         let size = (-lambda[0] * z).exp();
         let turn = lambda[1] * z;
         let e = mul(c, [size * turn.cos(), -size * turn.sin()]);
@@ -318,7 +314,7 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
         [e[0], -mul(e, lambda)[0], (mul(e, square)[0] + p) * r]
     };
     assert!(at(0.0)[2].abs() < 1e-9 * r);
-    let exact = |x: Point, z: f64| {
+    let exact = move |x: Point, z: f64| {
         let n = x[0].hypot(x[1]);
         let up = [x[0] / n, x[1] / n, 0.0];
         let round = [-up[1], up[0], 0.0];
@@ -331,6 +327,15 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
             [bend, pull / t + NU * bend, across / t],
         )
     };
+    (m, exact)
+}
+
+#[test]
+fn the_estimate_of_a_tube() {
+    if !gmsh() {
+        return;
+    }
+    let (m, exact) = tube();
     sweep(
         "tube, fixed edge",
         &m,

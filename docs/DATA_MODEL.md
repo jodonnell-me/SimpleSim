@@ -242,9 +242,15 @@ a shell, are refused whichever comes second.
 joints. Things that touch without a joint, or whose joint is switched off, are calculated as not
 joined: a note names the faces or beams and the place, for every place where a joint does not hold them,
 also between two places of one sheet; and a part that nothing holds stops the run. Refused before the mesh is
-made (`assembly::run_problems`) are connectors on shells until #368, a material that is stiffer in
-one direction on a shell or a frame, and adaptive meshing with either (#369); and by the solver
-beams that touch a solid (they cannot be joined yet).
+made (`assembly::run_problems`) are connectors on shells until #368 and a material that is stiffer in
+one direction on a shell or a frame; and by the solver beams that touch a solid (they cannot be joined
+yet) and adaptive meshing of a study with beams only.
+
+**Error estimate** (`RunResults::error_estimate`): one percentage for the solids and shells together,
+as the energies of both add up. Its lists have the tetrahedra first and then the shell elements
+(`FeMesh::shell_number`). On a sheet it counts the stress over the whole thickness, so both sides,
+and never takes a mean over a fold, a step in the thickness or a joint. **Beams have no estimate:**
+`beams_left_out` gives their number and the text says "without the beams".
 
 **Shells.** `Part.shell` is absent for a solid:
 ```
@@ -668,7 +674,12 @@ is large, run again, until the estimated error of the whole model is at most `ta
 or a limit is reached. The other settings are the mesh the first pass starts from.
 `SetAdaptiveMeshing` turns it on or off; turning it on also sets high-quality elements in the
 same undo step (draft can be chosen afterwards). Allowed: target above 0 and up to 50 %, 1 to
-20 passes, 1000 to 10 000 000 nodes.
+20 passes, 1000 to 10 000 000 nodes. With shells it also turns their draft elements off. Shells and
+solids are made finer together, each kind at the rate of its own elements; the elements of beams stay
+as they are, and a message says so. On shells the sharp places are inside corners, corners and
+borders of fixtures, folds and the borders of loads inside a sheet: they are left out only when the
+passes show that the stress there does not settle. The areas at joints of sheets are always left out
+of the target, and named, but may become finer.
 A control finer than the overall size lowers the smallest allowed element size for the whole
 mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
 with a note on the mesh).

@@ -222,7 +222,16 @@ impl ErrorEstimate {
                 .total_cmp(&self.element_percent[a])
                 .then(a.cmp(&b))
         });
-        let p = if mesh.is_quadratic() { 2.0 } else { 1.0 };
+        // Beside draft solids there can be shells of high quality.
+        let power = |e: usize| {
+            let shell = !mesh.is_2d() && e >= mesh.tets.len();
+            let quadratic = if shell {
+                !mesh.shells.tri_mid.is_empty()
+            } else {
+                mesh.is_quadratic()
+            };
+            if quadratic { 2.0 } else { 1.0 }
+        };
         let worst: Vec<WorstElement> = order
             .iter()
             .take(count)
@@ -233,7 +242,7 @@ impl ErrorEstimate {
                 let percent = self.element_percent[e];
                 let share_percent = self.share_percent(e);
                 let suggested_size = if target_percent > 0.0 && share_percent > target_percent {
-                    size / (share_percent / target_percent).powf(1.0 / p)
+                    size / (share_percent / target_percent).powf(1.0 / power(e))
                 } else {
                     size
                 };

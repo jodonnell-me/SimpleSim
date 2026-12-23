@@ -195,10 +195,10 @@ pub(crate) fn run_once(
         )
     } else {
         let thin = assembly::has_shells_or_beams(project, s);
-        if thin && settings_of(project, study).is_some() {
+        if s.parts().is_empty() && settings_of(project, study).is_some() {
             return Err(RunError::Adaptive(
-                "Adaptive meshing does not work with shells and beams yet. Turn off \
-                 \"Improve the mesh automatically\" for this study."
+                "This study has beams only, and \"Improve the mesh automatically\" does not work on \
+                 beams: their error cannot be estimated. Turn it off for this study."
                     .into(),
             ));
         }

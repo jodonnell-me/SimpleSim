@@ -31,6 +31,9 @@
 //! comes from the exact normals. And with the automatic size there are at most about
 //! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`]. The user's mesh controls come on top of that:
 //! they do not count in it, and do not make the bends finer. A very large mesh gets a note.
+//!
+//! The sizes of an adaptive pass are one more such control (`shell_adaptive`). They can make every
+//! place finer, and flat places a little coarser.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -134,18 +137,13 @@ pub fn mesh_shell(
     if let Some(why) = simplesim_core::shell::problems(part).into_iter().next() {
         return Err(MeshError::Input(why));
     }
-    if sizes.is_some() {
-        return Err(MeshError::Input(
-            "Adaptive meshing does not work on shells yet. Turn it off for this study.".into(),
-        ));
-    }
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
     let mesh = read_logged(|s| {
         let opened = open_shell(s, file.path(), part, shell)?;
         check_cancel(control)?;
         set_progress(control, 0.1);
-        mesh_opened(s, part, shell, opened, settings, control)
+        mesh_opened(s, part, shell, opened, settings, sizes, control)
     })?;
     check_cancel(control)?;
     mesh.validate().map_err(MeshError::Gmsh)?;
@@ -460,6 +458,7 @@ fn mesh_opened(
     shell: &Shell,
     opened: Opened,
     settings: &MeshSettings,
+    adaptive: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let six = !settings.draft_shells;
@@ -481,9 +480,11 @@ fn mesh_opened(
     s.set_number("Mesh.HighOrderOptimize", 0.0)?;
     check_cancel(control)?;
     let has_controls = !settings.controls.is_empty();
+    let has_fields = has_controls || adaptive.is_some();
     // With controls, a mesh without them shows how fine the bends can be: the limit is for what
-    // the user did not ask for.
-    if !has_controls || sizes.most.is_some() {
+    // the user did not ask for. The same with the sizes of an adaptive pass, so that the bends stay as
+    // they are in the first one.
+    if !has_fields || sizes.most.is_some() {
         s.generate(2)?;
     }
     if let Some(most) = sizes.most {
@@ -504,7 +505,20 @@ fn mesh_opened(
             s.generate(2)?;
         }
     }
-    if has_controls {
+    if has_fields {
+        // Where little happens the elements of a pass may be a little larger than in the first.
+        let size = adaptive.map_or(size, |f| size * f.coarsest.max(1.0));
+        s.set_number("Mesh.MeshSizeMax", size)?;
+        let mut fields = Vec::new();
+        let mut asked = f64::INFINITY;
+        if let Some(sizes) = adaptive {
+            let own = crate::shell_adaptive::add_sizes(s, sizes, part.id)?;
+            let (field, smallest) = own.ok_or_else(|| {
+                MeshError::Gmsh("the element sizes do not belong to this shell".into())
+            })?;
+            fields.push(field);
+            asked = smallest;
+        }
         let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
             .map(|(id, t)| (*id, vec![*t]))
             .collect();
@@ -514,14 +528,20 @@ fn mesh_opened(
         };
         let finest = (settings.controls.iter().map(|c| c.size))
             .filter(|x| *x > 0.0)
-            .fold(min_size, f64::min);
+            .fold(min_size.min(asked), f64::min);
         let least = if settings.min_size.is_some() {
             min_size
         } else {
             finest
         };
-        let mut fields =
-            controls::add_fields(s, &scope, &settings.controls, size, least, &mut notes)?;
+        fields.extend(controls::add_fields(
+            s,
+            &scope,
+            &settings.controls,
+            size,
+            least,
+            &mut notes,
+        )?);
         if least < min_size {
             // Gmsh has one smallest size for all. So that the bends do not get the size of a finer
             // control, their sizes are given one by one here.
@@ -556,7 +576,8 @@ fn mesh_opened(
         s.generate(2)?;
     }
     let elements = count(s)?;
-    if elements > 2.0 * MOST_ELEMENTS {
+    // The user does not choose the size of an adaptive pass.
+    if elements > 2.0 * MOST_ELEMENTS && adaptive.is_none() {
         notes.push(large_mesh_note(elements as usize));
     }
     check_cancel(control)?;
@@ -610,6 +631,13 @@ fn mesh_opened(
         MOST_TURN
     };
     check_shape(&mesh, part, turn, &mut notes)?;
+    if settings.adaptive.is_some() {
+        let (angles, unread) = crate::shell_adaptive::angles(s, &mesh, &opened.edges);
+        mesh.cad_angles = angles;
+        if unread {
+            notes.push(crate::angles::UNREAD_NOTE.to_owned());
+        }
+    }
     mesh.notes = notes;
     Ok(mesh)
 }

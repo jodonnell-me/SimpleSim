@@ -511,8 +511,11 @@ pub struct CadAngles {
     /// 3D: one entry per piece of [`FeMesh::edge_lines`], in the same order; `None` where
     /// it is not known (for example on the seam of a round face).
     pub lines: BTreeMap<PartEdgeId, Vec<Option<f64>>>,
-    /// 2D: by corner node, where two different edges of the shape meet.
+    /// 2D: by corner node, where two different edges of the shape meet. Shells: the angle of the
+    /// sheet round a corner of its faces, all faces there together (360 inside the sheet).
     pub corners: BTreeMap<usize, f64>,
+    /// Shells: the share of each face (its key) in the angle at such a corner.
+    pub of_faces: BTreeMap<(usize, FaceId), f64>,
 }
 
 impl FeMesh {

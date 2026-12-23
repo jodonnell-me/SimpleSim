@@ -575,6 +575,7 @@ mod reliability_tests {
                 left_out: Vec::new(),
                 left_out_areas: Vec::new(),
                 held_by_min_size: None,
+                beams_left_out: 0,
             })),
             error_estimate: None,
             strain: Vec::new(),

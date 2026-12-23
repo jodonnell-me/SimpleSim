@@ -96,15 +96,14 @@ fn what_does_not_work_yet_is_said() {
         });
         says(&m, "is stiffer in one direction. That does not work yet");
     }
-    let (m, _) = plate();
+    // Beams have no error estimate, so there is nothing that adaptive meshing could go by.
+    let m = Model::new();
+    arm(&m, [[0.0; 3], [100.0, 0.0, 0.0]]);
     m.ok(Command::SetAdaptiveMeshing {
         study: m.study,
         adaptive: Some(AdaptiveSettings::default()),
     });
-    says(
-        &m,
-        "Adaptive meshing does not work with shells and beams yet",
-    );
+    says(&m, "does not work on beams");
 }
 
 /// What touches gets a joint. With the joint switched off it is not joined: a note says so if it

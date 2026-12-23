@@ -47,6 +47,7 @@ fn outcome(sharp: bool) -> AdaptiveOutcome {
         left_out: Vec::new(),
         left_out_areas: Vec::new(),
         held_by_min_size: None,
+        beams_left_out: 0,
     }
 }
 

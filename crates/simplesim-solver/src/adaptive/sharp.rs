@@ -41,10 +41,11 @@ use simplesim_core::{
     EdgeId, FaceId, FixtureKind, Movement, PartEdgeId, PartId, Project, Study, Target,
 };
 
+use super::sheets::{self, OnSheets};
 use super::sizes::{corners, distance};
 
 /// Material angle (degrees) from which an edge is an inside corner.
-const INSIDE_ANGLE: f64 = 190.0;
+pub(super) const INSIDE_ANGLE: f64 = 190.0;
 /// Material angle from which the border of a face held in every direction is singular. For
 /// ν = 0.3 in plane strain the limit is about 61° (Williams 1952 — to be checked); a
 /// little more is asked, since the rise just above the limit is too slow to matter.
@@ -72,7 +73,7 @@ const RADIUS_SHARE: f64 = 0.02;
 
 /// How a face or edge is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Hold {
+pub(super) enum Hold {
     /// Only one direction (a roller, a symmetry plane, a round face free to turn or slide).
     Slides,
     /// In every direction that matters.
@@ -85,6 +86,7 @@ pub(crate) struct Held {
     faces: BTreeMap<FaceId, Hold>,
     edges: BTreeMap<EdgeId, Hold>,
     part_edges: BTreeSet<PartEdgeId>,
+    sheets: OnSheets,
 }
 
 impl Held {
@@ -93,7 +95,10 @@ impl Held {
     /// their part or section, so only those of this study's own are read; those of a part
     /// under their keys in the mesh.
     pub(crate) fn of(project: &Project, study: &Study) -> Held {
-        let mut out = Held::default();
+        let mut out = Held {
+            sheets: OnSheets::of(project, study),
+            ..Held::default()
+        };
         let Some(cell) = project.fixture_cell(study.fixture_cell) else {
             return out;
         };
@@ -142,7 +147,7 @@ impl Held {
     }
 }
 
-fn hold_of(kind: &FixtureKind, two_d: bool) -> Option<Hold> {
+pub(super) fn hold_of(kind: &FixtureKind, two_d: bool) -> Option<Hold> {
     match kind {
         FixtureKind::Fixed | FixtureKind::Hinge => Some(Hold::Held),
         FixtureKind::Roller => Some(Hold::Slides),
@@ -166,10 +171,12 @@ fn hold_of(kind: &FixtureKind, two_d: bool) -> Option<Hold> {
     }
 }
 
-/// Names a place in every mesh of the study: a CAD edge (3D), or the section edges that
-/// meet at a corner (2D).
+/// Names a place in every mesh of the study: a CAD edge (3D), the edges that meet at a corner of
+/// a shell's outline, or the section edges that meet at a corner (2D).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Key {
+pub(super) enum Key {
+    /// Before the lines, so that a line does not claim what belongs to a corner at its end.
+    Point(Vec<PartEdgeId>),
     Line(PartEdgeId),
     Corner(Vec<EdgeId>),
 }
@@ -207,13 +214,13 @@ fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn pair(a: usize, b: usize) -> (usize, usize) {
+pub(super) fn pair(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
 /// Whether the border between two sides held as `a` and `b` is singular at this angle of the
 /// material.
-fn border_is_singular(a: Option<Hold>, b: Option<Hold>, angle: f64) -> bool {
+pub(super) fn border_is_singular(a: Option<Hold>, b: Option<Hold>, angle: f64) -> bool {
     match (a.max(b), a.min(b)) {
         (Some(Hold::Held), None) => angle >= HELD_ANGLE,
         (Some(Hold::Slides), None) | (Some(Hold::Held), Some(Hold::Slides)) => {
@@ -234,7 +241,9 @@ pub(crate) fn trace(
     let found = if mesh.is_2d() {
         corners_2d(mesh, held)
     } else {
-        lines_3d(mesh, held)
+        let mut found = lines_3d(mesh, held);
+        found.extend(sheets::places(mesh, &held.sheets));
+        found
     };
     if found.is_empty() {
         return Trace::default();
@@ -290,7 +299,7 @@ pub(crate) fn trace(
     out
 }
 
-type Found = Vec<(Key, SharpKind, [usize; 2])>;
+pub(super) type Found = Vec<(Key, SharpKind, [usize; 2])>;
 
 /// 3D: the pieces of CAD edges that are inside corners, fixture borders or held edges.
 fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
@@ -312,6 +321,9 @@ fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
     for (&edge, pieces) in &mesh.edge_lines {
         let angles = mesh.cad_angles.lines.get(&edge);
         for (i, &[a, b]) in pieces.iter().enumerate() {
+            if sheets::on_sheet(mesh, a) {
+                continue;
+            }
             let key = Key::Line(edge);
             if held.part_edges.contains(&edge) {
                 out.push((key, SharpKind::HeldEdge, [a, b]));
@@ -411,7 +423,7 @@ enum Verdict {
 }
 
 fn verdict(kind: SharpKind, key: &Key, now: &At, before: &[Trace]) -> Verdict {
-    let needed = if kind == SharpKind::InsideCorner {
+    let needed = if matches!(kind, SharpKind::InsideCorner | SharpKind::HeldCorner) {
         1
     } else {
         2
@@ -469,6 +481,13 @@ pub(crate) fn find(
             if now.percent <= target_percent && now.stress < HIGH * highest {
                 continue;
             }
+            let corner = |z: &Zone| {
+                let away = distance(z.corner.position, now.position);
+                matches!(z.key, Key::Point(_)) && away <= z.corner.radius.max(1.5 * now.h)
+            };
+            if matches!(key, Key::Line(_)) && zones.iter().any(corner) {
+                continue;
+            }
             if let Verdict::Rising(rate) = verdict(place.kind, key, now, before)
                 && hot.is_none_or(|(h, _)| now.stress > h.stress)
             {
@@ -499,6 +518,7 @@ pub(crate) fn find(
         }
         let (part_edges, edges) = match key {
             Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
+            Key::Point(ids) => (ids.iter().map(|e| mesh.cad_edge(*e)).collect(), Vec::new()),
             Key::Corner(ids) => (Vec::new(), ids.clone()),
         };
         zones.push(Zone {
@@ -588,7 +608,7 @@ pub(crate) fn left_out(mesh: &FeMesh, zones: &[Zone], diagonal: f64) -> Vec<bool
                 .copied()
                 .filter(|&n| in_box(mesh.nodes[n]) && near(mesh.nodes[n], c.radius))
                 .collect(),
-            Key::Corner(_) => BTreeSet::new(),
+            Key::Point(_) | Key::Corner(_) => BTreeSet::new(),
         };
         for (e, flag) in out.iter_mut().enumerate() {
             if *flag {
@@ -630,6 +650,10 @@ pub(crate) fn by_shape(
             continue;
         }
         for [a, b] in &place.pieces {
+            // The stress along a line of a sheet may well settle.
+            if matches!(key, Key::Line(_)) && sheets::on_sheet(mesh, a.node) {
+                continue;
+            }
             // On a coarse mesh the highest calculated value is often one element away.
             let (away, along) = to_piece(at, a.position, b.position);
             if away > a.h.max(b.h) {
@@ -643,6 +667,7 @@ pub(crate) fn by_shape(
             }
             let (part_edges, edges) = match key {
                 Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
+                Key::Point(ids) => (ids.iter().map(|e| mesh.cad_edge(*e)).collect(), Vec::new()),
                 Key::Corner(ids) => (Vec::new(), ids.clone()),
             };
             return Some(SharpCorner {

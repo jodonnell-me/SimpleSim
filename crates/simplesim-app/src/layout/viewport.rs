@@ -115,6 +115,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.setup.selected_cs,
         ));
     }
+    // The symbols belong to the whole part, not to the fine area's results.
+    if app.results.fine_model().is_some() && app.view.showing_results() {
+        symbols.clear();
+    }
     // Style and symbols are personal settings; the view draws what they say.
     app.view.style = app.settings.display_style;
     app.view.show_symbols = app.settings.show_symbols;
@@ -154,6 +158,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         );
     }
     crate::layout::connector_marks::show(app, ui, area);
+    if !flat {
+        crate::fine::box_view::show(app, ui, area);
+    }
     if let Some(editors::Editor::SplitLine(e)) = app.setup.editor.as_ref()
         && !app.view.showing_results()
     {
@@ -204,6 +211,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         &app.store,
                     ) {
                         ui.label(line);
+                    }
+                    if let Some((_, f)) =
+                        (app.results.fine_model()).and_then(|id| app.doc.project().fine_model(id))
+                    {
+                        ui.label(RichText::new(format!("Showing: {}", f.name)).strong());
                     }
                 });
             });

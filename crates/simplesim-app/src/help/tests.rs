@@ -30,6 +30,7 @@ fn the_page_ids_are_the_ones_the_tooltips_use() {
             "convergence",
             "split-lines",
             "run",
+            "fine-models",
             "results",
             "plots",
             "report",

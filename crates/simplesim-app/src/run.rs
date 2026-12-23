@@ -4,13 +4,14 @@
 //! [`SimpleSimApp`] glue lives here too ([`SimpleSimApp::start_run`],
 //! [`SimpleSimApp::run_frame`], keyboard shortcuts) so `app.rs` only has small hooks.
 
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Key, Modifiers};
-use simplesim_core::run::{Progress, RunControl, RunResults};
-use simplesim_core::{Command, MeshSettings, Project, StudyId};
-use simplesim_solver::RunError;
+use simplesim_core::run::{Progress, RunControl, RunResults, RunStep};
+use simplesim_core::{Command, FineModelId, MeshSettings, Project, StudyId, fine_model};
+use simplesim_solver::{FineRequest, FineStudyRun, RunError, run_fine_study};
 
 use crate::actions::Action;
 use crate::app::SimpleSimApp;
@@ -51,13 +52,36 @@ pub enum Outcome {
     Cancelled,
     /// The run failed; the text is plain English.
     Failed(String),
+    /// A run of a fine model ended. Its full study may have run first (also when the fine
+    /// model then failed or was cancelled).
+    Fine {
+        /// The fine model.
+        model: FineModelId,
+        /// What came out.
+        run: Box<FineStudyRun>,
+    },
+}
+
+/// What the worker sends back.
+enum Done {
+    Study(Box<Result<RunResults, RunError>>),
+    Fine(Box<FineStudyRun>),
+}
+
+/// A run of a fine model.
+#[derive(Debug, Clone, Copy)]
+struct FineJob {
+    model: FineModelId,
+    /// A full run made first is the study's own (the study is not set to draft).
+    full_is_own: bool,
 }
 
 /// A run on its worker thread.
 struct Job {
     study: StudyId,
+    fine: Option<FineJob>,
     control: RunControl,
-    rx: Receiver<Result<RunResults, RunError>>,
+    rx: Receiver<Done>,
     started: Instant,
 }
 
@@ -71,7 +95,14 @@ pub struct RunWorker {
     failed_study: Option<StudyId>,
     /// The project's last undo description and saved state, as last seen.
     seen_project: Option<(Option<String>, bool)>,
+    /// Tests: the mesher of fine model runs, so that they can cancel at a known place.
+    #[cfg(test)]
+    pub(crate) test_mesher: Option<Arc<TestMesher>>,
 }
+
+/// The mesher a test can put in the place of Gmsh.
+#[cfg(test)]
+pub(crate) type TestMesher = dyn simplesim_core::adaptive::StudyMesher + Send + Sync;
 
 impl RunWorker {
     /// Nothing running, nothing to report.
@@ -90,23 +121,74 @@ impl RunWorker {
         if self.is_running() {
             return Err(ALREADY_RUNNING.into());
         }
+        let project = project.clone();
+        self.spawn(study, None, move |control| {
+            Done::Study(Box::new(solve_study(&project, study, control)))
+        });
+        Ok(())
+    }
+
+    /// Starts the fine model `model` of a copy of `project` on a worker thread, its full
+    /// study first when none of the runs in `full` is current. Refused (with the message)
+    /// while another run is going.
+    pub fn start_fine(
+        &mut self,
+        project: &Project,
+        model: FineModelId,
+        full: Vec<Arc<RunResults>>,
+    ) -> Result<(), String> {
+        if self.is_running() {
+            return Err(ALREADY_RUNNING.into());
+        }
+        let Some((study, _)) = project.fine_model(model) else {
+            return Err("This fine model is no longer in the project.".into());
+        };
+        let study = study.id;
+        let job = FineJob {
+            model,
+            full_is_own: !fine_model::full_study_is_draft(project, study),
+        };
+        let project = project.clone();
+        #[cfg(test)]
+        let other = self.test_mesher.clone();
+        self.spawn(study, Some(job), move |control| {
+            let full: Vec<&RunResults> = full.iter().map(|r| &**r).collect();
+            let request = FineRequest { model, full: &full };
+            #[cfg(test)]
+            if let Some(mesher) = other {
+                return Done::Fine(Box::new(run_fine_study(
+                    &project, &request, &*mesher, control,
+                )));
+            }
+            let mesher = simplesim_mesh::GmshMesher;
+            Done::Fine(Box::new(run_fine_study(
+                &project, &request, &mesher, control,
+            )))
+        });
+        Ok(())
+    }
+
+    fn spawn(
+        &mut self,
+        study: StudyId,
+        fine: Option<FineJob>,
+        work: impl FnOnce(&RunControl) -> Done + Send + 'static,
+    ) {
         let control = RunControl::new();
         let worker_control = control.clone();
-        let project = project.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = solve_study(&project, study, &worker_control);
             // The window may have closed the run already: nobody is listening then.
-            let _ = tx.send(result);
+            let _ = tx.send(work(&worker_control));
         });
         self.job = Some(Job {
             study,
+            fine,
             control,
             rx,
             started: Instant::now(),
         });
         self.status = RunStatus::Running;
-        Ok(())
     }
 
     /// Asks the running study to stop as soon as it can. Nothing happens when idle.
@@ -116,9 +198,22 @@ impl RunWorker {
         }
     }
 
-    /// The study of the running job, if any.
+    /// The study that is being run, if any. A fine model's run counts only while its full
+    /// study runs first with the study's own settings: otherwise the study's results are
+    /// not being made.
     pub fn running_study(&self) -> Option<StudyId> {
-        self.job.as_ref().map(|j| j.study)
+        let job = self.job.as_ref()?;
+        match job.fine {
+            None => Some(job.study),
+            Some(f) => (f.full_is_own
+                && job.control.progress().step == Some(RunStep::FullStudyFirst))
+            .then_some(job.study),
+        }
+    }
+
+    /// The fine model being run, if the run is one of a fine model.
+    pub fn running_fine(&self) -> Option<FineModelId> {
+        self.job.as_ref()?.fine.map(|f| f.model)
     }
 
     /// The study whose last run failed, if that failure has not been followed by a
@@ -163,30 +258,52 @@ impl RunWorker {
     pub fn poll(&mut self) -> Option<Outcome> {
         let study = self.job.as_ref()?.study;
         let started = self.job.as_ref()?.started;
+        let fine = self.job.as_ref()?.fine;
         let received = self.job.as_ref()?.rx.try_recv();
+        let lost = || "The run stopped unexpectedly. Try Run again.".to_string();
         let outcome = match received {
-            Ok(Ok(results)) => Outcome::Finished {
-                results: Box::new(results),
-                took: started.elapsed(),
+            Ok(Done::Study(result)) => match *result {
+                Ok(results) => Outcome::Finished {
+                    results: Box::new(results),
+                    took: started.elapsed(),
+                },
+                Err(RunError::Cancelled) => Outcome::Cancelled,
+                Err(e) => Outcome::Failed(e.to_string()),
             },
-            Ok(Err(RunError::Cancelled)) => Outcome::Cancelled,
-            Ok(Err(e)) => Outcome::Failed(e.to_string()),
+            Ok(Done::Fine(run)) => match fine {
+                Some(f) => Outcome::Fine {
+                    model: f.model,
+                    run,
+                },
+                None => Outcome::Failed(lost()),
+            },
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => {
-                Outcome::Failed("The run stopped unexpectedly. Try Run again.".into())
-            }
+            Err(TryRecvError::Disconnected) => Outcome::Failed(lost()),
         };
         self.job = None;
         self.status = match &outcome {
             Outcome::Finished { .. } => RunStatus::Done,
             Outcome::Cancelled => RunStatus::Cancelled,
             Outcome::Failed(message) => RunStatus::Failed(message.clone()),
+            Outcome::Fine { run, .. } => match &run.result {
+                Ok(_) => RunStatus::Done,
+                Err(RunError::Cancelled) => RunStatus::Cancelled,
+                Err(e) => RunStatus::Failed(e.to_string()),
+            },
         };
         match &outcome {
             Outcome::Finished { .. } if self.failed_study == Some(study) => {
                 self.failed_study = None
             }
-            Outcome::Failed(_) => self.failed_study = Some(study),
+            Outcome::Failed(_) if fine.is_none() => self.failed_study = Some(study),
+            // A full run made for a fine model finished: the study's failure is over.
+            Outcome::Fine { run, .. }
+                if self.failed_study == Some(study)
+                    && run.new_full.is_some()
+                    && fine.is_some_and(|f| f.full_is_own) =>
+            {
+                self.failed_study = None
+            }
             _ => {}
         }
         Some(outcome)
@@ -245,6 +362,7 @@ impl SimpleSimApp {
         self.run.reset();
         self.results.reset();
         self.store.clear();
+        self.fine.reset();
         self.auto.reset();
         self.design.reset();
         self.compare.leave();
@@ -341,16 +459,23 @@ impl SimpleSimApp {
         self.run
             .note_project(self.doc.undo_description(), self.doc.is_modified());
         let mut ended = None;
+        // Read before the run is collected: a run the user started shows its results.
+        let manual = self.auto.logic.auto_job().is_none();
         if let Some(outcome) = self.run.poll() {
             ended = Some(match &outcome {
                 Outcome::Finished { took, .. } => crate::auto_rerun::RunEnd::Finished(*took),
+                Outcome::Fine { run, .. } if run.result.is_ok() => {
+                    crate::auto_rerun::RunEnd::Finished(Duration::ZERO)
+                }
                 _ => crate::auto_rerun::RunEnd::Stopped,
             });
             match outcome {
                 Outcome::Finished { results, took } => {
                     let study = results.study;
-                    self.store
-                        .insert(study, std::sync::Arc::new(*results), took);
+                    self.store.insert(study, Arc::new(*results), took);
+                    if manual && self.doc.active_study().is_some_and(|s| s.id == study) {
+                        self.fine.viewing = None;
+                    }
                     self.status_note = "Run finished".into();
                     self.recovery.request_write();
                 }
@@ -360,6 +485,7 @@ impl SimpleSimApp {
                     self.status_note = "The run failed".into();
                     self.error = Some(message);
                 }
+                Outcome::Fine { model, run } => crate::fine::finished(self, model, *run),
             }
         }
         self.auto_frame(ctx, ended);
@@ -379,10 +505,23 @@ impl SimpleSimApp {
                 .is_some_and(|d| Some(d.study) == active)
         });
         match design_view {
-            Some(results) => self.results.show_design_run(results, &mut self.view),
+            Some(results) => {
+                self.fine.viewing = None;
+                self.results.show_design_run(results, &mut self.view);
+            }
             None => {
                 self.results.end_design_run();
-                self.results.show_stored(stored, &mut self.view);
+                let was = self.results.fine_model();
+                match crate::fine::shown(&mut self.fine, self.doc.project(), active) {
+                    Some((model, results)) => {
+                        self.results.show_fine(model, results, &mut self.view)
+                    }
+                    None => self.results.show_stored(stored, &mut self.view),
+                }
+                // From the part to the small area and back: bring it into view.
+                if was != self.results.fine_model() && !crate::editors::is_open(self) {
+                    self.view.glide_to_fit();
+                }
             }
         }
 

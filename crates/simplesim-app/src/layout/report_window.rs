@@ -93,7 +93,8 @@ impl SimpleSimApp {
                     .map(|r| std::sync::Arc::clone(&r.results))
             })
             .flatten();
-        let camera = Some(self.view.camera);
+        // On a fine area the camera is close to it: the report's plots are of the whole part.
+        let camera = (self.results.fine_area().is_none()).then_some(self.view.camera);
         let logo = self.settings.report_logo.clone().map(PathBuf::from);
         let criterion = self.results.criterion();
         let (tx, rx) = channel();

@@ -88,7 +88,18 @@ one piece, a force along "Local"), 2D plane-stress study "Flat", design study "S
 the migration, and that the three studies keep the fingerprints written down when it was
 made. Never regenerate or edit it either.
 
-`format_v10_sample.ssim` is the record for file format version 10 (written once by the 0.9.4
+`format_v10_sample.ssim` is the record for file format version 10 (written once by SimpleSim
+0.9.4 code at format version 10, just before version 11): project "Format 10 sample", parts
+"Base", "Middle" and "Lid" (three bodies of one file, the lid moved up 0.005 mm), steel and
+aluminium. 3D study "Together" has all three (the lid with its own material, a gap limit, one
+automatic joint and one changed to sliding, a pin, a bolt and a spring to the ground), 3D study
+"Base only" one part (typed mesh sizes with one mesh control, a pressure, gravity) with design
+study "Sweep" (one finished row), and "Flat" is a plane-stress study on section "Cut".
+`tests/fine_model.rs` keeps it opening, checks that everything in it is written the same after
+the migration, and that the three studies keep the fingerprints written down when it was made.
+Never regenerate or edit it either.
+
+`format_v10_bodies_sample.ssim` is the record for file format version 10 (written once by the 0.9.4
 code at format version 10, just before version 12): project "Format 10 sample", three blocks
 "Base", "Middle" and "Lid" of one file (the lid moved by 0.005 mm), steel, and aluminium for
 "Middle"; assembly study "Static" (own gap limit, joint "Glue" set to Sliding, an automatic
@@ -96,3 +107,9 @@ joint, a bolt, a pin, a fixed support, a pressure); a part "Plain" with a study 
 study "One body" of "Base". `tests/shells_and_beams.rs` keeps it opening, checks that everything
 in it is written the same after the migration, and that the three studies keep the fingerprints
 written down when it was made. Never regenerate or edit it either.
+
+`format_v11_sample.ssim` is the record for file format version 11 (written once by the 0.9.5 code
+as merged in `main`, just before version 12): `format_v10_sample.ssim` with two fine models,
+"Corner" and "Middle", in study "Base only". `tests/shells_and_beams.rs` keeps it opening, checks
+that everything in it is written the same after the migration, and that the study and the fine
+models keep the fingerprints written down when it was made. Never regenerate or edit it either.

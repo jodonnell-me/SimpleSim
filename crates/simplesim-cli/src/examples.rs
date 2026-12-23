@@ -1,5 +1,5 @@
-//! `simplesim-cli examples build <out-dir>`: makes the nine example projects
-//! (milestone 8, and the bolted bracket of 0.9.4) and their list `examples.json`.
+//! `simplesim-cli examples build <out-dir>`: makes the ten example projects
+//! (milestone 8, the bolted bracket of 0.9.4 and the fine model of 0.9.5) and their list `examples.json`.
 //!
 //! Each example is a script in `examples/scripts/<id>.json` (the same steps `run`
 //! understands) that imports a STEP file kept in the repository, picks a material from the
@@ -22,7 +22,7 @@ struct Recipe {
 }
 
 /// The examples, in the order the Start page shows them.
-const RECIPES: [Recipe; 9] = [
+const RECIPES: [Recipe; 10] = [
     Recipe {
         id: "bracket",
         title: "Bracket",
@@ -75,6 +75,12 @@ const RECIPES: [Recipe; 9] = [
         id: "bolted-bracket",
         title: "Bolted bracket",
         summary: "A steel bracket held on an aluminium plate by two M8 bolts, and pulled sideways.",
+        kind: ExampleKind::Solid3d,
+    },
+    Recipe {
+        id: "plate-fine-model",
+        title: "Look closer at a hole",
+        summary: "The plate with a hole, with a fine model: a much finer mesh at one side of the hole.",
         kind: ExampleKind::Solid3d,
     },
 ];

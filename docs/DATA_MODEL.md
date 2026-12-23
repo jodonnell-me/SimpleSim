@@ -44,7 +44,8 @@ Project { format_version, name, display_units }
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status,
 │                      assembly { more_parts[], joints[], connectors[],
 │                                 gap_limit?, search?,                 (file version 10)
-│                                 frames[] } }                         (file version 12)
+│                                 frames[] },                          (file version 12)
+│                      fine_models[] }                                  (file version 11)
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
 ├─ frames[]          BeamFrame { id, name, points[], beams[], source? } (file version 12)
@@ -351,6 +352,40 @@ end of a beam moves as the mean of the sheet under its cross-section, which it d
 **Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
 shell part (two sheets).
 
+### Fine models (file version 11)
+Code: `simplesim_core::fine_model`. A small area of a part with its own fine mesh; its cut faces
+move as the run of the full study moved them (`docs/UI.md`, 0.9.5).
+```
+FineModel { id, name,
+            area { centre, size },                (mm, sides along global X, Y, Z; full lengths)
+            mesh { element (tet10 at the start), size: auto | value },
+            cut_limit }                           (a fraction, 0.05 at the start)
+```
+- They belong to the study and are left out of the file when there are none. Only a 3D study
+  with one part and no connectors (switched off ones count too) can have them
+  (`fine_model::refusal`). A command that would make a study with fine models 2D, or give it
+  more parts or connectors, is refused and names them.
+- Allowed: finite numbers, lengths and element size above zero, `cut_limit` above 0 and at most
+  0.5 (50 %).
+- **Out of date:** `study_inputs_hash` of the full study does not see its fine models.
+  `fine_model_inputs_hash` covers that fingerprint, the area and the mesh. So a change to the full
+  study marks both out of date, a change to a fine model only that one. The name and `cut_limit`
+  are not inputs: the measured difference is judged again (`FineModel::cut_check_passes`).
+- **Duplicate study** copies them with new ids; deleting the study deletes them (undo brings them
+  back); linking cells does not share them.
+- **The box is in global coordinates**, like every typed place. It stays where it is when the CAD
+  file is replaced, the part is moved or the study gets another part or none; the results are then
+  out of date, and the re-import report says that the box should be checked.
+- **Design studies** vary the full study only: they do not run fine models, and a fine model does
+  not make a table out of date.
+- **Suggested boxes** (`suggest_box_around_point`, `suggest_box_around_faces`; the part's size is
+  the diagonal of the box round it): round a hot spot 10 % of the part's size to each side; round
+  picked faces half the faces' own diagonal, but 5 to 20 % of the part's size. A side within 2 % of
+  the outside of the part, or past it, goes 2 % outside, so that no thin slice is cut off along a
+  surface. These shares are Claude's choice: a starting suggestion, not a promise of accuracy. The
+  cut check after the run is what judges the box. `FineBox::covers` tells when a box holds the
+  whole part and so cuts nothing.
+
 ### Face groups and edge groups
 - A named set of faces on one part ("bolt holes", "base"). Fixtures, loads and mesh
   controls target a face group or a plain list of faces.
@@ -487,7 +522,8 @@ Geometry → Material → Mesh → Fixtures → Loads → Results.
   `cell_summary` gives the one-line text for a cell ("Steel AISI 1020", "Draft (Tet4)",
   "2 fixtures", "tube.step + 2D shape"; numbers in display units); `shared_with` lists the
   other studies using the same cell. **Duplicate study** (`DuplicateStudy`) makes a study
-  with the same kind, dimension, part and section and copies (new ids) of its four cells.
+  with the same kind, dimension, part and section and copies (new ids) of its four cells, its
+  joints, connectors and fine models.
   Deleting a study deletes the cells no other study uses.
 - Geometry works the same way: a study points at a part; swapping the part keeps fixtures
   and loads where face-group names or fingerprints match, and lists the rest for review.
@@ -675,7 +711,7 @@ Pressing Run with no settings meshes automatically at draft quality, as fast as 
 ### Studies
 ```
 Study { id, name, kind: static_stress, part, material_cell, mesh_cell,
-        fixture_cell, load_cell, solver_settings, status }
+        fixture_cell, load_cell, solver_settings, status, assembly, fine_models[] }
 status = up_to_date | needs_re_run | running | failed
 solver_settings = SolverSettings { free_parts: stop (default) | soft_springs | inertia_relief }
 ```
@@ -839,6 +875,7 @@ that would leave the project invalid is refused and changes nothing.
 | Cells | `LinkCell`, `CopyCell`, `UnlinkCell` (`CellKind` = geometry, material, mesh, fixtures, loads) |
 | Coordinate systems (v7) | `AddCoordinateSystem`, `UpdateCoordinateSystem` |
 | Design studies (v7) | `AddDesignStudy`, `UpdateDesignStudy`, `RecordDesignRow`, `ClearDesignTable`, `SetDesignStudyAdaptive` (v9) |
+| Fine models (v11) | `AddFineModel`, `UpdateFineModel` (`Rename` and `Delete` work on them; none of these changes the study's status) |
 | Report (v7) | `SetReportSettings` |
 
 Any command that changes something a study uses sets that study to "needs re-run"; renames do not.
@@ -878,9 +915,13 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   Version 10 (0.9.4) adds assemblies (above); opening a version 9 file gives one-part studies
   with whole, unmoved files, so its studies keep their fingerprints. Frozen sample
   `crates/simplesim-core/tests/data/format_v9_sample.ssim`, tests `tests/assembly.rs`.
-  Version 11 belongs to 0.9.5. Version 12 (0.9.6) adds shells and beams (above); opening an older
+  Version 11 (0.9.5) adds `Study.fine_models`; opening a version 10 file gives none, so its
+  studies keep their fingerprints. Frozen sample
+  `crates/simplesim-core/tests/data/format_v10_sample.ssim`, tests `tests/fine_model.rs`.
+  Version 12 (0.9.6) adds shells and beams (above); opening an older
   file gives none, so its studies keep their fingerprints. Frozen sample
-  `crates/simplesim-core/tests/data/format_v10_sample.ssim`, tests `tests/shells_and_beams.rs`.
+  `crates/simplesim-core/tests/data/format_v10_bodies_sample.ssim` and
+  `format_v11_sample.ssim`, tests `tests/shells_and_beams.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
 

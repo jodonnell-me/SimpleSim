@@ -851,6 +851,29 @@ mod tests {
             let got = r.factor_of_safety_by(criterion).unwrap();
             assert!((0..2).all(|i| (got[i] - want[i]).abs() < 1e-12), "{got:?}");
         }
+        // The check for greying a plot agrees with the plot, by the strengths of every item: the
+        // results as a whole have none here.
+        let none = Strengths::default();
+        let no_push = Strengths {
+            compressive_strength: None,
+            ..brittle
+        };
+        for (bar, yields, breaks) in [
+            (brittle, true, true),
+            (no_push, true, false),
+            (none, false, false),
+        ] {
+            r.thin.as_mut().unwrap().items[1].strengths = bar;
+            for (criterion, ok) in [
+                (FosCriterion::VonMises, yields),
+                (FosCriterion::Tresca, yields),
+                (FosCriterion::MohrCoulomb, breaks),
+            ] {
+                let check = r.check_strengths(criterion);
+                assert_eq!(check.is_ok(), ok, "{criterion:?}");
+                assert_eq!(check.err(), r.factor_of_safety_by(criterion).err());
+            }
+        }
     }
 
     #[test]

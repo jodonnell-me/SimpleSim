@@ -115,6 +115,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.setup.selected_cs,
         ));
     }
+    // The symbols belong to the whole part, not to the fine area's results.
+    if app.results.fine_area().is_some() && app.view.showing_results() {
+        symbols.clear();
+    }
     // Style and symbols are personal settings; the view draws what they say.
     app.view.style = app.settings.display_style;
     app.view.show_symbols = app.settings.show_symbols;
@@ -154,6 +158,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         );
     }
     crate::layout::connector_marks::show(app, ui, area);
+    if !flat {
+        crate::fine::box_view::show(app, ui, area);
+    }
     if let Some(editors::Editor::SplitLine(e)) = app.setup.editor.as_ref()
         && !app.view.showing_results()
     {
@@ -196,15 +203,24 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    for line in part_info(
-                        app.doc.project(),
-                        app.doc.active_study(),
-                        &app.run,
-                        &app.store,
-                    ) {
-                        ui.label(line);
-                    }
+                // Over the grey part of a fine model the lines need a ground of their own.
+                let ground = if app.view.context.is_some() {
+                    ui.visuals().extreme_bg_color.gamma_multiply(0.85)
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                egui::Frame::NONE.fill(ground).show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        for line in part_info(
+                            app.doc.project(),
+                            app.doc.active_study(),
+                            &app.run,
+                            &app.store,
+                        ) {
+                            ui.label(line);
+                        }
+                        crate::fine::view::info(app, ui);
+                    });
                 });
             });
         })

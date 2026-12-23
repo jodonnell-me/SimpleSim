@@ -17,6 +17,7 @@ pub mod direction;
 pub mod edges;
 pub mod face_group;
 pub mod face_menu;
+pub mod fine_model;
 pub mod fixture;
 pub mod fixture_kinds;
 pub mod gravity;
@@ -61,6 +62,7 @@ pub use coord_system::CoordSystemEditor;
 pub use cylindrical::CylindricalEditor;
 pub use direction::DirectionEditor;
 pub use face_group::FaceGroupEditor;
+pub use fine_model::FineModelEditor;
 pub use fixture::{FixtureEditor, SupportType};
 pub use fixture_kinds::{FixtureChoice, FixtureKindEditor};
 pub use gravity::GravityEditor;
@@ -128,6 +130,8 @@ pub enum Editor {
     Gap(Box<GapEditor>),
     /// A rigid link, spring, pin or bolt (see [`connector`]).
     Connector(Box<ConnectorEditor>),
+    /// A fine model: its box, mesh and limit (see [`fine_model`]).
+    FineModel(Box<FineModelEditor>),
 }
 
 impl Editor {
@@ -153,6 +157,7 @@ impl Editor {
             Self::Joint(_) => "Joint",
             Self::Gap(_) => "Gap that counts as touching",
             Self::Connector(e) => e.which.title(),
+            Self::FineModel(_) => "Fine model",
         }
     }
 
@@ -173,6 +178,7 @@ impl Editor {
             Self::Mesh(e) => e.faces(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
             Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
+            Self::FineModel(_) => None,
         }
     }
 
@@ -191,6 +197,7 @@ impl Editor {
             Self::Mesh(e) => e.faces_mut(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
             Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
+            Self::FineModel(_) => None,
         }
     }
 
@@ -243,7 +250,7 @@ impl Editor {
             Self::MovePart(e) => Some(e.part),
             Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
-            Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
+            Self::Joint(_) | Self::Gap(_) | Self::Connector(_) | Self::FineModel(_) => None,
         }
     }
 
@@ -295,6 +302,7 @@ impl Editor {
             Self::Joint(e) => e.verdict(project),
             Self::Gap(e) => e.verdict(project),
             Self::Connector(e) => e.verdict(project),
+            Self::FineModel(e) => e.verdict(project),
         }
     }
 
@@ -320,6 +328,10 @@ impl Editor {
             return e.commands(project);
         }
         if let Self::MovePart(e) = self {
+            return e.verdict(project).map(|c| c.into_iter().collect());
+        }
+        // A fine model names its study.
+        if let Self::FineModel(e) = self {
             return e.verdict(project).map(|c| c.into_iter().collect());
         }
         // Joints and connectors name their study and give all their commands.
@@ -381,6 +393,7 @@ impl Editor {
             Self::Joint(e) => joint::draw(e, project, ui, mode, verdict),
             Self::Gap(e) => joint::draw_gap(e, project, ui, verdict),
             Self::Connector(e) => connector::draw(e, project, ui, mode, verdict),
+            Self::FineModel(e) => fine_model::draw(e, project, ui, mode, verdict),
         }
     }
 }
@@ -538,6 +551,8 @@ pub enum HelpArea {
     Joint,
     /// The connector editor: the Connectors page.
     Connector,
+    /// The fine model editor: the Fine models page.
+    FineModel,
 }
 
 impl HelpArea {
@@ -554,6 +569,7 @@ impl HelpArea {
             Self::Part => ids::EDITOR_OK_PART,
             Self::Joint => ids::EDITOR_OK_JOINT,
             Self::Connector => ids::EDITOR_OK_CONNECTOR,
+            Self::FineModel => ids::EDITOR_OK_FINE_MODEL,
         }
     }
 }
@@ -904,7 +920,7 @@ pub(crate) fn mark_picks(app: &mut SimpleSimApp) {
 }
 
 /// Puts an editor in place of the work tree, closing what would stay open with it.
-fn show_editor(app: &mut SimpleSimApp, editor: Editor) {
+pub(crate) fn show_editor(app: &mut SimpleSimApp, editor: Editor) {
     section::close_panel(app);
     crate::measure::close(app);
     app.setup.editor = Some(editor);
@@ -1259,6 +1275,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (_, Editor::Joint(e)) => e.verdict(app.doc.project()),
         (_, Editor::Gap(e)) => e.verdict(app.doc.project()),
         (_, Editor::Connector(e)) => e.verdict(app.doc.project()),
+        (_, Editor::FineModel(e)) => e.verdict(app.doc.project()),
         (Some(study), _) => editor.verdict(app.doc.project(), study),
         (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
@@ -1269,6 +1286,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.settings.mode,
         &verdict,
     );
+    // What became of the loads and fixtures goes below the fine model's entries.
+    if let Editor::FineModel(e) = &editor {
+        crate::fine::panel::editor_items(app, e, ui);
+    }
     let request = splits::take_request(ui.ctx());
     match click {
         Click::None => match request {
@@ -1287,8 +1308,15 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         .suspended
                         .is_some()
                         .then(|| (app.doc.project().clone(), commands.clone()));
+                    let added = matches!(commands.as_slice(), [Command::AddFineModel { .. }]);
                     match apply_commands(app, commands, &description) {
-                        Ok(()) => splits::resume(app, applied),
+                        Ok(()) => {
+                            if added {
+                                app.status_note
+                                    .push_str(". Press Run beside it in the work tree");
+                            }
+                            splits::resume(app, applied);
+                        }
                         Err(message) => {
                             app.error = Some(message);
                             app.setup.editor = Some(editor);

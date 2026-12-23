@@ -228,7 +228,8 @@ pub struct FeMesh {
     /// for 3D meshes.
     pub plane: Option<PlaneFrame>,
     /// The angle of the material at the edges and corners of the CAD shape. Only a mesh
-    /// made for adaptive meshing has it (it tells a sharp corner from a rounding).
+    /// made for adaptive meshing or for a fine model has it (it tells a sharp corner from a
+    /// rounding).
     pub cad_angles: CadAngles,
     /// Studies with several parts: which nodes, elements, faces and edges belong to which
     /// part. Empty for a mesh of one part. Face and edge ids repeat from part to part, so
@@ -1285,6 +1286,23 @@ impl RunResults {
         out
     }
 
+    /// Whether `criterion` has every strength it needs, or the plain-English reason why not:
+    /// true exactly when [`RunResults::factor_of_safety_by`] gives values. With several
+    /// parts, shells or frames each one's own strengths are checked, not
+    /// [`RunResults::strengths`].
+    pub fn check_strengths(&self, criterion: FosCriterion) -> Result<(), MissingStrength> {
+        if let Some(t) = &self.thin {
+            return (t.items.iter()).try_for_each(|item| criterion.check(&item.strengths));
+        }
+        match self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
+            Some(a) => a
+                .parts
+                .iter()
+                .try_for_each(|p| criterion.check(&p.strengths)),
+            None => criterion.check(&self.strengths()),
+        }
+    }
+
     /// Factor of safety at each node by `criterion`, or the plain-English reason the
     /// material lacks a strength it needs. Where the stress does not count towards
     /// failure the value is `f64::INFINITY`. With several parts every node uses the
@@ -1498,8 +1516,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// part's split lines and their pieces (3D studies); with several parts or connectors also
 /// every part's file, body, place and material, the joints and the connectors; for shells the
 /// faces with their thickness and position, and for frames their points, beams, cross-section
-/// sizes and material. Names do not
-/// change it. `None` if the study does not exist.
+/// sizes and material. Names do not change it, and neither do its fine models
+/// (`fine_model::fine_model_inputs_hash` has theirs). `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
     struct Inputs<'a> {
@@ -1748,6 +1766,40 @@ pub struct Progress {
     /// Adaptive meshing: the pass that is going (1 = the first) and the most there can
     /// be. `None` for a run without it. `fraction` is that of the pass.
     pub pass: Option<(u32, u32)>,
+    /// A fine model: which run is going, that of the full study or its own. `None` for other
+    /// runs. `fraction` covers both.
+    pub step: Option<RunStep>,
+}
+
+/// One of the runs that a fine model needs ([`Progress::step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunStep {
+    /// The full study, which runs first. The fine model follows.
+    FullStudyFirst,
+    /// The fine model, after the full study.
+    FineModelSecond,
+    /// The fine model alone: the full study had results.
+    FineModelOnly,
+}
+
+impl RunStep {
+    /// "Full study (run 1 of 2)", "Fine model (run 2 of 2)" or "Fine model".
+    pub fn text(self) -> &'static str {
+        match self {
+            RunStep::FullStudyFirst => "Full study (run 1 of 2)",
+            RunStep::FineModelSecond => "Fine model (run 2 of 2)",
+            RunStep::FineModelOnly => "Fine model",
+        }
+    }
+
+    /// Where the run lies in the whole: from, to.
+    fn span(self) -> (f64, f64) {
+        match self {
+            RunStep::FullStudyFirst => (0.0, 0.5),
+            RunStep::FineModelSecond => (0.5, 1.0),
+            RunStep::FineModelOnly => (0.0, 1.0),
+        }
+    }
 }
 
 impl Progress {
@@ -1764,12 +1816,24 @@ impl Progress {
 pub struct RunControl {
     cancel: Arc<AtomicBool>,
     progress: Arc<Mutex<Progress>>,
+    /// For the control of one step: that of the whole ([`RunControl::for_step`]).
+    whole: Option<Arc<(RunControl, RunStep)>>,
 }
 
 impl RunControl {
     /// A fresh control: not cancelled, no progress.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A control for one run of several: Cancel is shared both ways, and its progress shows in
+    /// this one as its part of the whole.
+    pub fn for_step(&self, step: RunStep) -> Self {
+        Self {
+            cancel: Arc::clone(&self.cancel),
+            progress: Arc::default(),
+            whole: Some(Arc::new((self.clone(), step))),
+        }
     }
 
     /// Asks the run to stop as soon as it can.
@@ -1796,12 +1860,54 @@ impl RunControl {
             Ok(mut p) => f(&mut p),
             Err(poisoned) => f(&mut poisoned.into_inner()),
         }
+        self.tell_the_whole();
+    }
+
+    /// Shows the progress of a step in the control of the whole.
+    fn tell_the_whole(&self) {
+        let Some((control, step)) = self.whole.as_deref() else {
+            return;
+        };
+        let mut now = self.progress();
+        let (from, to) = step.span();
+        now.fraction = from + (to - from) * now.fraction.clamp(0.0, 1.0);
+        now.step = Some(*step);
+        if now.stage == Stage::Done && *step == RunStep::FullStudyFirst {
+            // Not the end of the whole.
+            now.stage = Stage::Stresses;
+        }
+        match control.progress.lock() {
+            Ok(mut p) => *p = now,
+            Err(poisoned) => *poisoned.into_inner() = now,
+        }
+        control.tell_the_whole();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_progress_of_a_step_is_part_of_the_whole() {
+        let whole = RunControl::new();
+        let first = whole.for_step(RunStep::FullStudyFirst);
+        first.update(|p| {
+            p.stage = Stage::Done;
+            p.fraction = 1.0;
+            p.nodes = Some(7);
+        });
+        let p = whole.progress();
+        assert_eq!((p.stage, p.fraction), (Stage::Stresses, 0.5));
+        assert_eq!((p.nodes, p.step), (Some(7), Some(RunStep::FullStudyFirst)));
+        assert_eq!(first.progress().stage, Stage::Done);
+        let second = whole.for_step(RunStep::FineModelSecond);
+        second.update(|p| p.fraction = 0.5);
+        let p = whole.progress();
+        assert_eq!((p.fraction, p.nodes), (0.75, None));
+        whole.cancel();
+        assert!(first.is_cancelled() && second.is_cancelled());
+    }
 
     #[test]
     fn von_mises_of_uniaxial_and_pure_shear() {

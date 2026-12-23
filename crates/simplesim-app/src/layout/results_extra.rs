@@ -42,7 +42,10 @@ pub(crate) fn folded(
 
 /// Draws all four sections for the current results.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
-    notes(app, ui);
+    // A fine model's notes are all at the top of the tab.
+    if app.results.fine_area().is_none() {
+        notes(app, ui);
+    }
     reactions_section(app, ui);
     hot_spots_section(app, ui);
     picked_section(app, ui);
@@ -70,7 +73,15 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let units = app.doc.project().display_units;
     let dimension = results.dimension;
-    let table = reactions::table(results);
+    let mut table = reactions::table(results);
+    let share = results.checks.force_balance;
+    // A fine model is also held by the rest of the part, through its cut faces.
+    let cut = (app.results.fine_area())
+        .and_then(|id| app.fine.results(id))
+        .map(|r| (r.outcome.cut_force, r.outcome.cut_moment));
+    if let Some((force, moment)) = cut {
+        table.add_cut(force, moment, share);
+    }
     let moments = app.results.reactions().show_moments;
     let focused = app.results.reactions().focus.as_ref().map(|f| f.fixture);
     let force_unit = units.unit_label(Quantity::Force);
@@ -78,7 +89,7 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut clicked: Option<usize> = None;
     let mut moments_now = moments;
     folded(ui, "Reactions", "results_reactions").show(ui, |ui| {
-        if table.rows.is_empty() {
+        if table.rows.is_empty() && cut.is_none() {
             ui.label(RichText::new("No fixture carries a reaction.").weak());
             return;
         }
@@ -110,6 +121,14 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                         vector_cells(ui, units, Quantity::Force, row.force);
                         if moments {
                             vector_cells(ui, units, Quantity::Moment, row.moment);
+                        }
+                        ui.end_row();
+                    }
+                    if let Some((force, moment)) = cut {
+                        ui.label("Cut faces (the rest of the part)");
+                        vector_cells(ui, units, Quantity::Force, force);
+                        if moments {
+                            vector_cells(ui, units, Quantity::Moment, moment);
                         }
                         ui.end_row();
                     }
@@ -204,6 +223,13 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut fewer = false;
     let warning = crate::convergence::shown_warning(app);
     let dark = app.settings.dark;
+    // "Look closer here" is for the full study's results only.
+    let closer = (app.results.fine_model().is_none())
+        .then(|| app.results.results())
+        .flatten()
+        .and_then(|r| app.doc.project().study(r.study))
+        .map(|s| crate::fine::refusal(app.doc.project(), s));
+    let mut look: Option<usize> = None;
     folded(
         ui,
         format!("Hot spots ({})", short_name(plot)),
@@ -250,10 +276,26 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
                     click = Some(row.rank);
                 }
                 response.context_menu(|ui| {
-                    if ui.button(crate::agent::ask::ENTRY).clicked() {
+                    if let Some(why) = &closer
+                        && look_button(ui, why.as_deref())
+                    {
+                        ui.close();
+                        look = Some(row.rank);
+                    }
+                    if closer.is_some() && ui.button(crate::agent::ask::ENTRY).clicked() {
                         ui.close();
                         ask = Some(row.rank);
                     }
+                });
+            }
+            if let Some(why) = &closer {
+                // The clicked spot, else the hottest.
+                let rank = pinned.unwrap_or(1);
+                ui.horizontal(|ui| {
+                    if look_button(ui, why.as_deref()) {
+                        look = Some(rank);
+                    }
+                    ui.label(RichText::new(format!("at spot {rank}")).weak());
                 });
             }
             ui.horizontal(|ui| {
@@ -304,6 +346,23 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     if let Some(rank) = click {
         pin_and_turn(app, rank);
     }
+    if let Some(rank) = look
+        && let Ok(rows) = app.results.hot_rows()
+        && let Some(point) = rows.iter().find(|r| r.rank == rank).map(|r| r.spot.point)
+    {
+        crate::fine::look_closer_point(app, point);
+    }
+}
+
+/// The "Look closer here" button, grey with the reason when the study cannot have a fine
+/// model.
+fn look_button(ui: &mut Ui, why: Option<&str>) -> bool {
+    let button = ui.add_enabled(why.is_none(), egui::Button::new(crate::fine::LOOK_CLOSER));
+    let button = ui_help::meta(ui, button, ui_help::more::ids::FINE_LOOK_CLOSER);
+    match why {
+        Some(why) => button.on_disabled_hover_text(why).clicked(),
+        None => button.clicked(),
+    }
 }
 
 /// Pins the row with this number and turns the camera to it.
@@ -347,7 +406,10 @@ fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let rows = app
         .results
         .results()
-        .map(|r| picked::rows(app.results.picked(), r, plot, criterion))
+        .map(|r| {
+            let fine_area = app.results.fine_area().is_some();
+            picked::rows(app.results.picked(), r, plot, criterion, fine_area)
+        })
         .unwrap_or_default();
     let none_kept = app.results.picked().is_empty();
     let mut keep = false;

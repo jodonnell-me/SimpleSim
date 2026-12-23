@@ -17,6 +17,7 @@ mod cad_file;
 mod controls;
 mod estimate;
 mod ffi;
+mod fine;
 mod fit;
 mod import;
 pub mod joints;
@@ -51,6 +52,10 @@ pub use bodies::{BodiesUpdate, CadBody, new_bodies, parts_of_file, read_bodies, 
 pub use build::{Solid, build_step, build_step_bodies};
 pub use cad_file::{CadFile, CadItem, CadItemKind, CadSurfaces, draw_lines, read_cad};
 pub use estimate::estimate_element_count;
+pub use fine::{
+    BoxSide, CUT_FACES_FROM, CutFace, FaceInBox, FaceShare, FineArea, FineAreaMesh, LIMITED_NOTE,
+    mesh_fine_area,
+};
 pub use import::{ImportedPart, import_cad};
 pub use joints::{JointUpdate, apply_with_joints, find_joints, with_joints};
 pub use lines::{CadLines, MOST_TURN_DEG, SHORTEST_BEAM};

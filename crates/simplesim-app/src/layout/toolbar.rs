@@ -522,8 +522,11 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
             let label = shown_label(b, two_d);
             // Compare needs two studies.
             let compare = b.action == Some(Action::Compare);
-            let enabled =
-                b.action.is_some() && (!compare || crate::compare::can_compare(app.doc.project()));
+            // Leaving works also with one study (side by side of a fine model).
+            let enabled = b.action.is_some()
+                && (!compare
+                    || app.compare.is_on()
+                    || crate::compare::can_compare(app.doc.project()));
             let response = small_button(ui, b.icon, label, enabled);
             let response = match b.action {
                 Some(action) => ui_help::meta(ui, response, ui_help::action_id(action)),

@@ -136,6 +136,18 @@ pub struct Row {
 /// per cent of its distance scale from every face (the distance is in mm).
 pub fn place_text(spot: &HotSpot, part_size: f64) -> String {
     let near = spot.distance_to_boundary <= 0.01 * part_size;
+    // The faces a fine model's box cut have numbers of their own.
+    if spot
+        .face
+        .is_some_and(|f| f.0 >= simplesim_mesh::CUT_FACES_FROM)
+    {
+        return if near {
+            "on a cut face"
+        } else {
+            "inside, near a cut face"
+        }
+        .to_string();
+    }
     match (spot.face, spot.edge) {
         (Some(f), _) if near => format!("on face {}", f.0),
         (_, Some(e)) if near => format!("on edge {}", e.0),

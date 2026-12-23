@@ -245,7 +245,8 @@ mod tests {
                 "nafems-le10",
                 "plate-2d",
                 "vessel-axisymmetric",
-                "bolted-bracket"
+                "bolted-bracket",
+                "plate-fine-model"
             ]
         );
     }

@@ -414,6 +414,62 @@ pub fn draw_overlay_scaled(
     Ok(())
 }
 
+/// Draws egui `primitives` on their own into a picture (the whole window, 3D view
+/// included, as its textures are in `renderer`).
+pub(crate) fn render_egui(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut egui_wgpu::Renderer,
+    primitives: &[egui::ClippedPrimitive],
+    screen: &egui_wgpu::ScreenDescriptor,
+) -> Result<Image, String> {
+    let [width, height] = screen.size_in_pixels;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window picture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let extra = renderer.update_buffers(device, queue, &mut encoder, primitives, screen);
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("window picture"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, primitives, screen);
+    }
+    queue.submit(extra.into_iter().chain([encoder.finish()]));
+    Ok(Image {
+        width,
+        height,
+        rgba: read_texture(device, queue, &target, width, height)?,
+    })
+}
+
 /// Whether `SIMPLESIM_DEFORMED` asks for the deformed shape (`1`, `true` or `yes`).
 pub fn deformed_from_env(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
@@ -569,6 +625,10 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the Agent tab with example suggestions (see `screenshot_agent`).
         return crate::screenshot_agent::run(out, loaded, &text);
     }
+    if let Ok(text) = std::env::var("SIMPLESIM_FINE") {
+        // For checks: the fine model screens of the whole window (see `screenshot_fine`).
+        return crate::screenshot_fine::run(out, loaded, &text);
+    }
     if let Ok(text) = std::env::var("SIMPLESIM_SECTION2D") {
         // For checks: the 2D shape view or panel (see `screenshot2d`).
         return crate::screenshot2d::run(out, loaded, &text);
@@ -708,8 +768,8 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         };
         let criterion = criterion_from_text(std::env::var("SIMPLESIM_FOS").ok().as_deref())?;
         if plot == Plot::FactorOfSafety {
-            criterion
-                .check(&results.strengths())
+            results
+                .check_strengths(criterion)
                 .map_err(|e| e.to_string())?;
         }
         // 2D results: flat and face-on, or spun / as a slab (`SIMPLESIM_SPIN=full|wedge`,

@@ -13,6 +13,8 @@ pub mod assembly_report;
 pub mod assembly_tools;
 mod base64;
 pub mod design_run;
+pub mod fine_report;
+pub mod fine_tools;
 mod format7;
 pub mod live;
 pub mod pipe;

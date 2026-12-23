@@ -1,7 +1,7 @@
 //! Studies with shells and frames of beams, run the way the program runs them (0.9.6, issues
 //! #364 and #365): a project made with commands, Gmsh's mesh and `simplesim_solver::adaptive::run`.
 //! Every reference value is derived where it is used, or is in the benchmark suite with its
-//! source; docs/BENCHMARKS.md, section 15, lists the cases with their results.
+//! source; docs/BENCHMARKS.md, section 16, lists the cases with their results.
 //!
 //! "Round-off" below is a relative 1e-8, as in the tests of assemblies.
 #![allow(clippy::unwrap_used, clippy::expect_used)]

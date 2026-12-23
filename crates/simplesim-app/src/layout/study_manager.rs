@@ -30,6 +30,8 @@ struct Gestures {
     rename: Option<StudyId>,
     renamed: Option<(StudyId, String)>,
     delete: Option<StudyId>,
+    /// "Add fine model" from a study's menu.
+    add_fine: Option<StudyId>,
     /// Why the cell under the pointer cannot take the dragged cell.
     reason: Option<String>,
     /// What releasing here would do, for the label that follows the pointer.
@@ -227,6 +229,7 @@ fn draw_column(
     if background.clicked() {
         g.activate = Some(col.id);
     }
+    background.context_menu(|ui| add_fine_entry(ui, project, col.id, g));
     let (fill, border) = if is_active {
         (
             if dark {
@@ -270,6 +273,7 @@ fn draw_column(
             g.delete = Some(col.id);
             ui.close();
         }
+        add_fine_entry(ui, project, col.id, g);
     });
     let editing = rename.as_ref().is_some_and(|(id, _)| *id == col.id);
     if editing {
@@ -477,6 +481,9 @@ fn draw_cell(
     let _ = title;
 
     // Clicks and menus.
+    if cell.kind.is_none() {
+        response.context_menu(|ui| add_fine_entry(ui, project, col.id, g));
+    }
     if response.clicked() {
         g.activate = Some(col.id);
         if cell.kind.is_none() {
@@ -502,6 +509,23 @@ fn draw_cell(
     }
     if payload.is_none() {
         response.on_hover_text(&cell.hover);
+    }
+}
+
+/// "Add fine model…" in a study's menu, grey with the reason when it cannot have one.
+fn add_fine_entry(ui: &mut Ui, project: &Project, study: StudyId, g: &mut Gestures) {
+    let Some(s) = project.study(study) else {
+        return;
+    };
+    let why = crate::fine::refusal(project, s);
+    let button = ui.add_enabled(why.is_none(), egui::Button::new("Add fine model…"));
+    let button = match why {
+        Some(why) => button.on_disabled_hover_text(why),
+        None => button,
+    };
+    if button.clicked() {
+        g.add_fine = Some(study);
+        ui.close();
     }
 }
 
@@ -571,6 +595,9 @@ fn apply(app: &mut SimpleSimApp, g: Gestures) {
     }
     if let Some(study) = g.delete {
         study_drag::request_delete(app, study);
+    }
+    if let Some(study) = g.add_fine {
+        crate::fine::add(app, study);
     }
     if let Some((study, cell)) = g.open {
         study_drag::open_cell(app, study, cell);

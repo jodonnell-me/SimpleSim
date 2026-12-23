@@ -117,6 +117,51 @@ impl Constraints {
             .resize(n_nodes.max(self.nodes.len()), NodeBuilder::default());
     }
 
+    /// Holds the directions of `node` that nothing holds yet at the movement `u` (mm), so
+    /// that the node is held completely. The conditions already there stay as they are.
+    /// Returns how far `u` is from them (mm: the length of the difference within the held
+    /// directions), or `None` when the node had no condition.
+    pub fn complete(
+        &mut self,
+        node: usize,
+        u: [f64; 3],
+        owner: Option<usize>,
+    ) -> Result<Option<f64>, SolveError> {
+        let b = self
+            .nodes
+            .get_mut(node)
+            .ok_or_else(|| SolveError::Numerical("bad constraint node".into()))?;
+        let difference = (!b.dirs.is_empty()).then(|| {
+            let sum: f64 = b
+                .dirs
+                .iter()
+                .map(|(e, g, _)| (dot(*e, u) - g).powi(2))
+                .sum();
+            sum.sqrt()
+        });
+        while b.dirs.len() < 3 {
+            // Gram-Schmidt on the global axis that is furthest from the held directions: what
+            // is left of it is at least 1/√3 long, so it is never a matter of round-off.
+            let mut best = [0.0; 3];
+            for axis in 0..3 {
+                let mut v = [0.0; 3];
+                v[axis] = 1.0;
+                for (e, ..) in &b.dirs {
+                    let c = e[axis];
+                    for k in 0..3 {
+                        v[k] -= c * e[k];
+                    }
+                }
+                if norm(v) > norm(best) {
+                    best = v;
+                }
+            }
+            let e = unit(best);
+            b.dirs.push((e, dot(e, u), owner));
+        }
+        Ok(difference)
+    }
+
     /// The constraints when node `i` becomes node `to[i]` of `n_nodes`: nodes that become one
     /// have all their conditions together.
     pub fn merged(self, to: &[usize], n_nodes: usize) -> Result<Self, SolveError> {
@@ -297,6 +342,32 @@ mod tests {
         let u: [f64; 3] = std::array::from_fn(|i| (0..3).map(|k| fr.g[k] * fr.t[k][i]).sum());
         assert!((u[0] - 2.0).abs() < 1e-12 && (u[2] - 3.0).abs() < 1e-12);
         assert!((u[0] + u[1]).abs() < 1e-12);
+    }
+
+    /// A tilted roller (value 0.5) keeps its condition; the rest of the node follows `u`.
+    #[test]
+    fn completing_a_node_keeps_the_conditions_it_has() {
+        let s = 0.5_f64.sqrt();
+        let n = [s, 0.0, s];
+        let u = [1.0, 2.0, 3.0];
+        let mut c = Constraints::new(2);
+        c.add(0, n, 0.5, Some(0)).unwrap();
+        let diff = c.complete(0, u, Some(7)).unwrap().unwrap();
+        assert!((diff - (dot(n, u) - 0.5)).abs() < 1e-14, "{diff}");
+        assert_eq!(c.complete(1, u, Some(7)).unwrap(), None);
+        let frames = c.into_frames();
+        let moved = |fr: &NodeFrame| -> [f64; 3] {
+            std::array::from_fn(|i| (0..3).map(|k| fr.g[k] * fr.t[k][i]).sum())
+        };
+        let fr = frames[0].as_ref().unwrap();
+        assert_eq!(fr.n_free, 0);
+        assert_eq!(fr.owner, [Some(0), Some(7), Some(7)]);
+        let got = moved(fr);
+        // u less its excess along n.
+        for k in 0..3 {
+            assert!((got[k] - (u[k] - diff * n[k])).abs() < 1e-14);
+        }
+        assert_eq!(moved(frames[1].as_ref().unwrap()), u);
     }
 
     #[test]

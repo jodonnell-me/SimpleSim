@@ -121,7 +121,12 @@ fn read_body<'a>(s: &mut Session, open: OpenPart<'a>) -> Result<Body<'a>, MeshEr
 }
 
 /// Whether Gmsh's normal of a face points out of its solid (+1) or into it (−1).
-fn outward_sign(s: &mut Session, volume: i32, tag: i32, diag: f64) -> Result<f64, MeshError> {
+pub(crate) fn outward_sign(
+    s: &mut Session,
+    volume: i32,
+    tag: i32,
+    diag: f64,
+) -> Result<f64, MeshError> {
     let step = 1e-4 * diag;
     for (_, uv, p) in inner_points(s, tag, 9)?.into_iter().take(12) {
         let Some(n) = s.normals(tag, &[uv])?.first().copied().and_then(unit) else {

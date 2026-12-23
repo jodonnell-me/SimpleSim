@@ -1,0 +1,13 @@
+{
+  "id": "plate-fine-model",
+  "title": "Look closer at a hole",
+  "summary": "The plate with a hole, with a fine model: a much finer mesh at one side of the hole.",
+  "steps": [
+    { "target": "viewport", "text": "This is the plate with a hole again, with one fine model. A fine model is a small area with a much finer mesh. This tour does not change your project." },
+    { "target": "tree.fine-models", "text": "Fine models. Click Run beside Side of the hole. The full study runs first, then the fine model." },
+    { "target": "viewport", "text": "When the run ends, the area shows in colour. The rest of the plate is grey and see-through. Click the name to show it again." },
+    { "target": "right-panel", "text": "Results. The table compares the full study and the fine model in the same area. Here the two highest stresses are close." },
+    { "target": "right-panel", "text": "Cut check. It compares the stress on the cut faces. A passed check is no proof that the answer is right." },
+    { "target": "tree.results", "text": "Results. Click here to go back to the results of the full study." }
+  ]
+}

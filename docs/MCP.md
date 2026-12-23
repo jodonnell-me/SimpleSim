@@ -112,6 +112,50 @@ are in the module notes of `simplesim_core::results_sampling` and
 
 2D studies are made through `apply_command`; `run_study` and `results_summary` handle them.
 
+### Fine models
+A **fine model** is a small box of a part with its own, much finer mesh, for the stress at a
+detail. Its cut faces move as the **full study** moved them. Loads and fixtures in the box apply
+automatically and are locked: change them in the full study. Only 3D studies with one part and
+no connectors can have them; a study can have several.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `add_fine_model` | `study?`, `name?`, one way to give the box, `quality?` (`high` default, `draft`), `element_size?` (`"auto"` default, or a length), `cut_limit_percent?` (default 5, at most 50) | Adds a fine model (one undo step). The box: `centre` and `size` (full lengths), or `corner1` and `corner2` (each with all of `x`, `y`, `z` and a unit), or `around_faces` (face numbers), or `around_hot_spot` (1 is the highest von Mises hot spot; needs current results). A suggested box says so in `notes`: it is only a start. |
+| `update_fine_model` | `fine_model` (id or name), `name?`, and the arguments of `add_fine_model` | Changes or renames; what is not given stays. A new box or mesh makes the results out of date; a new name or limit does not. |
+| `delete_fine_model` | `fine_model` | One undo step. |
+| `list_fine_models` | `study?` | Boxes, mesh, limit and `results`: not run, up to date or OUT OF DATE. |
+| `run_fine_model` | `fine_model?`, `study?`, `criterion?` | Meshes and solves it (waits). Returns the report below. |
+| `fine_results` | `fine_model?`, `study?`, `criterion?` | The report of the last run again. Refused when out of date. |
+
+**The full study.** When it has no current results it runs first, and those become the study's
+results (the reply says why it ran). A study set to **draft** quality is run at **high** quality
+first, for its fine models only: the study's settings and its own results do not change, and the
+high-quality run is never reported as the study's results.
+
+**The report** (text, and data in the project's display units): `table` (highest von Mises stress,
+lowest factor of safety by `criterion`, largest displacement: full study, fine model, difference in
+%), `highest_stress_is` (on, next to or away from the cut), `cut_check`, `loads_and_fixtures` (what
+became of each), `cut_force` and `cut_moment_about_origin`, `reactions`, `reaction_total`,
+`applied_total`, `fixture_disagreement_at_cut`, `full_run` (`own` or `high_quality`) and `notes`.
+
+**The cut check** compares the stress on the cut faces in the full study and the fine model:
+`difference_percent` (always shown), `limit_percent`, `passed`, `warning` when it fails (the cut is
+too close to a detail, or the full study mesh is too coarse there), and both `reference_stress` (what
+the percentages are of) and `highest_stress`. A failed check does not hide the results. **A passed
+check is not a proof** that the fine model is right.
+
+**Reading a fine model.** `sample_points`, `sample_path`, `section_forces`, `hot_spots`,
+`result_component` and `results_summary` take `fine_model`. They then read that fine model (its area
+only); without it they read the full study. The reply's `read_from` says which.
+
+In the app, the AI can read `list_fine_models` and `fine_results`, and suggest `add_fine_model`,
+`update_fine_model`, `delete_fine_model` and `run_fine_model` (with `reason`). A suggested run starts
+only when you click Apply, as a study's run does; it waits for a run that is already going. A box
+round faces needs current results of the study there. `fine_results` and reading a fine model
+(`fine_model` in the queries above) work for the fine models you have run in this window since the
+project was opened; results that are out of date are refused. The high-quality run that SimpleSim
+makes of a draft study is never given to the AI as the study's results.
+
 ### The same from the command line
 
 `simplesim-cli run <file> <script.json>` takes the steps `add_split_line`, `add_split_point`,
@@ -129,6 +173,21 @@ same names (paths are relative to the script's folder). `bodies` lists a file's 
 materials, joints and connectors (`--json yes`: every number), `measure --part` picks the
 part, and `solve` prints the numbers per part, joint and connector with every note. Both the
 command line and the tools find the automatic joints again after every change.
+
+### Fine models from the command line
+Lengths are typed and printed in the project's display units. Nothing is run or saved unless said.
+
+```
+simplesim-cli fine add bracket.ssim --centre 5,25,45 --size 20,30,30
+simplesim-cli fine add bracket.ssim --faces 4          # or --hot-spot 1, or --corners X,Y,Z:X,Y,Z
+simplesim-cli fine change bracket.ssim "Fine model 1" --size 25,30,30 --limit 7
+simplesim-cli fine rename bracket.ssim "Fine model 1" Root
+simplesim-cli fine list bracket.ssim
+simplesim-cli fine run bracket.ssim Root --csv root.csv --vtu root.vtu
+simplesim-cli fine delete bracket.ssim Root
+```
+
+`fine run` keeps nothing in the file, so it always runs the full study first.
 
 ### Example
 Request (one line in practice):
@@ -244,6 +303,9 @@ the user clicks Apply.` Every number carries its unit.
 | `apply_command` | as headless, plus `reason`, `summary?` | Suggests any change written as a core command. Nothing changes until Apply. |
 | `add_coordinate_system`, `add_design_study`, `set_report_settings` | as headless, plus `reason`, `summary?` | Suggests a coordinate system, a design study or report settings. Nothing changes until Apply. |
 | `run_study` | `study?`, `reason`, `summary?` | Suggests a run. The run starts only when you click Apply. Read the results afterwards with `results_summary`. |
+| `list_fine_models`, `fine_results` | as headless | As headless. Changes nothing. |
+| `add_fine_model`, `update_fine_model`, `delete_fine_model` | as headless, plus `reason`, `summary?` | Suggests a fine model or a change to one. Nothing changes until Apply. |
+| `run_fine_model` | `fine_model`, `study?`, `reason`, `summary?` | Suggests running a fine model (its full study first when needed). The run starts only when you click Apply. Read the report afterwards with `fine_results`. |
 | `run_design_study` | `design_study`, `reason`, `summary?` | Suggests running a design study (its base study once per value). The runs start only when you click Apply; the table fills in the app's Design study window and is saved in the project. |
 | `withdraw_suggestion` | `id` (for example `"s3"`) | Takes back one of the AI's own suggestions that still waits for you. |
 

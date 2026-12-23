@@ -161,6 +161,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, solve: bool, mode: &str) -> Result
     }
 
     let model = BarModel {
+        heading: None,
         studies: project
             .studies
             .iter()

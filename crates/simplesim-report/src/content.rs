@@ -742,7 +742,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     } else if let Some(part) = part {
         pairs.push(("Part".to_owned(), part.name.clone()));
         pairs.push(("CAD file".to_owned(), part.step.file_name.clone()));
-    } else {
+    } else if study.frames().is_empty() {
         pairs.push(("Part".to_owned(), "none yet".to_owned()));
     }
     blocks.push(Block::Pairs(pairs));
@@ -766,6 +766,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     if several {
         blocks.extend(crate::assembly::set_up(project, study, input.results));
     }
+    blocks.extend(crate::thin::set_up(project, study));
     if study.is_assembly() {
         let used = crate::assembly::materials(project, study);
         blocks.push(Block::SubHeading("Materials".into()));
@@ -1034,6 +1035,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 blocks.push(Block::Bullets(left_out));
             }
 
+            blocks.extend(crate::thin::results(project, results));
             blocks.extend(crate::assembly::results(project, results));
 
             // 4. Solve checks.

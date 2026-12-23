@@ -1712,13 +1712,14 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
     let own_part = present(args, "part")
         .map(|_| crate::assembly_tools::study_part(project, study, args))
         .transpose()?;
-    let part = own_part.or(s.part);
     let orientation = match required_str(args, "source")? {
         "part_axes" => OrientationSource::PartAxes {
             direction1: part_axis(args, "direction1", PartAxis::X)?,
             stacked: part_axis(args, "stacked", PartAxis::Z)?,
         },
         "edge" => {
+            // Which part's own axes an edge direction is stored in must be clear.
+            let part = Some(crate::assembly_tools::study_part(project, study, args)?);
             let d = present(args, "edge_direction")
                 .and_then(Value::as_object)
                 .ok_or_else(|| "Source edge needs \"edge_direction\" (x, y, z).".to_string())?;

@@ -138,6 +138,51 @@ fn spots(
     Ok(())
 }
 
+/// The share of a flat ring about `middle`, square to `axes[2]`, from radius `inner` to
+/// `outer`, that lies on the triangles: counted at points spread evenly over it (within about
+/// half a percent). The ring is the exact one, so the facets of a round hole do not count.
+pub(crate) fn ring_share(
+    nodes: &[Point],
+    tris: &[[usize; 3]],
+    middle: Point,
+    axes: &Axes,
+    [inner, outer]: [f64; 2],
+) -> f64 {
+    const ROUND: usize = 360;
+    const ACROSS: usize = 16;
+    let flat: Vec<[[f64; 2]; 3]> = (tris.iter())
+        .map(|t| {
+            t.map(|n| {
+                let d = sub(nodes[n], middle);
+                [dot(d, axes[0]), dot(d, axes[1])]
+            })
+        })
+        .filter(|t| {
+            (0..2).all(|k| t.iter().any(|p| p[k] < outer) && t.iter().any(|p| p[k] > -outer))
+        })
+        .collect();
+    let side = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| {
+        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    };
+    let on = |p: [f64; 2]| {
+        flat.iter().any(|[a, b, c]| {
+            let s = [side(*a, *b, p), side(*b, *c, p), side(*c, *a, p)];
+            s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
+        })
+    };
+    let mut hits = 0;
+    for i in 0..ACROSS {
+        // Rings of equal area.
+        let at = (i as f64 + 0.5) / ACROSS as f64;
+        let r = (inner * inner + at * (outer * outer - inner * inner)).sqrt();
+        for k in 0..ROUND {
+            let (y, x) = ((k as f64 + 0.5) * std::f64::consts::TAU / ROUND as f64).sin_cos();
+            hits += usize::from(on([r * x, r * y]));
+        }
+    }
+    hits as f64 / (ROUND * ACROSS) as f64
+}
+
 impl Patch {
     /// The patch on `tris` about `point`. `None` when the area cannot carry every force and
     /// moment (no area, or all on a line).

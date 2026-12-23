@@ -1027,7 +1027,7 @@ fn tie_joints<'a>(
     Ok(out)
 }
 
-fn sorted(mut t: [usize; 3]) -> [usize; 3] {
+pub(crate) fn sorted(mut t: [usize; 3]) -> [usize; 3] {
     t.sort_unstable();
     t
 }

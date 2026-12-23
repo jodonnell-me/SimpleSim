@@ -7,7 +7,7 @@
 //! `SetMeshSettings` (one undo step); the user runs again themselves.
 
 use simplesim_core::error_estimate::{DEFAULT_TARGET_PERCENT, RefineHint, WorstElement};
-use simplesim_core::run::{FeMesh, RunResults};
+use simplesim_core::run::RunResults;
 use simplesim_core::{
     Command, FaceId, MeshControl, MeshRegion, MeshSettings, PartId, Project, Quantity, StudyId,
     Target, error_estimate,
@@ -96,18 +96,14 @@ fn round3(v: f64) -> f64 {
 /// local size already on exactly those faces or edges is made finer instead of being
 /// listed twice. Nothing else in the settings changes. An error says in plain English
 /// why there is nothing to do.
-///
-/// `mesh` is the mesh of the results the hint came from: with several parts its faces are
-/// numbered by key, and each part gets a local size of its own.
 pub fn refine_command(
     project: &Project,
     study: StudyId,
     hint: &RefineHint,
-    mesh: Option<&FeMesh>,
 ) -> Result<Command, String> {
     let size = refine_size(hint).ok_or("No element is above the target error.")?;
     let study = project.study(study).ok_or("This study is gone.")?;
-    let targets = if study.dimension.is_2d() {
+    let targets: Vec<Target> = if study.dimension.is_2d() {
         if hint.edges.is_empty() {
             return Err("No edges to refine.".into());
         }
@@ -119,27 +115,15 @@ pub fn refine_command(
         if hint.faces.is_empty() {
             return Err("No faces to refine.".into());
         }
-        match mesh.filter(|m| !m.parts.is_empty()) {
-            None => vec![Target::Faces {
-                part: study.part.ok_or("This study has no part yet.")?,
-                faces: hint.faces.clone(),
-            }],
-            Some(mesh) => {
-                let mut parts: Vec<(PartId, Vec<FaceId>)> = Vec::new();
-                for key in &hint.faces {
-                    let (Some(part), face) = mesh.cad_face(*key) else {
-                        continue;
-                    };
-                    match parts.iter_mut().find(|p| p.0 == part) {
-                        Some(p) => p.1.push(face),
-                        None => parts.push((part, vec![face])),
-                    }
-                }
-                (parts.into_iter())
-                    .map(|(part, faces)| Target::Faces { part, faces })
-                    .collect()
-            }
+        // One local size for each part.
+        let mut by_part: std::collections::BTreeMap<PartId, Vec<FaceId>> = Default::default();
+        for (part, face) in &hint.faces {
+            let part = part.or(study.part).ok_or("This study has no part yet.")?;
+            by_part.entry(part).or_default().push(*face);
         }
+        (by_part.into_iter())
+            .map(|(part, faces)| Target::Faces { part, faces })
+            .collect()
     };
     let mut settings: MeshSettings = project
         .mesh_cell(study.mesh_cell)
@@ -172,10 +156,9 @@ pub fn apply_refine(
     doc: &mut crate::document::Document,
     study: StudyId,
     hint: &RefineHint,
-    mesh: Option<&FeMesh>,
 ) -> Result<String, String> {
     let size = refine_size(hint).ok_or("No element is above the target error.")?;
-    let command = refine_command(doc.project(), study, hint, mesh)?;
+    let command = refine_command(doc.project(), study, hint)?;
     doc.apply(command)
         .map_err(|e| format!("Could not change the mesh. {e}"))?;
     let units = doc.project().display_units;
@@ -199,7 +182,10 @@ pub fn highlight_shape(results: &RunResults, hint: &RefineHint) -> FocusShape {
         triangles: hint
             .faces
             .iter()
-            .filter_map(|f| mesh.face_tris.get(f))
+            .filter_map(|(part, face)| {
+                let key = part.map_or(Some(*face), |p| mesh.face_key(p, *face))?;
+                mesh.face_tris.get(&key)
+            })
             .flatten()
             .copied()
             .collect(),
@@ -218,7 +204,6 @@ pub fn highlight_shape(results: &RunResults, hint: &RefineHint) -> FocusShape {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use simplesim_core::ids::FaceId;
 
     fn worst(percent: f64, suggested: f64) -> WorstElement {
         WorstElement {
@@ -237,7 +222,7 @@ mod tests {
             target_percent: DEFAULT_TARGET_PERCENT,
             elements_above_target: percents.len(),
             worst: percents.iter().map(|&(p, s)| worst(p, s)).collect(),
-            faces: vec![FaceId(3), FaceId(7)],
+            faces: vec![(None, FaceId(3)), (None, FaceId(7))],
             edges: Vec::new(),
         }
     }
@@ -297,7 +282,7 @@ mod tests {
         let study = doc.active_study().unwrap().clone();
         let before = doc.project().clone();
         let h = hint(&[(20.0, 1.0), (15.0, 2.0), (9.0, 3.0)]);
-        let note = apply_refine(&mut doc, study.id, &h, None).unwrap();
+        let note = apply_refine(&mut doc, study.id, &h).unwrap();
         assert!(note.contains("2 mm") && note.contains("faces"), "{note}");
         let cell = doc.project().mesh_cell(study.mesh_cell).unwrap();
         assert_eq!(cell.settings.controls.len(), 1);
@@ -322,12 +307,39 @@ mod tests {
     fn pressing_twice_makes_the_same_size_finer_instead_of_listing_it_twice() {
         let mut doc = doc_with_part();
         let study = doc.active_study().unwrap().clone();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 2.0)]), None).unwrap();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 1.0)]), None).unwrap();
-        apply_refine(&mut doc, study.id, &hint(&[(20.0, 3.0)]), None).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 2.0)])).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 1.0)])).unwrap();
+        apply_refine(&mut doc, study.id, &hint(&[(20.0, 3.0)])).unwrap();
         let cell = doc.project().mesh_cell(study.mesh_cell).unwrap();
         assert_eq!(cell.settings.controls.len(), 1);
         assert_eq!(cell.settings.controls[0].size, 1.0);
+    }
+
+    /// Face numbers repeat from part to part, so each part gets a local size of its own.
+    #[test]
+    fn faces_of_several_parts_get_a_local_size_for_each_part() {
+        let doc = doc_with_part();
+        let study = doc.active_study().unwrap().id;
+        let mut h = hint(&[(20.0, 2.0)]);
+        let (a, b) = (PartId(1), PartId(2));
+        h.faces = vec![
+            (Some(b), FaceId(3)),
+            (Some(a), FaceId(3)),
+            (Some(b), FaceId(7)),
+        ];
+        let Ok(Command::SetMeshSettings { settings, .. }) =
+            refine_command(doc.project(), study, &h)
+        else {
+            panic!("no command");
+        };
+        let targets: Vec<&MeshRegion> = settings.controls.iter().map(|c| &c.region).collect();
+        let on = |part, faces: &[u32]| MeshRegion::Target {
+            target: Target::Faces {
+                part,
+                faces: faces.iter().map(|f| FaceId(*f)).collect(),
+            },
+        };
+        assert_eq!(targets, [&on(a, &[3]), &on(b, &[3, 7])]);
     }
 
     #[test]
@@ -335,7 +347,7 @@ mod tests {
         let mut doc = doc_with_part();
         let study = doc.active_study().unwrap().clone();
         let before = doc.project().clone();
-        let err = apply_refine(&mut doc, study.id, &hint(&[(2.0, 4.0)]), None).unwrap_err();
+        let err = apply_refine(&mut doc, study.id, &hint(&[(2.0, 4.0)])).unwrap_err();
         assert!(err.contains("above the target"), "{err}");
         assert_eq!(doc.project(), &before);
     }

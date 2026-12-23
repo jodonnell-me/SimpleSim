@@ -130,9 +130,6 @@ pub struct Row {
     pub value: String,
     /// Where it is, in plain English: "on face 12", "on edge 3" or "inside the part".
     pub place: String,
-    /// In results of several parts, the part it is on; the face and edge of `spot` are
-    /// that part's.
-    pub part: Option<simplesim_core::PartId>,
 }
 
 /// "on face 12" / "on edge 3", or "inside the part" when the node is more than a few
@@ -146,6 +143,13 @@ pub fn place_text(spot: &HotSpot, part_size: f64) -> String {
         (_, Some(e)) => format!("inside, nearest edge {}", e.0),
         _ => "inside the part".to_string(),
     }
+}
+
+/// The part of the spot's face, for a study with several parts.
+fn part_name<'a>(results: &'a RunResults, spot: &HotSpot) -> Option<&'a str> {
+    spot.face?;
+    let part = results.assembly.as_ref()?.part(spot.part?)?;
+    Some(&part.name)
 }
 
 /// The hot spots of `plot`, `count` of them, from the `extreme` end, with default separation. The same list every
@@ -181,33 +185,14 @@ pub fn list_for(
     Ok(spots
         .into_iter()
         .enumerate()
-        .map(|(i, mut spot)| {
-            // Several parts: the mesh numbers faces and edges by key.
-            let mut part = None;
-            if !results.mesh.parts.is_empty() {
-                if let Some(key) = spot.face {
-                    let (p, face) = results.mesh.cad_face(key);
-                    (part, spot.face) = (p, Some(face));
-                }
-                part = (results.mesh.parts.iter())
-                    .find(|p| p.nodes.contains(&spot.node))
-                    .map(|p| p.keys.part)
-                    .or(part);
-            }
-            let mut place = place_text(&spot, size);
-            let name = (results.assembly.as_ref())
-                .and_then(|a| part.and_then(|p| a.part(p)))
-                .map(|p| p.name.clone());
-            if let Some(name) = name {
-                place = format!("{place} of '{name}'");
-            }
-            Row {
-                rank: i + 1,
-                value: plots::value_text(plot, spot.value),
-                place,
-                spot,
-                part,
-            }
+        .map(|(i, spot)| Row {
+            rank: i + 1,
+            value: plots::value_text(plot, spot.value),
+            place: match part_name(results, &spot) {
+                Some(name) => format!("{} of '{name}'", place_text(&spot, size)),
+                None => place_text(&spot, size),
+            },
+            spot,
         })
         .collect())
 }
@@ -233,7 +218,7 @@ pub fn face_normal(
     study_part: Option<simplesim_core::PartId>,
     spot: &HotSpot,
 ) -> Option<[f64; 3]> {
-    let part = project.part(study_part?)?;
+    let part = project.part(spot.part.or(study_part)?)?;
     let face = part.faces.iter().find(|f| Some(f.id) == spot.face)?;
     face.normal.map(|n| [n.x, n.y, n.z])
 }
@@ -516,6 +501,7 @@ mod tests {
             node: 0,
             point: [0.0; 3],
             value: 1.0,
+            part: None,
             face: face.map(|f| FaceId(f as u32)),
             edge: None,
             distance_to_boundary: d,

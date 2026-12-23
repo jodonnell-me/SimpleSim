@@ -67,11 +67,7 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
         ui.ctx().request_repaint();
     }
     if button.clicked() {
-        let mesh = app
-            .results
-            .results()
-            .map(|r| std::sync::Arc::clone(&r.mesh));
-        match refine::apply_refine(&mut app.doc, study, &hint, mesh.as_deref()) {
+        match refine::apply_refine(&mut app.doc, study, &hint) {
             Ok(note) => app.status_note = note,
             Err(problem) => app.status_note = problem,
         }
@@ -202,7 +198,7 @@ mod tests {
         let mut app = app(UiMode::Advanced, Some(12.0));
         texts(&mut app);
         let hint = app.results.cached_refine_hint().unwrap().clone();
-        assert_eq!(hint.faces, vec![FaceId(1)]);
+        assert_eq!(hint.faces, vec![(None, FaceId(1))]);
         assert!(!app.results.hint_faces_shown(10));
         app.results.show_hint_faces(10);
         assert!(app.results.hint_faces_shown(10) && app.results.hint_faces_shown(11));

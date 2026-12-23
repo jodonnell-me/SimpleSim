@@ -319,7 +319,6 @@ pub(crate) fn pin_and_turn(app: &mut SimpleSimApp, rank: usize) {
         .results()
         .and_then(|r| app.doc.project().study(r.study))
         .and_then(|s| s.part);
-    let part = row.part.or(part);
     let normal = hot_spots::face_normal(app.doc.project(), part, &row.spot);
     let point = app
         .view

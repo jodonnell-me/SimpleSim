@@ -211,7 +211,11 @@ that is a warning and stops the run, but does not stop the edit. Sizes and stren
 
 **Results of a study with several parts or connectors.** One mesh holds all parts, each with its
 own nodes: `FeMesh.parts` gives their ranges, and faces and edges have mesh keys
-(`FeMesh::face_key(part, face)`, `edge_key`; the ids themselves with one part).
+(`FeMesh::face_key(part, face)`, `edge_key`; the ids themselves with one part). Everything else
+in the results that names a face or edge gives the part and the part's own id
+(`FeMesh::cad_face`, `cad_edge`). A joint is one mesh only when that covers all of its contact;
+otherwise the whole joint is tied, and a face of a joint that nothing connects is named in the
+notes.
 `RunResults.assembly` (`simplesim_core::assembly_results::AssemblyResults`, never saved) has the
 numbers per part, joint and connector, the areas where the stress is not reliable and the notes,
 which are in `FeMesh.notes` too. With different materials `RunResults` has a strength for the

@@ -50,7 +50,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ids::{EdgeId, FaceId};
+use crate::ids::{EdgeId, FaceId, PartId};
 use crate::run::{FeMesh, Point};
 
 /// The error asked for when none is given, as a percentage: elements above it are
@@ -109,8 +109,8 @@ pub struct RefineHint {
     /// The worst elements, largest error first.
     pub worst: Vec<WorstElement>,
     /// 3D: the CAD faces nearest to the worst elements, nearest to the worst first, no
-    /// repeats. Empty for 2D.
-    pub faces: Vec<FaceId>,
+    /// repeats. Empty for 2D. With the part each belongs to, for a study with several.
+    pub faces: Vec<(Option<PartId>, FaceId)>,
     /// 2D: the section edges nearest to the worst elements, likewise. Empty for 3D.
     pub edges: Vec<EdgeId>,
 }
@@ -242,11 +242,17 @@ impl ErrorEstimate {
         let (faces, edges) = if mesh.is_2d() {
             (
                 Vec::new(),
-                nearest_keys(&mesh.edge_segs, &mesh.nodes, &worst),
+                nearest_keys(&mesh.edge_segs, &mesh.nodes, &worst, |_, _| true),
             )
         } else {
             (
-                nearest_keys(&mesh.face_tris, &mesh.nodes, &worst),
+                // The faces of the element's own part.
+                nearest_keys(&mesh.face_tris, &mesh.nodes, &worst, |e, key| {
+                    mesh.cad_face(key).0 == mesh.part_of_element(e)
+                })
+                .into_iter()
+                .map(|key| mesh.cad_face(key))
+                .collect(),
                 Vec::new(),
             )
         };
@@ -330,17 +336,18 @@ fn longest_side(points: &[Point]) -> f64 {
 
 /// For each worst element in turn, the key (face or edge) whose boundary pieces come
 /// nearest its centre (distance to the pieces' corners and their middles); keys in that
-/// order, no repeats.
+/// order, no repeats. `may`: whether a key may be given for an element.
 fn nearest_keys<K: Copy + Ord, const N: usize>(
     pieces: &std::collections::BTreeMap<K, Vec<[usize; N]>>,
     nodes: &[Point],
     worst: &[WorstElement],
+    may: impl Fn(usize, K) -> bool,
 ) -> Vec<K> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for w in worst {
         let mut best: Option<(f64, K)> = None;
-        for (&key, list) in pieces {
+        for (&key, list) in pieces.iter().filter(|(k, _)| may(w.element, **k)) {
             for piece in list {
                 let corners: Vec<Point> = piece
                     .iter()
@@ -488,7 +495,7 @@ mod tests {
         assert!((w.percent - 60.0).abs() < 1e-9, "{w:?}");
         assert!((w.size - 2.0_f64.sqrt()).abs() < 1e-12);
         assert!((w.suggested_size - w.size / 6.0).abs() < 1e-12);
-        assert_eq!(hint.faces, vec![FaceId(7), FaceId(3)]);
+        assert_eq!(hint.faces, vec![(None, FaceId(7)), (None, FaceId(3))]);
         assert!(hint.edges.is_empty());
         // At or below the target: the size stays.
         let calm = est.refine_hint(&mesh, 1, 100.0);

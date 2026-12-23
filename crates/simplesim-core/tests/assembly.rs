@@ -669,6 +669,54 @@ fn a_typed_material_direction_turns_with_its_part() {
 
 // ---------------------------------------------------------------- materials
 
+/// A change of a material makes the results old wherever it is used: for the whole study,
+/// for one part, or for a pin or bolt.
+#[test]
+fn a_changed_material_marks_every_study_that_uses_it() {
+    let mut w = world();
+    let id = w.alu;
+    let change = |w: &mut World| {
+        w.done();
+        assert!(!w.needs_run());
+        let hash = w.hash();
+        let mut material = w.p().material(id).unwrap().clone();
+        material.youngs_modulus += 1000.0;
+        w.ok(Command::UpdateMaterial { id, material });
+        assert_eq!(w.needs_run(), w.hash() != hash, "status and fingerprint");
+        w.needs_run()
+    };
+    assert!(!change(&mut w), "used nowhere");
+    let own = |material| Command::SetPartMaterial {
+        study: w.study,
+        part: w.b,
+        material,
+        orientation: None,
+    };
+    let (alu, back) = (own(Some(id)), own(None));
+    w.ok(alu);
+    assert!(change(&mut w), "of one part");
+    w.ok(back);
+    assert!(!change(&mut w), "no longer used");
+    let p = Pin {
+        material: Some(id),
+        ..pin(&w)
+    };
+    let p = w.connect("Pin 1", ConnectorKind::Pin(p));
+    assert!(change(&mut w), "of a pin");
+    w.ok(Command::Delete { id: p.0 });
+    let b = Bolt {
+        strength: BoltStrength::Material { material: id },
+        ..bolt(&w)
+    };
+    let b = w.connect("Bolt 1", ConnectorKind::Bolt(b));
+    assert!(change(&mut w), "of a bolt");
+    w.ok(Command::Delete { id: b.0 });
+    assert!(!change(&mut w), "used nowhere again");
+    let (study, material) = (w.study, Some(id));
+    w.ok(Command::SetStudyMaterial { study, material });
+    assert!(change(&mut w), "of the study");
+}
+
 #[test]
 fn each_part_can_have_its_own_material() {
     let mut w = world();

@@ -2,7 +2,7 @@
 //! numbers per part, joint and connector, the areas where the stress is not reliable, the
 //! notes, and the error estimate.
 
-use crate::assembly::{Solved, SolvedJoint, triangles};
+use crate::assembly::{Solved, SolvedJoint, sorted, triangles};
 use crate::element;
 use crate::solve::{SolveError, SolveInput, SolvedFields};
 use crate::surface::{add_scaled, dot, norm, sub};
@@ -220,6 +220,36 @@ fn one_mesh(mesh: &FeMesh, j: &SolvedJoint) -> bool {
     mesh.matched.iter().any(|m| m.joint == j.joint.id)
 }
 
+/// The faces of a joint of which no place is joined, as "face 5 of 'Lid'". Nothing of a
+/// contact is lost silently: a face takes part or is named.
+fn faces_left_out(project: &Project, mesh: &FeMesh, j: &SolvedJoint) -> Vec<String> {
+    let matched: [BTreeSet<[usize; 3]>; 2] = std::array::from_fn(|k| {
+        (mesh.matched.iter())
+            .filter(|m| m.joint == j.joint.id)
+            .flat_map(|m| m.triangles.iter().map(|t| sorted(t[k])))
+            .collect()
+    });
+    let mut out = Vec::new();
+    for (k, side) in [&j.joint.a, &j.joint.b].into_iter().enumerate() {
+        let Some(part) = project.target_part(side).and_then(|id| project.part(id)) else {
+            continue;
+        };
+        for face in project.target_faces(side) {
+            let tris = (mesh.face_key(part.id, face.id))
+                .and_then(|key| mesh.face_tris.get(&key))
+                .map_or(&[][..], Vec::as_slice);
+            let joined = tris.iter().any(|t| match &j.tie {
+                Some(tie) => tie.joins(k, *t),
+                None => matched[k].contains(&sorted(*t)),
+            });
+            if !joined {
+                out.push(format!("face {} of '{}'", face.id.0, part.name));
+            }
+        }
+    }
+    out
+}
+
 /// Where a sliding joint pulls. `highest`: the highest stress in the model.
 fn pulls(j: &SolvedJoint, highest: f64) -> Option<JointPull> {
     let t = (j.tie.as_ref()).filter(|_| j.joint.kind == JointKind::Sliding)?;
@@ -377,7 +407,7 @@ pub(crate) fn report(
         }
         connectors.extend(other.map(|o| o.result(mesh)));
     }
-    let notes = notes(project, study, solved, &joints, &connectors);
+    let notes = notes(project, study, mesh, solved, &joints, &connectors);
     AssemblyResults {
         highest_stress_elsewhere: highest(mesh, (0..near.len()).filter(|n| !near[*n]), stress),
         parts,
@@ -405,6 +435,7 @@ fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
 fn notes(
     project: &Project,
     study: &Study,
+    mesh: &FeMesh,
     solved: &Solved,
     joints: &[JointResult],
     connectors: &[ConnectorResult],
@@ -421,11 +452,29 @@ fn notes(
                 units.value_text(Quantity::Length, j.gap)
             ));
         }
+        // The search measures round faces within a few percent, and coarse facets lose up to
+        // 5 % of a round one; what is really left out is named below, however small it is.
         if let Some(f) = s.joint.facts.filter(|f| j.area < 0.9 * f.area) {
             out.push(format!(
                 "Joint '{name}': only {:.0} % of its area could be connected. Use smaller \
                  elements there, or a larger gap for this joint.",
                 100.0 * j.area / f.area
+            ));
+        }
+        let left_out = faces_left_out(project, mesh, s);
+        if !left_out.is_empty() {
+            out.push(format!(
+                "Joint '{name}' does not connect {}: no place there is close enough to the other \
+                 part. Use smaller elements there, a larger gap for this joint, or take the face \
+                 out of the joint.",
+                left_out.join(", ")
+            ));
+        }
+        if let Some(t) = s.tie.as_ref().filter(|t| t.lost > 0.0) {
+            out.push(format!(
+                "Joint '{name}': {} of its contact could not be connected. Use smaller elements \
+                 there.",
+                units.value_text(Quantity::Area, t.lost)
             ));
         }
         if s.tie.as_ref().is_some_and(|t| t.inexact_normal) {
@@ -473,6 +522,15 @@ fn notes(
                         "Bolt '{name}': the force from the tightening torque ({}) is only \
                          approximate, about \u{b1}25 to 30 %.",
                         units.value_text(Quantity::Force, b.preload())
+                    ));
+                }
+                let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
+                for (what, share) in solved.iter().flat_map(|o| &o.short_rings) {
+                    out.push(format!(
+                        "Bolt '{name}': only {:.0} % of the area under its {what} is on the \
+                         part; the rest hangs over an edge or a hole. All its force goes into \
+                         what is there. Move the bolt, or use a smaller {what}.",
+                        100.0 * share
                     ));
                 }
                 if let Some(p) = r.pull.filter(|p| *p < -1e-6 * peak_force(r)) {

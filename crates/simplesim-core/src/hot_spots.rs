@@ -11,7 +11,7 @@
 //! edge (2D, from its boundary segments) by the smallest distance to them (point–triangle
 //! distance: Ericson, *Real-Time Collision Detection*, 2005, §5.1.5 — to be checked).
 
-use crate::ids::{EdgeId, FaceId};
+use crate::ids::{EdgeId, FaceId, PartId};
 use crate::results_sampling::{add, dot, is_positive, mesh_size, norm, scale, sub};
 use crate::run::{FeMesh, Point};
 
@@ -37,7 +37,9 @@ pub struct HotSpot {
     pub point: Point,
     /// The value there (the field's units).
     pub value: f64,
-    /// 3D: the nearest CAD face.
+    /// Studies with several parts: the part of the node, which `face` belongs to.
+    pub part: Option<PartId>,
+    /// 3D: the nearest CAD face of that part (its own id).
     pub face: Option<FaceId>,
     /// 2D: the nearest edge of the 2D shape.
     pub edge: Option<EdgeId>,
@@ -97,11 +99,12 @@ pub fn hot_spots(
         .into_iter()
         .map(|i| {
             let point = mesh.nodes[i];
-            let (face, edge, distance) = nearest_boundary(mesh, point);
+            let (face, edge, distance) = nearest_boundary(mesh, i);
             HotSpot {
                 node: i,
                 point,
                 value: values[i],
+                part: mesh.part_of_node(i),
                 face,
                 edge,
                 distance_to_boundary: distance,
@@ -110,8 +113,10 @@ pub fn hot_spots(
         .collect())
 }
 
-/// The CAD face (3D) or edge (2D) nearest to `p`, and the distance.
-fn nearest_boundary(mesh: &FeMesh, p: Point) -> (Option<FaceId>, Option<EdgeId>, f64) {
+/// The CAD face (3D, of the node's own part) or edge (2D) nearest to a node, and the
+/// distance.
+fn nearest_boundary(mesh: &FeMesh, at: usize) -> (Option<FaceId>, Option<EdgeId>, f64) {
+    let (p, part) = (mesh.nodes[at], mesh.part_of_node(at));
     let node = |i: usize| mesh.nodes.get(i).copied();
     let mut best = (None, None, f64::INFINITY);
     if mesh.is_2d() {
@@ -127,14 +132,18 @@ fn nearest_boundary(mesh: &FeMesh, p: Point) -> (Option<FaceId>, Option<EdgeId>,
             }
         }
     } else {
-        for (face, tris) in &mesh.face_tris {
+        for (key, tris) in &mesh.face_tris {
+            let (on, face) = mesh.cad_face(*key);
+            if on != part {
+                continue;
+            }
             for t in tris {
                 let (Some(a), Some(b), Some(c)) = (node(t[0]), node(t[1]), node(t[2])) else {
                     continue;
                 };
                 let d = norm(sub(p, closest_on_triangle(p, a, b, c)));
                 if d < best.2 {
-                    best = (Some(*face), None, d);
+                    best = (Some(face), None, d);
                 }
             }
         }

@@ -540,7 +540,7 @@ fn results_of_an_assembly_follow_the_parts_and_can_be_limited_to_one() {
     let rows = w.app.results.hot_rows().unwrap();
     assert!(
         rows.iter()
-            .all(|r| in_cover(r.spot.node) && r.part == Some(w.part("Cover")))
+            .all(|r| in_cover(r.spot.node) && r.spot.part == Some(w.part("Cover")))
     );
     assert!(rows[0].place.ends_with("of 'Cover'"), "{}", rows[0].place);
 }
@@ -655,22 +655,18 @@ fn a_click_on_results_and_a_fixture_of_the_second_part_stay_on_that_part() {
     assert!((kept[2] - 16.0).abs() < 1e-6, "{kept:?}");
 
     // "Refine here" makes a local size on each part the hint names.
-    let key = |part, face| {
-        results
-            .mesh
-            .face_key(part, simplesim_core::FaceId(face))
-            .unwrap()
-    };
     let base = w.part("Base");
     let mut hint = w.app.results.refine_hint().unwrap().clone();
-    hint.faces = vec![key(cover, 3), key(base, 3)];
+    hint.faces = vec![
+        (Some(cover), simplesim_core::FaceId(3)),
+        (Some(base), simplesim_core::FaceId(3)),
+    ];
     for element in &mut hint.worst {
         element.percent = 90.0;
         element.suggested_size = 2.0;
     }
     let study = w.app.doc.active_study().unwrap().id;
-    let mesh = Some(results.mesh.as_ref());
-    crate::results::refine::apply_refine(&mut w.app.doc, study, &hint, mesh).unwrap();
+    crate::results::refine::apply_refine(&mut w.app.doc, study, &hint).unwrap();
     let cell = w.app.doc.active_study().unwrap().mesh_cell;
     let controls = &w
         .app
@@ -680,7 +676,7 @@ fn a_click_on_results_and_a_fixture_of_the_second_part_stay_on_that_part() {
         .unwrap()
         .settings
         .controls;
-    let regions: Vec<_> = (controls.iter())
+    let mut regions: Vec<_> = (controls.iter())
         .map(|c| match &c.region {
             simplesim_core::MeshRegion::Target {
                 target: simplesim_core::Target::Faces { part, faces },
@@ -688,8 +684,10 @@ fn a_click_on_results_and_a_fixture_of_the_second_part_stay_on_that_part() {
             other => panic!("{other:?}"),
         })
         .collect();
+    // In the order of the parts, whatever order the hint names them in.
+    regions.sort();
     let three = vec![simplesim_core::FaceId(3)];
-    assert_eq!(regions, [(cover, three.clone()), (base, three)]);
+    assert_eq!(regions, [(base, three.clone()), (cover, three)]);
 }
 
 /// The text of the report of the active study.

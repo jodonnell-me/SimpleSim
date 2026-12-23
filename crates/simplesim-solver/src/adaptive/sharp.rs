@@ -455,6 +455,7 @@ pub(crate) struct Zone {
 /// Adds the places that the passes so far show to be sharp corners to `zones`.
 /// `trace_now` belongs to the newest pass, `before` to the earlier ones in order.
 pub(crate) fn find(
+    mesh: &FeMesh,
     trace_now: &Trace,
     before: &[Trace],
     zones: &mut Vec<Zone>,
@@ -497,7 +498,7 @@ pub(crate) fn find(
             continue;
         }
         let (part_edges, edges) = match key {
-            Key::Line(id) => (vec![*id], Vec::new()),
+            Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
             Key::Corner(ids) => (Vec::new(), ids.clone()),
         };
         zones.push(Zone {
@@ -618,6 +619,7 @@ fn middle(mesh: &FeMesh, nodes: &[usize]) -> Point {
 /// stress (`at`): the sharp corner within one element of it, by its shape alone. `None` when the passes showed that it
 /// settles.
 pub(crate) fn by_shape(
+    mesh: &FeMesh,
     trace_now: &Trace,
     before: &[Trace],
     zones: &[Zone],
@@ -640,7 +642,7 @@ pub(crate) fn by_shape(
                 return None;
             }
             let (part_edges, edges) = match key {
-                Key::Line(id) => (vec![*id], Vec::new()),
+                Key::Line(id) => (vec![mesh.cad_edge(*id)], Vec::new()),
                 Key::Corner(ids) => (Vec::new(), ids.clone()),
             };
             return Some(SharpCorner {
@@ -672,7 +674,7 @@ mod tests {
             position: [x, 0.0, 0.0],
             pieces: vec![[[x, 0.0, 0.0], [x, f64::from(edge), 0.0]]],
             radius: f64::from(edge),
-            part_edges: vec![PartEdgeId(edge)],
+            part_edges: vec![(None, PartEdgeId(edge))],
             edges: Vec::new(),
         };
         let border = SharpKind::FixtureBorder;
@@ -683,7 +685,7 @@ mod tests {
             at(SharpKind::InsideCorner, 1.0, 4),
         ]);
         assert_eq!(found.len(), 3);
-        assert_eq!(found[0].part_edges, vec![PartEdgeId(1), PartEdgeId(2)]);
+        assert_eq!(found[0].part_edges, [1, 2].map(|e| (None, PartEdgeId(e))));
         assert_eq!((found[0].pieces.len(), found[0].radius), (2, 2.0));
     }
 }

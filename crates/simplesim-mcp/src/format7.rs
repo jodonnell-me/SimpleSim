@@ -187,7 +187,15 @@ pub(crate) fn spin_axis(
     let spec = present(args, "spin_axis").ok_or_else(|| {
         "A centrifugal load needs \"spin_axis\": {\"face\": n}, {\"edge\": n}, {\"global\": \"z\"} or {\"coordinate_system\": id}.".to_string()
     })?;
-    let part = || crate::assembly_tools::study_part(project, study, spec);
+    // With several parts: "part" in "spin_axis", or beside it.
+    let part = || {
+        let at = if present(spec, "part").is_some() {
+            spec
+        } else {
+            args
+        };
+        crate::assembly_tools::study_part(project, study, at)
+    };
     let number = |v: &Value, key: &str| {
         v.as_u64()
             .and_then(|n| u32::try_from(n).ok())

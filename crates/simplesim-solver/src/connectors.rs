@@ -48,7 +48,7 @@
 //! round section (G. R. Cowper, J. Appl. Mech. 33 (1966) 335–340 — to be checked).
 
 use crate::coupling::cross;
-use crate::patches::{Axes, Patch, Shape, axes_along};
+use crate::patches::{Axes, Patch, Shape, axes_along, ring_share};
 use crate::rigid::{Measure, Movements};
 use crate::solve::{Assembled, Factor, LinearSystem, SolveError, check_cancel};
 use crate::springs::Spring as Stiffness;
@@ -162,6 +162,9 @@ pub(crate) struct Connected<'a> {
     section: Option<(f64, Option<f64>)>,
     /// The hole diameter (mm) of a pin or bolt.
     pub hole: Option<f64>,
+    /// Bolts: "head" or "nut" and the share of its ring that is on the part, when clearly
+    /// less than all of it.
+    pub short_rings: Vec<(&'static str, f64)>,
     /// x: forces on the parts, one per movement held.
     x: Vec<f64>,
     q: Vec<f64>,
@@ -361,6 +364,7 @@ impl<'a> Connected<'a> {
             stations: Vec::new(),
             section: None,
             hole: None,
+            short_rings: Vec::new(),
             x: vec![0.0; movements.len()],
             q: vec![0.0; n],
             pull: 0.0,
@@ -555,6 +559,10 @@ fn seat(
         .collect()
 }
 
+/// A ring under a head or nut with less than this share of its area on the part is reported.
+/// A whole one is measured within about half a percent ([`ring_share`]).
+const WHOLE_RING: f64 = 0.95;
+
 fn bolt<'a>(
     project: &Project,
     tm: &TieMesh,
@@ -578,7 +586,16 @@ fn bolt<'a>(
         }
         Ok(tris)
     };
+    let mut short_rings = Vec::new();
+    let mut check_ring = |what, tris: &[[usize; 3]], at: Point, hole: f64| {
+        let radii = [0.5 * hole, 0.5 * b.size.head_diameter()];
+        let share = ring_share(&tm.mesh.nodes, tris, at, &axes, radii);
+        if share < WHOLE_RING {
+            short_rings.push((what, share));
+        }
+    };
     let tris = flat(seat(project, tm.mesh, &b.head, head, d.map(|v| -v)), "head")?;
+    check_ring("head", &tris, head, place.head_hole);
     let mut holds = vec![hold(
         project,
         tm,
@@ -592,6 +609,7 @@ fn bolt<'a>(
     holds.push(match &b.end {
         BoltEnd::Nut { edge } => {
             let tris = flat(seat(project, tm.mesh, edge, end, d), "nut")?;
+            check_ring("nut", &tris, end, place.end_hole);
             hold(project, tm, c, (1, edge), &tris, end, &axes, ring)?
         }
         BoltEnd::Thread { hole } => {
@@ -613,6 +631,7 @@ fn bolt<'a>(
     out.stations = vec![head, end];
     out.section = Some((area, b.yield_strength(project)));
     out.hole = Some(place.head_hole.max(place.end_hole));
+    out.short_rings = short_rings;
     Ok(out)
 }
 

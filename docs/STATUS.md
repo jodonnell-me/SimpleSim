@@ -39,8 +39,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `replace_file`), moved parts and single bodies in every reader of a CAD file
   (`import::open_part_file`), `Placement::put_face_on`. No screens yet.
 - #339 done (engine branch): `simplesim_mesh::joints` (`find_joints`, `with_joints`,
-  `apply_with_joints`: every front end applies its commands through the last two, so joints
-  stay up to date in the same undo step); `assembly::run_problems` stops a run for loose
+  `apply_with_joints`, which keep joints up to date in the same undo step). Every front end
+  must apply its commands through the last two; **the window, CLI and MCP do not yet**, that
+  comes with the screens pull request; `assembly::run_problems` stops a run for loose
   parts, overlaps and joints that are out of date.
 - #346 done (screens branch): import tick list, Parts folder, hide / see-through / show only,
   exploded view, Move part editor, material per part, replace-assembly window, loose-part
@@ -56,6 +57,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
   `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).
 - #341 to #343 done (engine branch): solver `rigid`, `patches`, `connectors`.
+- Places in results (`HotSpot`, `RefineHint.faces`, `SharpCorner.part_edges`) are a part and the
+  part's own face or edge. MCP tools that take face or edge numbers refuse a study with several
+  parts until they have a `part` argument (#349).
 - #344 done (engine branch): adaptive meshing with several parts; refusals in
   `assembly::run_problems` and `design_run::run_design`.
 - #345 done (engine branch): `docs/BENCHMARKS.md` section 14; the bracket example is solved in a

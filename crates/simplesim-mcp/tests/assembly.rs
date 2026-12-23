@@ -343,7 +343,7 @@ fn every_tool_for_several_parts() {
     // Hot spots name the part with its own face number.
     let hot = c.ok("hot_spots", json!({"count": 3}));
     for spot in hot["hot_spots"].as_array().unwrap() {
-        let part = spot["part"].as_str().unwrap();
+        let part = spot["part_name"].as_str().unwrap();
         let i = usize::from(part == "Cover");
         let face = spot["face"].as_u64().unwrap();
         assert!(!faces(&info, i, |f| f["id"] == face).is_empty(), "{spot}");

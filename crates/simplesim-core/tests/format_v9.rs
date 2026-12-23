@@ -32,9 +32,9 @@ fn format_v8_sample_opens_and_keeps_every_value() {
         serde_json::from_reader(zip.by_name("project.json").unwrap()).unwrap();
     assert_eq!(raw["format_version"], 8);
     let p = file::open(&sample_path()).unwrap();
-    assert_eq!(p.format_version, 10);
+    assert_eq!(p.format_version, FORMAT_VERSION);
     // Written out again, only the version number differs: nothing was added or lost.
-    raw["format_version"] = 10.into();
+    raw["format_version"] = FORMAT_VERSION.into();
     assert_eq!(serde_json::to_value(&p).unwrap(), raw);
     // What the new parts of the format mean for an old file.
     assert!(p.parts.iter().all(|x| x.split_lines.is_empty()));

@@ -19,6 +19,12 @@ All notable user-visible changes. Newest first.
   moves the parts apart on screen only. Replacing the file of an assembly shows which body
   becomes which part and asks where that is not clear. A part that nothing holds is named, and
   a click selects it.
+- **Joints and connectors on screen (#347).** The work tree of an assembly has Joints and
+  Connectors folders. A joint can be renamed, set Bonded, Sliding or Not joined, switched off or
+  added by picking faces; the gap that counts as touching can be typed (Advanced). Bolts are
+  picked on the round edges of the holes, with a size suggestion, "Same bolt in all equal
+  holes" and a tick that makes a Bonded joint Sliding in the same undo step. Pins, springs and
+  rigid links are picked on faces (Advanced).
 - **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.

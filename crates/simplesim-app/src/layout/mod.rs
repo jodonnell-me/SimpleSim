@@ -7,6 +7,7 @@ use crate::status::Health;
 
 pub mod agent_tab;
 pub mod agent_toast;
+pub mod connector_marks;
 pub mod corner_cube;
 pub mod error_estimate;
 pub mod explode_slider;

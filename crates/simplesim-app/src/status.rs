@@ -394,6 +394,13 @@ pub fn tree_rows(
             children: Vec::new(),
         };
     }
+    // Below the material: what holds the parts together.
+    for (i, row) in crate::status_assembly::rows(project, study)
+        .into_iter()
+        .enumerate()
+    {
+        rows.insert(2 + i, row);
+    }
     if let Some(row) = shape_row(project, study) {
         rows.insert(1, row);
     }

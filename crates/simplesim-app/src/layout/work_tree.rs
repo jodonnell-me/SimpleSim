@@ -182,6 +182,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
         // Right-click: "Replace with a newer STEP file…" on the Part row, and
         // "Ask AI about this" on the rows that have something to ask about.
         response.context_menu(|ui| {
+            crate::layout::parts_tree::folder_menu(app, ui, row.title);
             if row.title == editors::coord_system::FOLDER
                 && ui.button("New coordinate system").clicked()
             {
@@ -246,6 +247,7 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
             state.store(ui.ctx());
         }
         header_response.context_menu(|ui| {
+            crate::layout::parts_tree::folder_menu(app, ui, row.title);
             if row.title == editors::splits::FOLDER && ui.button("New split").clicked() {
                 ui.close();
                 editors::splits::open_new(app, &Default::default(), None);

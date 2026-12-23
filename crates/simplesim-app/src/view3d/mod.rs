@@ -31,6 +31,7 @@ pub mod iso;
 pub mod parts;
 pub mod preview;
 pub mod render;
+pub mod round_edges;
 pub mod scene;
 pub mod section2d;
 pub mod slice;
@@ -91,6 +92,13 @@ pub enum ViewEvent {
         pick: Option<simplesim_mesh::Pick>,
         /// True when Alt was held: an editor that picks faces hides the face instead.
         hide: bool,
+    },
+    /// A left click on a round edge drawn for the bolt editor.
+    EdgeOfPart {
+        /// The part.
+        part: PartId,
+        /// The edge.
+        edge: simplesim_core::PartEdgeId,
     },
     /// A left click on the results surface.
     NodeProbe {
@@ -164,6 +172,8 @@ pub struct ViewState {
     pub lit_part: Option<PartId>,
     /// Selected faces of parts other than `face_part`.
     pub extra_selected: BTreeSet<(PartId, FaceId)>,
+    /// Round edges drawn for picking (the bolt editor).
+    pub round_edges: Option<round_edges::RoundEdges>,
     /// What the Measure tool draws over the view (edges, corners, picks), while it is open.
     pub measure: Option<crate::measure::overlay::Overlay>,
     results: Option<ResultsView>,
@@ -259,6 +269,7 @@ impl ViewState {
             menu_part: None,
             lit_part: None,
             extra_selected: BTreeSet::new(),
+            round_edges: None,
             measure: None,
             results: None,
             results_rev: 0,
@@ -572,6 +583,7 @@ impl ViewState {
         self.menu_part = None;
         self.lit_part = None;
         self.extra_selected.clear();
+        self.round_edges = None;
         self.measure = None;
         self.iso = iso::IsoState::default();
         self.iso_open = false;

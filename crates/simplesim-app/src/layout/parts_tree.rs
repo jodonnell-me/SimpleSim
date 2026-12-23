@@ -8,6 +8,7 @@ use simplesim_core::materials::starter_materials;
 use simplesim_core::{Material, PartId};
 
 use crate::app::SimpleSimApp;
+use crate::editors::Which;
 use crate::part_material;
 use crate::parts_scene::{assembly_parts, set_study_parts};
 use crate::status::TreeRow;
@@ -229,6 +230,37 @@ fn material_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: PartId) {
     }
 }
 
+/// The right-click menu of the Joints and Connectors folders (nothing for other rows).
+pub fn folder_menu(app: &mut SimpleSimApp, ui: &mut Ui, title: &str) {
+    let advanced = app.settings.mode == crate::settings::UiMode::Advanced;
+    if title == crate::status_assembly::JOINTS {
+        if ui.button("Add joint…").clicked() {
+            ui.close();
+            crate::editors::open_new_joint(app);
+        }
+        if advanced && ui.button("Gap that counts as touching…").clicked() {
+            ui.close();
+            crate::editors::open_gap(app);
+        }
+    }
+    if title == crate::status_assembly::CONNECTORS {
+        let kinds: &[Which] = if advanced {
+            &[Which::Bolt, Which::Pin, Which::Spring, Which::Link]
+        } else {
+            &[Which::Bolt]
+        };
+        for which in kinds {
+            if ui
+                .button(format!("Add {}…", which.title().to_lowercase()))
+                .clicked()
+            {
+                ui.close();
+                crate::editors::open_new_connector(app, *which);
+            }
+        }
+    }
+}
+
 /// Extra entries of the one-part "Part" row: move it, or add another part of the project
 /// to a 3D study (which makes the row a "Parts" folder).
 pub fn part_row_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
@@ -245,6 +277,13 @@ pub fn part_row_menu(app: &mut SimpleSimApp, ui: &mut Ui) {
     if ui.button("Move part…").clicked() {
         ui.close();
         crate::editors::open_move_part(app, part);
+    }
+    // One part can only be held to the ground by a spring.
+    if app.settings.mode == crate::settings::UiMode::Advanced
+        && ui.button("Add spring to the ground…").clicked()
+    {
+        ui.close();
+        crate::editors::open_new_connector(app, Which::Spring);
     }
     if !others.is_empty() {
         ui.menu_button("Add a part to this study", |ui| {

@@ -144,6 +144,10 @@ pub mod ids {
     pub const TREE_LOADS: UiId = "tree.loads";
     /// Mesh row.
     pub const TREE_MESH: UiId = "tree.mesh";
+    /// Joints folder.
+    pub const TREE_JOINTS: UiId = "tree.joints";
+    /// Connectors folder.
+    pub const TREE_CONNECTORS: UiId = "tree.connectors";
     /// Results row.
     pub const TREE_RESULTS: UiId = "tree.results";
     /// Face groups row.
@@ -723,6 +727,16 @@ pub const TABLE: &[UiInfo] = &[
         Some("import-part"),
     ),
     e(
+        TREE_JOINTS,
+        "Joints: where parts of this study hold each other. Right-click to add one.",
+        Some("import-part"),
+    ),
+    e(
+        TREE_CONNECTORS,
+        "Connectors: bolts, pins, springs and rigid links. Right-click to add one.",
+        Some("import-part"),
+    ),
+    e(
         TREE_MATERIAL,
         "Material: what the part is made of.",
         Some("material"),
@@ -919,6 +933,8 @@ pub fn action_id(action: Action) -> UiId {
 pub fn tree_row_id(title: &str) -> Option<UiId> {
     Some(match title {
         "Part" => TREE_PART,
+        "Joints" => TREE_JOINTS,
+        "Connectors" => TREE_CONNECTORS,
         "Material" => TREE_MATERIAL,
         "Fixtures" => TREE_FIXTURES,
         "External loads" => TREE_LOADS,

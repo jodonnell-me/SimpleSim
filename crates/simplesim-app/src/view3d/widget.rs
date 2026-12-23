@@ -448,6 +448,25 @@ pub fn show(
             _ => None,
         };
     }
+    let mut edge_hit = None;
+    if view.results.is_none()
+        && let Some(edges) = view.round_edges.as_mut()
+    {
+        let proj = crate::measure::overlay::Projector::new(&view.camera, rect, aspect);
+        let pointer = response.hover_pos().filter(|_| !response.dragged());
+        let surface = ray.and_then(|(o, d)| {
+            let (hit, _) = picked?;
+            proj.project(o + d * hit.dist).map(|x| x.1)
+        });
+        edges.hover = pointer.and_then(|p| edges.pick(&proj, p, surface));
+        edge_hit = edges
+            .hover
+            .map(|i| (edges.items[i].part, edges.items[i].edge));
+        if edge_hit.is_some() {
+            hover = None;
+            hover_part = None;
+        }
+    }
     if hover != view.hover_face || hover_part != view.hover_part {
         view.hover_face = hover;
         view.hover_part = hover_part;
@@ -476,6 +495,8 @@ pub fn show(
                     value: hit.value,
                 });
             }
+        } else if let Some((part, edge)) = edge_hit {
+            view.push_event(ViewEvent::EdgeOfPart { part, edge });
         } else if let Some(part) = picked_part
             && view.measure.is_some()
         {
@@ -554,6 +575,11 @@ pub fn show(
     }
     if let Some(overlay) = &view.measure {
         crate::measure::overlay::draw(&painter, &view.camera, rect, aspect, overlay, input.dark);
+    }
+    if let Some(edges) = &view.round_edges
+        && view.results.is_none()
+    {
+        edges.draw(&painter, &view.camera, rect, aspect);
     }
     draw_triad(&painter, rect, view);
     if let Some(note) = view.style_note {

@@ -1,7 +1,7 @@
 //! The `SIMPLESIM_PARTS` screenshot hook (0.9.4): `SIMPLESIM_PARTS=<screen> simplesim
 //! --screenshot out.bmp` builds a small assembly with Gmsh and draws one of the parts
 //! screens with the same code as the window. Screens: import, tree, menu, hidden, explode,
-//! move, replace, loose.
+//! move, replace, loose, and the joint and connector screens of `screenshot_connectors`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use crate::editors;
 use crate::import_window::BodiesChoice;
 use crate::layout;
 use crate::screenshot::{self, HEIGHT, WIDTH};
+use crate::screenshot_connectors as connectors;
 use crate::view3d::PartState;
 use crate::view3d::widget::ViewInput;
 
@@ -49,7 +50,11 @@ fn step(solids: &[Solid], names: &[&str]) -> Result<Vec<u8>, String> {
 fn assembly(screen: &str) -> Result<SimpleSimApp, String> {
     let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
     app.start.open = false;
-    let bytes = step(&solids(20.0), &NAMES)?;
+    let bytes = if connectors::is_ours(screen) {
+        step(&connectors::solids(), &connectors::NAMES)?
+    } else {
+        step(&solids(20.0), &NAMES)?
+    };
     let bodies = read_bodies("clamp.step", &bytes).map_err(|e| e.to_string())?;
     let mut choice = BodiesChoice::new("clamp.step".into(), bytes, bodies);
     if screen == "import" {
@@ -80,6 +85,10 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         return Ok(());
     }
     let study = app.doc.active_study().map(|s| s.id).ok_or("no study")?;
+    if connectors::is_ours(screen) {
+        let [base, cover] = connectors::NAMES.map(|n| id(app, n));
+        return connectors::arrange(app, screen, base?, cover?);
+    }
     let (plate, pin, lid) = (id(app, NAMES[0])?, id(app, NAMES[1])?, id(app, NAMES[3])?);
     let materials = simplesim_core::materials::starter_materials();
     let steel = materials.first().ok_or("no materials")?;
@@ -168,7 +177,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         other => {
             return Err(format!(
                 "'{other}' is not understood. Use import, tree, menu, hidden, explode, move, \
-                 replace or loose."
+                 replace, loose, bolt, joint, pin, spring or folders (-advanced)."
             ));
         }
     }
@@ -230,8 +239,13 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
         if std::mem::take(&mut first_pass) {
             ui.ctx().request_discard("size the areas");
         }
-        app.export.view_rect = Some(area);
         let ctx = ui.ctx().clone();
+        // Connector marks and round edges, as the view draws them.
+        layout::connector_marks::show(&app, ui, area);
+        if let Some(edges) = &app.view.round_edges {
+            let aspect = area.width() / area.height();
+            edges.draw(&ui.painter_at(area), &app.view.camera, area, aspect);
+        }
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(&mut app, ui));
         // The view is what the status line leaves, as in the window.
         let area = area.intersect(ui.available_rect_before_wrap());

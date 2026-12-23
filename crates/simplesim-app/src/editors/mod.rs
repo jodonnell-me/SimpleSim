@@ -10,6 +10,7 @@
 //! a tree item) and [`face_menu`] (the right-click menu on a face in the 3D view).
 
 pub mod centrifugal;
+pub mod connector;
 pub mod coord_system;
 pub mod cylindrical;
 pub mod direction;
@@ -19,6 +20,7 @@ pub mod face_menu;
 pub mod fixture;
 pub mod fixture_kinds;
 pub mod gravity;
+pub mod joint;
 pub mod load;
 pub mod load_kinds;
 pub mod magnitude;
@@ -27,6 +29,7 @@ pub mod mesh_adaptive;
 pub mod move_part;
 pub mod orthotropic;
 pub mod part_edges;
+pub mod picks;
 pub mod plane_axes;
 pub mod preview;
 pub mod remote;
@@ -41,9 +44,10 @@ use std::time::Duration;
 
 use egui::{Button, RichText, Ui};
 use egui_phosphor::regular as icons;
+use simplesim_core::assembly::JointKind;
 use simplesim_core::{
-    Command, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, Load, LoadKind, PartEdgeId,
-    PartId, Project, Study,
+    Command, ConnectorId, FaceGroupId, FaceId, FaceKind, Fixture, FixtureKind, JointId, Load,
+    LoadKind, PartEdgeId, PartId, Project, Study,
 };
 
 use crate::actions::Action;
@@ -52,6 +56,7 @@ use crate::import::{self, ImportDone, ImportJob};
 use crate::view3d::ViewEvent;
 
 pub use centrifugal::CentrifugalEditor;
+pub use connector::{ConnectorEditor, Which};
 pub use coord_system::CoordSystemEditor;
 pub use cylindrical::CylindricalEditor;
 pub use direction::DirectionEditor;
@@ -59,6 +64,7 @@ pub use face_group::FaceGroupEditor;
 pub use fixture::{FixtureEditor, SupportType};
 pub use fixture_kinds::{FixtureChoice, FixtureKindEditor};
 pub use gravity::GravityEditor;
+pub use joint::{GapEditor, JointEditor};
 pub use load::{LoadChoice, LoadEditor};
 pub use load_kinds::{LoadKindChoice, LoadKindEditor};
 pub use mesh::MeshEditor;
@@ -116,6 +122,12 @@ pub enum Editor {
     SplitPoint(Box<SplitPointEditor>),
     /// Moving and turning a part (see [`move_part`]).
     MovePart(Box<MovePartEditor>),
+    /// A joint between two parts (see [`joint`]).
+    Joint(Box<JointEditor>),
+    /// The gap that counts as touching for the study.
+    Gap(Box<GapEditor>),
+    /// A rigid link, spring, pin or bolt (see [`connector`]).
+    Connector(Box<ConnectorEditor>),
 }
 
 impl Editor {
@@ -138,6 +150,9 @@ impl Editor {
             Self::SplitLine(_) => "Split line",
             Self::SplitPoint(_) => "Split point",
             Self::MovePart(_) => "Move part",
+            Self::Joint(_) => "Joint",
+            Self::Gap(_) => "Gap that counts as touching",
+            Self::Connector(e) => e.which.title(),
         }
     }
 
@@ -157,7 +172,7 @@ impl Editor {
             Self::Gravity(e) => e.picks(),
             Self::Mesh(e) => e.faces(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
-            Self::MovePart(_) => None,
+            Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
         }
     }
 
@@ -175,7 +190,7 @@ impl Editor {
             Self::Gravity(e) => e.picks_mut(),
             Self::Mesh(e) => e.faces_mut(),
             Self::Edge(_) | Self::CoordSystem(_) | Self::SplitLine(_) | Self::SplitPoint(_) => None,
-            Self::MovePart(_) => None,
+            Self::MovePart(_) | Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
         }
     }
 
@@ -228,6 +243,7 @@ impl Editor {
             Self::MovePart(e) => Some(e.part),
             Self::CoordSystem(e) => e.part,
             Self::FaceGroup(e) => e.part,
+            Self::Joint(_) | Self::Gap(_) | Self::Connector(_) => None,
         }
     }
 
@@ -276,6 +292,9 @@ impl Editor {
             Self::SplitLine(e) => e.verdict(project),
             Self::SplitPoint(e) => e.verdict(project),
             Self::MovePart(e) => e.verdict(project),
+            Self::Joint(e) => e.verdict(project),
+            Self::Gap(e) => e.verdict(project),
+            Self::Connector(e) => e.verdict(project),
         }
     }
 
@@ -303,6 +322,13 @@ impl Editor {
         if let Self::MovePart(e) = self {
             return e.verdict(project).map(|c| c.into_iter().collect());
         }
+        // Joints and connectors name their study and give all their commands.
+        match self {
+            Self::Joint(e) => return e.commands(project),
+            Self::Gap(e) => return e.commands(project),
+            Self::Connector(e) => return e.commands(project),
+            _ => {}
+        }
         let study = study.ok_or_else(|| {
             "Add a study before setting up loads, supports or the mesh.".to_owned()
         })?;
@@ -321,6 +347,8 @@ impl Editor {
             Self::CoordSystem(e) => e.description(),
             Self::SplitLine(e) => e.description(),
             Self::SplitPoint(e) => e.description(),
+            Self::Joint(e) => e.description(),
+            Self::Connector(e) => e.description(),
             _ => self.title().to_owned(),
         }
     }
@@ -350,6 +378,9 @@ impl Editor {
             Self::SplitLine(e) => split_line::draw(e, project, ui, verdict),
             Self::SplitPoint(e) => split_point::draw(e, project, ui, verdict),
             Self::MovePart(e) => move_part::draw(e, project, study, ui, verdict),
+            Self::Joint(e) => joint::draw(e, project, ui, mode, verdict),
+            Self::Gap(e) => joint::draw_gap(e, project, ui, verdict),
+            Self::Connector(e) => connector::draw(e, project, ui, mode, verdict),
         }
     }
 }
@@ -612,7 +643,10 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     // Coordinate systems are Advanced mode only: switching to Simple mode closes the editor
     // and forgets the selected system.
     if app.settings.mode != crate::settings::UiMode::Advanced {
-        if matches!(app.setup.editor, Some(Editor::CoordSystem(_))) {
+        if matches!(
+            app.setup.editor,
+            Some(Editor::CoordSystem(_) | Editor::Gap(_))
+        ) {
             app.setup.editor = None;
         }
         app.setup.selected_cs = None;
@@ -671,6 +705,16 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             }
             continue;
         }
+        // A round edge for the bolt editor.
+        if let ViewEvent::EdgeOfPart { part, edge } = &event {
+            if let Some(Editor::Connector(c)) = app.setup.editor.as_mut()
+                && study_parts.contains(part)
+                && let Err(why) = c.edge_clicked(app.doc.project(), *part, *edge)
+            {
+                app.status_note = why;
+            }
+            continue;
+        }
         let ViewEvent::FaceClick {
             part,
             face: Some(face),
@@ -688,6 +732,19 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
             continue;
         }
         if !study_parts.contains(&part) {
+            continue;
+        }
+        // Joints and connectors take faces of several parts.
+        let taken = match app.setup.editor.as_mut() {
+            Some(Editor::Joint(j)) => Some(j.face_clicked(part, face)),
+            Some(Editor::Connector(c)) => Some(c.face_clicked(part, face)),
+            Some(Editor::Gap(_)) => Some(Ok(())),
+            _ => None,
+        };
+        if let Some(taken) = taken {
+            if let (false, Err(why)) = (hide, taken) {
+                app.status_note = why;
+            }
             continue;
         }
         app.view.lit_part = None;
@@ -757,6 +814,101 @@ fn parts_frame(app: &mut SimpleSimApp) {
     }
     if let Some(Editor::MovePart(m)) = app.setup.editor.as_mut() {
         m.update_preview(app.doc.project(), app.parts.get(m.part));
+    }
+    mark_picks(app);
+}
+
+/// The faces and round edges marked for the joint and connector editors.
+pub(crate) fn mark_picks(app: &mut SimpleSimApp) {
+    let faces: Vec<(PartId, FaceId)> = match app.setup.editor.as_ref() {
+        Some(Editor::Joint(j)) => (j.picks.iter())
+            .flat_map(|(p, f)| f.iter().map(|f| (*p, *f)))
+            .collect(),
+        Some(Editor::Connector(c)) => c.marked_faces(),
+        _ => Vec::new(),
+    };
+    app.view.round_edges = None;
+    let Some(study) = app.doc.active_study() else {
+        return;
+    };
+    if matches!(
+        app.setup.editor,
+        Some(Editor::Joint(_) | Editor::Connector(_) | Editor::Gap(_))
+    ) {
+        // One part: its marks go the single part's way. Several: per part.
+        if study.is_assembly() {
+            app.view.selected_faces.clear();
+            app.view.extra_selected = faces.into_iter().collect();
+        } else {
+            app.view.selected_faces = faces.into_iter().map(|f| f.1).collect();
+        }
+    }
+    if let Some(Editor::Connector(c)) = app.setup.editor.as_ref()
+        && c.which == Which::Bolt
+        && !app.view.showing_results()
+    {
+        let parts: Vec<(PartId, glam::Vec3)> = match &app.view.assembly {
+            Some(scene) => (scene.parts.iter()).map(|p| (p.id, p.offset)).collect(),
+            None => study
+                .parts()
+                .iter()
+                .map(|p| (*p, glam::Vec3::ZERO))
+                .collect(),
+        };
+        let picked: Vec<_> = [&c.head, &c.nut]
+            .into_iter()
+            .flatten()
+            .flat_map(|(part, edges)| edges.iter().map(|e| (*part, *e)))
+            .collect();
+        app.view.round_edges = Some(crate::view3d::round_edges::of_parts(
+            app.doc.project(),
+            &parts,
+            &picked,
+        ));
+    }
+}
+
+/// Puts an editor in place of the work tree, closing what would stay open with it.
+fn show_editor(app: &mut SimpleSimApp, editor: Editor) {
+    section::close_panel(app);
+    crate::measure::close(app);
+    app.setup.editor = Some(editor);
+    app.setup.idle_selection.clear();
+    app.view.lit_part = None;
+}
+
+/// The active study, when it is a 3D one.
+fn solid_study(app: &SimpleSimApp) -> Option<&Study> {
+    app.doc.active_study().filter(|s| !s.dimension.is_2d())
+}
+
+/// Opens the editor for a new joint.
+pub fn open_new_joint(app: &mut SimpleSimApp) {
+    if let Some(study) = solid_study(app) {
+        let editor = Editor::Joint(Box::new(JointEditor::new(study)));
+        show_editor(app, editor);
+    }
+}
+
+/// Opens the study's gap limit (Advanced mode).
+pub fn open_gap(app: &mut SimpleSimApp) {
+    if let Some(study) = solid_study(app) {
+        let editor = Editor::Gap(Box::new(GapEditor::new(app.doc.project(), study)));
+        show_editor(app, editor);
+    }
+}
+
+/// Opens the editor for a new connector. Simple mode makes bolts only.
+pub fn open_new_connector(app: &mut SimpleSimApp, which: Which) {
+    if which != Which::Bolt && app.settings.mode != crate::settings::UiMode::Advanced {
+        return;
+    }
+    let materials = app.setup.user_library.materials().to_vec();
+    if let Some(study) = solid_study(app) {
+        let editor = ConnectorEditor::new(app.doc.project(), study, which, &materials);
+        let mut editor = Box::new(editor);
+        editor.ground = which == Which::Spring && !study.is_assembly();
+        show_editor(app, Editor::Connector(editor));
     }
 }
 
@@ -1067,6 +1219,9 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         (_, Editor::SplitLine(e)) => e.verdict(app.doc.project()),
         (_, Editor::SplitPoint(e)) => e.verdict(app.doc.project()),
         (_, Editor::MovePart(e)) => e.verdict(app.doc.project()),
+        (_, Editor::Joint(e)) => e.verdict(app.doc.project()),
+        (_, Editor::Gap(e)) => e.verdict(app.doc.project()),
+        (_, Editor::Connector(e)) => e.verdict(app.doc.project()),
         (Some(study), _) => editor.verdict(app.doc.project(), study),
         (None, _) => Err("Add a study before setting up loads, supports or the mesh.".to_owned()),
     };
@@ -1216,6 +1371,15 @@ pub fn edit_item(app: &mut SimpleSimApp, id: u64) {
         app.setup.editor = Some(Editor::FaceGroup(FaceGroupEditor::edit(group)));
         return;
     }
+    if let Some(e) = JointEditor::edit(app.doc.project(), JointId(id)) {
+        show_editor(app, Editor::Joint(Box::new(e)));
+        return;
+    }
+    let materials = app.setup.user_library.materials().to_vec();
+    if let Some(e) = ConnectorEditor::edit(app.doc.project(), ConnectorId(id), &materials) {
+        show_editor(app, Editor::Connector(Box::new(e)));
+        return;
+    }
     let Some(study) = app.doc.active_study() else {
         return;
     };
@@ -1286,6 +1450,9 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
         }
         return;
     }
+    if assembly_item_menu(app, ui, id) {
+        return;
+    }
     if splits::tree_menu(app, ui, id) {
         return;
     }
@@ -1347,6 +1514,69 @@ pub fn tree_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) {
     if let Some(subject) = simplesim_core::assistant_ask::subject_of_item(app.doc.project(), id) {
         app.ask_ai_entry(ui, subject);
     }
+}
+
+/// The right-click menu of a joint or connector. False when `id` is neither.
+fn assembly_item_menu(app: &mut SimpleSimApp, ui: &mut Ui, id: u64) -> bool {
+    let project = app.doc.project();
+    let joint = project.joint(JointId(id)).map(|(_, j)| j.clone());
+    let connector = project.connector(ConnectorId(id)).map(|(_, c)| c.clone());
+    let suppressed = match (&joint, &connector) {
+        (Some(j), _) => j.suppressed,
+        (_, Some(c)) => c.suppressed,
+        _ => return false,
+    };
+    if ui.button("Edit").clicked() {
+        ui.close();
+        edit_item(app, id);
+        return true;
+    }
+    if let Some(j) = &joint {
+        let advanced = app.settings.mode == crate::settings::UiMode::Advanced;
+        ui.separator();
+        for kind in [JointKind::Bonded, JointKind::Sliding, JointKind::NotJoined] {
+            // Sliding is set by hand in Advanced mode; one already set is shown.
+            if kind == JointKind::Sliding && !advanced && j.kind != kind {
+                continue;
+            }
+            if ui.radio(j.kind == kind, kind.label()).clicked() && j.kind != kind {
+                ui.close();
+                apply_and_report(
+                    app,
+                    Command::UpdateJoint {
+                        id: j.id,
+                        name: j.name.clone(),
+                        a: j.a.clone(),
+                        b: j.b.clone(),
+                        kind,
+                        gap_limit: j.gap_limit,
+                    },
+                );
+            }
+        }
+        ui.separator();
+    }
+    let label = if suppressed {
+        "Switch on"
+    } else {
+        "Switch off"
+    };
+    if ui.button(label).clicked() {
+        ui.close();
+        apply_and_report(
+            app,
+            Command::SetSuppressed {
+                id,
+                suppressed: !suppressed,
+            },
+        );
+    }
+    if ui.button("Delete").clicked() {
+        ui.close();
+        // The core says why an automatic joint cannot be deleted.
+        apply_and_report(app, Command::Delete { id });
+    }
+    true
 }
 
 /// Applies a command from a menu, reporting the result in the status line or as a message.

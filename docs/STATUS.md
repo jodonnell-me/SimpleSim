@@ -46,7 +46,9 @@ decisions 2026-12-22"). GitHub milestone "0.9.4". Two PRs: `feat/0.9.4-engine`, 
   exploded view, Move part editor, material per part, replace-assembly window, loose-part
   selection (`SIMPLESIM_PARTS` screenshots, `docs/screenshots/0.9.4-parts-*.png`). The joint
   search after an edit runs on a worker (`joint_search`) and joins the edit's undo step.
-  CLI and MCP are #349.
+  CLI and MCP are #349. Joint and connector editors (#347): `editors/joint.rs`,
+  `editors/connector.rs`, `status_assembly.rs`, round-edge picking in `view3d/round_edges.rs`,
+  equal holes in core `bolt_holes`.
 - #340 done (engine branch): solver `assembly`, `ties` (two meshes tied by calculation),
   `assembly_report`; core `assembly_results` (all numbers and notes for the screens, in
   `RunResults::assembly`); mesh `assembly` (one mesh through parts that touch).

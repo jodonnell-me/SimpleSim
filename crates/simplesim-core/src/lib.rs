@@ -10,6 +10,7 @@ pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod axis_support;
 pub mod bodies;
+pub mod bolt_holes;
 pub mod cells;
 pub mod command;
 pub mod coords;

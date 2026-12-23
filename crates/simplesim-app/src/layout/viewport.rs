@@ -153,6 +153,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             app.doc.project().display_units,
         );
     }
+    crate::layout::connector_marks::show(app, ui, area);
     if let Some(editors::Editor::SplitLine(e)) = app.setup.editor.as_ref()
         && !app.view.showing_results()
     {

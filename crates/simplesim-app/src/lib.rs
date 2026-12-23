@@ -40,13 +40,14 @@ pub mod run;
 pub mod screenshot;
 pub mod screenshot2d;
 pub mod screenshot_agent;
+pub mod screenshot_connectors;
 pub mod screenshot_cube;
 pub mod screenshot_diagram;
 pub mod screenshot_editor;
 pub mod screenshot_keys;
 pub mod screenshot_materials;
 pub mod screenshot_mesh;
-pub mod screenshot_parts;
+mod screenshot_parts;
 pub mod screenshot_profile;
 pub mod screenshot_report;
 pub mod screenshot_results;
@@ -58,6 +59,7 @@ pub mod shortcut_box;
 pub mod simple_mode;
 pub mod start;
 pub mod status;
+pub mod status_assembly;
 pub mod summary;
 pub mod tour;
 pub mod ui_help;
@@ -66,6 +68,8 @@ pub mod view3d;
 pub mod view_cube;
 pub mod view_cube_sticker;
 
+#[cfg(test)]
+mod assembly_window_tests;
 #[cfg(test)]
 mod parts_window_tests;
 #[cfg(test)]

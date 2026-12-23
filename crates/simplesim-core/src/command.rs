@@ -1933,7 +1933,8 @@ fn two_different(a: StudyId, b: StudyId, verb: &str) -> Result<(), CommandError>
     }
 }
 
-/// Points the study at cell `raw` (or, for geometry, at part `raw`).
+/// Points the study at cell `raw`. Not for geometry: that is shared with
+/// `crate::cells::apply_link` (all the parts of the study) and never copied.
 fn assign_cell(
     p: &mut Project,
     sid: StudyId,
@@ -1942,7 +1943,6 @@ fn assign_cell(
 ) -> Result<(), CommandError> {
     let s = study_mut(p, sid)?;
     match (kind, raw) {
-        (CellKind::Geometry, r) => s.part = r.map(PartId),
         (CellKind::Material, Some(r)) => s.material_cell = MaterialCellId(r),
         (CellKind::Mesh, Some(r)) => s.mesh_cell = MeshCellId(r),
         (CellKind::Fixtures, Some(r)) => s.fixture_cell = FixtureCellId(r),

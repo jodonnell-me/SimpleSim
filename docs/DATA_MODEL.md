@@ -164,9 +164,13 @@ of it beforehand.
 offset, with p the place in the CAD file (turned about the file's X, then Y, then Z). `faces`
 and `edges` are in world position; `file_geometry` holds them as in the file while the part is
 moved, so many moves never add up rounding and putting a part back is exact. Areas, lengths,
-radii and fingerprints do not change. Coordinate systems, spin axes and material directions
-picked on the part follow it; typed directions and typed points do not. A part with split lines
-or 2D sections cannot be moved (refused with the reason), and a moved part cannot be split.
+radii and fingerprints do not change. Coordinate systems and spin axes picked on the part follow
+it; typed load directions and typed points do not. **Material directions**, typed or picked, turn
+with the part (owner decision 2026-12-22): `MaterialCell.orientation` and `PartMaterial.orientation`
+are in each part's own axes (as in its CAD file), and `Project::part_directions(study, part)` gives
+them as they point now. An edge picked on a turned part is turned back first
+(`Part::own_direction`). For a part that is not moved nothing changes. A part with split lines or
+2D sections cannot be moved (refused with the reason), and a moved part cannot be split.
 
 **Parts of a study.** `part` is the first and `assembly.more_parts` the others
 (`Study::parts()`). The study's material applies to all; `MaterialCell.own` holds the parts

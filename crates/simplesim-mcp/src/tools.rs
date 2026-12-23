@@ -342,7 +342,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "set_material_orientation",
-            "Sets which way the material directions 1, 2, 3 point in a study's material cell (shared by the studies linked to it). Only matters for an orthotropic material. Source part_axes: direction 1 along an axis and the layers stacked along another (default: 1 along X, layers in Z). Source edge: direction 1 along a straight edge direction, layers along an axis. Source face: the normal of a flat face of the study's part is direction 1 or 3, and an axis gives the other. One undo step.",
+            "Sets which way the material directions 1, 2, 3 point in a study's material cell (shared by the studies linked to it). Only matters for an orthotropic material. Source part_axes: direction 1 along an axis and the layers stacked along another (default: 1 along X, layers in Z). Source edge: direction 1 along a straight edge direction, layers along an axis. Source face: the normal of a flat face of the study's part is direction 1 or 3, and an axis gives the other. Axes are the part's own (as in its CAD file) and turn with the part; an edge direction is given as the edge lies now. One undo step.",
             json!({
                 "study": study_schema(),
                 "source": {"type": "string", "enum": ["part_axes", "edge", "face"]},
@@ -718,6 +718,21 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 .material_cell(s.material_cell)
                 .and_then(|c| serde_json::to_value(&c.orientation).ok())
                 .unwrap_or(Value::Null);
+            // As they point now, for every part with an orthotropic material.
+            let directions: Vec<Value> = s
+                .parts()
+                .into_iter()
+                .filter(|id| {
+                    p.part_material(s, *id)
+                        .is_some_and(|(m, _)| m.orthotropic.is_some())
+                })
+                .filter_map(|id| Some((id, p.part_directions(s, id)?)))
+                .map(|(id, o)| {
+                    let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
+                    json!({"part": id.0, "direction1": v(o.direction1),
+                        "direction2": v(o.direction2), "direction3": v(o.direction3)})
+                })
+                .collect();
             let fixtures: Vec<Value> = p
                 .fixture_cell(s.fixture_cell)
                 .map(|c| {
@@ -779,7 +794,8 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
                 "part": s.part.map(|id| id.0),
                 "section": s.section.map(|id| id.0),
                 "status": status_name(s.status),
-                "material": material, "material_orientation": orientation, "mesh": mesh,
+                "material": material, "material_orientation": orientation,
+                "material_directions_now": directions, "mesh": mesh,
                 "free_parts": serde_json::to_value(s.solver_settings.free_parts).unwrap_or(Value::Null),
                 "fixtures": fixtures, "loads": loads,
                 "has_results": state.has_results(s.id),
@@ -1682,8 +1698,11 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
                         format!("\"edge_direction\" needs \"{k}\" as a number (give x, y and z).")
                     })
             };
+            let now = simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?);
+            // Given as the edge lies now; stored in the part's own axes.
+            let stands = part.and_then(|id| project.part(id));
             OrientationSource::Edge {
-                direction: simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?),
+                direction: stands.map_or(now, |p| p.own_direction(now)),
                 stacked: part_axis(args, "stacked", PartAxis::Z)?,
             }
         }
@@ -1733,7 +1752,12 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
     if let Some(c) = state.project().material_cell(cell)
         && let Some(obj) = data.as_object_mut()
     {
-        let o = &c.orientation;
+        // As they point now, on the study's (first) part.
+        let part = study_id(state.project(), args)
+            .ok()
+            .and_then(|id| state.project().study(id)?.part)
+            .and_then(|id| state.project().part(id));
+        let o = part.map_or_else(|| c.orientation.clone(), |p| c.orientation.on(p));
         let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});
         obj.insert(
             "directions".into(),

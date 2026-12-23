@@ -220,14 +220,14 @@ pub(crate) fn solve<'a>(
     let mut bodies: Vec<Body> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut faces: Vec<Face> = Vec::new();
-    let mut first_material: Option<(&Material, &MaterialOrientation)> = None;
+    let mut first_material: Option<(&Material, MaterialOrientation)> = None;
     for p in &mesh.parts {
         let part = project.part(p.keys.part).ok_or_else(missing)?;
-        let (material, orientation) = project.part_material(study, part.id).ok_or_else(|| {
+        let (material, stored) = project.part_material(study, part.id).ok_or_else(|| {
             SolveError::NotSupported(format!("Part '{}' has no material.", part.name))
         })?;
-        first_material.get_or_insert((material, orientation));
-        let d = crate::orthotropic::elasticity_3d(material, Some(orientation)).map_err(
+        let orientation = stored.on(part);
+        let d = crate::orthotropic::elasticity_3d(material, Some(&orientation)).map_err(
             |e| match e {
                 SolveError::NotSupported(why) => {
                     SolveError::NotSupported(format!("Part '{}': {why}", part.name))
@@ -235,6 +235,7 @@ pub(crate) fn solve<'a>(
                 e => e,
             },
         )?;
+        first_material.get_or_insert((material, orientation));
         bodies.push(Body {
             elements: p.elements.clone(),
             material,
@@ -276,7 +277,7 @@ pub(crate) fn solve<'a>(
     let input = SolveInput {
         mesh,
         material,
-        material_orientation: Some(orientation),
+        material_orientation: Some(&orientation),
         fixtures: &fixtures,
         loads: &loads,
         face_groups: &[],

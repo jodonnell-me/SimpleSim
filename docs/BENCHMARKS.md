@@ -368,8 +368,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Case | Reference | Largest difference | Tolerance |
    |---|---|---|---|
    | Two bonded blocks, one mesh, Tet4 and Tet10: movement, stress | one solid, same mesh | 0 | round-off |
-   | The same: error estimate | one solid: 41.59 % (Tet4), 3.776 % (Tet10) | 0 | round-off |
-   | The same: force and moment in the joint | statics (200, 70, −100) N, (0, 2500, 1750) N·mm | 3e-10 | round-off |
+   | The same: error estimate | one solid: 41.59 % (Tet4), 3.776 % (Tet10) | 0 | 1e-6 of it |
+   | The same: force and moment in the joint | statics (200, 70, −100) N, (0, 2500, 1750) N·mm | 2e-10 N, 3e-9 N·mm | 1e-5 N, 1e-3 N·mm |
    | Bar bonded in a hole; three parts meeting on a line | one solid, same mesh | 0; 6e-15 | round-off |
    | Patch test: even stress through a tied joint of two meshes, Bonded and Sliding, Tet4 and Tet10 | exact | 2.3e-13 of the stress | round-off |
    | Tied cantilever, Tet10: movement of the end | the same with one mesh | 0.007 % | 1 % |
@@ -379,9 +379,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Beam of steel and aluminium in bending, Tet10, one mesh and tied: all stresses | transformed-section theory (exact here, one Poisson's ratio) | 4e-12; 6e-12 | round-off |
    | The same with Tet4: turn of the ends, size 4 and 2 mm | the same theory | −21.8, −5.5 %; tied −29.5, −6.4 % | falls by 2.5 or more when the size is halved (theory: 4) |
    | Two materials pressed together, Sliding | exact | 6e-15 | round-off |
-   | Bar twisted in a sliding hole, Tet4 and Tet10 | the bar alone; the hole takes no torque | 0.016, 0.010 %; 2e-11 | 0.1 %; round-off |
-   | Sliding joint that is pulled | 10 MPa on 100 mm² reported | 2e-12 | round-off |
-   | Own weight, a density for each part | statics | 1e-16 | round-off |
+   | Bar twisted in a sliding hole, Tet10, one mesh and tied | the bar alone; the hole takes no torque | 0.016, 0.010 %; 2e-11 of it | 0.1 %; 1e-3 of it |
+   | Sliding joint that is pulled | 10 MPa on 100 mm² reported | 2e-12 | 1e-6 |
+   | Own weight, a density for each part | statics | 6e-17 N | 1e-9 N |
+   | Part of wood (orthotropic), and two bonded ones, turned with the load; direction from axes, an edge or a face | the same part not turned, same mesh turned: u' = R u, same von Mises | 7e-12 | round-off |
 
    *Connectors*
 

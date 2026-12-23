@@ -79,13 +79,13 @@ pub(crate) fn error_estimate(
             }
         }
         let missing = || SolveError::Numerical("a part of the study is not in the mesh.".into());
-        let (material, orientation) = project
-            .part_material(study, mesh.parts[class].keys.part)
-            .ok_or_else(missing)?;
+        let part = mesh.parts[class].keys.part;
+        let (material, _) = project.part_material(study, part).ok_or_else(missing)?;
+        let orientation = project.part_directions(study, part).ok_or_else(missing)?;
         let input = SolveInput {
             mesh: &own,
             material,
-            material_orientation: Some(orientation),
+            material_orientation: Some(&orientation),
             fixtures: &[],
             loads: &[],
             face_groups: &[],

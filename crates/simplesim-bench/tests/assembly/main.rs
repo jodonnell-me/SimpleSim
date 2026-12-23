@@ -13,6 +13,7 @@ mod bonded;
 mod links;
 mod pins;
 mod sliding;
+mod turned;
 
 use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyMesher};
 use simplesim_core::assembly::{Connector, ConnectorKind, JointKind, RigidLink, Spring};

@@ -413,7 +413,10 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
                     (true, Some(c)) => format!(
                         "{} (orthotropic), {}",
                         m.name,
-                        crate::orthotropic::describe_orientation(&c.orientation)
+                        crate::orthotropic::describe_orientation_on(
+                            &c.orientation,
+                            s.part.and_then(|part| p.part(part))
+                        )
                     ),
                     _ => m.name.clone(),
                 },

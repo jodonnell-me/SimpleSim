@@ -152,6 +152,12 @@ impl Part {
             .map_or(&self.faces, |g| &g.faces)
     }
 
+    /// A direction as it points now, in the part's own axes (as in its CAD file): the
+    /// opposite of [`MaterialOrientation::on`], for an edge picked on a turned part.
+    pub fn own_direction(&self, d: Vec3) -> Vec3 {
+        (self.placement.as_ref()).map_or(d, |place| place.inverse().direction(d))
+    }
+
     /// The edges at their place in the CAD file.
     pub fn file_edges(&self) -> &Arc<Vec<PartEdge>> {
         self.file_geometry
@@ -371,7 +377,7 @@ pub struct MaterialCell {
     pub material: Option<MaterialId>,
     /// Which way the material's directions 1, 2 and 3 point in this cell's studies
     /// (only matters for an orthotropic material). Default: direction 1 along the part's
-    /// X, direction 3 along Z. Added in file format version 4.
+    /// X, direction 3 along Z. In each part's own axes. Added in file format version 4.
     #[serde(default)]
     pub orientation: MaterialOrientation,
     /// Parts with their own material (file format version 10). Read the material of a part
@@ -387,7 +393,7 @@ pub struct PartMaterial {
     pub part: PartId,
     /// Its material.
     pub material: MaterialId,
-    /// Which way the material's directions point (world axes, as
+    /// Which way the material's directions point (the part's own axes, as
     /// [`MaterialCell::orientation`]).
     #[serde(default)]
     pub orientation: MaterialOrientation,
@@ -462,7 +468,8 @@ pub enum OrientationSource {
     /// Direction 1 along a picked straight edge; direction 3 is the `stacked` axis made
     /// square to it.
     Edge {
-        /// Direction of the edge (need not be unit length; must not be zero).
+        /// Direction of the edge in the part's own axes (need not be unit length; must not
+        /// be zero). An edge picked on a turned part is turned back first.
         direction: Vec3,
         /// The axis the layers are stacked along (direction 3, made square to the edge).
         stacked: PartAxis,
@@ -485,8 +492,10 @@ pub enum OrientationSource {
 }
 
 /// The material directions of a material cell: how they were chosen, and the resolved
-/// unit vectors (in world axes, at right angles, right-handed: direction 1 × direction 2
-/// = direction 3), so the solver needs no geometry. Built by
+/// unit vectors (at right angles, right-handed: direction 1 × direction 2 = direction 3).
+/// They are in the part's own axes, as in its CAD file, so that they turn with the part
+/// (owner decision 2026-12-22); for a part that is not turned these are the world axes.
+/// `Project::part_directions` gives them as they point now. Built by
 /// `crate::orthotropic::resolve_orientation`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialOrientation {
@@ -519,6 +528,20 @@ impl MaterialOrientation {
     /// True for the default (direction 1 along X, direction 3 along Z).
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The directions as they point on `part` where it stands now. Exactly the same for a
+    /// part that is not turned.
+    pub fn on(&self, part: &Part) -> Self {
+        let Some(place) = &part.placement else {
+            return self.clone();
+        };
+        Self {
+            source: self.source.clone(),
+            direction1: place.direction(self.direction1),
+            direction2: place.direction(self.direction2),
+            direction3: place.direction(self.direction3),
+        }
     }
 }
 

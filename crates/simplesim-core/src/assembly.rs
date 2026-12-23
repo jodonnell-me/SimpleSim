@@ -601,8 +601,16 @@ impl Study {
 }
 
 impl Project {
-    /// The material of `part` in `study` and its directions: the part's own, else the
-    /// study's. `None` when neither is chosen.
+    /// The directions of the material of `part` in `study` as they point now, with the part
+    /// where it stands. `None` when it has no material.
+    pub fn part_directions(&self, study: &Study, part: PartId) -> Option<MaterialOrientation> {
+        let (_, stored) = self.part_material(study, part)?;
+        Some(stored.on(self.part(part)?))
+    }
+
+    /// The material of `part` in `study` and its directions as they are stored, in the
+    /// part's own axes ([`Project::part_directions`] has them as they point now): the
+    /// part's own, else the study's. `None` when neither is chosen.
     pub fn part_material(
         &self,
         study: &Study,
@@ -2007,26 +2015,7 @@ pub(crate) fn set_placement(
         }
         p.coordinate_systems[i].frame = frame;
     }
-    let mut cells = Vec::new();
-    for i in 0..p.material_cells.len() {
-        let mut cell = p.material_cells[i].clone();
-        for o in cell.orientations_mut() {
-            if matches!(o.source, OrientationSource::Face { part: on, face: Some(_), .. } if on == part)
-            {
-                *o = crate::orthotropic::resolve_orientation(p, &o.source).map_err(|e| {
-                    rejected(format!(
-                        "Material cell '{}': {e} Set its material direction again first, then \
-                         move the part.",
-                        p.material_cells[i].name
-                    ))
-                })?;
-            }
-        }
-        if cell != p.material_cells[i] {
-            cells.push(cell.id);
-            p.material_cells[i] = cell;
-        }
-    }
+    // Material directions are in the part's own axes, so they turn with it by themselves.
     let spins = |c: &LoadCell| {
         c.loads.iter().any(|l| {
             matches!(&l.kind, LoadKind::Centrifugal {
@@ -2039,7 +2028,6 @@ pub(crate) fn set_placement(
         .iter()
         .filter(|s| {
             s.has_part(part)
-                || cells.contains(&s.material_cell)
                 || p.load_cell(s.load_cell).is_some_and(spins)
                 || systems
                     .iter()

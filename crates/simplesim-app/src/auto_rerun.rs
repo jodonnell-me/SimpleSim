@@ -357,7 +357,9 @@ impl SimpleSimApp {
                 hash: &s.results.inputs_hash,
                 took: s.took,
             }),
-            running: self.run.running_study(),
+            // No run starts by itself while the joints are being found: it waits.
+            running: (self.run.running_study())
+                .or_else(|| active.filter(|_| self.joints.is_searching())),
         };
         let decision = self.auto.logic.update(&frame);
         match decision {

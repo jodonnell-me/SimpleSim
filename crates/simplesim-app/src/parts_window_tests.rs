@@ -36,16 +36,17 @@ pub(crate) fn named_step(solids: &[Solid], names: &[&str]) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn gmsh() -> bool {
+pub(crate) fn gmsh() -> bool {
     let there = simplesim_mesh::is_available();
     assert!(there || std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err());
     there
 }
 
-struct Window {
-    ctx: Context,
-    app: SimpleSimApp,
-    texts: Vec<(String, Rect)>,
+pub(crate) struct Window {
+    pub(crate) ctx: Context,
+    pub(crate) app: SimpleSimApp,
+    pub(crate) texts: Vec<(String, Rect)>,
+    pub(crate) size: egui::Vec2,
 }
 
 fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
@@ -60,21 +61,22 @@ fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 }
 
 impl Window {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut app = SimpleSimApp::with_settings(UiSettings::default());
         app.start.open = false;
         let mut w = Self {
             ctx: Context::default(),
             app,
             texts: Vec::new(),
+            size: vec2(1500.0, 950.0),
         };
         w.frames(3);
         w
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
+    pub(crate) fn frame(&mut self, events: Vec<Event>) {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500.0, 950.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
@@ -89,13 +91,13 @@ impl Window {
         }
     }
 
-    fn frames(&mut self, n: usize) {
+    pub(crate) fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.frame(Vec::new());
         }
     }
 
-    fn until(&mut self, what: &str, done: impl Fn(&SimpleSimApp) -> bool) {
+    pub(crate) fn until(&mut self, what: &str, done: impl Fn(&SimpleSimApp) -> bool) {
         let start = Instant::now();
         while !done(&self.app) {
             assert!(
@@ -109,7 +111,7 @@ impl Window {
     }
 
     /// Where the text is (the first of its kind); a failure lists all texts.
-    fn find(&self, text: &str) -> Rect {
+    pub(crate) fn find(&self, text: &str) -> Rect {
         self.texts
             .iter()
             .find(|(t, _)| t == text)
@@ -121,14 +123,14 @@ impl Window {
     }
 
     /// Clicks the last text of its kind (menus are drawn over the tree).
-    fn click_last(&mut self, text: &str) {
+    pub(crate) fn click_last(&mut self, text: &str) {
         let at = self.texts.iter().rev().find(|(t, _)| t == text);
         let at = at.map(|(_, r)| r.center());
         let at = at.unwrap_or_else(|| self.find(text).center());
         self.click_at(at);
     }
 
-    fn shows(&self, part_of_text: &str) -> bool {
+    pub(crate) fn shows(&self, part_of_text: &str) -> bool {
         self.texts.iter().any(|(t, _)| t.contains(part_of_text))
     }
 
@@ -141,7 +143,7 @@ impl Window {
         }
     }
 
-    fn click_with(&mut self, pos: Pos2, button: PointerButton) {
+    pub(crate) fn click_with(&mut self, pos: Pos2, button: PointerButton) {
         self.frame(vec![Event::PointerMoved(pos)]);
         self.frame(vec![Event::PointerMoved(pos)]);
         self.frame(vec![Self::press(pos, button, true)]);
@@ -149,17 +151,17 @@ impl Window {
         self.frames(3);
     }
 
-    fn click_at(&mut self, pos: Pos2) {
+    pub(crate) fn click_at(&mut self, pos: Pos2) {
         self.click_with(pos, PointerButton::Primary);
     }
 
-    fn click(&mut self, text: &str) {
+    pub(crate) fn click(&mut self, text: &str) {
         let at = self.find(text).center();
         self.click_at(at);
     }
 
     /// Reads a CAD file through the real import job.
-    fn import(&mut self, name: &str, bytes: &[u8]) {
+    pub(crate) fn import(&mut self, name: &str, bytes: &[u8]) {
         // A folder of its own, so that the part is named after `name` alone.
         let thread = std::thread::current()
             .name()
@@ -176,9 +178,15 @@ impl Window {
         self.ready();
     }
 
-    fn ready(&mut self) {
-        // The drawings notice a change in a frame of their own.
+    /// Waits for the background search for joints.
+    pub(crate) fn joined(&mut self) {
         self.frames(2);
+        self.until("the joints", |a| !a.joints.is_searching());
+    }
+
+    pub(crate) fn ready(&mut self) {
+        // The drawings notice a change in a frame of their own.
+        self.joined();
         self.until("the drawings", |a| {
             a.doc
                 .project()
@@ -189,7 +197,7 @@ impl Window {
     }
 
     /// Looks straight down, fitted, without gliding.
-    fn look_down(&mut self) {
+    pub(crate) fn look_down(&mut self) {
         self.app.settings.smooth_view_changes = false;
         self.app.view.show_view(StandardView::Top);
         self.frames(2);
@@ -204,7 +212,7 @@ impl Window {
     }
 
     /// Where a point of the model is on screen.
-    fn on_screen(&self, point: Vec3) -> Pos2 {
+    pub(crate) fn on_screen(&self, point: Vec3) -> Pos2 {
         let area = self.app.export.view_rect.unwrap();
         let ndc = self
             .app
@@ -215,17 +223,17 @@ impl Window {
         area.center() + vec2(ndc.x * area.width(), -ndc.y * area.height()) * 0.5
     }
 
-    fn study_parts(&self) -> Vec<PartId> {
+    pub(crate) fn study_parts(&self) -> Vec<PartId> {
         self.app.doc.active_study().unwrap().parts()
     }
 
-    fn part(&self, name: &str) -> PartId {
+    pub(crate) fn part(&self, name: &str) -> PartId {
         let parts = &self.app.doc.project().parts;
         parts.iter().find(|p| p.name == name).unwrap().id
     }
 
     /// The three boxes imported as three parts.
-    fn three() -> Self {
+    pub(crate) fn three() -> Self {
         let mut w = Self::new();
         w.import(
             "three.step",
@@ -237,7 +245,7 @@ impl Window {
     }
 
     /// The top face of a part (the plane with the largest normal Z) as it is drawn.
-    fn top(&self, part: PartId) -> (FaceId, Vec3) {
+    pub(crate) fn top(&self, part: PartId) -> (FaceId, Vec3) {
         let p = self.app.doc.project().part(part).unwrap();
         let face = p
             .faces
@@ -290,6 +298,39 @@ fn a_file_with_three_bodies_opens_a_tick_list_and_cancel_changes_nothing() {
     w.click("Cancel");
     assert!(w.app.setup.choose_bodies.is_none());
     assert_eq!(w.app.doc.project(), &before);
+}
+
+#[test]
+fn the_import_list_stays_clear_of_the_tree_and_the_status_line_with_many_bodies() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let boxes: Vec<Solid> = (0..30)
+        .map(|i| Solid::cuboid([f64::from(i) * 20.0, 0.0, 0.0], [10.0, 10.0, 10.0]))
+        .collect();
+    let names: Vec<String> = (0..30).map(|i| format!("Body {i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut w = Window::new();
+    w.size = vec2(1280.0, 800.0);
+    w.frames(3);
+    w.import("many.step", &named_step(&boxes, &names));
+    let view = w.app.export.view_rect.unwrap();
+    let tree = view.left() + crate::layout::work_tree::right_inset(&w.app);
+    // The list scrolls: the buttons are on screen with the first rows above them.
+    for text in ["Import parts", "Body 0", "Import 30 parts", "Cancel"] {
+        let at = w.find(text);
+        assert!(
+            view.contains_rect(at),
+            "{text}: {at:?} is not inside {view:?}"
+        );
+        assert!(at.left() > tree, "{text}: {at:?} is over the work tree");
+    }
+    assert!(!w.shows("Body 29"), "the list is scrolled");
+    let status = w.find("Ready");
+    assert!(status.top() > view.bottom(), "{status:?}");
+    w.click("Import 30 parts");
+    assert_eq!(w.app.doc.project().parts.len(), 30);
 }
 
 #[test]
@@ -570,6 +611,61 @@ fn a_material_from_the_menu_or_dropped_on_a_part_is_that_parts_own() {
 }
 
 #[test]
+fn a_material_dropped_on_a_tree_row_is_that_parts_own() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::three();
+    let materials = simplesim_core::materials::starter_materials();
+    let study = w.app.doc.active_study().unwrap().id;
+    crate::layout::materials_tab::assign_material(&mut w.app.doc, study, &materials[0]).unwrap();
+    w.frames(3);
+    let cube = w.part("Cube");
+    let at = w.find("Cube").center();
+    w.frame(vec![Event::PointerMoved(at)]);
+    egui::DragAndDrop::set_payload(&w.ctx, materials[1].clone());
+    w.frame(vec![Window::press(at, PointerButton::Primary, true)]);
+    w.frame(vec![Window::press(at, PointerButton::Primary, false)]);
+    w.frames(3);
+    let p = w.app.doc.project();
+    let s = p.study(study).unwrap();
+    let of = |part| p.part_material(s, part).unwrap().0.name.clone();
+    assert_eq!(of(cube), materials[1].name, "{:?}", w.app.error);
+    assert_eq!(of(s.parts()[0]), materials[0].name);
+}
+
+#[test]
+fn moving_the_only_part_previews_before_ok() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let [plate, _, _] = solids();
+    w.import("plate.step", &build_step(&plate).unwrap());
+    let part = w.part("plate");
+    crate::editors::open_move_part(&mut w.app, part);
+    w.frames(2);
+    let Some(Editor::MovePart(e)) = w.app.setup.editor.as_mut() else {
+        panic!("no editor");
+    };
+    e.moved[0] = "100".into();
+    w.frames(3);
+    // The plate is 60 mm long from 0, so its middle is now at 130.
+    let drawn = crate::parts_scene::preview_of(&w.app, part).expect("a preview");
+    assert!((drawn.center.x - 130.0).abs() < 1e-3, "{}", drawn.center);
+    assert_eq!(w.app.doc.project().part(part).unwrap().placement, None);
+    w.click(&format!("{} OK", egui_phosphor::regular::CHECK));
+    w.ready();
+    let moved = w.app.doc.project().part(part).unwrap().placement.unwrap();
+    assert!((moved.offset.x - 100.0).abs() < 1e-9);
+    w.app.doc.undo();
+    w.ready();
+    assert_eq!(w.app.doc.project().part(part).unwrap().placement, None);
+}
+
+#[test]
 fn a_2d_study_takes_one_body_only_and_says_why() {
     if !gmsh() {
         return;
@@ -645,10 +741,17 @@ fn replacing_an_assembly_file_shows_the_matches_and_undoes_in_one_step() {
         Solid::cylinder([50.0, 30.0, 10.0], [0.0, 0.0, 12.0], 4.0),
     ];
     let bytes = named_step(&new, &["Plate", "Block", "Pin"]);
-    let update = simplesim_mesh::replace_file(&before, cube, "three-2.step", &bytes).unwrap();
-    assert_eq!(crate::replace_window::to_choose(&update), [cube]);
-    w.app.setup.reimport.bodies = Some(update);
-    w.frames(3);
+    // Read on the background thread, as after the file dialog.
+    let dir = std::env::temp_dir().join(format!("simplesim-replace-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("three-2.step");
+    std::fs::write(&path, &bytes).unwrap();
+    let job = crate::reimport::Job::start(&path, before.clone(), cube).unwrap();
+    w.app.setup.reimport.job = Some(job);
+    w.until("the new file", |a| a.setup.reimport.job.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+    let update = w.app.setup.reimport.bodies.as_ref().expect("an assembly");
+    assert_eq!(crate::replace_window::to_choose(update), [cube]);
     w.find("Choose…");
     w.find("No clear match: please check");
     w.click("Choose…");
@@ -776,13 +879,95 @@ fn moving_a_part_finds_the_joints_again_in_the_same_undo_step() {
     e.moved[2] = "40".into();
     w.frames(2);
     w.click(&format!("{} OK", egui_phosphor::regular::CHECK));
+    w.joined();
     assert!(current(&w));
     assert_eq!(joints(&w), 0);
     w.app.doc.undo();
     assert!(current(&w));
     assert_eq!(joints(&w), 1);
+    w.app.doc.redo();
+    w.joined();
+    assert_eq!(joints(&w), 0);
+    w.app.doc.undo();
     // Taking a part out of the study too.
     let row = w.part("Cube");
     crate::layout::parts_tree::tick_part(&mut w.app, row, false);
+    w.joined();
     assert!(current(&w));
+}
+
+#[test]
+fn an_edit_made_while_the_joints_are_found_is_kept() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::three();
+    let study = w.app.doc.active_study().unwrap().id;
+    let current = |w: &Window| simplesim_core::assembly::joints_current(w.app.doc.project(), study);
+    let joints = |w: &Window| {
+        let s = w.app.doc.project().study(study).unwrap();
+        s.assembly.joints.len()
+    };
+    assert_eq!(joints(&w), 1);
+    let start = w.app.doc.project().clone();
+    let block = w.part("Block");
+    // Move the block; the search starts in the next frame and nothing waits for it.
+    let place = simplesim_core::Placement {
+        offset: simplesim_core::Vec3::new(0.0, 0.0, 40.0),
+        ..Default::default()
+    };
+    let command = simplesim_core::Command::SetPartPlacement {
+        part: block,
+        placement: Some(place),
+    };
+    crate::part_edits::apply(&mut w.app.doc, vec![command]).unwrap();
+    w.frame(Vec::new());
+    assert!(w.app.joints.is_searching());
+    assert!(!current(&w));
+    // Run waits for the joints.
+    w.app.start_run();
+    assert!(
+        w.app.status_note.contains("finding joints"),
+        "{:?}",
+        w.app.error
+    );
+    // A second edit while the search runs: its answer is for the old project.
+    let steel = simplesim_core::materials::starter_materials()[0].clone();
+    crate::layout::materials_tab::assign_material(&mut w.app.doc, study, &steel).unwrap();
+    w.joined();
+    assert!(current(&w));
+    assert_eq!(joints(&w), 0);
+    let s = w.app.doc.project().study(study).unwrap().clone();
+    assert!(w.app.doc.project().part_material(&s, block).is_some());
+    assert_eq!(
+        w.app.doc.project().part(block).unwrap().placement,
+        Some(place)
+    );
+    // Undo the material: the block stays moved, and its joints are found for that step.
+    w.app.doc.undo();
+    w.joined();
+    assert!(current(&w));
+    assert_eq!(joints(&w), 0);
+    assert!(
+        w.app.doc.session().can_redo(),
+        "the material can still be redone"
+    );
+    // Undo the move: everything is as at the start.
+    w.app.doc.undo();
+    w.joined();
+    assert_eq!(w.app.doc.project(), &start);
+    w.app.doc.redo();
+    w.app.doc.redo();
+    w.joined();
+    assert!(current(&w));
+    assert!(
+        w.app
+            .doc
+            .project()
+            .material_cell(s.material_cell)
+            .unwrap()
+            .material
+            .is_some()
+    );
 }

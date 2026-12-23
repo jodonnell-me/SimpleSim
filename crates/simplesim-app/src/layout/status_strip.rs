@@ -49,6 +49,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 ui.label(crate::layout::agent_tab::glyphs(&app.status_note));
             }
         }
+        if app.joints.is_searching() {
+            ui.spinner();
+            ui.label(crate::joint_search::SEARCHING);
+        }
         hidden_parts(app, ui);
         if let Some(text) = app.recovery.status_text(std::time::Instant::now()) {
             ui.weak(text);

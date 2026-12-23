@@ -1040,7 +1040,6 @@ fn finish_import(app: &mut SimpleSimApp, done: ImportDone) {
                     app.view.zoom_to_fit();
                     let name = app.doc.project().part(part).map(|p| p.name.clone());
                     app.status_note = format!("Added part '{}'", name.unwrap_or_default());
-                    crate::parts_scene::report_joint_problems(app);
                 }
                 Err(e) => app.error = Some(format!("Could not add '{file_name}'. {e}")),
             }
@@ -1120,10 +1119,9 @@ fn apply_commands(
     // A moved part changes the joints: they are found again in the same undo step.
     if (commands.iter()).any(|c| matches!(c, Command::SetPartPlacement { .. })) {
         let done = crate::part_edits::apply(&mut app.doc, commands).map_err(|e| e.to_string())?;
-        app.status_note = (done.outcomes.into_iter().next())
+        app.status_note = (done.into_iter().next())
             .map(|o| o.description)
             .unwrap_or_default();
-        crate::parts_scene::show_problems(app, &done.problems);
         return Ok(());
     }
     match commands.len() {

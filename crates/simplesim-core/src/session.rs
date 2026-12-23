@@ -161,6 +161,43 @@ impl Session {
         Ok(value)
     }
 
+    /// Adds `commands` to the newest undo step, so that they undo and redo with it. For
+    /// data worked out later from what that step changed (the automatic joints, found in
+    /// the background). `step` must still be the newest step ([`Session::last_step`]);
+    /// `None` means there is none, and then nothing is recorded in the history. The redo
+    /// history is kept. Returns `false`, changing nothing, when `step` is no longer the
+    /// newest one.
+    pub fn append_to_step(
+        &mut self,
+        step: Option<u64>,
+        commands: Vec<Command>,
+    ) -> Result<bool, CommandError> {
+        if self.last_step() != step {
+            return Ok(false);
+        }
+        if commands.is_empty() {
+            return Ok(true);
+        }
+        let mut group = Group {
+            work: self.project.clone(),
+            commands: Vec::new(),
+        };
+        for command in commands {
+            group.apply(command)?;
+        }
+        self.project = group.work;
+        if let Some(entry) = self.undo.last_mut() {
+            entry.commands.extend(group.commands);
+            // The step keeps its own name when it is redone.
+            entry.grouped = true;
+        }
+        // The project is not the saved one any more.
+        if self.saved_depth == Some(self.undo.len()) {
+            self.saved_depth = None;
+        }
+        Ok(true)
+    }
+
     fn try_apply(&self, cmd: &Command) -> Result<(Project, Outcome), CommandError> {
         let mut work = self.project.clone();
         let outcome = apply_command(&mut work, cmd)?;

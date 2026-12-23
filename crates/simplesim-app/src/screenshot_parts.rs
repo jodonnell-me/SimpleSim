@@ -60,7 +60,10 @@ fn assembly(screen: &str) -> Result<SimpleSimApp, String> {
     crate::import_window::apply(&mut app, choice);
     match app.error.take() {
         Some(e) => Err(e),
-        None => Ok(app),
+        None => {
+            crate::joint_search::finish(&mut app);
+            Ok(app)
+        }
     }
 }
 
@@ -230,6 +233,9 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
         app.export.view_rect = Some(area);
         let ctx = ui.ctx().clone();
         egui::Panel::bottom("progress").show(ui, |ui| layout::status_strip::show(&mut app, ui));
+        // The view is what the status line leaves, as in the window.
+        let area = area.intersect(ui.available_rect_before_wrap());
+        app.export.view_rect = Some(area);
         let anchor = area.min + egui::vec2(12.0, 48.0);
         layout::work_tree::overlay(&mut app, &ctx, anchor);
         layout::explode_slider::show(&mut app, &ctx, area);

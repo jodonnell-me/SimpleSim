@@ -23,6 +23,7 @@ pub mod glyphs;
 pub mod help;
 pub mod import;
 pub mod import_window;
+pub mod joint_search;
 pub mod keys;
 pub mod layout;
 pub mod measure;

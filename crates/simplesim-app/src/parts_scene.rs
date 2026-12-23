@@ -32,12 +32,10 @@ pub fn set_study_parts(app: &mut SimpleSimApp, study: StudyId, parts: Vec<PartId
         Ok(done) => {
             app.setup.close_editor();
             app.status_note = done
-                .outcomes
                 .into_iter()
                 .next()
                 .map(|o| o.description)
                 .unwrap_or_default();
-            show_problems(app, &done.problems);
         }
         Err(e) => app.error = Some(e.to_string()),
     }
@@ -48,22 +46,6 @@ pub fn preview_of(app: &SimpleSimApp, part: PartId) -> Option<Arc<PartDisplay>> 
     match app.setup.editor.as_ref() {
         Some(Editor::MovePart(m)) if m.part == part => m.preview().cloned(),
         _ => None,
-    }
-}
-
-/// After an import: says why, when the joint search of the active study failed.
-pub fn report_joint_problems(app: &mut SimpleSimApp) {
-    let project = app.doc.project();
-    let current = app
-        .doc
-        .active_study()
-        .is_none_or(|s| simplesim_core::assembly::joints_current(project, s.id));
-    if current {
-        return;
-    }
-    // Searching again gives the reason; a search that works now is not applied here.
-    if let Ok(update) = simplesim_mesh::with_joints(project, Vec::new()) {
-        show_problems(app, &update.problems);
     }
 }
 

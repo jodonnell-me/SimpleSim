@@ -230,6 +230,10 @@ impl SimpleSimApp {
             self.error = Some(crate::design::BUSY.into());
             return;
         }
+        if self.joints.is_searching() {
+            self.status_note = "Still finding joints. Run again when that is done.".into();
+            return;
+        }
         match self.run.start(self.doc.project(), study) {
             Ok(()) => self.status_note = "Running the study".into(),
             Err(message) => self.error = Some(message),

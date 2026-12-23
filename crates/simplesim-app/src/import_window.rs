@@ -107,6 +107,9 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
     let project = app.doc.project();
     let two_d = app.doc.active_study().is_some_and(|s| s.dimension.is_2d());
     let area = app.export.view_rect.unwrap_or_else(|| ctx.content_rect());
+    // Right of the work tree and inside the 3D view, so that the tree, the status line and
+    // the study manager stay clear.
+    let left = crate::layout::work_tree::right_inset(app) + 12.0;
     let mut accept = false;
     let mut cancel = false;
     let mut hover = None;
@@ -114,7 +117,8 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
         .collapsible(false)
         .resizable(false)
         .pivot(Align2::LEFT_BOTTOM)
-        .default_pos(area.left_bottom() + vec2(12.0, -12.0))
+        .default_pos(area.left_bottom() + vec2(left, -8.0))
+        .constrain_to(area)
         .show(ctx, |ui| {
             ui.label(format!(
                 "'{}' has {} solid bodies. Each ticked body becomes its own part.",
@@ -123,7 +127,8 @@ pub fn show(app: &mut SimpleSimApp, ctx: &Context) {
             ));
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
-                .max_height((area.height() * 0.5).max(120.0))
+                // The heading, the sentence and the buttons need the rest of the height.
+                .max_height((area.height() - 190.0).clamp(60.0, 360.0))
                 .show(ui, |ui| {
                     egui::Grid::new("bodies").striped(true).show(ui, |ui| {
                         ui.label(RichText::new("Name").strong());
@@ -194,7 +199,6 @@ pub fn apply(app: &mut SimpleSimApp, choice: BodiesChoice) {
                 1 => "Added 1 part".to_string(),
                 n => format!("Added {n} parts"),
             };
-            crate::parts_scene::report_joint_problems(app);
         }
         Err(e) => {
             app.error = Some(format!("Could not add '{}'. {e}", choice.file_name));

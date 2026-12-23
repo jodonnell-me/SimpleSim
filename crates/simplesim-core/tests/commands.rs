@@ -991,6 +991,46 @@ fn a_failing_group_changes_nothing() {
 }
 
 #[test]
+fn commands_appended_to_the_newest_step_undo_and_redo_with_it() {
+    let mut s = Session::new(Project::new("P"));
+    let empty = s.project().clone();
+    s.apply(add_part()).unwrap();
+    s.mark_saved();
+    let step = s.last_step();
+    let study = |name: &str| Command::NewStudy {
+        name: name.into(),
+        dimension: Dimension::Solid3d,
+        part: None,
+        section: None,
+    };
+    // Not the newest step: nothing changes.
+    assert!(!s.append_to_step(Some(0), vec![study("No")]).unwrap());
+    assert!(s.append_to_step(step, vec![study("Added")]).unwrap());
+    assert_eq!(s.project().studies.len(), 1);
+    assert_eq!(s.undo_len(), 1);
+    assert!(s.is_modified(), "no longer what was saved");
+    let after = s.project().clone();
+    s.undo();
+    assert_eq!(s.project(), &empty);
+    s.redo();
+    assert_eq!(s.project(), &after);
+    // The redo history stays when something is appended after an undo.
+    s.apply(study("Second")).unwrap();
+    s.undo();
+    let step = s.last_step();
+    assert!(s.append_to_step(step, vec![study("Third")]).unwrap());
+    assert!(s.can_redo());
+    // A refused command leaves the project alone.
+    let before = s.project().clone();
+    let bad = Command::SetStudyPart {
+        study: StudyId(999),
+        part: None,
+    };
+    assert!(s.append_to_step(s.last_step(), vec![bad]).is_err());
+    assert_eq!(s.project(), &before);
+}
+
+#[test]
 fn a_one_command_group_keeps_its_label_and_groups_track_saves_and_redo() {
     let mut s = Session::new(Project::new("P"));
     s.apply_group("Import part 'Bracket'", |g| g.apply(add_part()))

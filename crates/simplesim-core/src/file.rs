@@ -68,6 +68,9 @@
 //!   materials of parts (`MaterialCell::own`). A v9 file has none; all are left out of the
 //!   file in that state, so the fingerprints of a v9 file's studies do not change. The
 //!   parts of one CAD file share one `parts/` entry.
+//! - 11: SimpleSim 0.9.5. Fine models of a study (`Study::fine_models`, see
+//!   [`crate::fine_model`]). A v10 file has none; an empty list is left out of the file, and
+//!   the fingerprints of studies never depend on it.
 
 use crate::model::{FORMAT_VERSION, Project};
 use serde_json::Value;
@@ -332,6 +335,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         7 => migrate_v7_to_v8(value),
         8 => migrate_v8_to_v9(value),
         9 => migrate_v9_to_v10(value),
+        10 => migrate_v10_to_v11(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -513,5 +517,16 @@ fn migrate_v9_to_v10(mut value: Value) -> Result<Value, FileError> {
         .as_object_mut()
         .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
     obj.insert("format_version".into(), Value::from(10u32));
+    Ok(value)
+}
+
+/// Version 11 (SimpleSim 0.9.5) adds fine models to studies. A version 10 file has none,
+/// which is what an absent entry means, so only the version number changes (and with it no
+/// study's fingerprint).
+fn migrate_v10_to_v11(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.insert("format_version".into(), Value::from(11u32));
     Ok(value)
 }

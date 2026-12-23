@@ -38,7 +38,8 @@ use simplesim_core::adaptive::{SharpCorner, SharpEvidence, SharpKind};
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::{FeMesh, PartKeys, Point};
 use simplesim_core::{
-    EdgeId, FaceId, FixtureKind, Movement, PartEdgeId, PartId, Project, Study, Target,
+    EdgeId, FaceGroup, FaceId, Fixture, FixtureKind, Movement, PartEdgeId, PartId, Project, Study,
+    Target,
 };
 
 use super::sizes::{corners, distance};
@@ -142,6 +143,50 @@ impl Held {
     }
 }
 
+impl Held {
+    /// The same for the fixtures of a 3D study with one part, without its project.
+    fn by_fixtures(fixtures: &[Fixture], groups: &[FaceGroup]) -> Held {
+        let mut out = Held::default();
+        for f in fixtures.iter().filter(|f| !f.suppressed) {
+            let Some(hold) = hold_of(&f.kind, false) else {
+                continue;
+            };
+            let faces = match &f.target {
+                Target::Faces { faces, .. } => faces.as_slice(),
+                Target::FaceGroup { group } => {
+                    (groups.iter().find(|g| g.id == *group)).map_or(&[][..], |g| g.faces.as_slice())
+                }
+                Target::PartEdges { edges, .. } => {
+                    out.part_edges.extend(edges);
+                    continue;
+                }
+                Target::Body | Target::Edges { .. } | Target::EdgeGroup { .. } => continue,
+            };
+            for id in faces {
+                let h = out.faces.entry(*id).or_insert(hold);
+                *h = (*h).max(hold);
+            }
+        }
+        out
+    }
+}
+
+/// The pieces of CAD edges of a 3D mesh of one part where the exact stress has no limit **by
+/// the shape and the fixtures alone** (point 1 of the module's text), without passes to show
+/// it: for one mesh only.
+pub(crate) fn by_shape_alone(
+    mesh: &FeMesh,
+    fixtures: &[Fixture],
+    groups: &[FaceGroup],
+) -> Vec<(PartEdgeId, SharpKind, [usize; 2])> {
+    let found = lines_3d(mesh, &Held::by_fixtures(fixtures, groups));
+    let line = |(key, kind, ends)| match key {
+        Key::Line(edge) => Some((edge, kind, ends)),
+        Key::Corner(_) => None,
+    };
+    found.into_iter().filter_map(line).collect()
+}
+
 fn hold_of(kind: &FixtureKind, two_d: bool) -> Option<Hold> {
     match kind {
         FixtureKind::Fixed | FixtureKind::Hinge => Some(Hold::Held),
@@ -207,7 +252,7 @@ fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn pair(a: usize, b: usize) -> (usize, usize) {
+pub(crate) fn pair(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
@@ -292,9 +337,8 @@ pub(crate) fn trace(
 
 type Found = Vec<(Key, SharpKind, [usize; 2])>;
 
-/// 3D: the pieces of CAD edges that are inside corners, fixture borders or held edges.
-fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
-    // The CAD faces at each piece.
+/// The CAD faces at each piece of a CAD edge.
+pub(crate) fn sides_3d(mesh: &FeMesh) -> HashMap<(usize, usize), Vec<FaceId>> {
     let mut sides: HashMap<(usize, usize), Vec<FaceId>> = HashMap::new();
     for &[a, b] in mesh.edge_lines.values().flatten() {
         sides.insert(pair(a, b), Vec::new());
@@ -308,6 +352,12 @@ fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
             }
         }
     }
+    sides
+}
+
+/// 3D: the pieces of CAD edges that are inside corners, fixture borders or held edges.
+fn lines_3d(mesh: &FeMesh, held: &Held) -> Found {
+    let sides = sides_3d(mesh);
     let mut out = Vec::new();
     for (&edge, pieces) in &mesh.edge_lines {
         let angles = mesh.cad_angles.lines.get(&edge);
@@ -367,7 +417,7 @@ fn corners_2d(mesh: &FeMesh, held: &Held) -> Found {
 }
 
 /// The distance from `p` to the piece `a`–`b` and the position along it (0 to 1).
-fn to_piece(p: Point, a: Point, b: Point) -> (f64, f64) {
+pub(crate) fn to_piece(p: Point, a: Point, b: Point) -> (f64, f64) {
     let d = sub(b, a);
     let l2 = dot(d, d);
     let t = if l2 > 0.0 {

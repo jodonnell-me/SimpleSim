@@ -225,7 +225,7 @@ pub(crate) fn solid_tags(s: &mut Session, volume: i32) -> Result<(Vec<i32>, Vec<
 }
 
 /// Removes everything from the model that is not part of `volume`.
-fn isolate(s: &mut Session, volume: (i32, i32)) -> Result<(), MeshError> {
+pub(crate) fn isolate(s: &mut Session, volume: (i32, i32)) -> Result<(), MeshError> {
     for dim in [3, 2, 1, 0] {
         let own: std::collections::BTreeSet<i32> = match dim {
             3 => [volume.1].into(),

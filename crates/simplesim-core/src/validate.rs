@@ -59,6 +59,7 @@ impl Project {
         self.check_format7(&mut out);
         crate::assembly::check(self, &mut out);
         crate::split::check_splits(self, &mut out);
+        crate::fine_model::check(self, &mut out);
         out.into_iter().map(|message| Problem { message }).collect()
     }
 
@@ -188,6 +189,9 @@ impl Project {
         for a in self.studies.iter().map(|s| &s.assembly) {
             all.extend(a.joints.iter().map(|j| (j.id.0, j.name.as_str())));
             all.extend(a.connectors.iter().map(|c| (c.id.0, c.name.as_str())));
+        }
+        for s in &self.studies {
+            all.extend(s.fine_models.iter().map(|f| (f.id.0, f.name.as_str())));
         }
         all.extend(self.split_names().into_iter().map(|(id, n)| (id.0, n)));
         let mut seen = HashSet::new();

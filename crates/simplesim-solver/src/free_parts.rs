@@ -370,15 +370,13 @@ pub(crate) struct Relief {
     pub angular: Point,
 }
 
-/// Inertia relief for a 3D mesh: the inertia loads that balance the applied nodal loads
-/// `f` (3 per node), and the 3-2-1 hold. `bodies`: the connectivity of each part and its
-/// density (t/mm³).
-pub(crate) fn inertia_relief_3d(
+/// The mass (t) and the centre of mass (mm) that inertia relief uses, by its own quadrature.
+/// `bodies` as in [`inertia_relief_3d`].
+pub(crate) fn mass_and_centre_3d(
     nodes: &[Point],
     bodies: &[(&[usize], f64)],
     nn: usize,
-    f: &[f64],
-) -> Result<Relief, SolveError> {
+) -> Result<(f64, Point), SolveError> {
     let mut mass = 0.0;
     let mut first = [0.0; 3];
     for &(conn, rho) in bodies {
@@ -392,7 +390,19 @@ pub(crate) fn inertia_relief_3d(
     if !(mass > 0.0 && mass.is_finite()) {
         return Err(SolveError::Numerical("the part has no mass.".into()));
     }
-    let c = first.map(|v| v / mass);
+    Ok((mass, first.map(|v| v / mass)))
+}
+
+/// Inertia relief for a 3D mesh: the inertia loads that balance the applied nodal loads
+/// `f` (3 per node), and the 3-2-1 hold. `bodies`: the connectivity of each part and its
+/// density (t/mm³).
+pub(crate) fn inertia_relief_3d(
+    nodes: &[Point],
+    bodies: &[(&[usize], f64)],
+    nn: usize,
+    f: &[f64],
+) -> Result<Relief, SolveError> {
+    let (mass, c) = mass_and_centre_3d(nodes, bodies, nn)?;
     // Inertia tensor about c: J = ∫ ρ (|r|² I − r ⊗ r) dV.
     let mut j = [[0.0; 3]; 3];
     for &(conn, rho) in bodies {

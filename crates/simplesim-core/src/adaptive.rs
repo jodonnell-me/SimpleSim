@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::assembly::GAP_LIMIT_MIN;
 use crate::design_table::number_text;
+use crate::fine_piece::{AreaMesh, AreaToMesh};
 use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
@@ -64,6 +65,18 @@ pub trait StudyMesher {
     ) -> Result<FeMesh, String> {
         let _ = (assembly, settings, sizes, control);
         Err("This mesher cannot mesh several parts together.".into())
+    }
+
+    /// The mesh of a fine model: the piece of `part` inside a box. A mesher that cannot do
+    /// this refuses.
+    fn mesh_area(
+        &self,
+        part: &Part,
+        area: &AreaToMesh,
+        control: &RunControl,
+    ) -> Result<AreaMesh, String> {
+        let _ = (part, area, control);
+        Err("This mesher cannot mesh a fine model.".into())
     }
 }
 
@@ -333,17 +346,23 @@ fn percent_text(p: f64) -> String {
     }
 }
 
-/// An error above the target `target`, for a message: as [`percent_text`], with more decimals
-/// where rounding would hide that it is above ("12.03 %, above the target of 12 %").
-fn above_text(p: f64, target: f64) -> String {
+/// A percentage `p` for a message that sets it against `limit`: as [`percent_text`], with more
+/// decimals where rounding would hide on which side it is. A value above the limit never reads
+/// as within it ("12.03 %, above the target of 12 %"), and one within it never as above it.
+pub(crate) fn beside_text(p: f64, limit: f64) -> String {
     let short = percent_text(p);
-    if short.parse::<f64>().is_ok_and(|v| v > target) || !(p > target && p.is_finite()) {
+    if !p.is_finite() {
         return short;
     }
-    (1..=6)
+    let true_to = |t: &String| t.parse::<f64>().is_ok_and(|v| (v > limit) == (p > limit));
+    if true_to(&short) {
+        return short;
+    }
+    (1..=12)
         .map(|digits| format!("{p:.digits$}"))
-        .find(|t| t.parse::<f64>().is_ok_and(|v| v > target))
-        .unwrap_or(short)
+        .find(true_to)
+        // All of its digits.
+        .unwrap_or_else(|| p.to_string())
 }
 
 /// "X 20, Y 10, Z 5 mm" in display units.
@@ -419,7 +438,7 @@ impl AdaptiveOutcome {
         let target = number(self.settings.target_percent);
         let above = self.last().map_or_else(
             || "?".to_string(),
-            |p| above_text(p.error_percent, self.settings.target_percent),
+            |p| beside_text(p.error_percent, self.settings.target_percent),
         );
         let missed =
             format!("The estimated overall error is {above} %, above the target of {target} %.");
@@ -459,7 +478,7 @@ impl AdaptiveOutcome {
             };
             format!(
                 "The estimated error {what} is {} %, above the target of {} % for the whole model.",
-                above_text(p.peak_error_percent, self.settings.target_percent),
+                beside_text(p.peak_error_percent, self.settings.target_percent),
                 number(self.settings.target_percent)
             )
         })
@@ -560,12 +579,15 @@ mod tests {
 
     #[test]
     fn an_error_just_above_the_target_never_reads_as_the_target() {
-        assert_eq!(above_text(12.03, 12.0), "12.03");
-        assert_eq!(above_text(12.4, 12.0), "12.4");
-        assert_eq!(above_text(5.04, 5.0), "5.04");
-        assert_eq!(above_text(7.0, 5.0), "7.0");
-        assert_eq!(above_text(15.2, 12.0), "15");
-        assert_eq!(above_text(f64::NAN, 12.0), "?");
+        assert_eq!(beside_text(12.03, 12.0), "12.03");
+        assert_eq!(beside_text(12.4, 12.0), "12.4");
+        assert_eq!(beside_text(5.04, 5.0), "5.04");
+        assert_eq!(beside_text(7.0, 5.0), "7.0");
+        assert_eq!(beside_text(15.2, 12.0), "15");
+        // Within the limit: never as above it.
+        assert_eq!(beside_text(4.96, 4.97), "4.96");
+        assert_eq!(beside_text(5.0, 5.0), "5.0");
+        assert_eq!(beside_text(f64::NAN, 12.0), "?");
     }
 
     #[test]

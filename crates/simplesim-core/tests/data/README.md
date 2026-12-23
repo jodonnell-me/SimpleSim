@@ -87,3 +87,14 @@ one piece, a force along "Local"), 2D plane-stress study "Flat", design study "S
 `tests/assembly.rs` keeps it opening, checks that everything in it is written the same after
 the migration, and that the three studies keep the fingerprints written down when it was
 made. Never regenerate or edit it either.
+
+`format_v10_sample.ssim` is the record for file format version 10 (written once by SimpleSim
+0.9.4 code at format version 10, just before version 11): project "Format 10 sample", parts
+"Base", "Middle" and "Lid" (three bodies of one file, the lid moved up 0.005 mm), steel and
+aluminium. 3D study "Together" has all three (the lid with its own material, a gap limit, one
+automatic joint and one changed to sliding, a pin, a bolt and a spring to the ground), 3D study
+"Base only" one part (typed mesh sizes with one mesh control, a pressure, gravity) with design
+study "Sweep" (one finished row), and "Flat" is a plane-stress study on section "Cut".
+`tests/fine_model.rs` keeps it opening, checks that everything in it is written the same after
+the migration, and that the three studies keep the fingerprints written down when it was made.
+Never regenerate or edit it either.

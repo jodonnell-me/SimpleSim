@@ -199,6 +199,12 @@ fn check_3d(p: &Project, src: &Study, dst: &Study, cell: CellKind) -> Result<(),
                         kinds.push(name);
                     }
                 }
+                if src.is_assembly() && !dst.fine_models.is_empty() {
+                    return Err(format!(
+                        "'{}' has fine models, which only work with one part. Delete them first.",
+                        dst.name
+                    ));
+                }
                 let connectors = &dst.assembly.connectors;
                 if (connectors.iter()).any(|c| c.kind.parts(p).iter().any(|x| !parts.contains(x))) {
                     return Err(format!(

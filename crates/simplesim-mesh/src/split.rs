@@ -57,7 +57,7 @@ pub use crate::split_points::{
 pub(crate) const SAME: f64 = 1e-6;
 /// Smallest mean width (area over half the border) of a piece, as a share of the part's
 /// diagonal: a thinner piece could only be meshed with needle-shaped elements.
-const THINNEST: f64 = 1e-4;
+pub(crate) const THINNEST: f64 = 1e-4;
 /// How far inside the end of an edge along a split line it is tested for being shared
 /// with another one, as a share of its length.
 const JUST_INSIDE: f64 = 1e-3;
@@ -149,13 +149,13 @@ struct Whole {
 
 /// One Gmsh surface with what tells it apart from others.
 #[derive(Debug, Clone, PartialEq)]
-struct Fragment {
-    tag: i32,
-    kind: String,
-    area: f64,
-    centroid: V,
+pub(crate) struct Fragment {
+    pub tag: i32,
+    pub kind: String,
+    pub area: f64,
+    pub centroid: V,
     /// Length of its border, without a seam inside it.
-    border: f64,
+    pub border: f64,
 }
 
 /// Several fragments that are one piece of a face.
@@ -211,7 +211,7 @@ fn border_curves(s: &mut Session, tag: i32, tiny: f64) -> Result<BTreeMap<i32, u
     Ok(keep)
 }
 
-fn read_fragment(s: &mut Session, tag: i32, tiny: f64) -> Result<Fragment, MeshError> {
+pub(crate) fn read_fragment(s: &mut Session, tag: i32, tiny: f64) -> Result<Fragment, MeshError> {
     let mut border = 0.0;
     for (c, n) in border_curves(s, tag, tiny)? {
         if n == 1 {
@@ -321,7 +321,7 @@ fn flat(part: &Part, id: FaceId) -> Result<(V, V), MeshError> {
 }
 
 /// Whether `p` lies on the (trimmed) Gmsh surface `tag`.
-fn on_face(s: &mut Session, p: V, tag: i32, tolerance: f64) -> Result<bool, MeshError> {
+pub(crate) fn on_face(s: &mut Session, p: V, tag: i32, tolerance: f64) -> Result<bool, MeshError> {
     let point = s.occ_add_point(p)?;
     let d = s.occ_distance((0, point), (2, tag))?.0;
     s.occ_remove(&[(0, point)], false)?;

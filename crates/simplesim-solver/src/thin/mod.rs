@@ -56,6 +56,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
+pub(crate) use held::held_sheets;
 pub(crate) use joints::SheetTie;
 pub(crate) use report::{Sheets, away_from_joints, report};
 

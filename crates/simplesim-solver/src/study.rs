@@ -217,6 +217,7 @@ pub(crate) fn run_once(
                 let mut job = StudyToMesh::of(project, study)
                     .ok_or_else(|| "A part or frame of the study does not exist.".to_string())?;
                 job.beam_elements = crate::thin::beam_elements(project, s);
+                job.held = crate::thin::held_sheets(project, s);
                 mesher.mesh_study(&job, settings, sizes, control)?
             } else if s.is_assembly() {
                 let job = AssemblyToMesh::of(project, study)

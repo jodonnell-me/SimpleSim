@@ -362,6 +362,13 @@ under each hat function of one side, so even forces pass exactly and the joint d
 sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
 end of a beam holds the sheet below its cross-section as if that were rigid, and the mesh is made finer
 there by itself (`adaptive::FootToMesh`), with any mesh settings.
+
+*Held edges of curved sheets* (owner decision 2026-12-23): `StudyToMesh::held` lists the edges and faces of
+shells that fixtures and joints hold, edges that a force pushes, and the round edges of other sheets that stand on a shell. The
+**automatic** mesh has elements of 0.3 √(R t) there if the sheet is curved along the edge
+(`simplesim_mesh`, `held.rs`), also where a curved sheet meets another one of its part at a fold. A typed element size, a
+smallest size or a mesh control on the face wins, and then a note tells when the elements there are too
+large (`ThinResults::coarse_edges`).
 **Bolts and pins:** a hole in a shell is given by its round edge, and both ends may be on the same
 shell part (two sheets).
 

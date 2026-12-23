@@ -189,6 +189,16 @@ fn a_coarse_first_mesh_hides_no_error() {
     let a = outcome(&r);
     say(a);
     assert!(a.passes.len() > 1 && a.stop == AdaptiveStop::TargetReached);
+    // The automatic mesh is fine enough at both ends.
+    m.mesh(|s| *s = MeshSettings::default());
+    let r = m.run();
+    let truth = true_error(&r, exact);
+    let says = r.error_estimate.as_ref().unwrap().overall_percent;
+    println!(
+        "automatic: {} nodes, says {says:.2} %, true {truth:.2} %",
+        r.mesh.nodes.len()
+    );
+    assert!(says < 3.0 && truth < 3.0);
 }
 
 /// An L of 60 × 60 with arms 30 wide, held at one end and loaded at the other, with a rounding in the

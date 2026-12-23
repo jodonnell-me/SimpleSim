@@ -124,6 +124,9 @@ pub struct StudyToMesh<'a> {
     pub beam_elements: BTreeMap<(FrameId, BeamId), usize>,
     /// Where beams end on shells: the mesh is made finer there.
     pub feet: Vec<FootToMesh>,
+    /// Where a fixture or a joint holds shells: the automatic mesh is made finer there if the sheet is
+    /// curved.
+    pub held: Vec<HeldSheet>,
 }
 
 /// An edge or a face of a shell that something holds.
@@ -217,6 +220,7 @@ impl<'a> StudyToMesh<'a> {
                 .collect::<Option<_>>()?,
             beam_elements: BTreeMap::new(),
             feet: feet(project, s),
+            held: Vec::new(),
         })
     }
 }

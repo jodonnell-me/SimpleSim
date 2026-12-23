@@ -19,6 +19,7 @@ mod estimate;
 mod ffi;
 mod fine;
 mod fit;
+mod held;
 mod import;
 pub mod joints;
 mod lines;

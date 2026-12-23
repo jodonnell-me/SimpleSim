@@ -1147,14 +1147,16 @@ fn soft_corners() {
     }
 }
 
-/// A long thin tube with a fixed edge and the automatic mesh: the elements are far larger than the length
-/// in which the edge bends, and a note says so, with a size that is right.
+/// A long thin tube with a fixed edge: the automatic mesh is fine enough at that edge only. What the user
+/// typed wins, and then a note says that the elements are far larger than the length in which the edge
+/// bends, with a size that is right.
 #[test]
-fn a_coarse_mesh_at_a_held_edge() {
+fn the_mesh_at_a_held_edge() {
     if !gmsh() {
         return;
     }
-    let tube = |size: Option<f64>| {
+    type Change<'a> = &'a dyn Fn(PartId, &mut MeshSettings);
+    let tube = |change: Change| {
         let m = Model::new();
         let p = m.surface(
             "Tube",
@@ -1165,28 +1167,140 @@ fn a_coarse_mesh_at_a_held_edge() {
         // Only along itself: this end does not bend.
         m.hold(m.edges(p, |x| x[2] > 599.9), [false, false, true]);
         m.pressure(m.faces(p, |_| true), 0.1);
-        if let Some(size) = size {
-            m.mesh(|x| {
-                x.controls = vec![MeshControl {
-                    region: MeshRegion::Box {
-                        min: Vec3::new(-60.0, -60.0, -1.0),
-                        max: Vec3::new(60.0, 60.0, 10.0),
-                    },
-                    size,
-                    growth: 1.3,
-                }];
-            });
-        }
-        let notes = m.run().mesh.notes.clone();
-        notes
-            .into_iter()
-            .find(|n| n.contains("curved sheet is held"))
+        m.mesh(|x| change(p, x));
+        let mesh = m.run().mesh;
+        // The mean side of the elements at an end.
+        let side = |z: f64| {
+            let there = |n: &usize| (mesh.nodes[*n][2] - z).abs() < 1e-6;
+            let all = mesh
+                .shells
+                .tris
+                .iter()
+                .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]);
+            let long: Vec<f64> = all
+                .filter(|e| e.iter().all(there))
+                .map(|[a, b]| norm(sub(mesh.nodes[a], mesh.nodes[b])))
+                .collect();
+            long.iter().sum::<f64>() / long.len() as f64
+        };
+        let sides = [side(0.0), side(600.0)];
+        let find = |n: &&String| n.contains("a curved sheet is held");
+        println!("{} nodes, {sides:?}", mesh.nodes.len());
+        (mesh.notes.iter().find(find).cloned(), sides)
     };
-    let note = tube(None).unwrap();
-    println!("{note}");
-    // √(50 × 1) = 7.07 mm; half of it.
-    assert!(note.contains("about 3.5"));
-    assert_eq!(tube(Some(3.5)), None);
+    // √(50 × 1) = 7.07 mm, and 0.3 of it is 2.1.
+    let (note, [held, free]) = tube(&|_, _| ());
+    assert_eq!(note, None);
+    assert!((1.7..2.3).contains(&held) && free > 10.0);
+    let typed: [Change; 3] = [
+        &|_, m| m.size = MeshSize::Value { size: 20.0 },
+        &|_, m| m.min_size = Some(15.0),
+        &|part, m| {
+            m.controls = vec![MeshControl {
+                region: MeshRegion::Target {
+                    target: Target::Faces {
+                        part,
+                        faces: vec![FaceId(1)],
+                    },
+                },
+                size: 12.0,
+                growth: 1.3,
+            }];
+        },
+    ];
+    for change in typed {
+        let (note, [held, _]) = tube(change);
+        let note = note.unwrap();
+        println!("{note}");
+        assert!(held > 10.0);
+        // Half of √(R t).
+        assert!(note.contains("about 3.5"));
+    }
+    let (note, _) = tube(&|_, m| m.size = MeshSize::Value { size: 3.5 });
+    assert_eq!(note, None);
+}
+
+/// The moment at a fixed edge of tubes 1000 mm long with the automatic mesh, against the theory for thin sheets
+/// (`sheets::a_tube_with_a_fixed_edge`); at the end of a tube that a joint holds on a thick plate; and
+/// beside a ring that is joined to a tube, against a fine mesh there.
+#[test]
+fn the_automatic_mesh_at_held_edges() {
+    if !gmsh() {
+        return;
+    }
+    let (r, p) = (100.0, 0.5);
+    let tube = |m: &Model, l: f64, t: f64| {
+        let script =
+            format!("Circle(1) = {{0,0,0, {r}, 0, 2*Pi}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}");
+        let part = m.surface("Tube", &script, t);
+        m.pressure(m.faces(part, |_| true), p);
+        part
+    };
+    // The highest moment along the tube at the heights that `at` takes.
+    let moment = |res: &RunResults, tube: PartId, at: &dyn Fn(f64) -> bool| {
+        let sheet = thin(res).shells.iter().find(|s| s.part == tube).unwrap();
+        (sheet.values.iter())
+            .filter(|v| at(res.mesh.nodes[v.node][2]))
+            .map(|v| v.moment[2].abs())
+            .fold(0.0, f64::max)
+    };
+    for t in [0.5, 1.0, 2.0] {
+        let m = Model::new();
+        let part = tube(&m, 1000.0, t);
+        m.fix(m.edges(part, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        let res = m.run();
+        let b = (3.0 * (1.0 - NU * NU) / (r * t).powi(2)).powf(0.25);
+        let what = format!("t = {t}, {} nodes", res.mesh.nodes.len());
+        near(
+            &what,
+            moment(&res, part, &|z| z < 1e-6),
+            p / (2.0 * b * b),
+            2.5,
+        );
+        assert!(res.mesh.nodes.len() < 10_000);
+    }
+    // On a plate that is so thick that it holds the end.
+    let m = Model::new();
+    let part = tube(&m, 300.0, 1.0);
+    let plate = m.solid("Plate", "Cylinder(1) = {0,0,-20, 0,0,20, 130};");
+    m.fix(m.faces(plate, |f| f.centroid.z < -19.9), FixtureKind::Fixed);
+    assert_eq!(m.joints().len(), 1);
+    let res = m.run();
+    let b = (3.0 * (1.0 - NU * NU) / (r * 1.0).powi(2)).powf(0.25);
+    let what = format!("on a plate, {} nodes", res.mesh.nodes.len());
+    near(
+        &what,
+        moment(&res, part, &|z| z < 1e-6),
+        p / (2.0 * b * b),
+        2.5,
+    );
+
+    // Beside a ring, which ends on the face of the tube.
+    let m = Model::new();
+    let part = tube(&m, 300.0, 1.0);
+    let script = "Disk(1) = {0,0,150, 112,112}; Disk(2) = {0,0,150, 100.5,100.5};
+BooleanDifference { Surface{1}; Delete; }{ Surface{2}; Delete; }";
+    m.surface("Ring", script, 6.0);
+    m.fix(m.edges(part, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    assert_eq!(m.joints().len(), 1);
+    // From half the thickness of the ring on the tube bends freely.
+    let beside = |z: f64| (3.0..6.0).contains(&(z - 150.0).abs());
+    let auto = m.run();
+    m.mesh(|x| {
+        x.controls = vec![MeshControl {
+            region: MeshRegion::Box {
+                min: Vec3::new(-130.0, -130.0, 142.0),
+                max: Vec3::new(130.0, 130.0, 158.0),
+            },
+            size: 1.5,
+            growth: 1.3,
+        }];
+    });
+    let fine = m.run();
+    let counts = [&auto, &fine].map(|r| r.mesh.nodes.len());
+    println!("a ring on a tube: {counts:?} nodes");
+    let [is, wants] = [&auto, &fine].map(|r| moment(r, part, &beside));
+    near("beside the ring", is, wants, 5.0);
 }
 
 /// A few of the cases of the tables, at the limit for a warning and at the one that stops.

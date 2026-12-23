@@ -32,12 +32,15 @@
 //! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`]. The user's mesh controls come on top of that:
 //! they do not count in it, and do not make the bends finer. A very large mesh gets a note.
 //!
+//! Where a curved sheet is held at an edge, or meets another one, the automatic size is much finer: see the
+//! `held` module.
+//!
 //! The sizes of an adaptive pass are one more such control (`shell_adaptive`). They can make every
 //! place finer, and flat places a little coarser.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use simplesim_core::adaptive::SizeField;
+use simplesim_core::adaptive::{HeldSheet, SizeField};
 use simplesim_core::run::{
     FeMesh, Point, RunControl, ShellFaceMesh, ShellMesh, ShellPartMesh, Stage,
 };
@@ -47,6 +50,7 @@ use simplesim_core::{FaceId, MeshSettings, MeshSize, Part, PartEdgeId, Shell, Sh
 use crate::MeshError;
 use crate::controls;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
+use crate::held;
 use crate::import::{TempFile, cad_extension, open_part_file, read_logged};
 use crate::loose::{box_of, open_surface_part};
 use crate::session::Session;
@@ -125,6 +129,19 @@ pub fn mesh_shell(
     sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    mesh_held_shell(part, settings, &[], sizes, control)
+}
+
+/// [`mesh_shell`] with the edges that something in the study holds (those of other parts are left out):
+/// see the `held` module.
+pub(crate) fn mesh_held_shell(
+    part: &Part,
+    settings: &MeshSettings,
+    held: &[HeldSheet],
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
+    let held: Vec<HeldSheet> = held.iter().filter(|h| h.part == part.id).cloned().collect();
     check_cancel(control)?;
     set_progress(control, 0.0);
     check_settings(settings)?;
@@ -143,7 +160,7 @@ pub fn mesh_shell(
         let opened = open_shell(s, file.path(), part, shell)?;
         check_cancel(control)?;
         set_progress(control, 0.1);
-        mesh_opened(s, part, shell, opened, settings, sizes, control)
+        mesh_opened(s, part, shell, opened, settings, (&held, sizes), control)
     })?;
     check_cancel(control)?;
     mesh.validate().map_err(MeshError::Gmsh)?;
@@ -458,7 +475,7 @@ fn mesh_opened(
     shell: &Shell,
     opened: Opened,
     settings: &MeshSettings,
-    adaptive: Option<&SizeField>,
+    (held, adaptive): (&[HeldSheet], Option<&SizeField>),
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let six = !settings.draft_shells;
@@ -480,7 +497,9 @@ fn mesh_opened(
     s.set_number("Mesh.HighOrderOptimize", 0.0)?;
     check_cancel(control)?;
     let has_controls = !settings.controls.is_empty();
-    let has_fields = has_controls || adaptive.is_some();
+    let (bands, in_bands) =
+        held::add_bands(s, shell, &opened.faces, &opened.edges, held, settings, size)?;
+    let has_fields = has_controls || adaptive.is_some() || !bands.is_empty();
     // With controls, a mesh without them shows how fine the bends can be: the limit is for what
     // the user did not ask for. The same with the sizes of an adaptive pass, so that the bends stay as
     // they are in the first one.
@@ -509,15 +528,15 @@ fn mesh_opened(
         // Where little happens the elements of a pass may be a little larger than in the first.
         let size = adaptive.map_or(size, |f| size * f.coarsest.max(1.0));
         s.set_number("Mesh.MeshSizeMax", size)?;
-        let mut fields = Vec::new();
-        let mut asked = f64::INFINITY;
+        let mut fields = bands;
+        let mut asked = in_bands;
         if let Some(sizes) = adaptive {
             let own = crate::shell_adaptive::add_sizes(s, sizes, part.id)?;
             let (field, smallest) = own.ok_or_else(|| {
                 MeshError::Gmsh("the element sizes do not belong to this shell".into())
             })?;
             fields.push(field);
-            asked = smallest;
+            asked = asked.min(smallest);
         }
         let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
             .map(|(id, t)| (*id, vec![*t]))

@@ -589,8 +589,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *Why the edge of a tube reads low.* The moment falls from its peak to nothing within about
    √(R t). It is −5.0, −3.6 and −2.6 % with elements of 6, 4 and 2.5 mm (R = 100, t = 2 mm:
-   √(R t) = 14 mm). Elements there must be about 0.2 √(R t) for 3 %. The automatic mesh size does not
-   know this.
+   √(R t) = 14 mm). Elements there must be about 0.2 √(R t) for 3 %. The automatic mesh has 0.3 √(R t) at such
+   edges (section 19).
 
    *Frames*
 
@@ -765,7 +765,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Hole in a pulled plate | 3 | 0.78 |
    | Clamped plate, 5 thick; a load on a spot of 2 × 2 mm; near joints | 6 | 1.4 to 1.9; up to 6; up to 2 |
 
-   Too low matters most in the first line: there is the note of section 19, and adaptive meshing looks again (below).
+   Too low matters most in the first line. The automatic mesh is fine enough at such edges (section 19).
+   For a size typed by the user there is the note of section 19, and adaptive meshing looks again (below).
 
    Also: strips with a fold or a step in the thickness, whose exact stress jumps there, have an estimate below
    1e-9 % (limit 1e-3 %); a sheet given by its middle, top or bottom has the same estimate (1e-8); solids
@@ -904,10 +905,34 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 5 | 0.6: −4 % | | −4 % | −4 % | −4 % |
    | 10 | 0.4: −8 % | | −8 % | −8 % | −8 % |
 
-   For thicker sheets the rest is the difference of the theory, which is for thin ones. The automatic mesh goes
-   by the size of the part: the same tube 1000 mm long gets 38 mm, and loses 65, 47, 28, 13 and 10 % for the
-   five thicknesses. The mesh is not changed (no result may change by this work); a note says so when the
-   elements at such an edge are larger than √(R t), and gives half of that as the size to use.
+   For thicker sheets the rest is the difference of the theory, which is for thin ones. The column "automatic" is that
+   of before the change below.
+
+   *The automatic mesh at held edges* (owner decision 2026-12-23). It used to go by the size of the part only: the
+   tube 1000 mm long got 38 mm, and lost most of the moment at the edge. Now it has 0.3 √(R t) at the edge,
+   and the size grows by 0.3 of the distance from there. Moment at the edge against theory (nodes); in
+   brackets against a mesh with 0.1 √(R t) over a band of 2 √(R t):
+
+   | t (mm) | before (2 032 nodes) | 0.5 √(R t) over a band 0.5 √(R t) wide | **0.3 √(R t) at the edge** | 0.3 over 0.5 | 0.2 at the edge | 0.2 over 1 |
+   |---|---|---|---|---|---|---|
+   | 0.2 | −84 % | −2.1 % (8 231) | **−0.8 % (10 787)** | −0.6 % (14 195) | −0.3 % (15 390) | −0.2 % (31 873) |
+   | 0.5 | −66 % [−65] | −2.4 % (5 746) [−2.0] | **−1.1 % (7 311) [−0.7]** | −0.6 % (9 531) [−0.2] | −0.5 % (10 294) [−0.1] | −0.4 % (20 659) [0.0] |
+   | 1 | −47 % [−46] | −1.6 % (4 490) [−0.7] | **−1.0 % (5 591) [−0.1]** | −0.9 % (7 110) [0.0] | −0.9 % (7 645) [0.0] | −0.9 % (14 969) [0.0] |
+   | 2 | −28 % [−27] | −2.4 % (3 599) [−0.6] | **−1.8 % (4 363) [0.0]** | −1.8 % (5 463) [0.0] | −1.7 % (5 847) [+0.1] | −1.8 % (11 021) [0.0] |
+
+   A band of even size costs more than it gives, as the bending is highest at the edge itself. The estimated error
+   of the whole tube falls from 4 % to 0.2 %.
+
+   The same is done at the ends of a sheet that a joint holds, at folds of curved sheets, at edges that a force
+   pushes across the sheet, and in a sheet on which the round edge of another one stands. Tube 300 mm long, 1 thick: on a
+   plate of 20 mm the moment at
+   its end is 0.4 % above the theory for a fixed edge (9 325 nodes); beside a ring 6 mm thick it is 0.1 % below that with
+   elements of 1.5 mm there (11 835 against 57 556 nodes). Free-form edges on a face are not covered.
+   The bands of a part have at most about 20 000 elements; with more all get larger.
+
+   A typed element size, a smallest size and a mesh control on the face win. Then a note says so when the elements at
+   such an edge are larger than √(R t), and gives half of that as the size to use. It looks at the bend along the
+   edge: beside the straight edge of a half tube the sheet bends over a longer way.
 
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,

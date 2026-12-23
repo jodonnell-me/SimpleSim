@@ -11,6 +11,7 @@ mod estimate;
 mod foot;
 mod frames;
 mod joints;
+mod limits;
 mod loads;
 mod mixed;
 mod refused;

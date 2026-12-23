@@ -694,6 +694,10 @@ pub(crate) fn solve<'a>(
         }
     }
 
+    // Sheets that are too thick and beams that are too short.
+    let mut sheets = Sheets::new(&thin);
+    let limits = thin.limits(project, &sheets)?;
+
     // The equations.
     let merged = |v: &[f64]| {
         let mut out = vec![0.0; 3 * n_places];
@@ -930,7 +934,6 @@ pub(crate) fn solve<'a>(
             internal[3 * nodes[a / 3] + a % 3] += fe[a];
         }
     }
-    let mut sheets = Sheets::new(&thin);
     // For the error estimate; without it the results are as good.
     let mut inside = Ok(Stresses::default());
     thin.forces(
@@ -1270,8 +1273,8 @@ pub(crate) fn solve<'a>(
         support_own,
         checks,
     };
-    let thin =
-        (!thin.is_empty()).then(|| thin::report(project, study, &thin, &sheets, &u, &mut fields));
+    let thin = (!thin.is_empty())
+        .then(|| thin::report(project, study, &thin, &sheets, &limits, &u, &mut fields));
     Ok(Solved {
         fields,
         joints,

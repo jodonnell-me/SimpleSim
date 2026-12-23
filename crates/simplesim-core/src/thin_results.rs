@@ -71,8 +71,10 @@ pub struct ThinResults {
     pub frames: Vec<FrameResult>,
     /// Stress that is higher than shown, with a number.
     pub warnings: Vec<StressWarning>,
-    /// How thin every sheet and how long every beam is.
+    /// How thin every sheet and how long every beam is, with the warnings.
     pub slenderness: Vec<Slenderness>,
+    /// Frames whose corners are softer than calculated.
+    pub soft_corners: Vec<SoftCorners>,
     /// Plain-English notes: every approximation and warning, each once. They are in
     /// `FeMesh::notes` too, for places that show only those.
     pub notes: Vec<String>,
@@ -575,15 +577,46 @@ impl StressWarning {
     }
 }
 
-/// How thin a sheet or how long a beam is. The limits for warnings are not decided yet (#367).
+/// Below this many times as long as thick (a sheet) or as high (a beam) the results have a warning
+/// (owner decision 2026-12-23).
+pub const WARN_BELOW: f64 = 10.0;
+/// Below this many times the run stops (owner decision 2026-12-23).
+pub const STOP_BELOW: f64 = 3.0;
+
+/// How thin a sheet or how long a beam is, against [`WARN_BELOW`] and [`STOP_BELOW`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slenderness {
     /// What it is about.
     pub on: SlenderOn,
-    /// The size of the sheet or the length of the straight member (mm).
+    /// The length of the sheet, its middle diameter if it closes round, or the length of the straight
+    /// member (mm).
     pub size: f64,
     /// The thickness, or the larger side of the section (mm).
     pub thickness: f64,
+    /// A sheet that closes round, like a tube.
+    pub round: bool,
+    /// A small part of a whole that is thin enough: it has no warning of its own.
+    pub detail: bool,
+    /// The warning in plain English, for Simple mode too.
+    pub warning: Option<String>,
+}
+
+/// The corners of a frame of thin-walled beams give way, which the calculation does not know.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoftCorners {
+    /// The frame.
+    pub frame: FrameId,
+    /// An estimate of how much larger the movement is (0.1 = 10 %).
+    pub share: f64,
+    /// The warning in plain English.
+    pub text: String,
+}
+
+impl SoftCorners {
+    /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown.
+    pub fn in_simple_mode(&self) -> bool {
+        self.share > WORTH_TELLING
+    }
 }
 
 /// What a [`Slenderness`] is about.
@@ -613,6 +646,18 @@ impl Slenderness {
 }
 
 impl ThinResults {
+    /// The warnings that Simple mode shows too, in plain English. They are in [`ThinResults::notes`] with
+    /// all others.
+    pub fn simple_mode_warnings(&self) -> Vec<&str> {
+        let limits = self.slenderness.iter().filter_map(|s| s.warning.as_deref());
+        let stress = self.warnings.iter().filter(|w| w.in_simple_mode());
+        let corners = self.soft_corners.iter().filter(|c| c.in_simple_mode());
+        limits
+            .chain(stress.map(|w| w.text.as_str()))
+            .chain(corners.map(|c| c.text.as_str()))
+            .collect()
+    }
+
     /// The numbers of a part or frame.
     pub fn item(&self, item: StudyItem) -> Option<&ItemResult> {
         self.items.iter().find(|x| x.item == item)

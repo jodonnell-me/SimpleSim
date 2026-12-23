@@ -20,9 +20,9 @@ struct Post {
     at: f64,
     /// How far it leans towards x (degrees).
     leans: f64,
+    /// Its length (mm).
+    high: f64,
 }
-
-const HIGH: f64 = 100.0;
 
 fn rectangles(list: &[[f64; 4]]) -> String {
     let mut out = String::new();
@@ -52,6 +52,7 @@ fn round(name: &'static str, d: f64, wall: f64, plate: f64) -> Post {
         plate,
         at: 0.0,
         leans: 0.0,
+        high: 100.0,
     }
 }
 
@@ -63,7 +64,11 @@ fn posts() -> Vec<Post> {
         round("Tube 20 x 1.5, plate 2", 20.0, 1.5, 2.0),
         round("Bar 10, plate 2", 10.0, 0.0, 2.0),
         round("Bar 20, plate 2", 20.0, 0.0, 2.0),
-        round("Tube 40 x 2, plate 2", 40.0, 2.0, 2.0),
+        // At least 3 times as high as wide, or the run stops.
+        Post {
+            high: 130.0,
+            ..round("Tube 40 x 2, plate 2", 40.0, 2.0, 2.0)
+        },
         round("Tube 20 x 1.5, plate 4", 20.0, 1.5, 4.0),
         Post {
             name: "I 30 x 20 x 3, plate 3",
@@ -81,6 +86,7 @@ fn posts() -> Vec<Post> {
             plate: 3.0,
             at: 0.0,
             leans: 0.0,
+            high: 100.0,
         },
         Post {
             name: "Channel 30 x 20 x 3, plate 3",
@@ -99,6 +105,7 @@ fn posts() -> Vec<Post> {
             plate: 3.0,
             at: 0.0,
             leans: 0.0,
+            high: 100.0,
         },
         Post {
             at: 45.0,
@@ -121,7 +128,11 @@ impl Post {
     /// The top of its axis.
     fn top(&self) -> Point {
         let (s, c) = self.leans.to_radians().sin_cos();
-        [self.at + HIGH * s, 0.0, self.plate / 2.0 + HIGH * c]
+        [
+            self.at + self.high * s,
+            0.0,
+            self.plate / 2.0 + self.high * c,
+        ]
     }
 
     fn held(&self) -> impl Fn(Point) -> bool {
@@ -146,7 +157,7 @@ Box(51) = {{-60,-60,{}, 120,120,{t}}};
 BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{51}}; Delete; }}",
             self.area,
             -20.0,
-            HIGH + 20.0,
+            self.high + 20.0,
             self.leans.to_radians(),
             self.at,
             t / 2.0,
@@ -229,7 +240,7 @@ const SOLIDS: [[f64; 3]; 9] = [
     [0.60614, 0.60623, 0.37786],
     [1.26041, 1.25971, 0.46462],
     [0.54911, 0.54922, 0.35299],
-    [0.22282, 0.22287, 0.19756],
+    [0.37657, 0.37660, 0.19817],
     [0.12502, 0.12501, 0.05713],
     [0.10548, 0.16837, 0.08699],
     [0.12669, 0.14945, 0.08900],

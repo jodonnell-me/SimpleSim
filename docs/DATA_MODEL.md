@@ -809,8 +809,12 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and
     `in_simple_mode`, the 10 % rule of `docs/UI.md`.
   - `items[].highest_stress_elsewhere` is the highest stress away from joints and connectors.
-  - `slenderness[]`: size against thickness of every sheet and length against height of every straight
-    member, for the limits of #367.
+  - `slenderness[]`: for every smooth sheet its length (middle diameter if it closes round) against its
+    thickness, for every straight member its length against its height, with the warning below
+    `WARN_BELOW` (10); below `STOP_BELOW` (3) the run stops. `detail`: less than a tenth of a part or
+    frame that is thin enough otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams
+    whose corners give way, with an estimate. `simple_mode_warnings()` has all that Simple mode shows
+    too. How it is worked out is in the module `limits` of the solver.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the
   results and show "Out of date – Run to update".

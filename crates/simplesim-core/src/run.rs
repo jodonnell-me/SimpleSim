@@ -238,6 +238,203 @@ pub struct FeMesh {
     /// Studies with several parts: the triangles of joined faces that have the same nodes
     /// on both sides. Every part has nodes of its own, also there.
     pub matched: Vec<MatchedFaces>,
+    /// The shell elements of parts calculated as shells. Their nodes are in `nodes`, and
+    /// `face_tris` and `edge_lines` have their faces and edges too.
+    pub shells: ShellMesh,
+    /// The beam elements of frames. Their nodes are in `nodes`.
+    pub beams: BeamMesh,
+}
+
+/// Shell elements: triangles with 3 or 6 nodes on the CAD faces.
+///
+/// The nodes lie on the CAD face itself, which is the middle, the top or the bottom of the
+/// sheet ([`ShellFaceMesh::position`]). The **top** of a sheet is the side its normals point
+/// to, and the side from which the corners of every triangle run anticlockwise. All faces of
+/// one connected sheet have the same side as their top. For picked faces of a solid the top is
+/// the outside of the solid.
+///
+/// The normals are those of the CAD face, per element and node, so the faces on both sides of
+/// a fold keep their own. Every node between two corners lies halfway along the arc between
+/// them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShellMesh {
+    /// Corner nodes of each triangle.
+    pub tris: Vec<[usize; 3]>,
+    /// Nodes on the edges (0,1), (1,2), (2,0) of each triangle. Empty for elements with 3
+    /// nodes; otherwise one entry per triangle.
+    pub tri_mid: Vec<[usize; 3]>,
+    /// Unit normal at each corner of each triangle.
+    pub normals: Vec<[Point; 3]>,
+    /// Unit normal at each node on an edge; empty like `tri_mid`.
+    pub mid_normals: Vec<[Point; 3]>,
+    /// The elements of each CAD face, with its thickness, in order of the elements.
+    pub faces: Vec<ShellFaceMesh>,
+    /// The nodes and elements of each part, in order of the elements.
+    pub parts: Vec<ShellPartMesh>,
+}
+
+/// The elements of one CAD face of a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellFaceMesh {
+    /// The face: its key, as in [`FeMesh::face_tris`].
+    pub face: FaceId,
+    /// Its elements in [`ShellMesh::tris`].
+    pub elements: std::ops::Range<usize>,
+    /// Thickness of the sheet (mm).
+    pub thickness: f64,
+    /// Where the nodes are in the sheet.
+    pub position: crate::shell::SurfacePosition,
+}
+
+/// One part calculated as a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellPartMesh {
+    /// The part.
+    pub part: PartId,
+    /// Its nodes.
+    pub nodes: std::ops::Range<usize>,
+    /// Its elements in [`ShellMesh::tris`].
+    pub elements: std::ops::Range<usize>,
+}
+
+impl ShellMesh {
+    /// The nodes of an element: 3 corners, then the nodes on its edges if it has them.
+    pub fn nodes_of(&self, element: usize) -> Vec<usize> {
+        let mids = self.tri_mid.get(element);
+        let corners = self.tris.get(element).into_iter().flatten();
+        corners.chain(mids.into_iter().flatten()).copied().collect()
+    }
+
+    /// The normals at [`ShellMesh::nodes_of`].
+    pub fn normals_of(&self, element: usize) -> Vec<Point> {
+        let mids = self.mid_normals.get(element);
+        let corners = self.normals.get(element).into_iter().flatten();
+        corners.chain(mids.into_iter().flatten()).copied().collect()
+    }
+
+    /// The CAD face of an element.
+    pub fn face_of(&self, element: usize) -> Option<&ShellFaceMesh> {
+        let i = self.faces.partition_point(|f| f.elements.end <= element);
+        self.faces.get(i).filter(|f| f.elements.contains(&element))
+    }
+
+    /// Where the middle of the sheet is at [`ShellMesh::nodes_of`] (mm).
+    pub fn middle_of(&self, element: usize, nodes: &[Point]) -> Option<Vec<Point>> {
+        let face = self.face_of(element)?;
+        let by = face.position.middle_offset(face.thickness);
+        (self.nodes_of(element).into_iter())
+            .zip(self.normals_of(element))
+            .map(|(n, v)| {
+                let p = nodes.get(n)?;
+                Some(std::array::from_fn(|k| p[k] + by * v[k]))
+            })
+            .collect()
+    }
+
+    fn check(&self, nodes: &[Point]) -> Result<(), String> {
+        let n = self.tris.len();
+        let mids = self.tri_mid.len();
+        if self.normals.len() != n || self.mid_normals.len() != mids || !(mids == 0 || mids == n) {
+            return Err("The shell mesh is inconsistent: nodes or normals are missing.".into());
+        }
+        let mut next = 0;
+        for f in &self.faces {
+            if f.elements.start != next || f.elements.end < next {
+                return Err("The shell mesh is inconsistent: its faces are not in order.".into());
+            }
+            next = f.elements.end;
+            if !(f.thickness > 0.0 && f.thickness.is_finite()) {
+                return Err("A face of a shell has no thickness.".into());
+            }
+        }
+        if next != n {
+            return Err("The shell mesh has elements that are on no face.".into());
+        }
+        let mut turned = 0;
+        for (t, normals) in self.tris.iter().zip(&self.normals) {
+            let [Some(a), Some(b), Some(c)] = t.map(|i| nodes.get(i)) else {
+                return Err("The mesh refers to a node that does not exist.".into());
+            };
+            let (u, v): (Point, Point) = (
+                std::array::from_fn(|k| b[k] - a[k]),
+                std::array::from_fn(|k| c[k] - a[k]),
+            );
+            let facet = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let on_top = |n: &Point| (0..3).map(|k| n[k] * facet[k]).sum::<f64>() > 0.0;
+            turned += usize::from(!normals.iter().all(on_top));
+        }
+        if turned > 0 {
+            return Err(format!(
+                "The mesh has {turned} shell element(s) without area or turned over."
+            ));
+        }
+        let mut all = (self.normals.iter().flatten()).chain(self.mid_normals.iter().flatten());
+        let unit = |v: &Point| (v.iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-9;
+        if !all.all(unit) || self.tri_mid.iter().flatten().any(|i| *i >= nodes.len()) {
+            return Err("The shell mesh has a wrong normal or node.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Beam elements: straight pieces between two nodes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BeamMesh {
+    /// The two nodes of each element, in the direction of its beam (from point `a` to `b`).
+    pub elements: Vec<[usize; 2]>,
+    /// The elements of each beam, in order along it. One element is exact for a beam with
+    /// loads at its ends or spread evenly along it.
+    pub beams: Vec<MeshBeam>,
+    /// The nodes and elements of each frame.
+    pub frames: Vec<MeshFrame>,
+}
+
+/// One beam of a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshBeam {
+    /// The frame.
+    pub frame: FrameId,
+    /// The beam.
+    pub beam: BeamId,
+    /// Its elements in [`BeamMesh::elements`].
+    pub elements: std::ops::Range<usize>,
+}
+
+/// One frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshFrame {
+    /// The frame.
+    pub frame: FrameId,
+    /// Its nodes: first those at its points, then those inside its beams.
+    pub nodes: std::ops::Range<usize>,
+    /// The node at each point where a beam ends.
+    pub points: BTreeMap<BeamPointId, usize>,
+    /// Its elements in [`BeamMesh::elements`].
+    pub elements: std::ops::Range<usize>,
+}
+
+impl BeamMesh {
+    /// The elements of a beam.
+    pub fn elements_of(&self, frame: FrameId, beam: BeamId) -> Option<std::ops::Range<usize>> {
+        let b = (self.beams.iter()).find(|b| b.frame == frame && b.beam == beam)?;
+        Some(b.elements.clone())
+    }
+
+    fn check(&self, nodes: &[Point]) -> Result<(), String> {
+        for [a, b] in &self.elements {
+            let (Some(a), Some(b)) = (nodes.get(*a), nodes.get(*b)) else {
+                return Err("The mesh refers to a node that does not exist.".into());
+            };
+            if a == b {
+                return Err("The mesh has a beam element without length.".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One part of a mesh of several parts.
@@ -247,7 +444,8 @@ pub struct MeshPart {
     pub keys: PartKeys,
     /// Its nodes.
     pub nodes: std::ops::Range<usize>,
-    /// Its elements.
+    /// Its elements in [`FeMesh::tets`]; none for a part calculated as a shell
+    /// ([`ShellMesh::parts`] has those).
     pub elements: std::ops::Range<usize>,
 }
 
@@ -371,17 +569,27 @@ impl FeMesh {
         self.plane.is_some()
     }
 
-    /// True for a Tet10 or Tri6 mesh.
+    /// True for a Tet10 or Tri6 mesh; for a mesh of shells only, whether those have 6 nodes.
     pub fn is_quadratic(&self) -> bool {
         if self.is_2d() {
             !self.tri_mid.is_empty()
+        } else if self.tets.is_empty() {
+            !self.shells.tri_mid.is_empty()
         } else {
             !self.mid.is_empty()
         }
     }
 
-    /// "Tet4", "Tet10", "Tri3" or "Tri6".
+    /// "Tet4", "Tet10", "Tri3" or "Tri6" (also for shells); "Beam" for beams only.
     pub fn element_name(&self) -> &'static str {
+        if !self.is_2d() && self.tets.is_empty() {
+            match (self.shells.tris.is_empty(), self.is_quadratic()) {
+                (false, true) => return "Tri6",
+                (false, false) => return "Tri3",
+                (true, _) if !self.beams.elements.is_empty() => return "Beam",
+                (true, _) => {}
+            }
+        }
         match (self.is_2d(), self.is_quadratic()) {
             (false, false) => "Tet4",
             (false, true) => "Tet10",
@@ -395,14 +603,17 @@ impl FeMesh {
         if self.is_2d() {
             self.tris.len()
         } else {
-            self.tets.len()
+            self.tets.len() + self.shells.tris.len() + self.beams.elements.len()
         }
     }
 
-    /// Number of equations (3 per node in 3D, 2 per node in 2D).
+    /// Number of equations (3 per node in 3D, 2 per node in 2D; 6 for the nodes of shells and
+    /// beams, which can turn).
     pub fn equation_count(&self) -> usize {
         let per_node = if self.is_2d() { 2 } else { 3 };
-        per_node * self.nodes.len()
+        let shells = self.shells.parts.iter().map(|p| p.nodes.len());
+        let beams = self.beams.frames.iter().map(|f| f.nodes.len());
+        per_node * self.nodes.len() + 3 * shells.chain(beams).sum::<usize>()
     }
 
     /// Checks the mesh is usable: node indices in range, one mid-node set per element
@@ -414,9 +625,11 @@ impl FeMesh {
             return self.validate_2d(frame);
         }
         let n = self.nodes.len();
-        if self.tets.is_empty() {
+        if self.tets.is_empty() && self.shells.tris.is_empty() && self.beams.elements.is_empty() {
             return Err("The mesh has no elements.".into());
         }
+        self.shells.check(&self.nodes)?;
+        self.beams.check(&self.nodes)?;
         if !self.mid.is_empty() && self.mid.len() != self.tets.len() {
             return Err(format!(
                 "The mesh is inconsistent: {} elements but {} sets of mid-edge nodes.",

@@ -6,11 +6,13 @@
 //! in memory with [`crate::run::RunResults`] and never saved in the project file. Units:
 //! mm, MPa, seconds.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::assembly::GAP_LIMIT_MIN;
+use crate::beams::BeamFrame;
 use crate::design_table::number_text;
-use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
+use crate::ids::{BeamId, EdgeId, FaceId, FrameId, JointId, PartEdgeId, PartId, StudyId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
 use crate::units::{DisplayUnits, Quantity};
@@ -65,6 +67,19 @@ pub trait StudyMesher {
         let _ = (assembly, settings, sizes, control);
         Err("This mesher cannot mesh several parts together.".into())
     }
+
+    /// The mesh of a study that holds shells or frames of beams, with or without solids: all
+    /// in one [`FeMesh`], see [`StudyToMesh`]. A mesher that cannot do this refuses.
+    fn mesh_study(
+        &self,
+        study: &StudyToMesh,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String> {
+        let _ = (study, settings, sizes, control);
+        Err("This mesher cannot mesh shells and beams.".into())
+    }
 }
 
 /// What [`StudyMesher::mesh_assembly`] meshes.
@@ -81,6 +96,35 @@ pub struct AssemblyToMesh<'a> {
 /// give positions to about this precision; the mesher finds out whether the faces really
 /// are one face and leaves the joint to be tied by calculation if not.
 pub const TOUCHING: f64 = 1e-4;
+
+/// What [`StudyMesher::mesh_study`] meshes.
+#[derive(Debug, Clone)]
+pub struct StudyToMesh<'a> {
+    /// The parts, solids and shells, in the order of the study, and the joints between solids
+    /// (those with a shell are tied by calculation).
+    pub assembly: AssemblyToMesh<'a>,
+    /// The frames, in the order of the study.
+    pub frames: Vec<&'a BeamFrame>,
+    /// How many elements a beam gets, where one is not enough (a beam joined to a shell along
+    /// its length). One for every beam that is not here.
+    pub beam_elements: BTreeMap<(FrameId, BeamId), usize>,
+}
+
+impl<'a> StudyToMesh<'a> {
+    /// The parts, joints and frames of a study. `None` when one is missing.
+    pub fn of(project: &'a Project, study: StudyId) -> Option<Self> {
+        let s = project.study(study)?;
+        let mut assembly = AssemblyToMesh::of(project, study)?;
+        (assembly.joints).retain(|j| j.sides.iter().all(|(part, _)| !project.is_shell(*part)));
+        Some(Self {
+            assembly,
+            frames: (s.frames().iter())
+                .map(|id| project.frame(*id))
+                .collect::<Option<_>>()?,
+            beam_elements: BTreeMap::new(),
+        })
+    }
+}
 
 impl<'a> AssemblyToMesh<'a> {
     /// The parts of a study and its joints that hold and touch exactly. `None` when a part

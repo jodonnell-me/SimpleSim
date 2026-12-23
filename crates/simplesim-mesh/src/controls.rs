@@ -210,6 +210,51 @@ pub(crate) fn add_fields(
     Ok(fields)
 }
 
+/// The places in the settings of the controls that [`controls_on`] kept.
+pub(crate) struct Kept(Vec<usize>);
+
+impl Kept {
+    /// A message about a control with the number it has in the user's settings.
+    pub(crate) fn old(&self, message: &str) -> String {
+        let numbered = (message.strip_prefix("Mesh control ")).and_then(|rest| {
+            let digits = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let (number, rest) = rest.split_at(digits);
+            let place = self.0.get(number.parse::<usize>().ok()?.checked_sub(1)?)?;
+            Some(format!("Mesh control {}{rest}", place + 1))
+        });
+        numbered.unwrap_or_else(|| message.to_owned())
+    }
+}
+
+/// The settings for some parts of a study: without the controls on faces of other parts.
+pub(crate) fn controls_on(
+    settings: &MeshSettings,
+    is_own: impl Fn(PartId) -> bool,
+) -> (MeshSettings, Kept) {
+    let concerns = |c: &MeshControl| match &c.region {
+        MeshRegion::Target {
+            target: Target::Faces { part, .. },
+        } => is_own(*part),
+        _ => true,
+    };
+    let kept: Vec<usize> = (0..settings.controls.len())
+        .filter(|i| concerns(&settings.controls[*i]))
+        .collect();
+    let mut own = settings.clone();
+    own.controls.retain(concerns);
+    (own, Kept(kept))
+}
+
+/// [`Kept::old`] for an error.
+pub(crate) fn old_numbers(e: MeshError, kept: &Kept) -> MeshError {
+    match e {
+        MeshError::Input(m) => MeshError::Input(kept.old(&m)),
+        other => other,
+    }
+}
+
 /// Make the smallest of `fields` Gmsh's background size. Nothing is set without fields.
 pub(crate) fn set_background(s: &mut Session, fields: &[f64]) -> Result<(), MeshError> {
     if fields.is_empty() {

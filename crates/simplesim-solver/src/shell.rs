@@ -98,13 +98,37 @@
 //! stiffness, not with the much larger membrane stiffness, so it cannot be large against
 //! anything it is connected to at a fold.
 //!
+//! # Thin curved sheets
+//! A tank under pressure carries it as a pull N in the sheet. The surface through the nodes
+//! is not quite the true one: between them it runs a little inside, by up to θ⁴R/512 with six
+//! nodes and θ²R/8 with three, for an element over the angle θ. N then acts off the true surface
+//! by that much, which bends a thin sheet, and more so where long and short elements meet. The
+//! test `the_shape_between_the_nodes_bends_a_tube` shows this from the nodes alone. A tube
+//! that is free to go out of round has little against it: with six nodes, 23° in an element and
+//! R/t = 1000 it moved by 3 times the right amount, though the stress was within 2 %.
+//!
+//! **Six nodes** make up for it: [`Shell::lift_middles`] moves the nodes on the edges out by
+//! θ⁴R/640, which it finds from the directions. (Not from a paper.) **That needs directions that
+//! are the normals of the CAD surface**; those of [`directions`] give good stresses too, but
+//! not the movement of very thin tubes. On Gmsh's meshes with exact normals, R/t from 10 to
+//! 1000, the largest errors of the von Mises stress at the top and bottom (mean at each node)
+//! and of the movement are, with [`Shell::turn`]
+//! * up to about 40° (4 elements in 90°): 1.4 % and 4.5 %, on tubes 0.02 % and 0.6 %;
+//! * up to about 15° (8 elements in 90°): 0.3 % and 0.4 %, on tubes 0.01 % and 0.02 %.
+//!
+//! The nodes on the edges must be **halfway between the corners**, as Gmsh puts them. Off by 1 % of
+//! the edge's length, they cost 0.6 % in stress at R/t = 100 and 4.5 % at 1000 (8 elements in
+//! 90°), and the lift does not help.
+//!
+//! So the size depends on the radius only, not on the thickness. (Close to a fixed edge the
+//! sheet bends over a length of some √(Rt), which needs small elements for its own sake.)
+//!
+//! **Three nodes** cannot be helped so. On the same tubes the error of the stress is some 0.5 to
+//! 0.8 times [`Shell::rise`], L²/8Rt, and with a rise of 0.03, L = 0.5 √(Rt), 95 % of the nodes
+//! are within 3 %; the movement of thin tubes is still far off then. A tank with R = 500,
+//! t = 1 and a length of 1500 needs some 90 000 of them, and 1100 with six nodes and 8 in 90°.
+//!
 //! # Limits
-//! * **Thin curved sheets pulled or pushed evenly**, as a tube with pressure inside: small
-//!   errors of the shape and balance of the elements bend a very thin sheet. On a regular mesh
-//!   the stress at the top and bottom is good (1 % at 8 elements in 90°). On an uneven mesh
-//!   of six-node elements it is 1 % too with 8 elements in 90°, but only up to R/t = 100: at
-//!   R/t = 1000 it was 27 % off, and at 100 with 4 elements 10 %. Three nodes are not fit for this: 13 %
-//!   and more at R/t = 100.
 //! * Three nodes: a sheet that bends in its own plane needs many elements over its width.
 //! * The transverse shear force of thin sheets is less exact than the moments (some % where these
 //!   are within 1 %).
@@ -116,7 +140,7 @@
 use crate::coupling::cross;
 use crate::element2d::{TRI_EDGES, shape_2d, tri_rule_degree4};
 use crate::orthotropic::invert;
-use crate::surface::{add_scaled, dot, norm, unit};
+use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::Point;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -135,6 +159,8 @@ pub(crate) struct Tuning {
     pub drilling: f64,
     /// Whether the bubble may move. Always, but for the patch test of shear.
     pub bubble: bool,
+    /// Whether [`Shell::lift_middles`] is used. Always, but to show what it is for.
+    pub lift: bool,
 }
 
 impl Tuning {
@@ -142,6 +168,7 @@ impl Tuning {
     pub const STANDARD: Self = Self {
         drilling: 1e-3,
         bubble: true,
+        lift: true,
     };
 }
 
@@ -307,14 +334,14 @@ struct Shape {
 pub(crate) struct Shell {
     /// 3 or 6.
     n: usize,
-    /// Nodes moved to the middle surface.
+    /// Nodes moved to the middle surface; those on edges also by [`Shell::lift_middles`].
     x: [Point; 6],
     /// Unit directions through the thickness.
     v: [Point; 6],
     /// Thickness (mm).
     t: f64,
-    /// From the given node to the middle surface, along `v` (mm).
-    offset: f64,
+    /// From each given node to `x`, along `v` (mm).
+    offset: [f64; 6],
     elasticity: Elasticity,
     /// The two directions of the bubble's movement at the top.
     bubble_axes: [Point; 2],
@@ -379,12 +406,15 @@ impl Shell {
             x,
             v,
             t: thickness,
-            offset,
+            offset: [offset; 6],
             elasticity: *elasticity,
             bubble_axes: [[0.0; 3]; 2],
             k: Vec::new(),
             follow: [[0.0; MAX]; 2],
         };
+        if n == 6 && tuning.lift {
+            shell.lift_middles();
+        }
         for i in 0..n {
             let normal = shell.normal(NODES[i]).ok_or(ShellError::Shape)?;
             if dot(normal, v[i]) < MIN_COSINE {
@@ -398,9 +428,66 @@ impl Shell {
         Ok(shell)
     }
 
+    /// Moves the nodes on the edges out along their directions, so that the element lies at the
+    /// height of the true surface in the mean; see "Thin curved sheets" in the module notes.
+    ///
+    /// Along an edge, d is the height of the true surface above the element. It is zero at the
+    /// three nodes, and at the ends its slope is −x'·V, because V is square to the true surface.
+    /// Up to the fourth degree the mean of d over the edge is (d'(0) − d'(1))/60, with the
+    /// edge from 0 to 1. A node that moves by m moves the mean by 2m/3, so m = (d'(0) − d'(1))/40.
+    /// On a circle that is L⁴/640R³.
+    ///
+    /// Only what a smooth surface can need is taken: on a circle d'(0) = −d'(1) = L τ³/32, with
+    /// τ = |V₁ − V₀|, and twice that is the most. Directions that are not quite the normals, or
+    /// that go round a fold as if it were smooth, so do little harm.
+    fn lift_middles(&mut self) {
+        for (e, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+            let m = 3 + e;
+            // The slope of d at `from`, on the way to `to`.
+            let slope = |from: usize, to: usize| {
+                let x = |c: usize| 4.0 * self.x[m][c] - 3.0 * self.x[from][c] - self.x[to][c];
+                -dot(std::array::from_fn(x), self.v[from])
+            };
+            let turn = norm(sub(self.v[b], self.v[a]));
+            let most = norm(sub(self.x[b], self.x[a])) * turn.powi(3) / 8.0;
+            let slopes = (slope(a, b) + slope(b, a)).clamp(-most, most);
+            self.offset[m] += slopes / 40.0;
+            self.x[m] = add_scaled(self.x[m], slopes / 40.0, self.v[m]);
+        }
+    }
+
     /// Unknowns of the nodes.
     fn unknowns(&self) -> usize {
         PER_NODE * self.n
+    }
+
+    // ------------------------------------------------------------------ fitness of the mesh
+
+    /// The largest angle, in degrees, between the directions at the two ends of an edge: how
+    /// much of a curve one element spans. See "Thin curved sheets" in the module notes for
+    /// how large it may be with six nodes.
+    pub fn turn(&self) -> f64 {
+        let angle = |[a, b]: [usize; 2]| {
+            let (a, b) = (self.v[a], self.v[b]);
+            norm(cross(a, b)).atan2(dot(a, b)).to_degrees()
+        };
+        TRI_EDGES.map(angle).into_iter().fold(0.0, f64::max)
+    }
+
+    /// With three nodes: how far the true surface rises above the flat element at the middle of
+    /// an edge, in thicknesses (the largest of the three edges). On a circle that is L²/8Rt.
+    /// See "Thin curved sheets" in the module notes for how large it may be. Zero with six
+    /// nodes, which are on the true surface there.
+    pub fn rise(&self) -> f64 {
+        if self.n != 3 {
+            return 0.0;
+        }
+        // The directions are square to the surface: its slopes at the ends of the edge are
+        // ∓(x_b − x_a)·V, and the parabola with these slopes is (their difference) L/8 high.
+        let height = |[a, b]: [usize; 2]| {
+            (dot(sub(self.x[b], self.x[a]), sub(self.v[b], self.v[a])) / 8.0).abs()
+        };
+        TRI_EDGES.map(height).into_iter().fold(0.0, f64::max) / self.t
     }
 
     // ------------------------------------------------------------------ geometry
@@ -815,7 +902,7 @@ impl Shell {
     pub fn stiffness(&self) -> Vec<f64> {
         let n = self.unknowns();
         let mut k = self.k.clone();
-        if self.offset != 0.0 {
+        if self.offset != [0.0; 6] {
             // u(middle) = T u(nodes); K = Tᵀ K T, columns then rows.
             for i in 0..n {
                 self.loads_to_nodes(&mut k[i * n..(i + 1) * n]);
@@ -859,7 +946,7 @@ impl Shell {
             let at = PER_NODE * i;
             let turn = cross([u[at + 3], u[at + 4], u[at + 5]], self.v[i]);
             for c in 0..3 {
-                u[at + c] += self.offset * turn[c];
+                u[at + c] += self.offset[i] * turn[c];
             }
         }
         u
@@ -871,7 +958,7 @@ impl Shell {
             let at = PER_NODE * i;
             let moment = cross(self.v[i], [f[at], f[at + 1], f[at + 2]]);
             for c in 0..3 {
-                f[at + 3 + c] += self.offset * moment[c];
+                f[at + 3 + c] += self.offset[i] * moment[c];
             }
         }
     }

@@ -9,7 +9,7 @@
 
 use crate::checks::jacobi_eigen;
 use crate::coupling::cross;
-use crate::element2d::TRI_EDGES;
+use crate::element2d::{TRI_EDGES, shape_2d, tri_rule_degree4};
 use crate::shell::{Elasticity, NodeResult, Place, Shell, ShellError, Side, Tuning, directions};
 use crate::shell_reference::{Sheet, gauss, pinched_cylinder, pinched_half_ball, roof};
 use crate::surface::{add_scaled, dot, norm, sub, unit};
@@ -1694,7 +1694,7 @@ fn tube_with_pressure_inside() {
                 name(high)
             );
             let limit = match (high, distortion > 0.0) {
-                (true, true) if ratio > 100.0 => 40.0,
+                (true, true) if ratio > 100.0 => 2.0,
                 (true, _) => 1.0,
                 (false, _) if ratio < 20.0 => 5.0,
                 // Shown, not claimed; see the limits in the notes of the module `shell`.
@@ -2013,4 +2013,361 @@ fn directions_of_smooth_places_folds_and_joints() {
         directions(&[[0.0; 3]; 4], &[vec![0, 1]], 30.0).err(),
         Some(ShellError::Nodes)
     );
+}
+
+// ------------------------------------------------------------------------ meshes of the mesher
+
+/// A quarter of a tube (radius 100, length 100) or an eighth of a ball (radius 100), meshed by
+/// Gmsh 4.13.1 with the options SimpleSim sets for a high-quality mesh (`set_options` in
+/// `volume.rs` of simplesim-mesh; the size alone, not the curvature, decides here), with about
+/// `n` elements in 90°. The files hold seven digits; the nodes are put back on the surface.
+fn meshed(ball: bool, n: usize, high: bool, t: f64) -> Model {
+    let text = match (ball, n) {
+        (false, 4) => include_str!("shell_meshes/tube_4.txt"),
+        (false, _) => include_str!("shell_meshes/tube_8.txt"),
+        (true, 4) => include_str!("shell_meshes/ball_4.txt"),
+        (true, _) => include_str!("shell_meshes/ball_8.txt"),
+    };
+    let mut numbers = text.split_whitespace().map(|w| w.parse::<f64>().unwrap());
+    let mut next = || numbers.next().unwrap();
+    let (nodes, elements) = (next() as usize, next() as usize);
+    let mut m = Model::default();
+    let mut normals = Vec::new();
+    for _ in 0..nodes {
+        let x = [next(), next(), next()];
+        let n = unit([x[0], x[1], if ball { x[2] } else { 0.0 }]).unwrap();
+        normals.push(n);
+        m.nodes.push([
+            100.0 * n[0],
+            100.0 * n[1],
+            if ball { 100.0 * n[2] } else { x[2] },
+        ]);
+    }
+    for _ in 0..elements {
+        let mut tri: Vec<usize> = (0..6).map(|_| next() as usize).collect();
+        let x = |i: usize| m.nodes[tri[i]];
+        if dot(cross(sub(x(1), x(0)), sub(x(2), x(0))), normals[tri[0]]) < 0.0 {
+            tri = [0, 2, 1, 5, 4, 3].iter().map(|&i| tri[i]).collect();
+        }
+        // Four flat elements for one with six nodes, so with twice as many in 90°.
+        let parts: &[&[usize]] = if high {
+            &[&[0, 1, 2, 3, 4, 5]]
+        } else {
+            &[&[0, 3, 5], &[3, 1, 4], &[5, 4, 2], &[3, 4, 5]]
+        };
+        for part in parts {
+            m.tris.push(part.iter().map(|&i| tri[i]).collect());
+            m.dirs.push(part.iter().map(|&i| normals[tri[i]]).collect());
+            m.thick.push(t);
+            m.patch.push(0);
+        }
+    }
+    m
+}
+
+/// What even pressure p = 1 from inside does to these meshes, against the exact answer of the
+/// model away from ends (they are free to widen, with symmetry on all sides).
+struct Even {
+    /// Largest error, and the error that 95 % of the nodes stay below, of the von Mises stress
+    /// at the top and bottom, after the mean over the elements at each node: what a user sees.
+    worst: f64,
+    most: f64,
+    /// Largest error of the movement outwards.
+    moved: f64,
+    /// The largest movement less the exact one, outwards, at φ = 0 (mm).
+    bulge: f64,
+}
+
+/// Tube: σ_φ = E' w/(R + z), σ_z = ν σ_φ, E' = E/(1 − ν²), and balance E' w ln(rₒ/rᵢ) = p R for a
+/// pressure on the middle surface. Ball: σ = E'' w/(R + z) in all directions, E'' = E/(1 − ν); the
+/// work ∫ 2σ/(R + z) ((R + z)/R)² dz = p per movement w and area gives w = p R²/(2 E'' t).
+fn even_pressure(m: &Model, ball: bool, t: f64) -> Even {
+    let (r, e, nu): (f64, f64, f64) = (100.0, 210_000.0, 0.3);
+    let shells = m.elements(&iso(e, nu));
+    let mut held = Held::new();
+    m.mirror(&mut held, 0);
+    m.mirror(&mut held, 1);
+    let (w, mises) = if ball {
+        m.mirror(&mut held, 2);
+        (r * r * (1.0 - nu) / (2.0 * e * t), 1.0 / (1.0 - nu))
+    } else {
+        let end = |x: Point| x[2] < 1e-9 || x[2] > r - 1e-9;
+        m.hold(&mut held, end, &[2, 3, 4]);
+        let stiff = e / (1.0 - nu * nu);
+        let w = r / (stiff * ((r + t / 2.0) / (r - t / 2.0)).ln());
+        (w, (1.0 - nu + nu * nu).sqrt() / (1.0 - nu * nu))
+    };
+    let f = m.load(&shells, |s| s.pressure(Side::Middle, |_| -1.0));
+    let got = m.solve(&shells, &f, &held);
+    let mut sums = vec![([[0.0; 6]; 2], 0.0); m.nodes.len()];
+    for (e, s) in shells.iter().enumerate() {
+        let results = s.results(&m.movements(&got.u, e)).unwrap();
+        for (&i, res) in m.tris[e].iter().zip(&results) {
+            for c in 0..6 {
+                sums[i].0[0][c] += res.top[c];
+                sums[i].0[1][c] += res.bottom[c];
+            }
+            sums[i].1 += 1.0;
+        }
+    }
+    let von_mises = |s: [f64; 6]| {
+        let d = (s[0] - s[1]).powi(2) + (s[1] - s[2]).powi(2) + (s[2] - s[0]).powi(2);
+        (d / 2.0 + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])).sqrt()
+    };
+    let mut errors: Vec<f64> = (sums.iter())
+        .map(|(sum, count)| {
+            let at = |s: [f64; 6], z: f64| {
+                von_mises(s.map(|v| v / count)) / (e * mises * w / (r + z)) - 1.0
+            };
+            at(sum[0], t / 2.0).abs().max(at(sum[1], -t / 2.0).abs())
+        })
+        .collect();
+    errors.sort_by(f64::total_cmp);
+    let mut moved: f64 = 0.0;
+    let mut bulge = 0.0;
+    for (i, x) in m.nodes.iter().enumerate() {
+        let out = unit([x[0], x[1], if ball { x[2] } else { 0.0 }]).unwrap();
+        let u = got.at(i);
+        let more = dot([u[0], u[1], u[2]], out) - w;
+        moved = moved.max((more / w).abs());
+        if x[1].abs() < 1e-9 && x[2].abs() < 1e-9 {
+            bulge = more;
+        }
+    }
+    Even {
+        worst: errors[errors.len() - 1],
+        most: errors[errors.len() * 95 / 100],
+        moved,
+        bulge,
+    }
+}
+
+fn without_lift() -> Option<Tuning> {
+    Some(Tuning {
+        lift: false,
+        ..Tuning::STANDARD
+    })
+}
+
+const THIN: [f64; 5] = [10.0, 30.0, 100.0, 300.0, 1000.0];
+
+/// Six nodes on Gmsh's meshes. The tube is the hard case: nothing but its bending stiffness
+/// keeps it round.
+#[test]
+fn even_pressure_on_the_meshers_meshes() {
+    for ball in [false, true] {
+        for n in [4, 8] {
+            for ratio in THIN {
+                let t = 100.0 / ratio;
+                let mut m = meshed(ball, n, true, t);
+                let shells = m.elements(&iso(1000.0, 0.3));
+                let turn = shells.iter().map(Shell::turn).fold(0.0, f64::max);
+                let now = even_pressure(&m, ball, t);
+                m.tuning = without_lift();
+                let before = even_pressure(&m, ball, t);
+                println!(
+                    "{} {n} in 90° ({turn:.0}° in one) R/t {ratio}: stress {:.2} % (95 %: {:.2}), \
+                     movement {:.2} %; without the lift {:.2} ({:.2}), {:.2}",
+                    if ball { "ball" } else { "tube" },
+                    100.0 * now.worst,
+                    100.0 * now.most,
+                    100.0 * now.moved,
+                    100.0 * before.worst,
+                    100.0 * before.most,
+                    100.0 * before.moved,
+                );
+                let (stress, moved) = if n == 4 { (0.02, 0.05) } else { (0.005, 0.01) };
+                assert!(now.worst < stress && now.moved < moved);
+                assert!(now.worst < before.worst + 1e-4 && now.moved < before.moved + 1e-4);
+            }
+        }
+    }
+}
+
+/// Why the middles are lifted. The surface through the six nodes runs δ inside the true tube
+/// (up to about R θ⁴/512 for an element over the angle θ), more in long elements than in short
+/// ones. The hoop force N = p R then acts off the true circle and bends the tube with M = N δ.
+/// For the part δₖ cos kφ of δ, the ring equation D (w'' + w)/R² = −M (φ-derivatives, bending
+/// without stretching) gives
+///
+/// ```text
+///   wₖ = p R³ δₖ / (D (1 − k²)),    D = E t³ / 12 (1 − ν²)
+/// ```
+///
+/// This, from the nodes alone, must be the wrong movement of the elements without the lift.
+#[test]
+fn the_shape_between_the_nodes_bends_a_tube() {
+    let (r, e, nu) = (100.0, 210_000.0, 0.3);
+    for (n, ratio, near) in [(8, 100.0, 0.1), (8, 1000.0, 0.1), (4, 100.0, 0.3)] {
+        let t = r / ratio;
+        let mut m = meshed(false, n, true, t);
+        // δₖ, k = 2, 4, … (the symmetry of a quarter), as means over the surface.
+        let mut parts = [0.0; 8];
+        let mut size = 0.0;
+        for nodes in &m.tris {
+            for (l, w) in tri_rule_degree4() {
+                let (h, dh) = shape_2d(6, l);
+                let sum = |f: &dyn Fn(usize) -> f64| -> Point {
+                    std::array::from_fn(|c| (0..6).map(|i| f(i) * m.nodes[nodes[i]][c]).sum())
+                };
+                let x = sum(&|i| h[i]);
+                let w = w * norm(cross(sum(&|i| dh[i][0]), sum(&|i| dh[i][1])));
+                size += w;
+                let (off, angle) = (x[0].hypot(x[1]) - r, x[1].atan2(x[0]));
+                for (i, part) in parts.iter_mut().enumerate() {
+                    *part += 2.0 * w * off * (2.0 * (i + 1) as f64 * angle).cos();
+                }
+            }
+        }
+        let d = e * t.powi(3) / (12.0 * (1.0 - nu * nu));
+        let by_hand: f64 = (parts.iter().enumerate())
+            .map(|(i, part)| {
+                let k = 2.0 * (i + 1) as f64;
+                r.powi(3) * part / size / (d * (1.0 - k * k))
+            })
+            .sum();
+        let lifted = even_pressure(&m, false, t).bulge;
+        m.tuning = without_lift();
+        let plain = even_pressure(&m, false, t).bulge;
+        println!(
+            "tube {n} in 90°, R/t {ratio}: wrong movement at φ = 0 by hand {by_hand:.3e} mm, \
+             elements {plain:.3e}, with the lift {lifted:.3e}"
+        );
+        assert!((plain / by_hand - 1.0).abs() < near);
+        assert!(lifted.abs() < 0.03 * plain.abs());
+    }
+}
+
+/// The lift needs directions that are the normals of the true surface. If they are a little
+/// off, or are only the means of the elements' own normals, the stress stays good, but the
+/// movement of a very thin tube is wrong again.
+#[test]
+fn directions_that_are_not_quite_the_normals() {
+    for ball in [false, true] {
+        for n in [4, 8] {
+            for ratio in [30.0, 100.0, 1000.0] {
+                let t = 100.0 / ratio;
+                let run = |tilt: f64| {
+                    let mut m = meshed(ball, n, true, t);
+                    if tilt < 0.0 {
+                        m.dirs = directions(&m.nodes, &m.tris, 50.0).unwrap();
+                    }
+                    let mut noise = Noise(5);
+                    let off: Vec<Point> = (m.nodes.iter())
+                        .map(|x| {
+                            // In the planes of symmetry they stay in the plane.
+                            std::array::from_fn(|c| {
+                                let free = x[c].abs() > 1e-9 && (ball || c < 2);
+                                if free {
+                                    tilt.max(0.0) * noise.next()
+                                } else {
+                                    0.0
+                                }
+                            })
+                        })
+                        .collect();
+                    for (nodes, dirs) in m.tris.iter().zip(&mut m.dirs) {
+                        for (&i, v) in nodes.iter().zip(dirs) {
+                            *v = add_scaled(*v, 1.0, off[i]);
+                        }
+                    }
+                    even_pressure(&m, ball, t)
+                };
+                let runs = [0.0, 1e-3, 1e-2, -1.0].map(run);
+                let text = runs
+                    .each_ref()
+                    .map(|r| format!("{:.2} {:.2}", 100.0 * r.worst, 100.0 * r.moved));
+                println!(
+                    "{} {n} in 90° R/t {ratio}: worst stress and movement in %, exact normals {}, \
+                     0.001 off {}, 0.01 off {}, means of the mesh {}",
+                    if ball { "ball" } else { "tube" },
+                    text[0],
+                    text[1],
+                    text[2],
+                    text[3]
+                );
+                for (r, limit) in runs.iter().zip([0.02, 0.02, 0.06, 0.03]) {
+                    assert!(r.worst < limit);
+                }
+            }
+        }
+    }
+}
+
+/// Nodes on edges need not be at the middle of the arc: here they are moved along it by a share
+/// of the edge's length. This stretches the element unevenly, which costs some accuracy whatever
+/// the lift does; the lift must not add much to it.
+#[test]
+fn middles_that_are_not_in_the_middle() {
+    for ratio in [30.0, 100.0, 1000.0] {
+        let t = 100.0 / ratio;
+        for share in [0.01, 0.03, 0.1] {
+            let mut m = meshed(false, 8, true, t);
+            let mut noise = Noise(9);
+            let mut moved = HashMap::new();
+            for nodes in m.tris.clone() {
+                for (e, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+                    let i = nodes[3 + e];
+                    let along = sub(m.nodes[nodes[b]], m.nodes[nodes[a]]);
+                    moved.entry(i).or_insert_with(|| {
+                        let x = add_scaled(m.nodes[i], share * noise.next(), along);
+                        let r = x[0].hypot(x[1]);
+                        [100.0 * x[0] / r, 100.0 * x[1] / r, x[2]]
+                    });
+                }
+            }
+            for (i, x) in moved {
+                m.nodes[i] = x;
+            }
+            for (nodes, dirs) in m.tris.iter().zip(&mut m.dirs) {
+                for (&i, v) in nodes.iter().zip(dirs) {
+                    *v = [m.nodes[i][0] / 100.0, m.nodes[i][1] / 100.0, 0.0];
+                }
+            }
+            let now = even_pressure(&m, false, t);
+            m.tuning = without_lift();
+            let before = even_pressure(&m, false, t);
+            println!(
+                "tube 8 in 90° R/t {ratio}, middles off by up to {share}: stress {:.2} %, movement \
+                 {:.2} %; without the lift {:.2}, {:.2}",
+                100.0 * now.worst,
+                100.0 * now.moved,
+                100.0 * before.worst,
+                100.0 * before.moved
+            );
+            assert!(now.worst < 1.1 * before.worst);
+            assert!(now.moved < 1.1 * before.moved);
+        }
+    }
+}
+
+/// Three nodes: the stress error of thin curved sheets under even pressure goes with the rise of
+/// the true surface above the flat elements, in thicknesses, and is within the 3 % of the
+/// fine band (95 % of the nodes) if [`Shell::rise`] is at most 0.03. No claim for the
+/// movement of tubes: it is far off.
+#[test]
+fn three_nodes_need_flat_enough_elements() {
+    for ball in [false, true] {
+        for n in [4, 8] {
+            for ratio in [3.0, 10.0, 30.0, 100.0, 300.0] {
+                let t = 100.0 / ratio;
+                let m = meshed(ball, n, false, t);
+                let shells = m.elements(&iso(1000.0, 0.3));
+                let rise = shells.iter().map(Shell::rise).fold(0.0, f64::max);
+                let got = even_pressure(&m, ball, t);
+                println!(
+                    "3 nodes, {} {} in 90° R/t {ratio}: rise {rise:.3}, stress {:.2} % (95 %: \
+                     {:.2}), movement {:.2} %",
+                    if ball { "ball" } else { "tube" },
+                    2 * n,
+                    100.0 * got.worst,
+                    100.0 * got.most,
+                    100.0 * got.moved
+                );
+                if rise < 0.03 {
+                    assert!(got.most < 0.03);
+                }
+            }
+        }
+    }
 }

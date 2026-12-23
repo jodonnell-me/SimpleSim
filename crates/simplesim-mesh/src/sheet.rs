@@ -485,8 +485,17 @@ impl Solid {
             border.push(c.abs());
         }
         let mut places = Vec::new();
+        // The wall of a through hole and the rim go from the back to the face itself, so nothing
+        // stands behind the sheet there.
+        let touching: BTreeSet<i32> = (border.iter())
+            .flat_map(|c| self.at_curve.get(c).into_iter().flatten().copied())
+            .collect();
         for back in behind {
             for (_, c) in s.boundary(2, *back, false)? {
+                let on = self.at_curve.get(&c.abs()).into_iter().flatten();
+                if on.into_iter().any(|t| t != back && touching.contains(t)) {
+                    continue;
+                }
                 let (a, b) = s.curve_bounds(c.abs())?;
                 let t = [0.1, 0.3, 0.5, 0.7, 0.9].map(|x| a + x * (b - a));
                 let points = s.curve_points(c.abs(), &t)?;

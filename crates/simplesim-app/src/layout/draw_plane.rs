@@ -91,16 +91,16 @@ pub fn show(app: &SimpleSimApp, ui: &mut Ui, area: Rect) {
         crate::summary::fmt_number(project.display_units.to_display(Quantity::Length, mm))
     };
     let unit = project.display_units.unit_label(Quantity::Length);
-    painter.text(
-        pos2(area.center().x, area.bottom() - 30.0),
-        Align2::CENTER_BOTTOM,
-        format!(
-            "Click to place points at {} = {} {unit} · grid {} {unit}",
-            ["X", "Y", "Z"][k],
-            show(offset),
-            show(step)
-        ),
-        FontId::proportional(14.0),
-        colour,
+    let where_it_is = format!(
+        "Click to place points at {} = {} {unit} · grid {} {unit}",
+        ["X", "Y", "Z"][k],
+        show(offset),
+        show(step)
     );
+    let words = painter.layout_no_wrap(where_it_is, FontId::proportional(14.0), colour);
+    let at = Align2::CENTER_BOTTOM
+        .anchor_size(pos2(area.center().x, area.bottom() - 10.0), words.size());
+    // Above the grid and the model, so it stays readable.
+    painter.rect_filled(at.expand(4.0), 0.0, ui.visuals().panel_fill);
+    painter.galley(at.min, words, colour);
 }

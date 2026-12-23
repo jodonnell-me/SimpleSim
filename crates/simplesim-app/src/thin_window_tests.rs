@@ -497,3 +497,140 @@ fn a_right_click_on_a_beam_row_gives_its_menu() {
     w.frames(2);
     assert_eq!(w.app.doc.project().frame(frame).unwrap().beams.len(), 2);
 }
+
+/// A file in a folder of its own.
+fn file(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("simplesim-thin-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn a_replaced_cad_file_has_the_thickness_of_its_shell_measured_again_in_the_same_undo_step() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let (part, faces) = bracket(&mut w);
+    crate::editors::shell::open(&mut w.app, part, None);
+    if let Some(Editor::Shell(e)) = w.app.setup.editor.as_mut() {
+        e.faces.extend(faces);
+    }
+    w.frames(2);
+    measured(&mut w);
+    ok(&mut w);
+    let before = w.app.doc.project().clone();
+
+    // The same bracket, 3 mm thick.
+    let outline = vec![
+        [0.0, 0.0],
+        [80.0, 0.0],
+        [80.0, 3.0],
+        [3.0, 3.0],
+        [3.0, 60.0],
+        [0.0, 60.0],
+    ];
+    let bytes = build_step(&Solid::prism(outline, 0.0, 50.0)).unwrap();
+    let path = file("thicker.step", &bytes);
+    let job = crate::reimport::Job::start(&path, before.clone(), part).unwrap();
+    w.app.setup.reimport.job = Some(job);
+    w.until("the new file", |a| a.setup.reimport.job.is_none());
+    w.click(&format!("{CHECK} Replace"));
+    w.until("the thickness", |a| !crate::shell_measure::is_busy(a));
+    assert_eq!(w.app.error, None);
+    let got = thicknesses(&w, part);
+    assert!(!got.is_empty());
+    assert!(
+        got.iter().all(|t| (t.0.unwrap() - 3.0).abs() < 1e-6),
+        "{got:?}"
+    );
+    w.app.undo();
+    w.frames(3);
+    assert_eq!(*w.app.doc.project(), before);
+}
+
+#[test]
+fn a_newer_file_of_lines_replaces_the_beams_after_a_report() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let lines = |height: u32| {
+        let script = format!(
+            "Point(1) = {{0,0,0}};\nPoint(2) = {{0,0,{height}}};\nPoint(3) = {{100,0,{height}}};\n\
+             Line(1) = {{1,2}};\nLine(2) = {{2,3}};"
+        );
+        cad_of_script(&script, "step").unwrap()
+    };
+    w.import("lines.step", &lines(200));
+    w.click("Import");
+    w.frames(3);
+    let before = w.app.doc.project().clone();
+    let frame = before.frames[0].id;
+    crate::reimport_frame::start(&mut w.app, frame, file("newer.step", &lines(250)));
+    w.until("the new file", |a| !crate::reimport_frame::is_reading(a));
+    assert_eq!(*w.app.doc.project(), before, "nothing before Replace");
+    w.click(&format!("{CHECK} Replace"));
+    assert_eq!(w.app.error, None);
+    let points = &w.app.doc.project().frames[0].points;
+    assert!(points.iter().any(|p| (p.position.z - 250.0).abs() < 1e-6));
+    w.app.undo();
+    assert_eq!(*w.app.doc.project(), before);
+}
+
+#[test]
+fn a_force_goes_on_a_clicked_edge_of_a_sheet() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let (part, faces) = bracket(&mut w);
+    crate::editors::shell::open(&mut w.app, part, None);
+    if let Some(Editor::Shell(e)) = w.app.setup.editor.as_mut() {
+        e.faces.extend(faces);
+    }
+    w.frames(2);
+    measured(&mut w);
+    ok(&mut w);
+    crate::editors::handle_action(&mut w.app, crate::actions::Action::AddForce);
+    w.until("the edges", |a| {
+        a.view.measure.as_ref().is_some_and(|o| !o.edges.is_empty())
+    });
+    // An edge of the shell's faces.
+    let edge = w
+        .app
+        .doc
+        .project()
+        .part(part)
+        .unwrap()
+        .shell
+        .clone()
+        .unwrap()
+        .edges[0];
+    w.app.view.push_event(ViewEvent::MeasureClick {
+        part,
+        pick: Some(simplesim_mesh::Pick::Edge(edge.0)),
+        hide: false,
+    });
+    w.frames(2);
+    assert!(w.shows("1 edge picked."));
+    if let Some(Editor::Load(e)) = w.app.setup.editor.as_mut() {
+        e.components = [String::new(), String::new(), "-50".into()];
+        e.direction = crate::editors::load::Direction::Components;
+    }
+    w.frames(2);
+    assert!(w.shows("Total, shared by the edges"));
+    ok(&mut w);
+    assert_eq!(
+        w.app.doc.project().load_cells[0].loads[0].target,
+        Target::PartEdges {
+            part,
+            edges: vec![edge]
+        }
+    );
+}

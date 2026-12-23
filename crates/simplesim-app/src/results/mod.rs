@@ -486,9 +486,8 @@ impl ResultsPanel {
     /// needs).
     pub fn unavailable_reason(&self, plot: Plot) -> Option<String> {
         match (plot, &self.results) {
-            (Plot::FactorOfSafety, Some(r)) => self
-                .criterion
-                .check(&r.strengths())
+            (Plot::FactorOfSafety, Some(r)) => r
+                .check_strengths(self.criterion)
                 .err()
                 .map(|e| e.to_string()),
             (Plot::FactorOfSafety, None) => Some("Run the study first.".into()),

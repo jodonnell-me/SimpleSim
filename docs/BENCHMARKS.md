@@ -528,8 +528,11 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Plate with a flat bar along it, the bar as a beam; as a second sheet | theory of composite sections, without shear | +1.3; +0.6 % | 1.5; 1 % |
    | Sheet on a thick block, bent; sheared along itself; pulled; elements of 20, 10 and 5 mm | one solid, Tet10 of 3 mm | −4.2 to −1.7; ±1; ±0.6 % | 5 % |
    | Tube Ø 20 × 2 standing on a plate, sideways and pushed; elements of 20 to 2.5 mm | one solid, Tet10 of 2.5 mm | +5 to +12 % | 13 %, and never less than the solid |
+   | The same with the tube as a sheet, its round edge on the plate; elements of 10 and 5 mm | the same solid | +5.0 to −2.1 % | 6 % |
+   | Tube pushed 30 mm into a sleeve, pulled; twisted; elements of 10 and 5 mm, draft ones of 4 mm | thin walls, without bending | +2.4; +0.2 % | 3; 0.5 % |
    | Torque on a post: turn of the plate, elements of 10 and 5 mm | the same with 2 mm | −4.3; −0.4 % | 5 % |
    | Frame of square tubes, alone; with a cover on it | one solid, Tet10 of 6 mm | −15; −12 % | 16; 12 % |
+   | The T without fixtures (inertia relief), pulled at the web: force of the joint | the plate's share of the volume | 1e-7 | 1e-6 |
    | Everything turned as one piece; the two sides swapped | no force; the same with the other sign | round-off | 1e-8 |
 
    *What sheets and beams cannot show.* Where two plates meet the material gives way a little, and
@@ -541,6 +544,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    cross-section gives −29 % with elements of 20 mm, −3 % with 5 mm and ±4 % with 2.5 mm: it depends
    on the mesh and is too stiff. The mean over the section, which is used, gives +5 to +12 % and hardly
    changes with the mesh. A force on a single node would grow without end as the mesh gets finer.
+
+   *Time* (one cloud machine, test build, one run): the T with elements of 0.8 mm, 61 748 nodes, solves in
+   20 s, of which the joint takes 0.2 s. With a solid plate of 6000 mm² bonded below it, 79 914 nodes in all,
+   41 s: 2.5 s for the joints, and 25 instead of 6 s to factorise, as a joint of faces ties many nodes together.
 
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.

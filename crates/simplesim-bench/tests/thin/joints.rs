@@ -530,6 +530,29 @@ BooleanUnion{ Volume{1}; Delete; }{ Volume{4}; Delete; }",
             near("against the solid", moved, *solid, 13.0);
         }
     }
+    // The tube as a sheet with its round edge on the plate.
+    for size in [10.0, 5.0] {
+        for (load, solid) in loads.into_iter().zip(&solids) {
+            let m = Model::new();
+            let plate = m.surface("Plate", "Rectangle(1) = {-50,-50,0, 100,100, 0};", 4.0);
+            let round = "Circle(1) = {0,0,2, 9};
+Extrude {0,0,100} { Curve{1}; }";
+            let post = m.surface("Post", round, 2.0);
+            m.fix(m.edges(plate, sides), FixtureKind::Fixed);
+            m.force(m.edges(post, |x| x[2] > 101.9), load);
+            m.size(size);
+            let r = m.run();
+            let j = only_joint(&r);
+            near(
+                "length",
+                j.length.unwrap(),
+                std::f64::consts::PI * 18.0,
+                0.1,
+            );
+            let moved = mean_moved(&r, post, axis(load), |x| x[2] > 101.9);
+            near("as a sheet", moved, *solid, 6.0);
+        }
+    }
 }
 
 fn nearest(r: &RunResults, x: Point) -> usize {
@@ -826,5 +849,133 @@ fn the_results_name_the_joint() {
             away.value,
             1e-9,
         );
+    }
+}
+
+/// A pull on the web of the T without any fixture speeds both plates up together: the joint passes on
+/// what the lower plate needs, its share of the volume. Without the joint it is refused.
+#[test]
+fn joined_sheets_without_fixtures() {
+    if !gmsh() {
+        return;
+    }
+    let (m, _, _) = tee([0.0, 0.0, 200.0], 12.0, 5.0);
+    let p = m.project();
+    m.ok(Command::Delete {
+        id: p.fixture_cells[0].fixtures[0].id.0,
+    });
+    m.ok(Command::SetSolverSettings {
+        study: m.study,
+        settings: SolverSettings {
+            free_parts: FreeParts::InertiaRelief,
+        },
+    });
+    let j = only_joint(&m.run());
+    let want = -200.0 * 24_000.0 / (24_000.0 + 7200.0);
+    // The accelerations come from the loads of the elements, whose volume is right to 1e-7.
+    near("speeds up", j.force[2], want, 1e-4);
+    m.ok(Command::SetSuppressed {
+        id: m.joints()[0].id.0,
+        suppressed: true,
+    });
+    let why = m.refused();
+    assert!(why.contains("not all joined to each other"), "{why}");
+}
+
+/// Another thickness moves the middle, and with it the joint: the program looks for the joints again,
+/// and refuses the old ones if nobody did.
+#[test]
+fn a_new_thickness_is_a_new_distance() {
+    if !gmsh() {
+        return;
+    }
+    let (m, base, web) = tee([10.0, 0.0, 0.0], 12.0, 12.0);
+    let old = m.joints()[0].clone();
+    let shell = |t: f64| {
+        let p = m.project();
+        let mut s = p.part(base).unwrap().shell.clone().unwrap();
+        s.faces.iter_mut().for_each(|f| f.typed = Some(t));
+        Command::SetPartShell {
+            part: base,
+            faces: s.faces,
+            edges: s.edges,
+        }
+    };
+    let thinner = shell(3.99);
+    m.s.borrow_mut().apply(thinner).unwrap();
+    let why = m.refused();
+    assert!(why.contains("Find the joints again"), "{why}");
+    m.ok(shell(3.98));
+    let new = m.joints()[0].clone();
+    assert_eq!((old.id, m.joints().len()), (new.id, 1));
+    assert!((new.facts.unwrap().gap - 0.01).abs() < 1e-6);
+    assert!(mean_moved(&m.run(), web, 0, |x| x[2] > 41.9) > 0.0);
+    // Too thin to touch any more.
+    m.ok(shell(3.0));
+    assert!(m.joints().is_empty());
+    let why = m.refused();
+    assert!(why.contains("is not held or joined"), "{why}");
+}
+
+/// Two tubes, the end of one in the other: pulled, twisted and bent, with draft elements too.
+#[test]
+fn a_sleeve_on_a_tube() {
+    if !gmsh() {
+        return;
+    }
+    let pi = std::f64::consts::PI;
+    let tube = |x: f64, r: f64| {
+        format!(
+            "Circle(1) = {{0,0,0, {r}}};
+Rotate {{ {{0,1,0}}, {{0,0,0}}, Pi/2 }} {{ Curve{{1}}; }}
+Extrude {{100,0,0}} {{ Curve{{1}}; }}
+Translate {{ {x}, 0, 0 }} {{ Surface{{1}}; }}"
+        )
+    };
+    for (draft, size) in [(false, 10.0), (false, 5.0), (true, 4.0)] {
+        for pull in [true, false] {
+            let m = Model::new();
+            let a = m.surface("Inner", &tube(0.0, 20.0), 2.0);
+            let b = m.surface("Outer", &tube(70.0, 22.0), 2.0);
+            m.fix(m.edges(a, |x| x[0] < 0.1), FixtureKind::Fixed);
+            let end = m.edges(b, |x| x[0] > 169.9);
+            if pull {
+                m.force(end, [1000.0, 0.0, 0.0]);
+            } else {
+                m.load(end, torque(1e5, [0.0; 3], [1.0, 0.0, 0.0]));
+            }
+            m.size(size);
+            m.mesh(|s| s.draft_shells = draft);
+            let r = m.run();
+            let j = only_joint(&r);
+            // Measured on the middle of one of them.
+            near("area", j.area, 2.0 * pi * 21.0 * 30.0, 5.0);
+            println!("{draft} {size} {} {:?} {:?}", j.area, j.force, j.moment);
+            // Thin walls: each tube over its own length, both together over the overlap.
+            let load = if pull { 1000.0 } else { 1e5 };
+            let stiff = |r: f64| match pull {
+                true => E * 2.0 * pi * r * 2.0,
+                false => E / 2.6 * 2.0 * pi * r.powi(3) * 2.0,
+            };
+            let (p, q) = (stiff(20.0), stiff(22.0));
+            let want = load * (70.0 / p + 30.0 / (p + q) + 70.0 / q);
+            let got = if pull {
+                mean_moved(&r, b, 0, |x| x[0] > 169.9)
+            } else {
+                let turned = thin(&r).rotation.iter().zip(&r.mesh.nodes);
+                let at_end: Vec<f64> = turned
+                    .filter(|(_, x)| x[0] > 169.9)
+                    .map(|(t, _)| t[0])
+                    .collect();
+                at_end.iter().sum::<f64>() / at_end.len() as f64
+            };
+            // Pulled, the step between the tubes bends them too, which thin-wall theory leaves out.
+            let (what, limit) = if pull {
+                ("stretch", 3.0)
+            } else {
+                ("twist", 0.5)
+            };
+            near(what, got, want, limit);
+        }
     }
 }

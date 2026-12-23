@@ -16,9 +16,10 @@
 //! Lines that only **cross**, with no end there, are not joined: braces often pass each other. A
 //! note says how many places there are.
 //!
-//! Where that would leave a beam shorter than [`SHORTEST_BEAM`], the line is joined to the end of
-//! the other one instead. Ends that miss a line by up to 1 mm are not joined, and a note tells
-//! their number and the largest gap.
+//! Where joints on a line are nearer to each other than [`SHORTEST_BEAM`], they are made one
+//! point, or a tiny beam would be left between them. A line that is shorter than that is left out.
+//! Notes tell both. Ends that miss a line by up to 1 mm are not joined, and a note tells their
+//! number and the largest gap.
 //!
 //! Where two lines **lie on each other**, the beam would be there twice and twice as stiff. One is
 //! kept, and a note says so.
@@ -31,6 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use simplesim_core::assembly::GAP_LIMIT_MIN;
 use simplesim_core::orthotropic::PARALLEL_LIMIT_DEG;
 use simplesim_core::{
     Beam, BeamId, BeamPoint, BeamPointId, Command, FrameSource, NewFrameFile, PartEdge, StepFile,
@@ -45,13 +47,15 @@ use crate::session::Session;
 
 /// The most that a curve turns along one beam (degrees): 12 beams in 90°.
 pub const MOST_TURN_DEG: f64 = 7.5;
-/// The shortest beam (mm) that a joint makes. Where a line ends on another one nearer to its end
-/// than this, it is joined to that end. The point moves by less than a drawing says.
+/// The shortest beam (mm) that is made, in a frame of 50 mm or more; in a smaller one 1/500 of its
+/// size. Joints on a line that are nearer to each other become one point. It moves by less than a
+/// drawing says.
 pub const SHORTEST_BEAM: f64 = 0.1;
+const SHORTEST_SHARE: f64 = 0.002;
 /// Gaps between the end of a line and another line that a note tells (mm), and as a share of the
 /// size of all lines.
 const NEARLY: f64 = 1.0;
-const NEARLY_SHARE: f64 = 0.01;
+const NEARLY_SHARE: f64 = 0.05;
 /// Points at which a curve is looked at.
 const SAMPLES: usize = 720;
 /// Largest jump (degrees) of the section from one beam of a chain to the next that the
@@ -156,6 +160,11 @@ impl Curve {
         Ok((t, on.first().copied().unwrap_or(self.start)))
     }
 
+    /// The length between two parameters, as if it were spread evenly.
+    fn length_of(&self, from: f64, to: f64) -> f64 {
+        self.length * ((to - from) / (self.to - self.from)).abs()
+    }
+
     /// How far a point is from the curve.
     fn distance(&self, s: &mut Session, p: V) -> Result<f64, MeshError> {
         let on = norm(sub(self.nearest(s, p)?.1, p));
@@ -215,6 +224,9 @@ fn chain(
     }
     let total = turned[SAMPLES];
     let pieces = ((total / MOST_TURN_DEG - 1e-6).ceil() as usize).max(least);
+    // No beam of a tiny circle is shorter than a frame takes.
+    let length: f64 = on.windows(2).map(|w| norm(sub(w[1], w[0]))).sum();
+    let pieces = pieces.min(((length / (2.0 * GAP_LIMIT_MIN)) as usize).max(least));
     let mut at = vec![t[0]];
     let mut i = 0;
     for k in 1..pieces {
@@ -290,6 +302,7 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
     let (lo, hi) = box_of(s, 1, curves)?;
     let diagonal = norm(sub(hi, lo));
     let near = touching(diagonal);
+    let short = (SHORTEST_BEAM.min(SHORTEST_SHARE * diagonal)).max(2.0 * GAP_LIMIT_MIN);
     let mut read: Vec<Curve> = Vec::new();
     for c in curves {
         if s.occ_mass(1, *c)? > near {
@@ -316,38 +329,45 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
             there.unwrap_or_else(|| add_point(&mut points, p))
         }));
     }
-    let moved = to_near_ends(s, &read, &points, &mut ends, near)?;
-    let used: BTreeSet<BeamPointId> = ends.iter().flatten().copied().collect();
-    points.retain(|p| used.contains(&p.id));
-    // Numbered again without gaps.
-    let new: BTreeMap<BeamPointId, BeamPointId> = (points.iter().map(|p| p.id))
-        .zip((1..).map(BeamPointId))
-        .collect();
-    for p in &mut points {
-        p.id = new[&p.id];
-    }
-    for id in ends.iter_mut().flatten() {
-        *id = new[id];
-    }
-    let mut pieces: Vec<Vec<Piece>> = Vec::with_capacity(read.len());
+    let mut stops: Vec<Vec<(f64, BeamPointId)>> = Vec::with_capacity(read.len());
     for (c, [first, last]) in read.iter().zip(&ends) {
-        let mut stops = vec![(c.from, *first)];
+        let mut own = Vec::new();
         for p in points.iter().filter(|p| p.id != *first && p.id != *last) {
             if let Some(t) = c.touches(s, p.position.to_array(), near)? {
-                stops.push((t, p.id));
+                own.push((t, p.id));
             }
         }
-        stops.push((c.to, *last));
-        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let own = (stops.windows(2)).map(|w| Piece {
-            from: w[0].0,
-            to: w[1].0,
-            a: w[0].1,
-            b: w[1].1,
-        });
-        pieces.push(own.collect());
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        own.insert(0, (c.from, *first));
+        own.push((c.to, *last));
+        stops.push(own);
     }
-    let twice = drop_doubles(s, &read, &mut pieces, near)?;
+    let one = near_joints(&read, &points, &stops, short);
+    for id in stops.iter_mut().flatten().map(|x| &mut x.1) {
+        *id = one.of[id];
+    }
+    let mut pieces: Vec<Vec<Piece>> = Vec::with_capacity(read.len());
+    let mut stubs = 0;
+    for (c, own) in read.iter().zip(&stops) {
+        let list: Vec<Piece> = (own.windows(2))
+            .map(|w| Piece {
+                from: w[0].0,
+                to: w[1].0,
+                a: w[0].1,
+                b: w[1].1,
+            })
+            // Between a point and itself only a closed curve is a piece.
+            .filter(|p| p.a != p.b || (!c.straight && c.length_of(p.from, p.to) > 10.0 * short))
+            .collect();
+        stubs += usize::from(list.is_empty());
+        pieces.push(list);
+    }
+    let twice = drop_doubles(
+        s,
+        &read,
+        &mut pieces,
+        if one.count > 0 { short } else { near },
+    )?;
     let ends_at = |own: &[Piece], id: BeamPointId| {
         own.first().is_some_and(|p| p.a == id) || own.last().is_some_and(|p| p.b == id)
     };
@@ -358,6 +378,18 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
             (pieces.iter().enumerate()).any(|(j, other)| j != i && ends_at(other, *id))
         };
         joined += inside.filter(of_another).count();
+    }
+
+    // Only the points that are still used, numbered without gaps.
+    let used: BTreeSet<BeamPointId> = (pieces.iter().flatten()).flat_map(|p| [p.a, p.b]).collect();
+    points.retain(|p| used.contains(&p.id));
+    let new: BTreeMap<BeamPointId, BeamPointId> =
+        (used.into_iter()).zip((1..).map(BeamPointId)).collect();
+    for p in &mut points {
+        p.id = new[&p.id];
+    }
+    for p in pieces.iter_mut().flatten() {
+        (p.a, p.b) = (new[&p.a], new[&p.b]);
     }
 
     let left: Vec<usize> = (0..read.len()).filter(|i| !pieces[*i].is_empty()).collect();
@@ -406,22 +438,37 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
     let curves: Vec<(&Curve, f64)> = left.iter().map(|i| &read[*i]).zip(off_by).collect();
     let crossings = crossings(s, &curves, &lines, &points, &beams, near)?;
     notes.extend(told(joined, &twice, crossings));
-    if let Some((count, by)) = moved {
+    if one.count > 0 {
         notes.push(format!(
-            "In {} a line ends just beside the end of another line, up to {by:.2} mm from it. These \
-             ends were made one point, or there would be a very short beam between them.",
-            places(count)
+            "In {} joints on a line are up to {} mm apart. They were made one point, or there would \
+             be a very short beam between them.",
+            places(one.count),
+            two_digits(one.largest)
+        ));
+    }
+    if stubs > 0 {
+        notes.push(format!(
+            "{} shorter than {} mm {} left out.",
+            if stubs == 1 {
+                "1 line".to_string()
+            } else {
+                format!("{stubs} lines")
+            },
+            two_digits(short),
+            if stubs == 1 { "was" } else { "were" }
         ));
     }
     let own: Vec<BTreeSet<BeamPointId>> = (left.iter())
         .map(|i| pieces[*i].iter().flat_map(|p| [p.a, p.b]).collect())
         .collect();
-    if let Some((count, gap)) = nearly_touching(s, &curves, &own, &points, near, diagonal)? {
+    if let Some((count, gap)) = nearly_touching(s, &curves, &own, &points, (near, short), diagonal)?
+    {
         notes.push(format!(
             "In {} a line ends close to another line without touching it: the largest gap is \
-             {gap:.3} mm. The beams are not joined there. If they should be, close the gaps in the \
+             {} mm. The beams are not joined there. If they should be, close the gaps in the \
              CAD file.",
-            places(count)
+            places(count),
+            two_digits(gap)
         ));
     }
     Ok(CadLines {
@@ -450,43 +497,80 @@ fn places(n: usize) -> String {
     }
 }
 
-/// Ends of lines that touch another line within [`SHORTEST_BEAM`] of its end get that end as
-/// their point. Gives how many and the largest distance.
-fn to_near_ends(
-    s: &mut Session,
+/// A length with two significant digits.
+fn two_digits(x: f64) -> String {
+    if x <= 0.0 || !x.is_finite() {
+        return "0".to_string();
+    }
+    let digits = (1.0 - x.log10().floor()).clamp(0.0, 12.0) as usize;
+    let text = format!("{x:.digits$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text
+    }
+}
+
+/// Joints that become one point.
+struct OnePoint {
+    /// For every point the one that is kept.
+    of: BTreeMap<BeamPointId, BeamPointId>,
+    count: usize,
+    /// The farthest that a point moves (mm).
+    largest: f64,
+}
+
+/// Finds neighbours on a line that are nearer to each other than `short` and makes them one
+/// point. The end of the line is kept rather than a point on its middle. No point moves by more
+/// than `short`, so a row of close points does not shrink into one.
+fn near_joints(
     curves: &[Curve],
     points: &[BeamPoint],
-    ends: &mut [[BeamPointId; 2]],
-    near: f64,
-) -> Result<Option<(usize, f64)>, MeshError> {
+    stops: &[Vec<(f64, BeamPointId)>],
+    short: f64,
+) -> OnePoint {
     let place = |id: BeamPointId| points[id.0 as usize - 1].position.to_array();
-    let ids: BTreeSet<BeamPointId> = ends.iter().flatten().copied().collect();
-    let mut found: Option<(usize, f64)> = None;
-    for id in ids {
-        let p = place(id);
-        for i in 0..curves.len() {
-            // The ends can have changed for an earlier point.
-            let [a, b] = ends[i];
-            if a == id || b == id || curves[i].length < 10.0 * SHORTEST_BEAM {
-                continue;
+    let mut of: BTreeMap<BeamPointId, BeamPointId> = points.iter().map(|p| (p.id, p.id)).collect();
+    loop {
+        let mut changed = false;
+        for (c, own) in curves.iter().zip(stops) {
+            let ends = [own.first(), own.last()].map(|x| x.map(|x| x.1));
+            for w in own.windows(2) {
+                let (a, b) = (of[&w[0].1], of[&w[1].1]);
+                let far = norm(sub(place(a), place(b)));
+                if a == b || far >= short || c.length_of(w[0].0, w[1].0) > 2.0 * short {
+                    continue;
+                }
+                let is_end = |x: BeamPointId| ends.contains(&Some(x));
+                let mut order = [(a, b), (b, a)];
+                if is_end(b) && !is_end(a) {
+                    order.reverse();
+                }
+                // Points that near would make a beam that no frame takes.
+                let must = far < 2.0 * GAP_LIMIT_MIN;
+                let fits = |keep: BeamPointId, drop: BeamPointId| {
+                    (of.iter().filter(|(_, to)| **to == drop))
+                        .all(|(id, _)| norm(sub(place(*id), place(keep))) <= short)
+                };
+                let found = order.into_iter().find(|(keep, drop)| fits(*keep, *drop));
+                if let Some((keep, drop)) = found.or(must.then_some(order[0])) {
+                    for to in of.values_mut().filter(|to| **to == drop) {
+                        *to = keep;
+                    }
+                    changed = true;
+                }
             }
-            let (far, end) = [a, b]
-                .map(|e| (norm(sub(place(e), p)), e))
-                .into_iter()
-                .min_by(|x, y| x.0.total_cmp(&y.0))
-                .unwrap_or((f64::INFINITY, a));
-            if far > SHORTEST_BEAM || curves[i].touches(s, p, near)?.is_none() {
-                continue;
-            }
-            for e in ends.iter_mut().flatten().filter(|e| **e == id) {
-                *e = end;
-            }
-            let (count, by) = found.unwrap_or((0, 0.0));
-            found = Some((count + 1, by.max(far)));
+        }
+        if !changed {
             break;
         }
     }
-    Ok(found)
+    let moved = of.iter().filter(|(a, b)| a != b);
+    OnePoint {
+        count: moved.clone().count(),
+        largest: (moved.map(|(a, b)| norm(sub(place(*a), place(*b))))).fold(0.0, f64::max),
+        of,
+    }
 }
 
 /// Free ends of lines that are close to another line but do not touch it: how many, and the
@@ -496,7 +580,7 @@ fn nearly_touching(
     curves: &[(&Curve, f64)],
     own: &[BTreeSet<BeamPointId>],
     points: &[BeamPoint],
-    near: f64,
+    (near, short): (f64, f64),
     diagonal: f64,
 ) -> Result<Option<(usize, f64)>, MeshError> {
     let limit = NEARLY.min(NEARLY_SHARE * diagonal);
@@ -505,7 +589,7 @@ fn nearly_touching(
         for p in [curves[i].0.start, curves[i].0.end] {
             // Joined to something already.
             let at = |id: &BeamPointId| points[id.0 as usize - 1].position.to_array();
-            let here = |id: &&BeamPointId| norm(sub(at(id), p)) <= near.max(SHORTEST_BEAM);
+            let here = |id: &&BeamPointId| norm(sub(at(id), p)) <= near.max(short);
             let id = ids.iter().find(here);
             let joined = |o: &BTreeSet<BeamPointId>| id.is_some_and(|id| o.contains(id));
             if own.iter().filter(|o| joined(o)).count() > 1 {
@@ -590,13 +674,17 @@ fn drop_doubles(
     })
 }
 
-/// Whether a piece of a curve with the same ends as a piece of another lies on it.
+/// Whether a piece of a curve with the same ends as a piece of another lies on it. Two straight
+/// ones always do.
 fn lies_on(
     s: &mut Session,
     (curve, piece): (&Curve, &Piece),
     (other, there): (&Curve, &Piece),
     near: f64,
 ) -> Result<bool, MeshError> {
+    if curve.straight && other.straight {
+        return Ok(true);
+    }
     let t = [0.25, 0.5, 0.75].map(|x| piece.from + x * (piece.to - piece.from));
     for p in s.curve_points(curve.tag, &t)? {
         let on = other.touches(s, p, near)?;

@@ -703,7 +703,9 @@ lines do not change how a solid is read.
   the middle of another one is not joined. Where a line ends on the middle of another (measured to the
   curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
   that only cross are not joined, and of lines on each other one is kept; notes tell both.
-  An end nearer than 0.1 mm (`SHORTEST_BEAM`) to the end of the line it touches is joined to that end.
+  Joints on a line that are nearer to each other than 0.1 mm (`SHORTEST_BEAM`; 1/500 of the size in a small
+  frame) become one point, and shorter lines are left out; notes tell both. So `AddFrame` takes every
+  frame that is read.
   A note tells ends that miss a line by up to 1 mm.
 - *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
   radius away from the curve at most). `CadLines::deviation` has the measured distance. Where the
@@ -714,7 +716,9 @@ one) and beside every edge of its back. The triangles of the part's skin find th
 curved backs are then measured on the exact CAD surface. The result is one of:
 - *constant:* the thinnest places agree within 1 % (`SAME_THICKNESS`), and everything else is a wall or rib
   that stands behind, like the side walls of a box, or a chamfer, rounding or countersink of the back
-  along a hole or the border. In a wall no circle wider than 3 thicknesses fits (`NARROW`). Notes say how
+  along a hole or the border. In a wall no circle wider than 3 thicknesses fits (`NARROW`),
+  and it has two different faces as its sides, where the material really ends (a curved back is no side);
+  in doubt there is no number. A single round boss is therefore no wall. Notes say how
   much of the face that is and between which faces, as the shell leaves it out; not for a wall of which
   a side is picked too;
 - *varies* (smallest and largest value): a step, a pad, a boss, a pocket. It stays open and must be typed;

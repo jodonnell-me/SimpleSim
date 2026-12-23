@@ -405,11 +405,7 @@ Line(2) = {3,4};",
     );
     assert_eq!((l.beams.len(), l.points.len(), l.joined), (2, 3, 0));
     assert_eq!(l.notes.len(), 1);
-    assert!(
-        l.notes[0].contains("0.01 mm") || l.notes[0].contains("0.02 mm"),
-        "{:?}",
-        l.notes
-    );
+    assert!(l.notes[0].contains("up to 0.015 mm apart"), "{:?}", l.notes);
     assert!((total(&l) - 180.0).abs() < 1e-3);
     // 0.5 lower it is a joint of its own.
     let l = lines(
@@ -439,7 +435,11 @@ Line(4) = {7,8};",
     assert_eq!((l.beams.len(), l.joined), (4, 0));
     assert_eq!(l.notes.len(), 1);
     assert!(l.notes[0].starts_with("In 2 places a line ends close to another"));
-    assert!(l.notes[0].contains("0.300 mm"), "{:?}", l.notes);
+    assert!(
+        l.notes[0].contains("largest gap is 0.3 mm"),
+        "{:?}",
+        l.notes
+    );
 }
 
 #[test]
@@ -657,4 +657,164 @@ fn a_large_plate_with_tiny_roundings_is_read_in_seconds() {
     assert_eq!(p.faces.len(), 26);
     assert!(p.display.triangles.len() < 600_000);
     assert!(start.elapsed().as_secs() < 40);
+}
+
+/// Adds the lines to a project as the import window does, which checks them, and gives the frame.
+fn accepted(l: &CadLines, what: &str) -> BeamFrame {
+    let mut s = Session::new(Project::new("t"));
+    let step = StepFile::new("l.step", vec![1]);
+    let done = s.apply(l.add_frame("Frame", step, vec![]));
+    assert!(done.is_ok(), "{what}: {:?}, {:?}", done.err(), l.notes);
+    let f = s.project().frames[0].clone();
+    let m = mesh_frames(&[&f], &BTreeMap::new());
+    assert!(m.is_ok(), "{what}: {:?}", m.err());
+    f
+}
+
+#[test]
+fn short_lines_and_close_joints_leave_no_tiny_beams() {
+    if !gmsh() {
+        return;
+    }
+    // A stub on the end of a post.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,99.92};
+Point(4) = {0,0,100};
+Line(1) = {1,2};
+Line(2) = {3,4};",
+    );
+    assert_eq!((l.beams.len(), l.lines.len(), l.points.len()), (1, 1, 2));
+    assert!(
+        l.notes
+            .iter()
+            .any(|n| n.starts_with("1 line shorter than 0.1 mm"))
+    );
+    accepted(&l, "stub");
+    // Two stems 0.015 apart on the middle of a post.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,50};
+Point(4) = {80,0,50};
+Point(5) = {0,0,50.015};
+Point(6) = {-80,0,50.015};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Line(3) = {5,6};",
+    );
+    assert_eq!((l.beams.len(), l.points.len(), l.joined), (4, 5, 1));
+    assert!(
+        l.notes.iter().any(|n| n.contains("up to 0.015 mm apart")),
+        "{:?}",
+        l.notes
+    );
+    accepted(&l, "stems");
+    // Two bars 0.05 apart between the same two posts: the joints become one, and so do the bars.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {80,0,0};
+Point(4) = {80,0,100};
+Point(5) = {0,0,50};
+Point(6) = {80,0,50};
+Point(7) = {0,0,50.05};
+Point(8) = {80,0,50.05};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Line(3) = {5,6};
+Line(4) = {7,8};",
+    );
+    assert_eq!((l.beams.len(), l.points.len()), (5, 6));
+    assert!(
+        l.notes.iter().any(|n| n.contains("twice as stiff")),
+        "{:?}",
+        l.notes
+    );
+    accepted(&l, "bars");
+    // A line that ran through the point that moved stays joined there.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,100};
+Point(3) = {0,0,50};
+Point(4) = {80,0,50};
+Point(5) = {0,0,50.05};
+Point(6) = {-80,0,50.05};
+Point(7) = {0,-60,50.05};
+Point(8) = {0,60,50.05};
+Line(1) = {1,2};
+Line(2) = {3,4};
+Line(3) = {5,6};
+Line(4) = {7,8};",
+    );
+    assert_eq!((l.beams.len(), l.points.len()), (6, 7));
+    accepted(&l, "cross");
+    // A gap of 0.2 in a frame of 5.
+    let l = lines(
+        "Point(1) = {0,0,0};
+Point(2) = {0,0,5};
+Point(3) = {0.2,0,2};
+Point(4) = {3,0,2};
+Line(1) = {1,2};
+Line(2) = {3,4};",
+    );
+    assert!(
+        l.notes.iter().any(|n| n.contains("largest gap is 0.2 mm")),
+        "{:?}",
+        l.notes
+    );
+}
+
+#[test]
+fn a_project_takes_every_frame_that_is_read() {
+    if !gmsh() {
+        return;
+    }
+    // Lines and arcs between a few places that miss each other by a little, along the lines and
+    // across them. Always the same ones: a small random generator with a fixed start.
+    let mut state = 20_261_223_u64;
+    let mut next = |n: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963);
+        (state >> 33) as usize % n
+    };
+    let off = [0.0, 0.0, 0.0, 0.004, 0.011, 0.015, 0.05, 0.08, 0.12, 0.3];
+    let mut frames = 0;
+    for case in 0..150 {
+        // Large, usual, small and tiny frames.
+        let size = [2000.0, 100.0, 5.0, 0.4][case % 4];
+        let mut script = String::new();
+        for i in 0..3 + next(8) {
+            let mut place = |k: usize| {
+                let c: Vec<String> = (0..3)
+                    .map(|_| format!("{:.6}", size * next(3) as f64 / 2.0 + off[next(off.len())]))
+                    .collect();
+                format!("Point({}) = {{{}}};\n", 10 * i + k, c.join(","))
+            };
+            script += &place(1);
+            script += &place(2);
+            if next(5) == 0 {
+                let r = [0.01, 0.05, 0.5, size / 3.0][next(4)];
+                let turn = [0.3, 1.0, 2.0][next(3)];
+                script += &format!("Circle({}) = {{0,0,0, {r}, 0, {turn}*Pi}};\n", i + 1);
+            } else {
+                let (a, b) = (10 * i + 1, 10 * i + 2);
+                script += &format!("Line({}) = {{{a},{b}}};\n", i + 1);
+            }
+        }
+        // Two equal points make no line; Gmsh or the reader says so, and there is no frame.
+        let Ok(bytes) = cad_of_script(&script, "step") else {
+            continue;
+        };
+        let Ok(CadFile { lines: Some(l), .. }) = read_cad("l.step", &bytes) else {
+            continue;
+        };
+        let f = accepted(&l, &script);
+        assert!(!f.beams.is_empty());
+        frames += 1;
+    }
+    println!("{frames} frames");
+    assert!(frames > 100);
 }

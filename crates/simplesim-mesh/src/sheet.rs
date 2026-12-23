@@ -26,6 +26,12 @@
 //!   thinner, with a slanting back, and at most twice the thickness wide
 //!   ([`FaceThickness::thinner`]).
 //!
+//! On a curved sheet a straight way along the sheet leaves a wide thicker part through its own
+//! curved back after a short distance. That is not the side of a wall. So a side counts only where
+//! the way out is roughly square to it ([`SQUARE`]), and only when the material is really lower
+//! just beyond it, measured from the face again ([`Solid::ends_there`]). In doubt there is no side,
+//! and so no wall.
+//!
 //! Anything wider is a **thicker or thinner part** of the sheet: a pad, a boss, a pocket. Then the
 //! thickness is not constant, and the smallest and largest values are reported, never one number.
 //!
@@ -69,6 +75,12 @@ pub const NARROW: f64 = 3.0;
 const CHAMFER: f64 = 2.0;
 /// A back is parallel to the face when the cosine of the angle is above this (about 6°).
 const PARALLEL: f64 = 0.995;
+/// So many ways out are checked before a point has no side.
+const CHECKED: usize = 6;
+/// A way out of a wall goes through its side when the cosine between the way and the outward
+/// normal there is above this (53°). Where two ribs cross, the nearest places are the corners
+/// between them, at 45° to both sides, and the ways looked at are up to 7.5° off that.
+const SQUARE: f64 = 0.6;
 /// The most lines through the part for one question. A line takes one or two microseconds.
 const MOST_LINES: usize = 12_000_000;
 /// A rim is at least this many times as long as wide.
@@ -370,8 +382,10 @@ impl Seen {
     /// `None` when most of the face has nothing opposite.
     fn of(probes: &[Probe]) -> Option<Self> {
         let all: f64 = probes.iter().map(|p| p.weight).sum();
+        // Places that could not be worked out exactly say nothing about the thickness itself.
+        let exact = |p: &Probe| p.is_parallel() && p.exit.is_some_and(|e| e.slack == 0.0);
         let mut found: Vec<(f64, f64, bool)> = (probes.iter())
-            .filter_map(|p| Some((p.exit?.at, p.weight, p.is_parallel())))
+            .filter_map(|p| Some((p.exit?.at, p.weight, exact(p))))
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         let thickest = found.last()?.0;
@@ -409,6 +423,26 @@ impl Seen {
     fn same(&self, e: &Exit) -> bool {
         (e.at - self.sheet).abs() <= SAME_THICKNESS * self.sheet + e.slack
     }
+}
+
+/// The nearest side of the material behind a sheet, seen from a point in it.
+#[derive(Clone)]
+struct Side {
+    /// How far it is, or the most that was asked for.
+    far: f64,
+    /// The ways to the nearest places on the sides and how far those are, the nearest first.
+    near: Vec<(V, f64)>,
+    /// The two faces between which the material is the thinnest.
+    faces: [i32; 2],
+}
+
+/// What is above a point beyond the border of a face.
+enum Above {
+    /// Outside the solid.
+    Nothing,
+    /// A place on a face and the way into the solid there.
+    Face(V, V),
+    Unclear,
 }
 
 /// What picked faces have to do with each other.
@@ -663,12 +697,7 @@ impl Solid<'_> {
             let way = scale(n, -sign);
             // Only inside the outline: a line through the face there meets one of its triangles.
             let far = 2.0 * self.skin.slack + 1e-6 * self.diagonal;
-            let mut inside = false;
-            self.skin.meet(p, way, -far, far, |h| {
-                inside |= self.skin.triangles[h.triangle].face == face;
-                far
-            });
-            if inside {
+            if self.is_on(face, p, way, far) {
                 probes.push(Probe {
                     from: p,
                     way,
@@ -735,13 +764,33 @@ impl Solid<'_> {
         let ways: Vec<V> = directions_along(way, WAYS).collect();
         for i in 0..WAYS {
             self.lines += 1;
-            let hit = self.skin.way_out(p, ways[5 * i % WAYS], far);
-            far = hit.map_or(far, |h| h.at);
+            let along = ways[5 * i % WAYS];
+            let hit = self.skin.way_out(p, along, far);
+            far = hit.filter(|h| self.is_side(h, along)).map_or(far, |h| h.at);
             if far <= least {
-                break;
+                return far;
+            }
+        }
+        self.corner_between(p, way, far, most)
+    }
+
+    /// The corner between two ribs that cross can be between two of the ways looked at, and the
+    /// next ones pass it. So when a place seems wide, it is looked at in many more ways.
+    fn corner_between(&mut self, p: V, way: V, mut far: f64, most: f64) -> f64 {
+        if far > 0.8 * most {
+            self.lines += 4 * WAYS;
+            for along in directions_along(way, 4 * WAYS) {
+                let hit = self.skin.way_out(p, along, far);
+                far = hit.filter(|h| self.is_side(h, along)).map_or(far, |h| h.at);
             }
         }
         far
+    }
+
+    /// Whether a line leaves the material through a side of it, and not through a curved back that
+    /// it only grazes.
+    fn is_side(&self, h: &Hit, along: V) -> bool {
+        dot(self.skin.triangles[h.triangle].normal, along) > SQUARE
     }
 
     fn are_opposite(&self, a: &Hit, b: &Hit) -> bool {
@@ -749,30 +798,191 @@ impl Solid<'_> {
         dot(normal(a), normal(b)) < -0.5
     }
 
-    /// The same, with the two faces between which the material is the thinnest there.
-    fn sides(&mut self, p: V, way: V, most: f64) -> (f64, [i32; 2]) {
+    /// The same, with the way to that side and the two faces between which the material is the
+    /// thinnest there.
+    fn sides(&mut self, p: V, way: V, most: f64) -> Side {
         self.lines += WAYS;
-        let ways: Vec<Option<Hit>> = directions_along(way, WAYS)
-            .map(|along| self.skin.way_out(p, along, 3.0 * most))
+        let ways: Vec<(V, Option<Hit>)> = directions_along(way, WAYS)
+            .map(|along| (along, self.skin.way_out(p, along, 3.0 * most)))
             .collect();
-        let far = (ways.iter().flatten()).fold(most, |a, h| a.min(h.at));
+        let mut near: Vec<(V, f64)> = (ways.iter())
+            .filter_map(|(along, h)| Some((*along, h.filter(|h| self.is_side(h, *along))?.at)))
+            .filter(|x| x.1 < most)
+            .collect();
+        // Many more ways where the place seems wide: see `corner_between`.
+        if near.iter().all(|x| x.1 > 0.8 * most) {
+            self.lines += 4 * WAYS;
+            for along in directions_along(way, 4 * WAYS) {
+                let hit = self.skin.way_out(p, along, most);
+                if let Some(h) = hit.filter(|h| self.is_side(h, along)) {
+                    near.push((along, h.at));
+                }
+            }
+        }
+        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        near.truncate(CHECKED);
         let (one, other) = ways.split_at(WAYS / 2);
         // Two sides that look away from each other come first, so not the end of a rib.
         let across = (one.iter().zip(other))
-            .filter_map(|(a, b)| Some((a.as_ref()?, b.as_ref()?)))
+            .filter_map(|(a, b)| Some((a.1.as_ref()?, b.1.as_ref()?)))
             .map(|(a, b)| (a, b, !self.are_opposite(a, b)))
             .min_by(|x, y| (x.2.cmp(&y.2)).then((x.0.at + x.1.at).total_cmp(&(y.0.at + y.1.at))));
         let face = |h: &Hit| self.skin.triangles[h.triangle].face;
-        let sides = match across {
+        let faces = match across {
             Some((a, b, _)) => [face(a), face(b)],
-            None => [ways.iter().flatten().next().map_or(0, face); 2],
+            None => [ways.iter().find_map(|x| x.1.as_ref()).map_or(0, face); 2],
         };
-        (far, [sides[0].min(sides[1]), sides[0].max(sides[1])])
+        Side {
+            far: near.first().map_or(most, |x| x.1),
+            near,
+            faces: [faces[0].min(faces[1]), faces[0].max(faces[1])],
+        }
+    }
+
+    /// Checks the nearest sides of points in the material behind a sheet: just beyond a side, the
+    /// solid must be less deep, seen from the face, than the point is. Else the material goes on
+    /// there, and the next nearest one is tried (beside the corner of two ribs that cross, one way
+    /// out ends in the other rib). Without any the point has no side. `points`: the point, its depth and the way into the
+    /// solid.
+    fn ends_there(
+        &mut self,
+        s: &mut Session,
+        face: i32,
+        points: &[(V, f64, V)],
+        sides: &mut [Side],
+        most: f64,
+    ) -> Result<(), MeshError> {
+        let mut open: Vec<usize> = (0..points.len()).collect();
+        for turn in 0..CHECKED {
+            let mut places = Vec::new();
+            for i in &open {
+                match sides[*i].near.get(turn) {
+                    Some((along, far)) => {
+                        sides[*i].far = *far;
+                        places.push((*i, add(points[*i].0, scale(*along, far + 0.05 * most))));
+                    }
+                    None => sides[*i].far = most,
+                }
+            }
+            open = self.goes_on(s, face, points, &places)?;
+        }
+        for i in open {
+            sides[i].far = most;
+        }
+        Ok(())
+    }
+
+    /// Of points in the material behind a sheet, each with a place just beyond a side: those where
+    /// the material goes on there.
+    fn goes_on(
+        &mut self,
+        s: &mut Session,
+        face: i32,
+        points: &[(V, f64, V)],
+        places: &[(usize, V)],
+    ) -> Result<Vec<usize>, MeshError> {
+        let mut out = Vec::new();
+        if places.is_empty() {
+            return Ok(out);
+        }
+        let sign = self.sign(s, face)?;
+        for some in places.chunks(500) {
+            check_cancel(self.control)?;
+            // The kernel is asked only about points that are not beyond the border of the face.
+            let near: Vec<bool> = (some.iter())
+                .map(|(i, p)| self.is_on(face, *p, points[*i].2, 2.0 * points[*i].1))
+                .collect();
+            let there: Vec<V> = (some.iter().zip(&near))
+                .filter(|(_, near)| **near)
+                .map(|(x, _)| x.1)
+                .collect();
+            let on = s.closest_on_surface(face, &there)?;
+            let normals = normals_at(s, face, &on)?;
+            let mut found = on.into_iter().zip(normals);
+            let mut probes = Vec::new();
+            let mut of = Vec::new();
+            for ((i, beyond), near) in some.iter().zip(near) {
+                let (_, depth, way) = points[*i];
+                let far = 2.0 * self.skin.slack + 1e-6 * self.diagonal;
+                let own = if near { found.next() } else { None };
+                let own = own.and_then(|(p, n)| Some((p, scale(n?, -sign))));
+                let own = own.filter(|(p, way)| self.is_on(face, *p, *way, far));
+                let probe = if own.is_some() {
+                    own
+                } else {
+                    // Beyond the border of the face: from the face above there, if any.
+                    match self.above(*beyond, way, 2.0 * depth) {
+                        Above::Nothing => None,
+                        Above::Face(p, way) => Some((p, way)),
+                        Above::Unclear => {
+                            out.push(*i);
+                            None
+                        }
+                    }
+                };
+                if let Some((from, way)) = probe {
+                    of.push(*i);
+                    probes.push(Probe {
+                        from,
+                        way,
+                        weight: 0.0,
+                        bulge: 0.0,
+                        exit: None,
+                    });
+                }
+            }
+            self.leave(s, 0, &mut probes)?;
+            for (i, p) in of.iter().zip(&probes) {
+                // Nothing behind at all: the material goes on, or cannot be seen.
+                let ends = p.exit.is_some_and(|e| e.at + e.slack < points[*i].1);
+                if !ends {
+                    out.push(*i);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether a point is inside the outline of a face: a line through the face there meets one
+    /// of its triangles.
+    fn is_on(&self, face: i32, p: V, way: V, far: f64) -> bool {
+        let mut inside = false;
+        self.skin.meet(p, way, -far, far, |h| {
+            inside |= self.skin.triangles[h.triangle].face == face;
+            far
+        });
+        inside
+    }
+
+    /// What is above a point beyond the border of a face, against the way `way` into the solid.
+    fn above(&mut self, p: V, way: V, most: f64) -> Above {
+        self.lines += 2;
+        let up = scale(way, -1.0);
+        // From outside the solid the first thing met is where the line comes in.
+        let Some(h) = self.skin.first(p, up, most) else {
+            return Above::Nothing;
+        };
+        if !h.out {
+            return Above::Nothing;
+        }
+        let t = &self.skin.triangles[h.triangle];
+        if dot(t.normal, up) < SQUARE {
+            return Above::Unclear;
+        }
+        Above::Face(add(p, scale(up, h.at)), scale(t.normal, -1.0))
     }
 
     /// Moves a point in the material behind a sheet to where the sides are the farthest, along the
-    /// sheet; at most `most`.
-    fn widest_near(&mut self, mut p: V, way: V, most: f64) -> (V, f64) {
+    /// sheet; at most `most`. The point stays at the same depth below the face, so it goes along
+    /// with a curved sheet.
+    fn widest_near(
+        &mut self,
+        s: &mut Session,
+        face: i32,
+        (mut p, mut way, depth): (V, V, f64),
+        most: f64,
+    ) -> Result<(V, V, f64), MeshError> {
+        let flat = !(self.skin.triangles.iter()).any(|t| t.face == face && t.slack > 0.0);
         let mut far = self.side_distance(p, way, most, 0.0);
         let mut step = 0.5 * far.max(0.02 * most);
         for _ in 0..60 {
@@ -786,15 +996,66 @@ impl Solid<'_> {
                     continue;
                 }
                 let q = add(p, scale(along, step));
-                let there = self.side_distance(q, way, most, far);
+                if self.side_distance(q, way, most, far) <= far * (1.0 + 1e-6) {
+                    continue;
+                }
+                let Some((q, into)) = self.below(s, (face, flat), q, way, depth)? else {
+                    continue;
+                };
+                let there = self.side_distance(q, into, most, far);
                 if there > far * (1.0 + 1e-6) {
-                    (p, far, moved) = (q, there, true);
+                    (p, way, far, moved) = (q, into, there, true);
                     break;
                 }
             }
             step *= if moved { 1.2 } else { 0.5 };
         }
-        (p, far)
+        Ok((p, way, far))
+    }
+
+    /// The point at this depth below the place of a face that is the nearest to `p`, and the way
+    /// into the solid there; `None` where that point is not in the solid. Beyond the border of the
+    /// face it is below the next face, so that a thicker part that goes on there is seen whole.
+    fn below(
+        &mut self,
+        s: &mut Session,
+        (face, flat): (i32, bool),
+        p: V,
+        way: V,
+        depth: f64,
+    ) -> Result<Option<(V, V)>, MeshError> {
+        if !self.is_on(face, p, way, 2.0 * depth) {
+            let Above::Face(on, way) = self.above(p, way, 2.0 * depth) else {
+                return Ok(None);
+            };
+            self.lines += 1;
+            let start = add(on, scale(way, 1e-6 * depth));
+            let more = self.skin.way_out(start, way, depth);
+            return Ok((more.is_none()).then(|| (add(on, scale(way, depth)), way)));
+        }
+        if flat {
+            return Ok(Some((p, way)));
+        }
+        let on = s.closest_on_surface(face, &[p])?;
+        let normal = normals_at(s, face, &on)?.into_iter().next().flatten();
+        let (Some(on), Some(n)) = (on.first(), normal) else {
+            return Ok(None);
+        };
+        let way = scale(n, -self.sign(s, face)?);
+        let far = 2.0 * self.skin.slack + 1e-6 * self.diagonal;
+        if !self.is_on(face, *on, way, far) {
+            return Ok(None);
+        }
+        let mut probe = [Probe {
+            from: *on,
+            way,
+            weight: 0.0,
+            bulge: 0.0,
+            exit: None,
+        }];
+        self.leave(s, face, &mut probe)?;
+        let deep = probe[0].exit.is_some_and(|e| e.at - e.slack > depth);
+        Ok(deep.then(|| (add(*on, scale(way, depth)), way)))
     }
 
     /// Whether a point with nothing behind the sheet is in a gap between two walls that is
@@ -878,7 +1139,7 @@ impl Solid<'_> {
         let mut clear: Vec<&Probe> = Vec::new();
         // Places with more behind them, with a point just behind the sheet, how far the side is
         // from it, and the sides.
-        let mut deeper: Vec<(&Probe, V, f64, [i32; 2])> = Vec::new();
+        let mut deep: Vec<(&Probe, V, f64)> = Vec::new();
         let mut uneven = false;
         let mut thinner = 0.0;
         let mut chamfered = false;
@@ -904,9 +1165,42 @@ impl Solid<'_> {
             }
             let depth = sheet + (0.5 * more).min(0.5 * sheet);
             let q = add(p.from, scale(p.way, depth));
-            let (far, sides) = self.sides(q, p.way, 1.01 * wide);
-            deeper.push((p, q, far, sides));
+            deep.push((p, q, depth));
         }
+        let mut sides: Vec<Side> = Vec::with_capacity(deep.len());
+        for (n, (p, q, _)) in deep.iter().enumerate() {
+            if n % 500 == 0 && !self.may_go_on(0)? {
+                return Ok(nothing(SheetThickness::Unknown));
+            }
+            sides.push(self.sides(*q, p.way, 1.01 * wide));
+        }
+        let points: Vec<(V, f64, V)> = deep.iter().map(|(p, q, d)| (*q, *d, p.way)).collect();
+        self.ends_there(s, face, &points, &mut sides, 1.01 * wide)?;
+        // A wall is between two faces. Places where both are the same are the round end of a
+        // wall, when that face is next to a side of one; else they are no wall.
+        let next_to =
+            |f: i32, g: i32| (self.at_curve.values()).any(|on| on.contains(&f) && on.contains(&g));
+        let mut pairs: BTreeSet<[i32; 2]> = BTreeSet::new();
+        pairs.extend(sides.iter().map(|x| x.faces).filter(|f| f[0] != f[1]));
+        let singles: BTreeSet<i32> = (sides.iter())
+            .filter(|x| x.faces[0] == x.faces[1])
+            .map(|x| x.faces[0])
+            .collect();
+        let ends: BTreeMap<i32, [i32; 2]> = (singles.into_iter())
+            .filter_map(|f| {
+                let wall = |w: &&[i32; 2]| !w.contains(&f) && w.iter().all(|g| next_to(f, *g));
+                Some((f, *pairs.iter().find(wall)?))
+            })
+            .collect();
+        for x in sides.iter_mut().filter(|x| x.faces[0] == x.faces[1]) {
+            match ends.get(&x.faces[0]) {
+                Some(wall) => x.faces = *wall,
+                None => x.far = 1.01 * wide,
+            }
+        }
+        let deeper: Vec<(&Probe, V, f64, [i32; 2])> = (deep.into_iter().zip(&sides))
+            .map(|((p, q, _), side)| (p, q, side.far, side.faces))
+            .collect();
 
         // The widest circles that fit into the material behind. Where one is wider than a wall,
         // the sheet is thicker.
@@ -927,7 +1221,9 @@ impl Solid<'_> {
                 let taken = |r: &(V, V, f64)| norm(sub(r.0, *q)) < 0.5 * wide;
                 let small =
                     p.weight == 0.0 && !dense.iter().any(|d| norm(sub(*d, p.from)) < 1.5 * apart);
-                if (far + apart >= wide || small) && !seeds.iter().any(taken) {
+                // At the border of the face the material can go on behind the next one.
+                let at_border = self.skin.border_distance(face, p.from) < apart;
+                if (far + apart >= wide || small || at_border) && !seeds.iter().any(taken) {
                     seeds.push((*q, p.way, norm(sub(*q, p.from))));
                 }
             }
@@ -935,10 +1231,16 @@ impl Solid<'_> {
                 if !self.may_go_on(0)? {
                     return Ok(nothing(SheetThickness::Unknown));
                 }
-                let (middle, far) = self.widest_near(q, way, 1.01 * wide);
+                let (middle, way, far) = self.widest_near(s, face, (q, way, depth), 1.01 * wide)?;
                 if far >= wide {
                     let more = self.skin.way_out(middle, way, f64::INFINITY);
-                    thicker.push(more.map_or(seen.thickest, |h| h.at + depth));
+                    // The exact value from the points around, when they are as thick.
+                    let around = (deeper.iter())
+                        .filter(|(_, p, ..)| norm(sub(*p, q)) < 2.0 * wide)
+                        .filter_map(|(p, ..)| Some(p.exit?.at))
+                        .fold(sheet, f64::max);
+                    let here = more.map_or(seen.thickest, |h| h.at + depth);
+                    thicker.push(around.max(here - 2.0 * self.skin.slack));
                     break;
                 }
             }

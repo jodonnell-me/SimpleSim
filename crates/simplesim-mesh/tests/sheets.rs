@@ -377,6 +377,17 @@ fn a_waffle_of_ribs_and_countersunk_holes_have_a_thickness() {
     assert!((m.constant().unwrap() - 2.0).abs() < 1e-9);
     assert!((m.covered - 0.36).abs() < 0.01, "{}", m.covered);
 
+    // The same nearer together, 45 % covered, at other places.
+    let mut ribs = Vec::new();
+    for i in 0..9 {
+        let at = 5.0 + 16.0 * f64::from(i);
+        ribs.push([at, 0.0, -8.0, 4.0, 144.0, 8.0]);
+        ribs.push([0.0, at, -8.0, 144.0, 4.0, 8.0]);
+    }
+    let p = many("0,0,0, 144,144,2", &ribs, false);
+    let m = thickness(&p, flat(&p, UP, 2.0)[0]);
+    assert!((m.constant().unwrap() - 2.0).abs() < 1e-9);
+
     // Four holes of 4 with a countersink of 90° up to 7.4 on the back: 1.7 deep.
     let mut script = "Box(1) = {0,0,0, 80,60,2};\n".to_string();
     for (i, (x, y)) in [(15, 15), (65, 15), (15, 45), (65, 45)].iter().enumerate() {

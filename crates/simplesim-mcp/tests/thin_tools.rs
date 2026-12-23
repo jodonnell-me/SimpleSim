@@ -399,3 +399,102 @@ fn refusals_come_through_whole() {
     );
     refused(&mut s, "make_shell", json!({"faces": [1]}), "thin");
 }
+
+/// Two strips of 3 mm that overlap, with a hole of 9 mm in the middle of the overlap, as one
+/// file with two surfaces.
+const LAP: &str = "Rectangle(1) = {-80, -20, 0, 100, 40};
+Disk(101) = {0, 0, 0, 4.5};
+BooleanDifference{ Surface{1}; Delete; }{ Surface{101}; Delete; }
+Rectangle(2) = {-20, -20, 3, 100, 40};
+Disk(102) = {0, 0, 3, 4.5};
+BooleanDifference{ Surface{2}; Delete; }{ Surface{102}; Delete; }";
+
+#[test]
+fn a_bolt_and_a_pin_go_through_holes_in_sheets() {
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("lap.step");
+    std::fs::write(
+        &step,
+        simplesim_mesh::testing::cad_of_script(LAP, "step").unwrap(),
+    )
+    .unwrap();
+    let at = |z: i32| json!({"part": "lap", "circle_at": {"x": 0, "y": 0, "z": z, "unit": "mm"}});
+    for connector in [
+        json!({"kind": "bolt", "head": at(3), "nut": at(0), "strength": "8.8"}),
+        json!({"kind": "pin", "holes": [at(3), at(0)], "library": "Steel, AISI 1020 hot rolled", "hold_sliding": true}),
+    ] {
+        let mut s = Server::new();
+        ok(&mut s, "import_cad", json!({"path": step}));
+        ok(
+            &mut s,
+            "set_shell",
+            json!({"thickness": {"value": 3, "unit": "mm"}}),
+        );
+        // The bolt or pin alone holds the two strips.
+        let joints = ok(&mut s, "list_joints", json!({}));
+        for joint in joints["data"]["joints"].as_array().unwrap() {
+            ok(
+                &mut s,
+                "switch_joint",
+                json!({"joint": joint["id"], "on": false}),
+            );
+        }
+        let info = ok(&mut s, "project_info", json!({}));
+        let (held, pushed) = (edge_at(&info, -80.0), edge_at(&info, 80.0));
+        steel_without_poisson(&mut s);
+        ok(
+            &mut s,
+            "add_fixture",
+            json!({"kind": "fixed", "edges": [held]}),
+        );
+        ok(
+            &mut s,
+            "add_load",
+            json!({"kind": "force", "edges": [pushed], "force": {"x": 1000, "unit": "N"}}),
+        );
+        // Stops the turn about the bolt or pin and takes nothing.
+        ok(
+            &mut s,
+            "add_fixture",
+            json!({"kind": "displacement", "edges": [pushed], "y": {"value": 0, "unit": "mm"}}),
+        );
+        ok(&mut s, "add_connector", connector.clone());
+        let run = ok(&mut s, "run_study", json!({}));
+        // Statics: all of the 1000 N go across the bolt or pin.
+        let found = &run["data"]["assembly"]["connectors"][0];
+        close(&found["shear"]["value"], 1000.0, 0.005, "shear");
+    }
+}
+
+#[test]
+fn a_connector_that_cannot_go_on_a_sheet_is_refused_with_the_reason() {
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("lap.step");
+    std::fs::write(
+        &step,
+        simplesim_mesh::testing::cad_of_script(LAP, "step").unwrap(),
+    )
+    .unwrap();
+    let mut s = Server::new();
+    ok(&mut s, "import_cad", json!({"path": step}));
+    let at = |z: i32| json!({"part": "lap", "circle_at": {"x": 0, "y": 0, "z": z, "unit": "mm"}});
+    refused(
+        &mut s,
+        "add_connector",
+        json!({"kind": "rigid_link", "a": at(0), "b": at(3)}),
+        "faces",
+    );
+    let face = |n: u32| json!({"part": "lap", "faces": [n]});
+    refused(
+        &mut s,
+        "add_connector",
+        json!({"kind": "bolt", "head": at(3), "thread": face(1), "size": "M8", "strength": "8.8"}),
+        "a part calculated as a shell has no wall for a thread",
+    );
+}

@@ -336,7 +336,14 @@ fn pin(project: &Project, args: &Value, extra: &mut Vec<Command>) -> Result<Conn
     let holes = (need(args, "holes")?.as_array())
         .ok_or("\"holes\" must be a list, one entry per part.")?
         .iter()
-        .map(|h| faces_pick(project, h, "holes"))
+        .map(|h| {
+            // A hole in a sheet has no wall: it is given by its round edge.
+            if present(h, "edge").is_some() || present(h, "circle_at").is_some() {
+                round_pick(project, h, "holes")
+            } else {
+                faces_pick(project, h, "holes")
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let material = material_pick(project, args)?.map(|(add, id)| {
         extra.extend(add);
@@ -920,14 +927,14 @@ fn connector_properties() -> Value {
     json!({
         "name": {"type": "string"},
         "kind": {"type": "string", "enum": ["rigid_link", "spring", "pin", "bolt"]},
-        "a": pick_schema("Rigid link and spring: one end"),
+        "a": pick_schema("Rigid link and spring: one end (faces, also on a shell)"),
         "b": pick_schema("Rigid link: the other end. Spring: the other end, left out for the ground"),
         "stiffness": {"type": "object", "description": "Spring: {\"value\", \"unit\"} in N/mm, N/m or lbf/in along its line."},
         "sideways_stiffness": {"type": "object"},
         "turning_stiffness": {"type": "object", "description": "N*mm/rad, N*m/rad or lbf*in/rad."},
         "start_force": {"type": "object", "description": "Force in the spring before any load."},
         "direction": {"type": "object", "description": "Spring line {x, y, z}; needed for a spring to the ground (it points from the part to the ground)."},
-        "holes": {"type": "array", "items": {"type": "object"}, "description": "Pin: the round hole faces, one {part, faces} per part, at least two."},
+        "holes": {"type": "array", "items": {"type": "object"}, "description": "Pin: the holes, at least two: the round faces {part, faces} of a solid, or in a part calculated as a shell the round edge {part, edge} or {part, circle_at}."},
         "diameter": {"type": "object", "description": "Pin: diameter; the smallest hole's when left out."},
         "library": {"type": "string", "description": "Pin: its material (or material_id or custom)."},
         "material_id": {"type": "integer"},

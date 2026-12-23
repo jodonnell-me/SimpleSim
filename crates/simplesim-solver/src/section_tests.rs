@@ -14,7 +14,7 @@
 
 use crate::beam::{Forces, Material};
 use crate::section_solution::{Cells, Solution};
-use crate::section_values::{CORNER_SHARE, SectionError, SectionValues, Stress};
+use crate::section_values::{CORNER_SHARE, SectionValues, Stress, inside_corner_factor};
 use simplesim_core::cross_section::SectionShape::{self, *};
 use std::f64::consts::PI;
 
@@ -1035,22 +1035,6 @@ fn how_much_held_warping_would_change() {
             assert_eq!([shares[0].1, shares[2].1, shares[3].1], [27.0, 77.0, 92.0]);
         }
     }
-    // The stress left out at a held end: σ = E ω θ'' with θ'' = T/(G J λ) tanh(L/λ) there, and
-    // ω = (h/2)(b − e) at the tips by the thin-wall formula (e from the middle of the web).
-    let v = values(channel(100.0, 50.0, 6.0, 8.5), 0.3);
-    let (force, length, lambda) = (500.0, 700.0, v.warping_length(&steel));
-    let o = channel(100.0, 50.0, 6.0, 8.5).outline(3).outer;
-    let back = -o.iter().fold(0.0_f64, |m, p| m.min(p[1]));
-    let e = -v.shear_centre[1] - (back - 3.0);
-    let warping = 45.75 * (47.0 - e);
-    let torque = force * -v.shear_centre[1];
-    let bend =
-        torque / (steel.shear_modulus * v.torsion_constant * lambda) * (length / lambda).tanh();
-    let held = 210_000.0 * warping * bend;
-    let bending = force * length * 50.0 / v.second_moment_z;
-    println!("  channel, 500 N at 700 mm: bending {bending:.1} MPa, held warping {held:.1} MPa");
-    assert!((bending - 8.5).abs() < 0.5 && (held - 10.0).abs() < 1.0);
-
     // Thin-wall theory for a channel: C_w = t_f b³ h²/12 (3 b t_f + 2 h t_w)/(6 b t_f + h t_w)
     // (tables of thin-walled sections — to be checked), only as a rough second opinion.
     let v = values(channel(200.0, 75.0, 2.0, 2.0), 0.3);
@@ -1072,24 +1056,325 @@ fn unusable_sections_are_refused() {
             "Poisson's ratio of the beam's material must be above -1 and at most 0.5."
         );
     }
-    // Sizes far apart either work or are refused; they never give a wrong number quietly.
-    for wall in [1e-1, 1e-2, 1e-3, 1e-5] {
-        let shape = channel(1000.0, 400.0, wall, wall);
-        match SectionValues::new(&shape, 0.3) {
-            Ok(v) => {
-                let (e, j) = channel_thin(1000.0, 400.0, wall, wall);
-                near(
-                    &format!("walls of {wall} on 1000: J"),
-                    v.torsion_constant,
-                    j,
-                    1e-2,
-                );
-                near("shear centre", v.shear_centre[1], e, 1e-2);
-            }
-            Err(e) => {
-                println!("walls of {wall} on 1000: {e}");
-                assert_eq!(e, SectionError::Unsolvable);
-            }
+    // Walls, steps and gaps too small for the size, which gave wrong numbers without a word
+    // before: a tube, and steps of a millionth of a millimetre beside walls of many.
+    for (shape, words) in [
+        (tube(1000.0, 1000.0, 0.001), "too thin for the size"),
+        (channel(1000.0, 400.0, 1e-3, 1e-3), "too thin for the size"),
+        (
+            t_section(100.0, 60.000002, 60.0, 10.0),
+            "too thin for the size",
+        ),
+        (
+            t_section(100.0, 60.000005, 60.0, 10.0),
+            "too thin for the size",
+        ),
+        (
+            i_section(100.0, 60.000001, 60.0, 8.0),
+            "too thin for the size",
+        ),
+        (
+            t_section(100.0, 60.1, 60.0, 10.0),
+            "a step or gap is far smaller",
+        ),
+        (tube(40.0, 40.0, 19.95), "a step or gap is far smaller"),
+        (angle(1000.0, 1000.0, 999.0), "a step or gap is far smaller"),
+    ] {
+        let error = error(shape, 0.3);
+        println!("{shape:?}: {error}");
+        assert!(error.contains(words), "{shape:?}: {error}");
+    }
+}
+
+/// The largest and the smallest sizes that are let through, with thin walls against the
+/// middle-line formulas and small steps against the section without the step.
+#[test]
+fn sizes_at_the_limits_give_right_values() {
+    for wall in [1.0, 0.3, 0.12] {
+        thin_channel(1000.0, 400.0, wall, 5e-3);
+        thin_tube(1000.0, wall, 5e-3);
+    }
+    // Steps of 1/50 of the wall. The bending stress is that of the section without them, and
+    // so is the shear stress away from the corner.
+    let plain = values(rectangle(100.0, 60.0), 0.3);
+    let v = values(t_section(100.0, 60.4, 60.0, 10.0), 0.3);
+    near(
+        "T with a tiny step: J",
+        v.torsion_constant,
+        plain.torsion_constant,
+        1e-2,
+    );
+    let bend = Forces {
+        moment_z: 1e7,
+        ..NONE
+    };
+    let (a, b) = (v.highest_von_mises(&bend), plain.highest_von_mises(&bend));
+    near("its bending stress", a.von_mises(), b.von_mises(), 1e-2);
+    let turn = Forces {
+        torque: 1e6,
+        ..NONE
+    };
+    let (a, b) = (v.highest_shear(&turn), plain.highest_shear(&turn));
+    println!(
+        "its highest shear stress: {:.2} times the plain one",
+        a.shear_size() / b.shear_size()
+    );
+    assert!(a.shear_size() < 3.0 * b.shear_size());
+    for shape in [
+        t_section(100.0, 60.4, 60.0, 10.0),
+        i_section(100.0, 60.4, 60.0, 8.0),
+        tube(40.0, 40.0, 19.7),
+        tube(1000.0, 1000.0, 0.12),
+        angle(1000.0, 1000.0, 980.0),
+        channel(1000.0, 1000.0, 950.0, 0.5),
+        t_section(1000.0, 5.0, 4.0, 0.2),
+    ] {
+        let start = std::time::Instant::now();
+        let v = SectionValues::new(&shape, 0.3);
+        println!("{:.0?} for {shape:?}: {:?}", start.elapsed(), v.err());
+    }
+}
+
+/// Shear flexibility (ν hardly counts here) and C_w of thin channels by integrals along the
+/// middle lines, with x = h/b and I per unit of wall t:
+/// * V_y: the flow in a flange grows evenly to q_f = V b t (h/2)/I, and in the web like
+///   q_f + V t (h²/4 − y²)/2I, so f_yy = (2 q_f² b/3 + ∫ q_w² dy)/(t V²);
+/// * C_w: ω = (h/2)(b − e − s) along a flange and e y in the web, e from the web.
+fn thin_channel(height: f64, width: f64, t: f64, limit: f64) {
+    let v = values(channel(height, width, t, t), 0.3);
+    let (h, b) = (height - t, width - t / 2.0);
+    let i = t * h.powi(3) / 12.0 + t * b * h * h / 2.0;
+    let (q, k) = (b * t * h / (2.0 * i), t / (2.0 * i));
+    // ∫ (q + k (h²/4 − y²))² dy over the web.
+    let web = q * q * h + 2.0 * q * k * h.powi(3) / 6.0 + k * k * h.powi(5) / 30.0;
+    let f_yy = (2.0 * q * q * b / 3.0 + web) / t;
+    let e = b * b * h * h * t / (4.0 * i);
+    let flange = h * h / 4.0 * ((b - e).powi(3) + e.powi(3)) / 3.0;
+    let c_w = t * (2.0 * flange + e * e * h.powi(3) / 12.0);
+    let (centre, j) = channel_thin(height, width, t, t);
+    println!("channel {height} × {width}, walls of {t}:");
+    near("J", v.torsion_constant, j, limit);
+    near("shear centre", v.shear_centre[1], centre, limit);
+    near("shear along the web", v.shear_flexibility[0], f_yy, limit);
+    near("C_w", v.warping_constant, c_w, limit);
+    near(
+        "largest warping",
+        v.largest_warping,
+        h / 2.0 * (b - e).max(e),
+        limit,
+    );
+    assert!(v.shear_flexibility[1].abs() < limit * v.shear_flexibility[0]);
+}
+
+/// The same for a square tube: each half of it carries V/2 like a channel cut at the middle
+/// of the flanges, and A f = 12/5 for thin walls (I = 2 t h³/3, flow q = V t (h/2) s/I in half a
+/// flange, then the parabola of the web on top of it; added up in small steps below).
+fn thin_tube(size: f64, t: f64, limit: f64) {
+    let v = values(tube(size, size, t), 0.3);
+    let h = size - t;
+    let i = 2.0 * t * h.powi(3) / 3.0;
+    // A quarter: half a flange from its middle, then half a web to the axis.
+    let n = 2000;
+    let step = h / 2.0 / f64::from(n);
+    let quarter: f64 = (0..n)
+        .map(|k| {
+            let s = (f64::from(k) + 0.5) * step;
+            let flange = t * h / 2.0 * s / i;
+            let y = h / 2.0 - s;
+            let web = t * (h * h / 4.0 + (h * h / 4.0 - y * y) / 2.0) / i;
+            (flange * flange + web * web) / t * step
+        })
+        .sum();
+    println!("square tube {size}, walls of {t}:");
+    near(
+        "the sums against 12/5",
+        4.0 * quarter * 4.0 * h * t,
+        2.4,
+        1e-6,
+    );
+    near(
+        "shear along y",
+        v.shear_flexibility[0],
+        4.0 * quarter,
+        limit,
+    );
+    near(
+        "shear along z",
+        v.shear_flexibility[2],
+        4.0 * quarter,
+        limit,
+    );
+    near("J (Bredt)", v.torsion_constant, t * h.powi(3), limit);
+    assert!(v.shear_flexibility[1].abs() < 1e-4 * v.shear_flexibility[0]);
+    assert!(v.warping_constant < 1e-4 * t * h.powi(5));
+}
+
+/// Round-off must not choose a direction.
+#[test]
+fn sections_without_a_strong_direction() {
+    for shape in [
+        tube(25.0, 25.0, 1.5),
+        tube(40.0, 40.0, 4.0),
+        tube(33.3, 33.3, 0.7),
+        rectangle(17.3, 17.3),
+        RoundBar { diameter: 9.0 },
+    ] {
+        let p = values(shape, 0.3).principal();
+        assert_eq!(p.angle, 0.0, "{shape:?}");
+        assert_eq!(p.largest, p.smallest);
+    }
+    // But an even angle has one, at 45° from the legs, and an almost square bar too.
+    let p = values(angle(50.0, 50.0, 5.0), 0.3).principal();
+    near("even angle", p.angle.to_degrees(), -45.0, 1e-9);
+    assert_eq!(
+        values(rectangle(17.300_1, 17.3), 0.3).principal().angle,
+        0.0
+    );
+    let p = values(rectangle(17.3, 17.300_1), 0.3).principal();
+    assert!(p.largest > p.smallest && (p.angle.abs() - PI / 2.0).abs() < 1e-6);
+}
+
+/// The estimate for held warping. The reference stresses are those of three-dimensional solid
+/// models (module notes of `section_values`), for a torque of 1 N·mm.
+#[test]
+fn held_warping_stress() {
+    let steel = Material::isotropic(210_000.0, 0.3).unwrap();
+    println!("largest warping, σ_w for 1 N·mm, against the shear stress, solid model against it");
+    // Shape, length, then the solid model: its J, C_w and largest ω (from a solution of the
+    // plane problem of its own), and its highest stress at half a wall thickness.
+    for (shape, length, j, c_w, warping, solid) in [
+        (
+            rectangle(60.0, 5.0),
+            400.0,
+            2368.7,
+            1.8175e5,
+            68.99,
+            4.4462e-3,
+        ),
+        (
+            angle(60.0, 40.0, 5.0),
+            400.0,
+            3874.1,
+            8.2373e5,
+            136.93,
+            3.3257e-3,
+        ),
+        (
+            t_section(80.0, 60.0, 6.0, 10.0),
+            400.0,
+            23752.0,
+            3.8041e6,
+            215.00,
+            7.5995e-4,
+        ),
+        (
+            channel(100.0, 50.0, 6.0, 8.5),
+            700.0,
+            24953.0,
+            4.9665e8,
+            1544.98,
+            7.5958e-4,
+        ),
+        (
+            i_section(100.0, 60.0, 5.0, 8.0),
+            1500.0,
+            23117.0,
+            6.0764e8,
+            1479.78,
+            6.8265e-4,
+        ),
+    ] {
+        let v = values(shape, 0.3);
+        near("J", v.torsion_constant, j, 2e-3);
+        near("C_w", v.warping_constant, c_w, 1e-3);
+        near("largest warping", v.largest_warping, warping, 1e-3);
+        let held = v.held_warping_stress(1.0, &steel, Some(length));
+        let shear = v
+            .highest_shear(&Forces {
+                torque: 1.0,
+                ..NONE
+            })
+            .shear_size();
+        println!(
+            "  {}: {:.1} mm², {held:.4e} MPa, {:.2} times, {:.2}",
+            shape.label(),
+            v.largest_warping,
+            held / shear,
+            solid / held
+        );
+        assert!(solid / held > 0.6 && solid / held < 1.08);
+        // Length and sign.
+        let without = v.held_warping_stress(-1.0, &steel, None);
+        assert!(without >= held && held > 0.98 * without);
+        let short = v.held_warping_stress(1.0, &steel, Some(1.0));
+        near(
+            "very short: E ω T/(E C_w) L",
+            short,
+            v.largest_warping / v.warping_constant,
+            1e-2,
+        );
+        assert_eq!(v.held_warping_stress(0.0, &steel, None), 0.0);
+
+        // The ceiling: with no other stress it is σ_w itself, where ω is largest.
+        let top = v.highest_with_held_warping(&NONE, held);
+        near("ceiling, warping alone", top.von_mises(), held, 1e-12);
+        for f in mixes(&v, 20) {
+            let ceiling = v.highest_with_held_warping(&f, held).von_mises();
+            let (s, t) = (v.highest_von_mises(&f), v.highest_shear(&f).shear_size());
+            let bending = (v.stresses(&f).iter()).fold(0.0_f64, |m, s| m.max(s.along.abs()));
+            assert!(ceiling >= s.von_mises() && ceiling >= held * (1.0 - 1e-12));
+            assert!(ceiling <= (bending + held).hypot(3.0_f64.sqrt() * t) * (1.0 + 1e-12));
+            assert_eq!(v.highest_with_held_warping(&f, 0.0), s);
         }
+    }
+    // The example of the module notes: 500 N along the web, through the centre of the area.
+    let v = values(channel(100.0, 50.0, 6.0, 8.5), 0.3);
+    let f = Forces {
+        shear_y: 500.0,
+        moment_z: 500.0 * 700.0,
+        ..NONE
+    };
+    let held = v.held_warping_stress(v.torque_at_shear_centre(&f), &steel, Some(700.0));
+    let bending = 500.0 * 700.0 * 50.0 / v.second_moment_z;
+    near("held warping of the channel (MPa)", held, 11.45, 1e-3);
+    near("its bending stress (MPa)", bending, 8.45, 1e-3);
+    let ceiling = v.highest_with_held_warping(&f, held);
+    println!(
+        "  ceiling {:.1} MPa at {:?}",
+        ceiling.von_mises(),
+        ceiling.at
+    );
+    // Below the sum: at the tips of the flanges σ is largest on the outside face, σ_w on the
+    // inside one.
+    assert!(ceiling.von_mises() > 0.9 * (held + bending));
+    assert!(ceiling.von_mises() < held + bending);
+    let round = values(
+        RoundTube {
+            diameter: 40.0,
+            wall: 3.0,
+        },
+        0.3,
+    );
+    assert_eq!(round.held_warping_stress(1e6, &steel, None), 0.0);
+    assert_eq!(round.largest_warping, 0.0);
+}
+
+/// Highest shear stress at a rounded inside corner against the one we report, by
+/// rounding/wall: the largest of all shapes and forces compared (see the function).
+#[test]
+fn inside_corner_factor_is_above_every_comparison() {
+    for (share, highest) in [
+        (0.05, 3.02),
+        (0.1, 2.39),
+        (0.25, 1.77),
+        (0.5, 1.52),
+        (1.0, 1.55),
+    ] {
+        let factor = inside_corner_factor(share * 6.0, 6.0).unwrap();
+        println!("rounding/wall {share}: {factor:.2}, compared {highest}");
+        assert!(factor >= highest && factor < 1.1 * highest);
+    }
+    for bad in [0.0, 0.04, 1.01, -1.0, f64::NAN] {
+        assert_eq!(inside_corner_factor(bad, 1.0), None);
     }
 }

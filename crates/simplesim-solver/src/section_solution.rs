@@ -67,6 +67,10 @@ pub(crate) struct InsideCorner {
     pub empty: [f64; 2],
     /// The shortest of the four cell sides that meet here.
     pub shortest: f64,
+    /// The shorter of the two sides on the empty quarter: a step, a leg or a gap.
+    pub step: f64,
+    /// The shorter of the two others: usually the thinner wall.
+    pub wall: f64,
 }
 
 impl Cells {
@@ -114,11 +118,14 @@ impl Cells {
                     .collect();
                 if let [(a, b)] = empty[..] {
                     let side = |k: usize, i: usize| self.lines[k][i] - self.lines[k][i - 1];
+                    let step = side(0, i + a).min(side(1, j + b));
+                    let wall = side(0, i + 1 - a).min(side(1, j + 1 - b));
                     out.push(InsideCorner {
                         at: [self.lines[0][i], self.lines[1][j]],
                         empty: [2.0 * a as f64 - 1.0, 2.0 * b as f64 - 1.0],
-                        shortest: (side(0, i).min(side(0, i + 1)))
-                            .min(side(1, j).min(side(1, j + 1))),
+                        shortest: step.min(wall),
+                        step,
+                        wall,
                     });
                 }
             }
@@ -127,7 +134,7 @@ impl Cells {
     }
 
     /// The shortest side of all cells.
-    fn shortest(&self) -> f64 {
+    pub fn shortest(&self) -> f64 {
         (self.lines.iter())
             .flat_map(|l| l.windows(2).map(|w| w[1] - w[0]))
             .fold(f64::INFINITY, f64::min)

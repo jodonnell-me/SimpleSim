@@ -45,14 +45,45 @@
 //! from G J θ' − E C_w θ''' = T with θ = θ' = 0 at the held end and θ'' = 0 at the other). For
 //! a channel 100 × 50 × 6 × 8.5 mm of steel λ is 228 mm: only 27 % of the calculated twist is
 //! left for L = 250 mm, 77 % for 1 m and 92 % for 3 m (a test has the numbers). Held at both
-//! ends it is less again, as if each half were a beam of its own. The stress along the beam
-//! that is left out can be as high as the bending stress: this channel, 700 mm long, held at
-//! one end and with a side load at the other through the centre of its area, has 9 MPa from
-//! bending at the held end and about 10 MPa more at the tips of the flanges from held warping.
-//! A load through the shear centre does not bring it.
+//! ends it is less again, as if each half were a beam of its own. Channels and I sections
+//! have a λ of a few times their height. Bars, tubes, angles and T sections have one below
+//! their height, so their twist is right but for very short beams.
 //!
-//! Channels and I sections have a λ of a few times their height. Bars, tubes, angles and T
-//! sections have one below their height, so this matters for channels and I sections only.
+//! **The stress along the beam that is left out matters for every section but round ones.**
+//! At a fully held end it is σ_w = T λ ω/C_w, with T the torque about the shear centre and ω
+//! the warping function about it (from σ = E ω θ'' and θ'' = T/(G J λ) at the held end of a
+//! long beam). Against the shear stress of the same torque, `highest_shear`, it is up to 2.9
+//! times for an angle 60 × 40 × 5, 2.6 for a T 80 × 60 × 6 × 10, 2.5 for a flat bar 60 × 5 and
+//! 2.0 for the channel (a test has the numbers). It fades within a few λ from the held end.
+//! The same happens without a held end where the torque changes suddenly along the member, as
+//! at a side load in the middle of a channel: each side holds the warping of the other.
+//! In the channel, 700 mm long and with a side load at the end through the centre of its
+//! area, bending gives 8.5 MPa at the held end and σ_w up to 11.5 MPa more. A load through the
+//! shear centre does not bring it.
+//!
+//! [`SectionValues::held_warping_stress`] estimates it. It was compared with three-dimensional
+//! solid models of cantilevers under a torque (finite elements of degree 3, the two channels
+//! with thinner walls also of degree 4; run outside this repository on 2026-12-23). Highest
+//! stress along the beam there against the estimate, at a distance from the held face, whose
+//! sharp edge has endless stress in theory:
+//!
+//! ```text
+//!   channel 100 × 50 × 6 × 8.5      3 mm: +7 %     6 mm: +4 %    12 mm:  −1 %
+//!   I 100 × 60 × 5 × 8            2.5 mm: +12 %    4 mm: +7 %    12 mm:  −2 %
+//!   channel 200 × 75 × 2 × 2        1 mm: +32 %    2 mm: +17 %    4 mm:  +6 %
+//!   flat bar 60 × 5               2.5 mm: −17 %    5 mm: −31 %
+//!   angle 60 × 40 × 5             2.5 mm: −15 %    5 mm: −22 %
+//!   T 80 × 60 × 6 × 10              3 mm: −34 %    5 mm: −37 %
+//!   channel 100 × 50, walls 30      8 mm: −33 %   15 mm: −42 %
+//! ```
+//!
+//! (The estimate for the thin channel is with its length, 2.5 m.) **So for channels and I
+//! sections it can be too low** close to a held end, by 5 % to 20 % from one wall thickness on,
+//! because the walls cannot contract sideways there either. It is also too low
+//! * right at the edge of a held face and at other sharp notches, where the stress is endless;
+//! * where other beams or a load force a warping on the end, instead of only holding it: a
+//!   beam joined to a flange only, or a pull along the beam at a flange tip;
+//! * where the torque along the straight member is higher than the one given.
 //!
 //! # Stress at inside corners
 //! In the exact theory the shear stress in a sharp inside corner is endless. A real corner has
@@ -64,7 +95,8 @@
 //! (I, T) times T t/J, the value away from the corners. A real corner has more: for an
 //! angle 60 × 40 × 5 with a rounding of 5 mm or 2.5 mm the highest is 1.5 times T t/J, with
 //! 1.25 mm 1.7 times, with 0.5 mm 2.2 times (calculated with the program sectionproperties
-//! 3.10.2). This counts for fatigue and brittle materials.
+//! 3.10.2; T and J are those with the rounding). For the same torque the 5 mm rounding has
+//! 1.34 times the reported stress. [`inside_corner_factor`] gives this factor for any rounding.
 //! [`SectionValues::has_inside_corners`] says when this applies, so that the results can tell.
 //!
 //! # Where the stress is worked out
@@ -92,6 +124,14 @@ const CORNER_WAYS: usize = 13;
 /// The torsion constant worked out in two ways may differ by this share. They are the same
 /// but for round-off, which grows when walls are very thin for the size of the section.
 const ROUND_OFF: f64 = 1e-4;
+/// The shortest wall, step or gap against the largest distance of a corner from the centre:
+/// below this, round-off counts.
+const THINNEST: f64 = 2e-4;
+/// The shortest step or gap at an inside corner against the thinner wall there. A smaller one
+/// is a notch, whose stress has nothing to do with that of a beam.
+const SMALLEST_STEP: f64 = 0.02;
+/// Second moments that differ by less than this share are the same: it is round-off.
+const SAME_MOMENT: f64 = 1e-9;
 
 /// Why a section has no values.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -126,6 +166,9 @@ pub(crate) struct SectionValues {
     pub shear_flexibility: [f64; 3],
     /// C_w (mm⁶), about the shear centre; 0 for round sections, which do not warp.
     pub warping_constant: f64,
+    /// The largest size of the warping function ω about the shear centre, with a mean of zero
+    /// (mm²), over the whole section and not only the middle of the walls; 0 for round ones.
+    pub largest_warping: f64,
     /// Whether the section has sharp inside corners, where the shear stress is cut off.
     pub has_inside_corners: bool,
     field: Field,
@@ -182,6 +225,8 @@ struct StressPoint {
     per_shear: [[f64; 2]; 2],
     /// For a torque of 1 N·mm about the shear centre.
     per_torque: [f64; 2],
+    /// ω about the shear centre at `at` (mm²).
+    warping: f64,
 }
 
 /// A solid or hollow circle: the problems of [`crate::section_solution`] in closed form.
@@ -248,13 +293,15 @@ impl Round {
                 turned(radial * s, -round * c),
             ],
             per_torque: [-r * s * self.twist, r * c * self.twist],
+            warping: 0.0,
         }
     }
 }
 
 impl SectionValues {
-    /// The values of `shape` in a material with this Poisson's ratio. Takes a few hundredths
-    /// of a second unless the section is round.
+    /// The values of `shape` in a material with this Poisson's ratio. Usually takes a few
+    /// hundredths of a second, and up to about 0.2 s with small steps or gaps (release build; no
+    /// time if it is round), so work them out once per section and material, not per beam.
     pub fn new(shape: &SectionShape, poissons_ratio: f64) -> Result<Self, SectionError> {
         if let Some(problem) = shape.problem() {
             return Err(SectionError::Shape(problem));
@@ -286,6 +333,7 @@ impl SectionValues {
             shear_centre: [0.0; 2],
             shear_flexibility: [f, 0.0, f],
             warping_constant: 0.0,
+            largest_warping: 0.0,
             has_inside_corners: false,
             field: Field::Round(round),
         }
@@ -330,6 +378,19 @@ impl SectionValues {
             }
         }
 
+        if cells.shortest() < THINNEST {
+            return Err(SectionError::Shape(
+                "a wall, step or gap is too thin for the size of the section",
+            ));
+        }
+        let corners = cells.inside_corners();
+        if (corners.iter()).any(|c| c.step < SMALLEST_STEP * c.wall) {
+            return Err(SectionError::Shape(
+                "a step or gap is far smaller than the walls beside it \u{2014} leave it out or \
+                 make it larger",
+            ));
+        }
+
         let solution = Solution::new(&cells).ok_or(SectionError::Unsolvable)?;
         // k_y and k_z for unit forces: V_y = k_y I_z + k_z I_yz, V_z = k_y I_yz + k_z I_y.
         let det = i_y * i_z - product * product;
@@ -340,6 +401,7 @@ impl SectionValues {
 
         let (mut torsion, mut second_way) = (0.0, 0.0);
         let mut mean = 0.0;
+        let mut force = [[0.0; 2]; 2];
         // ∫ s ω and the torque about (0, 0), per unit force.
         let (mut s_warping, mut torque) = ([0.0; 2], [0.0; 2]);
         solution.integrate(|[y, z], w, here| {
@@ -352,10 +414,15 @@ impl SectionValues {
                 let tau = shear(per_k, v);
                 s_warping[v] += w * (k[v][0] * y + k[v][1] * z) * here.warping;
                 torque[v] += w * (y * tau[1] - z * tau[0]);
+                (0..2).for_each(|c| force[v][c] += w * tau[c]);
             }
         });
-        // ∫ |t|² is the torque of t: the rest, ∫ t·∇ω, is zero by the equation for ω.
-        if (second_way - torsion).abs() > ROUND_OFF * torsion {
+        // ∫ |t|² is the torque of t: the rest, ∫ t·∇ω, is zero by the equation for ω. And the
+        // shear stress must add up to the unit forces.
+        let unbalanced = (0..4)
+            .map(|i| (force[i / 2][i % 2] - f64::from(i / 2 == i % 2)).abs())
+            .fold((second_way / torsion - 1.0).abs(), f64::max);
+        if unbalanced.is_nan() || unbalanced > ROUND_OFF {
             return Err(SectionError::Unsolvable);
         }
         // The torque e_y V_z − e_z V_y of a force through the shear centre is −∫ s ω.
@@ -370,26 +437,36 @@ impl SectionValues {
             });
             (per_shear, t.map(|t| t / torsion))
         };
+        // The warping of a turn about the shear centre.
+        let about = |here: &crate::section_solution::Local, [y, z]: [f64; 2]| {
+            here.warping - mean - centre[1] * y + centre[0] * z
+        };
         let (mut flexibility, mut warping) = ([0.0; 3], 0.0);
         solution.integrate(|[y, z], w, here| {
             let ([a, b], _) = unit(here);
             flexibility[0] += w * (a[0] * a[0] + a[1] * a[1]);
             flexibility[1] += w * (a[0] * b[0] + a[1] * b[1]);
             flexibility[2] += w * (b[0] * b[0] + b[1] * b[1]);
-            // The warping of a turn about the shear centre.
-            let about = here.warping - mean - centre[1] * y + centre[0] * z;
-            warping += w * about * about;
+            warping += w * about(here, [y, z]).powi(2);
         });
 
-        let corners = cells.inside_corners();
         let mut field = Vec::new();
+        let mut largest_warping = 0.0_f64;
         for (at, from) in stress_places(&cells, &corners, points, cut_off) {
             let here = solution.at(from).ok_or(SectionError::Unsolvable)?;
             let (per_shear, per_torque) = unit(&here);
+            let there = if at == from {
+                Some(here)
+            } else {
+                solution.at(at)
+            };
+            let warping = about(&there.ok_or(SectionError::Unsolvable)?, at) * size * size;
+            largest_warping = largest_warping.max(warping.abs());
             field.push(StressPoint {
                 at: at.map(|c| c * size),
                 per_shear: per_shear.map(|t| t.map(|t| t / (size * size))),
                 per_torque: per_torque.map(|t| t / size.powi(3)),
+                warping,
             });
         }
         Self {
@@ -401,6 +478,7 @@ impl SectionValues {
             shear_centre: centre.map(|c| c * size),
             shear_flexibility: flexibility.map(|f| f / (size * size)),
             warping_constant: warping * size.powi(6),
+            largest_warping,
             has_inside_corners: !corners.is_empty(),
             field: Field::Points(field),
         }
@@ -418,7 +496,7 @@ impl SectionValues {
             f_yy,
             f_zz,
         ];
-        let others = [f_yz, self.warping_constant];
+        let others = [f_yz, self.warping_constant, self.largest_warping];
         let [y, z] = self.shear_centre;
         let usable = above_zero.iter().all(|v| *v > 0.0 && v.is_finite())
             && others.iter().chain([&y, &z]).all(|v| v.is_finite());
@@ -427,13 +505,20 @@ impl SectionValues {
 
     /// The principal axes: with y' at the angle α from y, ∫ y' z' dA = 0 gives
     /// tan 2α = 2 I_yz/(I_z − I_y), and the two moments are the mean ± the radius of
-    /// Mohr's circle.
+    /// Mohr's circle. If they are the same but for round-off, no direction is special.
     pub fn principal(&self) -> Principal {
         let (half, mean) = (
             (self.second_moment_z - self.second_moment_y) / 2.0,
             (self.second_moment_z + self.second_moment_y) / 2.0,
         );
         let radius = half.hypot(self.product);
+        if radius <= SAME_MOMENT * mean {
+            return Principal {
+                angle: 0.0,
+                largest: mean,
+                smallest: mean,
+            };
+        }
         Principal {
             angle: self.product.atan2(half) / 2.0,
             largest: mean + radius,
@@ -456,6 +541,35 @@ impl SectionValues {
         (material.youngs_modulus / material.shear_modulus * self.warping_constant
             / self.torsion_constant)
             .sqrt()
+    }
+
+    /// An estimate of the stress along the beam that a held end adds by its warping, which is
+    /// not in any other value here (MPa, at the worst place of the section; it is a pull at
+    /// some places and a push at others). 0 for round sections. The module notes say where it
+    /// comes from, how good it is, and where it can be too low.
+    ///
+    /// `torque` is the largest torque about the shear centre
+    /// ([`SectionValues::torque_at_shear_centre`], with any sign) along the whole straight
+    /// member, `length` the length of that member (mm), or `None` if it is not known. It must
+    /// not be the length of one beam of several in a line, which would give far too little.
+    ///
+    /// For a member held at one end and free to warp at the other the length brings the factor
+    /// tanh(L/λ). No other way of holding the ends, and no torque that changes along the member
+    /// but stays below `torque`, gives more: with u = θ', λ² u'' − u = −T/(G J) makes
+    /// u' at the held end an integral of T times a function above zero, whose integral is
+    /// λ tanh(L/λ) for that member and λ tanh(L/2λ) if both ends are held.
+    pub fn held_warping_stress(
+        &self,
+        torque: f64,
+        material: &Material,
+        length: Option<f64>,
+    ) -> f64 {
+        if self.warping_constant == 0.0 {
+            return 0.0;
+        }
+        let warping_length = self.warping_length(material);
+        let share = length.map_or(1.0, |l| (l / warping_length).tanh());
+        torque.abs() * warping_length * self.largest_warping / self.warping_constant * share
     }
 
     /// σ along the beam at (y, z), which need not be in the section (MPa).
@@ -507,8 +621,8 @@ impl SectionValues {
         }
     }
 
-    /// The stress where `size` of it is highest.
-    fn highest(&self, forces: &Forces, size: fn(&Stress) -> f64) -> Stress {
+    /// The stress where `size` of it is highest, with the stress `held` of held warping.
+    fn highest(&self, forces: &Forces, held: f64, size: fn(&Stress) -> f64) -> Stress {
         let mut best = Stress {
             at: [0.0; 2],
             along: 0.0,
@@ -525,9 +639,14 @@ impl SectionValues {
         };
         match &self.field {
             Field::Points(points) => {
-                points.iter().for_each(|p| {
-                    offer(self.stress(forces, p));
-                });
+                for p in points {
+                    let mut s = self.stress(forces, p);
+                    if held > 0.0 {
+                        let more = held * (p.warping / self.largest_warping).abs();
+                        s.along += more.copysign(s.along);
+                    }
+                    offer(s);
+                }
             }
             Field::Round(round) => {
                 // A grid, then ever smaller steps from its best place.
@@ -563,12 +682,21 @@ impl SectionValues {
 
     /// Where the von Mises stress is highest; inside corners as in the module notes.
     pub fn highest_von_mises(&self, forces: &Forces) -> Stress {
-        self.highest(forces, Stress::von_mises)
+        self.highest(forces, 0.0, Stress::von_mises)
+    }
+
+    /// A ceiling for the von Mises stress with held warping: the highest √((|σ| + σ_w)² + 3τ²),
+    /// with `held` from [`SectionValues::held_warping_stress`]. All three are taken at the same
+    /// place: σ_w there is `held` times |ω| against its largest value. It is a ceiling because
+    /// σ_w counts as if it had the sign of σ everywhere, and τ as if the held end took no
+    /// torque from it. It is as good as `held` is: see the module notes. σ_w is in `along`.
+    pub fn highest_with_held_warping(&self, forces: &Forces, held: f64) -> Stress {
+        self.highest(forces, held, Stress::von_mises)
     }
 
     /// Where the shear stress is highest; inside corners as in the module notes.
     pub fn highest_shear(&self, forces: &Forces) -> Stress {
-        self.highest(forces, Stress::shear_size)
+        self.highest(forces, 0.0, Stress::shear_size)
     }
 
     /// What the beam element needs.
@@ -583,6 +711,29 @@ impl SectionValues {
             shear_centre: self.shear_centre,
         }
     }
+}
+
+/// How many times the reported shear stress at an inside corner the real one can be, for a
+/// corner with this `rounding` between walls of which the thinner has this thickness (`wall`).
+/// `None` outside 0.05 ≤ rounding/wall ≤ 1, where nothing was compared.
+///
+/// The larger of 1.6 and 1.13 (wall/rounding)^(1/3). The power is that of the stress at a sharp
+/// corner (module notes of [`crate::section_solution`]); the two numbers are chosen so that no
+/// comparison is above them. Compared were an angle, a channel, a T, an I and rectangular tubes,
+/// with a torque, V_y or V_z alone, at rounding/wall = 0.05, 0.1, 0.25, 0.5 and 1. The highest
+/// shear stress at the rounding, against the one reported at that corner of the sharp section
+/// for the same force, was at most 3.02, 2.39, 1.77, 1.52 and 1.55 (calculated with the
+/// program sectionproperties 3.10.2, ν = 0.3, on 2026-12-23; walls of the same or of twice the
+/// thickness).
+///
+/// It is for the shear stress only. For a von Mises stress it is a ceiling, because the stress
+/// along the beam has no such peak. The other effect of a rounding, a higher torsion constant,
+/// is in the ratio already.
+pub(crate) fn inside_corner_factor(rounding: f64, wall: f64) -> Option<f64> {
+    let share = rounding / wall;
+    (0.05..=1.0)
+        .contains(&share)
+        .then(|| (1.13 / share.cbrt()).max(1.6))
 }
 
 /// The stress points: where each is, and where its shear stress is taken from. The two differ

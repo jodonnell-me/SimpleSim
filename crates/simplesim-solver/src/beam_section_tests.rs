@@ -686,29 +686,143 @@ fn forces_and_extremes_along_a_beam() {
 }
 
 /// Turns that a block of the stiffness does not resist, as places in the block: step 2 of
-/// "What the caller must do" in the module notes of `beam`.
-fn loose(block: &[f64], n: usize) -> Vec<usize> {
+/// "What the caller must do" in the module notes of `beam`. `points` says whose turn each is.
+fn loose(block: &[f64], points: &[usize]) -> Vec<usize> {
+    let n = points.len();
     let mut a = block.to_vec();
-    let largest = (0..n).fold(0.0_f64, |m, i| m.max(a[i * n + i]));
+    let own = |i: usize| {
+        let of_point = (0..n).filter(|j| points[*j] == points[i]);
+        of_point.fold(0.0_f64, |m, j| m.max(block[j * n + j]))
+    };
+    let own: Vec<f64> = (0..n).map(own).collect();
     let mut left: Vec<usize> = (0..n).collect();
-    while let Some(at) = (0..left.len()).max_by(|p, q| {
-        let d = |i: usize| a[left[i] * n + left[i]];
-        d(*p).total_cmp(&d(*q))
-    }) {
-        let p = left[at];
-        let pivot = a[p * n + p];
-        if pivot <= 1e-10 * largest {
+    loop {
+        let share = |i: usize| a[i * n + i] / own[i];
+        let next = (0..left.len()).max_by(|p, q| share(left[*p]).total_cmp(&share(left[*q])));
+        let Some(at) = next.filter(|at| share(left[*at]) > 1e-12) else {
             break;
-        }
-        left.swap_remove(at);
+        };
+        let p = left.swap_remove(at);
         for &i in &left {
             for &j in &left {
-                a[i * n + j] -= a[i * n + p] * a[p * n + j] / pivot;
+                a[i * n + j] -= a[i * n + p] * a[p * n + j] / a[p * n + p];
             }
         }
     }
     left.sort_unstable();
     left
+}
+
+impl Frame {
+    /// The turns to hold by the rule for the caller, for points whose beam ends are all hinges.
+    fn loose_turns(&self, hinged: &[usize], held: &[usize]) -> Vec<usize> {
+        let n = 6 * self.points;
+        let (k, _) = self.assembled(NO_LOAD);
+        let turns: Vec<usize> = (hinged.iter())
+            .flat_map(|p| 6 * p + 3..6 * p + 6)
+            .filter(|i| !held.contains(i))
+            .collect();
+        let block: Vec<f64> = (turns.iter())
+            .flat_map(|i| turns.iter().map(|j| k[i * n + j]).collect::<Vec<_>>())
+            .collect();
+        let points: Vec<usize> = turns.iter().map(|i| i / 6).collect();
+        let free = loose(&block, &points);
+        free.into_iter().map(|i| turns[i]).collect()
+    }
+}
+
+/// Beams between `points`, all with hinges at both ends.
+fn hinged_frame(points: &[Point], pairs: &[(usize, usize, GeneralSection)]) -> Frame {
+    let beams = pairs.iter().map(|(a, b, s)| {
+        let ends = [points[*a], points[*b]];
+        let beam = Beam::general(ends, [0.1, 0.2, 1.0], s, &steel(), [true, true]).unwrap();
+        (*a, *b, beam)
+    });
+    Frame {
+        points: points.len(),
+        beams: beams.collect(),
+    }
+}
+
+const TRIPOD: [Point; 4] = [
+    [0.0, 0.0, 0.0],
+    [900.0, 0.0, 0.0],
+    [200.0, 700.0, 0.0],
+    [300.0, 300.0, 800.0],
+];
+
+/// A foot whose fixture holds only two of its three turns still has a loose one.
+#[test]
+fn a_hinged_point_with_some_turns_fixed() {
+    let s = angle();
+    let frame = hinged_frame(&TRIPOD, &[(0, 3, s), (1, 3, s), (2, 3, s)]);
+    let mut worst = Worst("tripod with a foot held about two axes", 0.0, 1e-9);
+    // Movements of the feet, and the turns of foot 0 about x and y.
+    let held = vec![0, 1, 2, 3, 4, 6, 7, 8, 12, 13, 14];
+    let mut f = vec![0.0; 24];
+    f[18..21].copy_from_slice(&[120.0, -340.0, 90.0]);
+    // Leaving foot 0 out because it has a fixture of its turns: still singular.
+    let others = frame.loose_turns(&[1, 2, 3], &held);
+    let all = [held.clone(), others].concat();
+    let left_out = frame.solve(&all, &f, NO_LOAD);
+    let free = frame.loose_turns(&[0, 1, 2, 3], &held);
+    let all = [held.clone(), free.clone()].concat();
+    let u = frame.solve(&all, &f, NO_LOAD).unwrap();
+    assert!(left_out.is_none());
+    // Twelve turns, two held, three twists that resist: 12 − 2 − 3 = 7.
+    assert_eq!(free.len(), 7);
+    let plain = [0, 1, 2, 6, 7, 8, 12, 13, 14];
+    let without = [plain.to_vec(), frame.loose_turns(&[0, 1, 2, 3], &plain)].concat();
+    let want = frame.solve(&without, &f, NO_LOAD).unwrap();
+    for b in 0..3 {
+        let (got, want) = (
+            frame.forces(&u, b, NO_LOAD)[0],
+            frame.forces(&want, b, NO_LOAD)[0],
+        );
+        worst.check(got.axial - want.axial, want.axial.abs(), "pull");
+        worst.check(got.torque, want.axial.abs() * L, "no twist");
+    }
+
+    // A flat pair of beams along x and y: about z nothing resists at any point. Point 0 is
+    // held about x and y only, so its turn about z is loose, and leaving it out is singular.
+    let points = [[0.0; 3], [500.0, 0.0, 0.0], [0.0, 400.0, 0.0]];
+    let flat = hinged_frame(&points, &[(0, 1, s), (0, 2, s)]);
+    let held = [vec![0, 1, 2, 3, 4], (6..12).collect(), (12..18).collect()].concat();
+    let f = vec![0.0; 18];
+    assert_eq!(flat.loose_turns(&[0], &held), [5]);
+    assert!(flat.solve(&held, &f, NO_LOAD).is_none());
+    assert!(flat.solve(&[held, vec![5]].concat(), &f, NO_LOAD).is_some());
+}
+
+/// Thin rods in the same model as big beams: their twist stiffness is 10⁻¹² of the big ones',
+/// but it is there, and it must not be taken for nothing.
+#[test]
+fn a_thin_rod_beside_a_big_beam_is_not_free() {
+    let bar = |diameter| section(RoundBar { diameter });
+    let (big, thin) = (bar(300.0), bar(0.3));
+    let shift = |p: Point| add_scaled(p, 5000.0, [1.0, 0.0, 0.0]);
+    let points: Vec<Point> = TRIPOD.into_iter().chain(TRIPOD.map(shift)).collect();
+    let mut pairs = Vec::new();
+    for foot in 0..3 {
+        pairs.extend([(foot, 3, big), (foot + 4, 7, thin)]);
+    }
+    let both = hinged_frame(&points, &pairs);
+    let hinged: Vec<usize> = (0..8).collect();
+    let free = both.loose_turns(&hinged, &[]);
+    // As many as for each tripod alone: twelve turns less three twists.
+    let count = |points: std::ops::Range<usize>| {
+        free.iter().filter(|i| points.contains(&(**i / 6))).count()
+    };
+    assert_eq!((count(0..4), count(4..8)), (9, 9));
+
+    // And what it passes on is not nothing: G J/L times the twist between its ends.
+    let rod = &both.beams[1].2;
+    let mut u = [0.0; 12];
+    u[3..6].copy_from_slice(&rod.axes[0].map(|c| 0.1 * c));
+    let want = -G * thin.torsion_constant / rod.length * 0.1;
+    let mut worst = Worst("twist of a thin rod", 0.0, 1e-9);
+    let got = rod.end_forces(&u, NO_LOAD)[0].torque;
+    worst.check(got - want, want.abs(), "torque");
 }
 
 /// A tripod on held points with every end a hinge, and a flat triangle whose corners all have
@@ -717,24 +831,14 @@ fn loose(block: &[f64], n: usize) -> Vec<usize> {
 fn points_where_every_beam_has_a_hinge() {
     let s = angle();
     let mut worst = Worst("frames with hinges at every end", 0.0, 1e-9);
-    let up = [0.1, 0.2, 1.0];
-    let joined = |points: &[Point], pairs: &[(usize, usize)]| Frame {
-        points: points.len(),
-        beams: (pairs.iter())
-            .map(|(a, b)| {
-                let ends = [points[*a], points[*b]];
-                let beam = Beam::general(ends, up, &s, &steel(), [true, true]).unwrap();
-                (*a, *b, beam)
-            })
-            .collect(),
+    let joined = |points: &[Point], pairs: &[(usize, usize)]| {
+        hinged_frame(
+            points,
+            &pairs.iter().map(|(a, b)| (*a, *b, s)).collect::<Vec<_>>(),
+        )
     };
     // Tripod: three feet and a top. Feet hold movements only.
-    let feet = [
-        [0.0, 0.0, 0.0],
-        [900.0, 0.0, 0.0],
-        [200.0, 700.0, 0.0],
-        [300.0, 300.0, 800.0],
-    ];
+    let feet = TRIPOD;
     let tripod = joined(&feet, &[(0, 3), (1, 3), (2, 3)]);
     // Triangle in the plane z = 0: point 0 held, point 1 on a slide along x, all in the plane.
     let corners = [[0.0, 0.0, 0.0], [800.0, 0.0, 0.0], [300.0, 500.0, 0.0]];
@@ -749,20 +853,15 @@ fn points_where_every_beam_has_a_hinge() {
         f[6 * at..6 * at + 3].copy_from_slice(&force);
         assert!(frame.solve(&held, &f, NO_LOAD).is_none(), "not singular");
 
-        let turns: Vec<usize> = (0..n).filter(|i| i % 6 >= 3).collect();
         let (k, _) = frame.assembled(NO_LOAD);
-        let block: Vec<f64> = (turns.iter())
-            .flat_map(|i| turns.iter().map(|j| k[i * n + j]).collect::<Vec<_>>())
-            .collect();
-        let free: Vec<usize> = (loose(&block, turns.len()).into_iter())
-            .map(|i| turns[i])
-            .collect();
+        let hinged: Vec<usize> = (0..frame.points).collect();
+        let free = frame.loose_turns(&hinged, &held);
         println!(
             "{} points: {} turns that nothing resists",
             points.len(),
             free.len()
         );
-        assert!(!free.is_empty() && free.len() < turns.len());
+        assert!(!free.is_empty() && free.len() < 3 * frame.points);
         let all = [held.clone(), free.clone()].concat();
         let u = frame.solve(&all, &f, NO_LOAD).unwrap();
 

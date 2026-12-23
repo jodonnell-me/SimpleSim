@@ -96,13 +96,17 @@
 //! ½ mᵀ (L/3 B⁻¹ + S/(G L)) m, the work mᵀ φ₂, and m = (L/3 B⁻¹ + S/(G L))⁻¹ φ₂. The same goes
 //! for a hinge at the second end with −M₁ and φ₁. With two hinges only stretch and twist are left.
 //!
-//! **What the caller must do.** A point where every beam end is a hinge, and which has no
-//! fixture of its turns, can have turns that nothing resists: the beams there resist only
-//! their own twist. The matrix is then singular although nothing is wrong with the frame. For
-//! all such points together:
-//! 1. take the block of the assembled stiffness for their turns only (three per point);
-//! 2. find the turns that this block does not resist (zero pivots in a Cholesky factorisation
-//!    that always takes the largest pivot left);
+//! **What the caller must do.** At a point where every beam end is a hinge, turns that no
+//! fixture holds can be turns that nothing resists: the beams there resist only their own
+//! twist. The matrix is then singular although nothing is wrong with the frame. For all such
+//! points together, also those where a fixture holds some of the three turns but not all:
+//! 1. take the block of the assembled stiffness for those of their turns that no fixture
+//!    holds (up to three per point);
+//! 2. find the turns that this block does not resist: factorise it by Cholesky, always taking
+//!    next the turn whose pivot is the largest **against the largest diagonal term of its own
+//!    point** in the block before; the turns left when that is below 10⁻¹² are resisted by
+//!    nothing. Not against the largest term of the model: a thin rod would then count as
+//!    free beside a big beam, and be held although it passes on a twist;
 //! 3. hold exactly those turns at zero. That changes no force and no movement: the block is
 //!    part of a matrix without negative energy, so a turn that needs no force within the
 //!    block needs none anywhere;

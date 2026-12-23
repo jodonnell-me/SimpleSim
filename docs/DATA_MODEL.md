@@ -838,6 +838,12 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     moments per length, the normal and the thickness. Values are averaged only over elements of the
     same smooth sheet: not over a fold, a line where sheets meet or a change of thickness.
     `value_of` gives the value of each corner of an element.
+  - *Pressure on a sheet* counts in its stress: along the normal −p at the side it pushes on, 0 or its own
+    pressure at the other, and the mean in the middle. A pressure above zero pushes from the top, one
+    below zero from the bottom (a sheet has one face for both sides). So does the part along the normal of any
+    force spread over a face; bearing and remote loads do not. A support on the same face takes its share.
+    At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
+    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`).
   - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
     extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a

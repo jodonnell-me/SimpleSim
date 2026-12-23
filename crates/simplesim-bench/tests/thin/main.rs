@@ -14,6 +14,7 @@ mod joints;
 mod limits;
 mod loads;
 mod mixed;
+mod pressure;
 mod refused;
 mod sheets;
 mod warping;
@@ -21,7 +22,9 @@ mod warping;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::run::{Point, RunControl, RunResults};
 use simplesim_core::shell::SurfacePosition;
-use simplesim_core::thin_results::{BeamResult, FrameResult, ShellResult, ThinResults};
+use simplesim_core::thin_results::{
+    BeamResult, FrameResult, SheetSide, SheetValue, ShellResult, ThinResults,
+};
 use simplesim_core::*;
 use simplesim_mesh::testing::cad_of_script;
 use simplesim_mesh::{
@@ -304,6 +307,20 @@ impl Model {
     fn pressure(&self, target: Target, value: f64) -> LoadId {
         let value = Magnitude::Value(value);
         self.load(target, LoadKind::Pressure { value })
+    }
+
+    /// Changes a pressure (MPa).
+    fn set_pressure(&self, id: LoadId, value: f64) {
+        let value = Magnitude::Value(value);
+        let project = self.project();
+        let mut all = project.load_cells.iter().flat_map(|c| &c.loads);
+        let load = all.find(|l| l.id == id).unwrap();
+        self.ok(Command::UpdateLoad {
+            id,
+            name: load.name.clone(),
+            target: load.target.clone(),
+            kind: LoadKind::Pressure { value },
+        });
     }
 
     fn mesh(&self, change: impl Fn(&mut MeshSettings)) {

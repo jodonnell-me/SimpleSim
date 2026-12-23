@@ -518,6 +518,9 @@ fn a_study_with_adaptive_meshing_never_runs_by_itself() {
         .is_fresh(a.doc.project(), study)));
     let first = app.store.get(study).unwrap().results.clone();
     assert!(first.adaptive.is_some(), "the Run button does the passes");
+    // A run of more than 10 s never repeats by itself. On a busy computer the passes can
+    // take that long, so the time is set: this test is about adaptive meshing only.
+    app.store.insert(study, first, Duration::from_secs(1));
     app.doc
         .apply(Command::UpdateLoad {
             id: load,

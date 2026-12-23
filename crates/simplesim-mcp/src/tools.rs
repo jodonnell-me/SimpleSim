@@ -559,6 +559,20 @@ fn study_id_at(project: &Project, args: &Value, key: &str) -> Result<StudyId, St
     }
 }
 
+/// The part whose faces or edges a tool means. Refused with several parts: the numbers alone
+/// do not say which part they belong to.
+pub(crate) fn only_part(project: &Project, study: StudyId) -> Result<PartId, String> {
+    match project.study(study).map(|s| s.parts()).as_deref() {
+        Some([one]) => Ok(*one),
+        None | Some([]) => Err("The study has no part yet. Import a part first.".into()),
+        Some(_) => Err(
+            "This study has several parts, and this tool cannot tell yet which part you mean. \
+             Nothing was changed. Do this step in the SimpleSim window."
+                .into(),
+        ),
+    }
+}
+
 /// The target of a fixture or load: the faces (or face group) given in `args`.
 fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target, String> {
     if let Some(group) = present(args, "face_group") {
@@ -569,10 +583,7 @@ fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target
             group: FaceGroupId(id),
         });
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = only_part(project, study)?;
     let list = present(args, "faces")
         .and_then(Value::as_array)
         .ok_or_else(|| "Say which faces with \"faces\" (see project_info).".to_string())?;
@@ -604,10 +615,7 @@ fn edge_target(
             "Give either \"edges\" or faces, not both. Add a second fixture for the other.".into(),
         );
     }
-    let part = project
-        .study(study)
-        .and_then(|s| s.part)
-        .ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+    let part = only_part(project, study)?;
     let edges = list
         .as_array()
         .ok_or_else(|| "\"edges\" must be a list of whole edge numbers.".to_string())?
@@ -1700,15 +1708,17 @@ pub(crate) fn orientation_command(project: &Project, args: &Value) -> Result<Com
             };
             let now = simplesim_core::Vec3::new(c("x")?, c("y")?, c("z")?);
             // Given as the edge lies now; stored in the part's own axes.
-            let stands = part.and_then(|id| project.part(id));
+            let stands = match part {
+                Some(_) => project.part(only_part(project, study)?),
+                None => None,
+            };
             OrientationSource::Edge {
                 direction: stands.map_or(now, |p| p.own_direction(now)),
                 stacked: part_axis(args, "stacked", PartAxis::Z)?,
             }
         }
         "face" => {
-            let part =
-                part.ok_or_else(|| "The study has no part yet. Import a part first.".to_string())?;
+            let part = only_part(project, study)?;
             let face = present(args, "face")
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
@@ -1752,10 +1762,11 @@ fn set_material_orientation(state: &mut State, args: &Value) -> ToolResult {
     if let Some(c) = state.project().material_cell(cell)
         && let Some(obj) = data.as_object_mut()
     {
-        // As they point now, on the study's (first) part.
+        // As they point now, on the study's part; with several parts, in each part's own axes
+        // (project_info gives them for every part as they point now).
         let part = study_id(state.project(), args)
+            .and_then(|id| only_part(state.project(), id))
             .ok()
-            .and_then(|id| state.project().study(id)?.part)
             .and_then(|id| state.project().part(id));
         let o = part.map_or_else(|| c.orientation.clone(), |p| c.orientation.on(p));
         let v = |d: simplesim_core::Vec3| json!({"x": d.x, "y": d.y, "z": d.z});

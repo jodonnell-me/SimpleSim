@@ -13,6 +13,8 @@ mod assembly_report;
     expect(dead_code, reason = "the solver does not use beams yet; its tests do")
 )]
 mod beam;
+#[cfg(test)]
+mod beam_section_tests;
 mod bearing;
 mod checks;
 mod connectors;
@@ -33,6 +35,18 @@ mod orthotropic;
 mod patches;
 mod reactions;
 mod rigid;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
+)]
+mod section_solution;
+#[cfg(test)]
+mod section_tests;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the solver does not use beams yet; its tests do")
+)]
+mod section_values;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the solver does not use shells yet; its tests do")

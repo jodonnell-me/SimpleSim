@@ -17,7 +17,8 @@
 //! part before it, along the local axes; moments by the right-hand rule about them. This is
 //! the convention of `simplesim_core::section_forces`, and it is the same at both ends:
 //! at the second end they are the force and moment on the beam there, at the first end those
-//! on the beam there times −1. A pull is above zero. With a line load q along the local axes,
+//! on the beam there times −1. A pull is above zero. They act at the centre of the area, the
+//! torque too. With a line load q along the local axes,
 //! the balance of a short piece dx (dF + q dx = 0, dM + x × F dx = 0) gives
 //!
 //! ```text
@@ -26,7 +27,8 @@
 //!
 //! and M = ∫ r × (σ x) dA with r = (0, y, z) gives the stress along the beam
 //! σ = N/A + M_y z / I_y − M_z y / I_z: M_y above zero pulls the side z > 0, M_z above zero
-//! pushes the side y > 0.
+//! pushes the side y > 0. That is for principal axes; [`crate::section_values`] has the stress
+//! for any section.
 //!
 //! # Stiffness
 //! Beam theory with shear: M = E I θ' and V = G A_s (slope − θ), where A_s = κA. In the x-y
@@ -58,12 +60,64 @@
 //! The forces inside are those of the exact solution for forces at the ends, so one element
 //! is exact for them: slender beams do not lock, and the shear part is right for stocky ones.
 //!
+//! # Any section
+//! The nodes are at the centre of the area ([`GeneralSection`], [`Beam::general`]). Two things
+//! are added to the above.
+//!
+//! **Axes that are not principal** (I_yz = ∫ y z dA not zero). With σ = E (ε + θ_y' z − θ_z' y),
+//! M_y = ∫ z σ dA and M_z = −∫ y σ dA, the two directions of bending are one problem:
+//! M = B θ' for the vectors M = (M_y, M_z) and θ, with
+//!
+//! ```text
+//!   B = E [  I_y  −I_yz ]     S = [  f_zz  −f_yz ]
+//!         [ −I_yz   I_z ]         [ −f_yz   f_yy ]
+//! ```
+//!
+//! and the energy of the shear forces (V_y, V_z) = (2/L)(−s_z, s_y) is ½ Σ f_ij V_i V_j/G per
+//! mm. With a, s, φ₁ and φ₂ now vectors, the same steps as above give
+//!
+//! ```text
+//!   a = (1/L) B (φ₂ − φ₁)        s = (L/3 B⁻¹ + 4/(G L) S)⁻¹ (φ₁ + φ₂)
+//! ```
+//!
+//! A symmetric 2 × 2 matrix [p q; q r] is two springs again:
+//! p (g_y + q/p g_z)² + (r − q²/p) g_z². With q = 0 they are the springs from before.
+//!
+//! **A shear centre (e_y, e_z) away from the centre of the area.** Shear and twist do no work
+//! on each other about the shear centre ([`crate::section_values`]), so
+//! T − (e_y V_z − e_z V_y) = G J θ_x', and the slopes in φ are those of the line between the
+//! shear centres at the ends, which move by v − e_z θ_x and w + e_y θ_x. That puts the twist
+//! θ_x₂ − θ_x₁ in the rows of φ. A side load on the nodes of a channel thus also twists it.
+//!
+//! # Hinges
+//! A hinge at an end passes on no M_y and M_z: M is zero there, and the node's turns about y
+//! and z are not those of the beam's end. It passes on the forces and the torque. With a hinge
+//! at the first end M(x) = m x/L with m = M₂, so V = (−m_z, m_y)/L, the energy is
+//! ½ mᵀ (L/3 B⁻¹ + S/(G L)) m, the work mᵀ φ₂, and m = (L/3 B⁻¹ + S/(G L))⁻¹ φ₂. The same goes
+//! for a hinge at the second end with −M₁ and φ₁. With two hinges only stretch and twist are left.
+//!
+//! **What the caller must do.** A point where every beam end is a hinge, and which has no
+//! fixture of its turns, can have turns that nothing resists: the beams there resist only
+//! their own twist. The matrix is then singular although nothing is wrong with the frame. For
+//! all such points together:
+//! 1. take the block of the assembled stiffness for their turns only (three per point);
+//! 2. find the turns that this block does not resist (zero pivots in a Cholesky factorisation
+//!    that always takes the largest pivot left);
+//! 3. hold exactly those turns at zero. That changes no force and no movement: the block is
+//!    part of a matrix without negative energy, so a turn that needs no force within the
+//!    block needs none anywhere;
+//! 4. a moment on such a point that a held turn takes up (its reaction is not zero) is an
+//!    error for the user: the point can turn freely under it.
+//!
+//! Do not hold all turns of such points: a hinge passes on twist, so that would add a support.
+//! A matrix that is still singular then means a frame that can really move, such as two beams
+//! in one line with hinges at the point between them.
+//!
 //! # Limits
-//! * y and z must be the principal axes of the section (∫ y z dA = 0).
-//! * The centroid and the shear centre are the same point, and the nodes are there. An angle
-//!   or a channel needs more than this.
-//! * Straight, one section all along, small movements; the twist is Saint-Venant's, without
-//!   the extra stiffness of ends that cannot warp.
+//! * Straight, one section all along, small movements.
+//! * The twist is Saint-Venant's, without the extra stiffness of ends that cannot warp: open
+//!   thin sections held at an end twist less than calculated here. The numbers are in
+//!   [`crate::section_values`].
 
 use crate::coupling::cross;
 use crate::surface::{add_scaled, dot, norm, sub};
@@ -126,6 +180,42 @@ pub(crate) struct Section {
     pub shear_area_z: f64,
 }
 
+impl Section {
+    /// The same section in the general form.
+    fn general(&self) -> GeneralSection {
+        GeneralSection {
+            area: self.area,
+            second_moment_y: self.second_moment_y,
+            second_moment_z: self.second_moment_z,
+            product: 0.0,
+            torsion_constant: self.torsion_constant,
+            shear_flexibility: [1.0 / self.shear_area_y, 0.0, 1.0 / self.shear_area_z],
+            shear_centre: [0.0; 2],
+        }
+    }
+}
+
+/// Any cross-section: its axes need not be principal, nor its shear centre at the centre of
+/// the area, where the nodes are. [`crate::section_values`] makes it from sizes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GeneralSection {
+    /// A (mm²).
+    pub area: f64,
+    /// I_y = ∫ z² dA (mm⁴).
+    pub second_moment_y: f64,
+    /// I_z = ∫ y² dA (mm⁴).
+    pub second_moment_z: f64,
+    /// I_yz = ∫ y z dA (mm⁴), with this sign.
+    pub product: f64,
+    /// J (mm⁴), Saint-Venant's.
+    pub torsion_constant: f64,
+    /// [f_yy, f_yz, f_zz] (1/mm²): the shear energy per mm is ½ Σ f_ij V_i V_j / G for
+    /// forces through the shear centre. Without f_yz these are 1/A_s.
+    pub shear_flexibility: [f64; 3],
+    /// (e_y, e_z) from the centre of the area to the shear centre (mm).
+    pub shear_centre: [f64; 2],
+}
+
 /// The material (MPa).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Material {
@@ -172,13 +262,53 @@ pub(crate) struct Beam {
     pub length: f64,
     /// The local x, y and z as unit vectors in global axes.
     pub axes: [Point; 3],
-    /// The six springs of the module notes: stiffness, and movement per local end movement.
-    springs: [(f64, Ends); 6],
+    /// The springs of the module notes: stiffness, and movement per local end movement. Six,
+    /// and two less for each hinge.
+    springs: Vec<(f64, Ends)>,
+    /// For one hinge: what the moment at the other end is under a line load.
+    propped: Option<Propped>,
+}
+
+/// The moment at the stiff end of a beam with one hinge, under a uniform line load.
+#[derive(Debug, Clone)]
+struct Propped {
+    /// φ about y and z at the stiff end per local end movement.
+    rows: [Ends; 2],
+    /// The moments (M_y, M_z) that hold the stiff end still, per (q_z, −q_y).
+    moment: [[f64; 2]; 2],
+}
+
+/// The largest and the smallest value of a force along a beam.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Extremes {
+    /// The smallest value (N or N·mm).
+    pub smallest: f64,
+    /// Where it is, from the first end (mm); the first place if there are several.
+    pub smallest_at: f64,
+    /// The largest value (N or N·mm).
+    pub largest: f64,
+    /// Where it is, from the first end (mm); the first place if there are several.
+    pub largest_at: f64,
+}
+
+impl Forces {
+    /// In the order of the fields.
+    pub fn list(&self) -> [f64; 6] {
+        [
+            self.axial,
+            self.shear_y,
+            self.shear_z,
+            self.torque,
+            self.moment_y,
+            self.moment_z,
+        ]
+    }
 }
 
 impl Beam {
     /// The beam from `ends[0]` to `ends[1]`. `first_axis` says where the section's first axis
     /// (local y) points; only its part square to the beam counts, and its length does not.
+    /// For a section with principal axes y and z and the shear centre at the centre.
     pub fn new(
         ends: [Point; 2],
         first_axis: Point,
@@ -192,6 +322,37 @@ impl Beam {
             (section.torsion_constant, "torsion constant"),
             (section.shear_area_y, "shear area along y"),
             (section.shear_area_z, "shear area along z"),
+        ] {
+            if !(value > 0.0 && value.is_finite()) {
+                return Err(BeamError::Property(name));
+            }
+        }
+        Self::general(
+            ends,
+            first_axis,
+            &section.general(),
+            material,
+            [false, false],
+        )
+    }
+
+    /// The same for any section. `hinges` says which ends are hinges; the module notes say
+    /// what a caller must do for points where all beams have one.
+    pub fn general(
+        ends: [Point; 2],
+        first_axis: Point,
+        section: &GeneralSection,
+        material: &Material,
+        hinges: [bool; 2],
+    ) -> Result<Self, BeamError> {
+        let [f_yy, f_yz, f_zz] = section.shear_flexibility;
+        for (value, name) in [
+            (section.area, "area"),
+            (section.second_moment_y, "second moment of area about y"),
+            (section.second_moment_z, "second moment of area about z"),
+            (section.torsion_constant, "torsion constant"),
+            (f_yy, "shear flexibility along y"),
+            (f_zz, "shear flexibility along z"),
             (material.youngs_modulus, "Young's modulus"),
             (material.shear_modulus, "shear modulus"),
         ] {
@@ -199,17 +360,27 @@ impl Beam {
                 return Err(BeamError::Property(name));
             }
         }
+        let [e_y, e_z] = section.shear_centre;
+        if ![section.product, f_yz, e_y, e_z]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(BeamError::OutOfRange);
+        }
         let (length, axes) = local_axes(ends, first_axis)?;
-        let springs = springs(length, section, material);
+        let (springs, propped) = springs(length, section, material, hinges);
         // A turn of the line between the ends counts by 2/L in both the row and the force.
         let turn = 2.0 / length;
-        if !(springs.iter()).all(|(k, _)| k.is_normal() && (k * (turn * turn)).is_normal()) {
+        // Not above zero if the product of inertia is larger than any section can have.
+        let usable = |k: f64| k > 0.0 && k.is_normal();
+        if !(springs.iter()).all(|(k, _)| usable(*k) && usable(k * (turn * turn))) {
             return Err(BeamError::OutOfRange);
         }
         Ok(Self {
             length,
             axes,
             springs,
+            propped,
         })
     }
 
@@ -240,6 +411,15 @@ impl Beam {
     /// one end against the other, which is zero for this V, and nothing to the turns. That
     /// is so for a uniform load only. It does move the points between the ends, by q L²/8GA_s
     /// in the middle, which shows when there is a node.
+    ///
+    /// **Any section:** V is zero on average, so the shear centre's place adds no twist of
+    /// one end against the other, and the above holds. In between the beam does twist, because
+    /// the load is on the line of centroids: T is zero, T − (e_y V_z − e_z V_y) is not.
+    ///
+    /// **Hinges:** with two, only q L/2 each is left (M = q x (L − x)/2). With one, the
+    /// turn φ of the other end under that M is L³/24 B⁻¹ (q_z, −q_y) (by virtual work with
+    /// M = m x/L, for which the shear force of the load does no work), and the moment of the
+    /// module notes that turns it back is added.
     pub fn line_load(&self, q: Point) -> Ends {
         self.to_global(&self.line_load_local(q))
     }
@@ -247,7 +427,17 @@ impl Beam {
     fn line_load_local(&self, q: Point) -> Ends {
         let l = self.length;
         let half = self.axes.map(|a| dot(a, q) * l / 2.0);
-        let (my, mz) = (-half[2] * l / 6.0, half[1] * l / 6.0);
+        if let Some(Propped { rows, moment }) = &self.propped {
+            let q = [half[2] * 2.0 / l, -half[1] * 2.0 / l];
+            let m = moment.map(|row| row[0] * q[0] + row[1] * q[1]);
+            return std::array::from_fn(|i| {
+                let ends = if i % 6 < 3 { half[i % 6] } else { 0.0 };
+                ends - m[0] * rows[0][i] - m[1] * rows[1][i]
+            });
+        }
+        let stiff = self.springs.len() == 6;
+        let sixth = if stiff { l / 6.0 } else { 0.0 };
+        let (my, mz) = (-half[2] * sixth, half[1] * sixth);
         [
             half[0], half[1], half[2], 0.0, my, mz, //
             half[0], half[1], half[2], 0.0, -my, -mz,
@@ -275,6 +465,57 @@ impl Beam {
             moment_y: sign * on_ends[at + 4],
             moment_z: sign * on_ends[at + 5],
         })
+    }
+
+    /// The forces inside at `x` mm from the first end, from those at the first end (from
+    /// [`Beam::end_forces`]) and the uniform line load `q` (global axes): the balance of the
+    /// module notes, integrated.
+    pub fn forces_at(&self, start: &Forces, q: Point, x: f64) -> Forces {
+        let [q_x, q_y, q_z] = self.axes.map(|a| dot(a, q));
+        let half = x * x / 2.0;
+        Forces {
+            axial: start.axial - q_x * x,
+            shear_y: start.shear_y - q_y * x,
+            shear_z: start.shear_z - q_z * x,
+            torque: start.torque,
+            moment_y: start.moment_y + start.shear_z * x - q_z * half,
+            moment_z: start.moment_z - start.shear_y * x + q_y * half,
+        }
+    }
+
+    /// The extremes of each force along the beam, in the order of [`Forces::list`]. They are at
+    /// the ends, and for the moments also where the shear force is zero.
+    ///
+    /// The highest stress need not be at any of these places when several forces act together:
+    /// look at places in between too.
+    pub fn extremes(&self, start: &Forces, q: Point) -> [Extremes; 6] {
+        let first = start.list();
+        let mut out = first.map(|v| Extremes {
+            smallest: v,
+            smallest_at: 0.0,
+            largest: v,
+            largest_at: 0.0,
+        });
+        let zero = |shear: f64, q: f64| {
+            let x = shear / q;
+            (x > 0.0 && x < self.length).then_some(x)
+        };
+        let inside = [
+            zero(start.shear_y, dot(self.axes[1], q)),
+            zero(start.shear_z, dot(self.axes[2], q)),
+        ];
+        for x in inside.into_iter().flatten().chain([self.length]) {
+            let here = self.forces_at(start, q, x).list();
+            for (e, v) in out.iter_mut().zip(here) {
+                if v < e.smallest {
+                    (e.smallest, e.smallest_at) = (v, x);
+                }
+                if v > e.largest {
+                    (e.largest, e.largest_at) = (v, x);
+                }
+            }
+        }
+        out
     }
 
     /// Each of the four vectors of `local` in global axes.
@@ -317,31 +558,94 @@ fn local_axes(ends: [Point; 2], first_axis: Point) -> Result<(f64, [Point; 3]), 
     Ok((length, [x, y, cross(x, y)]))
 }
 
-/// The six springs of the module notes, in local axes.
-fn springs(l: f64, s: &Section, m: &Material) -> [(f64, Ends); 6] {
+/// A symmetric 2 × 2 matrix [p q; q r] as (p, q, r).
+type Pair = [f64; 3];
+
+/// The inverse of a symmetric 2 × 2 matrix. Exactly 1/p and 1/r if q is zero.
+fn inverse([p, q, r]: Pair) -> Pair {
+    let first = 1.0 / (p - q / r * q);
+    [first, -q / r * first, 1.0 / (r - q / p * q)]
+}
+
+/// The springs of the module notes, in local axes.
+fn springs(
+    l: f64,
+    s: &GeneralSection,
+    m: &Material,
+    hinges: [bool; 2],
+) -> (Vec<(f64, Ends)>, Option<Propped>) {
     let (e, g) = (m.youngs_modulus, m.shear_modulus);
-    let bend_y = e * s.second_moment_y / l;
-    let bend_z = e * s.second_moment_z / l;
-    // Φ of each plane of bending.
-    let phi = |bend: f64, shear_area: f64| 12.0 * bend / (g * shear_area * l);
-    let sway_xy = 3.0 * bend_z / (1.0 + phi(bend_z, s.shear_area_y));
-    let sway_xz = 3.0 * bend_y / (1.0 + phi(bend_y, s.shear_area_z));
-    // A turn of the line between the ends counts at both of them.
-    let c = 2.0 / l;
-    // Per spring: ux, uy, uz, rx, ry, rz of the first end, then of the second.
-    #[rustfmt::skip]
-    let rows = [
-        // Stretch u₂ − u₁ and twist.
-        (e * s.area / l, [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-        (g * s.torsion_constant / l, [0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-        // φ₂ − φ₁ about y and about z: the same moment all along.
-        (bend_y, [0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-        (bend_z, [0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
-        // φ₁ + φ₂ in the x-y and in the x-z plane: with shear.
-        (sway_xy, [0.0, c, 0.0, 0.0, 0.0, 1.0, 0.0, -c, 0.0, 0.0, 0.0, 1.0]),
-        (sway_xz, [0.0, 0.0, -c, 0.0, 1.0, 0.0, 0.0, 0.0, c, 0.0, 1.0, 0.0]),
+    let [e_y, e_z] = s.shear_centre;
+    let [f_yy, f_yz, f_zz] = s.shear_flexibility;
+    let bending = [
+        e * s.second_moment_y,
+        -(e * s.product),
+        e * s.second_moment_z,
     ];
-    rows
+    let bend_flexibility = inverse(bending);
+    let shear_flexibility = [f_zz, -f_yz, f_yy];
+    // The stiffness of the moments against φ: L/3 B⁻¹ and `share`/(G L) S, inverted.
+    let with_shear = |share: f64| -> Pair {
+        inverse(std::array::from_fn(|i| {
+            l / 3.0 * bend_flexibility[i] + share / (g * l) * shear_flexibility[i]
+        }))
+    };
+    // k (g_y, g_z) as two springs.
+    let pair = |[p, q, r]: Pair, [y, z]: [Ends; 2]| {
+        let both = std::array::from_fn(|i| y[i] + q / p * z[i]);
+        [(p, both), (r - q / p * q, z)]
+    };
+    let c = 1.0 / l;
+    // The part of φ from the slope of the line between the shear centres, about y and z.
+    // Per row: ux, uy, uz, rx, ry, rz of the first end, then of the second.
+    #[rustfmt::skip]
+    let slopes: [Ends; 2] = [
+        [0.0, 0.0, -c, -c * e_y, 0.0, 0.0, 0.0, 0.0, c, c * e_y, 0.0, 0.0],
+        [0.0, c, 0.0, -c * e_z, 0.0, 0.0, 0.0, -c, 0.0, c * e_z, 0.0, 0.0],
+    ];
+    // `slope` times that, with the turns of the ends times `first` and `second`.
+    let rows = |slope: f64, first: f64, second: f64| -> [Ends; 2] {
+        [0, 1].map(|axis| {
+            let mut row = slopes[axis].map(|v| slope * v);
+            (row[4 + axis], row[10 + axis]) = (first, second);
+            row
+        })
+    };
+    let (mut stretch, mut twist) = ([0.0; 12], [0.0; 12]);
+    (stretch[0], stretch[6]) = (-1.0, 1.0);
+    (twist[3], twist[9]) = (-1.0, 1.0);
+    let mut out = vec![
+        (e * s.area / l, stretch),
+        (g * s.torsion_constant / l, twist),
+    ];
+    match hinges {
+        [false, false] => {
+            // φ₂ − φ₁: the same moment all along. Then φ₁ + φ₂: with shear.
+            out.extend(pair(bending.map(|b| b / l), rows(0.0, -1.0, 1.0)));
+            out.extend(pair(with_shear(4.0), rows(2.0, 1.0, 1.0)));
+            (out, None)
+        }
+        [true, true] => (out, None),
+        [at_first, _] => {
+            // φ of the end that is not a hinge.
+            let (rows, sign) = if at_first {
+                (rows(1.0, 0.0, 1.0), -1.0)
+            } else {
+                (rows(1.0, 1.0, 0.0), 1.0)
+            };
+            let k = with_shear(1.0);
+            out.extend(pair(k, rows));
+            let by_load = sign * l.powi(3) / 24.0;
+            let (k, b) = (full(k), full(bend_flexibility));
+            let moment =
+                [0, 1].map(|i| [0, 1].map(|j| by_load * (k[i][0] * b[0][j] + k[i][1] * b[1][j])));
+            (out, Some(Propped { rows, moment }))
+        }
+    }
+}
+
+fn full([p, q, r]: Pair) -> [[f64; 2]; 2] {
+    [[p, q], [q, r]]
 }
 
 #[cfg(test)]

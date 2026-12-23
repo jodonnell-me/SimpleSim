@@ -60,20 +60,17 @@ GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11, and is planned to merge
   angles need more than it has.
 - #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
   `docs/DATA_MODEL.md` "Shells and beams". `migrate_v10_to_v11` is a placeholder for the 0.9.5 one.
-  Studies with a shell or frame are refused (`assembly::not_run_yet`) until #363 to #366.
-- #363 built (engine branch), in review: `simplesim_mesh` reads solids, surfaces and lines of a CAD file
-  (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames (`mesh_study`); `FeMesh.shells`
-  and `FeMesh.beams`.
-- #364 first part done (engine branch): solver `shell`. LE3 is within 0.1 % and LE5 within 2.8 % on the
-  fine mesh (bands 1 % and 3 %). At most 90°/4 per six-node element on curved sheets; thin cones need 8 or
-  more in 90°; three-node elements are not fit for thin curved sheets.
-- #365 first part done (engine branch): solver `section_values` (work values out once per section and
-  material: up to 0.15 s each), `Beam::general`, `held_warping_stress`, `inside_corner_factor`.
-- Being built: shells and beams in a study run (second parts of #364 and #365).
-- Plan for the solver: a shell or beam node gets a second "turning" node at the same point, whose three
-  unknowns are its rotations. Ordering, constraints and assembly then stay as they are, with three
-  unknowns per node, and studies of solids do not change. Checks that use positions or movements
-  (size, free motion, balance) must leave the turning nodes out or treat them as rotations.
+- #363 built (engine branch), second round of review fixes: `simplesim_mesh` reads solids, surfaces and
+  lines of a CAD file (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames
+  (`mesh_study`); `FeMesh.shells` and `FeMesh.beams`.
+- #364 and #365 built (engine branch), in review: shells and frames run in a study (solver `thin`), results
+  in `RunResults::thin` (`simplesim_core::thin_results`). NAFEMS LE3 and LE5 are gated as shells: fine
+  mesh -0.93 % and +2.83 % (limits 1 % and 3 %). `docs/BENCHMARKS.md` has the other cases.
+- #366 (joints between sheets, beams and solids) being built. Until then, items that touch are refused.
+- To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
+  automatic size does not know this (#367). Three-node elements are not fit for thin curved sheets.
+- Solver: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
+  rotations (module comment of `thin`). Studies of solids do not change.
 
 ## Open points (small follow-ups)
 - Assemblies: Measure reads one part at a time (no distance between parts). The sources of the

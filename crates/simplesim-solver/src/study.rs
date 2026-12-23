@@ -62,6 +62,16 @@ pub enum RunError {
     /// settings are not usable). Holds the full message.
     #[error("{0}")]
     Adaptive(String),
+    /// The fine model does not exist (any more).
+    #[error("That fine model no longer exists.")]
+    NoFineModel,
+    /// The area of a fine model could not be cut out or meshed.
+    #[error("The area of the fine model could not be meshed: {0}")]
+    FineArea(String),
+    /// A fine model needs its draft study run at high quality first, and that run did not
+    /// finish. The draft results are not used instead. Holds the full message.
+    #[error("{0}")]
+    HighQualityRun(String),
 }
 
 impl From<SolveError> for RunError {
@@ -225,7 +235,7 @@ pub(crate) fn run_once(
 /// [`SpinAxis::Line`] (a round face's or edge's axis, a global axis or a coordinate
 /// system's Z axis, from [`simplesim_core::coords::spin_axis`]). Borrowed unchanged when
 /// no load spins. Refused in plain English when an axis cannot be found.
-fn resolve_spin_axes<'a>(
+pub(crate) fn resolve_spin_axes<'a>(
     project: &Project,
     loads: &'a [simplesim_core::Load],
 ) -> Result<std::borrow::Cow<'a, [simplesim_core::Load]>, RunError> {
@@ -454,30 +464,7 @@ fn run_with(
         ..
     } = fields;
     simplesim_core::timing::add("total: solve and stresses", solve_seconds);
-    let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
-    let orthotropic = |p: &PartId| {
-        let own = project.part_material(s, *p);
-        own.is_some_and(|(m, _)| m.orthotropic.is_some())
-    };
-    if s.parts().iter().any(orthotropic) && !mesh.notes.iter().any(|n| n == note) {
-        // Shown with the solve checks (and their hover) next to the mesh notes; once,
-        // even if the mesher hands back a mesh that already has it.
-        mesh.notes.push(note.to_string());
-    }
-    for id in s.parts() {
-        // Where the directions of a turned part point now.
-        let (Some(turned), Some((_, stored))) = (project.part(id), project.part_material(s, id))
-        else {
-            continue;
-        };
-        if orthotropic(&id) && turned.placement.is_some_and(|x| x.axis_angle().is_some()) {
-            mesh.notes.push(format!(
-                "Part '{}': {}.",
-                turned.name,
-                simplesim_core::orthotropic::describe_orientation_on(stored, Some(turned))
-            ));
-        }
-    }
+    add_orthotropic_notes(project, s, &mut mesh.notes);
     for warning in simplesim_core::axis_support::unheld_axis_warnings(project, s) {
         if !mesh.notes.contains(&warning) {
             mesh.notes.push(warning);
@@ -542,9 +529,41 @@ fn run_with(
     })
 }
 
+/// What to know about the results of orthotropic parts.
+pub(crate) fn add_orthotropic_notes(
+    project: &Project,
+    s: &simplesim_core::Study,
+    notes: &mut Vec<String>,
+) {
+    let note = crate::orthotropic::ORTHOTROPIC_CRITERIA_NOTE;
+    let orthotropic = |p: &PartId| {
+        let own = project.part_material(s, *p);
+        own.is_some_and(|(m, _)| m.orthotropic.is_some())
+    };
+    if s.parts().iter().any(orthotropic) && !notes.iter().any(|n| n == note) {
+        // Shown with the solve checks (and their hover) next to the mesh notes; once,
+        // even if the mesher hands back a mesh that already has it.
+        notes.push(note.to_string());
+    }
+    for id in s.parts() {
+        // Where the directions of a turned part point now.
+        let (Some(turned), Some((_, stored))) = (project.part(id), project.part_material(s, id))
+        else {
+            continue;
+        };
+        if orthotropic(&id) && turned.placement.is_some_and(|x| x.axis_angle().is_some()) {
+            notes.push(format!(
+                "Part '{}': {}.",
+                turned.name,
+                simplesim_core::orthotropic::describe_orientation_on(stored, Some(turned))
+            ));
+        }
+    }
+}
+
 /// The fixture's reaction in its own directions from the solver's `support_own` entry
 /// (see `SolvedFields::support_own`).
-fn own_reaction(kind: &FixtureKind, own: Option<Point>) -> Option<OwnReaction> {
+pub(crate) fn own_reaction(kind: &FixtureKind, own: Option<Point>) -> Option<OwnReaction> {
     let own = own?;
     match kind {
         FixtureKind::Displacement {

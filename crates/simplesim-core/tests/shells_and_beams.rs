@@ -8,14 +8,13 @@ use simplesim_core::assembly::{
 use simplesim_core::command::CellKind;
 use simplesim_core::run::study_inputs_hash;
 use simplesim_core::*;
-use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
 // ---------------------------------------------------------------- the frozen v10 file
 
 fn sample_path() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v10_sample.ssim")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v10_bodies_sample.ssim")
 }
 
 /// Fingerprints written down when the sample was made, by the version 10 code.
@@ -75,28 +74,41 @@ fn format_v10_fingerprints_and_joints_do_not_change() {
     assert!(joints_current(&p, study));
 }
 
+/// Made by the 0.9.5 code: the version 10 sample of `tests/fine_model.rs` with two fine models.
+/// The fingerprints are what that code gave for the study and for them.
 #[test]
-fn a_version_11_file_opens() {
-    // The file of 0.9.5 with nothing of 0.9.5 in it.
-    let bytes = std::fs::read(sample_path()).unwrap();
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).unwrap();
-        let name = entry.name().to_string();
-        let mut data = Vec::new();
-        std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
-        if name == "project.json" {
-            let mut json: serde_json::Value = serde_json::from_slice(&data).unwrap();
-            json["format_version"] = 11.into();
-            data = serde_json::to_vec(&json).unwrap();
-        }
-        out.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        out.write_all(&data).unwrap();
-    }
-    let p = file::from_bytes(&out.finish().unwrap().into_inner()).unwrap();
-    assert_eq!(p, file::from_bytes(&bytes).unwrap());
+fn format_v11_sample_opens_and_keeps_every_value() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/format_v11_sample.ssim");
+    let bytes = std::fs::read(path).unwrap();
+    let mut raw = project_json(&bytes);
+    assert_eq!(raw["format_version"], 11);
+    let p = file::from_bytes(&bytes).unwrap();
+    raw["format_version"] = FORMAT_VERSION.into();
+    let saved = file::to_bytes(&p).unwrap();
+    assert_eq!(project_json(&saved), raw);
+    assert_eq!(file::from_bytes(&saved).unwrap(), p);
+    let s = p.studies.iter().find(|s| s.name == "Base only").unwrap();
+    assert_eq!(
+        study_inputs_hash(&p, s.id).unwrap(),
+        "f548ca5f293b9ebfc82a20ea54a014962c7413fadfdd3e2f18d016a54eba458d"
+    );
+    let fine: Vec<(&str, String)> = (s.fine_models.iter())
+        .map(|f| {
+            let hash = fine_model::fine_model_inputs_hash(&p, f.id).unwrap();
+            (f.name.as_str(), hash)
+        })
+        .collect();
+    let want = [
+        (
+            "Corner",
+            "1ad4cd72b85f69660df9e5111c04e9d885e31f37880315f118dd8d0486524d24",
+        ),
+        (
+            "Middle",
+            "b479e060c93dd817c5422b577b9670144669e70fc5f082899408c559b76b56d3",
+        ),
+    ];
+    assert_eq!(fine, want.map(|(n, h)| (n, h.to_string())));
 }
 
 // ---------------------------------------------------------------- a project to work with
@@ -2361,4 +2373,51 @@ fn commands_with_a_cad_file_are_refused_from_json() {
         assert!(c.refused_from_json().unwrap().contains("JSON"), "{c:?}");
     }
     assert_eq!(frame(None).refused_from_json(), None);
+}
+
+#[test]
+fn fine_models_and_shells_or_beams_exclude_each_other() {
+    let fine = |study| Command::AddFineModel {
+        study,
+        name: String::new(),
+        area: FineBox {
+            centre: v(20.0, 20.0, 1.0),
+            size: v(20.0, 20.0, 10.0),
+        },
+        mesh: Default::default(),
+        cut_limit: 0.05,
+    };
+    let shell = |part| Command::SetPartShell {
+        part,
+        faces: vec![measured(TOP, 2.0)],
+        edges: Vec::new(),
+    };
+    let frame = |studies| Command::AddFrame {
+        name: "Post".into(),
+        points: vec![point(1, 0.0, 0.0, 0.0), point(2, 0.0, 0.0, 90.0)],
+        beams: vec![beam(1, 1, 2)],
+        source: None,
+        studies,
+    };
+    // First the fine model: the study cannot become one with a shell or a frame.
+    let mut w = world();
+    w.s.apply(fine(w.study)).unwrap();
+    for (command, says) in [(shell(w.a), "shell"), (frame(vec![w.study]), "beams")] {
+        let before = w.s.project().clone();
+        let why = w.s.apply(command).unwrap_err().to_string();
+        assert!(
+            why.contains(says) && why.contains("Delete the fine model"),
+            "{why}"
+        );
+        assert_eq!(*w.s.project(), before);
+    }
+    // First the shell or the frame: no fine model.
+    let mut w = world();
+    w.s.apply(shell(w.a)).unwrap();
+    let why = w.s.apply(fine(w.study)).unwrap_err().to_string();
+    assert!(why.contains("shell"), "{why}");
+    let mut w = world();
+    w.s.apply(frame(vec![w.study])).unwrap();
+    let why = w.s.apply(fine(w.study)).unwrap_err().to_string();
+    assert!(why.contains("beams"), "{why}");
 }

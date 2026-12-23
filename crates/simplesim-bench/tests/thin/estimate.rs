@@ -1,5 +1,5 @@
 //! The error estimate of shells against the true error, on problems with a known answer (issue
-//! #369), on Gmsh's meshes. docs/BENCHMARKS.md, section 15, has the numbers.
+//! #369), on Gmsh's meshes. docs/BENCHMARKS.md, section 18, has the numbers.
 //!
 //! The answers are those of the shell model itself (Reissner-Mindlin, with 1 + z/R in curved sheets),
 //! derived where they are used: against another theory the difference of the two would look like an

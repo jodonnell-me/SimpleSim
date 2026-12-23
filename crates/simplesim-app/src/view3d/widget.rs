@@ -45,6 +45,9 @@ struct SceneKey {
     show_symbols: bool,
     style: DisplayStyle,
     results_rev: u64,
+    /// The grey part round the results, by address.
+    context: Option<usize>,
+    marked: BTreeSet<FaceId>,
     deformed: bool,
     scale_bits: u64,
     preview: Option<LoadPreview>,
@@ -137,6 +140,10 @@ impl ViewState {
             show_symbols: self.show_symbols,
             style: self.style,
             results_rev: self.results_revision(),
+            context: (self.context.as_ref())
+                .filter(|_| self.results.is_some())
+                .map(|c| std::sync::Arc::as_ptr(c) as usize),
+            marked: self.marked_faces.clone(),
             deformed: self.drawn_scale().is_some(),
             scale_bits: self.drawn_scale().unwrap_or(0.0).to_bits(),
             preview: self.preview.clone(),
@@ -169,6 +176,7 @@ impl ViewState {
                 if plan.mesh_edges {
                     lines = surface.mesh_edge_vertices();
                 }
+                super::context::mark(&mut tris, &res.mesh, &self.marked_faces);
                 if let Some(iso) = &self.iso_overlay {
                     tris.extend(iso.ghost_vertices(&surface.pos));
                     tris.extend(iso.surface_vertices());
@@ -234,8 +242,13 @@ impl ViewState {
                     }
                 }
             }
+            let grey = (self.context.as_ref())
+                .filter(|_| self.results.is_some())
+                .map(|c| super::context::grey_vertices(c, self.drawn_scale()))
+                .unwrap_or_default();
             simplesim_core::timing::time("draw: upload the buffers", || {
                 renderer.set_geometry(device, &tris, &lines);
+                renderer.set_context(device, &grey);
             });
             self.gpu.key = Some(key);
         }
@@ -259,7 +272,11 @@ impl ViewState {
         // The bounds are only worked out when a fit was asked for.
         let bounds = match (&self.gpu.results_surface, input.part) {
             _ if !self.fit_requested() => None,
-            (Some(s), _) => s.bounds(),
+            // With the part round it the area is fitted with some of the part in view.
+            (Some(s), _) => {
+                let wider = if self.context.is_some() { 1.7 } else { 1.0 };
+                s.bounds().map(|(c, r)| (c, r * wider))
+            }
             (None, part) => match &self.assembly {
                 Some(scene) => scene.sphere(),
                 None => part.map(|(_, p)| (p.center, p.radius)),

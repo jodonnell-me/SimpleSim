@@ -253,6 +253,7 @@ fn full() -> Project {
             solver_settings: SolverSettings::default(),
             status: StudyStatus::default(),
             assembly: Assembly::default(),
+            fine_models: Vec::new(),
         });
     }
     p

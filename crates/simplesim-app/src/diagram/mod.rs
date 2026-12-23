@@ -248,6 +248,10 @@ fn point_row(ui: &mut Ui, label: &str, text: &mut [String; 3], units: DisplayUni
     pick
 }
 
+/// Why there is no shear and moment diagram of a fine area.
+pub(crate) const ONLY_PART_OF_THE_SECTION: &str = "The fine area holds only part of the cross-section, so its forces are not those of the \
+     part. Click \"Full part\" to draw this diagram.";
+
 fn body(app: &mut SimpleSimApp, ui: &mut Ui, units: DisplayUnits) {
     let current = app.results.freshness() == Freshness::Current;
     let Some(results) = app.results.results() else {
@@ -259,6 +263,10 @@ fn body(app: &mut SimpleSimApp, ui: &mut Ui, units: DisplayUnits) {
             RichText::new("The results are out of date. Run the study to update them.")
                 .color(ui.visuals().warn_fg_color),
         );
+    }
+    if app.diagram.kind == DiagramKind::ShearMoment && app.results.fine_area().is_some() {
+        ui.label(RichText::new(ONLY_PART_OF_THE_SECTION).color(ui.visuals().warn_fg_color));
+        return;
     }
     let two_d = results.mesh.is_2d();
     let id = app.results.revision();

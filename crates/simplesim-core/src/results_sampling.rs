@@ -752,7 +752,8 @@ pub struct PointValue {
 pub struct FieldSampler<'a> {
     locator: Locator<'a>,
     values: Vec<f64>,
-    /// The yield strength, for the factor of safety (values are then von Mises).
+    /// The yield strength, for the factor of safety (values are then von Mises); 1 when the
+    /// parts have different ones (values are then von Mises / the part's own yield strength).
     yield_strength: Option<f64>,
 }
 
@@ -1507,5 +1508,96 @@ mod tests {
         assert!(near[2].is_none());
         r.yield_strength = None;
         assert!(ResultField::FactorOfSafety.values(&r).is_err());
+    }
+
+    /// Two separate boxes of one part each, 100 MPa in both, yield strengths 400 and 300 MPa:
+    /// the factor of safety is 4 in the first and 3 in the second, at points and on a path,
+    /// and infinite without stress. The results have no yield strength for the whole model.
+    #[test]
+    fn factor_of_safety_uses_the_strength_of_each_part() {
+        use crate::assembly_results::{AssemblyResults, PartResult};
+        use crate::ids::PartId;
+        use crate::stress::{FosCriterion, Strengths};
+        for quadratic in [false, true] {
+            let mut mesh = box_mesh([2.0, 2.0, 2.0], [1, 1, 1], quadratic, 0.0);
+            let (n, e) = (mesh.nodes.len(), mesh.tets.len());
+            let second: Vec<_> = mesh
+                .nodes
+                .iter()
+                .map(|p| [p[0] + 5.0, p[1], p[2]])
+                .collect();
+            mesh.nodes.extend(second);
+            let tets: Vec<_> = mesh.tets.iter().map(|t| t.map(|i| i + n)).collect();
+            mesh.tets.extend(tets);
+            let mid: Vec<_> = mesh.mid.iter().map(|t| t.map(|i| i + n)).collect();
+            mesh.mid.extend(mid);
+            let part = |id: u32, sy: Option<f64>, nodes, elements| PartResult {
+                part: PartId(id.into()),
+                name: String::new(),
+                material: String::new(),
+                strengths: Strengths {
+                    yield_strength: sy,
+                    ..Default::default()
+                },
+                mass: 0.0,
+                volume: 0.0,
+                nodes,
+                elements,
+                highest_stress: None,
+                highest_stress_elsewhere: None,
+                lowest_factor_of_safety: None,
+                lowest_factor_of_safety_elsewhere: None,
+                largest_displacement: None,
+                error_percent: None,
+            };
+            let pulled = vec![[100.0, 0.0, 0.0, 0.0, 0.0, 0.0]; 2 * n];
+            let mut r = results_with(mesh, Dimension::Solid3d, pulled);
+            r.yield_strength = None;
+            let parts = |second| {
+                Some(Box::new(AssemblyResults {
+                    parts: vec![
+                        part(1, Some(400.0), 0..n, 0..e),
+                        part(2, second, n..2 * n, e..2 * e),
+                    ],
+                    ..Default::default()
+                }))
+            };
+            r.assembly = parts(Some(300.0));
+            let fos = ResultField::FactorOfSafety;
+            let at = [[1.1, 0.9, 1.2], [6.1, 0.9, 1.2]];
+            let got = sample_points(&r, fos, &at).unwrap();
+            for (v, want) in got.iter().zip([4.0, 3.0]) {
+                assert!(
+                    (v.unwrap().value - want).abs() < 1e-12,
+                    "{v:?} is not {want}"
+                );
+            }
+            let line = PathSpec::Line {
+                a: [0.5, 0.9, 1.2],
+                b: [6.5, 0.9, 1.2],
+                count: 13,
+            };
+            let on_path = sample_path(&r, fos, &line).unwrap();
+            for q in &on_path {
+                let want = match q.point[0] {
+                    x if x < 2.0 - 1e-9 => Some(4.0),
+                    x if x > 5.0 + 1e-9 => Some(3.0),
+                    _ => continue, // on a face, or in the gap between the parts
+                };
+                let got = q.value.map(|v| (v.value * 1e9).round() / 1e9);
+                assert_eq!(got, want, "at {:?}", q.point);
+            }
+            let nodes = r.factor_of_safety().unwrap();
+            assert!((nodes[0] - 4.0).abs() < 1e-12 && (nodes[n] - 3.0).abs() < 1e-12);
+            r.check_strengths(FosCriterion::VonMises).unwrap();
+            assert!(r.check_strengths(FosCriterion::MohrCoulomb).is_err());
+            r.von_mises.fill(0.0);
+            let free = sample_points(&r, fos, &at).unwrap();
+            assert!(free.iter().all(|v| v.unwrap().value == f64::INFINITY));
+            // One part without a yield strength: refused, as the plot at the nodes is.
+            r.assembly = parts(None);
+            assert!(r.check_strengths(FosCriterion::VonMises).is_err());
+            assert!(sample_points(&r, fos, &at).is_err());
+        }
     }
 }

@@ -28,7 +28,7 @@ In Simple mode, after a draft run, click **Re-run at high quality** in the **Res
 
 ## Improve the mesh automatically
 
-See [Adaptive meshing](adaptive).
+See [Adaptive meshing](adaptive). For a much finer mesh in one small area only, see [Fine models](fine-models).
 
 ## Good to know
 

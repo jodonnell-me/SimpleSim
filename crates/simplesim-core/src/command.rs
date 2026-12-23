@@ -427,7 +427,8 @@ pub enum Command {
         cell: CellKind,
     },
     /// Adds a study like `study` (same kind, dimension, part and section) with copies
-    /// (new ids) of its material, mesh, fixture and load cells. One undo step. The new
+    /// (new ids) of its material, mesh, fixture and load cells, its joints, connectors and
+    /// fine models. One undo step. The new
     /// study's id is first in [`Outcome::created`]; it needs a run.
     DuplicateStudy {
         /// The study to copy.
@@ -836,6 +837,37 @@ pub enum Command {
         /// Its kind and sizes now.
         shape: crate::cross_section::SectionShape,
     },
+    /// Adds a fine model to a 3D study with one part and no connectors (see
+    /// [`crate::fine_model`]). The study's own results stay up to date.
+    AddFineModel {
+        /// The study.
+        study: StudyId,
+        /// Name; empty: "Fine model 1", 2, ...
+        name: String,
+        /// The area it covers.
+        area: crate::fine_model::FineBox,
+        /// Its mesh; when left out: automatic size, high quality.
+        #[serde(default)]
+        mesh: crate::fine_model::FineMesh,
+        /// Limit of the cut check as a fraction; when left out: 0.05.
+        #[serde(default = "crate::fine_model::default_cut_limit")]
+        cut_limit: f64,
+    },
+    /// Changes a fine model. Its results are out of date only when the area or the mesh
+    /// changed; the study's own never are. Renamed alone with `Rename`; deleted with
+    /// `Delete`.
+    UpdateFineModel {
+        /// The fine model.
+        id: FineModelId,
+        /// Name.
+        name: String,
+        /// The area it covers.
+        area: crate::fine_model::FineBox,
+        /// Its mesh.
+        mesh: crate::fine_model::FineMesh,
+        /// Limit of the cut check as a fraction.
+        cut_limit: f64,
+    },
     /// Replaces the report settings (title page texts, notes, plots).
     SetReportSettings {
         /// The new settings.
@@ -1077,6 +1109,11 @@ impl Command {
             }
             Self::AddCrossSection { name, .. } => format!("Add cross-section '{name}'"),
             Self::UpdateCrossSection { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddFineModel { name, .. } if name.trim().is_empty() => {
+                "Add fine model".to_string()
+            }
+            Self::AddFineModel { name, .. } => format!("Add fine model '{name}'"),
+            Self::UpdateFineModel { id, .. } => format!("Change {}", l(id.0)),
             Self::SetReportSettings { .. } => "Change the report settings".to_string(),
         }
     }
@@ -1120,6 +1157,7 @@ enum Kind {
     Connector,
     Frame,
     CrossSection,
+    FineModel,
 }
 
 impl Kind {
@@ -1145,6 +1183,7 @@ impl Kind {
             Self::Connector => "connector",
             Self::Frame => "frame",
             Self::CrossSection => "cross-section",
+            Self::FineModel => "fine model",
         }
     }
 }
@@ -1186,6 +1225,9 @@ fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
     }
     if let Some((_, c)) = p.connector(ConnectorId(id)) {
         return Some((Kind::Connector, c.name.clone()));
+    }
+    if let Some((_, f)) = p.fine_model(FineModelId(id)) {
+        return Some((Kind::FineModel, f.name.clone()));
     }
     if let Some((_, s)) = p.split_line(SplitId(id)) {
         return Some((Kind::SplitLine, s.name.clone()));
@@ -1325,11 +1367,12 @@ pub(crate) struct Effects {
 /// Applies `cmd` to `p`. On `Err` the caller discards `p` (the session works on a copy).
 pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, CommandError> {
     let mut fx = Effects::default();
-    // Looked up before a split is gone, so the undo menu can name it.
-    let deleted = matches!(
-        cmd,
-        Command::DeleteSplitLine { .. } | Command::DeleteSplitPoint { .. }
-    )
+    // Looked up before a split or fine model is gone, so the undo menu can name it.
+    let deleted = match cmd {
+        Command::DeleteSplitLine { .. } | Command::DeleteSplitPoint { .. } => true,
+        Command::Delete { id } => p.fine_model(FineModelId(*id)).is_some(),
+        _ => false,
+    }
     .then(|| cmd.describe_in(p));
     run(p, cmd, &mut fx)?;
     // A whole face or edge that is split means all its pieces.
@@ -1740,6 +1783,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 c.id = ConnectorId(p.allocate_id());
                 fx.created.push(c.id.0);
             }
+            let mut fine_models = src.fine_models.clone();
+            for f in &mut fine_models {
+                f.id = FineModelId(p.allocate_id());
+                fx.created.push(f.id.0);
+            }
             p.studies.push(Study {
                 id,
                 name: name.clone(),
@@ -1749,6 +1797,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 load_cell,
                 status: StudyStatus::NeedsReRun,
                 assembly,
+                fine_models,
                 ..src
             });
         }
@@ -2084,6 +2133,20 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             };
             fx.touched = studies_with(p, |s| s.frames().iter().any(has));
         }
+        Command::AddFineModel {
+            study: sid,
+            name,
+            area,
+            mesh,
+            cut_limit,
+        } => crate::fine_model::add(p, *sid, name, (*area, *mesh, *cut_limit), fx)?,
+        Command::UpdateFineModel {
+            id,
+            name,
+            area,
+            mesh,
+            cut_limit,
+        } => crate::fine_model::update(p, *id, name, (*area, *mesh, *cut_limit))?,
         Command::SetReportSettings { settings } => p.report = settings.clone(),
     }
     Ok(())
@@ -2171,6 +2234,7 @@ fn new_study(
         solver_settings: SolverSettings::default(),
         status: StudyStatus::NeedsReRun,
         assembly: crate::assembly::Assembly::default(),
+        fine_models: Vec::new(),
     });
     fx.created.extend([
         id.0,
@@ -2433,6 +2497,11 @@ fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
             return Ok(());
         }
     }
+    let mut fine = p.studies.iter_mut().flat_map(|s| &mut s.fine_models);
+    if let Some(f) = fine.find(|f| f.id.0 == id) {
+        f.name = name.to_string();
+        return Ok(());
+    }
     if let Some(n) = p.split_name_mut(id) {
         *n = name.to_string();
         return Ok(());
@@ -2610,9 +2679,12 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
             })
             .map(|f| format!("frame '{}'", f.name))
             .collect(),
-        Kind::DesignStudy | Kind::SplitLine | Kind::SplitPoint | Kind::Joint | Kind::Connector => {
-            Vec::new()
-        }
+        Kind::DesignStudy
+        | Kind::SplitLine
+        | Kind::SplitPoint
+        | Kind::Joint
+        | Kind::Connector
+        | Kind::FineModel => Vec::new(),
     }
 }
 
@@ -2701,7 +2773,8 @@ pub(crate) fn studies_using_system(p: &Project, cs: CsId) -> Vec<StudyId> {
     })
 }
 
-pub(crate) fn join_and(items: &[String]) -> String {
+/// "a", "a and b" or "a, b and c", for messages.
+pub fn join_and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [a] => a.clone(),
@@ -2773,6 +2846,11 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
                 if all.len() != before {
                     fx.touched.push(s.id);
                 }
+            }
+        }
+        Kind::FineModel => {
+            for s in &mut p.studies {
+                s.fine_models.retain(|f| f.id.0 != id);
             }
         }
         Kind::FaceGroup => p.face_groups.retain(|o| o.id.0 != id),

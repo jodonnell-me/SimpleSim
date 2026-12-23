@@ -22,6 +22,7 @@ pub mod animation;
 pub mod assembly;
 pub mod camera;
 pub mod colormap;
+pub mod context;
 pub mod dead_zone;
 pub mod ghost;
 pub mod glide;
@@ -140,6 +141,11 @@ pub struct ViewState {
     pub section_on: bool,
     /// The section plane. Only used while `section_on`.
     pub section: SectionPlane,
+    /// A whole part drawn in see-through grey round the plotted results (a fine model in
+    /// its full part), deformed like them. Only drawn while results are shown.
+    pub context: Option<std::sync::Arc<simplesim_core::run::RunResults>>,
+    /// Faces of the plotted results painted in the warning colour (a failed cut check).
+    pub marked_faces: BTreeSet<FaceId>,
     /// Faces drawn as selected (a stronger blue). The editors set this.
     pub selected_faces: BTreeSet<FaceId>,
     /// While a Pressure or Force per area editor holds a formula: the picked faces or
@@ -256,6 +262,8 @@ impl ViewState {
                 offset: 0.0,
                 flip: false,
             },
+            context: None,
+            marked_faces: BTreeSet::new(),
             selected_faces: BTreeSet::new(),
             preview: None,
             triad_inset: 0.0,
@@ -582,6 +590,8 @@ impl ViewState {
     /// frames the new part. Keeps the display switches (symbols, style).
     pub fn reset(&mut self) {
         self.selected_faces.clear();
+        self.context = None;
+        self.marked_faces.clear();
         self.preview = None;
         self.hover_face = None;
         self.hidden_faces.clear();

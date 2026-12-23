@@ -30,5 +30,6 @@ The work tree on the left lists each step. A tick means the step is ready. A war
 - Every change is one step that you can undo. Press `Ctrl+Z`.
 - SimpleSim saves a recovery copy every 2 minutes while you have unsaved changes.
 - The first run uses a fast, rough mesh. Check important results at high quality. See [How accurate SimpleSim is](accuracy).
+- For a better answer at one hole or corner, make a small area with a finer mesh. See [Fine models](fine-models).
 - The units are mm, N and MPa. See [Units](units).
 - Press `F1` at any time to open this help.

@@ -478,6 +478,9 @@ pub struct ReimportReport {
     pub picks_kept: Vec<String>,
     /// What happens to the shell of a part calculated as one: plain-English lines.
     pub shell: Vec<String>,
+    /// Fine models of studies of the part when the file changed: their box stays at the
+    /// same place, which may not be round the same detail any more (their names).
+    pub fine_models_kept: Vec<String>,
 }
 
 impl ReimportReport {
@@ -577,6 +580,12 @@ impl ReimportReport {
             ));
         }
         out.extend(self.picks_kept.iter().cloned());
+        for f in &self.fine_models_kept {
+            out.push(format!(
+                "Fine model '{f}' keeps its box at the same place. Check that it is still \
+                 around the detail you want to see."
+            ));
+        }
         out.extend(self.kept_reasons.iter().cloned());
         for s in self
             .sections_kept
@@ -720,6 +729,7 @@ pub fn plan(
             kept_reasons: Vec::new(),
             picks_kept: Vec::new(),
             shell: Vec::new(),
+            fine_models_kept: Vec::new(),
         });
     }
     let matching = match_faces(old.file_faces(), new_faces);
@@ -807,6 +817,12 @@ pub fn plan(
         kept_reasons: Vec::new(),
         picks_kept,
         shell,
+        fine_models_kept: project
+            .studies
+            .iter()
+            .filter(|s| changed_file && s.has_part(part))
+            .flat_map(|s| s.fine_models.iter().map(|f| f.name.clone()))
+            .collect(),
     })
 }
 

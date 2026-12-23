@@ -169,8 +169,10 @@ Details decided by the owner on 2026-12-22 (`docs/UI.md`, "0.9.4 — owner decis
 - [x] 2. [L] Connectors: rigid links, springs, pins, bolts (in this order)
 - [x] 3. [M] Adaptive meshing for assemblies
 
-### 0.9.5 — Submodelling
-1. [L] Submodelling (a fine model of one area, driven by a coarse run)
+### 0.9.5 — Submodelling (done, version 0.9.5)
+Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.5 — owner decisions
+2026-12-23"); GitHub milestone "0.9.5". 3D studies with one part only.
+- [x] 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
 
 ### 0.9.6 — Shells and beams
 Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.6 — owner decisions
@@ -189,6 +191,8 @@ Left out of 0.9.6 by the owner (2026-12-23): automatic middle surface, beam from
 steel profiles, typed section values, beams joined to solids, beam diagrams in the 3D view, table of
 beams ·
 Held warping of twisted open beam sections in the calculation (0.9.6 only warns; owner, 2026-12-23) ·
+Fine models: a more detailed CAD file for the area, assemblies, 2D studies, a sphere as the area, a
+section in the PDF report (left out of 0.9.5 by the owner, 2026-12-23) ·
 Welds as a connector · assemblies in 2D studies, with split lines and in design studies (left out of
 0.9.4 by the owner, 2026-12-22) ·
 Frequency (natural vibration modes) · buckling (uses the frequency eigenvalue solver) ·

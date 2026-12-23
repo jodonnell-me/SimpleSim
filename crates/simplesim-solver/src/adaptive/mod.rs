@@ -18,7 +18,7 @@
 //!
 //! The solve of each pass is exactly the solve of a normal run on that mesh.
 
-mod sharp;
+pub(crate) mod sharp;
 mod sheets;
 mod sizes;
 

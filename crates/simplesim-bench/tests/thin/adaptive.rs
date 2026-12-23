@@ -1,5 +1,5 @@
 //! Adaptive meshing on shells, alone and beside solids and beams (issue #369). docs/BENCHMARKS.md,
-//! section 15, has the numbers.
+//! section 18, has the numbers.
 
 use super::estimate::{Disc, Exact, compare};
 use super::*;

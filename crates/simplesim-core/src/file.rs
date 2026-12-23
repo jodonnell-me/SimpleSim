@@ -70,7 +70,9 @@
 //!   materials of parts (`MaterialCell::own`). A v9 file has none; all are left out of the
 //!   file in that state, so the fingerprints of a v9 file's studies do not change. The
 //!   parts of one CAD file share one `parts/` entry.
-//! - 11: SimpleSim 0.9.5.
+//! - 11: SimpleSim 0.9.5. Fine models of a study (`Study::fine_models`, see
+//!   [`crate::fine_model`]). A v10 file has none; an empty list is left out of the file, and
+//!   the fingerprints of studies never depend on it.
 //! - 12: SimpleSim 0.9.6, shells and beams. Parts calculated as a shell (`Part::shell`),
 //!   frames of beams (`Project::frames`) and their cross-sections
 //!   (`Project::cross_sections`), and for a study its frames (`Assembly::frames`), own
@@ -550,10 +552,9 @@ fn migrate_v9_to_v10(mut value: Value) -> Result<Value, FileError> {
     Ok(value)
 }
 
-/// Version 11 is SimpleSim 0.9.5, which is made on another branch.
-///
-/// PLACEHOLDER: only the version number changes here. The 0.9.5 branch supplies the real step
-/// from version 10 to 11; when the two branches are joined, take that one.
+/// Version 11 (SimpleSim 0.9.5) adds fine models to studies. A version 10 file has none,
+/// which is what an absent entry means, so only the version number changes (and with it no
+/// study's fingerprint).
 fn migrate_v10_to_v11(mut value: Value) -> Result<Value, FileError> {
     let obj = value
         .as_object_mut()

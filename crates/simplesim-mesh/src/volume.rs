@@ -46,7 +46,7 @@ pub fn auto_size(diagonal: f64) -> f64 {
 
 /// Elements the automatic size should put through the thinnest wall (about 2.5, so at
 /// least two whole elements fit).
-const ELEMENTS_THROUGH_WALL: f64 = 2.5;
+pub(crate) const ELEMENTS_THROUGH_WALL: f64 = 2.5;
 /// Most elements the thin-wall rule may ask for (about 36 000 Tet10 nodes). Keeps a
 /// default run of a thin plate to seconds; ask for a smaller size by hand to go further.
 const MAX_AUTO_ELEMENTS: f64 = 2.5e4;
@@ -88,7 +88,7 @@ fn auto_size_detail(diagonal: f64, thickness: Option<f64>, volume: Option<f64>) 
     (size, size > wanted * 1.0001)
 }
 
-fn round2(v: f64) -> f64 {
+pub(crate) fn round2(v: f64) -> f64 {
     if v <= 0.0 || !v.is_finite() {
         return v;
     }

@@ -95,6 +95,8 @@ pub struct SimpleSimApp {
     pub results: ResultsPanel,
     /// The latest results of every study (the panel shows the active study's).
     pub store: ResultsStore,
+    /// The results of fine models and which of them is on screen (not saved).
+    pub fine: crate::fine::FineState,
     /// Compare: studies side by side (a view mode, not saved).
     pub compare: crate::compare::CompareState,
     /// The Design study window, its runs and their in-memory results.
@@ -213,6 +215,7 @@ impl SimpleSimApp {
             run: RunWorker::new(),
             results: ResultsPanel::new(),
             store: ResultsStore::new(),
+            fine: Default::default(),
             compare: Default::default(),
             design: Default::default(),
             convergence: Default::default(),

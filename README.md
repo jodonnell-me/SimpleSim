@@ -5,7 +5,7 @@ material. Hold the part with fixtures, and add loads. Press Run. Then read the s
 movement and the factor of safety. SimpleSim runs on Windows, on your own computer. SimpleSim
 itself does not use the internet. Only the update file does, and only when you run it.
 
-> **Version 0.9.4 (test release).** Please try it and tell us what goes wrong. See
+> **Version 0.9.5 (test release).** Please try it and tell us what goes wrong. See
 > [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.
 
 ![The Start page with ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m9-start-page.png)
@@ -115,7 +115,7 @@ or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library
 | Document | What it covers |
 |---|---|
 | [VISION](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.4 |
+| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.5 |
 | [STATUS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/STATUS.md) | What is done, in progress and next |
 | [DATA_MODEL](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
 | [UI](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/UI.md) | Window layout, toolbar, keys, panels |

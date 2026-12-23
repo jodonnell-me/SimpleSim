@@ -58,6 +58,19 @@ pub fn size(v: Point) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
+impl Table {
+    /// Counts the force and moment that the rest of the part puts on a fine model through
+    /// its cut faces (N, N·mm) with the reactions. `share` is the run's own force balance
+    /// (`SolveChecks::force_balance`): it judges against the forces at the nodes, because
+    /// the forces through a cut usually cancel almost to zero.
+    pub fn add_cut(&mut self, force: Point, moment: Point, share: f64) {
+        self.sum = add(self.sum, force);
+        self.sum_moment = add(self.sum_moment, moment);
+        self.balance = add(self.applied, self.sum);
+        self.balance_share = share;
+    }
+}
+
 /// Builds the table for a run.
 pub fn table(results: &RunResults) -> Table {
     let rows: Vec<Row> = results

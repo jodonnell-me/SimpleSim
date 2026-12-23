@@ -7,6 +7,22 @@ work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you ne
 
 ## Now
 
+**0.9.5 — submodelling: done** (version 0.9.5), ready for the owner to try. Owner decisions 2026-12-23
+in `docs/UI.md` ("0.9.5 — owner decisions 2026-12-23"). GitHub milestone "0.9.5". File format
+11 (0.9.6, built at the same time, uses 12). Two PRs: engine `feat/0.9.5-engine` (#377),
+then screens `feat/0.9.5-screens` (#378).
+- #352 done: solver `submodel` (the cut moves as the full run moved it; Tet4 and Tet10).
+- #353 done: core `fine_model` (data, commands, suggested boxes, `fine_model_inputs_hash`).
+- #354 done: mesh `fine` (`mesh_fine_area`).
+- #355 done: solver `run_fine_study` is the one entry point (runs the full study first when
+  needed, at high quality when it is set to draft); `fine_loads`, `cut_check`, `fine_sharp`;
+  core `fine_piece`, `fine_results`.
+- #356 done: `docs/BENCHMARKS.md` section 15.
+- #357, #358 done: window screens (`simplesim-app/src/fine/`, `SIMPLESIM_FINE` pictures).
+- #359 done: `simplesim-cli fine`, MCP `fine_tools` and `fine_report`.
+- #360 done: example `examples/plate-fine-model.*` (tested in
+  `simplesim-cli/tests/example_fine.rs`), tour, help, release notes, version 0.9.5.
+
 **0.9.4 — assemblies: done** (version 0.9.4), ready for the owner to try. Owner decisions
 2026-12-22 in `docs/UI.md` ("0.9.4 — owner decisions 2026-12-22"). GitHub milestone "0.9.4":
 issues #337–#350. Two PRs: `feat/0.9.4-engine` (#351), then `feat/0.9.4-screens` (#375). No git
@@ -48,18 +64,20 @@ What 0.9.4 added (where to look):
 - #345 done: `docs/BENCHMARKS.md` section 14; the bracket example is solved in a
   CLI test (#68).
 
+Fixed after the first 0.9.4 build (#379): the factor of safety of assemblies whose parts have
+different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
+
 ## Next
 
-**0.9.5 — submodelling** (`docs/ROADMAP.md`): not started. First a question session with the owner.
+The owner tries 0.9.4 and 0.9.5 (the rolling "latest" build).
 
-**0.9.6 — shells and beams: started** on `feat/0.9.6-engine` (0.9.4 is merged in), at the same time as
-0.9.5. Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
-GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11, and is planned to merge first).
+**0.9.6 — shells and beams: started** on `feat/0.9.6-engine` (0.9.4 and 0.9.5 are merged in). Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
+GitHub milestone "0.9.6". File format 12.
 - #361 done (engine branch): solver `beam` (stiffness, uniform line load and end forces of a straight
   beam with shear; axes and signs in its module comment). Not used by a study yet (#365). Channels and
   angles need more than it has.
 - #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
-  `docs/DATA_MODEL.md` "Shells and beams". `migrate_v10_to_v11` is a placeholder for the 0.9.5 one.
+  `docs/DATA_MODEL.md` "Shells and beams". Fine models (0.9.5) refuse studies with shells or beams.
 - #363 done (engine branch, accepted after four reviews): `simplesim_mesh` reads solids, surfaces and
   lines of a CAD file (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames
   (`mesh_study`); `FeMesh.shells` and `FeMesh.beams`.
@@ -75,6 +93,14 @@ GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11, and is planned to merge
   rotations (module comment of `thin`). Studies of solids do not change.
 
 ## Open points (small follow-ups)
+- Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a
+  right answer; the benchmark now uses inputs with a clear margin); no time is saved on
+  small parts (one larger block: 25 s and 1 GB against 58 s and 8.3 GB, `docs/BENCHMARKS.md`
+  section 15); a passed cut check is no proof (452 runs: 3 of
+  128 bad results missed, 93 of 324 good ones flagged); the test helper `box_mesh` can fold an
+  element at high distortion. Two cut faces on one side of the box get the same name in the
+  command line's list ("low Y side" twice). The `cut-warning` pictures' box fails at 5.01 %
+  against 5 %, so another computer's mesh can make it pass.
 - Assemblies: Measure reads one part at a time (no distance between parts). The sources of the
   tied joints and some bolt sizes are marked "to be checked". How a hole gives way round a bolt
   or pin in a normal steel part is not compared with a reference.
@@ -113,6 +139,7 @@ None.
 | 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
 | 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |
 | 2026-12-23 | Owner (0.9.6 question session): shells and beams both in 0.9.6; shells from picked faces and surface files, thickness measured and changeable; beams drawn or from CAD lines, basic sections with typed sizes; beams with shells and shells with solids, not beams with solids; warn below about 10 times, stop below about 3 times, both to be checked against solids; stress plot opens with the higher of both sides; shells start at high quality; bolts, adaptive meshing and design study work with shells. Details: docs/UI.md "0.9.6 — owner decisions 2026-12-23". |
+| 2026-12-23 | Owner (0.9.5 question session): a fine model is a box inside its full study, from a hot spot, picked faces or by hand; loads and fixtures copied and locked; cut check warns above 5 % (Advanced can change it) and never hides results; a draft full run is run again at high quality first, for the fine model only (changed the same day after a test showed 58 % error); the cut check uses the difference that 95 % of a cut face stays within, as a share of the highest stress away from sharp corners and fixture edges; out of date = marked, Run does both; results in the see-through part, small table and side by side; 3D with one part only, same CAD shape. Details: docs/UI.md "0.9.5 — owner decisions 2026-12-23". |
 | 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |
 | 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |
 | 2026-12-20 | Owner (0.9.2 question session): all seven items in 0.9.2; real PDF with the new library krilla; details in docs/UI.md "0.9.2 — owner decisions 2026-12-20". Owner (after 0.9.2 used most of the plan's usage): leaner team rules — Opus builders only for accuracy work, at most two builders at once, reviews scaled to risk, a fixed checklist in every issue (docs/WORKFLOW.md). |

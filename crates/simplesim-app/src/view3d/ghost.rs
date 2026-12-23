@@ -391,6 +391,11 @@ impl SimpleSimApp {
                         .push(run_line(&s.name, self.store.last_took(run)));
                 }
             }
+            Some(SuggestedChange::RunFine { model }) => {
+                if let Some((_, f)) = project.fine_model(model) {
+                    state.lines.push(format!("Run fine model '{}'", f.name));
+                }
+            }
             Some(SuggestedChange::RunDesign { design }) => {
                 if let Some(d) = project.design_study(design) {
                     state.lines.push(format!("Run design study '{}'", d.name));

@@ -1399,6 +1399,10 @@ pub struct Study {
     /// for a study with one part and no connectors.
     #[serde(default, skip_serializing_if = "crate::assembly::Assembly::is_empty")]
     pub assembly: crate::assembly::Assembly,
+    /// Its fine models, each a small area with its own fine mesh (file format version 11).
+    /// Left out of the file when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fine_models: Vec<crate::fine_model::FineModel>,
 }
 
 macro_rules! lookups {
@@ -1506,6 +1510,9 @@ impl Project {
             }
             if let Some(c) = s.connector(ConnectorId(id)) {
                 return Some(&c.name);
+            }
+            if let Some(f) = s.fine_model(FineModelId(id)) {
+                return Some(&f.name);
             }
         }
         self.split_names()

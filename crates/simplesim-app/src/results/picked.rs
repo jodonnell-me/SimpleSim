@@ -67,12 +67,41 @@ pub struct Row {
     pub point: Point,
     /// The reading, or `None` when the results do not reach the point.
     pub reading: Option<Reading>,
+    /// True when the results are those of a fine model: they reach only its area.
+    pub fine_area: bool,
+}
+
+impl Row {
+    /// What the results do not reach past, in words.
+    fn outside(&self) -> &'static str {
+        if self.fine_area {
+            "outside the fine area"
+        } else {
+            "outside the part"
+        }
+    }
+
+    /// The note of the row.
+    fn note(&self) -> &'static str {
+        match &self.reading {
+            None => NOT_REACHED,
+            Some(r) if r.inside && self.fine_area => FROM_FINE,
+            Some(r) if r.inside => "",
+            Some(_) if self.fine_area => JUST_OUTSIDE_FINE,
+            Some(_) => JUST_OUTSIDE,
+        }
+    }
 }
 
 /// The cell text for a plot with no value at a point.
 pub const NO_VALUE: &str = "no value for this plot";
 /// The note of a point just outside the part.
 pub const JUST_OUTSIDE: &str = "just outside the part: value from the nearest element";
+/// The note of a point just outside the area of a fine model.
+pub const JUST_OUTSIDE_FINE: &str =
+    "just outside the fine area: value of the fine model's nearest element";
+/// The note of a point read in the results of a fine model.
+pub const FROM_FINE: &str = "from the fine model";
 /// The note of a point the results do not reach.
 pub const NOT_REACHED: &str = "The results do not reach this point.";
 
@@ -84,6 +113,7 @@ pub fn rows(
     results: &RunResults,
     plot: Plot,
     criterion: FosCriterion,
+    fine_area: bool,
 ) -> Vec<Row> {
     let data = plots::plot_data(results, plot, criterion);
     let displacement = results.displacement_magnitude();
@@ -95,6 +125,7 @@ pub fn rows(
         .map(|(i, &point)| Row {
             number: i + 1,
             point,
+            fine_area,
             reading: locator.locate(point).map(|loc| Reading {
                 value: match &data {
                     // Mesh quality is one value per element; the nodal "worst" is not a
@@ -166,20 +197,16 @@ pub fn cells(row: &Row, plot: Plot, units: DisplayUnits) -> [String; 7] {
                 None => NO_VALUE.to_string(),
             },
             format!("{} {unit}", length(r.displacement)),
-            if r.inside {
-                String::new()
-            } else {
-                JUST_OUTSIDE.to_string()
-            },
+            row.note().to_string(),
         ],
         None => [
             row.number.to_string(),
             x,
             y,
             z,
-            "outside the part".to_string(),
-            "outside the part".to_string(),
-            NOT_REACHED.to_string(),
+            row.outside().to_string(),
+            row.outside().to_string(),
+            row.note().to_string(),
         ],
     }
 }
@@ -228,13 +255,20 @@ pub fn csv(rows: &[Row], plot: Plot, units: DisplayUnits) -> String {
             Some(r) => (
                 r.value.map(|v| format!("{v:e}")).unwrap_or_default(),
                 format!("{:e}", len(r.displacement)),
-                if r.inside { "yes" } else { "no" },
-                match (r.value, r.inside) {
-                    (None, _) => NO_VALUE,
-                    (_, false) => JUST_OUTSIDE,
-                    _ => "",
+                match (r.inside, row.fine_area) {
+                    (true, _) => "yes",
+                    // Just outside the fine area: it can well be inside the part.
+                    (false, true) => "",
+                    (false, false) => "no",
+                },
+                if r.value.is_none() {
+                    NO_VALUE
+                } else {
+                    row.note()
                 },
             ),
+            // For a fine model the point can well be inside the part.
+            None if row.fine_area => (String::new(), String::new(), "", row.outside()),
             None => (String::new(), String::new(), "outside", NOT_REACHED),
         };
         text.push_str(&format!(
@@ -312,7 +346,7 @@ mod tests {
             "the same place twice is kept once"
         );
         let r = tet_results();
-        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
+        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises, false);
         let reading = rows[0].reading.as_ref().unwrap();
         // Von Mises = 1 * x + 2 * y + 3 * z (corner values 0, 10, 20, 30 at 10 mm):
         // 2 + 6 + 3 = 11 MPa; displacement = x/10 + 2 y/10 + 3 z/10 = 1.1 mm.
@@ -332,9 +366,9 @@ mod tests {
         kept.keep([2.0, 3.0, 1.0]);
         kept.keep([500.0, 0.0, 0.0]);
         let mut r = tet_results();
-        let first = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
+        let first = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises, false);
         r.von_mises = vec![0.0, 20.0, 40.0, 60.0];
-        let second = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
+        let second = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises, false);
         let v = |rows: &[Row]| rows[0].reading.as_ref().unwrap().value.unwrap();
         assert!(
             (v(&second) - 2.0 * v(&first)).abs() < 1e-9,
@@ -362,7 +396,7 @@ mod tests {
             tets: vec![[0, 1, 2, 3]],
             ..Default::default()
         });
-        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises);
+        let rows = rows(&kept, &r, Plot::VonMises, FosCriterion::VonMises, false);
         let ips = cells(&rows[0], Plot::VonMises, DisplayUnits::Ips);
         assert_eq!(
             &ips[..4],
@@ -388,7 +422,7 @@ mod tests {
         kept.keep([1.0, 1.0, 1.0]);
         let mut r = tet_results();
         r.strain = vec![[3.0e-4, 0.0, 0.0, 0.0, 0.0, 0.0]; 4];
-        let rows = rows(&kept, &r, Plot::StrainX, FosCriterion::VonMises);
+        let rows = rows(&kept, &r, Plot::StrainX, FosCriterion::VonMises, false);
         let text = copy_text(&rows, Plot::StrainX, DisplayUnits::MmNMpa);
         let second = text.lines().nth(1).unwrap();
         assert_eq!(second.split('\t').nth(4), Some("3e-4"));
@@ -419,7 +453,7 @@ mod tests {
         for plot in [Plot::MeshQuality, Plot::StrainX] {
             let mut run = r.clone();
             run.strain.clear();
-            let rows = rows(&kept, &run, plot, FosCriterion::VonMises);
+            let rows = rows(&kept, &run, plot, FosCriterion::VonMises, false);
             assert_eq!(rows.len(), 1, "{plot:?}");
             let reading = rows[0].reading.as_ref().unwrap();
             assert_eq!(reading.value, None);
@@ -449,6 +483,7 @@ mod tests {
                 displacement: 0.0154,
                 inside: false,
             }),
+            fine_area: false,
         };
         let c = cells(&row, Plot::VonMises, DisplayUnits::MmNMpa);
         assert_eq!(c[6], JUST_OUTSIDE);
@@ -461,6 +496,21 @@ mod tests {
             .contains(JUST_OUTSIDE)
         );
         assert!(csv(&[row], Plot::VonMises, DisplayUnits::MmNMpa).contains(JUST_OUTSIDE));
+    }
+
+    #[test]
+    fn a_fine_model_never_says_that_a_point_is_outside_the_part() {
+        let mut kept = PickedPoints::default();
+        kept.keep([1.0, 1.0, 1.0]);
+        kept.keep([500.0, 0.0, 0.0]);
+        let plot = Plot::VonMises;
+        let rows = rows(&kept, &tet_results(), plot, FosCriterion::VonMises, true);
+        let units = DisplayUnits::MmNMpa;
+        for text in [copy_text(&rows, plot, units), csv(&rows, plot, units)] {
+            assert!(text.contains(FROM_FINE), "{text}");
+            assert!(text.contains("outside the fine area"), "{text}");
+            assert!(!text.contains("outside the part"), "{text}");
+        }
     }
 
     #[test]

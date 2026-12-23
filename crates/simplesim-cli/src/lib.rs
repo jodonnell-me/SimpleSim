@@ -7,6 +7,7 @@
 mod cells;
 mod design;
 mod examples;
+mod fine;
 mod report;
 mod results;
 mod two_d;
@@ -51,6 +52,28 @@ Usage:
   simplesim-cli design <file.ssim> <design study name> [--csv <out.csv>]
       runs a design study (the base study once per value) and prints its table;
       --csv also writes it as a CSV file. The project file is not changed.
+  simplesim-cli fine list <file.ssim> [--study <study name>]
+  simplesim-cli fine add <file.ssim> [--study <name>] [--name <fine model name>] <box>
+      [--quality draft|high] [--mesh-size <length|auto>] [--limit <percent>]
+      adds a fine model: a small box of the part with its own fine mesh, for the stress at
+      a detail. Lengths are in the project's display units. <box> is one of:
+        --centre X,Y,Z --size X,Y,Z   (size: full lengths along X, Y and Z)
+        --corners X,Y,Z:X,Y,Z         (two opposite corners)
+        --faces N,N                   (suggested round these faces)
+        --hot-spot N                  (suggested round hot spot N of the study, 1 is the
+                                      highest; the study is run to find it)
+      only 3D studies with one solid part and no connectors; quality high, size automatic and
+      cut check limit 5 % unless given
+  simplesim-cli fine change <file.ssim> <fine model> [the options of fine add]
+      --name renames; with --centre or --size alone the other stays
+  simplesim-cli fine rename <file.ssim> <fine model> <new name> [--study <name>]
+  simplesim-cli fine delete <file.ssim> <fine model> [--study <name>]
+  simplesim-cli fine run <file.ssim> <fine model> [--study <name>] [--criterion <name>]
+      [--vtu <out.vtu>] [--csv <out.csv>]
+      runs the full study first (at high quality if it is set to draft), then the fine
+      model, and prints the comparison, the cut check (the difference between full study
+      and fine model on the cut faces; a pass is not a proof), the loads and fixtures
+      (locked: change them in the full study), the forces and the notes. Nothing is saved.
   simplesim-cli results <file.ssim> [--study <study name>] [--field <name>] [--count <n>]
       <point:X,Y,Z | path:X,Y,Z:X,Y,Z[:...] | section:X,Y,Z:X,Y,Z | hot-spots> ...
       solves, then prints a result at points, along a path (--count points,
@@ -202,6 +225,7 @@ fn dispatch(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         "gmsh" => cmd_gmsh(out),
         "solve" => cmd_solve(rest, out),
         "design" => design::cmd_design(rest, out),
+        "fine" => fine::cmd_fine(rest, out),
         "results" => cmd_results(rest, out),
         "measure" => cmd_measure(rest, out),
         "section" => cmd_section(rest, out),
@@ -1200,6 +1224,13 @@ fn summary(project: &Project) -> String {
             );
         }
         text.push_str(&cells::info_lines(project, study.id));
+    }
+    let fine = simplesim_mcp::fine_report::list_lines(project, None, &|_| None);
+    if !fine.is_empty() {
+        let _ = writeln!(text, "Fine models:");
+        for line in fine {
+            let _ = writeln!(text, "  {line}");
+        }
     }
     text.push_str(&format7_lines(project));
 

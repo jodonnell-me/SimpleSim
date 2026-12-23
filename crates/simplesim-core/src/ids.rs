@@ -59,6 +59,8 @@ global_id! {
     FrameId,
     /// Id of a cross-section of beams (file format version 12).
     CrossSectionId,
+    /// Id of a fine model of a study (file format version 11).
+    FineModelId,
 }
 
 /// Id of a CAD face, local to its part.

@@ -61,10 +61,25 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
         "Adds a finer mesh size near the highlighted faces. Run the study again to see \
              the effect. You can undo it. {GUIDE_NOTE}"
     ));
+    let why =
+        (app.doc.project().study(study)).and_then(|s| crate::fine::refusal(app.doc.project(), s));
+    let closer = ui.add_enabled(why.is_none(), egui::Button::new(crate::fine::LOOK_CLOSER));
+    let closer = match &why {
+        Some(why) => closer.on_disabled_hover_text(why),
+        None => closer.on_hover_text(
+            "Makes a fine model round these faces, or round the worst place when they are \
+             large: a small area with a much finer mesh.",
+        ),
+    };
     // The faces are tinted only while the pointer is on the hint or the button.
-    if label.hovered() || button.hovered() {
+    if label.hovered() || button.hovered() || closer.hovered() {
         app.results.show_hint_faces(ui.ctx().cumulative_frame_nr());
         ui.ctx().request_repaint();
+    }
+    if closer.clicked() {
+        let faces: Vec<_> = hint.faces.iter().map(|(_, f)| *f).collect();
+        let worst = hint.worst.first().map(|w| w.centre);
+        crate::fine::look_closer_hint(app, &faces, worst);
     }
     if button.clicked() {
         match refine::apply_refine(&mut app.doc, study, &hint) {

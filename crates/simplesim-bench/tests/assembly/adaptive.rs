@@ -5,7 +5,6 @@ use super::*;
 use simplesim_core::adaptive::{AdaptiveOutcome, AdaptiveStop};
 use simplesim_core::assembly::Pin;
 use simplesim_core::assembly_results::AreaCause;
-use simplesim_core::design::{DesignParameter, DesignStudy, DesignValues};
 
 fn adaptive(m: &mut Model, target: f64) {
     m.p.mesh_cells[0].settings.adaptive = Some(AdaptiveSettings {
@@ -214,28 +213,4 @@ fn the_run_refuses_what_does_not_work_with_several_parts() {
     let e = run(&m);
     println!("{e}");
     assert!(e.contains("2D study works with one part only"), "{e}");
-    // A design study.
-    let mut m = ready();
-    let id = DesignStudyId(m.id());
-    m.p.design_studies.push(DesignStudy {
-        id,
-        name: "Sweep".into(),
-        study: m.study,
-        parameter: DesignParameter::MeshSize,
-        values: DesignValues::List { values: vec![2.0] },
-        table: Vec::new(),
-        adaptive_in_each_run: true,
-    });
-    let e = simplesim_solver::design_run::run_design(
-        &m.p,
-        id,
-        |_, _, _| unreachable!(),
-        &RunControl::new(),
-        |_| {},
-    )
-    .unwrap_err();
-    assert!(
-        e.contains("A design study does not work yet with several parts"),
-        "{e}"
-    );
 }

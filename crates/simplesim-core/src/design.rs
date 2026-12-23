@@ -9,11 +9,23 @@
 //! Values are in internal units: N for a force, MPa for a pressure or force per area,
 //! N·mm for a torque, multiples of standard gravity for gravity, rpm for a centrifugal
 //! speed, rad/s² for an angular acceleration, mm for a movement or a mesh size, degrees
-//! for a movement round an axis, N/mm³ for a spring stiffness per area.
+//! for a movement round an axis, N/mm³ for a spring stiffness per area, mm for the
+//! thickness of a sheet or a size of a cross-section.
+//!
+//! # Joints
+//! Another thickness or cross-section changes where parts touch, so the joints of the study have to be
+//! found again in the scratch copy before it runs. [`apply`] does not do that, as it needs the
+//! CAD kernel: `simplesim_solver::design_run` does, with the search the caller gives it.
 
+use crate::assembly::StudyItem;
+use crate::cross_section::SectionSize;
 use crate::geom::{STANDARD_GRAVITY, Vec3};
-use crate::ids::{DesignStudyId, FixtureId, LoadId, MaterialId, StudyId};
-use crate::model::{FixtureKind, ForceDirection, LoadKind, Magnitude, MeshSize, Movement, Project};
+use crate::ids::{
+    CrossSectionId, DesignStudyId, FaceId, FixtureId, LoadId, MaterialId, PartId, StudyId,
+};
+use crate::model::{
+    FixtureKind, ForceDirection, LoadKind, Magnitude, MeshSize, Movement, Project, Study,
+};
 use serde::{Deserialize, Serialize};
 
 /// The most runs one design study may have.
@@ -73,6 +85,31 @@ pub enum DesignParameter {
     Material,
     /// The global element size of the base study's mesh (mm).
     MeshSize,
+    /// The thickness of a part calculated as a shell (mm; file format version 12). It is
+    /// set like a typed thickness, so it wins over the measured one.
+    Thickness {
+        /// The part.
+        part: PartId,
+        /// The faces that get it; absent: all faces of the shell, which then have the same
+        /// thickness. An empty list (all its faces went with a changed CAD file) must be
+        /// picked again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        faces: Option<Vec<FaceId>>,
+    },
+    /// A size of a cross-section of beams (mm; file format version 12).
+    CrossSection {
+        /// The cross-section.
+        cross_section: CrossSectionId,
+        /// Which of its sizes.
+        size: SectionSize,
+    },
+}
+
+impl DesignParameter {
+    /// Whether another value can change what touches what, or how the parts are joined.
+    pub fn moves_joints(&self) -> bool {
+        matches!(self, Self::Thickness { .. } | Self::CrossSection { .. })
+    }
 }
 
 /// The values a design study runs.
@@ -160,6 +197,11 @@ pub struct DesignRow {
     /// out of the file when not set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stress_unreliable: bool,
+    /// What this run has or misses beside the value, in plain English without a full stop: joints
+    /// that are gone or new because the parts touch elsewhere with this value. File format
+    /// 12; left out of the file when there is nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Fingerprint (`run::study_inputs_hash`) of the BASE study's inputs, hashed on the
     /// user's project before the varied value was applied to the scratch copy. A table
     /// whose rows differ from the study's current fingerprint, or have none (file format
@@ -179,6 +221,7 @@ impl DesignRow {
             min_factor_of_safety: None,
             pass: None,
             stress_unreliable: false,
+            note: None,
             inputs_hash: None,
         }
     }
@@ -292,7 +335,127 @@ pub fn values_problem(parameter: &DesignParameter, values: &DesignValues) -> Opt
     {
         return Some("a mesh size must be above zero".into());
     }
+    // Sizes that make no section are left to the run: one failed row says why.
+    let above_zero = |v: &DesignValue| matches!(v, DesignValue::Number { value } if *value > 0.0);
+    if parameter.moves_joints() && !expand(values).iter().all(above_zero) {
+        return Some(
+            match parameter {
+                DesignParameter::Thickness { .. } => "a thickness must be above zero",
+                _ => "a size of a cross-section must be above zero",
+            }
+            .into(),
+        );
+    }
     None
+}
+
+/// Why the thickness cannot be varied in `study`, in plain English without a full stop.
+fn thickness_problem(
+    p: &Project,
+    study: &Study,
+    part: PartId,
+    faces: Option<&[FaceId]>,
+) -> Option<String> {
+    let name = p.part_name(part);
+    if !study.has_part(part) {
+        return Some(format!(
+            "part '{name}', whose thickness it varies, is not in study '{}'. Pick the setting \
+             again",
+            study.name
+        ));
+    }
+    let Some(shell) = p.part(part).and_then(|x| x.shell.as_ref()) else {
+        return Some(format!(
+            "part '{name}' is a solid, so it has no thickness to vary. Calculate it as a shell \
+             or pick another setting"
+        ));
+    };
+    let faces = faces?;
+    if faces.is_empty() {
+        return Some(format!(
+            "the faces of part '{name}' whose thickness it varies are gone. Pick the setting \
+             again"
+        ));
+    }
+    let gone = faces.iter().find(|f| shell.face(**f).is_none())?;
+    Some(format!(
+        "face {} of part '{name}', whose thickness it varies, is not in the shell. Pick the \
+         setting again",
+        gone.0
+    ))
+}
+
+/// Why the size cannot be varied in `study`, in plain English without a full stop.
+fn cross_section_problem(
+    p: &Project,
+    study: &Study,
+    id: CrossSectionId,
+    size: SectionSize,
+) -> Option<String> {
+    let Some(section) = p.cross_section(id) else {
+        return Some("the cross-section it varies is gone. Pick the setting again".into());
+    };
+    let used = (study.frames().iter())
+        .filter_map(|f| p.frame(*f))
+        .any(|f| f.beams.iter().any(|b| b.section == Some(id)));
+    if !used {
+        return Some(format!(
+            "no beam of study '{}' has cross-section '{}', so another size would change \
+             nothing. Pick the setting again",
+            study.name, section.name
+        ));
+    }
+    section.shape.size(size).is_none().then(|| {
+        format!(
+            "cross-section '{}' ({}) has no {} to vary. Pick the setting again",
+            section.name,
+            section.shape.label().to_lowercase(),
+            size.label()
+        )
+    })
+}
+
+/// Why another material would change nothing: everything in the study has its own.
+fn material_problem(p: &Project, study: &Study) -> Option<String> {
+    let cell = p.material_cell(study.material_cell)?;
+    let items = study.items();
+    let own = |i: &StudyItem| match i {
+        StudyItem::Part(id) => cell.own.iter().any(|o| o.part == *id),
+        StudyItem::Frame(id) => cell.own_frames.iter().any(|o| o.frame == *id),
+    };
+    (!items.is_empty() && items.iter().all(own)).then(|| {
+        format!(
+            "every part of study '{}' has its own material, so another material of the study \
+             would change nothing",
+            study.name
+        )
+    })
+}
+
+/// The faces whose thickness design studies vary: who has them, and the part.
+pub(crate) fn thickness_faces(p: &Project) -> Vec<(String, PartId, &Vec<FaceId>)> {
+    (p.design_studies.iter())
+        .filter_map(|d| match &d.parameter {
+            DesignParameter::Thickness {
+                part,
+                faces: Some(faces),
+            } => Some((format!("Design study '{}'", d.name), *part, faces)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Those of one part, in the same order.
+pub(crate) fn thickness_faces_mut(p: &mut Project, part: PartId) -> Vec<&mut Vec<FaceId>> {
+    (p.design_studies.iter_mut())
+        .filter_map(|d| match &mut d.parameter {
+            DesignParameter::Thickness {
+                part: on,
+                faces: Some(faces),
+            } if *on == part => Some(faces),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Things to fix before the design study can run (it stays valid and can be saved):
@@ -337,7 +500,19 @@ pub fn warnings(p: &Project, ds: &DesignStudy) -> Vec<String> {
                 }
             }
         }
+        DesignParameter::Thickness { part, faces } => {
+            let why = thickness_problem(p, study, *part, faces.as_deref());
+            out.extend(why.map(|why| format!("{who}: {why}.")));
+        }
+        DesignParameter::CrossSection {
+            cross_section,
+            size,
+        } => {
+            let why = cross_section_problem(p, study, *cross_section, *size);
+            out.extend(why.map(|why| format!("{who}: {why}.")));
+        }
         DesignParameter::Material => {
+            out.extend(material_problem(p, study).map(|why| format!("{who}: {why}.")));
             if let DesignValues::Materials { materials } = &ds.values {
                 for m in materials {
                     if p.material(*m).is_none() {
@@ -397,6 +572,9 @@ pub fn apply(project: &mut Project, ds: &DesignStudy, value: &DesignValue) -> Re
             if project.material(*material).is_none() {
                 return Err(format!("material {material} is not in the project"));
             }
+            if let Some(why) = material_problem(project, &study) {
+                return Err(why);
+            }
             let c = project
                 .material_cell_mut(study.material_cell)
                 .ok_or("the study has no material cell")?;
@@ -412,6 +590,42 @@ pub fn apply(project: &mut Project, ds: &DesignStudy, value: &DesignValue) -> Re
                 .mesh_cell_mut(study.mesh_cell)
                 .ok_or("the study has no mesh cell")?;
             c.settings.size = MeshSize::Value { size: v };
+            Ok(())
+        }
+        DesignParameter::Thickness { part, faces } => {
+            let v = number(value)?;
+            if !(v > 0.0 && v.is_finite()) {
+                return Err("a thickness must be above zero".into());
+            }
+            if let Some(why) = thickness_problem(project, &study, *part, faces.as_deref()) {
+                return Err(why);
+            }
+            let shell = (project.part_mut(*part))
+                .and_then(|p| p.shell.as_mut())
+                .ok_or("the part has no shell")?;
+            for f in &mut shell.faces {
+                if faces.as_ref().is_none_or(|list| list.contains(&f.face)) {
+                    f.typed = Some(v);
+                }
+            }
+            Ok(())
+        }
+        DesignParameter::CrossSection {
+            cross_section,
+            size,
+        } => {
+            let v = number(value)?;
+            if let Some(why) = cross_section_problem(project, &study, *cross_section, *size) {
+                return Err(why);
+            }
+            let section = project
+                .cross_section_mut(*cross_section)
+                .ok_or("the cross-section is gone")?;
+            let shape = (section.shape.with_size(*size, v)).ok_or("there is no such size")?;
+            if let Some(why) = shape.problem() {
+                return Err(format!("with this {}, {why}", size.label()));
+            }
+            section.shape = shape;
             Ok(())
         }
     }

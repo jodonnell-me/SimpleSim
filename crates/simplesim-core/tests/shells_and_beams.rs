@@ -2120,6 +2120,193 @@ fn a_design_study_of_a_shell_and_a_frame_is_possible() {
     });
 }
 
+impl World {
+    fn sweep(&mut self, parameter: DesignParameter, values: &[f64]) -> DesignStudyId {
+        let c = Command::AddDesignStudy {
+            name: "Sweep".into(),
+            study: self.study,
+            parameter,
+            values: DesignValues::List {
+                values: values.to_vec(),
+            },
+        };
+        DesignStudyId(self.ok(c).created[0])
+    }
+
+    /// The project with a value of a design study, or why that is not possible.
+    fn with_value(&self, id: DesignStudyId, value: f64) -> Result<Project, String> {
+        let mut p = self.p().clone();
+        let d = p.design_study(id).unwrap().clone();
+        design::apply(&mut p, &d, &design::DesignValue::Number { value })?;
+        assert!(p.validate().is_empty());
+        Ok(p)
+    }
+}
+
+fn thickness(part: PartId, faces: Option<&[u32]>) -> DesignParameter {
+    DesignParameter::Thickness {
+        part,
+        faces: faces.map(|f| f.iter().map(|f| FaceId(*f)).collect()),
+    }
+}
+
+#[test]
+fn a_design_study_of_a_thickness() {
+    let mut w = world();
+    // A solid has none.
+    let id = w.sweep(thickness(w.a, None), &[1.0]);
+    let e = w.with_value(id, 1.0).unwrap_err();
+    assert!(e.contains("part 'Bracket' is a solid"), "{e}");
+    assert!(w.warnings().iter().any(|x| x.contains("is a solid")));
+    w.s.undo().unwrap();
+
+    w.bracket_shell();
+    let key = joints_key(w.p(), w.study).unwrap();
+    let whole = w.sweep(thickness(w.a, None), &[1.0, 2.5]);
+    let wall = w.sweep(thickness(w.a, Some(&[WALL])), &[1.0, 2.5]);
+    assert!(!w.warnings().iter().any(|x| x.contains("Design study")));
+    let of = |p: &Project| -> Vec<Option<f64>> {
+        let shell = p.part(w.a).unwrap().shell.clone().unwrap();
+        shell.faces.iter().map(ShellFace::thickness).collect()
+    };
+    let p = w.with_value(whole, 2.5).unwrap();
+    assert_eq!(of(&p), [Some(2.5), Some(2.5)]);
+    assert_ne!(
+        joints_key(&p, w.study).unwrap(),
+        key,
+        "to be searched again"
+    );
+    assert!(!joints_current(&p, w.study));
+    let p = w.with_value(wall, 2.5).unwrap();
+    assert_eq!(of(&p), [Some(2.0), Some(2.5)]);
+    // The same project as when the user types it.
+    let typed = ShellFace {
+        typed: Some(2.5),
+        ..measured(WALL, 2.0)
+    };
+    w.ok(World::shell(
+        w.a,
+        vec![measured(TOP, 2.0), typed],
+        &[RING, FOLD],
+    ));
+    assert_eq!(p.parts, w.p().parts);
+    w.s.undo().unwrap();
+
+    // Names, in the display units, and how it is written in the file.
+    let label = |id| {
+        let d = w.p().design_study(id).unwrap();
+        design_table::parameter_label(w.p(), d, DisplayUnits::Ips)
+    };
+    assert_eq!(label(whole), "Part 'Bracket' thickness (in)");
+    assert_eq!(label(wall), "Part 'Bracket' thickness of face 3 (in)");
+    let json = |id| serde_json::to_value(&w.p().design_study(id).unwrap().parameter).unwrap();
+    assert_eq!(
+        json(whole),
+        serde_json::json!({"type": "thickness", "part": w.a.0})
+    );
+    assert_eq!(
+        json(wall),
+        serde_json::json!({"type": "thickness", "part": w.a.0, "faces": [3]})
+    );
+    let e = w.no(Command::AddDesignStudy {
+        name: "Bad".into(),
+        study: w.study,
+        parameter: thickness(w.a, None),
+        values: DesignValues::List {
+            values: vec![1.0, 0.0],
+        },
+    });
+    assert_eq!(e, "Design study 'Bad': a thickness must be above zero.");
+}
+
+/// Faces that leave the shell or the file leave the design study too, and it never varies all others
+/// instead.
+#[test]
+fn a_design_study_follows_the_faces_of_the_shell() {
+    let mut w = world();
+    w.bracket_shell();
+    let id = w.sweep(thickness(w.a, Some(&[WALL])), &[1.0]);
+    let plate = World::shell(w.a, vec![measured(TOP, 2.0)], &[RING, FOLD]);
+    let out = w.ok(plate);
+    assert!(
+        out.notes
+            .iter()
+            .any(|n| n.starts_with("Design study 'Sweep' is on faces")),
+        "{:?}",
+        out.notes
+    );
+    let parameter = |w: &World| w.p().design_study(id).unwrap().parameter.clone();
+    assert_eq!(parameter(&w), thickness(w.a, Some(&[])));
+    assert!(w.with_value(id, 1.0).unwrap_err().contains("are gone"));
+    assert!(w.warnings().iter().any(|x| x.contains("are gone")));
+    w.s.undo().unwrap();
+    // Another CAD file with other numbers.
+    let (mut f, mut e) = sheet(0.0);
+    f.iter_mut().for_each(|x| x.id.0 += 10);
+    e.iter_mut().for_each(|x| x.id.0 += 10);
+    w.ok(Command::ReplacePartGeometry {
+        part: w.a,
+        step: step("new"),
+        faces: f,
+        edges: e,
+        sections: Vec::new(),
+    });
+    assert_eq!(parameter(&w), thickness(w.a, Some(&[WALL + 10])));
+    // The part cannot go while the design study has it.
+    let other = w.p().studies[0].id;
+    w.ok(Command::SetStudyParts {
+        study: other,
+        parts: vec![w.b],
+    });
+    let e = w.no(Command::Delete { id: w.a.0 });
+    assert!(e.contains("design study 'Sweep'"), "{e}");
+    assert!(w.warnings().iter().any(|x| x.contains("is not in study")));
+}
+
+#[test]
+fn a_design_study_of_a_size_of_a_cross_section() {
+    use simplesim_core::cross_section::SectionSize;
+    let mut w = world();
+    let of = |size| DesignParameter::CrossSection {
+        cross_section: w.tube,
+        size,
+    };
+    let (wall, web) = (of(SectionSize::Wall), of(SectionSize::Web));
+    let id = w.sweep(wall, &[1.0, 12.0]);
+    let e = w.with_value(id, 1.0).unwrap_err();
+    assert!(
+        e.contains("no beam of study 'Static' has cross-section 'Tube 20'"),
+        "{e}"
+    );
+    let rack = w.rack();
+    let p = w.with_value(id, 1.0).unwrap();
+    let shape = SectionShape::RoundTube {
+        diameter: 20.0,
+        wall: 1.0,
+    };
+    assert_eq!(p.cross_section(w.tube).unwrap().shape, shape);
+    assert_eq!(
+        w.with_value(id, 12.0).unwrap_err(),
+        "with this wall thickness, the wall must be thinner than half the diameter"
+    );
+    let bad = w.sweep(web, &[1.0]);
+    let e = w.with_value(bad, 1.0).unwrap_err();
+    assert!(e.contains("(round tube) has no web thickness"), "{e}");
+    w.s.undo().unwrap();
+    assert_eq!(
+        serde_json::to_value(&w.p().design_study(id).unwrap().parameter).unwrap(),
+        serde_json::json!({"type": "cross_section", "cross_section": w.tube.0, "size": "wall"})
+    );
+    // The cross-section cannot go while only the design study has it.
+    w.ok(Command::SetStudyFrames {
+        study: w.study,
+        frames: vec![],
+    });
+    w.ok(Command::Delete { id: rack.0 });
+    let e = w.no(Command::Delete { id: w.tube.0 });
+    assert!(e.contains("design study 'Sweep'"), "{e}");
+}
+
 // ---------------------------------------------------------------- after the review of #362
 
 impl World {

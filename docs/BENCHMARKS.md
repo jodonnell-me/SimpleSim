@@ -975,6 +975,21 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,
    notes): 113 are equal. The other three also differ between two runs of the build before. So are the runs of section 16 to 18 and the one-part studies.
 
+21. **Design studies of shells, beams and several parts** (0.9.6, issue #370;
+   `crates/simplesim-bench/tests/thin/design.rs`), every pull request. Each row against a run of the project after
+   the same value was typed, with the joints found again: mesh, movements, stresses, reactions and
+   everything about sheets and beams are the same to the last bit, and so are the numbers of the table.
+
+   | Study | What is varied |
+   |---|---|
+   | Two sheets with a joint | thickness of the part below; size of the load; mesh size |
+   | Strip of two faces | thickness of one face |
+   | Square tube on a plate | side and wall of the tube |
+
+   Also: a thickness with which the sheets no longer touch gives a row that names the joint that is gone; a
+   thickness below the limit of 3 and a wall thicker than half the tube give failed rows with the reason, and the
+   others run; a joint that is switched off stays off.
+
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,
   peak memory.

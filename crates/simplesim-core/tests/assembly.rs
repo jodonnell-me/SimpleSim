@@ -434,18 +434,8 @@ fn what_does_not_work_with_several_parts_is_refused_both_ways() {
         parameter: DesignParameter::MeshSize,
         values: DesignValues::List { values: vec![2.0] },
     };
-    assert_eq!(
-        w.no(sweep(w.study)),
-        "Design study 'Sweep' uses study 'Static'. A design study does not work yet with \
-         several parts."
-    );
-    w.parts(&[w.a]);
+    // Works since 0.9.6 (issue #370).
     w.ok(sweep(w.study));
-    let e = w.no(Command::SetStudyParts {
-        study: w.study,
-        parts: vec![w.a, w.b],
-    });
-    assert!(e.contains("A design study does not work yet"), "{e}");
     w.s.undo().unwrap();
 
     // A 2D study.

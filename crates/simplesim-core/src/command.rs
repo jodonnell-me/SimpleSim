@@ -2615,6 +2615,10 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     }
                 }
             }
+            v.extend(design_users(p, |d| {
+                matches!(d.parameter, crate::design::DesignParameter::Thickness { part, .. }
+                    if part.0 == id)
+            }));
             v
         }
         Kind::FaceGroup => targets(&|t| matches!(t, Target::FaceGroup { group } if group.0 == id)),
@@ -2678,6 +2682,10 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     .any(|b| b.section == Some(CrossSectionId(id)))
             })
             .map(|f| format!("frame '{}'", f.name))
+            .chain(design_users(p, |d| {
+                matches!(d.parameter, crate::design::DesignParameter::CrossSection { cross_section, .. }
+                    if cross_section.0 == id)
+            }))
             .collect(),
         Kind::DesignStudy
         | Kind::SplitLine

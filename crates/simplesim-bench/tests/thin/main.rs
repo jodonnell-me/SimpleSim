@@ -8,6 +8,7 @@
 
 mod adaptive;
 mod connectors;
+mod design;
 mod estimate;
 mod foot;
 mod frames;

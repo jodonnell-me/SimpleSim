@@ -375,6 +375,15 @@ fn drop_items_off_shell(p: &mut Project, part: PartId) -> Vec<String> {
             g.faces.len(),
         );
     }
+    let names: Vec<String> = (crate::design::thickness_faces(p).into_iter())
+        .filter(|x| x.1 == part)
+        .map(|x| x.0)
+        .collect();
+    for (who, faces) in (names.into_iter()).zip(crate::design::thickness_faces_mut(p, part)) {
+        let before = faces.len();
+        faces.retain(|f| shell.face(*f).is_some());
+        say(&who, "faces", before, faces.len());
+    }
     for (owner, t) in crate::split::owned_targets_mut(p) {
         let (what, before, after) = match t {
             Target::Faces { part: on, faces } if *on == part => {

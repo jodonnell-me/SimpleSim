@@ -8,6 +8,7 @@
 use crate::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, FixtureField, LoadField, RowState,
 };
+use crate::ids::{JointId, StudyId};
 use crate::model::{LoadKind, Project};
 use crate::run::{RunResults, study_inputs_hash};
 use crate::units::{DisplayUnits, Quantity};
@@ -111,6 +112,7 @@ pub fn done_row(value: DesignValue, results: &RunResults) -> DesignRow {
             .adaptive
             .as_ref()
             .is_some_and(|a| a.maximum_is_unreliable()),
+        note: None,
         inputs_hash: None,
     }
 }
@@ -174,7 +176,9 @@ pub fn param_kind_of(
 ) -> ParamKind {
     match parameter {
         DesignParameter::Material => ParamKind::Material,
-        DesignParameter::MeshSize => ParamKind::Quantity(Quantity::Length),
+        DesignParameter::MeshSize
+        | DesignParameter::Thickness { .. }
+        | DesignParameter::CrossSection { .. } => ParamKind::Quantity(Quantity::Length),
         DesignParameter::Fixture { field, .. } => match field {
             FixtureField::X | FixtureField::Y | FixtureField::Z => {
                 ParamKind::Quantity(Quantity::Length)
@@ -320,6 +324,26 @@ pub fn parameter_label(project: &Project, ds: &DesignStudy, units: DisplayUnits)
     match &ds.parameter {
         DesignParameter::Material => "Material".into(),
         DesignParameter::MeshSize => with_unit("Mesh size".into()),
+        DesignParameter::Thickness { part, faces } => {
+            let name = project.part_name(*part);
+            with_unit(match faces.as_deref() {
+                None => format!("Part '{name}' thickness"),
+                Some([one]) => format!("Part '{name}' thickness of face {}", one.0),
+                Some(list) => {
+                    let list: Vec<String> = list.iter().map(|f| f.0.to_string()).collect();
+                    format!("Part '{name}' thickness of faces {}", list.join(", "))
+                }
+            })
+        }
+        DesignParameter::CrossSection {
+            cross_section,
+            size,
+        } => {
+            let name = project
+                .cross_section(*cross_section)
+                .map_or("", |s| s.name.as_str());
+            with_unit(format!("Cross-section '{name}' {}", size.label()))
+        }
         DesignParameter::Load { load, field } => {
             let name = study
                 .and_then(|s| project.load_cell(s.load_cell))
@@ -356,8 +380,53 @@ pub fn parameter_label(project: &Project, ds: &DesignStudy, units: DisplayUnits)
 /// The heading of the pass column.
 pub const PASS_HEADING: &str = "Pass (von Mises)";
 
-/// "Done", "Done (not reliable: ...)", "Failed: ...", "Cancelled" or "Not run" for a row.
+/// What a row's joints differ in from those of the study in `project`, for [`DesignRow::note`];
+/// `run` is the scratch copy of the run, with its own joints.
+pub fn joints_note(project: &Project, run: &Project, study: StudyId) -> Option<String> {
+    let joints = |p: &Project| -> Vec<(JointId, String)> {
+        let study = p.study(study).into_iter();
+        study
+            .flat_map(|s| s.active_joints())
+            .map(|j| (j.id, j.name.clone()))
+            .collect()
+    };
+    let (before, now) = (joints(project), joints(run));
+    let without = |a: &[(JointId, String)], b: &[(JointId, String)]| -> Vec<String> {
+        let new = a.iter().filter(|x| !b.iter().any(|y| y.0 == x.0));
+        new.map(|x| format!("'{}'", x.1)).collect()
+    };
+    let say = |names: Vec<String>, what: &str, why: &str| {
+        let list = match names.len() {
+            0 => return None,
+            n @ 1..=3 => format!(
+                "joint{} {}",
+                if n == 1 { "" } else { "s" },
+                names.join(", ")
+            ),
+            n => format!("{n} joints ({}, \u{2026})", names[..3].join(", ")),
+        };
+        let is = if names.len() == 1 { "is" } else { "are" };
+        Some(format!(
+            "{list} {is} {what}, as the parts {why} with this value"
+        ))
+    };
+    let gone = say(without(&before, &now), "gone", "do not touch there");
+    let new = say(without(&now, &before), "new", "touch there");
+    let all: Vec<String> = gone.into_iter().chain(new).collect();
+    (!all.is_empty()).then(|| all.join("; "))
+}
+
+/// "Done", "Done (not reliable: ...)", "Failed: ...", "Cancelled" or "Not run" for a row, with its
+/// note.
 pub fn state_text(row: &DesignRow) -> String {
+    let state = plain_state(row);
+    match &row.note {
+        Some(note) => format!("{state} (note: {note})"),
+        None => state,
+    }
+}
+
+fn plain_state(row: &DesignRow) -> String {
     match &row.state {
         RowState::NotRun => "Not run".into(),
         RowState::Done if row.stress_unreliable => format!("Done ({STRESS_UNRELIABLE})"),

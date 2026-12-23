@@ -9,17 +9,22 @@
 //! Solving needs a mesher, which this crate does not have, so the caller passes a
 //! `solve` function (meshes and solves one study, like the Run button does).
 //!
+//! Another thickness of a sheet or size of a beam changes where parts touch, so the runner has the joints
+//! found again on the scratch copy before that run, with the search the caller passes (it needs the
+//! CAD kernel). So a row is the run that the user would get by typing the value.
+//!
 //! One failing run gives a `Failed` row and the rest go on. When the control is
 //! cancelled, the run that was going and all later ones become `Cancelled` rows.
 
-use simplesim_core::DisplayUnits;
-use simplesim_core::Project;
+use simplesim_core::assembly::FoundJoints;
 use simplesim_core::design::{self, DesignRow, DesignStudy, DesignValue};
 use simplesim_core::design_table::{
-    cancelled_row, current_inputs_hash, done_row, failed_row, value_text,
+    cancelled_row, current_inputs_hash, done_row, failed_row, joints_note, parameter_unit,
+    value_text,
 };
 use simplesim_core::ids::{DesignStudyId, StudyId};
 use simplesim_core::run::{RunControl, RunResults};
+use simplesim_core::{Command, Project, Session};
 
 use crate::RunError;
 
@@ -45,29 +50,37 @@ pub enum DesignEvent {
     },
 }
 
-/// Why the study of `ds` cannot be run as a design study: it has several parts, shells or beams.
-fn refusal(project: &Project, ds: &DesignStudy) -> Option<String> {
-    let s = project.study(ds.study)?;
-    if s.is_assembly() {
-        return Some(format!(
-            "Study '{}' has several parts. A design study does not work yet with several parts.",
-            s.name
-        ));
+/// Finds the joints of a study (`simplesim_mesh::find_joints`): `None` when it has none to
+/// find, or why the search failed.
+pub type JointSearch<'s> = dyn Fn(&Project, StudyId) -> Result<Option<FoundJoints>, String> + 's;
+
+/// Finds the joints of the row again when its value made them out of date, on the scratch copy, just
+/// as after the same change in the project. So no row runs with joints of another thickness.
+fn refresh_joints(
+    scratch: Project,
+    study: StudyId,
+    joints: &JointSearch,
+) -> Result<Project, String> {
+    if simplesim_core::assembly::joints_current(&scratch, study) {
+        return Ok(scratch);
     }
-    simplesim_core::assembly::has_shells_or_beams(project, s).then(|| {
-        format!(
-            "Study '{}' has shells or beams. A design study does not work with them yet.",
-            s.name
-        )
-    })
+    let Some(found) = joints(&scratch, study)? else {
+        return Ok(scratch);
+    };
+    let mut session = Session::new(scratch);
+    session
+        .apply(Command::SetFoundJoints { study, found })
+        .map_err(|e| e.to_string())?;
+    Ok(session.project().clone())
 }
 
-/// Runs one value of `ds`: the row, and the results when it finished. A study that cannot be run as a
-/// design study ([`run_design`]) gives a failed row.
+/// Runs one value of `ds`: the row, and the results when it finished. `joints` is asked where the
+/// value changes what touches what.
 pub fn run_design_row(
     project: &Project,
     ds: &DesignStudy,
     value: DesignValue,
+    joints: &JointSearch,
     solve: &mut impl FnMut(&Project, StudyId, &RunControl) -> Result<RunResults, RunError>,
     control: &RunControl,
 ) -> (DesignRow, Option<RunResults>) {
@@ -81,17 +94,30 @@ pub fn run_design_row(
     if control.is_cancelled() {
         return (stamp(cancelled_row(value)), None);
     }
-    if let Some(why) = refusal(project, ds) {
-        return (stamp(failed_row(value, why)), None);
-    }
     let mut scratch = project.clone();
     if let Err(why) = design::apply(&mut scratch, ds, &value) {
-        let what = value_text(project, ds, &value, DisplayUnits::MmNMpa);
+        let units = project.display_units;
+        let what = value_text(project, ds, &value, units);
+        let unit = parameter_unit(project, ds, units);
+        let what = format!("{what} {unit}");
+        let what = what.trim_end();
         return (
             stamp(failed_row(value, format!("Value {what}: {why}."))),
             None,
         );
     }
+    let scratch = match refresh_joints(scratch, ds.study, joints) {
+        Ok(scratch) => scratch,
+        Err(why) => {
+            let why = format!("The joints of the parts could not be found for this value. {why}");
+            return (stamp(failed_row(value, why)), None);
+        }
+    };
+    let note = joints_note(project, &scratch, ds.study);
+    let stamp = |row: DesignRow| DesignRow {
+        note: note.clone(),
+        ..stamp(row)
+    };
     match solve(&scratch, ds.study, control) {
         Ok(results) => (stamp(done_row(value, &results)), Some(results)),
         Err(RunError::Cancelled) => (stamp(cancelled_row(value)), None),
@@ -100,11 +126,12 @@ pub fn run_design_row(
 }
 
 /// Runs every value of design study `id` one after another, calling `on_event` as it
-/// goes. Returns an error when the design study does not exist or its study has several
-/// parts, shells or beams, which do not work yet.
+/// goes. `joints` finds the joints of a study with several parts, shells or beams again where a
+/// value changes them. Returns an error when the design study does not exist.
 pub fn run_design(
     project: &Project,
     id: DesignStudyId,
+    joints: &JointSearch,
     mut solve: impl FnMut(&Project, StudyId, &RunControl) -> Result<RunResults, RunError>,
     control: &RunControl,
     mut on_event: impl FnMut(DesignEvent),
@@ -113,9 +140,6 @@ pub fn run_design(
         .design_study(id)
         .ok_or("That design study no longer exists.")?
         .clone();
-    if let Some(why) = refusal(project, &ds) {
-        return Err(why);
-    }
     let values = design::expand(&ds.values);
     let total = values.len();
     for (index, value) in values.into_iter().enumerate() {
@@ -130,7 +154,7 @@ pub fn run_design(
             continue;
         }
         on_event(DesignEvent::Started { index, total });
-        let (row, results) = run_design_row(project, &ds, value, &mut solve, control);
+        let (row, results) = run_design_row(project, &ds, value, joints, &mut solve, control);
         on_event(DesignEvent::Row {
             index,
             row,
@@ -145,6 +169,11 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use simplesim_core::design::{DesignParameter, DesignValues, RowState};
+
+    /// One solid has no joints to look for.
+    fn no_joints(_: &Project, _: StudyId) -> Result<Option<FoundJoints>, String> {
+        panic!("nothing to look for")
+    }
 
     fn project_with_design(values: DesignValues) -> (Project, DesignStudyId) {
         use simplesim_core::Command;
@@ -168,49 +197,6 @@ mod tests {
         (s.project().clone(), DesignStudyId(out.created[0]))
     }
 
-    /// A study with shells or beams is refused: some values would change nothing (found in the review
-    /// of 0.9.6: a frame with a material of its own).
-    #[test]
-    fn frames_are_refused() {
-        use simplesim_core::{BeamPoint, BeamPointId, Command, Vec3};
-        let (p, id) = project_with_design(DesignValues::List {
-            values: vec![4.0, 3.0],
-        });
-        let mut s = simplesim_core::Session::new(p);
-        let study = s.project().studies[0].id;
-        s.apply(Command::AddFrame {
-            name: "Rack".into(),
-            points: vec![BeamPoint {
-                id: BeamPointId(1),
-                position: Vec3::new(0.0, 0.0, 0.0),
-            }],
-            beams: Vec::new(),
-            source: None,
-            studies: vec![study],
-        })
-        .unwrap();
-        let solve = |_: &Project, _: StudyId, _: &RunControl| -> Result<RunResults, RunError> {
-            panic!("nothing may run")
-        };
-        let why = run_design(s.project(), id, solve, &RunControl::new(), |_| {}).unwrap_err();
-        assert!(why.contains("has shells or beams"), "{why}");
-        // A row by itself, as the program runs it again.
-        let ds = s.project().design_study(id).unwrap().clone();
-        let value = design::expand(&ds.values)[0];
-        let (row, results) = run_design_row(
-            s.project(),
-            &ds,
-            value,
-            &mut |_, _, _| panic!("nothing may run"),
-            &RunControl::new(),
-        );
-        assert!(results.is_none());
-        assert!(
-            format!("{:?}", row.state).contains("has shells or beams"),
-            "{row:?}"
-        );
-    }
-
     #[test]
     fn a_failing_run_is_recorded_and_the_rest_go_on() {
         let (p, id) = project_with_design(DesignValues::List {
@@ -222,6 +208,7 @@ mod tests {
         run_design(
             &p,
             id,
+            &no_joints,
             |_, _, _| {
                 calls += 1;
                 Err(RunError::NoLoads)
@@ -254,6 +241,7 @@ mod tests {
         run_design(
             &p,
             id,
+            &no_joints,
             |_, _, _| {
                 c2.cancel();
                 Err(RunError::Cancelled)
@@ -276,6 +264,7 @@ mod tests {
         let r = run_design(
             &p,
             DesignStudyId(9999),
+            &no_joints,
             |_, _, _| Err(RunError::NoLoads),
             &RunControl::new(),
             |_| {},

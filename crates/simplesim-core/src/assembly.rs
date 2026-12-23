@@ -1449,8 +1449,8 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
     }
 }
 
-/// What does not work yet in a study with several parts or connectors: 2D, split lines and
-/// design studies (docs/UI.md, 0.9.4).
+/// What does not work yet in a study with several parts or connectors: 2D and split lines
+/// (docs/UI.md, 0.9.4).
 fn not_working_yet(p: &Project, s: &Study) -> Vec<String> {
     let mut out = Vec::new();
     let name = &s.name;
@@ -1475,13 +1475,6 @@ fn not_working_yet(p: &Project, s: &Study) -> Vec<String> {
                     part.name
                 ));
             }
-        }
-        for d in p.design_studies.iter().filter(|d| d.study == s.id) {
-            out.push(format!(
-                "Design study '{}' uses study '{name}'. A design study does not work yet with \
-                 several parts.",
-                d.name
-            ));
         }
     }
     out

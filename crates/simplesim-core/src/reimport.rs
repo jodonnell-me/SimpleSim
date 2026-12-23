@@ -464,6 +464,9 @@ pub struct ReimportReport {
     /// about a face or edge, whose face or edge is gone: plain-English lines. They keep
     /// their axes (as three points, or as a typed line).
     pub picks_kept: Vec<String>,
+    /// Fine models of studies of the part when the file changed: their box stays at the
+    /// same place, which may not be round the same detail any more (their names).
+    pub fine_models_kept: Vec<String>,
 }
 
 impl ReimportReport {
@@ -561,6 +564,12 @@ impl ReimportReport {
             ));
         }
         out.extend(self.picks_kept.iter().cloned());
+        for f in &self.fine_models_kept {
+            out.push(format!(
+                "Fine model '{f}' keeps its box at the same place. Check that it is still \
+                 around the detail you want to see."
+            ));
+        }
         out.extend(self.kept_reasons.iter().cloned());
         for s in self
             .sections_kept
@@ -703,6 +712,7 @@ pub fn plan(
             orientations_kept: Vec::new(),
             kept_reasons: Vec::new(),
             picks_kept: Vec::new(),
+            fine_models_kept: Vec::new(),
         });
     }
     let matching = match_faces(old.file_faces(), new_faces);
@@ -784,6 +794,12 @@ pub fn plan(
         sections_kept,
         kept_reasons: Vec::new(),
         picks_kept,
+        fine_models_kept: project
+            .studies
+            .iter()
+            .filter(|s| changed_file && s.has_part(part))
+            .flat_map(|s| s.fine_models.iter().map(|f| f.name.clone()))
+            .collect(),
     })
 }
 

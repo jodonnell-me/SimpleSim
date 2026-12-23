@@ -54,6 +54,8 @@ global_id! {
     JointId,
     /// Id of a connector of a study (file format version 10).
     ConnectorId,
+    /// Id of a fine model of a study (file format version 11).
+    FineModelId,
 }
 
 /// Id of a CAD face, local to its part.

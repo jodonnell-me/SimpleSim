@@ -22,6 +22,7 @@ pub mod export;
 pub mod expr;
 pub mod fasteners;
 pub mod file;
+pub mod fine_model;
 pub mod geom;
 pub mod hot_spots;
 pub mod ids;
@@ -66,6 +67,7 @@ pub use design::{
     RowState,
 };
 pub use fasteners::StrengthClass;
+pub use fine_model::{FineBox, FineMesh, FineModel};
 pub use geom::{Axis, STANDARD_GRAVITY, UP, Vec3};
 pub use ids::*;
 pub use links::CellLink;

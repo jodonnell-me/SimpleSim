@@ -1169,7 +1169,8 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// unsuppressed fixtures and loads (face and edge groups resolved to their members), and the
 /// part's split lines and their pieces (3D studies); with several parts or connectors also
 /// every part's file, body, place and material, the joints and the connectors. Names do not
-/// change it. `None` if the study does not exist.
+/// change it, and neither do its fine models (`fine_model::fine_model_inputs_hash` has
+/// theirs). `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
     struct Inputs<'a> {

@@ -60,13 +60,15 @@ GitHub milestone "0.9.6". File format 12 (0.9.5 uses 11, and is planned to merge
   angles need more than it has.
 - #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
   `docs/DATA_MODEL.md` "Shells and beams". `migrate_v10_to_v11` is a placeholder for the 0.9.5 one.
-- #363 built (engine branch), second round of review fixes: `simplesim_mesh` reads solids, surfaces and
+- #363 done (engine branch, accepted after four reviews): `simplesim_mesh` reads solids, surfaces and
   lines of a CAD file (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames
   (`mesh_study`); `FeMesh.shells` and `FeMesh.beams`.
-- #364 and #365 built (engine branch), in review: shells and frames run in a study (solver `thin`), results
+- #364 and #365 done (engine branch), reviewed: shells and frames run in a study (solver `thin`), results
   in `RunResults::thin` (`simplesim_core::thin_results`). NAFEMS LE3 and LE5 are gated as shells: fine
   mesh -0.93 % and +2.83 % (limits 1 % and 3 %). `docs/BENCHMARKS.md` has the other cases.
-- #366 (joints between sheets, beams and solids) being built. Until then, items that touch are refused.
+- #366 (joints between sheets, beams and solids) built, review asks for changes: beams that stand on a
+  thin sheet move up to 54 % too much against solids, and some contacts are not joined without a note.
+- #367 (limits) and #369 (adaptive meshing on shells) started.
 - To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
   automatic size does not know this (#367). Three-node elements are not fit for thin curved sheets.
 - Solver: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its

@@ -139,7 +139,11 @@ fn pr_level_passes_its_gates_and_the_report_round_trips() {
             r.size,
             r.failure
         );
-        let dofs = if r.element.starts_with("Tri") { 2 } else { 3 };
+        let dofs = match r.element.as_str() {
+            "Tri3" | "Tri6" => 2,
+            "Shell3" | "Shell6" => 6,
+            _ => 3,
+        };
         assert!(r.nodes > 0 && r.equations == dofs * r.nodes);
         // Force balance is a solve check: reactions equal the load.
         let fb = r

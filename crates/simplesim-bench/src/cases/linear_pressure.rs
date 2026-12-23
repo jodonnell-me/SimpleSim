@@ -119,6 +119,7 @@ pub fn linear_pressure_bending() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -142,6 +143,7 @@ pub fn linear_pressure_bending_2d() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: 10.0 },
             section: SectionSpec {

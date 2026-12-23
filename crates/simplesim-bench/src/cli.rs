@@ -535,7 +535,9 @@ fn cmd_run(args: &[String], out: &mut impl Write) -> Result<i32, Failure> {
     let unfinished = report
         .records
         .iter()
-        .filter(|r| r.failure.is_some() && (r.element == "Tet10" || r.element == "Tri6"))
+        .filter(|r| {
+            r.failure.is_some() && matches!(r.element.as_str(), "Tet10" | "Tri6" | "Shell6")
+        })
         .count();
     if report.passed() && unfinished == 0 {
         let _ = writeln!(out, "All gates passed.");

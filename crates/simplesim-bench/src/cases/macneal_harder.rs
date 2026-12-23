@@ -88,6 +88,7 @@ fn straight(name: &str, description: &str, load: LoadSpec, measure: Measure) -> 
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -279,6 +280,7 @@ fn curved(name: &str, description: &str, force: Vec3, measure: Measure) -> Case 
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -416,6 +418,7 @@ fn twisted(
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -528,6 +531,7 @@ fn thick_cylinder(name: &str, nu: f64, gated: bool) -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }

@@ -50,6 +50,15 @@ pub enum Geometry {
     Built(Solid),
     /// A STEP file under `verification/models/` in the repository (e.g. `"le10.step"`).
     StepFile(String),
+    /// Surfaces written in Gmsh's script language, in mm (see
+    /// [`simplesim_mesh::testing::cad_of_script`]), imported from a STEP file and calculated as a
+    /// shell. The surface is the middle of the sheet.
+    Surfaces {
+        /// The script.
+        script: String,
+        /// Thickness of all faces (mm).
+        thickness: f64,
+    },
 }
 
 /// Constraints on a face's facts. A face is picked when it meets every constraint that is
@@ -425,6 +434,9 @@ pub enum PartEdgePick {
         /// True: the farthest such edge; false: the nearest.
         farthest: bool,
     },
+    /// Every edge whose start, end and midpoint all lie on each of these planes
+    /// `normal . p = offset` (mm, `normal` a unit vector, within 1e-3 mm).
+    OnPlanes(Vec<([f64; 3], f64)>),
 }
 
 impl PartEdgePick {
@@ -465,6 +477,17 @@ impl PartEdgePick {
                 }
                 best.into_iter().map(|(id, _)| id).collect()
             }
+            PartEdgePick::OnPlanes(planes) => (edges.iter())
+                .filter(|e| {
+                    let ends = [&e.start, &e.end, &e.midpoint].map(p);
+                    planes.iter().all(|(n, offset)| {
+                        let off = |q: &[f64; 3]| q[0] * n[0] + q[1] * n[1] + q[2] * n[2];
+                        ends.iter()
+                            .all(|q| (off(q) - offset).abs() <= EDGE_TOLERANCE)
+                    })
+                })
+                .map(|e| e.id)
+                .collect(),
         }
     }
 }
@@ -487,6 +510,17 @@ pub fn resolve_part_edges(
         }
     }
     Ok(out)
+}
+
+/// A load on CAD edges of a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartEdgeLoadSpec {
+    /// Name shown in the project.
+    pub name: String,
+    /// The edges it acts on.
+    pub edges: Vec<PartEdgePick>,
+    /// What it does.
+    pub kind: LoadKind,
 }
 
 /// A support on CAD edges of a 3D part (a support along a line).
@@ -594,24 +628,40 @@ pub struct Case {
     /// Supports on CAD edges of the part (a support along a line, `Target::PartEdges`),
     /// added like `fixtures` through the normal app path. 3D cases only.
     pub part_edge_fixtures: Vec<PartEdgeFixtureSpec>,
+    /// Loads on CAD edges of the part (`Target::PartEdges`). Shells only.
+    pub part_edge_loads: Vec<PartEdgeLoadSpec>,
     /// Set for a 2D case (plane stress, plane strain, axisymmetric): the section, edge
     /// fixtures and edge loads. Gated on Tri6; Tri3 is only recorded.
     pub two_d: Option<TwoD>,
 }
 
 impl Case {
-    /// Name of the high quality element the case is gated on: "Tri6" (2D) or "Tet10".
+    /// Whether the part is calculated as a shell.
+    pub fn is_shell(&self) -> bool {
+        matches!(self.geometry, Geometry::Surfaces { .. })
+    }
+
+    /// Name of the high quality element the case is gated on: "Tri6" (2D), "Shell6" (shells) or
+    /// "Tet10".
     pub fn high_element(&self) -> &'static str {
         if self.two_d.is_some() {
             "Tri6"
+        } else if self.is_shell() {
+            "Shell6"
         } else {
             "Tet10"
         }
     }
 
-    /// Name of the draft element: "Tri3" (2D) or "Tet4".
+    /// Name of the draft element: "Tri3" (2D), "Shell3" (shells) or "Tet4".
     pub fn draft_element(&self) -> &'static str {
-        if self.two_d.is_some() { "Tri3" } else { "Tet4" }
+        if self.two_d.is_some() {
+            "Tri3"
+        } else if self.is_shell() {
+            "Shell3"
+        } else {
+            "Tet4"
+        }
     }
 
     /// Checks the case itself is well formed (used by the tests and by the runner before
@@ -621,6 +671,12 @@ impl Case {
         if self.two_d.is_some() && !self.part_edge_fixtures.is_empty() {
             return Err(format!(
                 "case '{}': supports on part edges are for 3D cases",
+                self.name
+            ));
+        }
+        if !self.is_shell() && !self.part_edge_loads.is_empty() {
+            return Err(format!(
+                "case '{}': loads on part edges are for shells",
                 self.name
             ));
         }
@@ -636,7 +692,10 @@ impl Case {
         }
         let (n_fixtures, n_loads) = match &self.two_d {
             Some(t) => (t.fixtures.len(), t.loads.len()),
-            None => (self.fixtures.len(), self.loads.len()),
+            None => (
+                self.fixtures.len() + self.part_edge_fixtures.len(),
+                self.loads.len() + self.part_edge_loads.len(),
+            ),
         };
         if self.two_d.is_some() && !(self.fixtures.is_empty() && self.loads.is_empty()) {
             return Err(format!(

@@ -152,6 +152,7 @@ pub fn hinge_torsion() -> Case {
         fine_level: Level::Nightly,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -221,6 +222,7 @@ pub fn hinge_lame() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }

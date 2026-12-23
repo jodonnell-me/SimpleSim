@@ -143,6 +143,7 @@ pub fn nafems_le10() -> Case {
                 system: None,
             },
         }],
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }

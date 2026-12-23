@@ -82,7 +82,7 @@ is at the end of these notes.
 ### Help and examples
 
 - The **Start page** opens when SimpleSim starts without a file.
-- Eight examples are ready to run. Each one opens as a new copy, with a short guided tour.
+- Nine examples are ready to run. Each one opens as a new copy, with a short guided tour.
 - The help window has pages for each part of the program, with a search box. Press **?**
   or **F1**.
 - Hover over a button to see what it does. Press **F1** to open its help page.

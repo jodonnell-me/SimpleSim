@@ -38,7 +38,7 @@ All notable user-visible changes. Newest first.
   The joints are found again after every change. A material with the same name and values as
   one in the project is used again instead of being added twice. A command-line project or
   tool import into a study that has a part now adds the new part beside it, as the app does.
-- **Studies with several parts are solved (#340, engine only, no window yet).** Each part has its
+- **Studies with several parts are solved (#340).** Each part has its
   own material. Bonded parts share one mesh where they touch and then give the same result as one
   solid; elsewhere two meshes are tied by calculation and the results name the joint and its gap.
   Sliding joints have no friction and say where they pull. No part of a contact stays unjoined
@@ -46,7 +46,7 @@ All notable user-visible changes. Newest first.
 - **A material direction turns with its part (#340).** Typed or picked: when a part of wood or
   another material that is stiffer in one direction is turned, its directions turn too, and the
   texts say where they point now. Parts that are not turned are as before.
-- **Rigid links, springs, pins and tightened bolts (#341, #342, #343, engine only).** Results give
+- **Rigid links, springs, pins and tightened bolts (#341, #342, #343).** Results give
   the forces in each, and for pins and bolts a factor of safety against yield with its formula. The
   force typed for a bolt is the force in it when all bolts are tightened and nothing else loads
   the parts. Contact is not calculated; the results say what that leaves out, and when the head

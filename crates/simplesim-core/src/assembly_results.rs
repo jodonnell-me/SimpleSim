@@ -180,8 +180,7 @@ pub const FASTENER_FORMULA: &str = "Combined stress = \u{221a}(\u{3c3}\u{b2} + 3
      which is on the safe side.";
 /// Where the formula comes from.
 pub const FASTENER_SOURCE: &str = "Stresses in a round bar (Shigley's Mechanical Engineering \
-     Design, chapter 3) and the von Mises criterion for ductile materials (chapter 5). The \
-     chapter numbers are to be checked.";
+     Design, chapter 3) and the von Mises criterion for ductile materials (chapter 5).";
 /// What the check leaves out.
 pub const FASTENER_LIMITS: &str = "This is not a full check to a design code: thread stripping, \
      fatigue, slipping of the parts and the pressure in the hole are not checked.";

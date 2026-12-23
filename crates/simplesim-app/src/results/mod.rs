@@ -184,6 +184,9 @@ pub struct ResultsPanel {
     design_run: bool,
     /// The shown results are those of this fine model (on its fine mesh).
     fine: Option<FineModelId>,
+    /// The results shown for `fine` are the full run that drove it, not those of the fine
+    /// model: the fingerprint of the fine model's run, which they are current with.
+    fine_full: Option<String>,
     plots: PlotCycle,
     /// How the factor of safety is worked out. A display choice for this session, not
     /// saved in the project (so no command).
@@ -722,6 +725,7 @@ impl ResultsPanel {
         self.poor_elements = Some(plots::poor_element_count(&results));
         self.results = Some(results);
         self.fine = None;
+        self.fine_full = None;
         self.revision += 1;
         self.plots.reset_current();
         self.probe = None;
@@ -757,28 +761,63 @@ impl ResultsPanel {
         }
     }
 
-    /// Makes the panel show the results of the fine model `model`, on its fine mesh. They
-    /// are current only while their fingerprint is that of the fine model.
+    /// Makes the panel show the results of the fine model `model`, on its fine mesh, or,
+    /// with `full`, the full run that drove it (`full` is then the fingerprint of the fine
+    /// model's run). Either is current only while that fingerprint is the fine model's.
+    /// The deformed shape of both is scaled alike, by the full run (`scale_from`), and
+    /// going from one to the other keeps the plot and the scale.
     pub fn show_fine(
         &mut self,
         model: FineModelId,
         results: Arc<RunResults>,
+        full: Option<String>,
+        scale_from: Option<&RunResults>,
         view: &mut ViewState,
     ) {
-        let same = self.fine == Some(model)
+        let again = self.fine == Some(model);
+        if again
+            && self.fine_full == full
             && self
                 .results
                 .as_ref()
-                .is_some_and(|shown| Arc::ptr_eq(&results, shown));
-        if !same {
-            self.set_shared_results(results, view);
-            self.fine = Some(model);
+                .is_some_and(|shown| Arc::ptr_eq(&results, shown))
+        {
+            return;
+        }
+        let switched = again && self.fine_full.is_some() != full.is_some();
+        let kept = switched.then(|| (self.plots.current(), view.deform_scale));
+        self.set_shared_results(results, view);
+        self.fine = Some(model);
+        self.fine_full = full;
+        match kept {
+            Some((plot, scale)) => {
+                view.deform_scale = scale;
+                if self.is_available(plot) {
+                    self.plots.select(plot);
+                }
+            }
+            None => {
+                if let Some(full) = scale_from {
+                    view.deform_scale = plots::rounded_scale(plots::suggested_scale(full));
+                }
+            }
         }
     }
 
-    /// The fine model whose results are shown, if it is one's.
+    /// The shown results as they are held.
+    #[cfg(test)]
+    pub(crate) fn results_arc(&self) -> Option<&Arc<RunResults>> {
+        self.results.as_ref()
+    }
+
+    /// The fine model whose results, or whose full run, are shown.
     pub fn fine_model(&self) -> Option<FineModelId> {
         self.fine
+    }
+
+    /// The fine model whose own results (on its fine mesh) are shown.
+    pub fn fine_area(&self) -> Option<FineModelId> {
+        self.fine.filter(|_| self.fine_full.is_none())
     }
 
     /// Makes the panel show `stored` (the active study's entry in the store, or `None`
@@ -786,6 +825,7 @@ impl ResultsPanel {
     /// so the plot, ticks and probe stay put from frame to frame.
     pub fn show_stored(&mut self, stored: Option<&StoredRun>, view: &mut ViewState) {
         if self.fine.take().is_some() {
+            self.fine_full = None;
             self.forget_shown(view);
         }
         match (stored, &self.results) {
@@ -868,7 +908,7 @@ impl ResultsPanel {
             None => Freshness::NoResults,
             Some(_) if self.design_run => Freshness::Current,
             Some(r) => freshness(
-                &r.inputs_hash,
+                self.fine_full.as_ref().unwrap_or(&r.inputs_hash),
                 match self.fine {
                     Some(model) => fine_model::fine_model_inputs_hash(project, model),
                     None => study_inputs_hash(project, r.study),

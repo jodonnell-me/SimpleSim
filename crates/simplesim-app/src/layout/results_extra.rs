@@ -43,7 +43,7 @@ pub(crate) fn folded(
 /// Draws all four sections for the current results.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     // A fine model's notes are all at the top of the tab.
-    if app.results.fine_model().is_none() {
+    if app.results.fine_area().is_none() {
         notes(app, ui);
     }
     reactions_section(app, ui);
@@ -76,7 +76,7 @@ fn reactions_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let mut table = reactions::table(results);
     let share = results.checks.force_balance;
     // A fine model is also held by the rest of the part, through its cut faces.
-    let cut = (app.results.fine_model())
+    let cut = (app.results.fine_area())
         .and_then(|id| app.fine.results(id))
         .map(|r| (r.outcome.cut_force, r.outcome.cut_moment));
     if let Some((force, moment)) = cut {

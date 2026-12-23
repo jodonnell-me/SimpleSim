@@ -137,6 +137,12 @@ impl FineModelEditor {
         self.size = self.area.size.to_array().map(|v| shown(units, v));
     }
 
+    /// Puts another box in, as "Make the area larger" does.
+    pub fn set_area(&mut self, area: FineBox) {
+        self.area = area;
+        self.write_box();
+    }
+
     /// Reads the typed centre and size into the box; unreadable entries keep the old box.
     fn read_box(&mut self) {
         if let Ok(area) = self.typed_box() {

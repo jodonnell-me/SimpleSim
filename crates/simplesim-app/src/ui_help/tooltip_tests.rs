@@ -167,6 +167,7 @@ fn ok_with_nothing_picked_is_greyed_and_says_why_not_the_table_text() {
 
 fn bar_model() -> crate::compare::view::BarModel {
     crate::compare::view::BarModel {
+        heading: None,
         studies: vec![
             (simplesim_core::StudyId(1), "Study 1".into(), true),
             (simplesim_core::StudyId(2), "Study 2".into(), true),

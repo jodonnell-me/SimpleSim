@@ -30,7 +30,7 @@ const X: &str = egui_phosphor::regular::X;
 
 /// A plate with a hole, held at one end and pulled at the other. Draft mesh, as new
 /// studies have.
-fn plate() -> Window {
+pub(super) fn plate() -> Window {
     let mut w = Window::new();
     let solid = Solid::cuboid([0.0; 3], [100.0, 50.0, 10.0]).cut(Solid::cylinder(
         [50.0, 25.0, -1.0],
@@ -77,7 +77,7 @@ fn plate() -> Window {
     w
 }
 
-fn study_id(w: &Window) -> StudyId {
+pub(super) fn study_id(w: &Window) -> StudyId {
     w.app.doc.active_study().unwrap().id
 }
 
@@ -87,14 +87,14 @@ fn models(w: &Window) -> Vec<FineModelId> {
 }
 
 /// A box of side `side` round the edge of the hole.
-fn box_at_hole(side: f64) -> FineBox {
+pub(super) fn box_at_hole(side: f64) -> FineBox {
     FineBox {
         centre: V::new(50.0, 33.0, 5.0),
         size: V::new(side, side, 20.0),
     }
 }
 
-fn add(w: &mut Window, area: FineBox) -> FineModelId {
+pub(super) fn add(w: &mut Window, area: FineBox) -> FineModelId {
     let command = Command::AddFineModel {
         study: study_id(w),
         name: String::new(),
@@ -107,7 +107,7 @@ fn add(w: &mut Window, area: FineBox) -> FineModelId {
     FineModelId(done.created[0])
 }
 
-fn set_element(w: &mut Window, element: ElementOrder) {
+pub(super) fn set_element(w: &mut Window, element: ElementOrder) {
     let study = study_id(w);
     let settings = MeshSettings {
         element,
@@ -121,7 +121,7 @@ fn set_element(w: &mut Window, element: ElementOrder) {
 }
 
 /// Switches the load off or on: a change of the full study.
-fn toggle_load(w: &mut Window, off: bool) {
+pub(super) fn toggle_load(w: &mut Window, off: bool) {
     let study = w.app.doc.active_study().unwrap();
     let cell = w.app.doc.project().load_cell(study.load_cell).unwrap();
     let id = cell.loads[0].id.0;
@@ -135,17 +135,17 @@ fn toggle_load(w: &mut Window, off: bool) {
     w.frames(3);
 }
 
-fn finish_run(w: &mut Window) {
+pub(super) fn finish_run(w: &mut Window) {
     w.until("the run", |a| !a.run.is_running());
 }
 
-fn run_study(w: &mut Window) {
+pub(super) fn run_study(w: &mut Window) {
     w.app.start_run();
     finish_run(w);
     assert_eq!(w.app.error, None);
 }
 
-fn run_fine(w: &mut Window, id: FineModelId) {
+pub(super) fn run_fine(w: &mut Window, id: FineModelId) {
     crate::fine::run(&mut w.app, id);
     finish_run(w);
 }
@@ -515,7 +515,8 @@ fn a_run_runs_the_full_study_first_and_changes_mark_what_they_change() {
     assert_eq!(w.app.results.fine_model(), None, "back to the full study");
     w.click("Fine model 2");
     assert_eq!(w.app.results.fine_model(), Some(b));
-    w.click("Show the full study");
+    // The "Results" row goes back to the study.
+    w.click("Results");
     assert_eq!(w.app.results.fine_model(), None);
 }
 

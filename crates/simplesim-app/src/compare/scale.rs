@@ -30,6 +30,23 @@ pub fn pane_data(results: &RunResults, plot: Plot, criterion: FosCriterion) -> O
     plots::plot_data(results, plot, criterion)
 }
 
+/// Makes the numbers of `data` those of what is drawn in `view` (a part of the results):
+/// the lowest and highest value and the colour range. The values per node, which the probe
+/// reads, stay those of the whole result.
+pub fn keep_drawn(plot: Plot, data: &mut PlotData, view: &crate::view3d::ResultsView) {
+    let finite = view.values.iter().copied().filter(|v| v.is_finite());
+    let Some((min, max)) = finite.fold(None, |m: Option<(f64, f64)>, v| {
+        Some(m.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+    }) else {
+        return;
+    };
+    (data.min, data.max) = (min, max);
+    // The factor of safety's scale is fixed.
+    if plot != Plot::FactorOfSafety {
+        data.range = [min, max];
+    }
+}
+
 /// The plots every ticked study can show, in the order of [`Plot::ALL`]: a plot that
 /// belongs to one kind of study only (hoop stress: axisymmetric) is offered only when
 /// every ticked study is of that kind. `fos_ok` is false when a study's material lacks a

@@ -511,16 +511,15 @@ impl SimpleSimApp {
             }
             None => {
                 self.results.end_design_run();
-                let was = self.results.fine_model();
                 match crate::fine::shown(&mut self.fine, self.doc.project(), active) {
-                    Some((model, results)) => {
-                        self.results.show_fine(model, results, &mut self.view)
-                    }
+                    Some(s) => self.results.show_fine(
+                        s.model,
+                        s.results,
+                        s.full,
+                        s.scale_from.as_deref(),
+                        &mut self.view,
+                    ),
                     None => self.results.show_stored(stored, &mut self.view),
-                }
-                // From the part to the small area and back: bring it into view.
-                if was != self.results.fine_model() && !crate::editors::is_open(self) {
-                    self.view.glide_to_fit();
                 }
             }
         }
@@ -549,6 +548,7 @@ impl SimpleSimApp {
             || self.setup.choose_bodies.is_some();
         self.results
             .sync(self.doc.project(), &mut self.view, color_map, hidden);
+        crate::fine::view::after_sync(self);
     }
 }
 

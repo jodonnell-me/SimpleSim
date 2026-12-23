@@ -17,10 +17,15 @@
 //! Nothing here starts a run by itself.
 
 pub mod box_view;
+pub mod crop;
+pub mod larger;
 pub mod panel;
+pub mod side;
+pub mod table;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -56,6 +61,8 @@ pub struct StoredFine {
     pub full: Option<Arc<RunResults>>,
     /// Whose that run is.
     pub full_run: FullRunKind,
+    /// `RunResults::inputs_hash` of that run.
+    pub full_inputs_hash: String,
     /// The sentence that the full study ran first; `None` when it did not.
     pub message: Option<String>,
 }
@@ -76,6 +83,12 @@ pub struct FineState {
     failed: HashSet<FineModelId>,
     /// The fine model whose results are on screen.
     pub viewing: Option<FineModelId>,
+    /// The switch is on "Full part": the full run that drove it is shown, not the fine area.
+    pub full_part: bool,
+    /// Fit the whole part once it is drawn again ("Make the area larger").
+    fit_part: bool,
+    /// What was on screen when the camera was last looked after ([`view::after_sync`]).
+    view_key: view::ViewKey,
 }
 
 impl FineState {
@@ -132,20 +145,42 @@ impl FineState {
     }
 }
 
-/// The fine model on screen and its results. A model of another study than the active one
+/// What of a fine model is on screen.
+pub(crate) struct Shown {
+    pub model: FineModelId,
+    /// The fine model's results, or the full run that drove it ("Full part").
+    pub results: Arc<RunResults>,
+    /// With the full run: the fingerprint of the fine model's run.
+    pub full: Option<String>,
+    /// The full run, whose size of movement sets the scale of the deformed shape.
+    pub scale_from: Option<Arc<RunResults>>,
+}
+
+/// The fine model on screen and what of it. A model of another study than the active one
 /// stops being shown.
 pub(crate) fn shown(
     state: &mut FineState,
     project: &Project,
     active: Option<StudyId>,
-) -> Option<(FineModelId, Arc<RunResults>)> {
+) -> Option<Shown> {
     state.prune(project);
     let id = state.viewing?;
     if project.fine_model(id).map(|(s, _)| s.id) != active {
         state.viewing = None;
         return None;
     }
-    state.results(id).map(|r| (id, Arc::clone(&r.results)))
+    let full_part = state.full_part;
+    let stored = state.results(id)?;
+    let (results, full) = match &stored.full {
+        Some(full) if full_part => (Arc::clone(full), Some(stored.results.inputs_hash.clone())),
+        _ => (Arc::clone(&stored.results), None),
+    };
+    Some(Shown {
+        model: id,
+        results,
+        full,
+        scale_from: stored.full.clone(),
+    })
 }
 
 /// Why this study cannot have a new fine model, in plain English; `None` when it can.
@@ -171,6 +206,17 @@ pub fn status(app: &SimpleSimApp, id: FineModelId) -> UiStudyStatus {
     } else {
         UiStudyStatus::NeedsReRun
     }
+}
+
+/// The warning of a fine model whose current results fail the cut check.
+pub fn cut_warning(app: &SimpleSimApp, id: FineModelId) -> Option<String> {
+    let project = app.doc.project();
+    let (_, model) = project.fine_model(id)?;
+    app.fine
+        .current(project, id)?
+        .outcome
+        .cut_check
+        .warning(model)
 }
 
 /// The finished runs of a study that a fine model may use.
@@ -268,6 +314,7 @@ pub(crate) fn finished(app: &mut SimpleSimApp, model: FineModelId, run: FineStud
                     outcome: Arc::new(done.outcome),
                     full,
                     full_run: done.full_run,
+                    full_inputs_hash: done.full_inputs_hash,
                     message,
                 },
             );
@@ -302,6 +349,7 @@ pub fn open_results(app: &mut SimpleSimApp, id: FineModelId) {
     app.design.viewing = None;
     app.compare.leave();
     app.fine.viewing = Some(id);
+    app.fine.full_part = false;
     app.right_tab = RightTab::Results;
 }
 

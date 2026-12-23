@@ -1,7 +1,7 @@
 //! The "Fine models" folder of the work tree, below the active study's rows. It is there
 //! only while the study has a fine model.
 
-use egui::{Button, RichText, Sense, Ui};
+use egui::{Button, Color32, RichText, Sense, Ui};
 use egui_phosphor::regular as icons;
 use simplesim_core::FineModelId;
 
@@ -27,6 +27,26 @@ fn mark(status: UiStudyStatus) -> Mark {
 /// The words of a status; a fine model's results are named as a study's are.
 fn status_text(status: UiStudyStatus) -> &'static str {
     ui_status_text(status)
+}
+
+/// The mark, its colour and the words on hover of a status. An up to date fine model
+/// whose cut check fails (`warning`) has a warning sign, not a tick.
+fn look(
+    status: UiStudyStatus,
+    warning: Option<&str>,
+    dark: bool,
+) -> (&'static str, Color32, String) {
+    match warning {
+        Some(why) if status == UiStudyStatus::UpToDate => (
+            icons::WARNING,
+            crate::layout::attention_color(dark),
+            format!("{}. {why}", status_text(status)),
+        ),
+        _ => {
+            let (symbol, colour) = mark_look(mark(status), dark);
+            (symbol, colour, status_text(status).to_string())
+        }
+    }
 }
 
 /// What is asked of one item, applied after drawing.
@@ -60,11 +80,14 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
         .into_iter()
         .find(|s| items.iter().any(|(id, _)| super::status(app, *id) == *s))
         .unwrap_or(UiStudyStatus::UpToDate);
+    // The folder warns when a fine model in it does.
+    let warning = (items.iter())
+        .find_map(|(id, name)| super::cut_warning(app, *id).map(|why| format!("{name}: {why}")));
     let mut ask: Option<(FineModelId, Ask)> = None;
     let mut add = false;
     ui.horizontal(|ui| {
-        let (symbol, colour) = mark_look(mark(folder), dark);
-        ui.colored_label(colour, symbol);
+        let (symbol, colour, words) = look(folder, warning.as_deref(), dark);
+        ui.colored_label(colour, symbol).on_hover_text(words);
         let header = egui::CollapsingHeader::new(FOLDER)
             .id_salt(FOLDER)
             .default_open(true)
@@ -109,12 +132,12 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
 /// summaries of the tree's other items are.
 fn item(app: &SimpleSimApp, ui: &mut Ui, id: FineModelId, name: &str, dark: bool) -> Option<Ask> {
     let status = super::status(app, id);
+    let warning = super::cut_warning(app, id);
     let can_run = !app.run.is_running();
     let mut ask = None;
     ui.horizontal(|ui| {
-        let (symbol, colour) = mark_look(mark(status), dark);
-        ui.colored_label(colour, symbol)
-            .on_hover_text(status_text(status));
+        let (symbol, colour, words) = look(status, warning.as_deref(), dark);
+        ui.colored_label(colour, symbol).on_hover_text(&words);
         let run = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let run = ui
@@ -130,7 +153,7 @@ fn item(app: &SimpleSimApp, ui: &mut Ui, id: FineModelId, name: &str, dark: bool
                     };
                     let label = ui
                         .add(egui::Label::new(text).truncate().sense(Sense::click()))
-                        .on_hover_text(status_text(status));
+                        .on_hover_text(&words);
                     if label.clicked() {
                         ask = Some(Ask::Open);
                     }

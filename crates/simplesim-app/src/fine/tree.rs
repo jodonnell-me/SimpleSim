@@ -85,7 +85,7 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
         .find_map(|(id, name)| super::cut_warning(app, *id).map(|why| format!("{name}: {why}")));
     let mut ask: Option<(FineModelId, Ask)> = None;
     let mut add = false;
-    ui.horizontal(|ui| {
+    let drawn = ui.horizontal(|ui| {
         let (symbol, colour, words) = look(folder, warning.as_deref(), dark);
         ui.colored_label(colour, symbol).on_hover_text(words);
         let header = egui::CollapsingHeader::new(FOLDER)
@@ -108,6 +108,12 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
                 }
             });
     });
+    // The tour of the fine model example points here.
+    crate::ui_help::register(
+        ui.ctx(),
+        crate::ui_help::ids::TREE_FINE_MODELS,
+        drawn.response.rect,
+    );
     if add {
         super::add(app, study_id);
     }

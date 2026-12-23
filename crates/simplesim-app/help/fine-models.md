@@ -2,6 +2,8 @@
 
 A fine model is a small area of a part with a much finer mesh, for a better answer at a hole or corner. Its cut faces move as they moved in the full study. It works in 3D studies with one part and no connectors.
 
+The example **Look closer at a hole** on the Start page has one, ready to run.
+
 ## Make and run one
 
 Click **Look closer here** under **Hot spots** or in the right-click menu of a face, or **Add fine model** in a study's menu. Drag the sides of the suggested box and click **OK**. Then click Run beside the fine model in the work tree. The full study runs first when needed. A draft full study is run at high quality for the fine model only. Loads and fixtures in the area apply by themselves.

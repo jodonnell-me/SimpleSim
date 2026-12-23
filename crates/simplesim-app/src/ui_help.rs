@@ -162,6 +162,8 @@ pub mod ids {
     pub const TREE_COORD_SYSTEMS: UiId = "tree.coordinate-systems";
     /// Split lines row (only when there is a split).
     pub const TREE_SPLITS: UiId = "tree.split-lines";
+    /// Work tree: the Fine models folder.
+    pub const TREE_FINE_MODELS: UiId = "tree.fine-models";
 
     // Areas.
     /// The study manager at the bottom of the window.
@@ -790,6 +792,11 @@ pub const TABLE: &[UiInfo] = &[
         TREE_SPLITS,
         "Split lines: faces or edges divided so that a load or fixture can act on a piece.",
         None,
+    ),
+    e(
+        TREE_FINE_MODELS,
+        "Fine models: small areas of the part with a much finer mesh.",
+        Some("fine-models"),
     ),
     // Areas.
     e(

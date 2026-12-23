@@ -11,6 +11,8 @@
 //! * `tree`: the work tree with fine models that are up to date, need a re-run and failed.
 //! * `running`: a fine model being run (the full study first).
 //! * `results`: the results of a fine model.
+//! * `example`: the results of the first fine model that the project already has (give
+//!   `examples/plate-fine-model.ssim`).
 //! * `draft`: the results of a fine model of a study set to draft quality.
 //! * `full-part`: the switch on "Full part".
 //! * `draft-full`: the same for a draft study (the kept high-quality run).
@@ -54,7 +56,8 @@ pub fn parse(text: &str) -> Result<(String, UiMode, bool), String> {
             }
         }
     }
-    const SCREENS: [&str; 16] = [
+    const SCREENS: [&str; 17] = [
+        "example",
         "hot",
         "face-menu",
         "editor",
@@ -379,6 +382,14 @@ fn arrange(w: &mut Window, screen: &str) -> Result<(), String> {
             let id = w.add(middle, 40.0)?;
             crate::fine::run(&mut w.app, id);
             w.step(Vec::new());
+        }
+        "example" => {
+            let id = (w.app.doc.active_study())
+                .and_then(|s| s.fine_models.first())
+                .map(|f| f.id)
+                .ok_or("This project has no fine model.")?;
+            w.run_fine(id)?;
+            w.frames(3);
         }
         "cut-warning" | "larger" => {
             w.run_study()?;

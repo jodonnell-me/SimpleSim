@@ -192,10 +192,17 @@ fn form_ui(app: &mut SimpleSimApp, ui: &mut Ui) {
             .study
             .map(|s| form::settings_for(&project, s))
             .unwrap_or_default();
+        // A setting from the command line or MCP need not be in the list (other faces).
         let shown = options
             .iter()
             .find(|(_, p)| Some(p) == form.parameter.as_ref())
-            .map_or("(pick one)".to_string(), |(l, _)| l.clone());
+            .map(|(l, _)| l.clone())
+            .or_else(|| {
+                let id = form.id.and_then(|id| project.design_study(id))?;
+                (Some(&id.parameter) == form.parameter.as_ref())
+                    .then(|| parameter_label(&project, id, project.display_units))
+            })
+            .unwrap_or_else(|| "(pick one)".to_string());
         ComboBox::from_id_salt("design_setting_pick")
             .selected_text(shown)
             .width(300.0)
@@ -487,6 +494,15 @@ fn table(app: &mut SimpleSimApp, id: DesignStudyId, ui: &mut Ui) {
                 ui.end_row();
             }
         });
+    // What a value did to the joints is never hidden: every row with a note says it here.
+    for (i, row) in ds.table.iter().enumerate() {
+        if let Some(note) = &row.note {
+            ui.colored_label(
+                crate::layout::attention_color(app.settings.dark),
+                crate::glyphs::glyphs(&format!("Run {}: {note}.", i + 1)),
+            );
+        }
+    }
     if ds.table.iter().any(|r| r.stress_unreliable) {
         ui.colored_label(
             crate::layout::attention_color(app.settings.dark),

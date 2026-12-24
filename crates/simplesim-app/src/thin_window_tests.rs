@@ -634,3 +634,111 @@ fn a_force_goes_on_a_clicked_edge_of_a_sheet() {
         }
     );
 }
+
+#[test]
+fn a_design_study_offers_thickness_and_section_sizes_and_shows_the_note_of_a_row() {
+    use simplesim_core::cross_section::SectionSize;
+    use simplesim_core::design::{DesignParameter, DesignValues, RowState};
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let frame = frame_of_two(&mut w);
+    let section = w.app.doc.project().cross_sections[0].id;
+    let (part, faces) = bracket(&mut w);
+    crate::editors::shell::open(&mut w.app, part, None);
+    if let Some(Editor::Shell(e)) = w.app.setup.editor.as_mut() {
+        e.faces.extend(faces.clone());
+    }
+    w.frames(2);
+    measured(&mut w);
+    ok(&mut w);
+    let study = w.app.doc.active_study().unwrap().id;
+    let offered: Vec<String> = crate::design::form::settings_for(w.app.doc.project(), study)
+        .into_iter()
+        .map(|s| s.0)
+        .collect();
+    for wanted in [
+        "Part 'bracket': thickness".to_string(),
+        format!("Part 'bracket': thickness of face {}", faces[0].0),
+        "Cross-section 'Bar': diameter".to_string(),
+    ] {
+        assert!(offered.contains(&wanted), "{wanted}: {offered:?}");
+    }
+
+    // A frame alone, so that the runs are quick.
+    w.app
+        .doc
+        .apply(Command::SetStudyParts {
+            study,
+            parts: Vec::new(),
+        })
+        .unwrap();
+    let steel = simplesim_core::materials::starter_materials().remove(0);
+    crate::layout::materials_tab::assign_material(&mut w.app.doc, study, &steel).unwrap();
+    let points = |id| Target::BeamPoints {
+        frame,
+        points: vec![BeamPointId(id)],
+    };
+    w.app
+        .doc
+        .apply(Command::AddFixture {
+            study,
+            name: "Base".into(),
+            target: points(1),
+            kind: simplesim_core::FixtureKind::Fixed,
+        })
+        .unwrap();
+    w.app
+        .doc
+        .apply(Command::AddLoad {
+            study,
+            name: "Push".into(),
+            target: points(3),
+            kind: simplesim_core::LoadKind::Force {
+                direction: simplesim_core::ForceDirection::Vector {
+                    force: simplesim_core::Vec3::new(0.0, 0.0, -100.0),
+                    system: None,
+                },
+                distribution: simplesim_core::ForceDistribution::Total,
+            },
+        })
+        .unwrap();
+    let id = w
+        .app
+        .doc
+        .apply(Command::AddDesignStudy {
+            name: "Bar size".into(),
+            study,
+            parameter: DesignParameter::CrossSection {
+                cross_section: section,
+                size: SectionSize::Diameter,
+            },
+            values: DesignValues::List {
+                values: vec![20.0, 30.0],
+            },
+        })
+        .unwrap()
+        .created[0];
+    let id = simplesim_core::DesignStudyId(id);
+    w.app.settings.mode = UiMode::Advanced;
+    w.app.design.open = true;
+    w.app.design.selected = Some(id);
+    w.joined();
+    w.app.start_design_run(id);
+    w.until("the runs", |a| !a.design.is_running());
+    let table = w.app.doc.project().design_study(id).unwrap().table.clone();
+    assert!(table.iter().all(|r| r.state == RowState::Done), "{table:?}");
+    assert!(w.shows("Cross-section 'Bar' diameter (mm)"));
+
+    // A row's note is on screen.
+    let mut row = table[0].clone();
+    row.note = Some("joint 'A' is gone".into());
+    w.app
+        .doc
+        .apply(Command::RecordDesignRow { id, index: 0, row })
+        .unwrap();
+    w.frames(3);
+    assert!(w.shows("Run 1: joint 'A' is gone."));
+}

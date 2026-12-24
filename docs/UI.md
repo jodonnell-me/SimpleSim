@@ -959,8 +959,8 @@ Each connects faces of one part to faces of another part.
 - **Adaptive meshing works** with assemblies: all parts are refined together, and joint edges and the
   areas near connectors are left out of the target, like sharp corners.
 - **Refused with a clear message in 0.9.4:** several parts or connectors in a **2D study** (one part, as
-  before), **split lines** on a part of an assembly study, and a **design study** of an assembly study.
-  All three work as before with one part.
+  before) and **split lines** on a part of an assembly study. Both work as before with one part.
+- A **design study** of an assembly study was refused too until 0.9.6; it works now (see 0.9.6).
 
 ## 0.9.5 — owner decisions 2026-12-23
 Fine model (submodelling): a small area of a part gets its own fine mesh. Its cut faces move as
@@ -1150,8 +1150,12 @@ section wins.
   study, Delete.
 - **Mesh editor:** in a study with a shell, "Shells: Draft / High quality"; "Element" is then for
   the solids.
+- **Design study:** "Setting to vary" also lists the thickness of each shell of the study (all
+  faces; faces that share a thickness; single faces up to 12) and every size of each cross-section
+  that its beams have. A row whose value changes which joints there are says so under the table
+  ("Run 2: joint … is gone …").
 - Pictures of these screens: `docs/screenshots/0.9.6-*.png`, made with
-  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu` (add `-dark`) and
+  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|design` (add `-dark`) and
   `simplesim --screenshot out.bmp`.
 
 ## Section view

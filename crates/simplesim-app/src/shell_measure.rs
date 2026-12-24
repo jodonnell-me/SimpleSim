@@ -24,7 +24,9 @@ pub struct ShellMeasurer {
 
 /// A shell from faces of a solid that has no edges stored: not measured yet.
 fn unmeasured(part: &Part) -> bool {
-    (part.shell.as_ref()).is_some_and(|s| s.source == ShellSource::SolidFaces && s.edges.is_empty())
+    (part.shell.as_ref()).is_some_and(|s| {
+        s.source == ShellSource::SolidFaces && s.edges.is_empty() && !s.faces.is_empty()
+    })
 }
 
 fn wanted(project: &Project, failed: Option<&Part>) -> Option<Part> {

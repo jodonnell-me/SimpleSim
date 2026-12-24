@@ -1,7 +1,7 @@
 //! The `SIMPLESIM_THIN` screenshot hook (0.9.6): `SIMPLESIM_THIN=<screen> simplesim
 //! --screenshot out.bmp` builds a small model with Gmsh and draws one of the shell and beam
-//! screens with the same code as the window. Screens: shell-editor, shell, import, beams,
-//! section, load, mesh, menu; add `-dark` for the dark look (`SIMPLESIM_THIN=beams-dark`).
+//! screens with the same code as the window. Screens: shell-editor, shell, import, tree,
+//! beams, section, load, mesh, menu; add `-dark` for the dark look (`SIMPLESIM_THIN=beams-dark`).
 //! Beams and load are drawn in Advanced mode, the others in Simple mode.
 
 use std::path::Path;
@@ -21,6 +21,7 @@ use crate::layout;
 use crate::screenshot::{self, HEIGHT, WIDTH};
 use crate::settings::UiMode;
 use crate::view3d::PartState;
+use crate::view3d::render::Renderer;
 use crate::view3d::widget::ViewInput;
 
 /// A plate with another standing on its middle, and lines: one ends on the middle of another.
@@ -205,6 +206,31 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
                 let _ = editors::handle_action(app, crate::actions::Action::Mesh);
             }
         }
+        "tree" => {
+            app.settings.mode = UiMode::Advanced;
+            let bytes = say(simplesim_mesh::testing::cad_of_script(MIXED, "step"))?;
+            let cad = say(simplesim_mesh::read_cad("frame.step", &bytes))?;
+            let mut choice = BodiesChoice::of_file("frame.step".into(), bytes, cad);
+            if let Some(s) = &mut choice.surfaces {
+                s.thickness = "1.5".into();
+            }
+            crate::import_window::apply(app, choice);
+            steel(app)?;
+            let section = apply(
+                app,
+                Command::AddCrossSection {
+                    name: "Round bar 8".into(),
+                    shape: SectionShape::RoundBar { diameter: 8.0 },
+                },
+            )?;
+            let frame = app.doc.project().frames.first().ok_or("no frame")?;
+            let (frame, mut beams) = (frame.id, frame.beams.clone());
+            for b in &mut beams {
+                b.section = Some(CrossSectionId(section[0]));
+            }
+            apply(app, Command::UpdateBeams { frame, beams })?;
+            app.status_note = String::new();
+        }
         "import" => {
             let bytes = say(simplesim_mesh::testing::cad_of_script(MIXED, "step"))?;
             let cad = say(simplesim_mesh::read_cad("frame.step", &bytes))?;
@@ -238,7 +264,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         other => {
             return Err(format!(
                 "'{other}' is not understood. Use shell-editor, shell, import, beams, section, \
-                 load, mesh or menu (-dark)."
+                 load, mesh, menu or tree (-dark)."
             ));
         }
     }
@@ -274,6 +300,8 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     app.start.open = false;
     app.settings.dark = dark;
     app.settings.smooth_view_changes = false;
+    // No study manager in these pictures: the work tree may use the height.
+    app.settings.study_height = 0.0;
     arrange(&mut app, screen)?;
     crate::joint_search::finish(&mut app);
     // What the window's frame does before it draws.
@@ -322,9 +350,19 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     let (device, queue) = screenshot::headless_device()?;
     app.view.point_clicks = false;
     app.view.zoom_to_fit();
-    let mut image =
-        screenshot::render_image(&mut app.view, &input, &device, &queue, [WIDTH, HEIGHT])?;
-    // The tree covers the left side: the model is drawn a little to the right.
+    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let mut renderer = Renderer::new(&device);
+    app.view.prepare(&device, &mut renderer, &input, aspect);
+    // Room round the model for the toolbar, the tree and the windows.
+    app.view.camera.zoom(1.25, glam::Vec2::ZERO, aspect);
+    let uniforms = app.view.prepare(&device, &mut renderer, &input, aspect);
+    renderer.draw(&device, &queue, [WIDTH, HEIGHT], &uniforms);
+    let (rgba, width, height) = renderer.read_pixels(&device, &queue)?;
+    let mut image = screenshot::Image {
+        width,
+        height,
+        rgba,
+    };
     let mut first_pass = true;
     screenshot::draw_overlay(&mut image, &device, &queue, |ui, area| {
         ui.ctx().all_styles_mut(|s| s.animation_time = 0.0);

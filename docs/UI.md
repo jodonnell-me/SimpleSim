@@ -1150,6 +1150,9 @@ section wins.
   study, Delete.
 - **Mesh editor:** in a study with a shell, "Shells: Draft / High quality"; "Element" is then for
   the solids.
+- Pictures of these screens: `docs/screenshots/0.9.6-*.png`, made with
+  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu` (add `-dark`) and
+  `simplesim --screenshot out.bmp`.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

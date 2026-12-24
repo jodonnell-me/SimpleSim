@@ -370,7 +370,7 @@ pub fn frame_display(project: &Project, frame: &BeamFrame, markers: bool) -> Dis
     for p in &frame.points {
         let around = reach.get(&p.id).copied();
         if markers || around.is_none() {
-            let r = around.map_or(0.0, |r| r * 1.6).max(size / 60.0);
+            let r = around.map_or(0.0, |r| r * 1.25).max(size / 60.0);
             marker(&mut out, point_face(p.id), p.position.to_array(), r);
         }
     }

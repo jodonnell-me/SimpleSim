@@ -94,6 +94,10 @@ pub fn rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
     if !study.is_assembly() && !sheets {
         out.clear();
     }
+    // A shell with beams has joints but no connectors.
+    if !study.is_assembly() && connectors.is_empty() {
+        return out;
+    }
     out.push(TreeRow {
         title: CONNECTORS,
         health: Health::from_bool(!bad),

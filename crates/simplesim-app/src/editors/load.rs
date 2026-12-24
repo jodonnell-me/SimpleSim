@@ -408,15 +408,25 @@ pub fn draw(
             }
             ui.add_space(4.0);
             ui.label("How the value is spread");
+            // What the value is shared by: faces, edges, beams or points.
+            let (one, many) = if !editor.frame.beams.is_empty() {
+                ("beam", "beams")
+            } else if !editor.frame.points.is_empty() {
+                ("point", "points")
+            } else if !editor.edges.is_empty() {
+                ("edge", "edges")
+            } else {
+                ("face", "faces")
+            };
             ui.radio_value(
                 &mut editor.distribution,
                 ForceDistribution::Total,
-                "Total, shared by the faces",
+                format!("Total, shared by the {many}"),
             );
             ui.radio_value(
                 &mut editor.distribution,
                 ForceDistribution::PerFace,
-                "Per face, each face gets this",
+                format!("Per {one}, each {one} gets this"),
             );
         }
         LoadChoice::Pressure => {

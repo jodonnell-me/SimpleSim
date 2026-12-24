@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use egui::{Align2, Context, RichText, Window, vec2};
-use simplesim_core::{PartId, Project, Quantity};
+use simplesim_core::{BeamFrame, FrameId, PartId, Project, Quantity};
 use simplesim_mesh::{CadBody, CadFile, CadLines, CadSurfaces};
 
 use crate::app::SimpleSimApp;
 use crate::import;
+use crate::view3d::thin::frame_display;
 use crate::view3d::{AssemblyScene, PartDisplay, ScenePart};
 
 /// The open window.
@@ -54,11 +55,16 @@ pub struct Lines {
     pub ticked: bool,
 }
 
-/// The drawing of lines: the polylines, with their points so that the view can fit them.
+/// The drawing of lines: thin rods, as beams without a cross-section are drawn.
 fn line_display(lines: &CadLines) -> Arc<PartDisplay> {
-    let mut mesh = simplesim_mesh::draw_lines(lines);
-    mesh.positions = mesh.edges.iter().flatten().copied().collect();
-    mesh.normals = vec![[0.0, 0.0, 1.0]; mesh.positions.len()];
+    let frame = BeamFrame {
+        id: FrameId(0),
+        name: String::new(),
+        points: lines.points.clone(),
+        beams: lines.beams.clone(),
+        source: None,
+    };
+    let mesh = frame_display(&Project::new(""), &frame, false);
     Arc::new(PartDisplay::new(Arc::new(mesh)))
 }
 

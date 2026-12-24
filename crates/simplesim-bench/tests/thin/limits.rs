@@ -1153,6 +1153,53 @@ BooleanFragments{ Surface{1:3}; Delete; }{}",
     );
 }
 
+/// A tiny tab or stub does not stop the run when the rest has a warning itself (between 3 and 10
+/// times); it gets the one note.
+#[test]
+fn a_tiny_tab_does_not_stop_a_part_with_a_warning() {
+    if !gmsh() {
+        return;
+    }
+    let bracket = {
+        let m = Model::new();
+        let p = m.surface(
+            "Bracket",
+            "Rectangle(1) = {0,0,0, 60,40, 0};
+Rectangle(3) = {25,40,0, 10,10, 0};
+Rotate { {1,0,0}, {0,40,0}, Pi/2 } { Surface{3}; }
+BooleanFragments{ Surface{1,3}; Delete; }{}",
+            7.0,
+        );
+        m.fix(
+            m.edges(p, |x| x[0] < 1e-6 && x[2] < 1e-6),
+            FixtureKind::Fixed,
+        );
+        m.force(
+            m.edges(p, |x| x[0] > 59.9 && x[2] < 1e-6),
+            [0.0, 0.0, -10.0],
+        );
+        m
+    };
+    let (warned, small) = limits_of(&bracket.run());
+    assert_eq!((warned.len(), small.len()), (1, 1), "{warned:?} {small:?}");
+    assert!(warned[0].contains("8.5 times as long"), "{warned:?}");
+    assert!(small[0].contains("1 small sheet is less than 10 times"));
+    let frame = |stub: f64| {
+        let m = Model::new();
+        let s = m.section("Bar", SectionShape::RoundBar { diameter: 20.0 });
+        let at = [[0.0; 3], [160.0, 0.0, 0.0], [160.0, 0.0, stub]];
+        let f = m.frame("Frame", &at, vec![beam(1, 1, 2, s), beam(2, 2, 3, s)]);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[2]), [0.0, 10.0, 0.0]);
+        m
+    };
+    let (warned, small) = limits_of(&frame(17.0).run());
+    assert_eq!((warned.len(), small.len()), (1, 1), "{warned:?} {small:?}");
+    assert!(warned[0].contains("only 8 times as long"));
+    // More than a tenth of the frame still stops it.
+    assert!(frame(20.0).refused().contains("beam 2: only 1 times"));
+}
+
 /// Two members of a thin tube at a right angle: the note tells about how much more the solid moves. The
 /// movements of the solids are from `table_frame_corners`: 200 mm long, 100 N, the softer kind of corner.
 #[test]

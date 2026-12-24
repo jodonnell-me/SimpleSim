@@ -19,10 +19,10 @@
 //! end of a post does not make a short beam out of the post's end.
 //!
 //! # Details
-//! A sheet or member with less than [`DETAIL`] of the area or length of its part or frame, which has
-//! others that are thin or long enough, is a detail: a tab, a pad, a lug. It changes the movement
-//! of the whole little, so it does not stop the run and has no warning of its own. One note per part
-//! tells that its own stress is less exact.
+//! A sheet or member with less than [`DETAIL`] of the area or length of its part or frame, most of which
+//! is above the same limit, is a detail: a tab, a pad, a lug. It changes the movement of the whole
+//! little, so it does not stop the run and has no warning of its own (owner decision 2026-12-23). One
+//! note per part tells that its own stress is less exact.
 //!
 //! # Curved sheets at an edge
 //! See [`Thin::coarse_edges`]: a note where the mesh is too coarse for the bending at such an edge.
@@ -509,16 +509,22 @@ fn judge(
     text: impl Fn(&Slenderness, bool) -> String,
     stop: &mut Vec<String>,
 ) -> usize {
-    let fine = list.iter().any(|(x, _)| x.ratio() >= WARN_BELOW);
+    // Most of the part or frame is above a limit.
+    let most = |limit: f64| {
+        let above = list.iter().filter(|(x, _)| x.ratio() >= limit);
+        above.map(|x| x.1).sum::<f64>() > 0.5
+    };
+    let (no_stop, no_warning) = (most(STOP_BELOW), most(WARN_BELOW));
     let mut small = 0;
     for (x, share) in list {
         if x.ratio().is_nan() || x.ratio() >= WARN_BELOW {
             continue;
         }
-        if fine && *share < DETAIL {
+        let stops = x.ratio() < STOP_BELOW;
+        if *share < DETAIL && if stops { no_stop } else { no_warning } {
             x.detail = true;
             small += 1;
-        } else if x.ratio() < STOP_BELOW {
+        } else if stops {
             stop.push(text(x, true));
         } else {
             x.warning = Some(text(x, false));

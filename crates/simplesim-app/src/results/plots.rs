@@ -591,8 +591,11 @@ pub fn build_view_with(
     if results.thin.is_some() {
         // Shells and beams as they open: the higher of both sides.
         let (side, all) = (Default::default(), super::thin_draw::Shown::all());
+        // Without the project's materials there are no strain plots of shells and beams:
+        // those who show them ask [`super::thin_draw::draw`].
+        let materials = Default::default();
         return super::thin_draw::draw(
-            results, None, plot, criterion, color_map, component, side, &all,
+            results, &materials, plot, criterion, color_map, component, side, &all,
         )
         .map(|d| d.view);
     }

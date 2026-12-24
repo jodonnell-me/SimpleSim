@@ -25,6 +25,9 @@ use super::plots::{self, FOS_CAP, Plot, PlotData, QUALITY_CAP, clamp_fos};
 use crate::view3d::thin::ears;
 use crate::view3d::{ColorMap, ResultsView};
 
+/// How much thinner each of five neighbouring beams is drawn than the one before (a share).
+const SLIMMER: f64 = 5e-4;
+
 /// Which stress of a sheet is shown (docs/UI.md, 0.9.6, "Results").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SideShown {
@@ -88,6 +91,48 @@ pub enum DrawnOn {
     Beam(FrameId, BeamId, f64),
 }
 
+/// What the drawing needs from the project: the elastic constants of each part and frame
+/// (for the strain plots) and the display units. Kept apart from the project so that no
+/// drawing can be made without saying where these come from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Materials {
+    elastic: Vec<(StudyItem, (f64, f64))>,
+    /// The display units of the project.
+    pub units: DisplayUnits,
+}
+
+impl Materials {
+    /// Those of the study of `results` in `project`.
+    pub fn of(project: &Project, results: &RunResults) -> Self {
+        let items = results.thin.as_ref().map(|t| t.items.as_slice());
+        let study = project.study(results.study);
+        let elastic = (items.unwrap_or_default().iter())
+            .filter_map(|i| {
+                let study = study?;
+                let material = match i.item {
+                    StudyItem::Part(id) => project.part_material(study, id)?.0,
+                    StudyItem::Frame(id) => project.frame_material(study, id)?,
+                };
+                Some((i.item, (material.youngs_modulus, material.poisson_ratio)))
+            })
+            .collect();
+        Self {
+            elastic,
+            units: project.display_units,
+        }
+    }
+
+    fn elastic(&self, item: StudyItem) -> Elastic {
+        (self.elastic.iter())
+            .find(|(i, _)| *i == item)
+            .map(|(_, e)| *e)
+    }
+}
+
+/// A sheet triangle of the drawing: its CAD face and whether it is the top side. `None`
+/// for the rim and for everything that is not a sheet.
+pub type SheetTri = Option<(PartId, FaceId, bool)>;
+
 /// The drawing of one plot.
 #[derive(Debug, Clone)]
 pub struct Drawn {
@@ -105,6 +150,11 @@ pub struct Drawn {
     pub plain_faces: BTreeSet<FaceId>,
     /// The display units of the project, for the places in the Hot spots list.
     pub units: DisplayUnits,
+    /// For every triangle of `view.mesh.shells`, which side of which sheet it is.
+    pub sheet_tris: Arc<Vec<SheetTri>>,
+    /// The size of the movement (mm) that each drawn node shows: that of the middle of the
+    /// sheet or of the beam's line.
+    pub moved: Arc<Vec<f64>>,
 }
 
 /// Which parts are drawn and how far they are moved (the hidden parts and exploded view).
@@ -180,23 +230,21 @@ struct Build {
     /// Every drawn triangle with the shell element it belongs to.
     tris: Vec<([usize; 3], Option<usize>)>,
     beam_faces: BTreeSet<FaceId>,
+    sheet_tris: Vec<SheetTri>,
 }
 
 impl Build {
     fn triangle(&mut self, face: FaceId, t: [usize; 3], element: Option<usize>) {
         self.faces.entry(face).or_default().push(t);
         self.tris.push((t, element));
+        self.sheet_tris.push(None);
     }
-}
 
-fn elastic_of(project: Option<&Project>, results: &RunResults, item: StudyItem) -> Elastic {
-    let project = project?;
-    let study = project.study(results.study)?;
-    let material = match item {
-        StudyItem::Part(id) => project.part_material(study, id)?.0,
-        StudyItem::Frame(id) => project.frame_material(study, id)?,
-    };
-    Some((material.youngs_modulus, material.poisson_ratio))
+    fn side_of_sheet(&mut self, part: PartId, face: FaceId, top: bool) {
+        if let Some(last) = self.sheet_tris.last_mut() {
+            *last = Some((part, face, top));
+        }
+    }
 }
 
 /// The strain of a stress in an isotropic material (Hooke's law), with engineering shears.
@@ -219,14 +267,14 @@ fn sheet(
     shell: &ShellResult,
     side: SideShown,
     shown: &Shown<'_>,
-    project: Option<&Project>,
+    materials: &Materials,
     face: FaceId,
 ) {
     let mesh = &results.mesh;
     let shells = &mesh.shells;
     let item = StudyItem::Part(shell.part);
     let strengths = thin.item(item).map(|i| i.strengths).unwrap_or_default();
-    let elastic = elastic_of(project, results, item);
+    let elastic = materials.elastic(item);
     let first = results.mesh.nodes.len();
     let per = shell.value_of.len() / shell.elements.len().max(1);
     // One drawn corner per value of the sheet and side.
@@ -310,7 +358,9 @@ fn sheet(
         };
         for p in pieces {
             build.triangle(face, p.map(|i| top[i]), Some(e));
+            build.side_of_sheet(shell.part, f.face, true);
             build.triangle(face, [p[0], p[2], p[1]].map(|i| bottom[i]), Some(e));
+            build.side_of_sheet(shell.part, f.face, false);
         }
         let t = shells.tris[e];
         for k in 0..3 {
@@ -438,15 +488,19 @@ fn frame(
     results: &RunResults,
     thin: &ThinResults,
     f: &FrameResult,
-    project: Option<&Project>,
+    materials: &Materials,
     face: FaceId,
 ) {
     let item = StudyItem::Frame(f.frame);
     let strengths = thin.item(item).map(|i| i.strengths).unwrap_or_default();
-    let elastic = elastic_of(project, results, item);
+    let elastic = materials.elastic(item);
     let first = results.mesh.nodes.len();
     build.beam_faces.insert(face);
-    for beam in &f.beams {
+    for (index, beam) in f.beams.iter().enumerate() {
+        // Beams that overlap at a corner have faces in the same plane, which the picture
+        // cannot tell apart (speckles). Each is drawn a hair thinner than the one before:
+        // at most 0.2 % of its section, which no one can see. Only the drawing.
+        let slim = 1.0 - SLIMMER * (index % 5) as f64;
         let Some(section) = f.sections.get(beam.section) else {
             continue;
         };
@@ -494,7 +548,7 @@ fn frame(
             let line = beam.position(station.at);
             let (u, turn) = line_movement(results, thin, beam, station.at);
             for (k, p) in section.loops.iter().flatten().enumerate() {
-                let r = add(scale(y, p.at[0]), scale(z, p.at[1]));
+                let r = scale(add(scale(y, p.at[0]), scale(z, p.at[1])), slim);
                 let (along, shear) = if Some(i) == peak_station && Some(k) == peak_point {
                     (peak.along, peak.shear)
                 } else {
@@ -565,6 +619,19 @@ fn reduced(plot: Plot, criterion: FosCriterion, c: &Corner) -> Option<f64> {
     }
 }
 
+/// A value this far below the largest one of the plot is what is left of the arithmetic.
+pub const NOISE: f64 = 1e-9;
+
+/// Shows rounding noise as 0: "2.29e-17 MPa" beside 45 MPa is nothing.
+pub(super) fn drop_noise(values: &mut [f64]) {
+    let largest = (values.iter().filter(|v| v.is_finite())).fold(0.0_f64, |m, v| m.max(v.abs()));
+    for v in values.iter_mut() {
+        if v.abs() <= NOISE * largest {
+            *v = 0.0;
+        }
+    }
+}
+
 /// The plot's values at the drawn corners.
 fn corner_values(
     results: &RunResults,
@@ -588,6 +655,10 @@ fn corner_values(
             .collect();
     }
     let first = results.mesh.nodes.len();
+    // A strain needs the material of its sheet or beam: without it there is no value.
+    if plot.is_strain() && corners.iter().any(|c| c.elastic.is_none()) {
+        return None;
+    }
     // The other plots are worked out as for any run, over the drawn corners.
     let mut all = results.clone();
     all.mesh = Arc::clone(mesh);
@@ -603,10 +674,7 @@ fn corner_values(
         all.displacement.push(c.value_u);
         all.stress.push(s);
         all.von_mises.push(von_mises(&s));
-        let strain = (c.elastic).map_or_else(
-            || results.strain.get(c.node).copied().unwrap_or([0.0; 6]),
-            |e| strain_of(e, &s),
-        );
+        let strain = (c.elastic).map_or([0.0; 6], |e| strain_of(e, &s));
         all.strain.push(strain);
     }
     let data = plots::plot_data_with(&all, plot, criterion, component)?;
@@ -618,7 +686,7 @@ fn corner_values(
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     results: &RunResults,
-    project: Option<&Project>,
+    materials: &Materials,
     plot: Plot,
     criterion: FosCriterion,
     color_map: ColorMap,
@@ -657,14 +725,14 @@ pub fn draw(
             shell,
             side,
             shown,
-            project,
+            materials,
             FaceId(next),
         );
         next -= 1;
     }
     if shown.only.is_none() {
         for f in &thin.frames {
-            frame(&mut build, results, thin, f, project, FaceId(next));
+            frame(&mut build, results, thin, f, materials, FaceId(next));
             next -= 1;
         }
     }
@@ -712,6 +780,9 @@ pub fn draw(
         })
         .collect();
     values.extend(corner);
+    if !element_plot && plot != Plot::FactorOfSafety {
+        drop_noise(&mut values);
+    }
 
     // For a plot per element: the tetrahedra drawn, then one value per drawn triangle.
     let element_values = of_mesh.element_values.as_ref().map(|all| {
@@ -751,6 +822,10 @@ pub fn draw(
     node_of.extend(build.corners.iter().map(|c| c.node));
     let mut on = vec![DrawnOn::Mesh; first];
     on.extend(build.corners.iter().map(|c| c.on));
+    let size = |u: &Point| u.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let mut moved: Vec<f64> = results.displacement.iter().map(size).collect();
+    moved.resize(first, 0.0);
+    moved.extend(build.corners.iter().map(|c| size(&c.value_u)));
     Some(Drawn {
         view: ResultsView {
             mesh: drawn,
@@ -769,6 +844,8 @@ pub fn draw(
             plain.extend(build.beam_faces);
             plain
         },
-        units: project.map(|p| p.display_units).unwrap_or_default(),
+        units: materials.units,
+        sheet_tris: Arc::new(build.sheet_tris),
+        moved: Arc::new(moved),
     })
 }

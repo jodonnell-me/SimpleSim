@@ -40,12 +40,10 @@ impl<T: Send + 'static> Job<T> {
     /// Starts `work` on its own thread; `None` if the thread cannot start.
     fn start(name: &str, work: impl FnOnce() -> T + Send + 'static) -> Option<Self> {
         let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _ = tx.send(work());
-            })
-            .ok()?;
+        simplesim_mesh::background::spawn(name, move || {
+            let _ = tx.send(work());
+        })
+        .ok()?;
         Some(Self { rx })
     }
 

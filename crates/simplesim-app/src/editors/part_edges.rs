@@ -162,12 +162,9 @@ impl EdgeReader {
         if !self.part.as_ref().is_some_and(held) {
             let copy = p.clone();
             let (tx, rx) = channel();
-            let spawned = std::thread::Builder::new()
-                .name("fixture-edges".into())
-                .spawn(move || {
-                    let _ =
-                        tx.send(simplesim_mesh::solid_topology(&copy).map_err(|e| e.to_string()));
-                });
+            let spawned = simplesim_mesh::background::spawn("fixture-edges", move || {
+                let _ = tx.send(simplesim_mesh::solid_topology(&copy).map_err(|e| e.to_string()));
+            });
             self.state = match spawned {
                 Ok(_) => State::Loading(rx),
                 Err(_) => State::Failed("Could not start reading the part's edges.".into()),

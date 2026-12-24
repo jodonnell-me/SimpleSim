@@ -76,7 +76,8 @@ impl DesignWorker {
         let project = project.clone();
         let (tx, rx) = mpsc::channel();
         let worker_job = job.clone();
-        std::thread::spawn(move || {
+        // A thread that cannot start drops the sender, which the window notices.
+        let _ = simplesim_mesh::background::spawn("design-study", move || {
             let solve =
                 |p: &Project, study, ctl: &RunControl| crate::run::solve_study(p, study, ctl);
             let result = match &worker_job {

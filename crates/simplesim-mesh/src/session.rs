@@ -16,6 +16,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::MeshError;
@@ -36,6 +37,16 @@ static LOCK: Mutex<State> = Mutex::new(State {
     initialised: false,
     loaded: None,
 });
+
+/// Set by [`shutdown`], under the Gmsh lock.
+static CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Waits for the thread that is using Gmsh, if any, and lets no thread use it again. Call it
+/// when the program is about to end: see [`crate::background`].
+pub fn shutdown() {
+    let _lock = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    CLOSED.store(true, Ordering::SeqCst);
+}
 
 /// Waits until no thread is using Gmsh (takes the Gmsh lock and lets go of it again).
 ///
@@ -167,6 +178,9 @@ impl Session {
     pub fn new() -> Result<Session, MeshError> {
         let api = api()?;
         let mut guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        if CLOSED.load(Ordering::SeqCst) {
+            return Err(MeshError::Gmsh("SimpleSim is closing".into()));
+        }
         let first = !guard.initialised;
         if first {
             let mut ierr: c_int = 0;

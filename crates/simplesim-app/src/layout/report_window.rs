@@ -100,7 +100,8 @@ impl SimpleSimApp {
         let advanced = self.settings.mode == UiMode::Advanced;
         let (tx, rx) = channel();
         let repaint = ctx.clone();
-        std::thread::spawn(move || {
+        // A thread that cannot start drops the sender, which the window notices.
+        let _ = simplesim_mesh::background::spawn("report", move || {
             let answer = report_pictures::write(&Request {
                 project: &project,
                 study,

@@ -168,7 +168,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
                         );
                         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                             Frame::popup(ui.style()).show(ui, |ui| {
-                                crate::layout::section_panel::contents(&mut view, ui);
+                                crate::layout::section_panel::contents(&mut view, false, ui);
                             });
                         });
                     } else {

@@ -79,12 +79,10 @@ impl Job {
             std::fs::read(path).map_err(|e| format!("Could not read '{file_name}'. {e}"))?;
         let (tx, rx) = channel();
         let name = file_name.clone();
-        std::thread::Builder::new()
-            .name("cad-reimport".into())
-            .spawn(move || {
-                let _ = tx.send(read_new_file(&project, part, name, bytes));
-            })
-            .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
+        simplesim_mesh::background::spawn("cad-reimport", move || {
+            let _ = tx.send(read_new_file(&project, part, name, bytes));
+        })
+        .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
         Ok(Self {
             part,
             file_name,

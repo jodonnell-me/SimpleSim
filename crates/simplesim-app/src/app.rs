@@ -163,6 +163,10 @@ pub struct SimpleSimApp {
     allow_close: bool,
     /// The window title last sent to the window.
     last_title: String,
+    /// In tests: waits for the background threads when the app is dropped, so that no test
+    /// program ends while one of them is on its way into Gmsh.
+    #[cfg(test)]
+    _idle: crate::testing::WaitForGmsh,
 }
 
 impl SimpleSimApp {
@@ -253,6 +257,8 @@ impl SimpleSimApp {
             ask_profile: false,
             allow_close: false,
             last_title: String::new(),
+            #[cfg(test)]
+            _idle: crate::testing::WaitForGmsh,
         }
     }
 
@@ -724,9 +730,9 @@ impl eframe::App for SimpleSimApp {
     fn on_exit(&mut self) {
         // A normal exit: the window only closes after Save, Don't save or no changes.
         self.recovery.close();
-        // Background reads and measurements may still be inside Gmsh; let them finish
-        // before the process shuts down.
-        simplesim_mesh::wait_idle();
+        // Background reads and measurements may still be inside Gmsh, or on their way
+        // there: wait for the one inside and let no other in before the process ends.
+        simplesim_mesh::shutdown();
     }
 }
 

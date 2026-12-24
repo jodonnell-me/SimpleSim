@@ -1091,8 +1091,11 @@ section wins.
   and no stop, also below 3 (owner decision 2026-12-23).
 - **Pressure on a curved sheet acts on the drawn surface** (owner decision 2026-12-24): the total load is
   the pressure times the area of the face that the user sees, also when the sheet is drawn as the middle
-  of its wall. With pressure inside a tube drawn like that, the highest stress is then too high (the safe
-  side): about 8 % at a diameter of 10 times the wall, 4 % at 20. Pick the inside surface for an exact load.
+  of its wall. With pressure inside a tube drawn like that, the highest stress is then too high: about 8 %
+  at a diameter of 10 times the wall, 4 % at 20. With pressure from outside it is too low, which is not the
+  safe side: about 9 % at 10, 5 % at 20, and for a ball 16 % and 9 %. A note tells the user. Draw the
+  surface that the pressure pushes on for an exact load. (The owner was told of the low side after the
+  decision and may change it.)
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held

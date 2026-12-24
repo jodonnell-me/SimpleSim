@@ -104,6 +104,10 @@ pub const TIGHT_BENDS_NOTE: &str = "The inside radius of a bend is less than hal
      away from it are right. Use a solid if the stress in the bend matters.";
 
 /// The note about a very large mesh.
+/// Added to the notes when Gmsh cannot make elements as small as wanted.
+pub const LONG_AND_THIN_NOTE: &str = "A face of this shell is so long that it cannot get elements \
+     as small as asked for all along it. The smallest elements are larger now.";
+
 fn large_mesh_note(elements: usize) -> String {
     format!(
         "The mesh of this shell has {elements} elements, many more than a shell usually needs, so the \
@@ -156,28 +160,26 @@ pub(crate) fn mesh_held_shell(
     }
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
-    let attempt = |moves: Option<f64>| {
+    let attempt = |along: Option<f64>| {
         read_logged(|s| {
-            if let Some(moves) = moves {
-                s.set_number("Mesh.RandomFactor", moves)?;
-            }
             let opened = open_shell(s, file.path(), part, shell)?;
             check_cancel(control)?;
             set_progress(control, 0.1);
-            let mesh = mesh_opened(s, part, shell, opened, settings, (&held, sizes), control)?;
-            if moves.is_some() {
-                s.set_number("Mesh.RandomFactor", USUAL_MOVES)?;
-            }
-            Ok(mesh)
+            let floor = match along {
+                Some(n) => Some(longest_curve(s)? / n),
+                None => None,
+            };
+            let extra = (&held[..], sizes, floor);
+            mesh_opened(s, part, shell, opened, settings, extra, control)
         })
     };
-    // An error leaves Gmsh locked; `read_logged` then starts it afresh, with its usual options.
+    // An error leaves Gmsh locked; `read_logged` then starts it afresh.
     let mut made = attempt(None);
-    for moves in LARGER_MOVES {
+    for along in MOST_ALONG {
         if !matches!(&made, Err(MeshError::Gmsh(m)) if m.contains("Identical points")) {
             break;
         }
-        made = attempt(Some(moves));
+        made = attempt(Some(along));
     }
     let mesh = made?;
     check_cancel(control)?;
@@ -191,13 +193,20 @@ pub(crate) fn mesh_held_shell(
     Ok(mesh)
 }
 
-/// Gmsh's own `Mesh.RandomFactor`: how far it moves the points at random while it finds the
-/// triangles, so that no two are at the same place, as a part of the size of the face. The moves
-/// do not stay in the mesh.
-const USUAL_MOVES: f64 = 1e-9;
-/// What to try when that is too little, as Gmsh itself advises. It happens on very long and thin
-/// faces, on Windows above all, whose random numbers have few steps.
-const LARGER_MOVES: [f64; 3] = [1e-8, 1e-7, 1e-6];
+/// How many elements to allow along the longest curve when Gmsh cannot mesh a face. While it finds
+/// the triangles it moves the points a little at random, so that no two are at the same place. On
+/// Windows the random numbers have only 32 768 steps, too few for a tube with more than about 4 000
+/// elements along it, whatever `Mesh.RandomFactor` and `Mesh.RandomSeed` are ("Identical points").
+/// Linux has 2^31 steps and does not come here.
+const MOST_ALONG: [f64; 3] = [4000.0, 2500.0, 1500.0];
+
+fn longest_curve(s: &mut Session) -> Result<f64, MeshError> {
+    let mut longest = 0.0_f64;
+    for (dim, tag) in s.entities(1)? {
+        longest = longest.max(s.occ_mass(dim, tag)?);
+    }
+    Ok(longest)
+}
 
 /// The faces of a shell in the open model.
 struct Opened {
@@ -501,14 +510,17 @@ fn mesh_opened(
     shell: &Shell,
     opened: Opened,
     settings: &MeshSettings,
-    (held, adaptive): (&[HeldSheet], Option<&SizeField>),
+    (held, adaptive, floor): (&[HeldSheet], Option<&SizeField>, Option<f64>),
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let six = !settings.draft_shells;
     let mut notes: Vec<String> = Vec::new();
     let curvature = settings.curvature.unwrap_or(SHELL_CURVATURE);
     let sizes = element_sizes(s, settings, shell, &opened, curvature)?;
-    let (size, mut min_size, mut coarse) = (sizes.largest, sizes.least, sizes.coarse);
+    // The smallest size that Gmsh can do, after it failed with smaller ones.
+    let floor = floor.unwrap_or(0.0);
+    let (size, mut coarse) = (sizes.largest.max(floor), sizes.coarse);
+    let mut min_size = sizes.least.max(floor);
     let per = if six { 6 } else { 3 };
     let element = TRIANGLE[usize::from(six)];
     let count = |s: &mut Session| -> Result<f64, MeshError> {
@@ -544,7 +556,7 @@ fn mesh_opened(
                 break;
             };
             coarse = true;
-            min_size = next;
+            min_size = next.max(floor);
             s.set_number("Mesh.MeshSizeMin", min_size)?;
             s.generate(1)?;
             s.generate(2)?;
@@ -591,7 +603,7 @@ fn mesh_opened(
             // Gmsh has one smallest size for all. So that the bends do not get the size of a finer
             // control, their sizes are given one by one here.
             s.set_number("Mesh.MeshSizeFromCurvature", 0.0)?;
-            s.set_number("Mesh.MeshSizeMin", least)?;
+            s.set_number("Mesh.MeshSizeMin", least.max(floor))?;
             for (dim, tag, h) in &sizes.wanted {
                 fields.push(controls::add_constant(
                     s,
@@ -628,6 +640,15 @@ fn mesh_opened(
     // The user does not choose the size of an adaptive pass.
     if elements > 2.0 * MOST_ELEMENTS && adaptive.is_none() {
         notes.push(large_mesh_note(elements as usize));
+    }
+    if floor > 0.0 {
+        match notes.last_mut().filter(|_| elements > 2.0 * MOST_ELEMENTS) {
+            Some(note) => {
+                note.push(' ');
+                note.push_str(LONG_AND_THIN_NOTE);
+            }
+            None => notes.push(LONG_AND_THIN_NOTE.into()),
+        }
     }
     check_cancel(control)?;
     set_progress(control, 0.7);

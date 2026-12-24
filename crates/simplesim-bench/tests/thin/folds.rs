@@ -49,6 +49,8 @@ struct Angle {
     /// Between the legs (degrees).
     angle: f64,
     held: Held,
+    /// From where to where the block goes along x.
+    block: [f64; 2],
 }
 
 const WIDE: f64 = 40.0;
@@ -61,6 +63,7 @@ impl Angle {
             t: [t; 2],
             angle: 90.0,
             held,
+            block: [-30.0, 70.0],
         }
     }
 
@@ -172,9 +175,10 @@ impl Angle {
                 m.fix(foot, FixtureKind::Fixed);
             }
             Held::Block(kind, e) => {
+                let [from, to] = self.block;
                 let script = format!(
-                    "Box(1) = {{-30,-10,-20, {},{},20}};",
-                    self.foot + 60.0,
+                    "Box(1) = {{{from},-10,-20, {},{},20}};",
+                    to - from,
                     WIDE + 20.0
                 );
                 let block = m.solid("Block", &script);
@@ -186,6 +190,12 @@ impl Angle {
                         part: block,
                         material: Some(soft),
                     });
+                }
+                if m.joints().is_empty() {
+                    // The search leaves out what is very narrow, and the run says so.
+                    let why = m.refused();
+                    println!("@@ no joint found, {made:?}, block {:?}: {why}", self.block);
+                    return [f64::NAN; 2];
                 }
                 all_joints(&m, kind);
                 assert_eq!(m.joints().len(), 1);
@@ -283,6 +293,80 @@ fn a_foot_on_a_block() {
                 assert!(x.abs() < 5.0, "{got:?}");
                 assert!((x - got[0]).abs() < 1.0, "{got:?}");
             }
+        }
+    }
+}
+
+/// Where the block goes along x, so that the foot (x = 0 to 40) is on it with a part of its corner only.
+const ENDS: [[f64; 2]; 11] = [
+    [-30.0, 0.1],
+    [-30.0, 0.5],
+    [-30.0, 1.0],
+    [-30.0, 1.5],
+    [-30.0, 2.0],
+    [-30.0, 2.5],
+    [-30.0, 2.9],
+    [-30.0, 3.0],
+    [-30.0, 3.1],
+    [-30.0, 4.0],
+    [-30.0, 5.0],
+];
+const STARTS: [[f64; 2]; 8] = [
+    [-1.0, 70.0],
+    [1.0, 70.0],
+    [2.0, 70.0],
+    [2.5, 70.0],
+    [2.9, 70.0],
+    [3.0, 70.0],
+    [3.1, 70.0],
+    [5.0, 70.0],
+];
+
+fn on_a_part_of(blocks: &[[f64; 2]]) {
+    for block in blocks {
+        let a = Angle {
+            block: *block,
+            ..Angle::new(40.0, 3.0, GLUED)
+        };
+        off(
+            &format!("Bonded, block {block:?}"),
+            &a,
+            1.5,
+            &[2.5, 5.0],
+            ACROSS,
+        );
+    }
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_ends() {
+    on_a_part_of(&ENDS);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_starts() {
+    on_a_part_of(&STARTS);
+}
+
+/// The block ends below the corner, so that nothing but the corner of the angle is on it: that held nothing.
+#[test]
+fn a_block_that_ends_below_the_corner() {
+    if !gmsh() {
+        return;
+    }
+    for to in [2.0, 3.0] {
+        let a = Angle {
+            block: [-30.0, to],
+            ..Angle::new(20.0, 3.0, GLUED)
+        };
+        for made in [Middles(5.0), Outside(5.0), Outside(2.5)] {
+            let [across, _] = a.moved(made, ACROSS[0], ACROSS[1]);
+            println!("@@ block to {to}, {made:?}: {across:.5e}");
+            // More than the bending of the upright alone, F L³/3EI, and less than ten times that.
+            let alone = 100.0 * 18.5_f64.powi(3) * 4.0 / (E * WIDE * 27.0);
+            assert!(across > alone && across < 10.0 * alone, "{across:e}");
         }
     }
 }

@@ -1865,6 +1865,8 @@ impl Maker<'_> {
         let mut out = self.tie(Vec::new(), &middle);
         let (mut e_min, mut t_min) = (self.e_solid.unwrap_or(f64::INFINITY), f64::INFINITY);
         let mut h_min = f64::INFINITY;
+        // The size of the elements that have only pads on the other side.
+        let mut h_pads = f64::INFINITY;
         let reach = self.far + largest(&own.room) + largest(&other.room);
         let boxes: Vec<(Point, Point)> = (other.patches.list.iter())
             .map(|p| grown(&p.at, reach))
@@ -2005,13 +2007,20 @@ impl Maker<'_> {
                                 None => out.solids.extend(nodes.iter()),
                             }
                         }
-                        if own.pad(i).is_none() {
-                            h_min = h_min.min(flat_area(patch).sqrt());
+                        match own.pad(i) {
+                            None => h_min = h_min.min(flat_area(patch).sqrt()),
+                            Some(_) => {
+                                let of = own.elements.iter().position(|e| *e == own.elements[i]);
+                                let size = of.map(|k| flat_area(&own.patches.list[k]).sqrt());
+                                h_pads = h_pads.min(size.unwrap_or(f64::INFINITY));
+                            }
                         }
                     }
                 }
             }
         }
+        // Only the corner of a sheet can be on the other part (the end of a block below an upright).
+        let h_min = if h_min.is_finite() { h_min } else { h_pads };
         let u = STIFF * e_min * (t_min / (h_min * h_min)).min(1.0 / h_min);
         let turn = STIFF * e_min * t_min.powi(3) / (12.0 * h_min * h_min);
         let held = if sliding { 1 } else { 3 };

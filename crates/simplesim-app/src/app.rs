@@ -118,6 +118,8 @@ pub struct SimpleSimApp {
     pub measure: crate::measure::MeasureState,
     /// The Diagram window.
     pub diagram: crate::diagram::DiagramState,
+    /// The graphs along beams (0.9.6).
+    pub beam_graphs: crate::beam_graphs::BeamGraphs,
     /// The 2D shape panel, and the 2D shape drawn for the active 2D study.
     pub section: editors::section::SectionState,
     /// The graphics device the 3D view draws with (none in tests).
@@ -230,6 +232,7 @@ impl SimpleSimApp {
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
             diagram: crate::diagram::DiagramState::default(),
+            beam_graphs: Default::default(),
             section: Default::default(),
             render_state: None,
             view_cube: Default::default(),

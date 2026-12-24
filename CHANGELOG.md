@@ -2,6 +2,13 @@
 
 All notable user-visible changes. Newest first.
 
+## v0.9.6 — shells and beams
+- **Result screens for shells and beams (#372).** Sheets are drawn with their thickness and show
+  the higher of both sides; Advanced mode adds a list with the top, the middle and the bottom.
+  Beams are drawn with their real cross-section, coloured by the result, also bent. Advanced mode
+  adds graphs of pull, shear, bending moment and torque along a beam. The warnings of the run are
+  in the Results tab, and the report has pictures, values and (made in Advanced mode) the graphs.
+
 ## v0.9.5 — fine models (2026-12-23)
 - **Fine models (#353 to #358).** A fine model is a small area of a part with its own much finer
   mesh. It moves at its cut faces as the full study moved there. Make one with **Look closer

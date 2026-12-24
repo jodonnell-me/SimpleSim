@@ -89,8 +89,17 @@ GitHub milestone "0.9.6". File format 12.
 - #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
 - #369 (adaptive meshing on shells) built; the review asks for changes: "target reached" can come too early
   on thin sheets (says 4.6 %, true 6.7 %).
-- In work: #368 bolts and pins in sheets; the pressure on a sheet as part of its stress (tubes under
+- #368 (bolts and pins in sheets) built and reviewed, corrected: folded sheets of picked faces end where their
+  middles meet (`thin/middles.rs`), the joint of an angle on another part holds its corner (pads in
+  `thin/joints.rs`). An angle on a block moves about 5 % more than solids at 10 thicknesses (before up to
+  30 %), about 10 % with a foot thicker than the upright or below 90°.
+  Open: angles below 90° cannot be picked from a solid (`pick_shell` takes the faces for two sides of a
+  sheet); no pad where two separate sheets meet at a corner.
+- In work: the pressure on a sheet as part of its stress (tubes under
   pressure now show 12 % too little at diameter/thickness 10); #370 design study.
+- #372 done (screens branch): result screens (`simplesim-app/src/results/thin_draw.rs`, `beam_graphs.rs`,
+  `layout/results_thin.rs`), graphs along beams (core `beam_runs`), report (`thin_graphs.rs`,
+  `report_thin.rs`); pictures `SIMPLESIM_THIN=results-…|graphs…`.
 - Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
   solid's mesh; then the final engine review and PR, then the screens.
 - To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
@@ -142,6 +151,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-24 | Owner (0.9.6): pressure on a curved sheet acts on the drawn surface, also when that is the middle of the wall (stress about 8 % too high for a tube of 10 times its wall with pressure inside, 4 % at 20). |
 | 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |
 | 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
 | 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |

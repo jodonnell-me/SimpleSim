@@ -19,6 +19,7 @@ mod estimate;
 mod ffi;
 mod fine;
 mod fit;
+mod held;
 mod import;
 pub mod joints;
 mod lines;
@@ -86,8 +87,9 @@ pub use sheet::{
     SheetThickness, WallBehind, measure_thickness, pick_shell,
 };
 pub use shell_mesh::{
-    COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, LEAST_ON_BENDS, MOST_ELEMENTS, ONE_SIDED_NOTE,
-    SHELL_CURVATURE, SLIP, TIGHT_BENDS_NOTE, TIP_NOTE, UNCLEAR_SIDES_NOTE, mesh_shell,
+    COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, LEAST_ON_BENDS, LONG_AND_THIN_NOTE, MOST_ELEMENTS,
+    ONE_SIDED_NOTE, SHELL_CURVATURE, SLIP, TIGHT_BENDS_NOTE, TIP_NOTE, UNCLEAR_SIDES_NOTE,
+    mesh_shell,
 };
 pub use stdio::reserve_stdout;
 pub use study_mesh::mesh_study;

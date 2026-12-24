@@ -29,7 +29,7 @@ use simplesim_core::adaptive::{
     AdaptiveOutcome, AdaptivePass, AdaptiveStop, NoGain, SizeField, StudyMesher,
 };
 use simplesim_core::assembly_results::{AreaCause, UnreliableArea};
-use simplesim_core::error_estimate::ErrorEstimate;
+use simplesim_core::error_estimate::{ErrorEstimate, raised_percent};
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults, Stage, bounds_of};
 use simplesim_core::{AdaptiveSettings, Project, StudyId};
 
@@ -38,6 +38,12 @@ use crate::study::run_once;
 
 /// An error that did not fall by at least this share did not improve.
 const NO_BETTER: f64 = 0.97;
+/// What the next pass aims at when the target is met but the mesh could hide an error, as a share of the
+/// present error.
+const LOOK_AGAIN: f64 = 0.6;
+/// An estimate counts as too small when the next pass shows this many times its energy: 1.25 times the
+/// error, the band of docs/BENCHMARKS.md, section 18.
+const TRUSTED: f64 = 1.25 * 1.25;
 /// How often a mesh that came out above the node limit is made again, coarser.
 const TRIES: usize = 4;
 /// A next mesh must have room for at least this many times the present nodes.
@@ -130,8 +136,10 @@ fn run_adaptive(
     let mut fitted_to_limit = false;
     let mut left_out;
     let mut areas_left_out = false;
+    let mut hidden = Hidden::default();
     let stop = loop {
         let pass = passes.len() as u32 + 1;
+        hidden.look(&mut results);
         let mesh = Arc::clone(&results.mesh);
         // The estimate belongs to every successful solve; without it nothing can be said.
         let Some(est) = results.error_estimate.as_ref() else {
@@ -178,9 +186,17 @@ fn run_adaptive(
             started.elapsed().as_secs_f64(),
         ));
         let error = passes.last().map_or(0.0, |p| p.error_percent);
-        if error <= settings.target_percent {
+        let reached = error <= settings.target_percent;
+        let room = ROOM * mesh.nodes.len() as f64 <= limit as f64;
+        // Large elements at the edge of a curved sheet can hide an error; the next pass shows it.
+        if reached && !(pass == 1 && hidden.possible && settings.max_passes > 1 && room) {
             break AdaptiveStop::TargetReached;
         }
+        let target_percent = if reached {
+            LOOK_AGAIN * error
+        } else {
+            settings.target_percent
+        };
         if pass >= settings.max_passes {
             break AdaptiveStop::PassLimit;
         }
@@ -216,14 +232,17 @@ fn run_adaptive(
             &mesh,
             est,
             &sizes::Limits {
-                target_percent: settings.target_percent,
+                target_percent,
                 max_nodes: limit as f64,
                 min_size: mesh_settings.min_size,
                 left_out: &keeps,
                 follows: &follows,
             },
         );
-        let Some(plan) = plan else {
+        let Some(plan) = plan.filter(|p| !reached || p.error_ratio <= NO_BETTER) else {
+            if reached {
+                break AdaptiveStop::TargetReached;
+            }
             break AdaptiveStop::NoImprovement {
                 why: NoGain::NothingLeft,
             };
@@ -272,6 +291,8 @@ fn run_adaptive(
         match next {
             Ok(r) => results = r,
             Err(RunError::Cancelled) => return Err(RunError::Cancelled),
+            // A second look at a mesh that met the target, which has no room.
+            Err(_) if refused.is_some() && reached => break AdaptiveStop::TargetReached,
             Err(_) if refused.is_some() => break AdaptiveStop::NodeLimit,
             Err(e) => {
                 break AdaptiveStop::PassFailed {
@@ -346,6 +367,50 @@ fn outside_the_target(
 /// round the joint, and what counts beside them, as coarse as they are.
 fn shrinks(area: &UnreliableArea) -> bool {
     !area.shells.is_empty()
+}
+
+/// The error of curved sheets that the estimate of a coarse mesh does not see.
+///
+/// Where such a sheet is held, or pushed at its edge, it bends in a narrow band. Elements that are clearly larger than
+/// the band have smooth stresses all the same, so the estimate finds little: 26 % where 56 % is true, on a thin tube. The
+/// energy of the next, finer mesh shows it. For the same loads the energy of the exact solution is that of a
+/// mesh and its error, U + ‖e‖² (the solution on a mesh is the best one in the energy norm). So for two
+/// meshes ‖e₁‖² = U₂ − U₁ + ‖e₂‖², and if the first estimate was q times too small as an energy, the second one is raised as
+/// much: it has seen no more of the band than its elements can show. That is on the safe side.
+#[derive(Default)]
+struct Hidden {
+    /// The present mesh could hide such an error.
+    possible: bool,
+    /// Energy and squared error of the pass before, as estimated, if it could.
+    before: Option<(f64, f64)>,
+}
+
+impl Hidden {
+    /// Looks at the results of a pass, and raises their error if that of the pass before was too small.
+    fn look(&mut self, r: &mut RunResults) {
+        self.possible = r.thin.as_ref().is_some_and(|t| t.coarse_edges);
+        let Some(est) = r.error_estimate.as_mut() else {
+            return;
+        };
+        let energy: f64 = est.element_energy.iter().sum();
+        let error: f64 = est.element_error_energy.iter().sum();
+        let before = self.before.replace((energy, error));
+        if let Some((u, e)) = before
+            && e > 0.0
+        {
+            // With given movements in place of loads the energy falls instead.
+            let more = ((energy - u).abs() + error) / e;
+            if more > TRUSTED {
+                est.raise(more);
+                for p in r.assembly.iter_mut().flat_map(|a| &mut a.parts) {
+                    p.error_percent = p.error_percent.map(|p| raised_percent(p, more));
+                }
+            }
+        }
+        if !self.possible {
+            self.before = None;
+        }
+    }
 }
 
 /// The mesh check of a pass: refuses a mesh above the node limit and remembers its count.

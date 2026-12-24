@@ -1,0 +1,441 @@
+//! The forces inside beams as a graph shows them (0.9.6, issue #372): along one beam, or along
+//! the straight run it is part of. For the window and the report; nothing here changes a
+//! result.
+//!
+//! A **run** is a beam together with the beams that go on from its ends in a straight line, as
+//! long as exactly two beams meet there. A load or a support at such a point then shows as a
+//! step in the graph, not as a slope.
+//!
+//! All forces of a run are given in the axes of the beam that was asked for, whichever way the
+//! other beams were drawn and however their sections are turned, with the signs of
+//! [`crate::thin_results::BeamForces`]: what the part beyond a cut (towards the far end of the
+//! run) puts on the part before it.
+//!
+//! Between two places of [`BeamResult::stations`] the pull, shear and torque are linear and a
+//! bending moment is the parabola that the shear forces at both places give, which is exact for
+//! a load spread evenly along the beam.
+
+use crate::ids::BeamId;
+use crate::run::Point;
+use crate::thin_results::{
+    BeamForces, BeamQuantity, BeamResult, BeamStation, ForceRange, FrameResult, ThinResults,
+};
+
+/// Beams that go on within this angle (degrees) are one straight line.
+const STRAIGHT: f64 = 1.0;
+/// Places between two stations of a graph.
+const BETWEEN: usize = 4;
+/// A value below this share of the largest one is rounding noise and reads 0.
+const NOISE: f64 = 1e-9;
+
+/// One beam of a run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    /// The beam.
+    pub beam: BeamId,
+    /// It runs from the far end of the run to its start.
+    pub reversed: bool,
+    /// The distance from the start of the run to where the piece begins (mm).
+    pub offset: f64,
+    /// Its length (mm).
+    pub length: f64,
+}
+
+/// A straight row of beams, or one beam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    /// Its beams, from the start to the end.
+    pub pieces: Vec<Piece>,
+    /// Its length (mm).
+    pub length: f64,
+    /// Where it starts (mm).
+    pub start: Point,
+    /// Where it ends (mm).
+    pub end: Point,
+    /// The axes x, y and z its forces are given in: those of the beam asked for.
+    pub axes: [Point; 3],
+}
+
+impl Run {
+    /// Where the place `s` mm from the start of the run is in a beam: the beam and the distance
+    /// from its end `a`. At a joint between two beams the earlier one.
+    pub fn place(&self, s: f64) -> Option<(BeamId, f64)> {
+        let p = (self.pieces.iter())
+            .find(|p| s <= p.offset + p.length)
+            .or(self.pieces.last())?;
+        let along = (s - p.offset).clamp(0.0, p.length);
+        let at = if p.reversed { p.length - along } else { along };
+        Some((p.beam, at))
+    }
+}
+
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn distance(a: Point, b: Point) -> f64 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    dot(d, d).sqrt()
+}
+
+fn end(b: &BeamResult, far: bool) -> Point {
+    b.position(if far { b.length } else { 0.0 })
+}
+
+/// The one beam that goes on in a straight line from the end of `from` at `point`, if exactly
+/// one other beam ends there.
+fn goes_on<'a>(
+    frame: &'a FrameResult,
+    from: &BeamResult,
+    point: Point,
+    used: &[BeamId],
+) -> Option<(&'a BeamResult, bool)> {
+    let close = 1e-6 * from.length.max(1.0);
+    let mut there = (frame.beams.iter())
+        .filter(|b| b.beam != from.beam)
+        .filter_map(|b| {
+            let at_a = distance(end(b, false), point) <= close;
+            let at_b = distance(end(b, true), point) <= close;
+            (at_a || at_b).then_some((b, at_b))
+        });
+    let (next, at_far) = there.next()?;
+    if there.next().is_some() || used.contains(&next.beam) {
+        return None;
+    }
+    let straight = dot(from.axes[0], next.axes[0]).abs() >= STRAIGHT.to_radians().cos();
+    straight.then_some((next, at_far))
+}
+
+/// The run of `beam`: with `whole_line` also the beams it goes on into in a straight line,
+/// otherwise the beam alone. `None` when the frame has no such beam.
+pub fn run_of(frame: &FrameResult, beam: BeamId, whole_line: bool) -> Option<Run> {
+    let first = frame.beam(beam)?;
+    let mut used = vec![beam];
+    let mut row: Vec<(&BeamResult, bool)> = vec![(first, false)];
+    // Forwards from the end b of the beam asked for, then backwards from its end a.
+    for forwards in [true, false] {
+        if !whole_line {
+            break;
+        }
+        let (mut here, mut point) = (first, end(first, forwards));
+        while let Some((next, at_far)) = goes_on(frame, here, point, &used) {
+            used.push(next.beam);
+            point = end(next, !at_far);
+            here = next;
+            let reversed = dot(next.axes[0], first.axes[0]) < 0.0;
+            if forwards {
+                row.push((next, reversed));
+            } else {
+                row.insert(0, (next, reversed));
+            }
+        }
+    }
+    let mut offset = 0.0;
+    let pieces: Vec<Piece> = (row.iter())
+        .map(|(b, reversed)| {
+            let piece = Piece {
+                beam: b.beam,
+                reversed: *reversed,
+                offset,
+                length: b.length,
+            };
+            offset += b.length;
+            piece
+        })
+        .collect();
+    let (head, head_reversed) = *row.first()?;
+    let (tail, tail_reversed) = *row.last()?;
+    Some(Run {
+        pieces,
+        length: offset,
+        start: end(head, head_reversed),
+        end: end(tail, !tail_reversed),
+        axes: first.axes,
+    })
+}
+
+/// The forces `x` mm from the end `a` of a beam, between two of its stations.
+pub fn forces_between(a: &BeamStation, b: &BeamStation, x: f64) -> BeamForces {
+    let length = b.at - a.at;
+    if length <= 0.0 {
+        return a.forces;
+    }
+    let t = x - a.at;
+    let share = t / length;
+    let (p, q) = (a.forces, b.forces);
+    let line = |p: f64, q: f64| p + share * (q - p);
+    // M' = shear_z for the moment about y and -shear_y for that about z. The parabola holds only
+    // when the values at both ends fit the shear forces: where a joint acts at a node inside a
+    // beam they do not, and the line is used.
+    let moment = |m0: f64, m1: f64, s0: f64, s1: f64| {
+        let fits = m0 + (s0 + s1) / 2.0 * length;
+        let size = m0.abs().max(m1.abs()).max(s0.abs().max(s1.abs()) * length);
+        if (fits - m1).abs() > 1e-6 * size {
+            return line(m0, m1);
+        }
+        m0 + s0 * t + (s1 - s0) / length * t * t / 2.0
+    };
+    BeamForces {
+        pull: line(p.pull, q.pull),
+        shear_y: line(p.shear_y, q.shear_y),
+        shear_z: line(p.shear_z, q.shear_z),
+        torque: line(p.torque, q.torque),
+        moment_y: moment(p.moment_y, q.moment_y, p.shear_z, q.shear_z),
+        moment_z: moment(p.moment_z, q.moment_z, -p.shear_y, -q.shear_y),
+    }
+}
+
+/// The forces of a beam, given along its own axes, in the axes of a run.
+fn in_run(run: &Run, beam: &BeamResult, reversed: bool, f: BeamForces) -> BeamForces {
+    // A beam drawn the other way has its "beyond" before the cut: action and reaction.
+    let sign = if reversed { -1.0 } else { 1.0 };
+    let vector = |a: f64, b: f64, c: f64| -> Point {
+        let [x, y, z] = beam.axes;
+        std::array::from_fn(|k| sign * (a * x[k] + b * y[k] + c * z[k]))
+    };
+    let force = vector(f.pull, f.shear_y, f.shear_z);
+    let moment = vector(f.torque, f.moment_y, f.moment_z);
+    let [x, y, z] = run.axes;
+    BeamForces {
+        pull: dot(force, x),
+        shear_y: dot(force, y),
+        shear_z: dot(force, z),
+        torque: dot(moment, x),
+        moment_y: dot(moment, y),
+        moment_z: dot(moment, z),
+    }
+}
+
+/// A place of a graph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sample {
+    /// The distance from the start of the run (mm).
+    pub s: f64,
+    /// The forces there, in the axes of the run.
+    pub forces: BeamForces,
+}
+
+/// The forces along a run, in order. Where two beams meet there are two samples at the same
+/// distance, so that a step is drawn as a step. The exact extremes of every beam are among
+/// them, and rounding noise reads 0.
+pub fn samples(frame: &FrameResult, run: &Run) -> Vec<Sample> {
+    let mut out: Vec<Sample> = Vec::new();
+    for piece in &run.pieces {
+        let Some(beam) = frame.beam(piece.beam) else {
+            continue;
+        };
+        let mut own: Vec<Sample> = Vec::new();
+        let mut add = |x: f64, forces: BeamForces| {
+            let along = if piece.reversed { piece.length - x } else { x };
+            own.push(Sample {
+                s: piece.offset + along,
+                forces: in_run(run, beam, piece.reversed, forces),
+            });
+        };
+        for pair in beam.stations.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            let mut places: Vec<f64> = (0..BETWEEN)
+                .map(|i| a.at + (b.at - a.at) * i as f64 / BETWEEN as f64)
+                .collect();
+            let inside = beam.ranges.iter().flat_map(|r| {
+                [r.smallest_at, r.largest_at]
+                    .into_iter()
+                    .filter(|x| *x > a.at && *x < b.at)
+            });
+            places.extend(inside);
+            // A shear force of the run that changes sign: a moment has its extreme there.
+            let [p, q] = [a, b].map(|s| in_run(run, beam, piece.reversed, s.forces));
+            for (from, to) in [(p.shear_y, q.shear_y), (p.shear_z, q.shear_z)] {
+                if from * to < 0.0 {
+                    places.push(a.at + (b.at - a.at) * from / (from - to));
+                }
+            }
+            places.sort_by(f64::total_cmp);
+            places.dedup();
+            for x in places {
+                add(x, forces_between(a, b, x));
+            }
+        }
+        if let Some(last) = beam.stations.last() {
+            add(last.at, last.forces);
+        }
+        own.sort_by(|a, b| a.s.total_cmp(&b.s));
+        out.extend(own);
+    }
+    tidy(&mut out, run.length);
+    out
+}
+
+/// Sets rounding noise to 0: forces against the largest force, moments against the largest
+/// moment or what the largest force gives over the length.
+fn tidy(samples: &mut [Sample], length: f64) {
+    let largest = |which: &[BeamQuantity]| {
+        (samples.iter())
+            .flat_map(|s| which.iter().map(|q| s.forces.get(*q).abs()))
+            .fold(0.0, f64::max)
+    };
+    use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
+    let force = largest(&[Pull, ShearY, ShearZ]);
+    let moment = largest(&[Torque, MomentY, MomentZ]).max(force * length);
+    for s in samples {
+        let mut f = s.forces.list();
+        for (q, v) in BeamQuantity::ALL.into_iter().zip(&mut f) {
+            let scale = match q {
+                Pull | ShearY | ShearZ => force,
+                Torque | MomentY | MomentZ => moment,
+            };
+            if v.abs() <= NOISE * scale {
+                *v = 0.0;
+            }
+        }
+        s.forces = BeamForces::from_list(f);
+    }
+}
+
+/// The largest and smallest value of a force over the samples of a run, and where each is
+/// first reached.
+pub fn range(samples: &[Sample], quantity: BeamQuantity) -> ForceRange {
+    let Some(first) = samples.first() else {
+        return ForceRange::default();
+    };
+    let v = first.forces.get(quantity);
+    let mut out = ForceRange {
+        smallest: v,
+        smallest_at: first.s,
+        largest: v,
+        largest_at: first.s,
+    };
+    for s in samples {
+        let v = s.forces.get(quantity);
+        // Equal but for rounding: the place found first stays.
+        let step = 1e-9 * v.abs();
+        if v > out.largest + step {
+            (out.largest, out.largest_at) = (v, s.s);
+        }
+        if v < out.smallest - step {
+            (out.smallest, out.smallest_at) = (v, s.s);
+        }
+    }
+    out
+}
+
+impl ThinResults {
+    /// The highest von Mises stress of the study away from joints and connectors (MPa),
+    /// also between the nodes of beams. `None` when every part is near one everywhere.
+    pub fn highest_stress_away_from_joints(&self) -> Option<crate::thin_results::StressPlace> {
+        (self.items.iter())
+            .filter_map(|x| x.highest_stress_elsewhere)
+            .max_by(|a, b| a.value.total_cmp(&b.value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::ids::{CrossSectionId, FrameId};
+    use crate::thin_results::BeamStress;
+
+    fn beam(id: u32, start: Point, axes: [Point; 3], forces: [BeamForces; 2]) -> BeamResult {
+        let station = |at, forces| BeamStation {
+            at,
+            node: Some(0),
+            forces,
+            von_mises: 0.0,
+        };
+        BeamResult {
+            beam: BeamId(id),
+            cross_section: CrossSectionId(1),
+            section: 0,
+            length: 10.0,
+            start,
+            axes,
+            stations: vec![station(0.0, forces[0]), station(10.0, forces[1])],
+            ranges: [ForceRange::default(); 6],
+            highest_stress: BeamStress {
+                von_mises: 0.0,
+                at: 0.0,
+                section: [0.0; 2],
+                along: 0.0,
+                shear: [0.0; 2],
+                in_corner: false,
+            },
+            lowest_factor_of_safety: None,
+        }
+    }
+
+    const ALONG: [Point; 3] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]];
+    /// The same beam drawn the other way: x turns round, y stays, z = x × y turns round.
+    const BACK: [Point; 3] = [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]];
+
+    fn forces(pull: f64, shear_y: f64, moment_z: f64) -> BeamForces {
+        BeamForces {
+            pull,
+            shear_y,
+            moment_z,
+            ..BeamForces::default()
+        }
+    }
+
+    /// A simply supported beam of 20 with 8 in the middle, the second half drawn towards the
+    /// first: a pull of 5 all along. Reversed, its own shear and moment about y keep or turn
+    /// their signs so that the run reads as one beam.
+    #[test]
+    fn a_beam_drawn_the_other_way_reads_as_part_of_the_run() {
+        // First half, own axes: shear -4, moment from 0 to -40.
+        let a = beam(
+            1,
+            [0.0; 3],
+            ALONG,
+            [forces(5.0, -4.0, 0.0), forces(5.0, -4.0, 40.0)],
+        );
+        // In the run's axes the second half has shear +4 and moment 40 to 0. Seen from its own
+        // end a (at x = 20) the shear along its y is the same number turned over.
+        let b = beam(
+            2,
+            [20.0, 0.0, 0.0],
+            BACK,
+            [forces(5.0, -4.0, 0.0), forces(5.0, -4.0, 40.0)],
+        );
+        let frame = FrameResult {
+            frame: FrameId(1),
+            beams: vec![a, b],
+            sections: Vec::new(),
+        };
+        let run = run_of(&frame, BeamId(1), true).unwrap();
+        assert_eq!(run.pieces.len(), 2);
+        assert!(run.pieces[1].reversed);
+        assert_eq!((run.length, run.end), (20.0, [20.0, 0.0, 0.0]));
+        assert_eq!(run.place(15.0), Some((BeamId(2), 5.0)));
+        let along = samples(&frame, &run);
+        assert!(along.iter().all(|s| s.forces.pull == 5.0));
+        let at_middle: Vec<f64> = (along.iter())
+            .filter(|s| s.s == 10.0)
+            .map(|s| s.forces.shear_y)
+            .collect();
+        assert_eq!(at_middle, [-4.0, 4.0]);
+        assert_eq!(run_of(&frame, BeamId(1), false).unwrap().pieces.len(), 1);
+        // Asked from the other beam, the run goes the other way and reads the same.
+        let back = run_of(&frame, BeamId(2), true).unwrap();
+        assert_eq!(back.start, [20.0, 0.0, 0.0]);
+        assert_eq!(samples(&frame, &back)[0].forces.shear_y, -4.0);
+    }
+
+    /// Between two places the moment under a spread load is a parabola: 10 long, shear from 5
+    /// to -5, moment 0 at both ends about y, 12.5 in the middle.
+    #[test]
+    fn the_moment_between_two_places_is_the_parabola_of_the_shear() {
+        let end = |shear_z| BeamForces {
+            shear_z,
+            ..BeamForces::default()
+        };
+        let station = |at, forces| BeamStation {
+            at,
+            node: None,
+            forces,
+            von_mises: 0.0,
+        };
+        let f = forces_between(&station(0.0, end(5.0)), &station(10.0, end(-5.0)), 5.0);
+        assert_eq!((f.moment_y, f.shear_z), (12.5, 0.0));
+    }
+}

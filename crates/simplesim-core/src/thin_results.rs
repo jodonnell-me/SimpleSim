@@ -79,6 +79,11 @@ pub struct ThinResults {
     pub slenderness: Vec<Slenderness>,
     /// Frames whose corners are softer than calculated.
     pub soft_corners: Vec<SoftCorners>,
+    /// Curved sheets with a pressure on the side that is not the drawn surface.
+    pub drawn_surfaces: Vec<DrawnSurface>,
+    /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
+    /// are larger than the narrow band in which it bends. A note says where.
+    pub coarse_edges: bool,
     /// Plain-English notes: every approximation and warning, each once. They are in
     /// `FeMesh::notes` too, for places that show only those.
     pub notes: Vec<String>,
@@ -592,34 +597,62 @@ pub const STOP_BELOW: f64 = 3.0;
 pub struct Slenderness {
     /// What it is about.
     pub on: SlenderOn,
-    /// The length of the sheet, its middle diameter if it closes round, or the length of the straight
-    /// member (mm).
+    /// The length of the sheet, its middle diameter if it closes round, its width if `across`, or the
+    /// length over which the member can bend (mm).
     pub size: f64,
     /// The thickness, or the larger side of the section (mm).
     pub thickness: f64,
     /// A sheet that closes round, like a tube.
     pub round: bool,
+    /// A sheet that is long enough, but narrow between a fold or joint along it and its other side.
+    pub across: bool,
     /// A small part of a whole that is thin enough: it has no warning of its own.
     pub detail: bool,
-    /// The warning in plain English, for Simple mode too.
+    /// The warning in plain English, for Simple mode too. A part or frame has one, with the worst of its
+    /// sheets or members; the numbers of the others are here without a text.
     pub warning: Option<String>,
 }
 
-/// The corners of a frame of thin-walled beams give way, which the calculation does not know.
+/// The corners of a frame of thin-walled beams give way, which the calculation does not know. For some
+/// joints there is an estimate, for the others only the points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoftCorners {
     /// The frame.
     pub frame: FrameId,
-    /// An estimate of how much larger the movement is (0.1 = 10 %).
+    /// An estimate of how much larger the movement is (0.1 = 10 %), from the corners that there is an
+    /// estimate for; 0 if they matter little.
     pub share: f64,
+    /// The points with joints that can matter and have no estimate.
+    pub without_number: Vec<BeamPointId>,
     /// The warning in plain English.
     pub text: String,
 }
 
 impl SoftCorners {
-    /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown.
+    /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown, and
+    /// always when there is no number that says how little it is.
     pub fn in_simple_mode(&self) -> bool {
-        self.share > WORTH_TELLING
+        self.share > WORTH_TELLING || !self.without_number.is_empty()
+    }
+}
+
+/// A pressure acts on curved sheets of a part, and the drawn surface is not the side that it pushes on. The
+/// force is the pressure times the area of the **drawn** surface (owner decision 2026-12-24).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnSurface {
+    /// The part.
+    pub part: PartId,
+    /// How much more force that is than on the real surface (0.1 = 10 % more, −0.1 = 10 % less). The
+    /// stress of a round sheet is off by about the same share.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+impl DrawnSurface {
+    /// Whether Simple mode shows it too: when the stress is too low by more than [`WORTH_TELLING`].
+    pub fn in_simple_mode(&self) -> bool {
+        self.share < -WORTH_TELLING
     }
 }
 
@@ -633,11 +666,11 @@ pub enum SlenderOn {
         /// Its faces.
         faces: Vec<FaceId>,
     },
-    /// Beams that go on in one line or curve, up to the next joint with others.
+    /// Beams that go on into each other in one line or smooth curve, also past other beams.
     Member {
         /// The frame.
         frame: FrameId,
-        /// Its beams in order.
+        /// Those with one cross-section, in order.
         beams: Vec<BeamId>,
     },
 }
@@ -656,9 +689,11 @@ impl ThinResults {
         let limits = self.slenderness.iter().filter_map(|s| s.warning.as_deref());
         let stress = self.warnings.iter().filter(|w| w.in_simple_mode());
         let corners = self.soft_corners.iter().filter(|c| c.in_simple_mode());
+        let surfaces = self.drawn_surfaces.iter().filter(|d| d.in_simple_mode());
         limits
             .chain(stress.map(|w| w.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
+            .chain(surfaces.map(|d| d.text.as_str()))
             .collect()
     }
 

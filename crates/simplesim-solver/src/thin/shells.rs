@@ -100,8 +100,25 @@ impl<'a> Thin<'a> {
                 }
             }
         }
-        for (n, sheets) in round {
-            self.points[n] = middle_point(self.mesh.nodes[n], &sheets);
+        for (&n, sheets) in &round {
+            self.points[n] = middle_point(self.mesh.nodes[n], sheets);
+        }
+        self.middles = super::middles::middles(self.mesh, &round);
+        for (n, slide) in &self.middles.slides {
+            self.points[*n] = add_scaled(self.points[*n], 1.0, *slide);
+        }
+        // Between the folds the nodes go with the middle.
+        let mut gone = vec![false; self.mesh.nodes.len()];
+        for (e, (places, _)) in &self.middles.moved {
+            let below = shells.middle_of(*e, &self.mesh.nodes).unwrap_or_default();
+            for ((n, to), from) in shells.nodes_of(*e).into_iter().zip(places).zip(below) {
+                let flat = round
+                    .get(&n)
+                    .is_some_and(|r| r.iter().all(|(v, _)| norm(sub(*v, r[0].0)) < 1e-3));
+                if flat && !std::mem::replace(&mut gone[n], true) {
+                    self.points[n] = add_scaled(self.points[n], 1.0, sub(*to, from));
+                }
+            }
         }
         if !shells.tri_mid.is_empty() {
             let mut map = EdgeMap::new();
@@ -122,12 +139,39 @@ impl<'a> Thin<'a> {
         e: usize,
         stiff: bool,
     ) -> Result<Shell, SolveError> {
+        let shape = self.middle_of(e);
+        self.made(part, e, shape, stiff)
+    }
+
+    /// The same for the loads on its CAD face: it goes on to the edge of the picked face, also where the
+    /// middle of the sheet ends before it ([`super::middles`]).
+    fn below_face(&self, part: &ShellPart, e: usize) -> Result<Shell, SolveError> {
+        let shells = &self.mesh.shells;
+        let middles = shells.middle_of(e, &self.mesh.nodes);
+        self.made(part, e, middles.map(|m| (m, shells.normals_of(e))), false)
+    }
+
+    /// Where the middle of an element is at its nodes, and the normals there.
+    pub(super) fn middle_of(&self, e: usize) -> Option<(Vec<Point>, Vec<Point>)> {
+        let shells = &self.mesh.shells;
+        match self.middles.moved.get(&e) {
+            Some(known) => Some(known.clone()),
+            None => Some((shells.middle_of(e, &self.mesh.nodes)?, shells.normals_of(e))),
+        }
+    }
+
+    fn made(
+        &self,
+        part: &ShellPart,
+        e: usize,
+        shape: Option<(Vec<Point>, Vec<Point>)>,
+        stiff: bool,
+    ) -> Result<Shell, SolveError> {
         let shells = &self.mesh.shells;
         let missing = || SolveError::Numerical("a shell element is on no face.".into());
         let face = shells.face_of(e).ok_or_else(missing)?;
-        let middles = shells.middle_of(e, &self.mesh.nodes).ok_or_else(missing)?;
+        let (middles, normals) = shape.ok_or_else(missing)?;
         let nodes: Vec<Point> = shells.nodes_of(e).iter().map(|n| self.points[*n]).collect();
-        let normals = shells.normals_of(e);
         let make = if stiff {
             Shell::held_by
         } else {
@@ -198,10 +242,6 @@ impl<'a> Thin<'a> {
                     return Err(SolveError::EmptyTarget(fx.name.clone()));
                 }
                 hold(&nodes)?;
-                for n in &nodes {
-                    let to = self.edges_held.entry(*n).or_default();
-                    to.extend(each.iter().map(|x| x.0));
-                }
                 if fx.kind == FixtureKind::Fixed {
                     self.stop_turning(&nodes, fi, cons)?;
                 }
@@ -475,7 +515,7 @@ impl<'a> Thin<'a> {
         let sum = |of: &dyn Fn(Point) -> f64| -> Result<f64, SolveError> {
             let mut out = 0.0;
             for (e, side) in on {
-                out += self.element(part, *e, false)?.over_area(*side, of);
+                out += self.below_face(part, *e)?.over_area(*side, of);
             }
             Ok(out)
         };
@@ -492,13 +532,14 @@ impl<'a> Thin<'a> {
             FaceLoad::Field { .. } => fine.as_slice(),
             _ => tri_rule_degree4(),
         };
+        let per_area = matches!(kind, FaceLoad::Pressure(_) | FaceLoad::Field { .. });
         for (e, side) in on {
-            let shell = self.element(part, *e, false)?;
+            let shell = self.below_face(part, *e)?;
             let own = shell
                 .side_load(*side, rule, |x, normal| traction(kind, whole, x, normal))
                 .map_err(field_loads::named(&load.name))?;
             self.put(f, &self.mesh.shells.nodes_of(*e), &own);
-            pushes.push(self.push(*e, |x, normal| {
+            pushes.push(self.push(*e, per_area, |x, normal| {
                 traction(kind, whole, x, normal).map(|t| dot(t, normal))
             }));
         }

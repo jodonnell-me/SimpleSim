@@ -32,12 +32,15 @@
 //! [`MOST_ELEMENTS`], with [`COARSE_BENDS_NOTE`]. The user's mesh controls come on top of that:
 //! they do not count in it, and do not make the bends finer. A very large mesh gets a note.
 //!
+//! Where a curved sheet is held at an edge, or meets another one, the automatic size is much finer: see the
+//! `held` module.
+//!
 //! The sizes of an adaptive pass are one more such control (`shell_adaptive`). They can make every
 //! place finer, and flat places a little coarser.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use simplesim_core::adaptive::SizeField;
+use simplesim_core::adaptive::{HeldSheet, SizeField};
 use simplesim_core::run::{
     FeMesh, Point, RunControl, ShellFaceMesh, ShellMesh, ShellPartMesh, Stage,
 };
@@ -47,6 +50,7 @@ use simplesim_core::{FaceId, MeshSettings, MeshSize, Part, PartEdgeId, Shell, Sh
 use crate::MeshError;
 use crate::controls;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
+use crate::held;
 use crate::import::{TempFile, cad_extension, open_part_file, read_logged};
 use crate::loose::{box_of, open_surface_part};
 use crate::session::Session;
@@ -100,6 +104,10 @@ pub const TIGHT_BENDS_NOTE: &str = "The inside radius of a bend is less than hal
      away from it are right. Use a solid if the stress in the bend matters.";
 
 /// The note about a very large mesh.
+/// Added to the notes when Gmsh cannot make elements as small as wanted.
+pub const LONG_AND_THIN_NOTE: &str = "A face of this shell is so long that it cannot get elements \
+     as small as asked for all along it. The smallest elements are larger now.";
+
 fn large_mesh_note(elements: usize) -> String {
     format!(
         "The mesh of this shell has {elements} elements, many more than a shell usually needs, so the \
@@ -125,6 +133,19 @@ pub fn mesh_shell(
     sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    mesh_held_shell(part, settings, &[], sizes, control)
+}
+
+/// [`mesh_shell`] with the edges that something in the study holds (those of other parts are left out):
+/// see the `held` module.
+pub(crate) fn mesh_held_shell(
+    part: &Part,
+    settings: &MeshSettings,
+    held: &[HeldSheet],
+    sizes: Option<&SizeField>,
+    control: &RunControl,
+) -> Result<FeMesh, MeshError> {
+    let held: Vec<HeldSheet> = held.iter().filter(|h| h.part == part.id).cloned().collect();
     check_cancel(control)?;
     set_progress(control, 0.0);
     check_settings(settings)?;
@@ -139,12 +160,28 @@ pub fn mesh_shell(
     }
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
-    let mesh = read_logged(|s| {
-        let opened = open_shell(s, file.path(), part, shell)?;
-        check_cancel(control)?;
-        set_progress(control, 0.1);
-        mesh_opened(s, part, shell, opened, settings, sizes, control)
-    })?;
+    let attempt = |along: Option<f64>| {
+        read_logged(|s| {
+            let opened = open_shell(s, file.path(), part, shell)?;
+            check_cancel(control)?;
+            set_progress(control, 0.1);
+            let floor = match along {
+                Some(n) => Some(longest_curve(s)? / n),
+                None => None,
+            };
+            let extra = (&held[..], sizes, floor);
+            mesh_opened(s, part, shell, opened, settings, extra, control)
+        })
+    };
+    // An error leaves Gmsh locked; `read_logged` then starts it afresh.
+    let mut made = attempt(None);
+    for along in MOST_ALONG {
+        if !matches!(&made, Err(MeshError::Gmsh(m)) if m.contains("Identical points")) {
+            break;
+        }
+        made = attempt(Some(along));
+    }
+    let mesh = made?;
     check_cancel(control)?;
     mesh.validate().map_err(MeshError::Gmsh)?;
     control.update(|p| {
@@ -154,6 +191,21 @@ pub fn mesh_shell(
         p.elements = Some(mesh.element_count());
     });
     Ok(mesh)
+}
+
+/// How many elements to allow along the longest curve when Gmsh cannot mesh a face. While it finds
+/// the triangles it moves the points a little at random, so that no two are at the same place. On
+/// Windows the random numbers have only 32 768 steps, too few for a tube with more than about 4 000
+/// elements along it, whatever `Mesh.RandomFactor` and `Mesh.RandomSeed` are ("Identical points").
+/// Linux has 2^31 steps and does not come here.
+const MOST_ALONG: [f64; 3] = [4000.0, 2500.0, 1500.0];
+
+fn longest_curve(s: &mut Session) -> Result<f64, MeshError> {
+    let mut longest = 0.0_f64;
+    for (dim, tag) in s.entities(1)? {
+        longest = longest.max(s.occ_mass(dim, tag)?);
+    }
+    Ok(longest)
 }
 
 /// The faces of a shell in the open model.
@@ -458,14 +510,17 @@ fn mesh_opened(
     shell: &Shell,
     opened: Opened,
     settings: &MeshSettings,
-    adaptive: Option<&SizeField>,
+    (held, adaptive, floor): (&[HeldSheet], Option<&SizeField>, Option<f64>),
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
     let six = !settings.draft_shells;
     let mut notes: Vec<String> = Vec::new();
     let curvature = settings.curvature.unwrap_or(SHELL_CURVATURE);
     let sizes = element_sizes(s, settings, shell, &opened, curvature)?;
-    let (size, mut min_size, mut coarse) = (sizes.largest, sizes.least, sizes.coarse);
+    // The smallest size that Gmsh can do, after it failed with smaller ones.
+    let floor = floor.unwrap_or(0.0);
+    let (size, mut coarse) = (sizes.largest.max(floor), sizes.coarse);
+    let mut min_size = sizes.least.max(floor);
     let per = if six { 6 } else { 3 };
     let element = TRIANGLE[usize::from(six)];
     let count = |s: &mut Session| -> Result<f64, MeshError> {
@@ -480,7 +535,9 @@ fn mesh_opened(
     s.set_number("Mesh.HighOrderOptimize", 0.0)?;
     check_cancel(control)?;
     let has_controls = !settings.controls.is_empty();
-    let has_fields = has_controls || adaptive.is_some();
+    let (bands, in_bands) =
+        held::add_bands(s, shell, &opened.faces, &opened.edges, held, settings, size)?;
+    let has_fields = has_controls || adaptive.is_some() || !bands.is_empty();
     // With controls, a mesh without them shows how fine the bends can be: the limit is for what
     // the user did not ask for. The same with the sizes of an adaptive pass, so that the bends stay as
     // they are in the first one.
@@ -499,7 +556,7 @@ fn mesh_opened(
                 break;
             };
             coarse = true;
-            min_size = next;
+            min_size = next.max(floor);
             s.set_number("Mesh.MeshSizeMin", min_size)?;
             s.generate(1)?;
             s.generate(2)?;
@@ -509,15 +566,15 @@ fn mesh_opened(
         // Where little happens the elements of a pass may be a little larger than in the first.
         let size = adaptive.map_or(size, |f| size * f.coarsest.max(1.0));
         s.set_number("Mesh.MeshSizeMax", size)?;
-        let mut fields = Vec::new();
-        let mut asked = f64::INFINITY;
+        let mut fields = bands;
+        let mut asked = in_bands;
         if let Some(sizes) = adaptive {
             let own = crate::shell_adaptive::add_sizes(s, sizes, part.id)?;
             let (field, smallest) = own.ok_or_else(|| {
                 MeshError::Gmsh("the element sizes do not belong to this shell".into())
             })?;
             fields.push(field);
-            asked = smallest;
+            asked = asked.min(smallest);
         }
         let surfaces: Vec<(FaceId, Vec<i32>)> = (opened.faces.iter())
             .map(|(id, t)| (*id, vec![*t]))
@@ -546,7 +603,7 @@ fn mesh_opened(
             // Gmsh has one smallest size for all. So that the bends do not get the size of a finer
             // control, their sizes are given one by one here.
             s.set_number("Mesh.MeshSizeFromCurvature", 0.0)?;
-            s.set_number("Mesh.MeshSizeMin", least)?;
+            s.set_number("Mesh.MeshSizeMin", least.max(floor))?;
             for (dim, tag, h) in &sizes.wanted {
                 fields.push(controls::add_constant(
                     s,
@@ -570,6 +627,10 @@ fn mesh_opened(
                 fields.push(controls::add_constant(s, 2, *t, c.size.max(least), size)?);
             }
         }
+        // Gmsh takes the sizes on the border of a face all the way across it. Fine edges would then make
+        // the whole face fine. With fields the sizes grow away from fine lines, as fast as elsewhere.
+        fields.extend(grow_from_curves(s, &sizes.wanted, min_size, size)?);
+        s.set_number("Mesh.MeshSizeExtendFromBoundary", 0.0)?;
         controls::set_background(s, &fields)?;
         check_cancel(control)?;
         s.generate(1)?;
@@ -579,6 +640,15 @@ fn mesh_opened(
     // The user does not choose the size of an adaptive pass.
     if elements > 2.0 * MOST_ELEMENTS && adaptive.is_none() {
         notes.push(large_mesh_note(elements as usize));
+    }
+    if floor > 0.0 {
+        match notes.last_mut().filter(|_| elements > 2.0 * MOST_ELEMENTS) {
+            Some(note) => {
+                note.push(' ');
+                note.push_str(LONG_AND_THIN_NOTE);
+            }
+            None => notes.push(LONG_AND_THIN_NOTE.into()),
+        }
     }
     check_cancel(control)?;
     set_progress(control, 0.7);
@@ -640,6 +710,44 @@ fn mesh_opened(
     }
     mesh.notes = notes;
     Ok(mesh)
+}
+
+/// Fields with sizes that grow away from the curves in `wanted` and the borders of its faces.
+fn grow_from_curves(
+    s: &mut Session,
+    wanted: &[(i32, i32, f64)],
+    least: f64,
+    size: f64,
+) -> Result<Vec<f64>, MeshError> {
+    let mut at: BTreeMap<i32, f64> = BTreeMap::new();
+    for (dim, tag, h) in wanted {
+        let h = h.max(least);
+        if h >= size {
+            continue;
+        }
+        let curves = match dim {
+            1 => vec![*tag],
+            _ => (s.boundary(2, *tag, false)?.iter())
+                .map(|c| c.1.abs())
+                .collect(),
+        };
+        for c in curves {
+            let to = at.entry(c).or_insert(h);
+            *to = to.min(h);
+        }
+    }
+    // One field for all with about the same size.
+    let mut alike: BTreeMap<i64, (f64, Vec<(i32, f64)>)> = BTreeMap::new();
+    for (c, h) in at {
+        let length = s.occ_mass(1, c)?;
+        let to = alike.entry((h.ln() / 1.1_f64.ln()).floor() as i64);
+        let to = to.or_insert((h, Vec::new()));
+        to.0 = to.0.min(h);
+        to.1.push((c, length));
+    }
+    (alike.values())
+        .map(|(h, curves)| controls::add_growing(s, curves, *h, size))
+        .collect()
 }
 
 /// Swaps two corners of a triangle, with the nodes on its edges.

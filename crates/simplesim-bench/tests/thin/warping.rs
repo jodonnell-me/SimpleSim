@@ -46,7 +46,7 @@ fn a_channel_held_at_one_end() {
     assert!(w.in_simple_mode() && w.missing_share() > 0.1);
     assert!(
         w.text
-            .starts_with("Beam 1 of frame 'Arm' is twisted, and at point 1"),
+            .starts_with("Beam 1 of 'Arm' is twisted, and at point 1"),
         "{}",
         w.text
     );
@@ -247,4 +247,27 @@ fn bends_do_not_cut_a_member() {
     // R = 573, less than 10 heights.
     let tight = one(&arm(thin_one, &arc(150.0), &twist));
     assert!(tight.text.contains("strongly curved"));
+}
+
+/// A solid bar that is only twisted. At a held end the stress along the beam is highest at the corners, where
+/// the twist gives none. Solids (`limits_solids::table_twisted_bars`): of 20 × 10 mm the highest von Mises
+/// stress half a millimetre from the wall is 18.1 MPa, against 17.6 MPa in the middle, and less farther
+/// on; so no warning. Of 40 × 5 mm it is 40.1 against 28.1 MPa, and the warning gives 44.9 as the most.
+#[test]
+fn a_solid_bar_has_the_warning_only_if_it_is_flat() {
+    let run = |height, width| {
+        let m = Model::new();
+        let s = m.section("Bar", SectionShape::Rectangle { height, width });
+        let f = m.frame("F", &[[0.0; 3], [120.0, 0.0, 0.0]], vec![beam(1, 1, 2, s)]);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.load(points(f, &[2]), torque(5000.0, [0.0; 3], [1.0, 0.0, 0.0]));
+        m.run()
+    };
+    assert_eq!(warnings(&run(20.0, 10.0)), []);
+    let r = run(40.0, 5.0);
+    let w = &warnings(&r)[0];
+    println!("{}", w.text);
+    near("in the middle", w.shown, 28.1, 1.0);
+    assert!(w.with_it > 40.1 && w.with_it < 1.2 * 40.1);
+    assert!(w.text.contains("with it there can be up to 44.9 MPa"));
 }

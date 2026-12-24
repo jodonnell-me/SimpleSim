@@ -82,6 +82,8 @@ const CHECKED: usize = 6;
 /// normal there is above this (53°). Where two ribs cross, the nearest places are the corners
 /// between them, at 45° to both sides, and the ways looked at are up to 7.5° off that.
 const SQUARE: f64 = 0.6;
+/// The free end of a conical boss may be this many times as wide as its foot.
+const FLARE: f64 = 1.5;
 /// The most lines through the part for one question. A line takes one or two microseconds.
 const MOST_LINES: usize = 12_000_000;
 /// A rim is at least this many times as long as wide.
@@ -820,7 +822,27 @@ impl Solid<'_> {
         // The seam of a full turn is on its border twice.
         let is_closed =
             (self.at_curve.values()).any(|on| on.iter().filter(|f| **f == side).count() > 1);
-        Ok(is_closed && (kind == "Cylinder" || kind == "Cone"))
+        if kind != "Cone" {
+            return Ok(is_closed && kind == "Cylinder");
+        }
+        // Not one that flares out from a narrow foot: then the sheet beside it has material behind it.
+        let (mut foot, mut widest) = (0.0_f64, 0.0_f64);
+        for (_, c) in s.boundary(2, side, false)? {
+            let on = self.at_curve.get(&c.abs()).into_iter().flatten();
+            let (mut seam, mut at_sheet) = (0, false);
+            for f in on {
+                seam += usize::from(*f == side);
+                at_sheet |= backs.contains(f);
+            }
+            if seam == 1 {
+                let round = s.occ_mass(1, c.abs())?;
+                widest = widest.max(round);
+                if at_sheet {
+                    foot = foot.max(round);
+                }
+            }
+        }
+        Ok(is_closed && widest <= FLARE * foot)
     }
 
     /// Whether a line leaves the material through a side of it, and not through a curved back that

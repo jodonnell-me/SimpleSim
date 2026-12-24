@@ -16,7 +16,7 @@ use simplesim_core::{MeshControl, MeshRegion, MeshSettings, Part};
 use crate::MeshError;
 use crate::beam_mesh::mesh_frames;
 use crate::controls::{control_number, controls_on, old_numbers};
-use crate::shell_mesh::mesh_shell;
+use crate::shell_mesh::mesh_held_shell;
 use crate::volume::MESHING_SHARE;
 use crate::{mesh_assembly, mesh_part_sized};
 
@@ -86,8 +86,8 @@ pub fn mesh_study(
                 growth: FOOT_GROWTH,
             });
         }
-        let mut shell =
-            mesh_shell(part, &own, sizes, control).map_err(|e| old_numbers(e, &kept))?;
+        let mut shell = mesh_held_shell(part, &own, &study.held, sizes, control)
+            .map_err(|e| old_numbers(e, &kept))?;
         // The user did not ask for those at the ends of beams, so a note on them says nothing.
         (shell.notes).retain(|n| control_number(n).is_none_or(|i| i <= asked));
         shell.notes = (shell.notes.into_iter()).map(|n| kept.old(&n)).collect();

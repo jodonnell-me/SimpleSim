@@ -22,6 +22,7 @@ pub mod model;
 pub mod pdf;
 pub mod text;
 mod thin;
+mod thin_graphs;
 
 pub use content::{Pictures, ReportInput, build, plot_name, plot_stats, plot_title};
 pub use model::{Document, Logo, Picture};

@@ -252,6 +252,11 @@ as the energies of both add up. Its lists have the tetrahedra first and then the
 (`FeMesh::shell_number`). On a sheet it counts the stress over the whole thickness, so both sides,
 and never takes a mean over a fold, a step in the thickness or a joint. **Beams have no estimate:**
 `beams_left_out` gives their number and the text says "without the beams".
+At an edge where a sheet ends or folds it adds the error of the thin layer there, about a third of the
+thickness wide, which larger elements cannot show (`thin/rims.rs`); `in_edge_layer` names the elements in which
+that is the larger part, so that adaptive meshing makes them small enough at once. For curved sheets whose elements are
+too large at a held edge, adaptive meshing makes a second pass also when the first one meets the
+target, and raises the estimate if the energy of the second mesh shows that the first was too low.
 
 **Shells.** `Part.shell` is absent for a solid:
 ```
@@ -357,6 +362,13 @@ under each hat function of one side, so even forces pass exactly and the joint d
 sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
 end of a beam holds the sheet below its cross-section as if that were rigid, and the mesh is made finer
 there by itself (`adaptive::FootToMesh`), with any mesh settings.
+
+*Held edges of curved sheets* (owner decision 2026-12-23): `StudyToMesh::held` lists the edges and faces of
+shells that fixtures and joints hold, edges that a force pushes, and the round edges of other sheets that stand on a shell. The
+**automatic** mesh has elements of 0.3 √(R t) there if the sheet is curved along the edge
+(`simplesim_mesh`, `held.rs`), also where a curved sheet meets another one of its part at a fold. A typed element size, a
+smallest size or a mesh control on the face wins, and then a note tells when the elements there are too
+large (`ThinResults::coarse_edges`).
 
 **Connectors on shells** (`simplesim_core::sheet_holes`; `simplesim_solver`, `thin/holes.rs`, with the
 method). They join sheets to sheets and to solids, also two sheets of one shell part (bolts and pins):
@@ -774,14 +786,16 @@ the file only the solids are ticked at the start. Surfaces or lines that cannot 
 with a note (`CadFile::notes`); that is an error only when nothing else is in the file. A closed skin of surfaces is offered both as a
 solid (as before) and as surfaces (`sewn`), but not when it has no volume. A solid that shares its
 file with other solids or loose surfaces gets `Part.body`, so it is taken out of the file; loose
-lines do not change how a solid is read.
+lines do not change how a solid is read, nor any mesh (owner decision 2026-12-23): they are taken out of
+the model before a part is meshed or its thickness is measured. The measuring tool still offers them.
 - *Touching:* edges of surfaces and ends of lines within 0.01 mm, or 1/10 000 of the size of what is
   read when that is less, are joined (`TOUCHING_LINES`, `TOUCHING_SHARE`). A surface that stands in
   the middle of another one is not joined. Where a line ends on the middle of another (measured to the
   curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
   that only cross are not joined, and of lines on each other one is kept; notes tell both.
   Joints on a line that are nearer to each other than 0.1 mm (`SHORTEST_BEAM`; 1/500 of the size in a small
-  frame) become one point, and shorter lines are left out; notes tell both. So `AddFrame` takes every
+  frame) become one point, and shorter lines are left out; notes tell both. No point moves by more
+  than that; the longest line there keeps its end. So `AddFrame` takes every
   frame that is read.
   A note tells ends that miss a line by up to 1 mm.
 - *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
@@ -871,7 +885,11 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     below zero from the bottom (a sheet has one face for both sides). So does the part along the normal of any
     force spread over a face; bearing and remote loads do not. A support on the same face takes its share.
     At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
-    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`).
+    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`). The strain at a
+    node of a sheet is that of its whole stress by Hooke's law, so it includes the stress of the pressure.
+  - *The force of a pressure on a sheet* is the pressure times the area of the drawn surface, also when
+    another side is the pushed one (owner decision 2026-12-24). `drawn_surfaces[]`: for each part where that
+    matters by how much the force is off, and a note.
   - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
     extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a
@@ -879,12 +897,14 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and
     `in_simple_mode`, the 10 % rule of `docs/UI.md`.
   - `items[].highest_stress_elsewhere` is the highest stress away from joints and connectors.
-  - `slenderness[]`: for every smooth sheet its length (middle diameter if it closes round) against its
-    thickness, for every straight member its length against its height, with the warning below
-    `WARN_BELOW` (10); below `STOP_BELOW` (3) the run stops. `detail`: less than a tenth of a part or
-    frame that is thin enough otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams
-    whose corners give way, with an estimate. `simple_mode_warnings()` has all that Simple mode shows
-    too. How it is worked out is in the module `limits` of the solver.
+  - `slenderness[]`: for every smooth sheet its length (middle diameter if it closes round, `across`: its
+    width beside a fold or joint) against its thickness, for every member of a frame its length against its
+    height, one entry per cross-section; a member goes on through steps, smooth curves and past other
+    beams. Below `WARN_BELOW` (10) there is a warning, one per part or frame, with the worst; below
+    `STOP_BELOW` (3) the run stops. `detail`: less than a tenth of a part or frame that is thin enough
+    otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams whose corners give way, with an
+    estimate (`share`), and the points of joints that have none (`without_number`). `simple_mode_warnings()` has
+    all that Simple mode shows too. How it is worked out is in the module `limits` of the solver.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the
   results and show "Out of date – Run to update".

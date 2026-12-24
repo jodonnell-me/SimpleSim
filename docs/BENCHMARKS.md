@@ -589,8 +589,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *Why the edge of a tube reads low.* The moment falls from its peak to nothing within about
    √(R t). It is −5.0, −3.6 and −2.6 % with elements of 6, 4 and 2.5 mm (R = 100, t = 2 mm:
-   √(R t) = 14 mm). Elements there must be about 0.2 √(R t) for 3 %. The automatic mesh size does not
-   know this.
+   √(R t) = 14 mm). Elements there must be about 0.2 √(R t) for 3 %. The automatic mesh has 0.3 √(R t) at such
+   edges (section 19).
 
    *Frames*
 
@@ -624,8 +624,6 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | LE5 as a shell, fine | 12 273 | 73 638 | 0.1 s | 2.1 s |
    | LE3 as a shell, fine | 40 648 | 243 888 | 1.0 s | 7.7 s |
    | LE10 as a solid (Tet10), fine, for comparison | 57 801 | 173 403 | 1.5 s | 8.6 s |
-
-   *Not proven here:* there is no error estimate for studies with shells or beams yet.
 
    *Sources still to be checked* are marked in the texts of `shell.rs`, `beam.rs` and the tests.
 
@@ -701,6 +699,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    resist a turn less than half as well as the section; leaving them out changes posts by up to 0.7 % with
    coarse elements, and by less than 0.1 % with fine ones.
 
+   *Joints of two faces.* Their conditions lie over each other in two directions, so as matrices they make
+   every node a neighbour of about a hundred others. All but a few have an unknown of their own instead
+   (`solve::Opening`), which gives the same equations when it is taken out again. Two plates of 2 mm, the
+   upper one on 60 × 60 % of the lower one of 300 × 200 mm, highest use of memory and time of the whole run:
+
+   | Elements | Nodes | without a joint | before | now |
+   |---|---|---|---|---|
+   | 4 mm | 24 138 | 0.43 GB, 7 s | 2.9 GB, 41 s | 0.9 GB, 14 s |
+   | 2.5 mm | 61 298 | | not enough memory | 2.4 GB, 50 s |
+
+   The largest movement (0.06219946226424 mm) and the highest stress (7.700594451336 MPa) of the first are the
+   same to all 13 digits printed. A model that is too big for the memory is refused with a message before
+   the matrix is made and before it is factorised.
+
    *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
    movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
    therefore holds the base at both sides of the web too, if the web is more than 1.2 times as thick and
@@ -708,14 +720,23 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    elements would be held as a whole and make the base up to 21 % too stiff, so they get the line, with up
    to +11 % (elements of 20 mm) and +8 % (8 mm, 4 on 2) and a note.
 
+   *Where the hats are divided.* An edge whose elements are more than 8 times as long as those of the sheet
+   below gets more hats, 4 elements apart. There the movement steps by 1.6 %: a strip of 120 × 40 × 2 mm on a web
+   of the same thickness, the web with elements of 24 mm, bends by 7.59 µm with elements of 6.5 to 10 mm in the
+   strip, 7.56 with 3.5 (6.9 times as fine), 7.44 with 2.8 (8.6 times) and 7.43 with 1.2 mm; with even meshes it
+   is 7.49 (6 mm) and 7.47 (3 mm). So both forms are within 1.7 % of the settled value, and the divided one is the
+   closer one. The step stays: between the two forms there is none that is half of each, because a joint is so
+   stiff that a hat with a hundredth of its stiffness still holds. An earlier change would only move it.
+
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.
 
 18. **Error estimate and adaptive meshing of shells** (0.9.6, issue #369;
    `crates/simplesim-bench/tests/thin/estimate.rs` and `adaptive.rs`), every pull request. The estimate of
    section 10, taken over the thickness. The true error is against the exact answer of the shell
-   model itself, derived in the text of each test, on Gmsh's meshes. **Band for estimated over true error:
-   0.8 to 1.25**, that of section 10.
+   model itself, derived in the text of each test, on Gmsh's meshes. **For the cases of the two tables below
+   estimated over true error is 0.8 to 1.25**, the band of section 10. It does not hold everywhere; see "Outside
+   the band".
 
    | Case | Nodes per element | Size (mm): true error, estimate, ratio |
    |---|---|---|
@@ -734,6 +755,41 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Tube R 50, 0.5 thick, pressure inside and a fixed edge | 6 | 6: 3.44, 3.58 %, 1.04 · 4: 1.73, 1.79 %, 1.03 · 2.5: 0.77, 0.73 %, 0.95 |
    | | 3 | 2.5: 7.33, 6.91 %, 0.94 · 1.5: 4.62, 4.48 %, 0.97 · 1: 2.91, 2.85 %, 0.98 |
 
+   *The layer at edges.* Where a sheet can turn freely at its edge, also along the edge, and at folds, the twisting moment goes
+   to zero in a layer about a third of the thickness wide. Elements larger than the thickness cannot
+   follow it, and patch recovery alone sees nothing. The estimate adds the energy of that layer, from
+   the twisting moment that the elements have at the edge (`thin/rims.rs`, derived there). The true error is
+   from the energies here (loads only: that of the exact solution less that of the mesh), against a mesh with
+   0.3 to 1 mm at the edges. "Before" is without the layer. Plate 100 × 100 with pressure, held up at all
+   edges; fold: 50 × 40 with a leg of 40, 1 thick.
+
+   | Case | Nodes per element | Size (mm): true error, before, estimate, ratio |
+   |---|---|---|
+   | Plate held up, 1 thick | 6 | 25: 10.4, 4.6, 9.9 %, 0.96 · 12: 8.3, 4.0, 8.9 %, 1.08 · automatic: 6.7, 4.6, 7.7 %, 1.14 · 3: 4.9, 4.2, 5.7 %, 1.18 |
+   | | 3 | 12: 19.5, 14.0, 15.9 %, 0.82 · 6: 11.9, 8.8, 11.4 %, 0.96 · automatic: 11.5, 8.5, 11.2 %, 0.97 · 3: 8.3, 6.2, 9.1 %, 1.09 |
+   | The same, 5 thick | 6 | 25: 14.8, 11.0, 16.4 %, 1.11 · 12: 8.5, 8.3, 10.0 %, 1.19 · automatic: 3.8, 4.0, 4.5 %, 1.18 · 3: 1.4, 1.4, 1.6 %, 1.12 |
+   | | 3 | 12: 23.6, 16.0, 20.4 %, 0.86 · 6: 15.0, 11.6, 15.1 %, 1.00 · automatic: 14.5, 11.4, 14.8 %, 1.02 · 3: 8.9, 8.0, 10.0 %, 1.12 |
+   | Fold | 6 | 12: 4.8, –, 4.2 %, 0.88 · automatic: 2.0, 1.8, 2.3 %, 1.14 |
+   | | 3 | 12: 8.8, –, 9.9 %, 1.12 · automatic: 4.1, 4.1, 4.8 %, 1.16 |
+
+   Two numbers in it are measured and not derived: how much of the layer patch recovery sees too.
+
+   *Outside the band* (measured in the review of #369 and after it; the first number is what the estimate says over
+   what is true):
+
+   | Case | Nodes per element | Ratio |
+   |---|---|---|
+   | Curved sheets with elements clearly larger than √(R t) at held or pushed edges (tube R 50, 0.1 thick, even meshes of 5 to 20 mm) | 6 | 0.47 at 20, 0.73 at 10, 1.31 at 5 |
+   | | 3 | 0.40 to 0.58; 1 thick: 0.67 to 0.86 |
+   | Very tight bends (R 5, 4 thick) | 6 | 0.60, at an error of 0.12 % |
+   | | 3 | 1.4 to 2.6 |
+   | Ratio of radius to thickness 2500 | 6; 3 | 0.80; 0.78 |
+   | Hole in a pulled plate | 3 | 0.78 |
+   | Clamped plate, 5 thick; a load on a spot of 2 × 2 mm; near joints | 6 | 1.4 to 1.9; up to 6; up to 2 |
+
+   Too low matters most in the first line. The automatic mesh is fine enough at such edges (section 19).
+   For a size typed by the user there is the note of section 19, and adaptive meshing looks again (below).
+
    Also: strips with a fold or a step in the thickness, whose exact stress jumps there, have an estimate below
    1e-9 % (limit 1e-3 %); a sheet given by its middle, top or bottom has the same estimate (1e-8); solids
    and shells in one study have the energies that they have alone (1e-6).
@@ -743,17 +799,34 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Case | Nodes per element, target | Pass: nodes, true error, estimate, ratio, time |
    |---|---|---|
-   | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.4 s · 2: 6 262, 0.15, 0.15 %, 1.01, 3.2 s |
-   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 685, 4.73, 4.66 %, 0.98, 1.9 s |
-   | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.5 s · 2: 4 852, 0.15, 0.16 %, 1.03, 2.2 s |
-   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 3 010, 3.71, 3.69 %, 0.99, 1.4 s |
-   | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.5 s · 2: 4 665, 0.16, 0.16 %, 1.02, 2.2 s |
-   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 3 009, 3.70, 3.68 %, 0.99, 1.3 s |
-   | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 2.1 s · 3: 4 252, 0.82, 0.77 %, 0.94, 4.1 s |
-   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.5 s · 3: 2 978, 4.44, 4.37 %, 0.98, 2.2 s |
+   | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.5 s · 2: 3 062, 0.22, 0.23 %, 1.01, 1.3 s |
+   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 635, 4.81, 4.73 %, 0.99, 2.6 s |
+   | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.4 s · 2: 2 688, 0.21, 0.22 %, 1.02, 1.5 s |
+   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 1 720, 4.06, 4.04 %, 0.99, 1.0 s |
+   | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.4 s · 2: 2 665, 0.21, 0.22 %, 1.02, 1.4 s |
+   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 1 713, 4.06, 4.04 %, 0.99, 0.8 s |
+   | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 1.0 s · 3: 3 744, 0.86, 0.80 %, 0.93, 3.5 s |
+   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.7 s · 3: 2 497, 4.56, 4.51 %, 0.99, 2.0 s |
 
-   The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.82 %
-   with 4 252.
+   The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.86 %
+   with 3 744.
+
+   *"Target reached" is true.* Until the review of #369 the first two rows stopped after one pass, with 4.6 % told.
+
+   | Case | Target | Pass: nodes, told; at the end true (from the energies) |
+   |---|---|---|
+   | Plate held up, 1 thick, automatic first mesh | 5 % | 1 617, 7.7 % · 3 300, 3.2 %; 2.6 % |
+   | The same, first size 25 mm | 5 % | 105, 9.9 % · 917, 6.8 % · 2 981, 3.4 %; 2.8 % |
+   | The same, automatic | 3 % | 1 617, 7.7 % · 11 678, 1.2 %; 1.0 % |
+   | Tube R 50, 0.1 thick, pushed sideways, first size 20 mm | 30 % | 652, 26 % · 732, 50 % · 894, 47 % · 1 143, 26 %; 21 % |
+   | | 10 % | 652, 26 % · 826, 58 % · 2 075, 21 % · 3 389, 6.0 %; 1.9 % |
+
+   In the layer at an edge the error does not fall until the elements are about as small as the sheet is thick,
+   so their size is chosen by the measured fall there and not by the size rule. In the last case the first estimate is half of the
+   truth. **Where a curved sheet has elements larger than √(R t) at a held or pushed edge, there is always a second
+   pass, and its energy shows what the first estimate missed**: for loads ‖e₁‖² = U₂ − U₁ + ‖e₂‖². If that is more than 1.25
+   times the first estimate, the second one is raised as much. A run that stops one step above the target chooses its sizes again
+   (it used to say that no area was left that a finer mesh would improve).
 
    *Cost of the estimate:* 3.4 s of a run of about 40 s with 41 599 elements of six nodes (83 779 nodes).
 
@@ -808,10 +881,32 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
    | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
 
-   With pressure outside nothing changes, as the highest stress is at the inside. The tube drawn as the middle of
-   its wall reads too high now: its load is the pressure times the area of the drawn face, which is
-   larger than the inside of the wall (by 11 % at 10). Before, that error and the missing stress nearly
-   cancelled.
+   With pressure outside nothing changes, as the highest stress is at the inside.
+
+   *The drawn surface and the pushed side.* The force is the pressure times the area of the **drawn** surface
+   (owner decision 2026-12-24; easy to check by hand). It is exact only where that is the side that the pressure
+   pushes on. Movement; highest stress of closed shapes against Lamé's formulas, in %, and the difference of
+   the force:
+
+   | Shape, drawn at | Pressure | Force at 10 | 5 | 10 | 20 |
+   |---|---|---|---|---|---|
+   | Tube, inside | inside | 0 | −4.2; −3.7 | −2.6; −1.4 | −1.4; −0.5 |
+   | Tube, middle | inside | +11 | +19.7; +14.6 | +8.2; +8.3 | +3.8; +4.4 |
+   | Tube, outside | inside | +22 | +43.6; +33.1 | +19.1; +18.0 | +9.0; +9.4 |
+   | Tube, inside | outside | −18 | −28.5; −32.4 | −15.5; −18.2 | −8.1; −9.7 |
+   | Tube, middle | outside | −9 | −10.7; −15.5 | −6.1; −9.1 | −3.3; −4.9 |
+   | Tube, outside | outside | 0 | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 |
+   | Ball, inside | inside | 0 | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 |
+   | Ball, middle | inside | +23 | +36.4; +20.2 | +14.2; +13.9 | +6.4; +8.3 |
+   | Ball, outside | inside | +49 | +96.4; +52.5 | +38.2; +31.5 | +17.3; +17.6 |
+   | Ball, inside | outside | −33 | −46.2; −53.1 | −26.6; −32.2 | −14.4; −17.9 |
+   | Ball, middle | outside | −17 | −16.0; −26.7 | −9.4; −16.2 | −5.2; −9.0 |
+   | Ball, outside | outside | 0 | +21.0; +5.6 | +9.6; +1.4 | +4.5; +0.3 |
+
+   So the error is on the safe side only for a pressure from inside. A note tells it wherever a pressure acts
+   on a curved sheet and the drawn surface is not the pushed side, with the difference of the force from the
+   local curvature; Simple mode has it too when the force is more than 10 % too low, which is about when the stress
+   is.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
@@ -838,8 +933,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *What it says about the limits 10 and 3.* At 10 a plain sheet or beam is within 2 %, and corners of
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
    to 34 % too much stress. A round tube
-   with pressure inside shows 1.4 % too little stress at 10, 3.7 % at 5 and 7.7 % at 3; the warning gives a number
-   below 5. The width of a long strip does not matter.
+   that is drawn at its inside shows 1.4 % too little stress at 10 under a pressure from inside, 3.7 % at 5 and
+   7.7 % at 3; drawn elsewhere the force is another one (see above). The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut
@@ -868,8 +963,126 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The solids are settled to 1 %, those with walls of 1 mm to 5 %. A corner gives way like some more length
    of the member: `k` times its height, the same for all lengths. From that the program works out the share
    of the movement that is missing (`thin/limits.rs`), with the softer of the two corners. For seven of
-   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`). Not measured: more than
-   two members, other angles, members of different size, channels, angles and T sections.
+   these cases it says 6.2 to 62 % where the solids have 6.1 to 58 % (`soft_corners`).
+
+   *Only what one member hands to another* bends the walls. Beams that go straight on past others are one
+   member: a cantilever of tube 20 × 1 moves 3.778 mm with one, five or no side arms, and has no note.
+
+   *Other angles.* Two equal tubes of 20 mm, both cut in the plane that halves the angle, 200 mm to the held
+   end and 200 mm to the load. How much more the solid moves than the beams (%), in the plane; out of it.
+   0° goes straight on. Elements of 3.5 or 3 mm; with 2.4 or 2.2 mm the three cases tried change by up to
+   1.4 (90°, wall 1):
+
+   | Tube | 0° | 20° | 45° | 70° | 90° | 110° | 135° |
+   |---|---|---|---|---|---|---|---|
+   | Round, wall 2 | −0.3; −0.3 | +0.5; +0.4 | +3.5; +2.5 | +7.6; +4.3 | +11.1; +4.8 | +12.7; +3.6 | +4.5; −4.1 |
+   | Round, wall 1 | −0.2; −0.2 | +2.6; +2.4 | +12.1; +9.7 | +24.3; +15.9 | +34.4; +18.8 | +41.7; +19.0 | +35.2; +10.7 |
+   | Square, wall 2 | | | +2.7; +4.2 | +4.7; +7.0 | +6.1; +7.5 | +6.1; +5.3 | −1.8; −4.7 |
+   | Square, wall 1 | | | +5.1; +16.1 | +7.5; +27.8 | +9.5; +32.8 | +10.5; +31.7 | +4.0; +17.5 |
+
+   So k goes with the square of the sine of the angle, up to 110°. The program gives a number up to 115° for
+   round and square tubes, and for I sections about a right angle only.
+
+   *The moment beside the corner.* The walls get the moment at the face of the other member, and the beams already
+   bend on the way through the corner. With both taken into account six of the seven cases above are within 0.5 %, and the seventh is 62 % for 58 %.
+   It matters where the moment falls off fast. A table of square tube 40 × 3 with
+   legs of 400 mm and rails of 600 mm that carry 400 N each, spread evenly: movement of a rail in its middle, a
+   quarter of it as a solid (elements of 4 mm; 6 mm differs by 0.3) against the beams:
+
+   | | Rails stand on the walls of the legs | All hollows open to each other |
+   |---|---|---|
+   | Only the loaded rails | +2.7 % | +7.3 % |
+   | With short rails of 350 mm without a load | +1.8 % | +22 % |
+
+   The program says about 9 %, with the short rails too: a member that hands over less than 5 % of the moment at a
+   point does not count there.
+
+   *Other joints* have no number. A T of tubes: the lower one 400 mm long and held at both ends, the other one,
+   150 mm, on its middle and pushed at its end, along the lower one; across both. How much more the solid
+   moves than the beams (%):
+
+   | On | Lower tube | Along | Across |
+   |---|---|---|---|
+   | Round 20 × 2 | 20 × 2 | +24.5 | +10.2 |
+   | Round 20 × 1 | 20 × 1 | +71 | +34 |
+   | Round 40 × 2 | 40 × 2 | +104 | +49 |
+   | Round 20 × 2 | 40 × 2 | +49 | +144 |
+   | Round 20 × 2 | 60 × 2 | +58 | +223 |
+   | Bar 12 | 40 × 2 | +15 | +65 |
+   | Round 20 × 2 | 40 × 4 | −5 | +13 |
+   | Round 20 × 2 | 40 × 8 or bar 40 | −22, −27 | −18, −23 |
+   | Round 20 × 4 | 20 × 4 | +0.5 | +0.3 |
+   | Square 20 × 2 | 20 × 2 | +17 | +14 |
+   | Square 20 × 2 | 40 × 2 | +274 | +189 |
+   | Square 20 × 2 | 40 × 4 | +30 | +25 |
+
+   (Settled to 1 for the cases with two meshes, wall 1 to 4.) The results name the points of such joints and
+   say that there is no number, if a rough estimate says that they add more than 5 %. The same goes for
+   members that turn back by more than 115°. Not measured, and without any word: channels, angles and T
+   sections.
+
+   *Rows of beams.* Bars with steps, held at one end and pushed at the other, beams against solids:
+
+   | Diameter × length (mm) | Movement |
+   |---|---|
+   | 20 × 200 | +0.7 % |
+   | 20 × 40, 30 × 300, 20 × 40 | −2.3 % |
+   | 20 and 25, six pieces of 50 | −1.5 % |
+   | 20 × 40, 30 × 100, 20 × 40 | −2.4 % |
+   | 20 × 200, 100 × 20, 20 × 200 | −1.0 % |
+   | 60 × 100, 20 × 200 | −5.4 % |
+   | 20 and 40, ten pieces of 20 | −17 % |
+
+   The stress in the middle of the longest piece is that of a beam within 0.3 % (1.4 % in the last). What is
+   missing is that the thicker piece is not stiff right behind a step. Curved bars of 10 mm as rows of
+   straight beams: R 100 over 270° with 16 beams −1.5 %, R 60 over 180° with 8 beams −1.8 %, R 60 over 90°
+   with 4 beams −2.1 %; with four times as many beams all within 1 %. So beams that go on in a line or a
+   smooth curve (up to 30° from one to the next) count as one member with the length of all, whatever their
+   cross-sections. A piece shorter than its own height between others does not (the last row).
+   *Supports do not end a member:* a bar of 20 mm on supports every 40, 60, 100 and 200 mm moves up to 80 % more
+   or 30 % less than the solid on supports 4 mm wide, at long spans as at short ones, because of how the
+   supports hold it.
+
+   *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
+   long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,
+   by the width of a side over its thickness:
+
+   | | 3 | 4 | 5 | 7 | 10 |
+   |---|---|---|---|---|---|
+   | Angle | +11 | +8 | +7 | +6 | +5 |
+   | T | +37 | +26 | +20 | +17 | +12 |
+
+   300 mm long, held at one end and pushed at the other, down; sideways:
+
+   | Profile | Side/thickness | Movement |
+   |---|---|---|
+   | Angle 30 × 30 | 3; 5; 7.5 | +12, +12; +5, +5; +3, +3 |
+   | T 60 × 30 | 3 | +0.1, +0.5 |
+   | Channel 100 × 12, × 20, × 30, 4 mm | 3, 5, 7.5 | +1.1, +3.4; +1.1, +3.3; +1.1, +4.1 |
+   | Plate 100 × 4 with a rib of 20, 40 | 5, 10 | +0.3, +0.6; +0.6, +1.0 |
+   | Square tube 40 × 5 | 8 | +1.9, +1.9 |
+
+   So a sheet with a fold or a joint along it gets the warning below 5 times as **wide** as thick, but never
+   stops the run. Between 5 and 10 a T pushed sideways moves up to 20 % too much without a warning; ribs that carry
+   along their length are within 1 %, and a warning would be wrong for them. These are sheets in the middle of
+   the walls; for sheets from picked faces the fold lies elsewhere, which can change the numbers.
+
+   *Held warping of solid bars.* Bars of 120 mm, held at one end and twisted with 5 N·m: highest von Mises stress
+   (MPa) in solids with elements of 1 mm at the wall, in the middle and at some distances from the wall, and
+   what the held-warping warning gives as the most. Right at the wall it grows with a finer mesh.
+
+   | Section | Middle | 0.5 mm | 1 mm | 2 mm | Warning |
+   |---|---|---|---|---|---|
+   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.6 | (58.9) |
+   | 20 × 10 | 17.6 | 18.1 | 16.1 | 13.5 | (24.6) |
+   | 25 × 10 | 13.5 | 14.9 | 13.8 | 10.5 | (none) |
+   | 30 × 10 | 10.8 | 13.2 | 11.8 | 9.0 | 15.0 |
+   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.2 | 11.0 |
+   | 40 × 5 | 28.1 | 40.1 | 36.9 | 30.9 | 44.9 |
+
+   The stress along the beam is highest at the corners, where the twist gives none, and in a solid bar it is
+   gone within a tenth of the height. So a solid bar has the warning only if it is at least 3 times as wide as
+   thick; the numbers in brackets are what it said before.
 
    *Curved sheets at a held edge.* A tube of radius R = 100 mm under pressure with a fixed edge: moment at the
    edge against theory, by the side of the elements over √(R t), 200 mm long:
@@ -882,10 +1095,34 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 5 | 0.6: −4 % | | −4 % | −4 % | −4 % |
    | 10 | 0.4: −8 % | | −8 % | −8 % | −8 % |
 
-   For thicker sheets the rest is the difference of the theory, which is for thin ones. The automatic mesh goes
-   by the size of the part: the same tube 1000 mm long gets 38 mm, and loses 65, 47, 28, 13 and 10 % for the
-   five thicknesses. The mesh is not changed (no result may change by this work); a note says so when the
-   elements at such an edge are larger than √(R t), and gives half of that as the size to use.
+   For thicker sheets the rest is the difference of the theory, which is for thin ones. The column "automatic" is that
+   of before the change below.
+
+   *The automatic mesh at held edges* (owner decision 2026-12-23). It used to go by the size of the part only: the
+   tube 1000 mm long got 38 mm, and lost most of the moment at the edge. Now it has 0.3 √(R t) at the edge,
+   and the size grows by 0.3 of the distance from there. Moment at the edge against theory (nodes); in
+   brackets against a mesh with 0.1 √(R t) over a band of 2 √(R t):
+
+   | t (mm) | before (2 032 nodes) | 0.5 √(R t) over a band 0.5 √(R t) wide | **0.3 √(R t) at the edge** | 0.3 over 0.5 | 0.2 at the edge | 0.2 over 1 |
+   |---|---|---|---|---|---|---|
+   | 0.2 | −84 % | −2.1 % (8 231) | **−0.8 % (10 787)** | −0.6 % (14 195) | −0.3 % (15 390) | −0.2 % (31 873) |
+   | 0.5 | −66 % [−65] | −2.4 % (5 746) [−2.0] | **−1.1 % (7 311) [−0.7]** | −0.6 % (9 531) [−0.2] | −0.5 % (10 294) [−0.1] | −0.4 % (20 659) [0.0] |
+   | 1 | −47 % [−46] | −1.6 % (4 490) [−0.7] | **−1.0 % (5 591) [−0.1]** | −0.9 % (7 110) [0.0] | −0.9 % (7 645) [0.0] | −0.9 % (14 969) [0.0] |
+   | 2 | −28 % [−27] | −2.4 % (3 599) [−0.6] | **−1.8 % (4 363) [0.0]** | −1.8 % (5 463) [0.0] | −1.7 % (5 847) [+0.1] | −1.8 % (11 021) [0.0] |
+
+   A band of even size costs more than it gives, as the bending is highest at the edge itself. The estimated error
+   of the whole tube falls from 4 % to 0.2 %.
+
+   The same is done at the ends of a sheet that a joint holds, at folds of curved sheets, at edges that a force
+   pushes across the sheet, and in a sheet on which the round edge of another one stands. Tube 300 mm long, 1 thick: on a
+   plate of 20 mm the moment at
+   its end is 0.4 % above the theory for a fixed edge (9 325 nodes); beside a ring 6 mm thick it is 0.1 % below that with
+   elements of 1.5 mm there (11 835 against 57 556 nodes). Free-form edges on a face are not covered.
+   The bands of a part have at most about 20 000 elements; with more all get larger.
+
+   A typed element size, a smallest size and a mesh control on the face win. Then a note says so when the elements at
+   such an edge are larger than √(R t), and gives half of that as the size to use. It looks at the bend along the
+   edge: beside the straight edge of a half tube the sheet bends over a longer way.
 
 20. **Bolts, pins and other connectors on sheets** (0.9.6, issue #368;
    `crates/simplesim-bench/tests/thin/holes.rs` and `connectors.rs`), every pull request, with the checks of
@@ -955,21 +1192,80 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Foils of 0.5 and 0.1 mm, 100 mm long, joined by a bolt: accuracy of the solution; balance of forces | the limits of the solve checks | 5e-14; 1e-7 | 1e-6 |
 
    *What sheets do not show here:*
-   * **A sideways load also changes the pull of a bolt a little.** In solids that lie on each other (Sliding), 1000 N
-     across press the bolt of the lap joints together with 25 to 85 N. Sheets give 0. That is the +1.0 % of the tightened lap joint. A bolt that is not
-     tightened gets up to 2 MPa less than in solids by that.
-   * **A foot that is glued to the block down to its edge and pulled up at that edge.** The bracket above with a
-     Sliding joint under its foot moves up by 3.7e-3 mm, +2 % against the solid, but its top goes sideways by
-     6.0e-3 (surfaces) or 2.1e-3 mm (picked faces) instead of 4.5e-3: +32 and −53 %. It is not the bolt: with a
-     Bonded joint and **no bolt** it is +16 and −50 %. The corner turns by what happens within one thickness of it,
-     which the joints of section 17 cannot show. In reality the edge would open; a Sliding joint tells that it
-     pulls.
+   * **A sideways load also changes the pull of a bolt.** In solids that lie on each other (Sliding), a
+     load across the bolt presses it together with 11 to 85 N for every 1000 N: 25 to 85 N in the lap joints,
+     11 to 13 N in the sheets on a block. Sheets give 0 and 5 N, so they show **more clamping force than there is**.
+     For a well tightened bolt that is little (+1.0 % in the lap joint, +1.5 % for M16 with 30 kN and 5 kN
+     across), but not if the load across is far above the tightening: with 1000 N of tightening and 5000 N
+     across, solids keep 755 N and sheets 997 N, +32 %. A bolt that is not tightened gets up to 2 MPa less
+     than in solids by that.
+   * **The corner of a folded sheet.** See "Folded sheets" below: the bracket on its block is 1 to 6 % too soft.
+     Pulled up at its foot edge its top goes sideways by 3.9e-3 to 4.0e-3 mm in place of 4.5e-3 (−12 to −14 %; with
+     a Bonded joint −15 to −16 %), while it moves up by 3.65e-3 (−1 to 0 %). In reality the edge would open; a
+     Sliding joint tells that it pulls.
+   * **The peak of the pull at the border of a Sliding joint.** Solids show the highest value at one point there,
+     which grows with a finer mesh; sheets show the mean over half a thickness. Lap joints of 4 and 3 mm:
+     solids (Tet10 of 4 mm, 1.2 mm at the hole) 38 and 15 MPa on 19 and 30 % of the area, sheets with elements of 8 to
+     3 mm 15 to 43 and 10 to 12 MPa on 20 to 41 %. A sheet pulled off a block evenly with 5 MPa: 5.00 MPa.
    * **Contact.** A pin pushes on the wall of a hole on one side and pulls on the other, for sheets as for solids
      since 0.9.4. Contact is not calculated; the results say so, and the area within one hole diameter is marked
      and left out of adaptive meshing.
 
    *Tried and left out:* half the thickness under the head as an elastic layer, against pull, tilting and shear.
    It made the slip of the lap joints worse: up to +7 % instead of −1.9 to +3.4 %.
+
+   *Holes a little off one line*, up to the accepted 0.01 mm, on sheets of 2, 0.5 and 0.1 mm: pull, bending and
+   movement within 0.01 % of holes on one line. Before, a run with holes 0.008 mm apart was refused.
+
+   *A pin in a part of a circle* (a notch of half a circle, a corner of a quarter) has the same shear and bending in
+   sheets and solids. Both note that the pin also holds where a real one would come out.
+
+   *A spring marks nothing on a sheet as not reliable:* the stress is that of the same force as a load, to 1e-5.
+
+   *Folded sheets* (`crates/simplesim-bench/tests/thin/folds.rs`). An angle, foot 40 mm (outside), 40 mm wide, pushed at the
+   end of its upright square to it. How much more it moves than the solid (Tet10 of 1.5 mm, of 1 mm or less for
+   1 mm sheets), with elements of 2.5 mm. **Made of its middles, or of the faces on the outside or on the inside of
+   the fold, it is the same to 0.2 %.**
+
+   | Upright × thickness (mm), angle | Foot held at its end | Its lower face fixed | Bonded on a steel block |
+   |---|---|---|---|
+   | 20 × 3, 90° | +2.9 | +2.3 | +7.1 % |
+   | 40 × 3 | +2.4 | +1.0 | +3.2 % |
+   | 80 × 3 | +1.9 | +0.5 | +1.6 % |
+   | 40 × 1, foot 1 | +0.9 | +0.6 | not calculated |
+   | 40 × 6, foot 6 | +5.3 | +2.0 | +8.4 % |
+   | 40 × 5, foot 3 | +3.7 | −2.5 | +2.5 % |
+   | 40 × 3, foot 5 | +6.8 | +7.7 | +9.6 % |
+   | 40 × 3, 60° | +8.6 | +9.8 | +10.8 % |
+   | 40 × 3, 120° | +0.9 | −3.1 | −0.3 % |
+   | 40 × 3, 150° | +0.4 | −5.7 | −1.5 % |
+   | 20, 40, 80 × 3 with a Sliding joint | | | +6.8, +3.2, +1.5 % |
+   | 40 × 3 on the block, pulled along the upright | | | −1.9 % |
+
+   (60° is made of its middles only.)
+
+   With elements of 10 and 5 mm the first three rows are 0 to 5 % lower. Tolerances on every pull request: 5 % against
+   the solid; 0.5 % between the three ways (on a block 1 %).
+
+   *What was wrong.* The picked faces run on to the outer corner, so each leg was half a thickness too long: the 40 mm
+   angle moved 9 to 15 % too much, the 20 mm one up to 32 %. And the joint of the foot ended at the middle
+   of the upright, half a thickness before the material does, with a foot that could bend below the upright: 15 to
+   22 % more on a block with both ways of making the sheet. Now the sheets end where their middles meet, and the joint holds
+   a pad as wide as the upright below the corner, which moves as one with the fold (`thin/middles.rs`, `thin/joints.rs`).
+   Nothing in either is fitted to these numbers.
+
+   *What is left* is the theory of sheets. It bends the legs up to the point where the middles meet, half a thickness
+   inside the solid corner, and joins them stiffly there. The error in movement falls with the length of the leg: about
+   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse, about 10 %
+   at 13 thicknesses, as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
+   of +3.2 %, on a much stiffer one +1.6 %.
+
+   *Not covered:* angles below 90° cannot be made of picked faces yet (the program takes the two faces for the two
+   sides of one sheet); two **separate** sheets that meet at a corner with a joint have no pad below it. Where a hole or
+   another fold is nearer to a fold than about a thickness, the sheet keeps its length there, with a note.
+
+   *Tubes and boxes:* a square tube 30 × 30 × 3, 60 mm long, pushed sideways, and the same with a lid under its weight,
+   picked from outside or inside against its middles: movement 0.02 %, volume exact (tolerance 0.5 and 0.1 %).
 
    *Solids are unchanged.* 116 runs of the assembly suite were compared bit for bit with the build before
    (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,

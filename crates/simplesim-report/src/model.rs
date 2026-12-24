@@ -124,6 +124,15 @@ impl Column {
     }
 }
 
+/// One line of a [`Block::Graph`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphLine {
+    /// Its name.
+    pub name: String,
+    /// The points, in order (x, y).
+    pub points: Vec<(f64, f64)>,
+}
+
 /// A piece of the report, in reading order.
 #[derive(Debug, Clone)]
 pub enum Block {
@@ -172,6 +181,19 @@ pub enum Block {
         points: Vec<(f64, f64)>,
         /// A dashed horizontal line (value, label), such as a target.
         limit: Option<(f64, String)>,
+    },
+    /// A graph of one or more lines over a column of numbers (the forces along beams).
+    Graph {
+        /// Title above the graph.
+        title: String,
+        /// Label of the horizontal axis.
+        x_label: String,
+        /// Label of the vertical axis.
+        y_label: String,
+        /// The lines, each with its points in order.
+        lines: Vec<GraphLine>,
+        /// Points that are marked, with what is written there.
+        marks: Vec<((f64, f64), String)>,
     },
     /// Some empty space (points).
     Spacer(f32),

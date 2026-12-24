@@ -346,10 +346,22 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
     for id in stops.iter_mut().flatten().map(|x| &mut x.1) {
         *id = one.of[id];
     }
+    // On how many lines a point is.
+    let mut lines_at: BTreeMap<BeamPointId, usize> = BTreeMap::new();
+    for own in &stops {
+        let own: BTreeSet<BeamPointId> = own.iter().map(|x| x.1).collect();
+        own.into_iter()
+            .for_each(|id| *lines_at.entry(id).or_default() += 1);
+    }
     let mut pieces: Vec<Vec<Piece>> = Vec::with_capacity(read.len());
     let mut stubs = 0;
     for (c, own) in read.iter().zip(&stops) {
+        // A short line can still have two ends, where one could not go to the other. With a free end it
+        // joins nothing.
+        let ends = [own.first(), own.last()].into_iter().flatten();
+        let free = c.length < short && ends.clone().any(|x| lines_at.get(&x.1) == Some(&1));
         let list: Vec<Piece> = (own.windows(2))
+            .filter(|_| !free)
             .map(|w| Piece {
                 from: w[0].0,
                 to: w[1].0,
@@ -523,7 +535,8 @@ struct OnePoint {
 /// Finds neighbours on a line that are nearer to each other than `short` and makes them one
 /// point, the lines from the longest to the shortest. The end of the longest line is kept, and
 /// the end of a line rather than a point on its middle. No point moves by more than `short`, so a row
-/// of close points does not shrink into one; by twice that where a long line would lose its end.
+/// of close points does not shrink into one. Where a long line would lose its end because points that
+/// were made one already are too far from it, those are taken apart again: the near ones go to the end.
 fn near_joints(
     curves: &[Curve],
     points: &[BeamPoint],
@@ -543,7 +556,9 @@ fn near_joints(
     let ends_of = |id: BeamPointId| ends_of.get(&id).copied().unwrap_or(0.0);
     let mut by_length: Vec<_> = curves.iter().zip(stops).collect();
     by_length.sort_by(|a, b| b.0.length.total_cmp(&a.0.length));
-    loop {
+    // It ends by itself after a few rounds. The limit is for points that would be made one and taken apart
+    // in turns.
+    for _ in 0..4 * points.len() {
         let mut changed = false;
         for (c, own) in &by_length {
             let ends = [own.first(), own.last()].map(|x| x.map(|x| x.1));
@@ -565,15 +580,19 @@ fn near_joints(
                 }
                 // Points that near would make a beam that no frame takes.
                 let must = far < 2.0 * GAP_LIMIT_MIN;
-                let fits = |(keep, drop): (BeamPointId, BeamPointId), most: f64| {
-                    (of.iter().filter(|(_, to)| **to == drop))
-                        .all(|(id, _)| norm(sub(place(*id), place(keep))) <= most)
-                        .then_some((keep, drop))
+                let near = |id: BeamPointId, keep| norm(sub(place(id), place(keep))) <= short;
+                let fits = |(keep, drop): &(BeamPointId, BeamPointId)| {
+                    (of.iter().filter(|(_, to)| *to == drop)).all(|(id, _)| near(*id, *keep))
                 };
-                let found = fits(order[0], short)
-                    .or_else(|| fits(order[0], 2.0 * short).filter(|_| differ))
-                    .or_else(|| fits(order[1], short));
-                if let Some((keep, drop)) = found.or(must.then_some(order[0])) {
+                let whole = order.into_iter().find(fits);
+                let (keep, drop) = order[0];
+                let some = || (of.iter()).any(|(id, to)| *to == drop && near(*id, keep));
+                if differ && whole != Some(order[0]) && !must && some() {
+                    for (id, to) in of.iter_mut().filter(|(_, to)| **to == drop) {
+                        *to = if near(*id, keep) { keep } else { *id };
+                    }
+                    changed = true;
+                } else if let Some((keep, drop)) = whole.or(must.then_some(order[0])) {
                     for to in of.values_mut().filter(|to| **to == drop) {
                         *to = keep;
                     }

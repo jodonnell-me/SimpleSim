@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::font::Metrics;
-use crate::model::{Block, Column, Document, Logo, Picture, PictureSize};
+use crate::model::{Block, Column, Document, GraphLine, Logo, Picture, PictureSize};
 
 /// Page width (A4, points; 72 points = 1 inch).
 pub const PAGE_W: f32 = 595.28;
@@ -558,6 +558,117 @@ impl Layouter<'_> {
         self.y += height + 6.0;
     }
 
+    fn graph(
+        &mut self,
+        title: &str,
+        x_label: &str,
+        y_label: &str,
+        lines: &[GraphLine],
+        marks: &[((f64, f64), String)],
+    ) {
+        let full = PAGE_W - 2.0 * MARGIN_X;
+        let height = 150.0;
+        self.need(height + 30.0);
+        let top = self.y;
+        self.text(MARGIN_X, top + 10.0, 10.0, INK, title);
+        let (left, right) = (MARGIN_X + 52.0, MARGIN_X + full - 12.0);
+        let (upper, lower) = (top + 28.0, top + height - 24.0);
+        self.page().items.push(Item::Rect {
+            x: left,
+            y: upper,
+            w: right - left,
+            h: lower - upper,
+            fill: None,
+            stroke: Some(RULE),
+        });
+        let points = lines.iter().flat_map(|l| l.points.iter());
+        let finite = points.filter(|(x, y)| x.is_finite() && y.is_finite());
+        let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, 0.0_f64, 0.0_f64);
+        for &(x, y) in finite {
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+        }
+        if x1 > x0 {
+            if y1 - y0 < 1e-12 {
+                (y0, y1) = (y0 - 1.0, y1 + 1.0);
+            }
+            // Room for the labels above the highest and below the lowest point.
+            let pad = (y1 - y0) * 0.1;
+            let (lo, hi) = (y0 - pad, y1 + pad);
+            let sx = |x: f64| left + ((x - x0) / (x1 - x0)) as f32 * (right - left);
+            let sy = |y: f64| lower - ((y - lo) / (hi - lo)) as f32 * (lower - upper);
+            let line = |x1, y1, x2, y2, color, width| Item::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                color,
+                width,
+            };
+            let zero = line(left, sy(0.0), right, sy(0.0), GREY, 0.5);
+            self.page().items.push(zero);
+            for (i, l) in lines.iter().enumerate() {
+                let color = if i == 0 { ACCENT } else { AMBER };
+                for pair in l.points.windows(2) {
+                    let item = line(
+                        sx(pair[0].0),
+                        sy(pair[0].1),
+                        sx(pair[1].0),
+                        sy(pair[1].1),
+                        color,
+                        1.5,
+                    );
+                    self.page().items.push(item);
+                }
+                // The name of each line, in its colour.
+                let name_x = right - 110.0 * (lines.len() - i) as f32;
+                self.text(name_x, upper - 4.0, 8.0, color, &l.name);
+            }
+            let mut placed: Vec<(f32, f32)> = Vec::new();
+            for ((x, y), text) in marks {
+                let (px, py) = (sx(*x), sy(*y));
+                self.page().items.push(Item::Rect {
+                    x: px - 2.0,
+                    y: py - 2.0,
+                    w: 4.0,
+                    h: 4.0,
+                    fill: Some(INK),
+                    stroke: None,
+                });
+                let w = self.metrics.width(text, 8.0);
+                let tx = if px + 4.0 + w > right {
+                    px - 4.0 - w
+                } else {
+                    px + 4.0
+                };
+                let mut ty = if py - 4.0 < upper + 8.0 {
+                    py + 10.0
+                } else {
+                    py - 4.0
+                };
+                while placed
+                    .iter()
+                    .any(|(a, b)| (a - tx).abs() < 50.0 && (b - ty).abs() < 9.0)
+                {
+                    ty += 9.0;
+                }
+                placed.push((tx, ty));
+                self.text(tx, ty, 8.0, INK, text);
+            }
+            let number = |v: f64| crate::text::number(v);
+            self.text(MARGIN_X, lower, 8.0, GREY, &number(y0));
+            self.text(MARGIN_X, upper + 8.0, 8.0, GREY, &number(y1));
+            self.text(left, lower + 10.0, 8.0, GREY, &number(x0));
+            let end = number(x1);
+            let w = self.metrics.width(&end, 8.0);
+            self.text(right - w, lower + 10.0, 8.0, GREY, &end);
+        }
+        let mid = (left + right) / 2.0;
+        let w = self.metrics.width(x_label, 9.0);
+        self.text(mid - w / 2.0, lower + 20.0, 9.0, GREY, x_label);
+        self.text(MARGIN_X, upper - 4.0, 8.0, GREY, y_label);
+        self.y += height + 6.0;
+    }
+
     fn title_page(&mut self, doc: &Document) {
         let t = &doc.title_page;
         self.page();
@@ -662,6 +773,13 @@ pub fn layout(doc: &Document) -> Vec<Page> {
                 points,
                 limit,
             } => l.chart(title, x_label, y_label, points, limit.as_ref()),
+            Block::Graph {
+                title,
+                x_label,
+                y_label,
+                lines,
+                marks,
+            } => l.graph(title, x_label, y_label, lines, marks),
             Block::Spacer(h) => l.y += h,
             Block::PageBreak => {
                 if !l.at_top() {

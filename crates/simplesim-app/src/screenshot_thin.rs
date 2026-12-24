@@ -60,16 +60,16 @@ const LINES: [(usize, usize); 8] = [
     (7, 1),
 ];
 
-fn say<T, E: std::fmt::Display>(r: Result<T, E>) -> Result<T, String> {
+pub(crate) fn say<T, E: std::fmt::Display>(r: Result<T, E>) -> Result<T, String> {
     r.map_err(|e| e.to_string())
 }
 
-fn apply(app: &mut SimpleSimApp, command: Command) -> Result<Vec<u64>, String> {
+pub(crate) fn apply(app: &mut SimpleSimApp, command: Command) -> Result<Vec<u64>, String> {
     Ok(say(app.doc.apply(command))?.created)
 }
 
 /// An L-shaped sheet metal bracket, 2 mm thick, as one part.
-fn bracket(app: &mut SimpleSimApp) -> Result<(PartId, Vec<FaceId>), String> {
+pub(crate) fn bracket(app: &mut SimpleSimApp) -> Result<(PartId, Vec<FaceId>), String> {
     let outline = vec![
         [0.0, 0.0],
         [80.0, 0.0],
@@ -102,7 +102,7 @@ fn bracket(app: &mut SimpleSimApp) -> Result<(PartId, Vec<FaceId>), String> {
 }
 
 /// A table of beams with a section, legs held and a load.
-fn table(app: &mut SimpleSimApp) -> Result<CrossSectionId, String> {
+pub(crate) fn table(app: &mut SimpleSimApp) -> Result<CrossSectionId, String> {
     let section = apply(
         app,
         Command::AddCrossSection {
@@ -139,7 +139,7 @@ fn table(app: &mut SimpleSimApp) -> Result<CrossSectionId, String> {
     Ok(section)
 }
 
-fn supports_and_load(app: &mut SimpleSimApp) -> Result<(), String> {
+pub(crate) fn supports_and_load(app: &mut SimpleSimApp) -> Result<(), String> {
     let study = app.doc.active_study().map(|s| s.id).ok_or("no study")?;
     let frame = app.doc.project().frames.first().ok_or("no frame")?.id;
     apply(
@@ -175,7 +175,7 @@ fn supports_and_load(app: &mut SimpleSimApp) -> Result<(), String> {
     Ok(())
 }
 
-fn steel(app: &mut SimpleSimApp) -> Result<(), String> {
+pub(crate) fn steel(app: &mut SimpleSimApp) -> Result<(), String> {
     let study = app.doc.active_study().map(|s| s.id).ok_or("no study")?;
     let materials = simplesim_core::materials::starter_materials();
     let steel = materials.first().ok_or("no materials")?;
@@ -275,7 +275,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
 }
 
 /// Waits for the Shell editor's measurement.
-fn measured(app: &mut SimpleSimApp) -> Result<(), String> {
+pub(crate) fn measured(app: &mut SimpleSimApp) -> Result<(), String> {
     let start = std::time::Instant::now();
     loop {
         let Some(Editor::Shell(e)) = app.setup.editor.as_mut() else {
@@ -373,6 +373,9 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
         Some(s) => (s, true),
         None => (text, false),
     };
+    if crate::screenshot_thin_results::handles(screen) {
+        return crate::screenshot_thin_results::run(out, screen, dark);
+    }
     let mut app = SimpleSimApp::with_settings(crate::settings::UiSettings::default());
     app.start.open = false;
     app.settings.dark = dark;

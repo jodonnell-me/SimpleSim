@@ -205,6 +205,7 @@ fn the_report_never_prints_an_unreliable_maximum_without_saying_so() {
             date: String::new(),
             criterion: Default::default(),
             results_stale: false,
+            advanced: false,
         })
         .unwrap();
         simplesim_report::layout::layout(&document)

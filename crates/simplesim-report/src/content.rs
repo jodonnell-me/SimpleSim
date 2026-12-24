@@ -54,6 +54,8 @@ pub struct ReportInput<'a> {
     /// True when the study has results but they no longer match the study as it is now
     /// (they are then not passed in `results`).
     pub results_stale: bool,
+    /// The report is made in Advanced mode: it has the graphs of the forces along beams.
+    pub advanced: bool,
 }
 
 /// The name of a plot, as in the Results tab.
@@ -150,7 +152,13 @@ pub fn plot_stats(
     };
     match plot {
         ReportPlot::VonMises => {
-            with_unit(results.von_mises.iter().map(|&v| stress(v)).collect(), su)
+            let mut stat = with_unit(results.von_mises.iter().map(|&v| stress(v)).collect(), su)?;
+            // A beam can have its peak between two nodes, and nodes of sheets have the value of
+            // both sides already.
+            if results.thin.is_some() {
+                stat.max = number(stress(results.highest_von_mises()));
+            }
+            Ok(stat)
         }
         ReportPlot::Displacement => with_unit(
             results
@@ -181,10 +189,16 @@ pub fn plot_stats(
             let values = results
                 .factor_of_safety_by(criterion)
                 .map_err(|e| e.to_string())?;
+            // The lowest between the nodes of beams counts too.
+            let between = (results.thin.as_ref())
+                .filter(|_| criterion == FosCriterion::VonMises)
+                .and_then(|_| results.lowest_factor_of_safety());
             let (lo, hi) = range(
                 values
                     .iter()
-                    .map(|v| if v.is_infinite() { 10.0 } else { *v }),
+                    .copied()
+                    .chain(between)
+                    .map(|v| if v.is_infinite() { 10.0 } else { v }),
             )
             .ok_or("There are no values to show.")?;
             let cap = |v: f64| {
@@ -877,15 +891,20 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             let mut pairs = vec![
                 (
                     "Element type".to_owned(),
-                    format!(
-                        "{} ({})",
-                        mesh.element_name(),
-                        if mesh.is_quadratic() {
-                            "quadratic, high quality"
-                        } else {
-                            "linear, draft"
-                        }
-                    ),
+                    // A beam element is exact between its ends: it has no draft quality.
+                    if mesh.element_name() == "Beam" {
+                        "Beam".to_owned()
+                    } else {
+                        format!(
+                            "{} ({})",
+                            mesh.element_name(),
+                            if mesh.is_quadratic() {
+                                "quadratic, high quality"
+                            } else {
+                                "linear, draft"
+                            }
+                        )
+                    },
                 ),
                 ("Elements".to_owned(), elements.to_string()),
                 ("Nodes".to_owned(), mesh.nodes.len().to_string()),
@@ -906,27 +925,30 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                     pairs.push(("Local refinements".to_owned(), s.controls.len().to_string()));
                 }
             }
-            let quality = simplesim_mesh::mesh_quality(mesh);
-            let poor = quality.count_aspect_worse_than(10.0);
-            let worst = quality
-                .aspect_ratio
-                .iter()
-                .copied()
-                .filter(|v| v.is_finite())
-                .fold(f64::NAN, f64::max);
-            pairs.push((
-                "Element quality".to_owned(),
-                match poor {
-                    0 => "No elements worse than 10:1 (aspect ratio)".to_owned(),
-                    1 => "1 element worse than 10:1 (aspect ratio)".to_owned(),
-                    n => format!("{n} elements worse than 10:1 (aspect ratio)"),
-                },
-            ));
-            if worst.is_finite() {
+            // Worked out for solids and 2D shapes, not for sheets or beams.
+            if mesh.is_2d() || !mesh.tets.is_empty() || !mesh.has_shells_or_beams() {
+                let quality = simplesim_mesh::mesh_quality(mesh);
+                let poor = quality.count_aspect_worse_than(10.0);
+                let worst = quality
+                    .aspect_ratio
+                    .iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f64::NAN, f64::max);
                 pairs.push((
-                    "Worst aspect ratio".to_owned(),
-                    format!("{}:1 (1 is a perfect element)", number(worst)),
+                    "Element quality".to_owned(),
+                    match poor {
+                        0 => "No elements worse than 10:1 (aspect ratio)".to_owned(),
+                        1 => "1 element worse than 10:1 (aspect ratio)".to_owned(),
+                        n => format!("{n} elements worse than 10:1 (aspect ratio)"),
+                    },
                 ));
+                if worst.is_finite() {
+                    pairs.push((
+                        "Worst aspect ratio".to_owned(),
+                        format!("{}:1 (1 is a perfect element)", number(worst)),
+                    ));
+                }
             }
             if let Some(est) = &results.error_estimate {
                 pairs.push((
@@ -1064,6 +1086,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             }
 
             blocks.extend(crate::thin::results(project, results));
+            if input.advanced {
+                blocks.extend(crate::thin_graphs::graphs(project, results));
+            }
             blocks.extend(crate::assembly::results(project, results));
 
             // 4. Solve checks.

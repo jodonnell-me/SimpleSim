@@ -67,6 +67,7 @@ pub fn write_text_only(
         date: today(),
         criterion: simplesim_core::stress::FosCriterion::default(),
         results_stale: false,
+        advanced: true,
     })?;
     write_pdf(&document)
 }

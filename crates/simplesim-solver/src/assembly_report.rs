@@ -109,6 +109,7 @@ pub(crate) fn error_estimate(
             volume[e] = part.element_volume[i];
         }
     }
+    let mut in_edge_layer = BTreeMap::new();
     if !mesh.shells.tris.is_empty() {
         let missing = || SolveError::Numerical("the shells have no results.".into());
         let (inside, thin) =
@@ -117,8 +118,12 @@ pub(crate) fn error_estimate(
         error.extend(shells.error);
         energy.extend(shells.energy);
         volume.extend(shells.volume);
+        in_edge_layer = shells.in_edge_layer;
     }
     let mut out = ErrorEstimate::from_energies(error, energy, volume);
+    out.in_edge_layer = (in_edge_layer.into_iter())
+        .map(|(e, x)| (n + e, x))
+        .collect();
     out.beams_left_out = mesh.beams.elements.len();
     Ok(out)
 }
@@ -263,8 +268,14 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
                     sheets_at(mesh, nodes.into_iter()),
                 )
             }
-            _ => (elements_at(mesh, c.nodes()), sheets_at(mesh, c.nodes())),
+            // A spring pulls on the picked face evenly, like a load, and a load marks nothing. In
+            // a sheet the elements below the face are all there is, so marking them would hide the
+            // stress of the whole sheet.
+            _ => (elements_at(mesh, c.nodes()), Vec::new()),
         };
+        if elements.is_empty() && shells.is_empty() {
+            continue;
+        }
         out.push(UnreliableArea {
             cause: AreaCause::Connector(c.connector.id),
             elements,
@@ -633,7 +644,20 @@ fn notes(
                  not right."
             )),
             ConnectorKind::Spring(_) => {}
-            ConnectorKind::Pin(_) => fasteners = true,
+            ConnectorKind::Pin(_) => {
+                fasteners = true;
+                let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
+                for (hole, share) in solved.iter().flat_map(|o| &o.short_walls) {
+                    out.push(format!(
+                        "Pin '{name}': hole {} is only {:.0} % of a full circle. The pin is joined to \
+                         that part of the wall, pushing and pulling, so it also holds where a real \
+                         pin would come out of the opening. The result is right only if the load \
+                         pushes the pin against the wall.",
+                        hole + 1,
+                        100.0 * share
+                    ));
+                }
+            }
             ConnectorKind::Bolt(b) => {
                 fasteners = true;
                 if let Tightening::Torque { .. } = b.tightening {

@@ -1042,3 +1042,61 @@ fn table_sheets() {
         }
     }
 }
+
+/// Where a sliding joint pulls: near the solids' number and share of the area, whatever the elements are,
+/// also where the elements at the border of the joint are almost beside it. It was up to 12 508 MPa.
+#[test]
+fn a_sliding_joint_tells_its_pull() {
+    if !gmsh() {
+        return;
+    }
+    let pull = |s: &Scene, how: As| {
+        let r = s.run(how).r;
+        let j = &r.assembly.as_deref().unwrap().joints[0];
+        let p = j.pulls.unwrap();
+        println!(
+            "{how:?}: {:.2} MPa on {:.0} %",
+            p.stress,
+            100.0 * p.area / j.area
+        );
+        [p.stress, p.area / j.area]
+    };
+    let middle = |size: f64| As::Sheet(size, SurfacePosition::Middle, false);
+    // M16 in sheets of 4 mm, and the lap joint of the table above.
+    let mut large = lap([4.0, 4.0], &[], 60.0, 0.0);
+    large.loads[0].1 = [5000.0, 0.0, 0.0];
+    for p in &mut large.plates {
+        p.y = [-30.0, 30.0];
+        p.holes = vec![[0.0, 0.0, 4.5]];
+    }
+    large.fasteners = vec![Fastener::Bolt(1, 0, [0.0, 0.0], 0.0)];
+    for s in [level(large), level(lap([3.0, 3.0], &ONE, 40.0, 0.0))] {
+        let solid = pull(&s, As::Solid(4.0, 1.2));
+        for size in [8.0, 6.0, 5.0, 4.0, 3.0] {
+            let got = pull(&s, middle(size));
+            // The solid tells the peak at the border, the sheet the mean over half a thickness.
+            assert!(
+                got[0] > 0.2 * solid[0] && got[0] < 1.5 * solid[0],
+                "{got:?} {solid:?}"
+            );
+            assert!((got[1] - solid[1]).abs() < 0.25, "{got:?} {solid:?}");
+        }
+    }
+    // A sheet that is pulled off its block evenly, too thin to pass the load on to its border: the pull is
+    // the load, on all of the area.
+    for size in [5.0, 2.5] {
+        let m = Model::new();
+        let block = m.solid("Block", "Box(1) = {-5,-5,-20, 50,40,20};");
+        let sheet = m.surface("Sheet", "Rectangle(1) = {0,0,0.05, 40,30, 0};", 0.1);
+        all_joints(&m, JointKind::Sliding);
+        m.fix(m.faces(block, |f| f.centroid.z < -19.9), FixtureKind::Fixed);
+        m.hold(m.edges(sheet, |x| x[0] < 0.1), [true, true, false]);
+        m.force(m.faces(sheet, |_| true), [0.0, 0.0, 6000.0]);
+        m.size(size);
+        let r = m.run();
+        let p = r.assembly.as_deref().unwrap().joints[0].pulls.unwrap();
+        println!("5 MPa: {:.3} on {:.1} mm²", p.stress, p.area);
+        near("pull", p.stress, 5.0, 10.0);
+        near("its area", p.area, 1200.0, 1.0);
+    }
+}

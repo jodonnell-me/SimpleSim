@@ -8,7 +8,8 @@
 use super::*;
 use simplesim_solver::shell_error_against;
 
-/// The band for estimated over true error, that of docs/BENCHMARKS.md, section 10.
+/// The band for estimated over true error in these cases, that of docs/BENCHMARKS.md, section 10. Section
+/// 18 says where it does not hold.
 const LOW: f64 = 0.8;
 const HIGH: f64 = 1.25;
 
@@ -343,6 +344,113 @@ fn the_estimate_of_a_tube() {
         &[6.0, 4.0, 2.5],
         &[2.5, 1.5, 1.0],
     );
+}
+
+/// A square plate of 100 with a pressure on it, held up at all four edges, which can turn freely: also
+/// along the edge, where a simply supported plate of the usual tables cannot.
+pub(super) fn plate_held_up(t: f64) -> Model {
+    let m = Model::new();
+    let p = m.surface("Plate", "Rectangle(1) = {0,0,0, 100,100, 0};", t);
+    let rim = |x: Point| x[0].min(x[1]) < 1e-6 || x[0].max(x[1]) > 99.999;
+    m.hold(m.edges(p, rim), [false, false, true]);
+    m.hold(m.edges(p, |x| x[0] < 1e-6), [true, true, false]);
+    m.pressure(m.faces(p, |_| true), 0.01 * t * t);
+    m
+}
+
+/// The energy of a study with loads only, by the stresses on a mesh, and with the error that is left added.
+pub(super) fn energies(r: &RunResults) -> (f64, f64) {
+    let est = r.error_estimate.as_ref().unwrap();
+    let energy: f64 = est.element_energy.iter().sum();
+    (
+        energy,
+        energy + est.element_error_energy.iter().sum::<f64>(),
+    )
+}
+
+/// The energy of the exact solution of the shell model, from a mesh with elements of `bulk` that are
+/// `rim` at all edges.
+pub(super) fn exact_energy(m: &Model, bulk: f64, rim: f64) -> f64 {
+    let before = m.project().mesh_cells[0].settings.clone();
+    m.mesh(|x| *x = MeshSettings::default());
+    let lines = m.run().mesh;
+    let controls: Vec<MeshControl> = (lines.edge_lines.values())
+        .map(|l| {
+            let at = |k: usize| l.iter().flatten().map(move |n| (*n, k));
+            let place = |(n, k): (usize, usize)| lines.nodes[n][k];
+            let lo = |k| at(k).map(place).fold(f64::INFINITY, f64::min) - rim;
+            let hi = |k| at(k).map(place).fold(f64::NEG_INFINITY, f64::max) + rim;
+            MeshControl {
+                region: MeshRegion::Box {
+                    min: Vec3::new(lo(0), lo(1), lo(2)),
+                    max: Vec3::new(hi(0), hi(1), hi(2)),
+                },
+                size: rim,
+                growth: 1.25,
+            }
+        })
+        .collect();
+    m.mesh(|x| {
+        x.size = MeshSize::Value { size: bulk };
+        x.controls = controls.clone();
+    });
+    let fine = m.run();
+    let left = fine.error_estimate.as_ref().unwrap().overall_percent;
+    println!(
+        "reference: {} nodes, estimated error {left:.2} %",
+        fine.mesh.nodes.len()
+    );
+    assert!(left < 1.0);
+    m.mesh(|x| *x = before.clone());
+    energies(&fine).1
+}
+
+/// The thin layer at an edge that can turn freely, and at a fold (`simplesim_solver`, `thin/rims.rs`). Elements that are
+/// larger than the sheet is thick cannot follow it, and patch recovery does not see it. The true error is
+/// from the energies: that of the exact solution less that of the mesh is the squared error, as only
+/// loads act.
+#[test]
+fn the_layer_at_the_edges_of_a_sheet() {
+    if !gmsh() {
+        return;
+    }
+    let fold = || {
+        let m = Model::new();
+        let script = "Rectangle(1) = {0,0,0, 50,40}; Extrude {0,0,40} { Curve{2}; }";
+        let p = m.surface("Fold", script, 1.0);
+        m.fix(m.edges(p, |x| x[0].abs() < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[2] > 39.9), [30.0, 10.0, 5.0]);
+        m
+    };
+    for (name, m, [bulk, rim]) in [
+        ("held up, t = 1", plate_held_up(1.0), [4.0, 0.3]),
+        ("held up, t = 5", plate_held_up(5.0), [3.0, 1.0]),
+        ("fold, t = 1", fold(), [2.5, 0.3]),
+    ] {
+        let exact = exact_energy(&m, bulk, rim);
+        for (draft, sizes) in [
+            (false, [Some(25.0), Some(12.0), None, Some(3.0)]),
+            (true, [Some(12.0), Some(6.0), None, Some(3.0)]),
+        ] {
+            for size in sizes {
+                m.mesh(|x| {
+                    x.size = size.map_or(MeshSize::Auto, |size| MeshSize::Value { size });
+                    x.draft_shells = draft;
+                });
+                let r = m.run();
+                let truth = 100.0 * (1.0 - energies(&r).0 / exact).sqrt();
+                let estimate = r.error_estimate.as_ref().unwrap().overall_percent;
+                let ratio = estimate / truth;
+                println!(
+                    "| {name} | {} | {} | {} | {truth:.2} % | {estimate:.2} % | {ratio:.2} |",
+                    if draft { 3 } else { 6 },
+                    size.map_or("automatic".into(), |s| s.to_string()),
+                    r.mesh.nodes.len(),
+                );
+                assert!((LOW..=HIGH).contains(&ratio), "{name}: {ratio}");
+            }
+        }
+    }
 }
 
 /// Where the stress really jumps, nothing is averaged: strips with ν = 0 whose stress is linear along

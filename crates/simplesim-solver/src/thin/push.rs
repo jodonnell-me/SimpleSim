@@ -26,9 +26,15 @@
 //! counted are bearing and remote loads, which are forces on nodes, and what fixtures, joints, bolts and
 //! other sheets press on the sheet.
 //!
+//! # Which area
+//! The force of a pressure is the pressure times the area of the **drawn** surface (owner decision
+//! 2026-12-24). On a curved sheet the pushed side has another area if it is not the drawn one.
+//! [`Thin::pushed_area`] says by how much, and [`Thin::drawn_surfaces`] tells the user.
+//!
 //! # A support on the same face
-//! It takes the push there directly, and nothing of it goes into the sheet, as on a solid: a fixture that
-//! holds the face along e leaves the share 1 − (n·e)² of it, and an elastic support of stiffness k
+//! It takes the push there directly, and nothing of it goes into the sheet, as on a solid: fixtures that
+//! hold the face along e₁, e₂ … (square to each other, from all of them together) leave the share
+//! 1 − Σ (n·eᵢ)² of it, and an elastic support of stiffness k
 //! takes off k u·n. What the support itself presses on the sheet is not counted beyond that.
 //!
 //! # At the edge of the loaded area
@@ -36,9 +42,12 @@
 //! has, so about half of the pressure. At a fold each sheet has its own value, so nothing is lost there.
 
 use super::Thin;
+use crate::coupling::cross;
 use crate::solve::SolveError;
-use crate::surface::{add_scaled, dot};
+use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::Point;
+use simplesim_core::shell::SurfacePosition;
+use simplesim_core::thin_results::DrawnSurface;
 use std::collections::BTreeMap;
 
 /// The stress along the normal (MPa, a push below zero) at the top and bottom of each node of an element.
@@ -49,7 +58,14 @@ pub(super) type Across = [[f64; 2]; 6];
 pub(super) struct Push {
     pub element: usize,
     pub at: Across,
+    /// It is a force per area, so its whole force goes with the area.
+    pub per_area: bool,
 }
+
+/// Below this difference (as a share) the force of a pressure is right.
+const RIGHT: f64 = 0.01;
+/// Curved sheets with less than this share of the pushed area do not count: small roundings.
+const LITTLE: f64 = 0.1;
 
 /// What a support on a face does with a push on the same face.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +84,7 @@ impl Thin<'_> {
     pub(super) fn push(
         &self,
         e: usize,
+        per_area: bool,
         along: impl Fn(Point, Point) -> Result<f64, SolveError>,
     ) -> Push {
         let shells = &self.mesh.shells;
@@ -92,7 +109,93 @@ impl Thin<'_> {
                 [0.0, -value]
             };
         }
-        Push { element: e, at }
+        Push {
+            element: e,
+            at,
+            per_area,
+        }
+    }
+
+    /// The area of the side of an element that is pushed (its top or its bottom) over that of the drawn
+    /// surface: 1 for a flat sheet, and where the drawn surface is that side. This is the factor on a
+    /// pressure that would act on the real surface.
+    ///
+    /// The pushed side is the drawn one moved by δ along its normals n. The triangle between the corners
+    /// x + δ n has the area of the real side, with the same small error of a flat triangle on a curved
+    /// surface as the drawn one; for a surface with the mean curvature H and the Gaussian curvature K
+    /// the ratio is 1 + 2 H δ + K δ² (parallel surfaces; M. P. do Carmo, *Differential Geometry of
+    /// Curves and Surfaces*, section 3-5 — to be checked). A side that is folded over has none.
+    pub(super) fn pushed_area(&self, e: usize, top: bool) -> f64 {
+        let shells = &self.mesh.shells;
+        let Some(face) = shells.face_of(e) else {
+            return 1.0;
+        };
+        let side = if top {
+            SurfacePosition::Top
+        } else {
+            SurfacePosition::Bottom
+        };
+        // From the drawn surface to the middle, and on to the side.
+        let t = face.thickness;
+        let by = face.position.middle_offset(t) - side.middle_offset(t);
+        let x = shells.tris[e].map(|n| self.mesh.nodes[n]);
+        let normals = shells.normals_of(e);
+        let area = |by: f64| {
+            let [p, q, r] = [0, 1, 2].map(|k| add_scaled(x[k], by, normals[k]));
+            cross(sub(q, p), sub(r, p))
+        };
+        let drawn = area(0.0);
+        (dot(area(by), drawn) / dot(drawn, drawn)).max(0.0)
+    }
+
+    /// Where a pressure acts on curved sheets of a part whose drawn surface is not the pushed side: how much
+    /// more or less its force is than on the real surface. One entry for each of the two, a
+    /// mean over the sheets where it is.
+    pub(super) fn drawn_surfaces(&self, part: &super::ShellPart) -> Vec<DrawnSurface> {
+        // The force on the drawn and on the real surface where it is more, and where it is less.
+        let mut sums = [[0.0; 2]; 2];
+        let mut all = 0.0;
+        let own = |p: &&Push| p.per_area && part.elements.contains(&p.element);
+        for p in self.pushes.iter().filter(own) {
+            let x = self.mesh.shells.tris[p.element].map(|n| self.mesh.nodes[n]);
+            let area = 0.5 * norm(cross(sub(x[1], x[0]), sub(x[2], x[0])));
+            for (side, top) in [(0, true), (1, false)] {
+                let value = p.at[..3].iter().map(|v| v[side].abs()).sum::<f64>() / 3.0;
+                if value == 0.0 {
+                    continue;
+                }
+                let (drawn, share) = (value * area, self.pushed_area(p.element, top));
+                all += drawn;
+                if (share - 1.0).abs() > RIGHT {
+                    let to = &mut sums[usize::from(share > 1.0)];
+                    to[0] += drawn;
+                    to[1] += drawn * share;
+                }
+            }
+        }
+        (sums.into_iter())
+            .filter(|[drawn, _]| *drawn > LITTLE * all)
+            .map(|[drawn, real]| {
+                let share = drawn / real.max(f64::MIN_POSITIVE) - 1.0;
+                let (much, high) = if share > 0.0 {
+                    ("more", "high")
+                } else {
+                    ("less", "low")
+                };
+                DrawnSurface {
+                    part: part.id,
+                    share,
+                    text: format!(
+                        "Part '{}': a pressure acts on a curved sheet, and the drawn surface is not the side that \
+                         it pushes on. The force is the pressure times the area of the drawn surface. That is \
+                         about {:.0} % {much} than on the real surface, so the movement and the stress are too \
+                         {high}. Draw or pick the pushed side of the sheet for the exact force.",
+                        part.name,
+                        100.0 * share.abs()
+                    ),
+                }
+            })
+            .collect()
     }
 
     /// The pushes of all loads on every element that has any, less what supports on the same faces take.
@@ -106,6 +209,35 @@ impl Thin<'_> {
                 *a += b;
             }
         }
+        // The directions that all fixtures on an element hold together, square to each other.
+        let mut held: BTreeMap<usize, Vec<Point>> = BTreeMap::new();
+        for (elements, takes) in &self.face_supports {
+            let Takes::Along(directions) = takes else {
+                continue;
+            };
+            for e in elements.iter().filter(|e| out.contains_key(e)) {
+                let own = held.entry(*e).or_default();
+                if own.is_empty() {
+                    own.clone_from(directions);
+                    continue;
+                }
+                for d in directions {
+                    let rest = (own.iter()).fold(*d, |r, b| add_scaled(r, -dot(*d, *b), *b));
+                    if norm(rest) > 1e-6 {
+                        own.extend(unit(rest));
+                    }
+                }
+            }
+        }
+        for (e, directions) in &held {
+            let Some(at) = out.get_mut(e) else { continue };
+            for (v, normal) in at.iter_mut().zip(shells.normals_of(*e)) {
+                let held: f64 = directions.iter().map(|d| dot(*d, normal).powi(2)).sum();
+                // The rest of 1 − 1 is round-off.
+                let left = Some(1.0 - held).filter(|x| *x > 1e-9).unwrap_or(0.0);
+                *v = v.map(|x| x * left);
+            }
+        }
         for (elements, takes) in &self.face_supports {
             for &e in elements {
                 let Some(at) = out.get_mut(&e) else { continue };
@@ -115,13 +247,7 @@ impl Thin<'_> {
                 {
                     match takes {
                         Takes::All => *v = [0.0; 2],
-                        Takes::Along(directions) => {
-                            let held: f64 =
-                                directions.iter().map(|d| dot(*d, normal).powi(2)).sum();
-                            // The rest of 1 − 1 is round-off.
-                            let left = Some(1.0 - held).filter(|x| *x > 1e-9).unwrap_or(0.0);
-                            *v = v.map(|x| x * left);
-                        }
+                        Takes::Along(_) => {}
                         Takes::Springs(k) => {
                             // They push against the movement: at the top when it goes up, at the bottom
                             // when it goes down. That takes from a push at the other side.

@@ -51,6 +51,11 @@ use crate::surface::{norm, sub};
 
 /// The smallest size ratio of one pass.
 pub(crate) const FINEST: f64 = 0.3;
+/// The same for elements in the thin layer at the edge of a sheet, where the error does not fall until they
+/// are small.
+const FINEST_IN_LAYER: f64 = 0.1;
+/// See [`in_layer`].
+const LAYER: f64 = 10.0;
 /// The largest size ratio of one pass, and of the overall size over all passes.
 pub(crate) const COARSEST: f64 = 1.5;
 /// Growth of the size per mm of distance.
@@ -63,6 +68,9 @@ const NODE_MARGIN: f64 = 0.9;
 /// The most a mesh may grow in one pass (nodes), so that a pass made before a sharp corner
 /// is known does not spend the whole budget there.
 const MOST_GROWTH: f64 = 12.0;
+
+/// The share of the error of shells that at most is to be left when the sizes are chosen again; see [`plan`].
+const GAIN: f64 = 0.85;
 
 /// The size of an element as a mesh setting (mm) is the edge of the regular element with
 /// its volume (area) over this. Measured with Gmsh 4.13.1 on even meshes: the equivalent
@@ -161,6 +169,14 @@ fn kinds(mesh: &FeMesh) -> ([Kind; 2], usize) {
     ([first, shell], from)
 }
 
+/// What is left of the error energy in the thin layer at the edge of a sheet with elements of the size x
+/// (over the length in which the layer falls), against very large ones. On the plate held up at its edges
+/// (docs/BENCHMARKS.md, section 18) the error energy at x = 68, 33, 16, 8 and 4 is as 1, 0.63, 0.43, 0.22 and
+/// 0.06; this gives 1, 0.77, 0.50, 0.27 and 0.11.
+fn in_layer(x: f64) -> f64 {
+    (x / (x + LAYER)).powi(2)
+}
+
 /// What the sizes must respect.
 pub(crate) struct Limits<'a> {
     /// The target error (%).
@@ -210,14 +226,26 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
         return None;
     }
     let power = |k: &Kind| 1.0 / (2.0 * k.p + k.d);
+    let layer = |e: usize| est.in_edge_layer.get(&e).copied();
+    // The part of the error energy that is left at the size ratio r.
+    let left = |e: usize, r: f64| match layer(e) {
+        Some(x) => in_layer(r * x) / in_layer(x),
+        None => r.powf(2.0 * kind(e).p),
+    };
     let ratio = |c: f64, e: usize| -> f64 {
         if !counted(e) {
             1.0
         } else if e2[e] > 0.0 {
             let k = kind(e);
-            (c * k.factor / e2[e])
-                .powf(power(k))
-                .clamp(FINEST, COARSEST)
+            let r = (c * k.factor / e2[e]).powf(power(k));
+            match layer(e) {
+                // The size that leaves as much of the error as this ratio does elsewhere.
+                Some(x) if r < 1.0 => {
+                    let root = (r.powf(2.0 * k.p) * in_layer(x)).sqrt();
+                    (LAYER * root / (1.0 - root) / x).clamp(FINEST_IN_LAYER, COARSEST)
+                }
+                _ => r.clamp(FINEST, COARSEST),
+            }
         } else {
             COARSEST
         }
@@ -225,7 +253,7 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     let expected = |c: f64| -> f64 {
         (0..n)
             .filter(|&e| counted(e))
-            .map(|e| e2[e] * ratio(c, e).powf(2.0 * kind(e).p))
+            .map(|e| e2[e] * left(e, ratio(c, e)))
             .sum()
     };
     let wanted = (AIM * limits.target_percent / 100.0).powi(2) * total;
@@ -278,19 +306,34 @@ pub(crate) fn plan(mesh: &FeMesh, est: &ErrorEstimate, limits: &Limits) -> Optio
     };
     let cap = NODE_MARGIN * limits.max_nodes;
     let most = cap.min(MOST_GROWTH * present);
+    let error_after = |size: &[f64]| -> f64 {
+        let mut after = 0.0;
+        for e in (0..n).filter(|&e| counted(e)) {
+            let c = corners(mesh, e);
+            let new = c.iter().map(|&v| size[v]).sum::<f64>() / c.len() as f64;
+            after += e2[e] * left(e, new / h[e]);
+        }
+        after
+    };
     let (mut size, mut held) = sizes_at(c_target);
+    // A node takes the mean of its elements, so where fine and coarse ones are side by side some of the
+    // error stays. For shells just above the target it then looked as if no finer mesh would help.
+    let stuck = |after: f64| after > (super::NO_BETTER * super::NO_BETTER) * error;
+    let c_target = if kinds[1].elements > 0.0 && !held && stuck(error_after(&size)) {
+        let enough = wanted.max(GAIN * GAIN * error);
+        let c = bisect(low, c_target, 20, |c| error_after(&sizes_at(c).0) <= enough);
+        (size, held) = sizes_at(c);
+        c
+    } else {
+        c_target
+    };
     let mut limited_by_nodes = false;
     if nodes_at(&size) > most {
         limited_by_nodes = most >= cap;
         let c = bisect(c_target, high, 20, |c| nodes_at(&sizes_at(c).0) > most);
         (size, held) = sizes_at(c);
     }
-    let mut after = 0.0;
-    for e in (0..n).filter(|&e| counted(e)) {
-        let c = corners(mesh, e);
-        let new = c.iter().map(|&v| size[v]).sum::<f64>() / c.len() as f64;
-        after += e2[e] * (new / h[e]).powf(2.0 * kind(e).p);
-    }
+    let after = error_after(&size);
     Some(Plan {
         node_size: size,
         error_ratio: (after / error).sqrt(),

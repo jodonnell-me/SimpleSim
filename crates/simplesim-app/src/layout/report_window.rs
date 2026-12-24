@@ -97,6 +97,7 @@ impl SimpleSimApp {
         let camera = (self.results.fine_area().is_none()).then_some(self.view.camera);
         let logo = self.settings.report_logo.clone().map(PathBuf::from);
         let criterion = self.results.criterion();
+        let advanced = self.settings.mode == UiMode::Advanced;
         let (tx, rx) = channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
@@ -108,6 +109,7 @@ impl SimpleSimApp {
                 logo: logo.as_deref(),
                 criterion,
                 results_stale,
+                advanced,
             });
             let _ = tx.send(answer);
             repaint.request_repaint();

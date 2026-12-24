@@ -111,6 +111,7 @@ pub fn thinnest_wall(file_name: &str, bytes: &[u8]) -> Result<Option<f64>, MeshE
         let [(_, volume)] = volumes.as_slice() else {
             return Err(MeshError::Input("Expected exactly one solid body.".into()));
         };
+        crate::loose::without_lines(&mut s)?;
         let (lo, hi) = s.bounding_box(-1, -1)?;
         thickness::min_wall_thickness(&mut s, *volume, norm(sub(hi, lo)))
     })();

@@ -881,11 +881,32 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
    | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
 
-   With pressure outside nothing changes, as the highest stress is at the inside. The tube drawn as the middle of
-   its wall reads too high now: its load is the pressure times the area of the drawn face, which is
-   larger than the inside of the wall (by 11 % at 10). Before, that error and the missing stress nearly
-   cancelled. The owner decided on 2026-12-24 to keep the load on the drawn surface: it is easy to check by
-   hand, and the error is on the safe side.
+   With pressure outside nothing changes, as the highest stress is at the inside.
+
+   *The drawn surface and the pushed side.* The force is the pressure times the area of the **drawn** surface
+   (owner decision 2026-12-24; easy to check by hand). It is exact only where that is the side that the pressure
+   pushes on. Movement; highest stress of closed shapes against Lamé's formulas, in %, and the difference of
+   the force:
+
+   | Shape, drawn at | Pressure | Force at 10 | 5 | 10 | 20 |
+   |---|---|---|---|---|---|
+   | Tube, inside | inside | 0 | −4.2; −3.7 | −2.6; −1.4 | −1.4; −0.5 |
+   | Tube, middle | inside | +11 | +19.7; +14.6 | +8.2; +8.3 | +3.8; +4.4 |
+   | Tube, outside | inside | +22 | +43.6; +33.1 | +19.1; +18.0 | +9.0; +9.4 |
+   | Tube, inside | outside | −18 | −28.5; −32.4 | −15.5; −18.2 | −8.1; −9.7 |
+   | Tube, middle | outside | −9 | −10.7; −15.5 | −6.1; −9.1 | −3.3; −4.9 |
+   | Tube, outside | outside | 0 | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 |
+   | Ball, inside | inside | 0 | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 |
+   | Ball, middle | inside | +23 | +36.4; +20.2 | +14.2; +13.9 | +6.4; +8.3 |
+   | Ball, outside | inside | +49 | +96.4; +52.5 | +38.2; +31.5 | +17.3; +17.6 |
+   | Ball, inside | outside | −33 | −46.2; −53.1 | −26.6; −32.2 | −14.4; −17.9 |
+   | Ball, middle | outside | −17 | −16.0; −26.7 | −9.4; −16.2 | −5.2; −9.0 |
+   | Ball, outside | outside | 0 | +21.0; +5.6 | +9.6; +1.4 | +4.5; +0.3 |
+
+   So the error is on the safe side only for a pressure from inside. A note tells it wherever a pressure acts
+   on a curved sheet and the drawn surface is not the pushed side, with the difference of the force from the
+   local curvature; Simple mode has it too when the force is more than 10 % too low, which is about when the stress
+   is.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
@@ -912,8 +933,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *What it says about the limits 10 and 3.* At 10 a plain sheet or beam is within 2 %, and corners of
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
    to 34 % too much stress. A round tube
-   with pressure inside shows 1.4 % too little stress at 10, 3.7 % at 5 and 7.7 % at 3; the warning gives a number
-   below 5. The width of a long strip does not matter.
+   that is drawn at its inside shows 1.4 % too little stress at 10 under a pressure from inside, 3.7 % at 5 and
+   7.7 % at 3; drawn elsewhere the force is another one (see above). The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut
@@ -942,7 +963,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The solids are settled to 1 %, those with walls of 1 mm to 5 %. A corner gives way like some more length
    of the member: `k` times its height, the same for all lengths. From that the program works out the share
    of the movement that is missing (`thin/limits.rs`), with the softer of the two corners. For seven of
-   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`).
+   these cases it says 6.2 to 62 % where the solids have 6.1 to 58 % (`soft_corners`).
 
    *Only what one member hands to another* bends the walls. Beams that go straight on past others are one
    member: a cantilever of tube 20 × 1 moves 3.778 mm with one, five or no side arms, and has no note.
@@ -961,6 +982,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    So k goes with the square of the sine of the angle, up to 110°. The program gives a number up to 115° for
    round and square tubes, and for I sections about a right angle only.
+
+   *The moment beside the corner.* The walls get the moment at the face of the other member, and the beams already
+   bend on the way through the corner. With both taken into account six of the seven cases above are within 0.5 %, and the seventh is 62 % for 58 %.
+   It matters where the moment falls off fast. A table of square tube 40 × 3 with
+   legs of 400 mm and rails of 600 mm that carry 400 N each, spread evenly: movement of a rail in its middle, a
+   quarter of it as a solid (elements of 4 mm; 6 mm differs by 0.3) against the beams:
+
+   | | Rails stand on the walls of the legs | All hollows open to each other |
+   |---|---|---|
+   | Only the loaded rails | +2.7 % | +7.3 % |
+   | With short rails of 350 mm without a load | +1.8 % | +22 % |
+
+   The program says about 9 %, with the short rails too: a member that hands over less than 5 % of the moment at a
+   point does not count there.
 
    *Other joints* have no number. A T of tubes: the lower one 400 mm long and held at both ends, the other one,
    150 mm, on its middle and pushed at its end, along the lower one; across both. How much more the solid
@@ -1014,21 +1049,21 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | | 3 | 4 | 5 | 7 | 10 |
    |---|---|---|---|---|---|
-   | Angle | +11 | +9 | +8 | +6 | +5 |
-   | T | +37 | +27 | +26 | +17 | +12 |
+   | Angle | +11 | +8 | +7 | +6 | +5 |
+   | T | +37 | +26 | +20 | +17 | +12 |
 
    300 mm long, held at one end and pushed at the other, down; sideways:
 
    | Profile | Side/thickness | Movement |
    |---|---|---|
-   | Angle 30 × 30 | 3; 7.5 | +12, +12; +3, +3 |
+   | Angle 30 × 30 | 3; 5; 7.5 | +12, +12; +5, +5; +3, +3 |
    | T 60 × 30 | 3 | +0.1, +0.5 |
    | Channel 100 × 12, × 20, × 30, 4 mm | 3, 5, 7.5 | +1.1, +3.4; +1.1, +3.3; +1.1, +4.1 |
    | Plate 100 × 4 with a rib of 20, 40 | 5, 10 | +0.3, +0.6; +0.6, +1.0 |
    | Square tube 40 × 5 | 8 | +1.9, +1.9 |
 
    So a sheet with a fold or a joint along it gets the warning below 5 times as **wide** as thick, but never
-   stops the run. Between 5 and 10 a T pushed sideways moves up to 26 % too much without a warning; ribs that carry
+   stops the run. Between 5 and 10 a T pushed sideways moves up to 20 % too much without a warning; ribs that carry
    along their length are within 1 %, and a warning would be wrong for them. These are sheets in the middle of
    the walls; for sheets from picked faces the fold lies elsewhere, which can change the numbers.
 
@@ -1038,12 +1073,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Section | Middle | 0.5 mm | 1 mm | 2 mm | Warning |
    |---|---|---|---|---|---|
-   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.9 | (58.9) |
-   | 20 × 10 | 17.6 | 18.1 | 16.4 | 13.5 | (24.6) |
+   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.6 | (58.9) |
+   | 20 × 10 | 17.6 | 18.1 | 16.1 | 13.5 | (24.6) |
    | 25 × 10 | 13.5 | 14.9 | 13.8 | 10.5 | (none) |
-   | 30 × 10 | 10.8 | 13.2 | 12.0 | 9.1 | 15.0 |
-   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.4 | 11.0 |
-   | 40 × 5 | 28.1 | 40.1 | 38.3 | 31.0 | 44.9 |
+   | 30 × 10 | 10.8 | 13.2 | 11.8 | 9.0 | 15.0 |
+   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.2 | 11.0 |
+   | 40 × 5 | 28.1 | 40.1 | 36.9 | 30.9 | 44.9 |
 
    The stress along the beam is highest at the corners, where the twist gives none, and in a solid bar it is
    gone within a tenth of the height. So a solid bar has the warning only if it is at least 3 times as wide as

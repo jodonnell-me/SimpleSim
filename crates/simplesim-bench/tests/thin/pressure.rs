@@ -187,6 +187,120 @@ fn a_support_on_the_pressed_face() {
     each(&springs, &|u| (-3.0 - 10.0 * u).min(0.0));
 }
 
+/// Two fixtures that hold the pressed face together take all of the pressure, whatever the angle of the sheet:
+/// one along X, one along Y and Z.
+#[test]
+fn two_supports_on_the_pressed_face_count_together() {
+    if !gmsh() {
+        return;
+    }
+    let push = |second_on_face: bool| -> Vec<f64> {
+        let m = Model::new();
+        let script = "Rectangle(1) = {0,0,0, 60,60, 0};
+Rotate { {0,1,0}, {0,0,0}, -Pi/4 } { Surface{1}; }";
+        let p = m.surface("Sheet", script, 4.0);
+        let all = m.faces(p, |_| true);
+        m.pressure(all.clone(), 10.0);
+        m.hold(all.clone(), [true, false, false]);
+        let edge = m.edges(p, |x| x[0].abs() < 1e-6);
+        m.hold(if second_on_face { all } else { edge }, [false, true, true]);
+        let r = m.run();
+        let values = &shell_of(&r).values;
+        values.iter().map(|v| across(v)[0] + across(v)[2]).collect()
+    };
+    // The one along X alone takes half.
+    assert!(push(false).iter().all(|s| (s + 5.0).abs() < 1e-6));
+    assert!(push(true).iter().all(|s| s.abs() < 1e-6));
+}
+
+/// The note on a pressure on a curved sheet whose drawn surface is not the pushed side: by how much the force is
+/// off, against the areas of cylinders and spheres, and whether Simple mode has it.
+#[test]
+fn a_pressure_that_does_not_act_on_the_drawn_surface() {
+    if !gmsh() {
+        return;
+    }
+    // A tube or half a ball with a wall of 10 mm and the middle at `radius`; `drawn` and `pushed`: -1 the
+    // inside, 0 the middle, 1 the outside.
+    let told = |ball: bool, radius: f64, drawn: f64, pushed: f64| {
+        let m = Model::new();
+        let r = radius + 5.0 * drawn;
+        let script = if ball {
+            format!(
+                "Sphere(1) = {{0,0,0, {r}, 0, Pi/2, 2*Pi}};
+Delete {{ Volume{{1}}; }} Delete {{ Surface{{2}}; }}"
+            )
+        } else {
+            format!("Circle(1) = {{0,0,0, {r}}};\nExtrude {{0,0,100}} {{ Curve{{1}}; }}")
+        };
+        let p = m.surface("Part", &script, 1.0);
+        m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        let load = m.pressure(m.faces(p, |_| true), 1.0);
+        m.size(r / 4.0);
+        // Which way the normal points.
+        let first = m.run();
+        let v = &shell_of(&first).values[0];
+        let x = first.mesh.nodes[v.node];
+        let outwards = (0..3).map(|k| x[k] * v.normal[k]).sum::<f64>().signum();
+        m.sheet(p, |f| f.typed = Some(10.0));
+        m.position(
+            p,
+            match drawn * outwards {
+                0.0 => SurfacePosition::Middle,
+                s if s > 0.0 => SurfacePosition::Top,
+                _ => SurfacePosition::Bottom,
+            },
+        );
+        // Above zero it pushes from the side that the normal points to.
+        m.set_pressure(load, pushed * outwards);
+        let r = m.run();
+        let t = thin(&r);
+        for d in &t.drawn_surfaces {
+            println!("{}", d.text);
+            assert!(r.mesh.notes.contains(&d.text));
+            assert_eq!(
+                t.simple_mode_warnings().contains(&d.text.as_str()),
+                d.share < -0.1
+            );
+        }
+        assert!(t.drawn_surfaces.len() < 2);
+        t.drawn_surfaces.first().map(|d| d.share)
+    };
+    for (ball, radius) in [(false, 25.0), (false, 100.0), (true, 25.0), (true, 50.0)] {
+        for drawn in [-1.0, 0.0, 1.0] {
+            for pushed in [-1.0, 1.0] {
+                let share = told(ball, radius, drawn, pushed);
+                if drawn == pushed {
+                    assert_eq!(share, None);
+                    continue;
+                }
+                let ratio: f64 = (radius + 5.0 * drawn) / (radius + 5.0 * pushed);
+                let want = ratio.powi(if ball { 2 } else { 1 }) - 1.0;
+                println!("ball {ball}, radius {radius}, drawn {drawn}, pushed {pushed}: {share:?}");
+                assert!((share.unwrap() - want).abs() < 0.01 + 0.03 * want.abs());
+            }
+        }
+    }
+    // Not on a flat sheet, and not for a force: that does not go with the area.
+    let (m, _, on) = halves();
+    m.load(on[1].clone(), pressure(3.0));
+    assert_eq!(thin(&m.run()).drawn_surfaces, []);
+    let m = Model::new();
+    let script = "Circle(1) = {0,0,0, 25};\nExtrude {0,0,100} { Curve{1}; }";
+    let p = m.surface("Part", script, 10.0);
+    m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    let direction = ForceDirection::Normal { magnitude: 100.0 };
+    let distribution = ForceDistribution::Total;
+    m.load(
+        m.faces(p, |_| true),
+        LoadKind::Force {
+            direction,
+            distribution,
+        },
+    );
+    assert_eq!(thin(&m.run()).drawn_surfaces, []);
+}
+
 /// A square of side `a` round the origin, divided so that a node is in the middle.
 fn quarters(a: f64) -> String {
     let h = a / 2.0;

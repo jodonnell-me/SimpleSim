@@ -1281,9 +1281,19 @@ Extrude {0,500,0} { Curve{1,2,3}; }";
     // A control on the bend does what the note says, and the size of the mesh is told.
     let c = mesh(&p, &with(on(bend), 0.08));
     println!("bend of 0.08: {} {:?}", c.shells.tris.len(), c.notes);
-    assert_eq!(c.notes.len(), 1);
-    let count = c.shells.tris.len();
-    assert!(c.notes[0].contains(&format!("has {count} elements")));
+    if cfg!(windows) {
+        // 6 250 elements along the bend are more than Gmsh can do on Windows, see `MOST_ALONG`.
+        assert!(c.notes.iter().any(|n| n.contains(LONG_AND_THIN_NOTE)));
+    } else {
+        assert_eq!(c.notes.len(), 1);
+        let count = c.shells.tris.len();
+        assert!(c.notes[0].contains(&format!("has {count} elements")));
+    }
+    // A size that both can do.
+    let c = mesh(&p, &with(on(bend), 0.13));
+    println!("bend of 0.13: {} {:?}", c.shells.tris.len(), c.notes);
+    assert!(!c.notes.iter().any(|n| n.contains(LONG_AND_THIN_NOTE)));
+    assert!(!c.notes.contains(&COARSE_BENDS_NOTE.to_string()));
 }
 
 #[test]

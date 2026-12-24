@@ -387,26 +387,39 @@ fn entries_of(graph: &NodeGraph, n_free: &[usize]) -> usize {
 
 /// Memory of one entry of K while it is made and its factor is looked at: its row twice and its value.
 const BYTES_PER_ENTRY: usize = 24;
-/// What must stay free for everything else (bytes), and for the work of each thread of the matrix library,
-/// which takes about twice the largest cache of the processor without asking whether it is there.
+/// What must stay free for everything else (bytes).
 const SPARE: usize = 200 << 20;
-const PER_THREAD: usize = 64 << 20;
+/// What each thread of the matrix library asks for at least (bytes): twice the largest cache of the
+/// processor, without looking whether it is there. It uses little of it.
+const PER_THREAD: usize = 128 << 20;
 
 /// Refuses a model for which the computer cannot give this much more memory. A failed request in the
 /// middle of the work would end the whole program, and Linux grants every request and ends the program
 /// when it uses the memory; so this asks beforehand.
 fn room_for(bytes: usize) -> Result<(), SolveError> {
+    let bytes = bytes.saturating_add(SPARE);
     let threads = faer::get_global_parallelism().degree();
-    let bytes = bytes.saturating_add(SPARE + threads * PER_THREAD);
+    let work = threads.saturating_mul((2 * largest_cache().unwrap_or(0)).max(PER_THREAD));
     let mut probe: Vec<u8> = Vec::new();
     probe
-        .try_reserve_exact(bytes)
+        .try_reserve_exact(bytes.saturating_add(work))
         .map_err(|_| SolveError::TooBig)?;
     drop(probe);
     match free_memory() {
         Some(free) if free < bytes => Err(SolveError::TooBig),
         _ => Ok(()),
     }
+}
+
+/// The largest cache of the processor (bytes), if Linux tells it.
+fn largest_cache() -> Option<usize> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = "/sys/devices/system/cpu/cpu0/cache/index3/size";
+    let text = std::fs::read_to_string(path).ok()?;
+    let kib: usize = text.trim().strip_suffix('K')?.parse().ok()?;
+    kib.checked_mul(1024)
 }
 
 /// The memory that Linux can still give (bytes); `None` elsewhere, where a request that cannot be met fails.

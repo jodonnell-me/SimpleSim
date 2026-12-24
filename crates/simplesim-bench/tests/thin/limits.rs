@@ -1052,7 +1052,7 @@ fn the_limits() {
     assert!(why.contains("only 2.9 times as long as it is thick") && why.contains("as a solid"));
     plate(30.1, 20.0, 10.0).run();
 
-    // A tube by its diameter: 60 mm in the middle of the wall. What pressure inside does is told below 5.
+    // A tube by its diameter: 60 mm in the middle of the wall.
     let tube = |wall: f64, position: SurfacePosition| {
         let m = Model::new();
         let p = m.surface(
@@ -1071,7 +1071,8 @@ fn the_limits() {
     assert!(one.contains("only 7.5 times as wide") && !one.contains("pressure"));
     let one = tube(15.0, SurfacePosition::Middle);
     assert!(one.contains("only 4 times as wide"), "{one}");
-    assert!(one.contains("pressure inside") && one.contains("10 % higher"));
+    // Without a pressure there is no word on one; with one, see `pressure`.
+    assert!(!one.contains("pressure"));
     // Drawn as a side of the wall it is the diameter of the middle too: 72 or 48 mm.
     let sides = [SurfacePosition::Top, SurfacePosition::Bottom].map(|p| tube(12.0, p));
     let has = |what: &str| sides.iter().any(|s| s.contains(what));
@@ -1141,7 +1142,7 @@ BooleanFragments{ Surface{1:3}; Delete; }{}",
     println!("{warned:?}");
     assert_eq!(warned.len(), 1);
     assert!(warned[0].starts_with(
-        "Frame 'Frame', beam 3: only 5.5 times as long as the cross-section is high (110 mm against 20 mm)."
+        "'Frame', beam 3: only 5.5 times as long as the cross-section is high (110 mm against 20 mm)."
     ));
     let why = frame(50.0, 300.0).refused();
     println!("{why}");
@@ -1250,11 +1251,29 @@ fn one_sentence_for_many_sheets_or_beams() {
     let (warned, _) = limits_of(&m.run());
     println!("{warned:?}");
     assert_eq!(warned.len(), 1);
-    assert!(warned[0].starts_with("Frame 'Star': 5 members are less than 10 times"));
+    assert!(warned[0].starts_with("'Star', beams 1, 2, 3, 4, 5: only 5 times as long"));
 }
 
-/// A long profile with short thick sides has a warning although it is long: against solids it moves 12 % (an
-/// angle) and 39 % (a T) too much when one side is pushed (docs/BENCHMARKS.md, section 19). A small lip, a
+/// The table of the pictures: two short rails without a load. One sentence on their length, and none on the
+/// rounding of their twist. Nor do they count for the corners: a solid of the table without them moves 2.7 % more
+/// than the beams with the rails standing on the legs and 7.3 % with the hollows open to each other, the
+/// softer of the two (`limits_solids::table_a_table`).
+#[test]
+fn a_table_of_tubes() {
+    let (m, _) = super::limits_solids::table_frame();
+    let r = m.run();
+    let (warned, _) = limits_of(&r);
+    println!("{:?}", r.mesh.notes);
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with("'Beams 1', beams 6, 8: only 8.7 times as long"));
+    assert!(thin(&r).warnings.is_empty());
+    let soft = &thin(&r).soft_corners[0];
+    assert!((soft.share - 0.073).abs() < 0.03, "{soft:?}");
+    assert!(soft.without_number.is_empty() && !soft.in_simple_mode());
+}
+
+/// A long profile with short thick sides has a warning although it is long: against solids it moves 11 % (an
+/// angle) and 37 % (a T) too much when one side is pushed (docs/BENCHMARKS.md, section 19). A small lip, a
 /// flat narrow strip and a stiffening rib have none.
 #[test]
 fn a_long_profile_with_short_sides() {

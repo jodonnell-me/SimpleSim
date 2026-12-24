@@ -871,9 +871,12 @@ pub(crate) fn solve<'a>(
             system.add_nodal(&sys, &merged(&v), &mut out);
             Ok(out)
         };
-        // Prescribed movements are in `rhs` as the forces they need.
+        // Prescribed movements are in `rhs` as the forces they need. `needed` works the openings of the
+        // joints out from the movements, prescribed ones too, so their equations hold by themselves, and what
+        // they have in `rhs` belongs to the nodes.
         let known = system.displacements(&sys, &vec![0.0; x.len()]);
-        let mut wanted = rhs.clone();
+        let whole_rhs = system.without_openings(&rhs);
+        let mut wanted = whole_rhs.clone();
         if known.iter().any(|v| *v != 0.0) {
             let theirs = needed(&to_nodes(&known), &[])?;
             wanted.iter_mut().zip(&theirs).for_each(|(w, t)| *w += t);
@@ -887,7 +890,7 @@ pub(crate) fn solve<'a>(
         let mut d = vec![0.0; x.len()];
         let mut d_places = vec![0.0; u_places.len()];
         let mut rest = rest_of(&u_places, &d_places)?;
-        let whole = size(&rhs);
+        let whole = size(&whole_rhs);
         let mut left = size(&rest);
         for _ in 0..REFINE {
             if left <= ENOUGH * whole || !left.is_finite() {
@@ -1333,8 +1336,16 @@ pub(crate) fn solve<'a>(
         support_own,
         checks,
     };
-    let thin = (!thin.is_empty())
-        .then(|| thin::report(project, study, &thin, &sheets, &limits, &u, &mut fields));
+    let thin = (!thin.is_empty()).then(|| {
+        // What the joints along beams need at the nodes.
+        let mut along = vec![0.0; u.len()];
+        let ties = sheet_joints.iter().map(|j| &j.tie);
+        for tie in ties.filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
+            tie.forces(&thin, &u, &thin.below, &mut along);
+        }
+        let solved = [u.as_slice(), along.as_slice()];
+        thin::report(project, study, &thin, &sheets, &limits, solved, &mut fields)
+    });
     Ok(Solved {
         fields,
         joints,

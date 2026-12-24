@@ -692,6 +692,23 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    that is partly beside a free edge, down to −11 % (a note tells the share on the sheet); **draft
    elements**, tube Ø 40 on 2 mm −7 to −14 %, tube Ø 20 −5 to −8 %, with a note.
 
+   *Forces along a beam that lies along a joint* (`joints::the_forces_along_a_stiffener`). The joint acts on the nodes of
+   the beam, so between two nodes the pull and shear stay and the bending moment is a straight line, and at each node they go
+   in a step. The results have the values on both sides. The steps add up to the force of the joint (1e-6), and at a free
+   end the forces are zero. The plate with the flat bar above (600 long, 100 N at its end), against the theory of
+   composite sections, in % of the highest value:
+
+   | The bar drawn as | Length of its elements | At a node, each side: pull, moment | In the middle of an element: pull, moment |
+   |---|---|---|---|
+   | 1 beam | 50 mm | 4.8, 9.6 | 0.7, 1.0 |
+   | 2 beams | 25 mm | 2.5, 4.8 | 0.7, 1.0 |
+   | 4 beams | 12.5 mm | 1.3, 2.7 | 0.7, 1.0 |
+
+   So a graph has teeth, half a step high to each side, and the theory runs through the middle of the elements. The error at
+   the nodes halves with the length of the elements of the beam. A drawn beam always has up to 12 of them, whatever
+   the mesh settings are: only more beams in one line make them shorter. The highest pull (at the fixture) reads 2 242 N for
+   2 317 N with one beam and 2 275 N with two and four: near the fixture the joint itself is less exact.
+
    *Memory.* No condition of a joint joins more than about 150 nodes, with elements on one side 15 to 20
    times as fine as on the other (edges, faces, a beam, a solid) and with bar Ø 80 on elements of 2.5 mm:
    where one side is much finer, the hats are divided. A joint with a condition of more than 1000 nodes
@@ -784,8 +801,24 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Very tight bends (R 5, 4 thick) | 6 | 0.60, at an error of 0.12 % |
    | | 3 | 1.4 to 2.6 |
    | Ratio of radius to thickness 2500 | 6; 3 | 0.80; 0.78 |
-   | Hole in a pulled plate | 3 | 0.78 |
+   | Hole in a pulled plate | 3 | 0.75 to 0.82 |
+   | Plate 100 × 100, 2 thick, pressure, edges held up; clamped (meshes that become finer towards the edges) | 3 | 0.64 (says 4.58 %, true 7.19 %); 0.68 to 0.72 |
+   | Rectangle 100 × 40, 2 thick, the same, held up | 3 | 0.55 (says 4.41 %, true 7.98 %) to 0.77 |
+   | Triangle, side 100, 0.5 to 10 thick, the same, held up; clamped | 3 | 0.60 to 0.86; 0.74 to 0.77 |
+   | Round plate R 50, 1 and 5 thick, the same, held up: the straight sides of the elements cut off a part of the plate, which no estimate from stresses sees | 3 | 0.32 to 0.34 (says 3.50 %, true 10.27 %) |
+   | Tubes R 60, 0.15 thick, pushed sideways; R 30, 0.5 thick, pressure | 3 | 0.43 to 0.78, automatic 0.94; 0.65 to 0.90 |
+   | Tube R 60, 0.15 thick, first size 20 mm | 6 | 0.57 (says 30.6 %, true 54.1 %) |
+   | Fold of 135°, 0.5 thick, ν 0.45, pressure: even meshes of 12 and 6 mm; adaptive from 25 mm | 6 | 0.78 and 0.84; 0.76 (says 6.38 %, true 8.42 %) |
    | Clamped plate, 5 thick; a load on a spot of 2 × 2 mm; near joints | 6 | 1.4 to 1.9; up to 6; up to 2 |
+
+   *Draft elements (three nodes).* The estimate is too low also where nothing at the edge can turn (clamped
+   plates) and without any bending (the pulled hole), so the factors of the layer at edges are not the cause. Patch
+   recovery itself sees too little of the error of these elements in uneven meshes: the even meshes of the tables above are
+   in the band. No factor would be right for all, so the number stays, and the text beside it says that the
+   real error can be 2 times as large or more. **Adaptive meshing refuses draft elements for shells.**
+
+   *The fold of 135°.* No single cause was found: the layer at edges, the ν of 0.45 and the coarse mesh all play a part.
+   The estimate there is up to 1.32 times too low.
 
    Too low matters most in the first line. The automatic mesh is fine enough at such edges (section 19).
    For a size typed by the user there is the note of section 19, and adaptive meshing looks again (below).
@@ -795,18 +828,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    and shells in one study have the energies that they have alone (1e-6).
 
    *Adaptive meshing*, from a first mesh that is too coarse, up to 5 passes. The true error falls in
-   every pass and ends below the target. Time: test build, one cloud machine, all passes up to this one.
+   every pass and ends below the target. Time: test build, one cloud machine, all passes up to this one. The rows
+   with three nodes (*) were measured before draft elements were refused here. The tests run these models once each
+   now, without adaptive meshing, at the first size and at half of it, with the same band for the ratio.
 
    | Case | Nodes per element, target | Pass: nodes, true error, estimate, ratio, time |
    |---|---|---|
    | Flat ring r 3–60, first size 12 mm, spinning | 6, 0.3 % | 1: 1 304, 0.86, 0.90 %, 1.04, 0.5 s · 2: 3 062, 0.22, 0.23 %, 1.01, 1.3 s |
-   |  | 3, 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 635, 4.81, 4.73 %, 0.99, 2.6 s |
+   |  | 3 (*), 5 % | 1: 338, 17.16, 15.99 %, 0.93, 0.2 s · 2: 3 635, 4.81, 4.73 %, 0.99, 2.6 s |
    | The same under pressure | 6, 0.3 % | 1: 1 304, 0.68, 0.71 %, 1.04, 0.4 s · 2: 2 688, 0.21, 0.22 %, 1.02, 1.5 s |
-   |  | 3, 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 1 720, 4.06, 4.04 %, 0.99, 1.0 s |
+   |  | 3 (*), 5 % | 1: 338, 13.29, 12.86 %, 0.97, 0.1 s · 2: 1 720, 4.06, 4.04 %, 0.99, 1.0 s |
    | The same with both | 6, 0.3 % | 1: 1 304, 0.66, 0.69 %, 1.04, 0.4 s · 2: 2 665, 0.21, 0.22 %, 1.02, 1.4 s |
-   |  | 3, 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 1 713, 4.06, 4.04 %, 0.99, 0.8 s |
+   |  | 3 (*), 5 % | 1: 338, 13.25, 12.82 %, 0.97, 0.1 s · 2: 1 713, 4.06, 4.04 %, 0.99, 0.8 s |
    | Tube with a fixed edge, first size 15 mm | 6, 1 % | 1: 400, 12.09, 10.51 %, 0.87, 0.1 s · 2: 4 095, 2.08, 2.15 %, 1.03, 1.0 s · 3: 3 744, 0.86, 0.80 %, 0.93, 3.5 s |
-   |  | 3, 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.7 s · 3: 2 497, 4.56, 4.51 %, 0.99, 2.0 s |
+   |  | 3 (*), 5 % | 1: 111, 30.87, 26.17 %, 0.84, 0.0 s · 2: 1 061, 12.59, 11.40 %, 0.90, 0.7 s · 3: 2 497, 4.56, 4.51 %, 0.99, 2.0 s |
 
    The even mesh of 2.5 mm above gives the tube 0.77 % with 9 796 nodes; three passes give 0.86 %
    with 3 744.
@@ -825,7 +860,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    so their size is chosen by the measured fall there and not by the size rule. In the last case the first estimate is half of the
    truth. **Where a curved sheet has elements larger than √(R t) at a held or pushed edge, there is always a second
    pass, and its energy shows what the first estimate missed**: for loads ‖e₁‖² = U₂ − U₁ + ‖e₂‖². If that is more than 1.25
-   times the first estimate, the second one is raised as much. A run that stops one step above the target chooses its sizes again
+   times the first estimate, the second one is raised as much. With one pass, or without room for a finer mesh in the
+   node limit, there is no such look. Then the run never says that the target is reached, but that it stopped at the
+   limit and that the estimate is not certain. A run that stops one step above the target chooses its sizes again
    (it used to say that no area was left that a finer mesh would improve).
 
    *Cost of the estimate:* 3.4 s of a run of about 40 s with 41 599 elements of six nodes (83 779 nodes).
@@ -1120,7 +1157,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    elements of 1.5 mm there (11 835 against 57 556 nodes). Free-form edges on a face are not covered.
    The bands of a part have at most about 20 000 elements; with more all get larger.
 
-   A typed element size, a smallest size and a mesh control on the face win. Then a note says so when the elements at
+   A typed element size and a smallest size win, and so does a mesh control that is finer than the overall size: one on the
+   face, and a sphere or a box inside it. Then a note says so when the elements at
    such an edge are larger than √(R t), and gives half of that as the size to use. It looks at the bend along the
    edge: beside the straight edge of a half tube the sheet bends over a longer way.
 

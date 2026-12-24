@@ -1293,7 +1293,6 @@ Extrude {0,500,0} { Curve{1,2,3}; }";
     let c = mesh(&p, &with(on(bend), 0.13));
     println!("bend of 0.13: {} {:?}", c.shells.tris.len(), c.notes);
     assert!(!c.notes.iter().any(|n| n.contains(LONG_AND_THIN_NOTE)));
-    assert!(!c.notes.contains(&COARSE_BENDS_NOTE.to_string()));
 }
 
 #[test]

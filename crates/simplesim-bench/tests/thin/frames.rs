@@ -120,7 +120,7 @@ fn a_beam_on_two_supports() {
     m.force(beams(f, &[1]), [0.0, 0.0, -q * l]);
     // It can still turn about itself.
     let why = m.refused();
-    assert!(why.contains("The frame 'Beam' can turn about Y"), "{why}");
+    assert!(why.contains("The beams 'Beam' can turn about Y"), "{why}");
 
     // A hinge passes on the twist: with a stiff piece behind it the beam stays put.
     let m = Model::new();
@@ -172,7 +172,7 @@ fn a_beam_on_two_supports() {
     m.fix(points(f, &[3]), FixtureKind::Fixed);
     m.force(beams(f, &[1]), [0.0, 0.0, -q * l]);
     let why = m.refused();
-    assert!(why.contains("Frame 'Beam' can move freely"), "{why}");
+    assert!(why.contains("Beams 'Beam' can move freely"), "{why}");
 }
 
 /// A truss: three points, two rods up to the top one. Statics: with the rods at 60° from the
@@ -245,7 +245,7 @@ fn a_truss_with_hinges() {
     m.force(points(f, &[3, 4]), [0.0, 0.0, -p]);
     let why = m.refused();
     assert!(
-        why.contains("Frame 'Square' can move freely at points 3 and 4"),
+        why.contains("Beams 'Square' can move freely at points 3 and 4"),
         "{why}"
     );
     // With a diagonal it stands.

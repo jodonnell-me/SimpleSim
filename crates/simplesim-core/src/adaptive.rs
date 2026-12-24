@@ -315,7 +315,8 @@ pub struct AdaptivePass {
 /// Why the passes stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdaptiveStop {
-    /// The overall error is at or below the target.
+    /// The overall error is at or below the target. With any other reason it can be so too, but is not
+    /// certain: [`AdaptiveOutcome::meets_target_uncertainly`].
     TargetReached,
     /// The largest number of passes was run.
     PassLimit,
@@ -526,6 +527,12 @@ fn position_text(p: Point, units: DisplayUnits) -> String {
     )
 }
 
+/// Why adaptive meshing and draft elements for shells do not go together: the error estimate of those
+/// elements can be too low by a factor of nearly 2 (docs/BENCHMARKS.md, section 18), so "Target reached"
+/// would not be true.
+pub const NO_DRAFT_SHELLS: &str = "Adaptive meshing needs high-quality shell elements. Turn adaptive \
+     meshing off first to use draft elements.";
+
 /// What the user is told about the beams of an adaptive study.
 pub const BEAMS_LEFT_OUT: &str = "The estimated error is that of the solids and shells only. The error \
      of the beams is not known, and their elements stay as they are.";
@@ -566,6 +573,14 @@ impl AdaptiveOutcome {
         self.stop == AdaptiveStop::TargetReached
     }
 
+    /// True when the estimate is within the target, but the target does not count as reached: the
+    /// first mesh of a curved sheet could hide an error ([`crate::thin_results::ThinResults::coarse_edges`]),
+    /// and there was no second one to show it.
+    pub fn meets_target_uncertainly(&self) -> bool {
+        !self.reached_target()
+            && (self.last()).is_some_and(|p| p.error_percent <= self.settings.target_percent)
+    }
+
     /// True when a sharp corner makes the maximum stress of the results unreliable: one
     /// was found, and the highest stress is in its area.
     pub fn maximum_is_unreliable(&self) -> bool {
@@ -591,8 +606,21 @@ impl AdaptiveOutcome {
             || "?".to_string(),
             |p| beside_text(p.error_percent, self.settings.target_percent),
         );
-        let missed =
-            format!("The estimated overall error is {above} %, above the target of {target} %.");
+        let missed = if self.meets_target_uncertainly() {
+            let help = match self.stop {
+                AdaptiveStop::PassLimit => " Allow at least 2 passes.",
+                AdaptiveStop::NodeLimit => " Raise the node limit.",
+                _ => "",
+            };
+            format!(
+                "The estimated overall error is {above} %, within the target of {target} %, but that is \
+                 not certain, and the real error can be much larger: where a curved sheet is held, \
+                 pushed or meets another one the elements are large, and only a second, finer mesh \
+                 shows the error that they hide.{help}"
+            )
+        } else {
+            format!("The estimated overall error is {above} %, above the target of {target} %.")
+        };
         match &self.stop {
             AdaptiveStop::TargetReached => format!(
                 "Target reached after {passes}: the estimated overall error is {error} % \
@@ -730,6 +758,43 @@ mod tests {
             held_by_min_size: None,
             beams_left_out: 0,
         }
+    }
+
+    #[test]
+    fn an_uncertain_estimate_within_the_target_does_not_read_as_reached_or_missed() {
+        let mut o = outcome(AdaptiveStop::PassLimit);
+        o.passes = vec![pass(1, 30.6)];
+        assert!(!o.meets_target_uncertainly());
+        o.settings.target_percent = 31.0;
+        for (stop, start, end) in [
+            (
+                AdaptiveStop::PassLimit,
+                "Stopped at the limit of 1 pass.",
+                "Allow at least 2 passes.",
+            ),
+            (
+                AdaptiveStop::NodeLimit,
+                "Stopped after 1 pass at the limit of",
+                "Raise the node limit.",
+            ),
+            (
+                AdaptiveStop::PassFailed {
+                    pass: 2,
+                    why: "x".into(),
+                },
+                "Pass 2 did not finish",
+                "that they hide.",
+            ),
+        ] {
+            o.stop = stop;
+            assert!(o.meets_target_uncertainly() && !o.reached_target());
+            let text = o.stop_text(DisplayUnits::default());
+            assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+            assert!(text.contains("within the target of 31 %, but that is not certain"));
+            assert!(!text.contains("above the target"));
+        }
+        o.stop = AdaptiveStop::TargetReached;
+        assert!(!o.meets_target_uncertainly());
     }
 
     #[test]

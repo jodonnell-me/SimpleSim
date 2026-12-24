@@ -11,7 +11,8 @@
 //! edge of another one stands, like a ring round a tube, along that edge.
 //!
 //! Only the automatic size does this: one that the user typed holds everywhere, and the smallest size and
-//! a control on the face win too. The solver has a note for elements that are too large there.
+//! a control win too: one on the face, and a sphere or a box inside it. (Elsewhere a control only makes a
+//! mesh finer, and one that is not finer than the overall size does nothing, here too.) The solver has a note for elements that are too large there.
 
 use std::collections::BTreeSet;
 
@@ -67,7 +68,7 @@ pub(crate) fn add_bands(
         return Ok((Vec::new(), f64::INFINITY));
     }
     let has_control = |id: FaceId| {
-        settings.controls.iter().any(|c| {
+        settings.controls.iter().filter(|c| c.size < size).any(|c| {
             matches!(&c.region, MeshRegion::Target { target: Target::Faces { faces, .. } }
                 if faces.contains(&id))
         })
@@ -183,6 +184,7 @@ pub(crate) fn add_bands(
     while count(by) > MOST_ELEMENTS {
         by *= 1.1;
     }
+    let inside = regions(s, settings, size)?;
     let mut fields = Vec::new();
     let mut smallest = f64::INFINITY;
     for b in &bands {
@@ -191,9 +193,48 @@ pub(crate) fn add_bands(
             continue;
         }
         smallest = smallest.min(h);
-        fields.push(field(s, b, h, size)?);
+        let mut of = field(s, b, h, size)?;
+        if !inside.is_empty() {
+            // The larger one is the band outside the regions, and at least the control's size in them.
+            let most = s.field_add("Max")?;
+            let list: Vec<f64> = inside.iter().copied().chain([of]).collect();
+            s.field_set_numbers(most, "FieldsList", &list)?;
+            of = f64::from(most);
+        }
+        fields.push(of);
     }
     Ok((fields, smallest))
+}
+
+/// For each sphere and box of the mesh controls a field with the control's size inside and nothing outside.
+fn regions(s: &mut Session, settings: &MeshSettings, size: f64) -> Result<Vec<f64>, MeshError> {
+    let mut out = Vec::new();
+    for c in settings.controls.iter().filter(|c| c.size < size) {
+        let numbers = match &c.region {
+            MeshRegion::Sphere { centre, radius } => vec![
+                ("Radius", *radius),
+                ("XCenter", centre.x),
+                ("YCenter", centre.y),
+                ("ZCenter", centre.z),
+            ],
+            MeshRegion::Box { min, max } => vec![
+                ("XMin", min.x),
+                ("XMax", max.x),
+                ("YMin", min.y),
+                ("YMax", max.y),
+                ("ZMin", min.z),
+                ("ZMax", max.z),
+            ],
+            MeshRegion::Target { .. } => continue,
+        };
+        let kind = if numbers.len() == 4 { "Ball" } else { "Box" };
+        let f = s.field_add(kind)?;
+        for (name, value) in numbers.into_iter().chain([("VIn", c.size), ("VOut", 0.0)]) {
+            s.field_set_number(f, name, value)?;
+        }
+        out.push(f64::from(f));
+    }
+    Ok(out)
 }
 
 /// √(R t) at the place of an edge where that is least, from how much the normals turn along it; `None`

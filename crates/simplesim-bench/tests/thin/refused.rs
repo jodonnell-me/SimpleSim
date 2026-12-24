@@ -435,7 +435,7 @@ fn a_moment_on_a_hinge() {
     let load = m.load(points(f, &[3]), torque(100.0, [0.0; 3], [0.0, 1.0, 0.0]));
     says(
         &m,
-        "Point 3 of frame 'Truss' can turn freely under the moment on it",
+        "Point 3 of beams 'Truss' can turn freely under the moment on it",
     );
     // Without the moment the same truss stands.
     m.ok(Command::Delete { id: load.0 });

@@ -125,6 +125,7 @@ pub(crate) fn error_estimate(
         .map(|(e, x)| (n + e, x))
         .collect();
     out.beams_left_out = mesh.beams.elements.len();
+    out.draft_shells = !mesh.shells.tris.is_empty() && mesh.shells.tri_mid.is_empty();
     Ok(out)
 }
 

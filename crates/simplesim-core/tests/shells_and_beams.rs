@@ -922,6 +922,44 @@ fn shells_have_their_own_draft_setting() {
         adaptive: Some(AdaptiveSettings::default()),
     });
     assert!(!w.p().mesh_cells[0].settings.draft_shells);
+
+    // Draft elements for shells and adaptive meshing do not go together, whichever comes first.
+    let on = w.p().mesh_cells[0].settings.clone();
+    let both = MeshSettings {
+        draft_shells: true,
+        ..on.clone()
+    };
+    let before = w.p().clone();
+    for off_first in [false, true] {
+        if off_first {
+            w.ok(Command::SetAdaptiveMeshing {
+                study: w.study,
+                adaptive: None,
+            });
+        }
+        let now = w.p().clone();
+        let set = Command::SetMeshSettings {
+            study: w.study,
+            settings: both.clone(),
+        };
+        let e = w.s.apply(set).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "Adaptive meshing needs high-quality shell elements. Turn adaptive meshing off first to use \
+             draft elements."
+        );
+        assert_eq!(*w.p(), now);
+    }
+    assert_ne!(*w.p(), before);
+    // Without it they are allowed again.
+    w.ok(Command::SetMeshSettings {
+        study: w.study,
+        settings: MeshSettings {
+            adaptive: None,
+            ..both
+        },
+    });
+    assert!(w.p().mesh_cells[0].settings.draft_shells);
 }
 
 // ---------------------------------------------------------------- loads and fixtures

@@ -1,18 +1,21 @@
 //! The `SIMPLESIM_THIN` screenshot hook (0.9.6): `SIMPLESIM_THIN=<screen> simplesim
 //! --screenshot out.bmp` builds a small model with Gmsh and draws one of the shell and beam
 //! screens with the same code as the window. Screens: shell-editor, shell, import, tree,
-//! beams, section, load, mesh, menu; add `-dark` for the dark look (`SIMPLESIM_THIN=beams-dark`).
+//! beams, section, load, mesh, menu, design; add `-dark` for the dark look (`SIMPLESIM_THIN=beams-dark`).
 //! Beams and load are drawn in Advanced mode, the others in Simple mode.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use simplesim_core::cross_section::SectionShape;
+use simplesim_core::cross_section::{SectionShape, SectionSize};
+use simplesim_core::design::{DesignParameter, DesignValues};
+use simplesim_core::run::RunControl;
 use simplesim_core::{
-    BeamId, BeamPointId, Command, CrossSectionId, FaceId, FixtureKind, ForceDirection,
-    ForceDistribution, LoadKind, PartId, Target, Vec3,
+    BeamId, BeamPointId, Command, CrossSectionId, DesignStudyId, FaceId, FixtureKind,
+    ForceDirection, ForceDistribution, LoadKind, PartId, Target, Vec3,
 };
 use simplesim_mesh::{Solid, build_step, import_cad};
+use simplesim_solver::design_run::{DesignEvent, run_design};
 
 use crate::app::SimpleSimApp;
 use crate::editors::{self, Editor};
@@ -264,7 +267,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         other => {
             return Err(format!(
                 "'{other}' is not understood. Use shell-editor, shell, import, beams, section, \
-                 load, mesh, menu or tree (-dark)."
+                 load, mesh, menu, tree or design (-dark)."
             ));
         }
     }
@@ -289,6 +292,80 @@ fn measured(app: &mut SimpleSimApp) -> Result<(), String> {
     }
 }
 
+/// The Design study window of a table of beams whose wall thickness is varied, run for
+/// real.
+fn design_study(app: &mut SimpleSimApp) -> Result<(), String> {
+    app.settings.mode = UiMode::Advanced;
+    let section = table(app)?;
+    steel(app)?;
+    supports_and_load(app)?;
+    let study = app.doc.active_study().map(|s| s.id).ok_or("no study")?;
+    let id = apply(
+        app,
+        Command::AddDesignStudy {
+            name: "Tube wall".into(),
+            study,
+            parameter: DesignParameter::CrossSection {
+                cross_section: section,
+                size: SectionSize::Wall,
+            },
+            values: DesignValues::List {
+                values: vec![1.5, 2.0, 3.0, 4.0],
+            },
+        },
+    )?;
+    let id = DesignStudyId(id[0]);
+    let project = app.doc.project().clone();
+    let mut rows = Vec::new();
+    run_design(
+        &project,
+        id,
+        &simplesim_mesh::joints_for_row,
+        crate::run::solve_study,
+        &RunControl::new(),
+        |event| {
+            if let DesignEvent::Row { index, row, .. } = event {
+                rows.push((index, row));
+            }
+        },
+    )?;
+    for (index, row) in rows {
+        apply(app, Command::RecordDesignRow { id, index, row })?;
+    }
+    app.design.selected = Some(id);
+    app.design.open = true;
+    Ok(())
+}
+
+/// The picture of the Design study window, which needs no 3D view.
+fn design_picture(app: &mut SimpleSimApp, out: &Path, dark: bool) -> Result<(), String> {
+    let (device, queue) = screenshot::headless_device()?;
+    let mut image = screenshot::Image {
+        width: WIDTH,
+        height: HEIGHT,
+        rgba: vec![255; (WIDTH * HEIGHT * 4) as usize],
+    };
+    screenshot::draw_overlay(&mut image, &device, &queue, |ui, screen| {
+        ui.ctx().set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        layout::square_corners(ui.ctx());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(screen), |ui| {
+            egui::Frame::NONE
+                .fill(ui.visuals().panel_fill)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_min_size(screen.size() - egui::vec2(24.0, 24.0));
+                    crate::design::window::contents(app, ui);
+                });
+        });
+    })?;
+    std::fs::write(out, screenshot::bmp_bytes(&image))
+        .map_err(|e| format!("Could not write '{}': {e}", out.display()))
+}
+
 /// Makes the picture and writes it to `out`.
 pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     let text = text.trim();
@@ -302,6 +379,10 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
     app.settings.smooth_view_changes = false;
     // No study manager in these pictures: the work tree may use the height.
     app.settings.study_height = 0.0;
+    if screen == "design" {
+        design_study(&mut app)?;
+        return design_picture(&mut app, out, dark);
+    }
     arrange(&mut app, screen)?;
     crate::joint_search::finish(&mut app);
     // What the window's frame does before it draws.

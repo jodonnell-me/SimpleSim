@@ -30,6 +30,6 @@ Right-click a part and choose **Replace with a newer STEP file…**. SimpleSim m
 
 ## What is refused
 
-With several parts or a connector, SimpleSim refuses a **2D study**, **split lines** and a **design study**, with a message. All three work with one part.
+With several parts or a connector, SimpleSim refuses a **2D study** and **split lines**, with a message. Both work with one part. A **design study** works with any 3D study.
 
 A part that nothing holds stops the run. Add a [joint](joints), a [connector](connectors) or a fixture.

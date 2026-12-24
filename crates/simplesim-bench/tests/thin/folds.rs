@@ -270,23 +270,50 @@ fn legs_end_where_the_middles_meet() {
     }
 }
 
-/// The part of the table for one way of holding the foot.
-fn rows(held: Held) {
+/// The joint of a foot goes on to the outside of the upright.
+#[test]
+fn a_foot_on_a_block() {
     if !gmsh() {
         return;
     }
-    let side = [100.0, 0.0];
+    for kind in [JointKind::Bonded, JointKind::Sliding] {
+        let a = Angle::new(40.0, 3.0, Held::Block(kind, E));
+        for got in off(&format!("{kind:?}"), &a, 1.5, &[5.0], [100.0, 0.0]) {
+            for x in got {
+                assert!(x.abs() < 5.0, "{got:?}");
+                assert!((x - got[0]).abs() < 1.0, "{got:?}");
+            }
+        }
+    }
+}
+
+/// A force across the upright.
+const ACROSS: [f64; 2] = [100.0, 0.0];
+
+/// The part of the table for one way of holding the foot: lengths.
+fn lengths(held: Held) {
+    if !gmsh() {
+        return;
+    }
     for upright in [20.0, 40.0, 80.0] {
         let a = Angle::new(upright, 3.0, held);
-        let sizes = [10.0, 5.0, 2.5];
-        off(&format!("{held:?} h {upright} t 3"), &a, 1.5, &sizes, side);
+        let what = format!("{held:?} h {upright} t 3");
+        off(&what, &a, 1.5, &[10.0, 5.0, 2.5], ACROSS);
     }
-    for (t, solid) in [
+}
+
+/// The same: thicknesses.
+fn thicknesses(held: Held) {
+    if !gmsh() {
+        return;
+    }
+    let all = [
         ([1.0; 2], 0.7),
         ([6.0; 2], 2.5),
         ([3.0, 5.0], 1.5),
         ([5.0, 3.0], 1.5),
-    ] {
+    ];
+    for (t, solid) in all {
         if t[0] < 2.0 && matches!(held, Held::Block(..)) {
             continue; // The solid needs too many elements.
         }
@@ -294,39 +321,78 @@ fn rows(held: Held) {
             t,
             ..Angle::new(40.0, 3.0, held)
         };
-        off(&format!("{held:?} h 40 t {t:?}"), &a, solid, &[2.5], side);
+        let what = format!("{held:?} h 40 t {t:?}");
+        off(&what, &a, solid, &[2.5], ACROSS);
+    }
+}
+
+/// The same: angles.
+fn angles(held: Held) {
+    if !gmsh() {
+        return;
     }
     for angle in [60.0, 120.0, 150.0] {
         let a = Angle {
             angle,
             ..Angle::new(40.0, 3.0, held)
         };
-        off(
-            &format!("{held:?} h 40 t 3 at {angle}"),
-            &a,
-            1.5,
-            &[2.5],
-            side,
-        );
+        let what = format!("{held:?} h 40 t 3 at {angle}");
+        off(&what, &a, 1.5, &[2.5], ACROSS);
     }
 }
 
 #[test]
 #[ignore = "a table, some minutes"]
-fn table_end() {
-    rows(Held::End);
+fn table_end_lengths() {
+    lengths(Held::End);
 }
 
 #[test]
 #[ignore = "a table, some minutes"]
-fn table_face() {
-    rows(Held::Face);
+fn table_end_thicknesses() {
+    thicknesses(Held::End);
 }
 
 #[test]
 #[ignore = "a table, some minutes"]
-fn table_glued() {
-    rows(GLUED);
+fn table_end_angles() {
+    angles(Held::End);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_face_lengths() {
+    lengths(Held::Face);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_face_thicknesses() {
+    thicknesses(Held::Face);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_face_angles() {
+    angles(Held::Face);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_glued_lengths() {
+    lengths(GLUED);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_glued_thicknesses() {
+    thicknesses(GLUED);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_glued_angles() {
+    angles(GLUED);
 }
 
 #[test]
@@ -335,21 +401,25 @@ fn table_other() {
     if !gmsh() {
         return;
     }
-    let side = [100.0, 0.0];
     let sliding = Held::Block(JointKind::Sliding, E);
     for upright in [20.0, 40.0, 80.0] {
         let a = Angle::new(upright, 3.0, sliding);
-        off(&format!("Sliding h {upright} t 3"), &a, 1.5, &[2.5], side);
+        off(&format!("Sliding h {upright} t 3"), &a, 1.5, &[2.5], ACROSS);
     }
     for e in [21_000.0, 2_100_000.0] {
         let a = Angle::new(40.0, 3.0, Held::Block(JointKind::Bonded, e));
-        off(&format!("Bonded, block {e}"), &a, 1.5, &[2.5], side);
+        off(&format!("Bonded, block {e}"), &a, 1.5, &[2.5], ACROSS);
     }
     let a = Angle::new(40.0, 3.0, GLUED);
-    let [along, up] = [[0.0, 100.0], [100.0, 0.0]];
-    off("Bonded, pulled along the upright", &a, 1.5, &[2.5], along);
+    off(
+        "Bonded, pulled along the upright",
+        &a,
+        1.5,
+        &[2.5],
+        [0.0, 100.0],
+    );
     for a in [a, Angle::new(40.0, 3.0, Held::Face)] {
-        let solids = [1.5, 1.0].map(|s| a.moved(Solid(s), up[0], up[1])[0]);
+        let solids = [1.5, 1.0].map(|s| a.moved(Solid(s), ACROSS[0], ACROSS[1])[0]);
         println!("@@ solids of 1.5 and 1 mm, {:?}: {solids:?}", a.held);
     }
 }

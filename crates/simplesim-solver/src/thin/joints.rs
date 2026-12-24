@@ -51,6 +51,23 @@
 //!   the middles, and the bending that comes from it, are in it. For two sheets also ⟦θ⟧ in the
 //!   sheets, which matters only where the area is narrower than the elements. Sliding holds ⟦u⟧
 //!   square to the sheets only.
+//! * **Below a corner.** Where a sheet meets another one in a fold, their middles meet in a line, but the
+//!   material there is a block as thick as both. Neither sheet can bend inside it, and it lies on the
+//!   other part from the outside of the corner to the inside. At the fold of an angle it goes on half a
+//!   thickness beyond the middles. So the joint holds a **pad** there that moves as one with the nodes at
+//!   the fold, u + θ × r, in place of the part of the sheet that is on it, with hats of its own: from 1 on
+//!   one side of the pad to 0 on the other, along the fold as the elements. They hold the mean movement
+//!   and the turn, as those of an edge on a solid do. With t₁ the thickness of this sheet, t₂ that of the
+//!   other and β the angle by which the fold turns, the pad goes to
+//!
+//!   ```text
+//!     (t₂/2 − t₁/2 cos β)/sin β
+//!   ```
+//!
+//!   on both sides of the line: where the touching side of this sheet meets the outside of the other, and
+//!   where its upper side meets the inside (t₂/2 at 90°). Below a sheet that stands on this one (a T)
+//!   there is a pad too. Without it an angle on a block turned at the end of the joint as if its upright
+//!   were about 0.8 thicknesses longer. A free edge has no pad.
 //! * **A beam along a sheet:** ⟦u⟧ on the middle of the sheet below the beam's line and ⟦θ⟧ about the
 //!   beam. The arm is in the beam: the distance from its line to the middle of the sheet.
 //! * **The end of a beam on a sheet:** a force on one point of a sheet moves it by an amount that grows
@@ -196,6 +213,128 @@ struct Ground {
     corners: Vec<[usize; 3]>,
     /// How far the mesh can be from the real surface, for every patch.
     room: Vec<f64>,
+    /// The last patches: the pads below corners.
+    pads: Vec<Pad>,
+}
+
+/// A triangle of the pad below a corner; see "Below a corner" in the module notes.
+struct Pad {
+    /// Which edge of the element is at the fold.
+    edge: usize,
+    /// Where its corners are along that edge, 0 to 1, and across the pad, −1 to 1.
+    along: [f64; 3],
+    across: [f64; 3],
+    /// The names of the hats on its two sides.
+    sides: [usize; 2],
+}
+
+impl Ground {
+    fn pad(&self, patch: usize) -> Option<&Pad> {
+        let first = self.patches.list.len() - self.pads.len();
+        self.pads.get(patch.checked_sub(first)?)
+    }
+
+    /// The numbers of the pads that lie on another patch of the same sheet, or on an earlier pad.
+    fn pads_on(&self, grid: Option<&Grid>, patch: usize) -> Vec<usize> {
+        let first = self.patches.list.len() - self.pads.len();
+        let own = &self.patches.list[patch];
+        let Some((grid, n)) = grid.zip(flat_normal(own)) else {
+            return Vec::new();
+        };
+        let mut on = grid.near(grown(&own.at, 0.0));
+        on.retain(|i| {
+            let pad = &self.patches.list[first + i];
+            // In one plane: parallel sheets are farther apart than this.
+            let level = (0..3).all(|k| {
+                let d = sub(pad.at[k], own.at[0]);
+                dot(d, n).abs() < 0.2 * side(pad).min(side(own))
+            });
+            let same = flat_normal(pad).is_some_and(|m| dot(m, n).abs() > 0.95);
+            // A pad only leaves out the ones before it.
+            (patch < first || first + i < patch) && level && same
+        });
+        on.into_iter().map(|i| first + i).collect()
+    }
+
+    fn pad_grid(&self) -> Option<Grid> {
+        let first = self.patches.list.len() - self.pads.len();
+        let boxes: Vec<(Point, Point)> = (self.patches.list[first..].iter())
+            .map(|p| grown(&p.at, 0.0))
+            .collect();
+        (!boxes.is_empty()).then(|| Grid::new(&boxes, 0.0))
+    }
+}
+
+/// What is left of the convex `poly` without the triangle `less`, in convex pieces.
+fn without(poly: Vec<[f64; 2]>, mut less: [[f64; 2]; 3]) -> Vec<Vec<[f64; 2]>> {
+    let area = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| {
+        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    };
+    if area(less[0], less[1], less[2]) < 0.0 {
+        less.reverse();
+    }
+    let part = |poly: &[[f64; 2]], f: &dyn Fn([f64; 2]) -> f64| -> Vec<[f64; 2]> {
+        let mut out = Vec::with_capacity(poly.len() + 1);
+        for (i, p) in poly.iter().enumerate() {
+            let q = poly[(i + 1) % poly.len()];
+            let (a, b) = (f(*p), f(q));
+            if a >= 0.0 {
+                out.push(*p);
+            }
+            if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) {
+                let s = a / (a - b);
+                out.push([p[0] + s * (q[0] - p[0]), p[1] + s * (q[1] - p[1])]);
+            }
+        }
+        out
+    };
+    let mut out = Vec::new();
+    let mut rest = poly.clone();
+    for k in 0..3 {
+        let (a, b) = (less[k], less[(k + 1) % 3]);
+        out.push(part(&rest, &|p| -area(a, b, p)));
+        rest = part(&rest, &|p| area(a, b, p));
+        if rest.len() < 3 {
+            // They do not meet: it stays in one piece.
+            return vec![poly];
+        }
+    }
+    out.retain(|p| p.len() > 2);
+    out
+}
+
+impl Pad {
+    /// The hats at the place `rs` of the pad of element `e`: along the fold those of an edge on elements
+    /// with sides of `other`, across it from one side to the other.
+    fn hats(&self, e: usize, rs: [f64; 2], maker: &Maker, other: f64) -> Vec<(Hat, f64)> {
+        let nodes = maker.mesh().shells.tris[e];
+        let ends = [nodes[self.edge], nodes[(self.edge + 1) % 3]];
+        let parts = parts(maker.edge_length(e, self.edge), other, MANY, SPAN);
+        let across = between(&self.across, rs);
+        let t = between(&self.along, rs).clamp(0.0, 1.0);
+        let line = on_line(ends, 3 * e + self.edge, parts, t);
+        let sides = [(0, 0.5 * (1.0 - across)), (1, 0.5 * (1.0 + across))];
+        (sides.into_iter())
+            .flat_map(|(k, w)| {
+                // Kinds of their own, beside those of the elements.
+                let kind = 2 + 2 * self.sides[k];
+                line.map(|([own, id, sub], hat)| ([kind + own, id, sub], w * hat))
+            })
+            .collect()
+    }
+}
+
+/// The movement of a place that is joined stiffly to the place of `m`.
+fn carried(mut m: Motion, to: Point) -> Motion {
+    let r = sub(to, m.at);
+    for c in 0..3 {
+        let (i, j) = ((c + 1) % 3, (c + 2) % 3);
+        for (k, v) in m.moves[c].iter_mut().enumerate() {
+            *v += m.turns[i][k] * r[j] - m.turns[j][k] * r[i];
+        }
+    }
+    m.at = to;
+    m
 }
 
 /// Sums conditions by the hats of the corners.
@@ -921,6 +1060,7 @@ impl Thin<'_> {
         let mut out = Ground {
             patches: Patches::default(),
             elements: Vec::new(),
+            pads: Vec::new(),
             corners: Vec::new(),
             room: Vec::new(),
         };
@@ -982,6 +1122,7 @@ impl Thin<'_> {
         Ok(Ground {
             patches: Patches::new(list),
             elements: Vec::new(),
+            pads: Vec::new(),
             corners: tris.to_vec(),
             room,
         })
@@ -997,7 +1138,12 @@ impl Thin<'_> {
         tm: &crate::ties::TieMesh,
     ) -> Result<(Vec<usize>, Motion), SolveError> {
         if let Some(e) = ground.elements.get(patch) {
-            return self.shell_motion(shells, *e, rs);
+            let Some(pad) = ground.pad(patch) else {
+                return self.shell_motion(shells, *e, rs);
+            };
+            let t = between(&pad.along, rs);
+            let (nodes, m) = self.shell_motion(shells, *e, on_edge(pad.edge, t).0)?;
+            return Ok((nodes, carried(m, ground.patches.list[patch].point(rs).0)));
         }
         let nodes = tri_nodes(&ground.corners[patch], tm.edges)?;
         let (h, _) = tri_shape(nodes.len(), &[1.0 - rs[0] - rs[1], rs[0], rs[1]]);
@@ -1160,6 +1306,75 @@ impl Thin<'_> {
 /// Shell elements that were made already, without their stiffness.
 #[derive(Default)]
 struct ShellCache(HashMap<usize, crate::shell::Shell>);
+
+impl Ground {
+    /// Adds a pad of two triangles along each of these edges.
+    fn add_pads(&mut self, list: Vec<BelowCorner>) {
+        if list.is_empty() {
+            return;
+        }
+        let mut patches = std::mem::take(&mut self.patches).list;
+        for c in list {
+            let Some(own) = self.elements.iter().position(|x| *x == c.element) else {
+                continue;
+            };
+            let [a, b] = [c.edge, (c.edge + 1) % 3].map(|k| patches[own].at[k]);
+            let [from, to] = c.reach;
+            let at = |x: Point, s: f64| add_scaled(x, s, c.into);
+            // −1 and 1 at the two sides of the whole pad.
+            let s = |by: f64| 2.0 * (by + c.behind) / (c.behind + to) - 1.0;
+            let (p, q) = (s(from), s(to));
+            for (at, along, across) in [
+                (
+                    [at(a, from), at(b, from), at(b, to)],
+                    [0.0, 1.0, 1.0],
+                    [p, p, q],
+                ),
+                (
+                    [at(a, from), at(b, to), at(a, to)],
+                    [0.0, 1.0, 0.0],
+                    [p, q, q],
+                ),
+            ] {
+                let Some(patch) = Patch::new(&at) else {
+                    continue;
+                };
+                patches.push(patch);
+                self.elements.push(c.element);
+                self.room.push(self.room[own]);
+                self.pads.push(Pad {
+                    edge: c.edge,
+                    along,
+                    across,
+                    sides: c.sides,
+                });
+            }
+        }
+        self.patches = Patches::new(patches);
+    }
+}
+
+/// The share of a pad on one side of a fold.
+struct BelowCorner {
+    element: usize,
+    edge: usize,
+    /// From the fold into the sheet (unit).
+    into: Point,
+    /// From where to where the pad goes along `into`, and how far the whole pad goes the other way (mm).
+    reach: [f64; 2],
+    behind: f64,
+    /// See [`Pad::sides`].
+    sides: [usize; 2],
+}
+
+/// Between values at the corners of a triangle.
+fn between([a, b, c]: &[f64; 3], [r, s]: [f64; 2]) -> f64 {
+    (1.0 - r - s) * a + r * b + s * c
+}
+
+fn flat_normal(p: &Patch) -> Option<Point> {
+    unit(cross(sub(p.at[1], p.at[0]), sub(p.at[2], p.at[0])))
+}
 
 struct Maker<'m> {
     thin: &'m Thin<'m>,
@@ -1533,6 +1748,92 @@ impl Maker<'_> {
         Ok(out)
     }
 
+    /// The pads below the corners of the sheets of `ground`, on the side of `other`.
+    fn below_corners(&self, ground: &Ground, other: &Ground) -> Vec<BelowCorner> {
+        let mut out = Vec::new();
+        if ground.elements.is_empty() {
+            return out;
+        }
+        let shells = &self.mesh().shells;
+        let own: BTreeSet<usize> = ground.elements.iter().copied().collect();
+        let mut at: BTreeMap<[usize; 2], Vec<(usize, usize)>> = BTreeMap::new();
+        for (e, t) in shells.tris.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                at.entry([a.min(b), a.max(b)]).or_default().push((e, k));
+            }
+        }
+        // The normal of a sheet at an edge, the way from the edge into the sheet, and the edge's middle.
+        let look = |(e, k): (usize, usize)| -> Option<(Point, Point, Point)> {
+            let (x, n) = self.thin.middle_of(e)?;
+            let (i, j) = (k, (k + 1) % 3);
+            let normal = unit(add_scaled(n[i], 1.0, n[j]))?;
+            let tangent = unit(sub(x[j], x[i]))?;
+            let half: Point = std::array::from_fn(|c| 0.5 * (x[i][c] + x[j][c]));
+            let into = unit(cross(normal, tangent))?;
+            let side = dot(into, sub(x[(k + 2) % 3], half));
+            Some((normal, into.map(|v| v * side.signum()), half))
+        };
+        for (_, there) in at.iter().filter(|(_, l)| l.len() > 1) {
+            for here in there.iter().filter(|(e, _)| own.contains(e)) {
+                let Some((n, into, middle)) = look(*here) else {
+                    continue;
+                };
+                let t = self.thin.sheet_of(here.0).0;
+                // Not at a fold whose middles do not meet (`super::middles`, `kept`).
+                let ends = [here.1, (here.1 + 1) % 3];
+                let nodes = shells.tris[here.0];
+                let meets = self.thin.middle_of(here.0).is_some_and(|(x, _)| {
+                    (ends.iter()).all(|k| norm(sub(x[*k], self.thin.points[nodes[*k]])) < 0.1 * t)
+                });
+                let near = other
+                    .patches
+                    .nearest(middle, self.far + t + largest(&other.room));
+                let Some(foot) = near.filter(|_| meets) else {
+                    continue;
+                };
+                // To the side of the other part.
+                let to = n.map(|v| v * dot(sub(foot.at, middle), n).signum());
+                let others: Vec<_> = (there.iter().filter(|x| *x != here))
+                    .filter_map(|x| Some((look(*x)?, self.thin.sheet_of(x.0).0)))
+                    .collect();
+                // How far the corner reaches into a sheet that leaves the fold this way.
+                let reach = |into: Point| {
+                    (others.iter())
+                        .filter_map(|((_, w, _), other)| {
+                            let (cos, sin) = (-dot(*w, into), -dot(*w, to));
+                            let far = (0.5 * other - 0.5 * t * cos) / sin;
+                            (sin > 0.1).then(|| far.clamp(0.0, 0.5 * (t + other)))
+                        })
+                        .fold(0.0, f64::max)
+                };
+                let far = reach(into);
+                if far <= 1e-6 * t {
+                    continue;
+                }
+                // Whether the sheet goes on behind the edge.
+                let behind = (there.iter().filter(|x| *x != here)).find(|x| {
+                    look(**x).is_some_and(|(m, w, _)| dot(m, n).abs() > 0.995 && dot(w, into) < 0.0)
+                });
+                let face = |e: usize| 1 + shells.faces.partition_point(|f| f.elements.end <= e);
+                let (from, back, name) = match behind {
+                    // The other half of the pad is that of the sheet there.
+                    Some((e, _)) => (0.0, reach(into.map(|v| -v)), face(*e)),
+                    None => (-far, far, 0),
+                };
+                out.push(BelowCorner {
+                    element: here.0,
+                    edge: here.1,
+                    into,
+                    reach: [from, far],
+                    behind: back,
+                    sides: [name, face(here.0)],
+                });
+            }
+        }
+        out
+    }
+
     /// Faces of sheets on faces of sheets or solids.
     fn faces(&self, a: &Side, b: &Side) -> Result<SheetTie, SolveError> {
         let ground = |s: &Side| -> Result<Ground, SolveError> {
@@ -1542,11 +1843,17 @@ impl Maker<'_> {
                 _ => Err(SolveError::EmptyTarget(self.joint.name.clone())),
             }
         };
-        let (ga, gb) = (ground(a)?, ground(b)?);
+        let (mut ga, mut gb) = (ground(a)?, ground(b)?);
+        let (on_a, on_b) = (self.below_corners(&ga, &gb), self.below_corners(&gb, &ga));
+        let corners = !(on_a.is_empty() && on_b.is_empty());
+        ga.add_pads(on_a);
+        gb.add_pads(on_b);
         // The hats are those of the smaller elements, whichever side comes first.
         let mean = |g: &Ground| {
-            let all: f64 = g.patches.list.iter().map(flat_area).sum();
-            all / g.patches.list.len().max(1) as f64
+            // Without the pads below corners.
+            let count = g.patches.list.len() - g.pads.len();
+            let all: f64 = g.patches.list[..count].iter().map(flat_area).sum();
+            all / count.max(1) as f64
         };
         let swapped = mean(&gb) < (1.0 - 1e-9) * mean(&ga);
         let (own, other) = if swapped { (&gb, &ga) } else { (&ga, &gb) };
@@ -1569,7 +1876,9 @@ impl Maker<'_> {
                 None => own.corners[i],
             }
         };
+        let (own_grid, other_grid) = (own.pad_grid(), other.pad_grid());
         for (i, patch) in own.patches.list.iter().enumerate() {
+            let own_pads = own.pads_on(own_grid.as_ref(), i);
             let [p, q, r] = [patch.at[0], patch.at[1], patch.at[2]];
             let (e1, e2) = (sub(q, p), sub(r, p));
             let normal = cross(e1, e2);
@@ -1590,20 +1899,36 @@ impl Maker<'_> {
                 if c.is_nan() || c.abs() < 0.5 {
                     continue;
                 }
-                // The other triangle in (r, s) of this one, seen along its normal.
-                let mut seen = [0, 1, 2].map(|k| {
-                    let d = sub(over.at[k], p);
-                    [
-                        dot(cross(d, e2), normal) / nn,
-                        dot(cross(e1, d), normal) / nn,
-                    ]
-                });
+                // Another triangle in (r, s) of this one, seen along its normal.
+                let seen_here = |over: &Patch| {
+                    [0, 1, 2].map(|k| {
+                        let d = sub(over.at[k], p);
+                        [
+                            dot(cross(d, e2), normal) / nn,
+                            dot(cross(e1, d), normal) / nn,
+                        ]
+                    })
+                };
+                let mut seen = seen_here(over);
                 if c < 0.0 {
                     seen.reverse();
                 }
-                let poly = clip(seen);
-                for k in 1..poly.len().saturating_sub(1) {
-                    let c = [poly[0], poly[k], poly[k + 1]];
+                // Without the places on pads, which have patches of their own.
+                let mut left = vec![clip(seen)];
+                let other_pads = other.pads_on(other_grid.as_ref(), j);
+                let pads = (own_pads.iter().map(|k| &own.patches.list[*k]))
+                    .chain(other_pads.iter().map(|k| &other.patches.list[*k]));
+                for pad in pads {
+                    let less = seen_here(pad);
+                    left = (left.into_iter())
+                        .filter(|p| p.len() > 2)
+                        .flat_map(|p| without(p, less))
+                        .collect();
+                }
+                let pieces = left.iter().flat_map(|poly| {
+                    (1..poly.len().saturating_sub(1)).map(|k| [poly[0], poly[k], poly[k + 1]])
+                });
+                for c in pieces {
                     let part = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1])
                         - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0]);
                     if part.is_nan() || part <= 1e-14 {
@@ -1651,7 +1976,13 @@ impl Maker<'_> {
                                 rows.push([about(&m, d), less(about(&o, d))]);
                             }
                         }
-                        for (name, hat) in on_face(corner_of(i), i, parts, rs) {
+                        // On a pad its own hats, whichever side it is on.
+                        let hats: Vec<(Hat, f64)> = match (own.pad(i), other.pad(j)) {
+                            (Some(pad), _) => pad.hats(own.elements[i], rs, self, other_side),
+                            (None, Some(pad)) => pad.hats(other.elements[j], on, self, side(patch)),
+                            _ => on_face(corner_of(i), i, parts, rs).to_vec(),
+                        };
+                        for (name, hat) in hats {
                             gather.weigh(name, w * hat, place);
                             for (n, [x, y]) in rows.iter().enumerate() {
                                 Self::add(
@@ -1674,7 +2005,9 @@ impl Maker<'_> {
                                 None => out.solids.extend(nodes.iter()),
                             }
                         }
-                        h_min = h_min.min(flat_area(patch).sqrt());
+                        if own.pad(i).is_none() {
+                            h_min = h_min.min(flat_area(patch).sqrt());
+                        }
                     }
                 }
             }
@@ -1686,6 +2019,14 @@ impl Maker<'_> {
         out.area = middle.size;
         out.sliding = sliding;
         out.on_faces = true;
+        if corners {
+            out.notes.push(format!(
+                "Joint '{}': a sheet has a corner on this joint. The part of the sheet that stands up \
+                 there moves a little too far: by up to about 5 % if it is 10 times as long as it is \
+                 thick, less if it is longer, more if it is shorter.",
+                self.joint.name
+            ));
+        }
         out.spread = if t_min.is_finite() {
             0.5 * t_min * t_min
         } else {
@@ -2178,6 +2519,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// What is left of a triangle beside another one, and what both have in common, are the triangle.
+    #[test]
+    fn a_triangle_without_another_one() {
+        let area = |p: &[[f64; 2]]| -> f64 {
+            let next = |i: usize| p[(i + 1) % p.len()];
+            (p.iter().enumerate())
+                .map(|(i, a)| 0.5 * (a[0] * next(i)[1] - next(i)[0] * a[1]))
+                .sum()
+        };
+        let whole = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        for less in [
+            // Across it, inside it, round it, beside it, sharing an edge from outside, turned round.
+            [[-0.2, 0.1], [2.0, 0.2], [-0.2, 0.4]],
+            [[0.1, 0.1], [0.4, 0.1], [0.1, 0.4]],
+            [[-1.0, -1.0], [5.0, -1.0], [-1.0, 5.0]],
+            [[2.0, 2.0], [3.0, 2.0], [2.0, 3.0]],
+            [[0.0, 0.0], [1.0, 0.0], [0.5, -1.0]],
+            [[0.1, 0.4], [0.4, 0.1], [0.1, 0.1]],
+        ] {
+            let common = {
+                let mut less = less;
+                if area(&less) < 0.0 {
+                    less.reverse();
+                }
+                area(&clip(less))
+            };
+            let left: f64 = without(whole.clone(), less).iter().map(|p| area(p)).sum();
+            assert!(
+                (left + common - 0.5).abs() < 1e-14,
+                "{less:?}: {left} {common}"
+            );
         }
     }
 

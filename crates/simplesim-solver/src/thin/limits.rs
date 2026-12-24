@@ -28,8 +28,9 @@
 //! See [`Thin::coarse_edges`]: a note where the mesh is too coarse for the bending at such an edge.
 //!
 //! # What this judges wrongly
-//! * A round tube with pressure in it: with a diameter of 10 times the wall the sheet shows 12 % less than
-//!   the highest stress, and with 20 times still 6 % less.
+//! * A round tube that is drawn as the middle of its wall, with pressure inside: the load is the pressure
+//!   times the area of the drawn face, which is larger than the inside of the wall. With a
+//!   diameter of 10 times the wall the sheet shows 8 % too much stress.
 //! * A long sheet that is bent across its short side, as a low rib under a load from the side, is less
 //!   exact than its length says.
 //! * A plate with a web across it counts as one sheet when the web is joined to it by a joint, and as
@@ -49,6 +50,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Below this share of its part or frame a sheet or member is a detail.
 const DETAIL: f64 = 0.1;
+/// Below this diameter against the wall a tube with pressure inside shows more than 4 % too little stress, 8 %
+/// at 3 (docs/BENCHMARKS.md, section 19); that is worth a word.
+const PRESSED: f64 = 5.0;
 /// A sheet closes round if the sum of its normals is below this share of its area: 0 for a tube, 0.64
 /// for half of one.
 const CLOSES: f64 = 0.2;
@@ -83,13 +87,15 @@ impl Region {
         let corners = |e: usize| shells.tris[e].map(|n| thin.mesh.nodes[n]);
         let out = norm(self.normals);
         if out < CLOSES * self.area {
+            // In the middle of the sheet, whichever side was picked.
             let c = self.places.map(|v| v / self.area);
             let across: f64 = (self.elements.iter())
                 .map(|e| {
                     let at = corners(*e);
                     let area = 0.5 * norm(cross(sub(at[1], at[0]), sub(at[2], at[0])));
                     let normals = shells.normals_of(*e);
-                    let far = (0..3).map(|k| dot(sub(at[k], c), normals[k]).abs());
+                    let middle = shells.tris[*e].map(|n| thin.points[n]);
+                    let far = (0..3).map(|k| dot(sub(middle[k], c), normals[k]).abs());
                     area * far.sum::<f64>() / 3.0
                 })
                 .sum();
@@ -185,8 +191,8 @@ impl Thin<'_> {
                             "{what} That is too thick for a shell. Calculate the part as a solid."
                         );
                     }
-                    let more = if x.round {
-                        " If a pressure acts on it, the highest stress is clearly higher than shown."
+                    let more = if x.round && x.ratio() < PRESSED {
+                        " With a pressure inside, the highest stress can be up to 10 % higher than shown."
                     } else {
                         ""
                     };

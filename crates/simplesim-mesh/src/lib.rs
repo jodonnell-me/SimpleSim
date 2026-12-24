@@ -59,7 +59,7 @@ pub use fine::{
     mesh_fine_area,
 };
 pub use import::{ImportedPart, import_cad};
-pub use joints::{JointUpdate, apply_with_joints, find_joints, with_joints};
+pub use joints::{JointUpdate, apply_with_joints, find_joints, joints_for_row, with_joints};
 pub use lines::{CadLines, MOST_TURN_DEG, SHORTEST_BEAM};
 pub use loose::{TOUCHING_LINES, TOUCHING_SHARE};
 pub use measure::{

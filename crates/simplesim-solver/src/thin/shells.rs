@@ -1,5 +1,6 @@
 //! Shells in a study: their elements from the mesh, fixtures and loads.
 
+use super::push::{Push, Takes};
 use super::{ShellPart, Thin, density, isotropic};
 use crate::checks::jacobi_eigen;
 use crate::constraints::{self, Constraints};
@@ -16,7 +17,8 @@ use crate::surface::{add_scaled, dot, norm, sub};
 use simplesim_core::run::Point;
 use simplesim_core::shell::SurfacePosition;
 use simplesim_core::{
-    Face, FaceId, Fixture, FixtureKind, Load, LoadKind, PartEdgeId, PartId, Project, Study, Target,
+    Face, FaceId, Fixture, FixtureKind, Load, LoadKind, Movement, PartEdgeId, PartId, Project,
+    Study, Target,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -210,6 +212,23 @@ impl<'a> Thin<'a> {
             _ => return Err(SolveError::EmptyTarget(fx.name.clone())),
         };
         let nodes = self.nodes_on(&faces, &fx.name)?;
+        let takes = match &fx.kind {
+            FixtureKind::Fixed | FixtureKind::Displacement { .. } => {
+                Some(Takes::Along(each.iter().map(|x| x.0).collect()))
+            }
+            FixtureKind::Roller | FixtureKind::Hinge => Some(Takes::All),
+            FixtureKind::Cylindrical { radial, .. } => {
+                (*radial != Movement::Free).then_some(Takes::All)
+            }
+            FixtureKind::Elastic { stiffness_per_area } => {
+                Some(Takes::Springs(*stiffness_per_area))
+            }
+        };
+        if let Some(takes) = takes {
+            let on = self.on_faces(&faces.iter().copied().collect());
+            let on = on.concat().into_iter().map(|x| x.0).collect();
+            self.face_supports.push((on, takes));
+        }
         match &fx.kind {
             FixtureKind::Fixed => {
                 hold(&nodes)?;
@@ -341,7 +360,7 @@ impl<'a> Thin<'a> {
         Ok(out)
     }
 
-    /// A load on faces or edges of a shell.
+    /// A load on faces or edges of a shell. Returns how it pushes on the sides of the sheets.
     pub(super) fn shell_load(
         &self,
         project: &Project,
@@ -350,12 +369,13 @@ impl<'a> Thin<'a> {
         size: f64,
         f: &mut [f64],
         couplings: &mut Vec<(String, RigidCoupling)>,
-    ) -> Result<(), SolveError> {
+    ) -> Result<Vec<Push>, SolveError> {
         let systems = &project.coordinate_systems;
         let faces = match &load.target {
             Target::Faces { faces, .. } => faces,
             Target::PartEdges { part, edges } => {
-                return self.edge_load(project, load, *part, edges, f);
+                self.edge_load(project, load, *part, edges, f)?;
+                return Ok(Vec::new());
             }
             _ => {
                 return Err(SolveError::NotSupported(format!(
@@ -400,7 +420,7 @@ impl<'a> Thin<'a> {
                 for (n, v) in own.chunks(3).enumerate().filter(|(_, v)| *v != [0.0; 3]) {
                     self.put_force(f, n, nodes[n], [v[0], v[1], v[2]]);
                 }
-                return Ok(());
+                return Ok(Vec::new());
             }
             LoadKind::Remote { connection, .. } => {
                 let (point, force, moment) = remote_values(load, gravity)?;
@@ -424,17 +444,18 @@ impl<'a> Thin<'a> {
                     let (name, x) = (&load.name, &self.points);
                     coupling::add_flexible(name, x, &w, point, force, moment, &mut f[..n])?;
                 }
-                return Ok(());
+                return Ok(Vec::new());
             }
             _ => {}
         }
         let compiled = compiled_magnitude(load, systems)?;
         let (kind, per_face) = area_load(load, systems, compiled.as_ref())?;
         let groups = if per_face { on } else { vec![on.concat()] };
+        let mut pushes = Vec::new();
         for g in groups.iter().filter(|g| !g.is_empty()) {
-            self.area_load(part, load, g, &kind, f)?;
+            self.area_load(part, load, g, &kind, f, &mut pushes)?;
         }
-        Ok(())
+        Ok(pushes)
     }
 
     /// A load spread over the picked side of some elements.
@@ -445,6 +466,7 @@ impl<'a> Thin<'a> {
         on: &[(usize, Side)],
         kind: &FaceLoad,
         f: &mut [f64],
+        pushes: &mut Vec<Push>,
     ) -> Result<(), SolveError> {
         let sum = |of: &dyn Fn(Point) -> f64| -> Result<f64, SolveError> {
             let mut out = 0.0;
@@ -472,6 +494,9 @@ impl<'a> Thin<'a> {
                 .side_load(*side, rule, |x, normal| traction(kind, whole, x, normal))
                 .map_err(field_loads::named(&load.name))?;
             self.put(f, &self.mesh.shells.nodes_of(*e), &own);
+            pushes.push(self.push(*e, |x, normal| {
+                traction(kind, whole, x, normal).map(|t| dot(t, normal))
+            }));
         }
         Ok(())
     }

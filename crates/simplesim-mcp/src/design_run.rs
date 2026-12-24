@@ -31,11 +31,18 @@ pub fn run_table(
     control: &RunControl,
 ) -> Result<Vec<DesignRow>, String> {
     let mut rows = Vec::new();
-    run_design(project, id, solve_study, control, |event| {
-        if let DesignEvent::Row { row, .. } = event {
-            rows.push(row);
-        }
-    })?;
+    run_design(
+        project,
+        id,
+        &simplesim_mesh::joints_for_row,
+        solve_study,
+        control,
+        |event| {
+            if let DesignEvent::Row { row, .. } = event {
+                rows.push(row);
+            }
+        },
+    )?;
     Ok(rows)
 }
 

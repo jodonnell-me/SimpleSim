@@ -181,7 +181,7 @@ them as they point now. An edge picked on a turned part is turned back first
 **Parts of a study.** `part` is the first and `assembly.more_parts` the others
 (`Study::parts()`). The study's material applies to all; `MaterialCell.own` holds the parts
 with their own (`Project::part_material`). Several parts need a 3D study, and are refused with
-split lines on a part or a design study of the study, whichever comes second.
+split lines on a part, whichever comes second.
 
 **Joints.** `Joint { id, name, a, b, kind (bonded | sliding | not_joined), suppressed, by_hand,
 edited, gap_limit?, facts? { area, gap, overlap } }`. They belong to the study: duplicating it
@@ -692,12 +692,15 @@ DesignStudy { id, name, study, parameter, values, table[] }
 parameter = load { load, field: size | angular_acceleration }
           | fixture { fixture, field: x | y | z | stiffness | radial | tangential | axial }
           | material | mesh_size
+          | thickness { part, faces[]? }                         (file version 12)
+          | cross_section { cross_section, size: diameter | height | width | side | wall |
+                            web | flange | thickness }           (file version 12)
 values = range { from, to, steps (number of runs, 2–50) } | list { values[] (1–50) }
        | materials { materials[] }   (only for parameter material)
 DesignRow { value: number { value } | material { material },
             state: not_run | done | failed { message } | cancelled,
             max_von_mises?, max_displacement?, min_factor_of_safety?, pass?,
-            stress_unreliable? }
+            stress_unreliable?, note? }
 ```
 Code: `simplesim_core::design`. Only the set-up and the table are saved; each run's full
 results stay in memory. `design::expand` gives the values (a range ends exactly at `to`);
@@ -705,8 +708,8 @@ the table has one row per value, in that order. `design::apply(scratch, ds, valu
 value on a scratch copy of the project for a run (never the user's project). Values are in
 internal units (N, MPa, N·mm, rpm, multiples of g, rad/s², mm, degrees, N/mm³). The load,
 fixture or materials must still be in the base study (`Project::warnings` says when not);
-deleting the base study, the load, fixture or a listed material is refused while a design
-study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
+deleting the base study, the load, fixture, part, cross-section or a listed material is refused
+while a design study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
 `RecordDesignRow { id, index, row }` (undoable; a runner may group a whole run of rows),
 `ClearDesignTable`; `Rename`/`Delete` as for any object.
 `adaptive_in_each_run` (file version 9, on unless turned off, left out of the file while on;
@@ -715,6 +718,17 @@ uses its starting mesh. Changing it clears the table when the study uses adaptiv
 `stress_unreliable` of a row (file version 9, left out of the file unless true; set by the
 run): the largest stress is at a sharp corner, so the stress, factor of safety and pass of the
 row are not reliable. The CSV and the CLI/MCP table say so in the State column.
+
+**Sheets, beams and several parts** (file version 12, issue #370). `thickness` sets the typed
+thickness (mm) of a part calculated as a shell, on all its faces or on `faces`; these follow a changed CAD
+file, and an empty list must be picked again. `cross_section` sets one size (mm) of a cross-section; `side` is
+height and width together, while they are the same. A design study works for any 3D study, also with several
+parts, shells and beams. Where a value moves what touches what (`joints_key`), the runner has the joints
+found again on the scratch copy before the run (`design_run::run_design` takes the search,
+`simplesim_mesh::joints_for_row`), so a row is to the last bit the run that the user gets by typing the
+value. `note` of a row names joints that are gone or new with its value. A value that makes no section,
+or a sheet or beam below the limit of 3, gives a failed row with the reason. Another material is refused when
+everything in the study has its own.
 
 ### Report settings (file version 7)
 `ReportSettings { title, author, company, notes, plots[] }` (`simplesim_core::report`),
@@ -866,6 +880,12 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     moments per length, the normal and the thickness. Values are averaged only over elements of the
     same smooth sheet: not over a fold, a line where sheets meet or a change of thickness.
     `value_of` gives the value of each corner of an element.
+  - *Pressure on a sheet* counts in its stress: along the normal −p at the side it pushes on, 0 or its own
+    pressure at the other, and the mean in the middle. A pressure above zero pushes from the top, one
+    below zero from the bottom (a sheet has one face for both sides). So does the part along the normal of any
+    force spread over a face; bearing and remote loads do not. A support on the same face takes its share.
+    At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
+    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`).
   - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
     extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a

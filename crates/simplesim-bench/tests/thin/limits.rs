@@ -8,7 +8,7 @@
 use super::*;
 
 /// Movement of the loaded end (mm) and highest stress in the middle (MPa).
-type Pair = [f64; 2];
+pub(super) type Pair = [f64; 2];
 
 /// Runs with the limits of the program's own checks; the tightest ones here are only just above the 1e-8
 /// of [`Model::run`].
@@ -293,50 +293,104 @@ fn table_twisted_strips() {
     }
 }
 
-/// A tube under pressure from inside, away from its ends, against Lamé's thick tube.
+/// How the tube of [`pressed_tube`] is drawn and pushed.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Pressed {
+    /// From inside; the sheet is made from the inner face, as a user picks it.
+    Inside,
+    /// From inside, on a surface in the middle of the wall. That is larger than the inner face, so the
+    /// force is larger too.
+    InsideOnMiddle,
+    /// From outside; the sheet is made from the outer face.
+    Outside,
+}
+
+/// An open tube under pressure, 10 mm thick with a middle diameter of `ratio` times that, away from its
+/// ends: how much more its wall moves and how much higher its highest stress is than in Lamé's thick
+/// tube (%). With inner and outer radius a and b:
+///
+/// ```text
+///   inside:   c = p a²/(b² − a²),   σθ = c (1 + b²/r²),   σr = c (1 − b²/r²)
+///   outside:  c = −p b²/(b² − a²),  σθ = c (1 + a²/r²),   σr = c (1 − a²/r²)
+///   σz = 0,   u = r (σθ − ν σr)/E
+/// ```
+///
+/// (S. P. Timoshenko, J. N. Goodier, *Theory of Elasticity*, 3rd ed., §28 — section to be checked; at
+/// the pressed side σr = −p, at the other 0.) Both have the highest stress at r = a.
+pub(super) fn pressed_tube(ratio: f64, how: Pressed) -> Pair {
+    // Just above, as the run stops below 3.
+    let (d, p) = (1.0001 * ratio * T, 10.0);
+    let (a, b) = ((d - T) / 2.0, (d + T) / 2.0);
+    let (c, other) = match how {
+        Pressed::Outside => (-p * b * b / (b * b - a * a), a),
+        _ => (p * a * a / (b * b - a * a), b),
+    };
+    let lame = |r: f64| {
+        let q = other * other / (r * r);
+        (c * (1.0 + q), c * (1.0 - q))
+    };
+    let (hoop, radial) = lame(a);
+    let stress = (hoop * hoop + radial * radial - hoop * radial).sqrt();
+    let (h, s) = lame(d / 2.0);
+    let moved = d / 2.0 * (h - NU * s) / E;
+    let m = Model::new();
+    let l = 4.0 * d + 4.0 * T;
+    let drawn = match how {
+        Pressed::Inside => a,
+        Pressed::InsideOnMiddle => d / 2.0,
+        Pressed::Outside => b,
+    };
+    let script = format!("Circle(1) = {{0,0,0, {drawn}}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}");
+    let part = m.surface("Tube", &script, T);
+    m.fix(m.edges(part, |x| x[2] < 1e-6), FixtureKind::Fixed);
+    let load = m.pressure(m.faces(part, |_| true), p);
+    m.size((d / 4.0).min(20.0));
+    m.mesh(|s| s.curvature = Some(32));
+    // Which way the normal points is found from a run, as a thin sheet whatever the ratio.
+    m.sheet(part, |f| f.typed = Some(1.0));
+    let outwards = {
+        let r = go(&m);
+        let t = thin(&r).shells[0].values[0];
+        let x = r.mesh.nodes[t.node];
+        x[0] * t.normal[0] + x[1] * t.normal[1] > 0.0
+    };
+    m.sheet(part, |f| f.typed = Some(T));
+    m.position(
+        part,
+        match (how, outwards) {
+            (Pressed::InsideOnMiddle, _) => SurfacePosition::Middle,
+            (Pressed::Inside, true) | (Pressed::Outside, false) => SurfacePosition::Bottom,
+            _ => SurfacePosition::Top,
+        },
+    );
+    // A pressure above zero pushes against the normal.
+    if outwards != (how == Pressed::Outside) {
+        m.set_pressure(load, -p);
+    }
+    let r = go(&m);
+    let on = |x: Point| (x[2] - l / 2.0).abs() < 0.1 * l;
+    let u = mean(&r, on, |n| {
+        let (x, u) = (r.mesh.nodes[n], r.displacement[n]);
+        (x[0] * u[0] + x[1] * u[1]) / x[0].hypot(x[1])
+    });
+    let s = mean(&r, on, |n| r.von_mises[n]);
+    [u / moved, s / stress].map(|x| 100.0 * (x - 1.0))
+}
+
 #[test]
 #[ignore = "the table of docs/BENCHMARKS.md, minutes"]
 fn table_pressure() {
     for r in RATIOS {
-        let (d, p) = (r * T, 10.0);
-        // The sheet is made from the inner face, as a user picks it.
-        let (a, b) = ((d - T) / 2.0, (d + T) / 2.0);
-        let c = p * a * a / (b * b - a * a);
-        let (hoop, radial) = (c * (1.0 + b * b / (a * a)), -p);
-        let stress = (hoop * hoop + radial * radial - hoop * radial).sqrt();
-        let moved = |x: f64| ((1.0 - NU) * c * x + (1.0 + NU) * c * b * b / x) / E;
-        let m = Model::new();
-        let l = 4.0 * d + 4.0 * T;
-        let script = format!("Circle(1) = {{0,0,0, {a}}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}");
-        let part = m.surface("Tube", &script, T);
-        let outwards = |m: &Model, position| {
-            m.position(part, position);
-            // Which side is the top is found from the run.
-            let r = go(m);
-            let t = thin(&r).shells[0].values[0];
-            let x = r.mesh.nodes[t.node];
-            x[0] * t.normal[0] + x[1] * t.normal[1] > 0.0
-        };
-        m.fix(m.edges(part, |x| x[2] < 1e-6), FixtureKind::Fixed);
-        m.pressure(m.faces(part, |_| true), p);
-        m.size((d / 4.0).min(20.0));
-        m.mesh(|s| s.curvature = Some(32));
-        let out = outwards(&m, SurfacePosition::Bottom);
-        if !out {
-            m.position(part, SurfacePosition::Top);
+        for (how, what) in [
+            (Pressed::Inside, "from inside"),
+            (Pressed::InsideOnMiddle, "from inside, drawn as the middle"),
+            (Pressed::Outside, "from outside"),
+        ] {
+            let [u, s] = pressed_tube(r, how);
+            println!(
+                "| Tube under pressure, diameter/thickness, {what} | {r} | {u:+.2} | {s:+.2} | formula |"
+            );
         }
-        let r_ = go(&m);
-        let on = |x: Point| (x[2] - l / 2.0).abs() < 0.1 * l;
-        let u = mean(&r_, on, |n| {
-            let (x, u) = (r_.mesh.nodes[n], r_.displacement[n]);
-            (x[0] * u[0] + x[1] * u[1]) / x[0].hypot(x[1])
-        });
-        let s = mean(&r_, on, |n| r_.von_mises[n]);
-        println!(
-            "| Tube under pressure, diameter/thickness | {r} | {:+.1} | {:+.1} | formula |",
-            100.0 * (u.abs() / moved(d / 2.0) - 1.0),
-            100.0 * (s / stress - 1.0)
-        );
     }
 }
 
@@ -998,18 +1052,33 @@ fn the_limits() {
     assert!(why.contains("only 2.9 times as long as it is thick") && why.contains("as a solid"));
     plate(30.1, 20.0, 10.0).run();
 
-    // A tube by its diameter: 60 mm in the middle of the wall.
-    let m = Model::new();
-    let p = m.surface(
-        "Tube",
-        "Circle(1) = {0,0,0, 30};\nExtrude {0,0,300} { Curve{1}; }",
-        8.0,
+    // A tube by its diameter: 60 mm in the middle of the wall. What pressure inside does is told below 5.
+    let tube = |wall: f64, position: SurfacePosition| {
+        let m = Model::new();
+        let p = m.surface(
+            "Tube",
+            "Circle(1) = {0,0,0, 30};\nExtrude {0,0,300} { Curve{1}; }",
+            wall,
+        );
+        m.position(p, position);
+        m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[2] > 299.9), [10.0, 0.0, 0.0]);
+        let (warned, _) = limits_of(&m.run());
+        println!("{warned:?}");
+        warned.concat()
+    };
+    let one = tube(8.0, SurfacePosition::Middle);
+    assert!(one.contains("only 7.5 times as wide") && !one.contains("pressure"));
+    let one = tube(15.0, SurfacePosition::Middle);
+    assert!(one.contains("only 4 times as wide"), "{one}");
+    assert!(one.contains("pressure inside") && one.contains("10 % higher"));
+    // Drawn as a side of the wall it is the diameter of the middle too: 72 or 48 mm.
+    let sides = [SurfacePosition::Top, SurfacePosition::Bottom].map(|p| tube(12.0, p));
+    let has = |what: &str| sides.iter().any(|s| s.contains(what));
+    assert!(
+        has("only 6 times as wide") && has("only 4 times as wide"),
+        "{sides:?}"
     );
-    m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
-    m.force(m.edges(p, |x| x[2] > 299.9), [10.0, 0.0, 0.0]);
-    let (warned, _) = limits_of(&m.run());
-    println!("{warned:?}");
-    assert!(warned[0].contains("only 7.5 times as wide") && warned[0].contains("pressure"));
     // Half a tube does not close round.
     let m = Model::new();
     let p = m.surface(

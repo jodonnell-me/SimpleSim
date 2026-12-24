@@ -195,6 +195,12 @@ fn coordinate_systems_loads_fixtures_design_and_report() {
         json!({"name": "Bad", "setting": "mesh_size", "values": {"list": [1, 0]}}),
     );
     assert_eq!(msg, "Design study 'Bad': a mesh size must be above zero.");
+    let msg = c.fails(
+        "add_design_study",
+        json!({"name": "Bad", "setting": {"cross_section": 1, "field": "depth"},
+               "values": {"list": [1]}}),
+    );
+    assert!(msg.contains("Use one of: diameter, height"), "{msg}");
     c.ok(
         "set_report_settings",
         json!({"title": "Plate check", "plots": ["von_mises", "error_estimate"]}),

@@ -30,6 +30,10 @@
 //!
 //! The top is the side that the normal points to; for picked faces of a solid the outside.
 //!
+//! **A pressure p on a sheet** is in the stress of the side it pushes on, −p along the normal, and in the
+//! middle half of it. One above zero pushes from the top and one below zero from the bottom.
+//! Forces and moments per length do not have it.
+//!
 //! # Forces inside a beam
 //! [`BeamForces`] are what the part of the beam beyond a cut (towards its end `b`) puts on the
 //! part before it, along the beam's own axes ([`BeamResult::axes`]: x along it, y the section's

@@ -93,6 +93,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, text: &str) -> Result<(), String> 
     run_design(
         &project,
         id,
+        &simplesim_mesh::joints_for_row,
         crate::run::solve_study,
         &RunControl::new(),
         |event| {

@@ -1,0 +1,19 @@
+[
+  { "step": "add_library_material", "name": "Steel, AISI 1020 hot rolled" },
+  { "step": "add_cross_section", "name": "Square tube 30 x 30 x 3", "shape": { "type": "rectangular_tube", "height": 30, "width": 30, "wall": 3, "unit": "mm" } },
+  { "step": "add_frame", "name": "Stand", "section": "Square tube 30 x 30 x 3",
+    "points": [
+      { "x": 0, "y": 0, "z": 0, "unit": "mm" }, { "x": 0, "y": 0, "z": 150, "unit": "mm" }, { "x": 0, "y": 0, "z": 500, "unit": "mm" },
+      { "x": 1000, "y": 0, "z": 500, "unit": "mm" }, { "x": 1000, "y": 0, "z": 150, "unit": "mm" }, { "x": 1000, "y": 0, "z": 0, "unit": "mm" },
+      { "x": 0, "y": 400, "z": 0, "unit": "mm" }, { "x": 0, "y": 400, "z": 150, "unit": "mm" }, { "x": 0, "y": 400, "z": 500, "unit": "mm" },
+      { "x": 1000, "y": 400, "z": 500, "unit": "mm" }, { "x": 1000, "y": 400, "z": 150, "unit": "mm" }, { "x": 1000, "y": 400, "z": 0, "unit": "mm" }
+    ],
+    "beams": [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [7, 8], [8, 9], [9, 10], [10, 11], [11, 12], [2, 8], [5, 11]] },
+  { "command": "set_study_material", "study": 3, "material": 1 },
+  { "command": "add_fixture", "study": 3, "name": "Feet held", "target": { "type": "beam_points", "frame": 8, "points": [1, 6, 7, 12] }, "kind": { "type": "fixed" } },
+  {
+    "command": "add_load", "study": 3, "name": "Weight on the top beams 4000 N",
+    "target": { "type": "beams", "frame": 8, "beams": [3, 8] },
+    "kind": { "type": "force", "direction": { "type": "vector", "force": { "x": 0, "y": 0, "z": -4000 } }, "distribution": "total" }
+  }
+]

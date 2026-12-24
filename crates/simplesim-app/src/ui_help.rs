@@ -319,12 +319,12 @@ pub const TABLE: &[UiInfo] = &[
     e(
         "action.shell",
         "Shell: calculate a thin part as a surface with a thickness. Pick its faces on one side. 3D only.",
-        Some("shells-and-beams"),
+        Some("shells"),
     ),
     e(
         "action.beams",
         "Beams: draw points and the lines between them, each with a cross-section. 3D only.",
-        Some("shells-and-beams"),
+        Some("beams"),
     ),
     e(
         "action.mesh",

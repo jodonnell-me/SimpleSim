@@ -1,36 +1,31 @@
 # Shells and beams
 
-A **shell** is a thin part calculated as a surface with a thickness. A **beam** is a long part calculated as a line with a cross-section. Both are far quicker than a solid mesh, and both work in 3D studies only.
+A part can be calculated in three ways. All three use the same materials and give stress and movement.
 
-## A shell from a thin solid
+- **Solid**: the whole shape is filled with small elements. Use it for chunky parts.
+- **Shell**: a thin part is calculated as a surface with a thickness. Use it for sheet metal, tanks and thin walls.
+- **Beam**: a long part is calculated as a line with a cross-section. Use it for frames made of tubes, bars and profiles.
 
-1. Click **Shell** in the toolbar, or right-click a face in the view and choose **Make a shell from this face**.
-2. Click the wide faces of the sheet, on **one side only**. SimpleSim measures the thickness below each face.
-3. Type another thickness where you want one, then click OK. The view shows the sheet with its thickness.
+A sheet or bar that is thin for its size needs a very large solid mesh. A shell or a beam is far quicker and, for thin parts, about as accurate.
 
-The shell is made half the thickness below the faces you picked. Walls and ribs on the back that you did not pick are left out, and the editor says so.
+## Which one
 
-## A file with surfaces or lines
+- Thin, and wide in two directions: **shell**.
+- Thin in two directions, and long: **beam**.
+- Neither: **solid**.
 
-**Import part** also reads STEP and IGES files with surfaces and lines. Surfaces become a shell: type its thickness. Lines become beams. The window says what was joined or left out.
+As a rule, a shell wants a part at least 10 times as long as it is thick. A beam wants a length at least 10 times the height of its cross-section. See [Limits of shells and beams](thin-limits).
 
-In Advanced mode you can say that a surface is the top or the bottom of the sheet instead of its middle.
+## Mixing them
 
-## Beams
+Beams and shells work together in one study, and shells work with solids. Beams cannot be joined to solids. Stress close to a joint between a shell and a solid is less exact, and the results say so.
 
-1. Click **Beams** in the toolbar.
-2. Make a cross-section with **New cross-section…** and type its sizes.
-3. Click in the view to place points on the drawing plane, or type X, Y and Z. Each new point is joined to the one before.
-4. Click OK.
+Shells and beams work in 3D studies only.
 
-Beams that share a point are joined stiffly. In Advanced mode a beam end can be a hinge, and a section can be turned about its line.
+## Read next
 
-## Fixtures and loads
+- [Shells](shells): how to make one.
+- [Beams](beams): how to draw one.
+- [Forces along a beam](beam-graphs): the graphs and what their signs mean.
 
-Use **Fixed** (or a prescribed displacement) and **Force** (or a torque) as on solids. Click faces or edges of a sheet, or beams and their points.
-
-## Limits
-
-- Below about 10 times (size against thickness, or length against section height) the run warns. Below about 3 times it stops: use a solid.
-- Beams cannot touch a solid part. Beams and shells work together, and shells work with solids.
-- See [How accurate SimpleSim is](accuracy).
+The two examples **Sheet metal bracket** and **Small tube frame** on the Start page show both.

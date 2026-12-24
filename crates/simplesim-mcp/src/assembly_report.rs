@@ -36,7 +36,10 @@ pub(crate) fn study_data(project: &Project, study: &Study) -> Value {
                 "a": serde_json::to_value(&j.a).unwrap_or(Value::Null),
                 "b": serde_json::to_value(&j.b).unwrap_or(Value::Null),
                 "gap_limit": j.gap_limit.map(|g| shown(u, Quantity::Length, g)),
-                "area": j.facts.map(|f| shown(u, Quantity::Area, f.area)),
+                "area": (j.facts.filter(|f| f.area > 0.0))
+                    .map(|f| shown(u, Quantity::Area, f.area)),
+                "length": (j.facts.and_then(|f| f.length))
+                    .map(|l| shown(u, Quantity::Length, l)),
                 "gap": j.facts.map(|f| shown(u, Quantity::Length, f.gap))})
         })
         .collect();
@@ -213,7 +216,7 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
                 "force_on_first_part": shown_vec(u, Quantity::Force, j.force),
                 "moment_on_first_part": shown_vec(u, Quantity::Moment, j.moment),
                 "about": shown_vec(u, Quantity::Length, j.point),
-                "area": shown(u, Quantity::Area, j.area),
+                "area": (j.area > 0.0).then(|| shown(u, Quantity::Area, j.area)),
                 "length": j.length.map(|v| shown(u, Quantity::Length, v)),
                 "distance_of_middles": j.distance.map(|v| shown(u, Quantity::Length, v)),
                 "largest_gap": shown(u, Quantity::Length, j.gap),
@@ -291,19 +294,20 @@ pub fn results_lines(project: &Project, a: &AssemblyResults) -> String {
     if !a.joints.is_empty() {
         let _ = writeln!(text, "Joints (force and moment on the first part):");
         for j in &a.joints {
+            // Edges and beams on a sheet have a length, not an area.
+            let size = match j.length {
+                Some(l) => format!("; joined length {}", val(Quantity::Length, l)),
+                None if j.area > 0.0 => format!("; area {}", val(Quantity::Area, j.area)),
+                None => String::new(),
+            };
             let _ = writeln!(
                 text,
-                "  {} ({}): force {}; moment {}; area {}",
+                "  {} ({}): force {}; moment {}{size}",
                 j.name,
                 j.kind.label(),
                 vec(Quantity::Force, j.force),
                 vec(Quantity::Moment, j.moment),
-                val(Quantity::Area, j.area),
             );
-            // Edges and beams on a sheet have a length, not an area.
-            if let Some(length) = j.length {
-                let _ = writeln!(text, "    joined length {}", val(Quantity::Length, length));
-            }
         }
     }
     if !a.connectors.is_empty() {

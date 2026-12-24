@@ -164,6 +164,9 @@ pub(crate) struct SheetTie {
     sliding: bool,
     /// Whether it joins faces.
     on_faces: bool,
+    /// The area that the pull of a sliding joint is a mean over (mm²): a strip as long as the thinner
+    /// sheet is thick, and half as wide.
+    spread: f64,
     /// Plain-English notes.
     pub notes: Vec<String>,
 }
@@ -800,16 +803,48 @@ impl SheetTie {
 
     /// Where a sliding joint pulls on its sides: on more than the share `least` of its largest push,
     /// and more than `nothing` (MPa). `loads`: from [`SheetTie::loads`].
+    ///
+    /// Two sheets that touch pass on a force **along a line** at the border of their common area, and the
+    /// hat there can have next to no area: the force over it is then any number (12 508 MPa where solids have
+    /// 34). In reality it is spread over about half a thickness, which a sheet does not know. So the pull at
+    /// a hat is the mean over the nearest hats that have the area [`SheetTie::spread`] together, force over
+    /// area. The forces themselves are not changed.
     pub fn pulls(&self, loads: &[Vec<f64>], least: f64, nothing: f64) -> Option<JointPull> {
-        let pull = |v: &Vec<f64>| v.first().map_or(0.0, |v| -v);
-        let largest = loads.iter().map(|v| pull(v).abs()).fold(0.0, f64::max);
+        if !self.sliding {
+            return None;
+        }
+        let force = |i: usize| -loads[i].first().copied().unwrap_or(0.0) * self.holds[i].size;
+        let reach = self.spread.sqrt().max(f64::MIN_POSITIVE);
+        let places: Vec<(Point, Point)> = self.holds.iter().map(|h| (h.at, h.at)).collect();
+        let grid = Grid::new(&places, reach);
+        let all: f64 = self.holds.iter().map(|h| h.size).sum();
+        let mean = |i: usize| -> f64 {
+            let at = self.holds[i].at;
+            let mut far = reach;
+            loop {
+                let mut near: Vec<(f64, usize)> = (grid.near(grown(&[at], far)).into_iter())
+                    .map(|j| (norm(sub(self.holds[j].at, at)), j))
+                    .filter(|(d, _)| *d <= far)
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (mut sum, mut area) = (0.0, 0.0);
+                for (_, j) in near {
+                    (sum, area) = (sum + force(j), area + self.holds[j].size);
+                    if area >= self.spread.min((1.0 - 1e-9) * all) {
+                        return sum / area;
+                    }
+                }
+                far *= 2.0;
+                if !far.is_finite() {
+                    return 0.0;
+                }
+            }
+        };
+        let pull: Vec<f64> = (0..self.holds.len().min(loads.len())).map(mean).collect();
+        let largest = pull.iter().map(|v| v.abs()).fold(0.0, f64::max);
         let limit = (least * largest).max(nothing);
         let mut out: Option<JointPull> = None;
-        for (h, v) in self.holds.iter().zip(loads).filter(|_| self.sliding) {
-            let stress = pull(v);
-            if stress <= limit {
-                continue;
-            }
+        for (h, &stress) in self.holds.iter().zip(&pull).filter(|(_, v)| **v > limit) {
             let to = out.get_or_insert(JointPull {
                 area: 0.0,
                 stress: 0.0,
@@ -1165,6 +1200,7 @@ impl Maker<'_> {
             reach: 0.0,
             sliding: false,
             on_faces: false,
+            spread: 0.0,
             notes: Vec::new(),
         }
     }
@@ -1642,6 +1678,11 @@ impl Maker<'_> {
         out.area = middle.size;
         out.sliding = sliding;
         out.on_faces = true;
+        out.spread = if t_min.is_finite() {
+            0.5 * t_min * t_min
+        } else {
+            0.0
+        };
         out.centre = middle.at();
         Ok(out)
     }

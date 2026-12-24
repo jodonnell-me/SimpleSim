@@ -18,9 +18,7 @@ use egui_phosphor::regular as icons;
 use simplesim_core::reimport::{ReimportReport, plan};
 use simplesim_core::run::DisplayMesh;
 use simplesim_core::{Command, CommandError, Face, PartEdge, PartId, Project, StepFile};
-use simplesim_mesh::{
-    BodiesUpdate, SectionUpdates, parts_of_file, read_bodies, reimport_sections, replace_file,
-};
+use simplesim_mesh::{BodiesUpdate, NewerFile, SectionUpdates, read_newer_file};
 
 use crate::app::SimpleSimApp;
 use crate::import;
@@ -114,50 +112,17 @@ fn read_new_file(
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<Answer, String> {
-    let failed = |e| import::import_message(&file_name, &e);
-    // A part from a file with surfaces is replaced by the new file's surfaces.
-    let surfaces = project.part(part).and_then(|p| p.shell.as_ref());
-    if surfaces.is_some_and(|s| s.source == simplesim_core::ShellSource::SurfaceFile) {
-        let cad = simplesim_mesh::read_cad(&file_name, &bytes).map_err(failed)?;
-        let Some(found) = cad.surfaces else {
-            return Err(format!(
-                "Could not use '{file_name}'. It has no surfaces, and the part is calculated as \
-                 a shell of surfaces."
-            ));
-        };
-        return Ok(Answer::One(Box::new(Read {
+    match read_newer_file(project, part, &file_name, &bytes)? {
+        NewerFile::Bodies(update) => Ok(Answer::Bodies(update)),
+        NewerFile::One(new) => Ok(Answer::One(Box::new(Read {
             file_name,
             bytes,
-            faces: found.part.faces,
-            edges: found.part.edges,
-            display: found.part.display,
-            sections: SectionUpdates::default(),
-        })));
+            faces: new.faces,
+            edges: new.edges,
+            display: new.display,
+            sections: new.sections,
+        }))),
     }
-    let mut bodies = read_bodies(&file_name, &bytes).map_err(failed)?;
-    // A part of a file with several bodies, or a new file with several: match the bodies.
-    let assembly = bodies.len() > 1
-        || project.part(part).is_some_and(|p| p.body.is_some())
-        || parts_of_file(project, part).len() > 1;
-    if assembly {
-        let update = replace_file(project, part, &file_name, &bytes).map_err(failed)?;
-        return Ok(Answer::Bodies(Box::new(update)));
-    }
-    let Some(imported) = bodies.pop().map(|b| b.part) else {
-        return Err(format!(
-            "Could not read '{file_name}'. It has no solid body."
-        ));
-    };
-    let step = StepFile::new(file_name.clone(), bytes.clone());
-    let sections = reimport_sections(project, part, &step, &imported.faces);
-    Ok(Answer::One(Box::new(Read {
-        file_name,
-        bytes,
-        faces: imported.faces,
-        edges: imported.edges,
-        display: imported.display,
-        sections,
-    })))
 }
 
 /// Re-import state kept between frames (in `Setup`).

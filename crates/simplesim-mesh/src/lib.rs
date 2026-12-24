@@ -24,6 +24,7 @@ pub mod joints;
 mod lines;
 mod loose;
 mod measure;
+mod newer;
 mod open_parts;
 mod quality;
 mod reimport;
@@ -65,6 +66,9 @@ pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, solid_topology, topology,
     with_unit,
+};
+pub use newer::{
+    NewPartFile, NewerFile, measure_shell, read_newer_file, read_newer_lines, unmeasured_shell,
 };
 pub use quality::{
     MeshQuality, count_worse_than, mesh_quality, tet_aspect_ratio, tet10_scaled_jacobian,

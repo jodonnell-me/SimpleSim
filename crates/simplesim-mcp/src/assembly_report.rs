@@ -31,16 +31,23 @@ pub(crate) fn study_data(project: &Project, study: &Study) -> Value {
         .collect();
     let joints: Vec<Value> = (study.assembly.joints.iter())
         .map(|j| {
-            json!({"id": j.id.0, "name": j.name, "type": j.kind.label(),
+            let mut row = json!({"id": j.id.0, "name": j.name, "type": j.kind.label(),
                 "suppressed": j.suppressed, "by_hand": j.by_hand,
                 "a": serde_json::to_value(&j.a).unwrap_or(Value::Null),
                 "b": serde_json::to_value(&j.b).unwrap_or(Value::Null),
                 "gap_limit": j.gap_limit.map(|g| shown(u, Quantity::Length, g)),
-                "area": (j.facts.filter(|f| f.area > 0.0))
-                    .map(|f| shown(u, Quantity::Area, f.area)),
-                "length": (j.facts.and_then(|f| f.length))
-                    .map(|l| shown(u, Quantity::Length, l)),
-                "gap": j.facts.map(|f| shown(u, Quantity::Length, f.gap))})
+                "area": j.facts.map(|f| shown(u, Quantity::Area, f.area)),
+                "gap": j.facts.map(|f| shown(u, Quantity::Length, f.gap))});
+            // Edges and beams on something have a length, not an area.
+            if let Some(f) = j.facts.filter(|f| f.area <= 0.0) {
+                if let Some(o) = row.as_object_mut() {
+                    o.remove("area");
+                }
+                if let Some(length) = f.length {
+                    row["length"] = shown(u, Quantity::Length, length);
+                }
+            }
+            row
         })
         .collect();
     let connectors: Vec<Value> = (study.assembly.connectors.iter())
@@ -199,7 +206,7 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
         .collect();
     let joints: Vec<Value> = (a.joints.iter())
         .map(|j| {
-            json!({"joint": j.joint.0, "name": j.name, "type": j.kind.label(),
+            let mut row = json!({"joint": j.joint.0, "name": j.name, "type": j.kind.label(),
                 "method": match j.method {
                     JointMethod::SharedMesh => "one mesh across the joint",
                     JointMethod::Tied => "two meshes tied by calculation",
@@ -216,13 +223,17 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
                 "force_on_first_part": shown_vec(u, Quantity::Force, j.force),
                 "moment_on_first_part": shown_vec(u, Quantity::Moment, j.moment),
                 "about": shown_vec(u, Quantity::Length, j.point),
-                "area": (j.area > 0.0).then(|| shown(u, Quantity::Area, j.area)),
+                "area": shown(u, Quantity::Area, j.area),
                 "length": j.length.map(|v| shown(u, Quantity::Length, v)),
                 "distance_of_middles": j.distance.map(|v| shown(u, Quantity::Length, v)),
                 "largest_gap": shown(u, Quantity::Length, j.gap),
                 "pulls": j.pulls.map(|p| json!({
                     "area": shown(u, Quantity::Area, p.area),
-                    "highest_pull": shown(u, Quantity::Stress, p.stress)}))})
+                    "highest_pull": shown(u, Quantity::Stress, p.stress)}))});
+            if let (true, Some(o)) = (j.area <= 0.0, row.as_object_mut()) {
+                o.remove("area");
+            }
+            row
         })
         .collect();
     let connectors: Vec<Value> = (a.connectors.iter())
@@ -294,20 +305,22 @@ pub fn results_lines(project: &Project, a: &AssemblyResults) -> String {
     if !a.joints.is_empty() {
         let _ = writeln!(text, "Joints (force and moment on the first part):");
         for j in &a.joints {
-            // Edges and beams on a sheet have a length, not an area.
-            let size = match j.length {
-                Some(l) => format!("; joined length {}", val(Quantity::Length, l)),
-                None if j.area > 0.0 => format!("; area {}", val(Quantity::Area, j.area)),
-                None => String::new(),
+            // Edges and beams on a sheet have a length (below), not an area.
+            let area = match j.area > 0.0 {
+                true => format!("; area {}", val(Quantity::Area, j.area)),
+                false => String::new(),
             };
             let _ = writeln!(
                 text,
-                "  {} ({}): force {}; moment {}{size}",
+                "  {} ({}): force {}; moment {}{area}",
                 j.name,
                 j.kind.label(),
                 vec(Quantity::Force, j.force),
                 vec(Quantity::Moment, j.moment),
             );
+            if let Some(length) = j.length {
+                let _ = writeln!(text, "    joined length {}", val(Quantity::Length, length));
+            }
         }
     }
     if !a.connectors.is_empty() {

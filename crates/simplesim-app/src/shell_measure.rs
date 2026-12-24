@@ -5,8 +5,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
-use simplesim_core::run::RunControl;
-use simplesim_core::{Command, Part, PartId, Project, ShellSource};
+use simplesim_core::{Command, Part, PartId, Project};
+use simplesim_mesh::{measure_shell, unmeasured_shell};
 
 use crate::app::SimpleSimApp;
 
@@ -22,39 +22,10 @@ pub struct ShellMeasurer {
     failed: Option<Part>,
 }
 
-/// A shell from faces of a solid that has no edges stored: not measured yet.
-fn unmeasured(part: &Part) -> bool {
-    (part.shell.as_ref()).is_some_and(|s| {
-        s.source == ShellSource::SolidFaces && s.edges.is_empty() && !s.faces.is_empty()
-    })
-}
-
 fn wanted(project: &Project, failed: Option<&Part>) -> Option<Part> {
     (project.parts.iter())
-        .find(|p| unmeasured(p) && Some(*p) != failed)
+        .find(|p| unmeasured_shell(p) && Some(*p) != failed)
         .cloned()
-}
-
-/// Measures the faces of `part`'s shell and gives the command that stores the result.
-fn measure(part: &Part, units: simplesim_core::DisplayUnits) -> Result<Command, String> {
-    let shell = part.shell.as_ref().ok_or("The part has no shell.")?;
-    let faces: Vec<_> = shell.faces.iter().map(|f| f.face).collect();
-    let picked = simplesim_mesh::pick_shell(part, &faces, units, &RunControl::default())
-        .map_err(|e| e.to_string())?;
-    let faces = (shell.faces.iter())
-        .map(|f| {
-            let measured = picked.faces.iter().find(|x| x.face == f.face);
-            simplesim_core::ShellFace {
-                measured: measured.and_then(|m| m.measured),
-                ..*f
-            }
-        })
-        .collect();
-    Ok(Command::SetPartShell {
-        part: part.id,
-        faces,
-        edges: picked.edges,
-    })
 }
 
 /// Takes a finished measurement and starts the next. Call every frame.
@@ -79,7 +50,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         let spawned = std::thread::Builder::new()
             .name("remeasure-shell".into())
             .spawn(move || {
-                let _ = tx.send(measure(&copy, units));
+                let _ = tx.send(measure_shell(&copy, units));
             });
         match spawned {
             Ok(_) => app.shells.job = Some(Job { part, rx }),

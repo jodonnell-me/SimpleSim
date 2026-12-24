@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::newer_tools::{measure_again, replace_one};
 use serde_json::{Value, json};
 use simplesim_core::assembly::{
     Bolt, BoltEnd, BoltSize, BoltStrength, ConnectorKind, JointKind, Pin, RigidLink, Spring,
@@ -20,6 +21,7 @@ use simplesim_core::{
     Command, ConnectorId, FaceGroupId, FaceId, JointId, MaterialId, Part, PartEdgeId, PartId,
     Project, Quantity, Session, StepFile, StudyId, Target,
 };
+use simplesim_mesh::NewerFile;
 
 use crate::tools::{
     custom_material, find_builtin, present, required_str, study_id, study_schema, tool,
@@ -799,12 +801,35 @@ fn replace_part(
         Some(v) => part_named(project, v)?,
         None => match project.parts.as_slice() {
             [only] => only.id,
+            [] if !project.frames.is_empty() => {
+                return Err(
+                    "The project has no part. To replace the lines of a frame of beams, use \
+                     replace_frame."
+                        .into(),
+                );
+            }
             [] => return Err("The project has no part.".into()),
             _ => return Err("The project has several parts. Say which one with \"part\".".into()),
         },
     };
-    let mut update = simplesim_mesh::replace_file(project, part, &file_name, &bytes)
-        .map_err(|e| e.to_string())?;
+    // Read as the window reads it. Saying bodies always matches body by body.
+    let mut update = if present(args, "bodies").is_some() {
+        simplesim_mesh::replace_file(project, part, &file_name, &bytes)
+            .map_err(|e| e.to_string())?
+    } else {
+        match simplesim_mesh::read_newer_file(project, part, &file_name, &bytes)? {
+            NewerFile::One(new) => {
+                let done = replace_one(session, part, &file_name, bytes, *new)?;
+                let mut lines = vec![format!("{}:", done.part_name)];
+                lines.extend(done.lines);
+                return Ok((
+                    format!("Done: {}. {}", done.description, lines.join(" ")),
+                    json!({"description": done.description, "created": [], "report": lines}),
+                ));
+            }
+            NewerFile::Bodies(update) => *update,
+        }
+    };
     let mut choices = Vec::new();
     if let Some(v) = present(args, "bodies") {
         for row in v
@@ -860,9 +885,16 @@ fn replace_part(
         lines.push(format!("{}:", project.part_name(*id)));
         lines.extend(r.lines());
     }
-    let outcome = session
-        .apply(update.command(studies))
+    let before = project.clone();
+    let command = update.command(studies);
+    let (outcome, notes) = session
+        .apply_group(command.describe_in(&before), |g| {
+            let outcome = g.apply(command)?;
+            let notes = measure_again(g, &before);
+            Ok((outcome, notes))
+        })
         .map_err(|e| e.to_string())?;
+    lines.extend(notes);
     Ok((
         format!("Done: {}. {}", outcome.description, lines.join(" ")),
         json!({"description": outcome.description, "created": outcome.created,

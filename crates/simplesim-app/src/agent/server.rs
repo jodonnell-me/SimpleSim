@@ -16,7 +16,9 @@ use std::time::{Duration, SystemTime};
 
 use simplesim_core::run::RunResults;
 use simplesim_core::{Assistant, FineModelId, Project, StudyId};
-use simplesim_mcp::live::{self, FineResultsRef, LiveHost, LiveReply, LiveSession, PictureReply};
+use simplesim_mcp::live::{
+    self, FineResultsRef, LiveHost, LiveReply, LiveSession, Measured, PictureReply,
+};
 use simplesim_mcp::pipe::{self, Listener, Stream};
 
 use crate::app::SimpleSimApp;
@@ -42,6 +44,12 @@ pub(crate) enum Event {
     Line {
         client: u64,
         line: String,
+        reply: Sender<Option<LiveReply>>,
+    },
+    /// What a line waited for is measured; send the answer on `reply`.
+    Measured {
+        client: u64,
+        measured: Box<Measured>,
         reply: Sender<Option<LiveReply>>,
     },
     /// The program disconnected.
@@ -158,7 +166,22 @@ fn serve(
                     break;
                 }
                 repaint(ctx);
-                match reply_rx.recv_timeout(ui_timeout) {
+                let mut answer = reply_rx.recv_timeout(ui_timeout);
+                // Measuring waits for the CAD reader, so it happens here, not in the window.
+                if let Ok(Some(LiveReply::Measure(job))) = answer {
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    let event = Event::Measured {
+                        client: id,
+                        measured: Box::new(job.run()),
+                        reply: reply_tx,
+                    };
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                    repaint(ctx);
+                    answer = reply_rx.recv_timeout(ui_timeout);
+                }
+                match answer {
                     Ok(None) => None,
                     Ok(Some(LiveReply::Now(reply))) => Some(reply),
                     Ok(Some(LiveReply::WaitPicture {
@@ -171,6 +194,8 @@ fn serve(
                             .unwrap_or_else(|_| Err(super::picture::NO_ANSWER.into()));
                         Some(LiveSession::picture_reply(&id, png, &description))
                     }
+                    // Measured once; the second answer is never another wait.
+                    Ok(Some(LiveReply::Measure(_))) => live::busy_reply(&line),
                     Err(RecvTimeoutError::Timeout) => live::busy_reply(&line),
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -269,7 +294,12 @@ impl SimpleSimApp {
             pictures: &mut self.agent.picture_requests,
             view_text: String::new(),
         };
-        match LiveSession::new().handle_line(&mut host, line) {
+        let mut session = LiveSession::new();
+        let mut answer = session.handle_line(&mut host, line);
+        if let Some(LiveReply::Measure(job)) = answer {
+            answer = session.finish_measure(&mut host, job.run());
+        }
+        match answer {
             Some(LiveReply::Now(reply)) => reply,
             _ => String::new(),
         }
@@ -337,30 +367,16 @@ impl SimpleSimApp {
                     client,
                     line,
                     reply,
-                } => {
-                    let taken = match &mut self.agent.connection {
-                        Connection::Listening(s) => s.sessions.remove(&client),
-                        _ => None,
-                    };
-                    let (mut session, since) =
-                        taken.unwrap_or_else(|| (LiveSession::new(), SystemTime::now()));
-                    let answer = {
-                        let mut host = AppHost {
-                            doc: &self.doc,
-                            store: &self.store,
-                            fine: &self.fine,
-                            assistant: &mut self.agent.assistant,
-                            pictures: &mut self.agent.picture_requests,
-                            view_text: view_text.clone(),
-                        };
-                        session.handle_line(&mut host, &line)
-                    };
-                    // The program may have gone: then nobody wants the answer.
-                    let _ = reply.send(answer);
-                    if let Connection::Listening(s) = &mut self.agent.connection {
-                        s.sessions.insert(client, (session, since));
-                    }
-                }
+                } => self.answer_for(client, &view_text, reply, |session, host| {
+                    session.handle_line(host, &line)
+                }),
+                Event::Measured {
+                    client,
+                    measured,
+                    reply,
+                } => self.answer_for(client, &view_text, reply, |session, host| {
+                    session.finish_measure(host, *measured)
+                }),
             }
         }
         self.refresh_clients();
@@ -369,6 +385,37 @@ impl SimpleSimApp {
             && let Some(ctx) = ctx
         {
             ctx.request_repaint();
+        }
+    }
+
+    /// Lets the session of `client` answer on the window's thread and sends the answer.
+    fn answer_for(
+        &mut self,
+        client: u64,
+        view_text: &str,
+        reply: Sender<Option<LiveReply>>,
+        answer: impl FnOnce(&mut LiveSession, &mut dyn LiveHost) -> Option<LiveReply>,
+    ) {
+        let taken = match &mut self.agent.connection {
+            Connection::Listening(s) => s.sessions.remove(&client),
+            _ => None,
+        };
+        let (mut session, since) = taken.unwrap_or_else(|| (LiveSession::new(), SystemTime::now()));
+        let answer = {
+            let mut host = AppHost {
+                doc: &self.doc,
+                store: &self.store,
+                fine: &self.fine,
+                assistant: &mut self.agent.assistant,
+                pictures: &mut self.agent.picture_requests,
+                view_text: view_text.to_string(),
+            };
+            answer(&mut session, &mut host)
+        };
+        // The program may have gone: then nobody wants the answer.
+        let _ = reply.send(answer);
+        if let Connection::Listening(s) = &mut self.agent.connection {
+            s.sessions.insert(client, (session, since));
         }
     }
 

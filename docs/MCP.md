@@ -175,7 +175,31 @@ and the joints are found again after it.
 | `set_study_frames`, `set_frame_material` | `frames`; `frame` and a material | Which frames a study calculates, and their material. |
 | `list_joints` | `study?` | Joints with id, type, whether switched off, and what they join. Changes nothing. |
 | `switch_joint` | `joint`, `on` | Switches a joint off or on. |
+| `replace_frame` | `path`, `frame?` | The lines of a newer CAD file for a frame that was read from a file (headless and command line only). |
 | `beam_results` | `beam`, `frame?`, `study?` | Along one beam: at each place the six forces and the highest stress. Changes nothing. |
+
+**What is refused.** The tools in this table refuse a key they would not read (the message
+names the one that was probably meant), an empty list and a change that would change nothing.
+The same holds for the sides of `add_joint` with `edges`, `beams` or `points`, and for the
+`thickness_of` and `cross_section` settings of `add_design_study`, whose values are in mm.
+
+**A newer CAD file.** `replace_part` also replaces the surfaces of a part from a surface file,
+and measures a shell made from a solid again in the same undo step; the reply says what it
+found. `replace_frame` does the same for beams from lines.
+
+**Not for shells and beams yet.** `section_forces` refuses a study with shells or beams.
+`sample_points` and `sample_path` refuse a study of shells and beams only; in a study that also
+has solids they read the solids. For a beam use `beam_results`.
+
+**Signs of the forces inside a beam** (`beam_results`, `results_summary` and the command line
+print the same): the forces are what the part of the beam beyond a cut (towards end b) puts on
+the part before it (towards end a), at the middle of the section's area. The beam's own axes: x
+runs from end a to end b, y is the section's first axis, z is at right angles to both
+(z = x × y). A pull above zero stretches the beam; below zero it is pressed together. Shear y
+and shear z are the forces along y and z. Torque, bending y and bending z are moments about x, y
+and z by the right-hand rule. A bending y above zero pulls the side of the section at z above
+zero and presses the other side. A bending z above zero presses the side at y above zero and
+pulls the other side.
 
 **Loads and fixtures** use `add_load` and `add_fixture`: `edges` (with `part?`) for the edges of a
 shell, or `frame` with `beams` or `points` for a frame. `add_joint` also takes `{part, edges}` and
@@ -201,9 +225,10 @@ it stopped and the sharp-corner notes; `design` prints the table.
 
 Several parts: a script takes the steps `import_bodies`, `set_study_parts`, `place_part`,
 `face_to_face`, `set_part_material`, `set_gap_limit`, `add_joint`, `update_joint`,
-`add_connector`, `update_connector` and `replace_part` with the arguments of the tools of the
+`add_connector`, `update_connector`, `replace_part` and `replace_frame` with the arguments of the tools of the
 same names (paths are relative to the script's folder). `bodies` lists a file's bodies,
-`import --bodies 0,2` and `reimport --body <part>=<n>` choose them, `info` lists parts,
+`import --bodies 0,2` and `reimport --body <part>=<n>` choose them (`reimport --frame <name>`
+replaces the lines of a frame), `info` lists parts,
 materials, joints and connectors (`--json yes`: every number), `measure --part` picks the
 part, and `solve` prints the numbers per part, joint and connector with every note. Both the
 command line and the tools find the automatic joints again after every change.
@@ -298,7 +323,7 @@ below). Only one window at a time can hold the pipe.
 - **It cannot move the view.** The AI cannot change the camera, the plot, the section, the
   deformed shape or iso/clip. Only you change those.
 - **Not offered in the app:** `project_new`, `project_open`, `project_save`, `import_part`,
-  `list_bodies`, `import_bodies`, `replace_part`, `list_cad_items`, `import_cad`,
+  `list_bodies`, `import_bodies`, `replace_part`, `replace_frame`, `list_cad_items`, `import_cad`,
   `undo` and `redo`. You do those yourself.
 - **Questions for the AI.** Right-click an item and choose **Ask AI about this**. Items: a
   work tree item, a result plot, a warning or a hot spot. The item goes to the Agent tab's

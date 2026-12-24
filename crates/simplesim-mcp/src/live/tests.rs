@@ -188,8 +188,13 @@ fn request(
     params: Value,
 ) -> Value {
     let line = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}).to_string();
-    match session.handle_line(host, &line) {
+    let mut answer = session.handle_line(host, &line);
+    if let Some(LiveReply::Measure(job)) = answer {
+        answer = session.finish_measure(host, job.run());
+    }
+    match answer {
         Some(LiveReply::Now(reply)) => serde_json::from_str(&reply).unwrap(),
+        Some(LiveReply::Measure(_)) => panic!("measured twice"),
         Some(LiveReply::WaitPicture { .. }) => panic!("unexpected picture wait"),
         None => panic!("no reply"),
     }

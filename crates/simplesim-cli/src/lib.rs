@@ -49,7 +49,7 @@ Usage:
   simplesim-cli import <part.step|part.iges> <file.ssim> [--bodies <n,n,...>]
       a file with several bodies gives one part each (all of them without --bodies); a file
       without a solid gives a shell (its surfaces) and a frame of beams (its lines)
-  simplesim-cli reimport <file.ssim> [--part <part name or id>] <new.step|new.iges>
+  simplesim-cli reimport <file.ssim> [--part <part name or id> | --frame <frame name or id>] <new.step|new.iges>
       [--body <part>=<n or none> ...]  (which body of the new file a part becomes)
   simplesim-cli solve <file.ssim> [--study <study name>] [--criterion <name>]
       criterion for the factor of safety: von-mises (default), tresca,
@@ -511,7 +511,8 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         };
         body_choices.push(serde_json::json!({"part": part_value(part), "body": body}));
     }
-    let (positional, part_arg) = split_args(&rest, Some("--part"))?;
+    let (positional, mut values) = split_flags(&rest, &["--part", "--frame"])?;
+    let (frame_arg, part_arg) = (values.pop().flatten(), values.pop().flatten());
     let [project_path, part_path] = positional.as_slice() else {
         return Err(CliError::Usage(
             "reimport needs a project file and the new CAD file, e.g. \
@@ -522,6 +523,32 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     let project_path = Path::new(project_path);
     let part_path = Path::new(part_path);
     let project = file::open(project_path).map_err(file_error)?;
+    let read = || {
+        std::fs::read(part_path)
+            .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", part_path.display())))
+    };
+    let file_name = part_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part.step")
+        .to_string();
+    // Beams read from a CAD file: named with --frame, or the only thing the new file can be for.
+    let from_file = project.frames.iter().any(|f| f.source.is_some());
+    let for_frame = frame_arg.is_some()
+        || part_arg.is_none()
+            && from_file
+            && (project.parts.is_empty() || only_lines(&file_name, &read()?));
+    if for_frame {
+        if part_arg.is_some() {
+            return Err(CliError::Usage("Give --part or --frame, not both.".into()));
+        }
+        let mut args = serde_json::json!({"path": part_path.display().to_string()});
+        if let Some(frame) = frame_arg {
+            args["frame"] = part_value(&frame);
+        }
+        let mut session = Session::new(project);
+        return run_replace(&mut session, "replace_frame", &args, project_path, out);
+    }
     let part = match part_arg {
         Some(want) => project
             .parts
@@ -539,67 +566,73 @@ fn cmd_reimport(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
         },
     };
     let part_id = part.id;
-    let bytes = std::fs::read(part_path)
-        .map_err(|e| CliError::Failed(format!("Could not read {}: {e}", part_path.display())))?;
-    let file_name = part_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("part.step")
-        .to_string();
-    // A file of several bodies, old or new, is matched body by body.
-    if part.body.is_some()
-        || !body_choices.is_empty()
-        || simplesim_mesh::parts_of_file(&project, part_id).len() > 1
-        || simplesim_mesh::read_bodies(&file_name, &bytes).is_ok_and(|b| b.len() > 1)
-    {
-        let args = serde_json::json!({"path": part_path.display().to_string(),
+    let bytes = read()?;
+    let new = match body_choices.is_empty() {
+        true => Some(
+            simplesim_mesh::read_newer_file(&project, part_id, &file_name, &bytes)
+                .map_err(CliError::Failed)?,
+        ),
+        false => None,
+    };
+    let mut session = Session::new(project);
+    let Some(simplesim_mesh::NewerFile::One(new)) = new else {
+        // A file of several bodies, old or new, is matched body by body.
+        let mut args = serde_json::json!({"path": part_path.display().to_string(),
             "part": part_id.0, "bodies": body_choices});
-        let mut session = Session::new(project);
-        let (text, _) =
-            simplesim_mcp::assembly_tools::run(&mut session, "replace_part", &args, Path::new(""))
-                .map_err(CliError::Failed)?;
-        let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
-        file::save(session.project(), project_path).map_err(file_error)?;
-        writeln!(out, "{text}").map_err(output_error)?;
-        for problem in problems {
-            writeln!(out, "Note: {problem}").map_err(output_error)?;
+        if body_choices.is_empty()
+            && let Some(o) = args.as_object_mut()
+        {
+            o.remove("bodies");
         }
-        return writeln!(out, "Saved {}", project_path.display()).map_err(output_error);
-    }
-    let (faces, edges) = read_faces(&file_name, &bytes).map_err(CliError::Failed)?;
-    let step = StepFile::new(file_name, bytes);
-    let sections = simplesim_mesh::reimport_sections(&project, part_id, &step, &faces);
-    let mut report = simplesim_core::reimport::plan(
-        &project,
-        part_id,
-        &step,
-        &faces,
-        &edges,
-        &sections.updated(),
-    )
-    .ok_or_else(|| CliError::Failed("The part was not found.".into()))?;
-    report.kept_reasons = sections.kept;
+        return run_replace(&mut session, "replace_part", &args, project_path, out);
+    };
+    let done =
+        simplesim_mcp::newer_tools::replace_one(&mut session, part_id, &file_name, bytes, *new)
+            .map_err(CliError::Failed)?;
     writeln!(
         out,
         "Re-importing part '{}' from {}:",
-        report.part_name,
+        done.part_name,
         part_path.display()
     )
     .map_err(output_error)?;
-    for line in report.lines() {
+    for line in done.lines {
         writeln!(out, "  {line}").map_err(output_error)?;
     }
-    let mut session = Session::new(project);
-    session
-        .apply(Command::ReplacePartGeometry {
-            part: part_id,
-            step,
-            faces,
-            edges,
-            sections: sections.edges,
-        })
-        .map_err(|e| CliError::Failed(e.to_string()))?;
-    let problems = simplesim_mcp::assembly_tools::refresh_joints(&mut session);
+    save_replaced(&mut session, project_path, out)
+}
+
+/// True when the CAD file holds lines and nothing else.
+fn only_lines(file_name: &str, bytes: &[u8]) -> bool {
+    simplesim_mesh::read_cad(file_name, bytes)
+        .is_ok_and(|c| c.lines.is_some() && c.bodies.is_empty() && c.surfaces.is_none())
+}
+
+/// Runs a replacing tool, prints its answer and saves.
+fn run_replace(
+    session: &mut Session,
+    tool: &str,
+    args: &Value,
+    project_path: &Path,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let run = if simplesim_mcp::thin_tools::is_tool(tool) {
+        simplesim_mcp::thin_tools::run
+    } else {
+        simplesim_mcp::assembly_tools::run
+    };
+    let (text, _) = run(session, tool, args, Path::new("")).map_err(CliError::Failed)?;
+    writeln!(out, "{text}").map_err(output_error)?;
+    save_replaced(session, project_path, out)
+}
+
+/// Finds the joints again and saves after a replacement.
+fn save_replaced(
+    session: &mut Session,
+    project_path: &Path,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let problems = simplesim_mcp::assembly_tools::refresh_joints(session);
     file::save(session.project(), project_path).map_err(file_error)?;
     for problem in problems {
         writeln!(out, "Note: {problem}").map_err(output_error)?;
@@ -1383,7 +1416,8 @@ fn format7_lines(project: &Project) -> String {
                     RowState::Failed { message } => format!("failed: {message}"),
                     RowState::Cancelled => "cancelled".to_string(),
                 };
-                let _ = writeln!(text, "     run {}: {value}: {state}", i + 1);
+                let note = (r.note.as_ref()).map_or_else(String::new, |n| format!(" (note: {n})"));
+                let _ = writeln!(text, "     run {}: {value}: {state}{note}", i + 1);
             }
         }
     }

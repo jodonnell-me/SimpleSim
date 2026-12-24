@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use egui::{Align2, RichText, vec2};
 use egui_phosphor::regular as icons;
-use simplesim_core::{Command, FrameId, NewFrameFile, StepFile};
+use simplesim_core::{Command, FrameId, NewFrameFile};
 
 use crate::app::SimpleSimApp;
 use crate::import;
@@ -40,15 +40,7 @@ pub fn read(path: &Path) -> Read {
         |n| n.to_string_lossy().into_owned(),
     );
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read '{name}'. {e}"))?;
-    let cad =
-        simplesim_mesh::read_cad(&name, &bytes).map_err(|e| import::import_message(&name, &e))?;
-    let Some(lines) = cad.lines else {
-        return Err(format!(
-            "Could not use '{name}'. It has no lines for beams."
-        ));
-    };
-    let notes = cad.notes.into_iter().chain(lines.notes.clone()).collect();
-    Ok((lines.new_file(StepFile::new(name, bytes)), notes))
+    simplesim_mesh::read_newer_lines(&name, bytes)
 }
 
 /// The menu entry for a frame that came from a CAD file.

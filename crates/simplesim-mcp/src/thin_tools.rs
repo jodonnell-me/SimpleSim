@@ -17,11 +17,13 @@ use simplesim_core::model::Dimension;
 use simplesim_core::run::RunControl;
 use simplesim_core::shell::{ShellFace, SurfacePosition};
 use simplesim_core::{
-    BeamId, BeamPointId, Command, CrossSectionId, FaceGroupId, FaceId, FrameId, JointId, PartId,
-    Project, Quantity, Session, StepFile, StudyId, Target, Vec3,
+    BeamId, BeamPointId, Command, CrossSectionId, DisplayUnits, FaceGroupId, FaceId, FrameId,
+    JointId, Part, PartId, Project, Quantity, Session, StepFile, StudyId, Target, Vec3,
 };
+use simplesim_mesh::PickedShell;
 
 use crate::assembly_tools::{material_pick, part_named};
+use crate::strict::{no_empty_lists, only_keys, tool_keys};
 use crate::tools::{
     present, quantity_schema, required_str, study_id, study_schema, tool, vector_schema,
 };
@@ -47,7 +49,21 @@ pub(crate) const CHANGING: [&str; 13] = [
 
 /// True for the names [`run`] handles: also the script steps of the command line.
 pub fn is_tool(name: &str) -> bool {
-    CHANGING.contains(&name) || name == "import_cad"
+    CHANGING.contains(&name) || matches!(name, "import_cad" | "replace_frame")
+}
+
+/// Refuses arguments the tool `name` of this module would not read.
+pub(crate) fn check_call(name: &str, args: &Value) -> Result<(), String> {
+    let all = definitions();
+    let own = (all.iter().cloned())
+        .chain([crate::thin_report::definition()])
+        .find(|d| d["name"] == name);
+    match own {
+        Some(def) => tool_keys(&def, args)?,
+        None => return Err(format!("Unknown tool '{name}'.")),
+    }
+    // No solid bodies of a file is a choice, and no frames clears a study.
+    no_empty_lists(args, &["faces", "beams", "points", "edges"])
 }
 
 /// What a changing tool comes to: its commands and what the user should know.
@@ -187,9 +203,25 @@ pub(crate) fn frame_target(project: &Project, args: &Value) -> Result<Option<Tar
 /// One side of a joint: faces of a part, edges of a shell, or beams or points of a frame.
 pub(crate) fn joint_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String> {
     if let Some(t) = frame_target(project, v)? {
+        only_keys(
+            v,
+            &format!("Side \"{what}\" of a joint"),
+            &["frame", "beams", "points"],
+        )?;
         return Ok(t);
     }
     if let Some(edges) = numbers(v, "edges")? {
+        if present(v, "faces").is_some() || present(v, "face_group").is_some() {
+            return Err(format!(
+                "\"{what}\" has both \"edges\" and faces. A side of a joint is on one of the two: \
+                 add a second joint for the other."
+            ));
+        }
+        only_keys(
+            v,
+            &format!("Side \"{what}\" of a joint"),
+            &["part", "edges"],
+        )?;
         let part = part_named(project, need(v, "part")?)?;
         if edges.is_empty() {
             return Err(format!("\"edges\" of \"{what}\" is empty."));
@@ -202,7 +234,7 @@ pub(crate) fn joint_pick(project: &Project, v: &Value, what: &str) -> Result<Tar
     crate::assembly_tools::faces_pick(project, v, what)
 }
 
-fn read_bytes(args: &Value, base: &Path) -> Result<(String, Vec<u8>), String> {
+pub(crate) fn read_bytes(args: &Value, base: &Path) -> Result<(String, Vec<u8>), String> {
     let path = base.join(required_str(args, "path")?);
     let bytes =
         std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
@@ -214,6 +246,7 @@ fn read_bytes(args: &Value, base: &Path) -> Result<(String, Vec<u8>), String> {
 
 /// The `list_cad_items` reply: the solid bodies, surfaces and lines of a CAD file.
 pub(crate) fn list_cad_items(args: &Value, base: &Path) -> Result<(String, Value), String> {
+    check_call("list_cad_items", args)?;
     let (file_name, bytes) = read_bytes(args, base)?;
     let cad = simplesim_mesh::read_cad(&file_name, &bytes).map_err(|e| e.to_string())?;
     let mut notes = cad.notes.clone();
@@ -417,6 +450,7 @@ fn thickness_arg(args: &Value) -> Result<Option<Option<f64>>, String> {
         None => Ok(None),
         Some(Value::String(s)) if s == "measured" => Ok(Some(None)),
         Some(v) => {
+            only_keys(v, "\"thickness\"", &["value", "unit"])?;
             let t = quantity(v, Quantity::Length, "the thickness")?;
             if t <= 0.0 {
                 return Err("The thickness must be more than 0.".into());
@@ -440,8 +474,28 @@ fn shell_faces_data(project: &Project, faces: &[ShellFace]) -> Value {
     )
 }
 
-/// `make_shell`: the thickness below the faces is measured (needs the CAD reader).
-fn make_shell(project: &Project, args: &Value) -> Result<Plan, String> {
+/// What `make_shell` needs measured, apart from the planning, so that the window can measure
+/// away from its own thread.
+#[derive(Debug)]
+pub(crate) struct ShellRequest {
+    /// The part as it is now.
+    pub part: Part,
+    faces: Vec<FaceId>,
+    typed: Option<Option<f64>>,
+    units: DisplayUnits,
+}
+
+impl ShellRequest {
+    /// Measures the faces (needs the CAD reader, and waits for it).
+    pub(crate) fn measure(&self) -> Result<PickedShell, String> {
+        simplesim_mesh::pick_shell(&self.part, &self.faces, self.units, &RunControl::new())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Reads the arguments of `make_shell`. Quick: nothing is measured.
+pub(crate) fn shell_request(project: &Project, args: &Value) -> Result<ShellRequest, String> {
+    check_call("make_shell", args)?;
     let id = only_part(project, args)?;
     let part = project.part(id).ok_or("That part does not exist.")?;
     if part
@@ -473,10 +527,21 @@ fn make_shell(project: &Project, args: &Value) -> Result<Plan, String> {
     if let Some(bad) = faces.iter().find(|f| part.face(**f).is_none()) {
         return Err(format!("'{}' has no face {}.", part.name, bad.0));
     }
-    let picked =
-        simplesim_mesh::pick_shell(part, &faces, project.display_units, &RunControl::new())
-            .map_err(|e| e.to_string())?;
-    let typed = thickness_arg(args)?;
+    Ok(ShellRequest {
+        part: part.clone(),
+        faces,
+        typed: thickness_arg(args)?,
+        units: project.display_units,
+    })
+}
+
+/// The command of `make_shell` once the faces are measured.
+pub(crate) fn shell_plan(
+    project: &Project,
+    request: &ShellRequest,
+    picked: PickedShell,
+) -> Result<Plan, String> {
+    let (part, id, typed) = (&request.part, request.part.id, request.typed);
     let old = part.shell.clone();
     let shell_faces: Vec<ShellFace> = (picked.faces.iter())
         .map(|f| {
@@ -491,35 +556,27 @@ fn make_shell(project: &Project, args: &Value) -> Result<Plan, String> {
     let mut notes: Vec<String> = shell_faces
         .iter()
         .filter_map(|f| {
-            let measured = f.measured.map(|t| {
-                format!(
-                    "{} {} (measured)",
-                    u.to_display(Quantity::Length, t),
-                    u.unit_label(Quantity::Length)
-                )
-            });
-            let typed = f.typed.map(|t| {
-                format!(
-                    "{} {} (typed)",
-                    u.to_display(Quantity::Length, t),
-                    u.unit_label(Quantity::Length)
-                )
-            });
+            let text = |t| u.value_text(Quantity::Length, t);
+            let measured = f.measured.map(|t| format!("{} (measured)", text(t)));
+            let typed = f.typed.map(|t| format!("{} (typed)", text(t)));
             Some(format!("Face {}: {}.", f.face.0, typed.or(measured)?))
         })
         .collect();
     notes.extend(picked.notes.iter().cloned());
     let data = json!({"faces": shell_faces_data(project, &shell_faces),
         "thickness_notes": picked.notes});
-    Ok(Plan {
-        commands: vec![Command::SetPartShell {
-            part: id,
-            faces: shell_faces,
-            edges: picked.edges,
-        }],
-        notes,
-        data,
-    })
+    changes_something(
+        project,
+        Plan {
+            commands: vec![Command::SetPartShell {
+                part: id,
+                faces: shell_faces,
+                edges: picked.edges,
+            }],
+            notes,
+            data,
+        },
+    )
 }
 
 /// `set_shell`: thickness and position of faces that are in the shell already.
@@ -587,8 +644,17 @@ fn points_list(args: &Value, key: &str) -> Result<Vec<Vec3>, String> {
     v.as_array()
         .ok_or_else(|| format!("\"{key}\" must be a list of points."))?
         .iter()
-        .map(|p| vector(p, Quantity::Length, "a point"))
+        .map(|p| point(p, &["x", "y", "z", "unit"]))
         .collect()
+}
+
+/// A point with only these keys and at least one of x, y and z (one left out is 0).
+fn point(p: &Value, keys: &[&str]) -> Result<Vec3, String> {
+    only_keys(p, "A point", keys)?;
+    if ["x", "y", "z"].iter().all(|k| present(p, k).is_none()) {
+        return Err("A point needs \"x\", \"y\" or \"z\".".into());
+    }
+    vector(p, Quantity::Length, "a point")
 }
 
 /// The beams of `"beams": [[a, b], ...]` (point numbers).
@@ -712,7 +778,7 @@ fn move_points(project: &Project, args: &Value) -> Result<Plan, String> {
                 .point(id)
                 .ok_or_else(|| format!("Frame '{}' has no point {}.", frame.name, id.0))?;
             // A part left out stays where it is.
-            let new = vector(p, Quantity::Length, "a point")?.to_array();
+            let new = point(p, &["id", "x", "y", "z", "unit"])?.to_array();
             let mut at = old.position.to_array();
             for (k, key) in ["x", "y", "z"].into_iter().enumerate() {
                 if present(p, key).is_some() {
@@ -746,6 +812,10 @@ fn set_beams(project: &Project, args: &Value) -> Result<Plan, String> {
         None => None,
         Some(Value::String(s)) if s == "default" => Some(None),
         Some(v) => {
+            only_keys(v, "\"direction\"", &["x", "y", "z"])?;
+            if ["x", "y", "z"].iter().all(|k| v.get(k).is_none()) {
+                return Err("\"direction\" needs \"x\", \"y\" or \"z\", or \"default\".".into());
+            }
             let c = |key: &str| {
                 v.get(key).map_or(Ok(0.0), |x| {
                     x.as_f64()
@@ -818,6 +888,19 @@ fn shape(args: &Value) -> Result<SectionShape, String> {
     let v = need(args, "shape")?;
     let kind = text(need(v, "type")?, "type")?;
     let unit = v.get("unit").and_then(Value::as_str);
+    let sizes: Option<&[&str]> = match kind {
+        "round_bar" => Some(&["diameter"]),
+        "round_tube" => Some(&["diameter", "wall"]),
+        "rectangle" => Some(&["height", "width"]),
+        "rectangular_tube" => Some(&["height", "width", "wall"]),
+        "i_section" | "channel" | "t_section" => Some(&["height", "width", "web", "flange"]),
+        "angle" => Some(&["height", "width", "thickness"]),
+        _ => None,
+    };
+    if let Some(sizes) = sizes {
+        let keys: Vec<&str> = ["type", "unit"].iter().chain(sizes).copied().collect();
+        only_keys(v, &format!("A {kind} shape"), &keys)?;
+    }
     let size = |key: &str| -> Result<f64, String> {
         let value = need(v, key)?;
         match unit {
@@ -880,8 +963,13 @@ fn shape(args: &Value) -> Result<SectionShape, String> {
 
 /// The commands of one of the [`CHANGING`] tools. Nothing is changed.
 pub(crate) fn plan(project: &Project, name: &str, args: &Value) -> Result<Plan, String> {
-    Ok(match name {
-        "make_shell" => make_shell(project, args)?,
+    if name == "make_shell" {
+        let request = shell_request(project, args)?;
+        let picked = request.measure()?;
+        return shell_plan(project, &request, picked);
+    }
+    check_call(name, args)?;
+    let mut plan = match name {
         "set_shell" => set_shell(project, args)?,
         "set_part_solid" => Plan::one(Command::SetPartSolid {
             part: only_part(project, args)?,
@@ -965,7 +1053,47 @@ pub(crate) fn plan(project: &Project, name: &str, args: &Value) -> Result<Plan, 
             })
         }
         other => return Err(format!("Unknown tool '{other}'.")),
-    })
+    };
+    // A frame in a project without a study gets one, as an imported part does.
+    if name == "add_frame" && project.studies.is_empty() {
+        add_study(project, &mut plan)?;
+    }
+    changes_something(project, plan)
+}
+
+/// Puts "Study 1" before the new frame of `plan`, and the frame into it.
+fn add_study(project: &Project, plan: &mut Plan) -> Result<(), String> {
+    let new = new_study_command();
+    let mut trial = Session::new(project.clone());
+    let made = trial.apply(new.clone()).map_err(|e| e.to_string())?;
+    for command in &mut plan.commands {
+        if let Command::AddFrame { studies, .. } = command {
+            studies.extend(made.created.first().map(|i| StudyId(*i)));
+        }
+    }
+    plan.commands.insert(0, new);
+    Ok(())
+}
+
+/// Refuses a plan that would leave the project as it is, so no empty undo step is made. A plan
+/// that core refuses passes: applying it says why.
+fn changes_something(project: &Project, plan: Plan) -> Result<Plan, String> {
+    let mut trial = Session::new(project.clone());
+    let applied = trial.apply_group("trial", |g| {
+        for command in &plan.commands {
+            g.apply(command.clone())?;
+        }
+        Ok(())
+    });
+    let mut after = trial.project().clone();
+    // A run's state is no change the user asked for.
+    for (now, before) in after.studies.iter_mut().zip(&project.studies) {
+        now.status = before.status;
+    }
+    if applied.is_ok() && after == *project {
+        return Err("Nothing would change: it is that way already.".into());
+    }
+    Ok(plan)
 }
 
 /// Runs one tool of [`is_tool`] on `session` as one undo step: the reply text and data. File
@@ -978,35 +1106,31 @@ pub fn run(
     base: &Path,
 ) -> Result<(String, Value), String> {
     if name == "import_cad" {
+        check_call(name, args)?;
         return import_cad(session, args, base);
     }
+    if name == "replace_frame" {
+        check_call(name, args)?;
+        return crate::newer_tools::replace_frame(session, args, base);
+    }
     let mut plan = plan(session.project(), name, args)?;
-    // A frame in a project without a study gets one, as an imported part does.
-    let make_study = name == "add_frame" && session.project().studies.is_empty();
     let label = (plan.commands.last())
         .map(|c| c.describe_in(session.project()))
         .unwrap_or_default();
     let commands = std::mem::take(&mut plan.commands);
+    // The new study's number is not among what the caller asked to make.
+    let studies = usize::from(matches!(commands.first(), Some(Command::NewStudy { .. })));
     let outcomes = session
         .apply_group(label.clone(), |g| {
-            let study = if make_study {
-                let made = g.apply(new_study_command())?;
-                made.created.first().map(|i| StudyId(*i))
-            } else {
-                None
-            };
             (commands.into_iter())
-                .map(|mut c| {
-                    if let (Command::AddFrame { studies, .. }, Some(study)) = (&mut c, study) {
-                        studies.push(study);
-                    }
-                    g.apply(c)
-                })
+                .map(|c| g.apply(c))
                 .collect::<Result<Vec<_>, _>>()
         })
         .map_err(|e| e.to_string())?;
     let description = (outcomes.last()).map_or(label, |o| o.description.clone());
-    let created: Vec<u64> = outcomes.iter().flat_map(|o| o.created.clone()).collect();
+    let created: Vec<u64> = (outcomes.iter().skip(studies))
+        .flat_map(|o| o.created.clone())
+        .collect();
     let mut notes = plan.notes;
     notes.extend(outcomes.into_iter().flat_map(|o| o.notes));
     let mut message = format!("Done: {description}.");
@@ -1023,6 +1147,7 @@ pub fn run(
 
 /// The `list_joints` reply.
 pub(crate) fn list_joints(project: &Project, args: &Value) -> Result<(String, Value), String> {
+    check_call("list_joints", args)?;
     let id = study_id(project, args)?;
     let study = project.study(id).ok_or("That study does not exist.")?;
     let data = crate::assembly_report::study_data(project, study);
@@ -1094,6 +1219,12 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "bodies": {"type": "array", "description": "Solid body numbers or names (default: all)."},
                 "surfaces": {"type": "boolean"}, "lines": {"type": "boolean"},
                 "name": {"type": "string"}, "study": study_schema()}),
+            &["path"],
+        ),
+        tool(
+            "replace_frame",
+            "Replaces the lines of a frame of beams that was read from a STEP or IGES file with those of a newer file; beams found again keep their cross-section, and loads and fixtures stay on them. The reply says what was found. One undo step.",
+            json!({"path": {"type": "string"}, "frame": frame_schema()}),
             &["path"],
         ),
         tool(

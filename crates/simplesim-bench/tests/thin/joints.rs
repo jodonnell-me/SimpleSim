@@ -4,6 +4,7 @@
 use super::*;
 use simplesim_core::assembly::JointKind;
 use simplesim_core::assembly_results::JointResult;
+use simplesim_core::thin_results::BeamStation;
 
 /// The largest movement of the nodes of a part that `is` accepts, in a direction.
 fn mean_moved(r: &RunResults, part: PartId, k: usize, is: impl Fn(Point) -> bool) -> f64 {
@@ -1065,6 +1066,134 @@ Rotate { {1,0,0}, {0,0,0}, -Pi/2 } { Surface{1}; }";
             if kind != "bar" || fine_top {
                 near(kind, run(Some(fine_top)), even, 3.0);
             }
+        }
+    }
+}
+
+/// The forces along a bar that stands along a plate, the cantilever of [`a_stiffened_plate`]. The joint acts on
+/// the nodes of the bar, so its forces go in steps, and both sides of every step are in the results.
+#[test]
+fn the_forces_along_a_stiffener() {
+    use simplesim_core::thin_results::BeamQuantity;
+    if !gmsh() {
+        return;
+    }
+    let (l, b, t, h, w) = (600.0_f64, 40.0, 5.0_f64, 30.0_f64, 6.0);
+    let (a1, a2, f) = (b * t, h * w, 100.0);
+    let far = 0.5 * (t + h);
+    let i = b * t.powi(3) / 12.0 + w * h.powi(3) / 12.0 + a1 * a2 / (a1 + a2) * far * far;
+    // Theory of composite sections: the pull of the bar and its bending moment are shares of the moment
+    // F (l - x) of both.
+    let theory = |x: f64| {
+        let bent = f * (l - x) / i;
+        [
+            bent * a2 * far * a1 / (a1 + a2),
+            bent * w * h.powi(3) / 12.0,
+        ]
+    };
+    let [top, moment_top] = theory(0.0);
+    let mut before = f64::INFINITY;
+    // A beam has 12 elements whatever the mesh settings say. Drawn as several beams in one line it has more.
+    for (count, limits) in [(1_u32, [5.0, 11.0]), (2, [2.7, 5.5]), (4, [1.8, 3.5])] {
+        let m = Model::new();
+        let soft = m.material("Nu 0", E, 0.0);
+        m.ok(Command::SetStudyMaterial {
+            study: m.study,
+            material: Some(soft),
+        });
+        let script = format!("Rectangle(1) = {{0,{},0, {l},{b}, 0}};", -b / 2.0);
+        let p = m.surface("Plate", &script, t);
+        m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0] > l - 0.1), [0.0, 0.0, -f]);
+        let shape = SectionShape::Rectangle {
+            height: h,
+            width: w,
+        };
+        let bar = m.section("Bar", shape);
+        let long = l / f64::from(count);
+        let at: Vec<Point> = (0..=count)
+            .map(|i| [long * f64::from(i), 0.0, far])
+            .collect();
+        let row = (1..=count).map(|i| beam(i, i, i + 1, bar)).collect();
+        let rib = m.frame("Rib", &at, row);
+        m.fix(points(rib, &[1]), FixtureKind::Fixed);
+        m.size(25.0);
+        let r = m.run();
+        let j = only_joint(&r);
+        let row = &thin(&r).frames[0].beams;
+        // All stations with their distance from the fixture.
+        let s: Vec<BeamStation> = (row.iter())
+            .flat_map(|b| {
+                b.stations.iter().map(|s| BeamStation {
+                    at: b.start[0] + s.at,
+                    ..*s
+                })
+            })
+            .collect();
+        println!("{count} beams: joint {:?}", j.force);
+        for s in &s {
+            println!(
+                "{:7.2} {:?} pull {:9.3} ({:9.3}) shear {:9.3} moment {:10.2} ({:9.2})",
+                s.at,
+                s.node,
+                s.forces.pull,
+                theory(s.at)[0],
+                s.forces.shear_y,
+                -s.forces.moment_z,
+                theory(s.at)[1]
+            );
+        }
+        assert!(s.windows(2).all(|w| w[0].at < w[1].at + 1e-9));
+        // Nothing acts at the free end, and the fixture takes all that the joint gives.
+        let end = s.last().unwrap();
+        for (i, v) in end.forces.list().into_iter().enumerate() {
+            let scale = if i < 3 { top } else { moment_top };
+            assert!(v.abs() < 1e-6 * scale, "{i}: {v}");
+        }
+        near("at the fixture", s[0].forces.pull, j.force[0].abs(), 1e-6);
+        // Inside an element nothing acts on the bar but at its ends: the pull stays, and the moment
+        // follows the shear. All of the joint's force is in the steps.
+        let mut steps = 0.0;
+        let moment = |x: &BeamStation| -x.forces.moment_z;
+        for w in s.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            if b.at - a.at < 1e-9 {
+                steps += b.forces.pull - a.forces.pull;
+                continue;
+            }
+            near("pull", b.forces.pull, a.forces.pull, 1e-6);
+            let fall = moment(a) - moment(b);
+            let want = -a.forces.shear_y * (b.at - a.at);
+            assert!((fall - want).abs() < 1e-6 * moment_top, "{fall} {want}");
+            // In the middle of an element both are those of the theory.
+            if a.node.is_none() || b.node.is_none() {
+                let mid = if a.node.is_none() { a } else { b };
+                let [pull, bent] = theory(mid.at);
+                within("pull", mid.forces.pull, pull, top, 1.0);
+                within("moment", moment(mid), bent, moment_top, 1.0);
+            }
+        }
+        near("steps", -steps, j.force[0].abs(), 1e-6);
+        // At a node each side is off by half a step, which halves with the elements.
+        let nodes = || s.iter().filter(|x| x.node.is_some());
+        let worst = [0, 1].map(|k| {
+            let off = |x: &BeamStation| {
+                let is = [x.forces.pull, moment(x)][k];
+                100.0 * (is - theory(x.at)[k]).abs() / [top, moment_top][k]
+            };
+            let ends = |x: &&BeamStation| x.at > 0.0 && x.at < l;
+            nodes().filter(ends).map(off).fold(0.0, f64::max)
+        });
+        println!("{count} beams: worst at a node {worst:.2?} % of the largest");
+        assert!((0..2).all(|k| worst[k] < limits[k]), "{worst:?}");
+        assert!(worst[0] < 0.7 * before);
+        before = worst[0];
+        // The range counts both sides.
+        for b in row {
+            let pulls = || b.stations.iter().map(|x| x.forces.pull);
+            let range = b.range(BeamQuantity::Pull);
+            assert_eq!(range.largest, pulls().fold(f64::NEG_INFINITY, f64::max));
+            assert_eq!(range.smallest, pulls().fold(f64::INFINITY, f64::min));
         }
     }
 }

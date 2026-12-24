@@ -434,7 +434,9 @@ pub struct BeamResult {
     pub start: Point,
     /// Its own axes x, y and z (unit vectors).
     pub axes: [Point; 3],
-    /// Places along it, in order; the first is its end `a` and the last its end `b`.
+    /// Places along it, in order; the first is its end `a` and the last its end `b`. Two of them are at the
+    /// same place where a joint along the beam acts on it at a node: the forces before it and after it. At an
+    /// end that is what a fixture, a load or nothing puts on the beam, and then what is inside.
     pub stations: Vec<BeamStation>,
     /// The range of each force, in the order of [`BeamQuantity::ALL`]. Exact, not only at the
     /// stations.

@@ -28,7 +28,7 @@
 
 use super::shells::not_on_everything;
 use super::{AXES, Thin, density, isotropic};
-use crate::beam::{Beam, Material as BeamMaterial};
+use crate::beam::{Beam, Forces, Material as BeamMaterial};
 use crate::constraints::{Constraints, NodeFrame};
 use crate::coupling::cross;
 use crate::field_loads;
@@ -113,6 +113,21 @@ pub(super) struct Frame<'a> {
     /// Its elements in `Thin::rods`.
     pub rods: Range<usize>,
     pub sections: Vec<SectionUse<'a>>,
+}
+
+impl Frame<'_> {
+    /// The work of bending, twisting and pulling one of its elements (N·mm); `ends`: the forces at its ends.
+    pub fn work(&self, r: &Rod, ends: &[Forces; 2]) -> f64 {
+        let values = &self.sections[r.section].values;
+        let (e, g) = (self.elastic.youngs_modulus, self.elastic.shear_modulus);
+        let mean = |a: f64, b: f64| (a * a + a * b + b * b) / 3.0;
+        let [p, q] = ends;
+        0.5 * r.beam.length
+            * (mean(p.moment_y, q.moment_y) / (e * values.second_moment_y)
+                + mean(p.moment_z, q.moment_z) / (e * values.second_moment_z)
+                + mean(p.torque, q.torque) / (g * values.torsion_constant)
+                + mean(p.axial, q.axial) / (e * values.area))
+    }
 }
 
 /// An element of a beam.
@@ -282,6 +297,13 @@ impl<'a> Thin<'a> {
             for (e, v) in &each {
                 cons.add(n, *e, *v, Some(fi))?;
             }
+        }
+        for &n in &nodes {
+            let to = self.beams_held.entry(n).or_default();
+            to.extend(each.iter().map(|x| x.0));
+        }
+        if let Target::Beams { frame, beams } = &fx.target {
+            (self.held_along).extend(beams.iter().map(|b| (*frame, *b)));
         }
         if fx.kind == FixtureKind::Fixed {
             self.stop_turning(&nodes, fi, cons)?;

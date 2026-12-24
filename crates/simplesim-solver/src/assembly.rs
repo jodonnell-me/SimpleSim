@@ -738,7 +738,7 @@ pub(crate) fn solve<'a>(
         .iter()
         .flat_map(|j| j.tie.edges.iter().copied()))
     .collect();
-    let limits = thin.limits(project, &sheets, &joined)?;
+    let mut limits = thin.limits(project, &sheets, &joined)?;
 
     // The equations.
     let merged = |v: &[f64]| {
@@ -987,7 +987,7 @@ pub(crate) fn solve<'a>(
         &mut internal,
         control,
         |e, shell, state, part, results| {
-            sheets.add(e, shell, &results);
+            sheets.add(e, shell, state, &results);
             if let Ok(own) = &mut inside
                 && let Err(why) = own.add(shell, state, part)
             {
@@ -1336,8 +1336,22 @@ pub(crate) fn solve<'a>(
         support_own,
         checks,
     };
-    let thin = (!thin.is_empty())
-        .then(|| thin::report(project, study, &thin, &sheets, &limits, &u, &mut fields));
+    if !thin.is_empty() {
+        thin.add_members(project, &mut limits, &u)?;
+    }
+    let thin = (!thin.is_empty()).then(|| {
+        let ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
+        thin::report(
+            project,
+            study,
+            &thin,
+            &sheets,
+            &limits,
+            &ties,
+            &u,
+            &mut fields,
+        )
+    });
     Ok(Solved {
         fields,
         joints,

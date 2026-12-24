@@ -68,7 +68,7 @@ pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
-pub(crate) use report::{Sheets, away_from_joints, report};
+pub(crate) use report::{Sheets, Solution, away_from_joints, report};
 
 /// No turning node.
 const NONE: usize = usize::MAX;

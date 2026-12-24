@@ -87,8 +87,10 @@ GitHub milestone "0.9.6". File format 12.
 - #366 (joints between sheets, beams and solids) done: beams that stand on a sheet are within about 6 to
   8 % of solids (before up to 54 %), a thick solid bar on a thin sheet up to 12 %.
 - #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
-- #369 (adaptive meshing on shells) built; the review asks for changes: "target reached" can come too early
-  on thin sheets (says 4.6 %, true 6.7 %).
+- #369 (adaptive meshing on shells) built, corrected after its review: draft shell elements are refused with
+  adaptive meshing, and without a second look at coarse curved sheets the target does not count as reached. Known
+  low estimates are in `docs/BENCHMARKS.md` section 18. Open: a study with solids only can stop with "no area is
+  left that a finer mesh would improve" just above the target.
 - #368 (bolts and pins in sheets) built and reviewed, corrected: folded sheets of picked faces end where their
   middles meet (`thin/middles.rs`), the joint of an angle on another part holds its corner (pads in
   `thin/joints.rs`). An angle on a block moves about 5 % more than solids at 10 thicknesses (before up to

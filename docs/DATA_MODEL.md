@@ -256,7 +256,11 @@ At an edge where a sheet ends or folds it adds the error of the thin layer there
 thickness wide, which larger elements cannot show (`thin/rims.rs`); `in_edge_layer` names the elements in which
 that is the larger part, so that adaptive meshing makes them small enough at once. For curved sheets whose elements are
 too large at a held edge, adaptive meshing makes a second pass also when the first one meets the
-target, and raises the estimate if the energy of the second mesh shows that the first was too low.
+target, and raises the estimate if the energy of the second mesh shows that the first was too low. Without room
+for that pass (one pass, or the node limit) the target does not count as reached: the run stops at its limit and
+says that the estimate is within the target but not certain (`AdaptiveOutcome::meets_target_uncertainly`).
+**Draft shells** (`draft_shells` of the estimate): the real error can be 2 times the estimate or more, and
+the text beside the number says so. The number is not changed.
 
 **Shells.** `Part.shell` is absent for a solid:
 ```
@@ -367,7 +371,8 @@ there by itself (`adaptive::FootToMesh`), with any mesh settings.
 shells that fixtures and joints hold, edges that a force pushes, and the round edges of other sheets that stand on a shell. The
 **automatic** mesh has elements of 0.3 √(R t) there if the sheet is curved along the edge
 (`simplesim_mesh`, `held.rs`), also where a curved sheet meets another one of its part at a fold. A typed element size, a
-smallest size or a mesh control on the face wins, and then a note tells when the elements there are too
+smallest size or a mesh control on the face, and a sphere or a box inside it, win if the control is finer than the
+overall size, and then a note tells when the elements there are too
 large (`ThinResults::coarse_edges`).
 
 **Connectors on shells** (`simplesim_core::sheet_holes`; `simplesim_solver`, `thin/holes.rs`, with the
@@ -750,12 +755,16 @@ is large, run again, until the estimated error of the whole model is at most `ta
 or a limit is reached. The other settings are the mesh the first pass starts from.
 `SetAdaptiveMeshing` turns it on or off; turning it on also sets high-quality elements in the
 same undo step (draft can be chosen afterwards). Allowed: target above 0 and up to 50 %, 1 to
-20 passes, 1000 to 10 000 000 nodes. With shells it also turns their draft elements off. Shells and
+20 passes, 1000 to 10 000 000 nodes. It also turns the draft elements of shells off, and `SetMeshSettings`
+refuses them while it is on (`adaptive::NO_DRAFT_SHELLS`; the solver refuses such a project too), because
+their estimate can be too low. Shells and
 solids are made finer together, each kind at the rate of its own elements; the elements of beams stay
 as they are, and a message says so. On shells the sharp places are inside corners, corners and
 borders of fixtures, folds and the borders of loads inside a sheet: they are left out only when the
 passes show that the stress there does not settle. The areas at joints of sheets are always left out
 of the target, and named, but may become finer.
+A control only makes a mesh finer: one that is not finer than the overall size does nothing, and a note says so. Where two
+sizes meet the smaller one holds, except at the held edges of curved sheets (above), where the control wins.
 A control finer than the overall size lowers the smallest allowed element size for the whole
 mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
 with a note on the mesh).
@@ -890,8 +899,10 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   - *The force of a pressure on a sheet* is the pressure times the area of the drawn surface, also when
     another side is the pushed one (owner decision 2026-12-24). `drawn_surfaces[]`: for each part where that
     matters by how much the force is off, and a note.
-  - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
-    extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
+  - `frames[]`: for each beam the forces and moments at its stations, their
+    extremes with the place, and the highest stress with its place. Where a joint along the beam acts on a node
+    there are two stations at one place, the forces before and after it; at an end they are what a fixture or load puts
+    on the beam (nothing at a free end) and what is inside. `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a
     rounding as large as the thinner wall.
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and

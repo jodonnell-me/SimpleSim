@@ -156,9 +156,9 @@ impl<'a> Thin<'a> {
             let missing =
                 || SolveError::Numerical("a frame of the mesh is not in the study.".into());
             let frame = project.frame(m.frame).ok_or_else(missing)?;
-            let who = format!("Frame '{}'", frame.name);
+            let who = format!("Beams '{}'", frame.name);
             let material = (project.frame_material(study, frame.id))
-                .ok_or_else(|| SolveError::NotSupported(format!("{who} has no material.")))?;
+                .ok_or_else(|| SolveError::NotSupported(format!("{who} have no material.")))?;
             let material = isotropic(material, &who, "beams")?;
             let refuse = |why: String| SolveError::NotSupported(format!("{who}: {why}"));
             let elastic = BeamMaterial::isotropic(material.youngs_modulus, material.poisson_ratio)
@@ -167,7 +167,7 @@ impl<'a> Thin<'a> {
             let mut sections: Vec<SectionUse> = Vec::new();
             for b in mesh.beams.beams.iter().filter(|b| b.frame == frame.id) {
                 let beam = frame.beam(b.beam).ok_or_else(missing)?;
-                let name = format!("beam {} of frame '{}'", b.beam.0, frame.name);
+                let name = format!("beam {} of beams '{}'", b.beam.0, frame.name);
                 let section = (beam.section.and_then(|s| project.cross_section(s)))
                     .ok_or_else(|| refuse(format!("beam {} has no cross-section.", b.beam.0)))?;
                 let place = match sections.iter().position(|s| s.section.id == section.id) {
@@ -239,7 +239,7 @@ impl<'a> Thin<'a> {
         let node = |p: &BeamPointId| {
             frame.mesh.points.get(p).copied().ok_or_else(|| {
                 SolveError::NotSupported(format!(
-                    "'{name}' is on point {} of frame '{}', where no beam ends.",
+                    "'{name}' is on point {} of beams '{}', where no beam ends.",
                     p.0, frame.frame.name
                 ))
             })
@@ -403,7 +403,7 @@ impl<'a> Thin<'a> {
             let rho = density(
                 frame.material,
                 &load.name,
-                &format!("frame '{}'", frame.frame.name),
+                &format!("beams '{}'", frame.frame.name),
             )?;
             let rods = frame.rods.clone();
             match &load.kind {
@@ -513,8 +513,8 @@ impl<'a> Thin<'a> {
             }
             if points.len() > MOST_HINGED {
                 return Err(SolveError::NotSupported(format!(
-                    "Frame '{}' has more than {MOST_HINGED} points where all beams end in hinges. \
-                     Split it into smaller frames.",
+                    "Beams '{}' have more than {MOST_HINGED} points where all beams end in hinges. \
+                     Split them into smaller groups of beams.",
                     frame.frame.name
                 )));
             }
@@ -589,7 +589,7 @@ impl<'a> Thin<'a> {
                 if m > NO_MOMENT * largest.max(f64::MIN_POSITIVE) {
                     let point = frame.mesh.points.iter().find(|(_, x)| *x == n);
                     return Err(SolveError::FreeMotion(format!(
-                        "Point {} of frame '{}' can turn freely under the moment on it: all beams \
+                        "Point {} of beams '{}' can turn freely under the moment on it: all beams \
                          end there in hinges. Take out a hinge, or put the moment somewhere else.",
                         point.map_or(0, |p| p.0.0),
                         frame.frame.name
@@ -622,7 +622,7 @@ impl<'a> Thin<'a> {
             let beam = Beam::general(ends, y.to_array(), &section, &frame.elastic, hinges)
                 .map_err(|e| {
                     SolveError::NotSupported(format!(
-                        "Frame '{}', beam {}: {e}",
+                        "Beams '{}', beam {}: {e}",
                         frame.frame.name, b.id.0
                     ))
                 })?;
@@ -712,7 +712,7 @@ impl<'a> Thin<'a> {
                 [rest @ .., last] => format!("at points {} and {last}", rest.join(", ")),
             };
             return Err(SolveError::FreeMotion(format!(
-                "Frame '{}' can move freely {text} although it is held: its hinges let it fold. Add \
+                "Beams '{}' can move freely {text} although they are held: their hinges let them fold. Add \
                  a fixture or a beam across, or take out a hinge.",
                 frame.frame.name
             )));

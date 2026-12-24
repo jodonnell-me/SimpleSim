@@ -27,6 +27,9 @@ const SMOOTH: f64 = 1.0;
 /// Largest cosine-angle (degrees) by which a curve of beams goes on from one to the next: curved
 /// CAD lines are cut into pieces of up to 7.5°.
 const GOES_ON: f64 = 15.0;
+/// Forces on both sides of a node of a beam that differ by less than this share of the largest in the beam are the
+/// same: the solver's round-off.
+const STEP: f64 = 1e-6;
 /// A member whose radius is below this many times the height of its section is strongly curved.
 const STRONGLY_CURVED: f64 = 10.0;
 /// A solid bar less than this many times as wide as thick has no warning about held warping.
@@ -236,16 +239,24 @@ fn beam_forces(f: &Forces) -> BeamForces {
     BeamForces::from_list(f.list())
 }
 
+/// What the solution of the equations gives for the report.
+pub(crate) struct Solution<'a> {
+    /// The movements and turns of all nodes.
+    pub u: &'a [f64],
+    /// What the joints along beams need at the nodes.
+    pub along: &'a [f64],
+    pub ties: &'a [&'a SheetTie],
+}
+
 /// Everything about the shells and beams of a solved study; also fills in the stress and strain of
-/// their nodes in `fields`. `u`: the movements and turns of all nodes.
+/// their nodes in `fields`.
 pub(crate) fn report(
     project: &Project,
     study: &Study,
     thin: &Thin,
     sheets: &Sheets,
     limits: &Limits,
-    ties: &[&SheetTie],
-    u: &[f64],
+    Solution { u, along, ties }: Solution,
     fields: &mut SolvedFields,
 ) -> ThinResults {
     let mesh = thin.mesh;
@@ -309,7 +320,7 @@ pub(crate) fn report(
     // Frames.
     for f in &thin.frames {
         let rods = &thin.rods[f.rods.clone()];
-        let (result, volume) = frame_result(thin, f, rods, u, &mut fill);
+        let (result, volume) = frame_result(thin, f, rods, [u, along], &mut fill);
         let place = result.highest().map(|b| {
             let s = &b.highest_stress;
             let [_, y, z] = b.axes;
@@ -507,7 +518,7 @@ fn frame_result(
     thin: &Thin,
     f: &Frame,
     rods: &[Rod],
-    u: &[f64],
+    [u, along]: [&[f64]; 2],
     fill: &mut Fill,
 ) -> (FrameResult, f64) {
     let yield_strength = Strengths::of(f.material).yield_strength;
@@ -532,7 +543,7 @@ fn frame_result(
         .collect();
     let mut volume = 0.0;
     let mut beams: Vec<BeamResult> = Vec::new();
-    for r in rods {
+    for (i, r) in rods.iter().enumerate() {
         let values = &f.sections[r.section].values;
         volume += values.area * r.beam.length;
         if beams.last().is_none_or(|b| b.beam != r.id) {
@@ -587,9 +598,28 @@ fn frame_result(
         let inside = places
             .iter()
             .map(|x| (*x, None, r.beam.forces_at(&start, r.line, *x)));
-        let all: Vec<_> = std::iter::once((0.0, Some(r.nodes[0]), start))
+        let same_beam = |o: Option<&Rod>| o.is_some_and(|o| o.id == r.id);
+        let first = !same_beam(i.checked_sub(1).and_then(|k| rods.get(k)));
+        let last = !same_beam(rods.get(i + 1));
+        let before = first.then(|| outside(thin, r, 0, &start, along)).flatten();
+        let after = last.then(|| outside(thin, r, 1, &end, along)).flatten();
+        for (x, forces) in [(0.0, before), (r.beam.length, after)] {
+            let Some(forces) = forces else { continue };
+            for (range, v) in to.ranges.iter_mut().zip(forces.list()) {
+                if v < range.smallest {
+                    (range.smallest, range.smallest_at) = (v, from + x);
+                }
+                if v > range.largest {
+                    (range.largest, range.largest_at) = (v, from + x);
+                }
+            }
+        }
+        let [a, b] = r.nodes.map(Some);
+        let all: Vec<_> = (before.map(|f| (0.0, a, f)).into_iter())
+            .chain([(0.0, a, start)])
             .chain(inside)
-            .chain([(r.beam.length, Some(r.nodes[1]), end)])
+            .chain([(r.beam.length, b, end)])
+            .chain(after.map(|f| (r.beam.length, b, f)))
             .collect();
         for (x, node, forces) in all {
             let Highest { stress, in_corner } = values.highest_with_corners(&forces, 0.0);
@@ -620,19 +650,11 @@ fn frame_result(
                 forces: beam_forces(&forces),
                 von_mises: vm,
             };
-            // The end of an element is the start of the next.
-            match to
-                .stations
-                .last_mut()
-                .filter(|s| s.node.is_some() && s.node == node)
-            {
-                Some(last) if last.von_mises >= vm => {}
-                Some(last) => *last = station,
-                None => to.stations.push(station),
-            }
+            to.stations.push(station);
         }
     }
     for b in &mut beams {
+        b.stations = one_or_two(std::mem::take(&mut b.stations));
         b.highest_stress.von_mises = b.highest_stress.von_mises.max(0.0);
         b.lowest_factor_of_safety = factor(yield_strength, b.highest_stress.von_mises);
     }
@@ -642,6 +664,62 @@ fn frame_result(
         sections,
     };
     (result, volume)
+}
+
+/// The forces just outside an end (0 or 1) of a beam that a joint along it holds, where no other beam ends: what a
+/// fixture or a load takes or gives there, and nothing at a free end. The joint acts on the nodes, on that at the
+/// end too, so the forces inside the last element are not these. `None` elsewhere.
+///
+/// With F what the part beyond a place puts on the part before it, and J what the joint needs at the node,
+/// the balance of the node gives F − J before the start and F + J after the end.
+fn outside(thin: &Thin, r: &Rod, end: usize, inside: &Forces, along: &[f64]) -> Option<Forces> {
+    let n = r.nodes[end];
+    let ends_here = (thin.rods.iter()).filter(|o| o.nodes.contains(&n)).count();
+    let at = |place: usize| -> Point { std::array::from_fn(|k| along[3 * place + k]) };
+    let joint = [at(n), at(thin.turn(n))];
+    if ends_here != 1 || joint.iter().flatten().all(|v| *v == 0.0) {
+        return None;
+    }
+    let sign = if end == 0 { -1.0 } else { 1.0 };
+    let share = |i: usize| sign * dot(joint[i / 3], r.beam.axes[i % 3]);
+    Some(Forces {
+        axial: inside.axial + share(0),
+        shear_y: inside.shear_y + share(1),
+        shear_z: inside.shear_z + share(2),
+        torque: inside.torque + share(3),
+        moment_y: inside.moment_y + share(4),
+        moment_z: inside.moment_z + share(5),
+    })
+}
+
+/// The end of an element is the start of the next. One station is kept where the forces on both sides are
+/// the same but for round-off, that with the higher stress, and both where something acts on the beam there:
+/// a joint along it.
+fn one_or_two(stations: Vec<BeamStation>) -> Vec<BeamStation> {
+    let largest = |which: std::ops::Range<usize>| {
+        (stations.iter())
+            .flat_map(|s| s.forces.list()[which.clone()].to_vec())
+            .fold(0.0, |m: f64, v| m.max(v.abs()))
+    };
+    let length = stations.last().map_or(0.0, |s| s.at);
+    let force = largest(0..3);
+    let moment = largest(3..6).max(force * length);
+    let same = |a: &BeamStation, b: &BeamStation| {
+        let (a, b) = (a.forces.list(), b.forces.list());
+        (0..6).all(|i| (a[i] - b[i]).abs() <= STEP * if i < 3 { force } else { moment })
+    };
+    let mut out: Vec<BeamStation> = Vec::with_capacity(stations.len());
+    for s in &stations {
+        match out.last_mut() {
+            Some(last) if s.node.is_some() && last.node == s.node && same(last, s) => {
+                if s.von_mises > last.von_mises {
+                    *last = *s;
+                }
+            }
+            _ => out.push(*s),
+        }
+    }
+    out
 }
 
 /// The note on beams that go on in one line with the same cross-section, but on different sides of it:

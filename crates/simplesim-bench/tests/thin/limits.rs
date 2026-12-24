@@ -1850,7 +1850,24 @@ fn the_mesh_at_a_held_edge() {
     let (note, [held, free]) = tube(&|_, _| ());
     assert_eq!(note, None);
     assert!((1.7..2.3).contains(&held) && free > 10.0);
-    let typed: [Change; 3] = [
+    let region = |region: MeshRegion, size: f64| {
+        vec![MeshControl {
+            region,
+            size,
+            growth: 1.3,
+        }]
+    };
+    let around = MeshRegion::Box {
+        min: Vec3::new(-60.0, -60.0, -1.0),
+        max: Vec3::new(60.0, 60.0, 30.0),
+    };
+    let ball = MeshRegion::Sphere {
+        centre: Vec3::new(0.0, 0.0, 0.0),
+        radius: 60.0,
+    };
+    let typed: [Change; 5] = [
+        &|_, m| m.controls = region(around.clone(), 12.0),
+        &|_, m| m.controls = region(ball.clone(), 12.0),
         &|_, m| m.size = MeshSize::Value { size: 20.0 },
         &|_, m| m.min_size = Some(15.0),
         &|part, m| {
@@ -1876,6 +1893,17 @@ fn the_mesh_at_a_held_edge() {
     }
     let (note, _) = tube(&|_, m| m.size = MeshSize::Value { size: 3.5 });
     assert_eq!(note, None);
+    // A box somewhere else changes nothing at the edge, and one that is not finer than the overall size has
+    // no effect, as its note says.
+    let away = MeshRegion::Box {
+        min: Vec3::new(-60.0, -60.0, 300.0),
+        max: Vec3::new(60.0, 60.0, 400.0),
+    };
+    for (where_to, size) in [(&away, 12.0), (&around, 200.0)] {
+        let (note, [now, _]) = tube(&|_, m| m.controls = region(where_to.clone(), size));
+        assert_eq!(note, None);
+        assert!((now - held).abs() < 0.05 * held, "{now} {held}");
+    }
 }
 
 /// The moment at a fixed edge of tubes 1000 mm long with the automatic mesh, against the theory for thin sheets

@@ -53,7 +53,7 @@ use crate::solve::{
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
 use crate::thin::estimate::Stresses;
-use crate::thin::{self, SheetTie, Sheets, Thin};
+use crate::thin::{self, SheetTie, Sheets, Solution, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
 use simplesim_core::run::{FeMesh, MomentBalance, Point, RunControl, Stage, bounds_of, von_mises};
@@ -1341,16 +1341,17 @@ pub(crate) fn solve<'a>(
     }
     let thin = (!thin.is_empty()).then(|| {
         let ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
-        thin::report(
-            project,
-            study,
-            &thin,
-            &sheets,
-            &limits,
-            &ties,
-            &u,
-            &mut fields,
-        )
+        // What the joints along beams need at the nodes.
+        let mut along = vec![0.0; u.len()];
+        for tie in (ties.iter()).filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
+            tie.forces(&thin, &u, &thin.below, &mut along);
+        }
+        let solved = Solution {
+            u: &u,
+            along: &along,
+            ties: &ties,
+        };
+        thin::report(project, study, &thin, &sheets, &limits, solved, &mut fields)
     });
     Ok(Solved {
         fields,

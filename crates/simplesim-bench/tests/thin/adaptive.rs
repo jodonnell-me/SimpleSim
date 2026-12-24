@@ -4,7 +4,7 @@
 use super::estimate::{Disc, Exact, compare, energies, exact_energy, plate_held_up};
 use super::*;
 use simplesim_core::adaptive::{
-    AdaptiveOutcome, AdaptiveStop, BEAMS_LEFT_OUT, SharpEvidence, SharpKind,
+    AdaptiveOutcome, AdaptiveStop, BEAMS_LEFT_OUT, NO_DRAFT_SHELLS, SharpEvidence, SharpKind,
 };
 use std::time::Instant;
 
@@ -50,10 +50,8 @@ fn say(a: &AdaptiveOutcome) {
 
 /// Runs with 1, 2, … passes: every run starts from the same mesh, so these are the passes of the
 /// longest one. The true error falls every time, and the estimate stays near it.
-fn converge(name: &str, m: &Model, exact: Exact, draft: bool, target: f64) {
-    m.mesh(|s| s.adaptive = None);
+fn converge(name: &str, m: &Model, exact: Exact, target: f64) {
     improve(m, target, 5);
-    m.mesh(|s| s.draft_shells = draft);
     let mut before = f64::INFINITY;
     for passes in 1..=5 {
         m.mesh(|s| s.adaptive = Some(settings(target, passes, 300_000)));
@@ -63,8 +61,7 @@ fn converge(name: &str, m: &Model, exact: Exact, draft: bool, target: f64) {
         let a = outcome(&r);
         let [estimate, truth, ratio] = compare(m, &r, exact);
         println!(
-            "| {name} | {} | {passes} | {} | {truth:.2} % | {estimate:.2} % | {ratio:.2} | {time:.1} s |",
-            if draft { 3 } else { 6 },
+            "| {name} | 6 | {passes} | {} | {truth:.2} % | {estimate:.2} % | {ratio:.2} | {time:.1} s |",
             r.mesh.nodes.len(),
         );
         assert_eq!(a.passes.len(), passes as usize);
@@ -80,6 +77,51 @@ fn converge(name: &str, m: &Model, exact: Exact, draft: bool, target: f64) {
         assert_eq!(a.stop, AdaptiveStop::PassLimit);
     }
     panic!("{name}: the target was not reached");
+}
+
+/// Draft elements are refused together with adaptive meshing, by the command and, in a project that was not
+/// made with commands, by the solver: on other shapes than these their estimate is as low as 0.55 of the
+/// truth, so "Target reached" would not be true. Without it their estimate is in the band on these, at the first
+/// size and at a finer one, and the true error falls.
+fn draft_is_for_one_run_only(name: &str, m: &Model, exact: Exact, sizes: [f64; 2]) {
+    m.mesh(|s| s.adaptive = None);
+    improve(m, 5.0, 5);
+    let mut both = m.project().mesh_cells[0].settings.clone();
+    both.draft_shells = true;
+    let command = Command::SetMeshSettings {
+        study: m.study,
+        settings: both.clone(),
+    };
+    let refused = m.s.borrow_mut().apply(command).unwrap_err().to_string();
+    assert_eq!(refused, NO_DRAFT_SHELLS);
+    let mut p = m.project();
+    p.mesh_cells[0].settings = both;
+    let control = RunControl::new();
+    let refused = simplesim_solver::adaptive::run(&p, m.study, &GmshMesher, &control).unwrap_err();
+    assert!(
+        refused.to_string().contains(NO_DRAFT_SHELLS),
+        "{name}: {refused}"
+    );
+
+    let mut before = f64::INFINITY;
+    for size in sizes {
+        m.mesh(|s| {
+            s.adaptive = None;
+            s.draft_shells = true;
+            s.size = MeshSize::Value { size };
+        });
+        let r = m.run();
+        let [estimate, truth, ratio] = compare(m, &r, exact);
+        println!(
+            "| {name} | 3 | {size} | {} | {truth:.2} % | {estimate:.2} % | {ratio:.2} |",
+            r.mesh.nodes.len()
+        );
+        let line = r.error_estimate.as_ref().unwrap().overall_line();
+        assert!(line.contains("2 times as large or more"), "{line}");
+        assert!((0.8..=1.25).contains(&ratio), "{name}: {ratio}");
+        assert!(truth < before, "{name}: {truth} after {before}");
+        before = truth;
+    }
 }
 
 #[test]
@@ -103,8 +145,8 @@ fn the_true_error_of_flat_sheets_falls_to_the_target() {
         let m = d.model();
         m.size(12.0);
         let exact = |x: Point, z: f64| d.stress(x, z);
-        converge(name, &m, &exact, false, 0.3);
-        converge(name, &m, &exact, true, 5.0);
+        converge(name, &m, &exact, 0.3);
+        draft_is_for_one_run_only(name, &m, &exact, [12.0, 6.0]);
     }
 }
 
@@ -115,8 +157,8 @@ fn the_true_error_of_a_tube_falls_to_the_target() {
     }
     let (m, exact) = super::estimate::tube();
     m.size(15.0);
-    converge("tube, fixed edge", &m, &exact, false, 1.0);
-    converge("tube, fixed edge", &m, &exact, true, 5.0);
+    converge("tube, fixed edge", &m, &exact, 1.0);
+    draft_is_for_one_run_only("tube, fixed edge", &m, &exact, [15.0, 7.5]);
 }
 
 /// True overall error (%) from the energies; for loads only.
@@ -176,6 +218,33 @@ fn a_coarse_first_mesh_hides_no_error() {
         assert_eq!(a.stop, AdaptiveStop::TargetReached);
         assert!(a.passes[0].error_percent < 30.0 && a.passes[1].error_percent > 40.0);
         assert!(says <= target && truth < 1.05 * says);
+    }
+    // Without room for a second look the target is not reached, whatever the first estimate says. (The node limit
+    // is at least 1000.)
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size: 12.0 };
+        s.adaptive = None;
+    });
+    let first = m.run();
+    let (nodes, says) = (
+        first.mesh.nodes.len() as u64,
+        first.error_estimate.as_ref().unwrap().overall_percent,
+    );
+    let truth = true_error(&first, exact);
+    println!("{nodes} nodes: says {says:.2} %, true {truth:.2} %");
+    assert!(truth > 1.25 * says && nodes > 1000);
+    for (passes, limit, stop) in [
+        (1, 100_000, AdaptiveStop::PassLimit),
+        (5, nodes + 10, AdaptiveStop::NodeLimit),
+    ] {
+        m.mesh(|s| s.adaptive = Some(settings(1.02 * says, passes, limit)));
+        let r = m.run();
+        let a = outcome(&r);
+        say(a);
+        assert_eq!((a.passes.len(), &a.stop), (1, &stop));
+        assert!(a.meets_target_uncertainly());
+        let text = a.stop_text(DisplayUnits::default());
+        assert!(text.contains("but that is not certain") && !text.contains("above the target"));
     }
     // An error just above the target is no reason to stop: this used to say that no area was left that
     // a finer mesh would improve.

@@ -253,8 +253,7 @@ impl Movements {
                 let what = match (is_frame, parts.len()) {
                     (false, 1) => "part",
                     (false, _) => "parts",
-                    (true, 1) => "frame",
-                    (true, _) => "frames",
+                    (true, _) => "beams",
                 };
                 format!("The {what} {} can {}", join(parts), join(&ways))
             })

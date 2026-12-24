@@ -14,7 +14,7 @@
 //! the solid does, if it is long (measured: 0.1 and 1 %). It counts for a sheet that has a fold or a
 //! joint along at least half its length. Then the sheet moves too much when something pushes it sideways,
 //! because the calculation bends it up to the middle of the other sheet. Below [`ACROSS`] times the
-//! thickness that is 8 % and more of the movement for an angle and 25 % and more for a T, and there is a
+//! thickness that is 7 % and more of the movement for an angle and 20 % and more for a T, and there is a
 //! warning, never a stop. A lip with less than [`DETAIL`] of the part has none.
 //!
 //! # Beams
@@ -47,7 +47,7 @@
 //!   diameter of 10 times the wall the sheet shows 8 % too much stress.
 //! * A plate with a web across it counts as one sheet when the web is joined to it by a joint, and as
 //!   two when both are picked on one solid.
-//! * A sheet 5 to 10 times as wide as thick, with two others at one line, moves up to 25 % too much if it is
+//! * A sheet 5 to 10 times as wide as thick, with two others at one line, moves up to 20 % too much if it is
 //!   pushed sideways, without a warning if it is long: a warning would be wrong for ribs that carry along
 //!   their length, which are within 1 %.
 

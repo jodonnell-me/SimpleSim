@@ -1253,8 +1253,8 @@ fn one_sentence_for_many_sheets_or_beams() {
     assert!(warned[0].starts_with("Frame 'Star': 5 members are less than 10 times"));
 }
 
-/// A long profile with short thick sides has a warning although it is long: against solids it moves 12 % (an
-/// angle) and 39 % (a T) too much when one side is pushed (docs/BENCHMARKS.md, section 19). A small lip, a
+/// A long profile with short thick sides has a warning although it is long: against solids it moves 11 % (an
+/// angle) and 37 % (a T) too much when one side is pushed (docs/BENCHMARKS.md, section 19). A small lip, a
 /// flat narrow strip and a stiffening rib have none.
 #[test]
 fn a_long_profile_with_short_sides() {

@@ -1014,21 +1014,21 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | | 3 | 4 | 5 | 7 | 10 |
    |---|---|---|---|---|---|
-   | Angle | +11 | +9 | +8 | +6 | +5 |
-   | T | +37 | +27 | +26 | +17 | +12 |
+   | Angle | +11 | +8 | +7 | +6 | +5 |
+   | T | +37 | +26 | +20 | +17 | +12 |
 
    300 mm long, held at one end and pushed at the other, down; sideways:
 
    | Profile | Side/thickness | Movement |
    |---|---|---|
-   | Angle 30 × 30 | 3; 7.5 | +12, +12; +3, +3 |
+   | Angle 30 × 30 | 3; 5; 7.5 | +12, +12; +5, +5; +3, +3 |
    | T 60 × 30 | 3 | +0.1, +0.5 |
    | Channel 100 × 12, × 20, × 30, 4 mm | 3, 5, 7.5 | +1.1, +3.4; +1.1, +3.3; +1.1, +4.1 |
    | Plate 100 × 4 with a rib of 20, 40 | 5, 10 | +0.3, +0.6; +0.6, +1.0 |
    | Square tube 40 × 5 | 8 | +1.9, +1.9 |
 
    So a sheet with a fold or a joint along it gets the warning below 5 times as **wide** as thick, but never
-   stops the run. Between 5 and 10 a T pushed sideways moves up to 26 % too much without a warning; ribs that carry
+   stops the run. Between 5 and 10 a T pushed sideways moves up to 20 % too much without a warning; ribs that carry
    along their length are within 1 %, and a warning would be wrong for them. These are sheets in the middle of
    the walls; for sheets from picked faces the fold lies elsewhere, which can change the numbers.
 
@@ -1038,12 +1038,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Section | Middle | 0.5 mm | 1 mm | 2 mm | Warning |
    |---|---|---|---|---|---|
-   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.9 | (58.9) |
-   | 20 × 10 | 17.6 | 18.1 | 16.4 | 13.5 | (24.6) |
+   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.6 | (58.9) |
+   | 20 × 10 | 17.6 | 18.1 | 16.1 | 13.5 | (24.6) |
    | 25 × 10 | 13.5 | 14.9 | 13.8 | 10.5 | (none) |
-   | 30 × 10 | 10.8 | 13.2 | 12.0 | 9.1 | 15.0 |
-   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.4 | 11.0 |
-   | 40 × 5 | 28.1 | 40.1 | 38.3 | 31.0 | 44.9 |
+   | 30 × 10 | 10.8 | 13.2 | 11.8 | 9.0 | 15.0 |
+   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.2 | 11.0 |
+   | 40 × 5 | 28.1 | 40.1 | 36.9 | 30.9 | 44.9 |
 
    The stress along the beam is highest at the corners, where the twist gives none, and in a solid bar it is
    gone within a tenth of the height. So a solid bar has the warning only if it is at least 3 times as wide as

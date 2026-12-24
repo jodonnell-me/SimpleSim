@@ -168,6 +168,15 @@ fn mix(corners: &[(usize, f64)], drawn: &Drawn, inside: bool) -> Found {
 /// it: a curved sheet meshed anew lies a little beside the old flat elements.
 const ON_SHEET: f64 = 0.15;
 
+/// The nearest triangle so far: its distance squared from the kept place, its corners as
+/// drawn nodes, their weights at the nearest point and where they are in the mesh.
+struct Nearest {
+    far: f64,
+    nodes: [usize; 3],
+    weights: [f64; 3],
+    corners: [Point; 3],
+}
+
 fn sheet(
     results: &RunResults,
     drawn: &Drawn,
@@ -179,7 +188,7 @@ fn sheet(
             .and_then(|n| results.mesh.nodes.get(*n))
             .copied()
     };
-    let mut best: Option<(f64, [usize; 3], [f64; 3], [Point; 3])> = None;
+    let mut best: Option<Nearest> = None;
     for (t, of) in drawn
         .view
         .mesh
@@ -197,11 +206,21 @@ fn sheet(
         let w = nearest_in_triangle(at, [a, b, c]);
         let near: Point = std::array::from_fn(|k| w[0] * a[k] + w[1] * b[k] + w[2] * c[k]);
         let far = dot(sub(at, near), sub(at, near));
-        if best.is_none_or(|(d, ..)| far < d) {
-            best = Some((far, *t, w, [a, b, c]));
+        if best.as_ref().is_none_or(|n| far < n.far) {
+            best = Some(Nearest {
+                far,
+                nodes: *t,
+                weights: w,
+                corners: [a, b, c],
+            });
         }
     }
-    let (far, t, w, [a, b, c]) = best?;
+    let Nearest {
+        far,
+        nodes: t,
+        weights: w,
+        corners: [a, b, c],
+    } = best?;
     let longest = [sub(b, a), sub(c, b), sub(a, c)]
         .map(|e| dot(e, e).sqrt())
         .into_iter()

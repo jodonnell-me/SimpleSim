@@ -1052,7 +1052,7 @@ fn the_limits() {
     assert!(why.contains("only 2.9 times as long as it is thick") && why.contains("as a solid"));
     plate(30.1, 20.0, 10.0).run();
 
-    // A tube by its diameter: 60 mm in the middle of the wall. What pressure inside does is told below 5.
+    // A tube by its diameter: 60 mm in the middle of the wall.
     let tube = |wall: f64, position: SurfacePosition| {
         let m = Model::new();
         let p = m.surface(
@@ -1071,7 +1071,8 @@ fn the_limits() {
     assert!(one.contains("only 7.5 times as wide") && !one.contains("pressure"));
     let one = tube(15.0, SurfacePosition::Middle);
     assert!(one.contains("only 4 times as wide"), "{one}");
-    assert!(one.contains("pressure inside") && one.contains("10 % higher"));
+    // Without a pressure there is no word on one; with one, see `pressure`.
+    assert!(!one.contains("pressure"));
     // Drawn as a side of the wall it is the diameter of the middle too: 72 or 48 mm.
     let sides = [SurfacePosition::Top, SurfacePosition::Bottom].map(|p| tube(12.0, p));
     let has = |what: &str| sides.iter().any(|s| s.contains(what));

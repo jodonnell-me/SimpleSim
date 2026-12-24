@@ -42,9 +42,6 @@
 //! See [`Thin::coarse_edges`]: a note where the mesh is too coarse for the bending at such an edge.
 //!
 //! # What this judges wrongly
-//! * A round tube that is drawn as the middle of its wall, with pressure inside: the load is the pressure
-//!   times the area of the drawn face, which is larger than the inside of the wall. With a
-//!   diameter of 10 times the wall the sheet shows 8 % too much stress.
 //! * A plate with a web across it counts as one sheet when the web is joined to it by a joint, and as
 //!   two when both are picked on one solid.
 //! * A sheet 5 to 10 times as wide as thick, with two others at one line, moves up to 20 % too much if it is
@@ -62,16 +59,15 @@ use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::beams::BeamFrame;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::run::Point;
-use simplesim_core::thin_results::{STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW};
+use simplesim_core::thin_results::{
+    DrawnSurface, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW,
+};
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamId, BeamPointId, CrossSectionId, FaceId, Project};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Below this share of its part or frame a sheet or member is a detail.
 const DETAIL: f64 = 0.1;
-/// Below this diameter against the wall a tube with pressure inside shows more than 4 % too little stress, 8 %
-/// at 3 (docs/BENCHMARKS.md, section 19); that is worth a word.
-const PRESSED: f64 = 5.0;
 /// A sheet closes round if the sum of its normals is below this share of its area: 0 for a tube, 0.64
 /// for half of one.
 const CLOSES: f64 = 0.2;
@@ -96,6 +92,8 @@ const SOFT: f64 = 0.05;
 pub(crate) struct Limits {
     pub slenderness: Vec<Slenderness>,
     pub notes: Vec<String>,
+    /// Where the drawn surface is not the side that a pressure pushes on.
+    pub drawn_surfaces: Vec<DrawnSurface>,
     /// See [`simplesim_core::thin_results::ThinResults::coarse_edges`].
     pub coarse_edges: bool,
 }
@@ -321,6 +319,7 @@ impl Thin<'_> {
         let mut out = Vec::new();
         let mut details = Vec::new();
         let mut coarse_edges = false;
+        let mut drawn_surfaces = Vec::new();
         let mut stop = Vec::new();
         let folds = self.folds(joined);
         let at_joints: BTreeSet<(usize, usize)> = joined.iter().copied().collect();
@@ -390,11 +389,6 @@ impl Thin<'_> {
             if !found.warned.is_empty() {
                 let any =
                     |is: fn(&Slenderness) -> bool| found.warned.iter().any(|i| is(&own[*i].0));
-                let round = if any(|x| x.round && x.ratio() < PRESSED) {
-                    " With a pressure inside, the highest stress can be up to 10 % higher than shown."
-                } else {
-                    ""
-                };
                 let across = if any(|x| x.across) {
                     " Short sides at a fold or a joint move more in the calculation than in the real \
                      part when something pushes them sideways."
@@ -403,7 +397,7 @@ impl Thin<'_> {
                 };
                 let text = format!(
                     "{} Below {WARN_BELOW} times a shell is less exact, most of all near its corners \
-                     and joints.{round}{across} Calculate the part as a solid if the result matters.",
+                     and joints.{across} Calculate the part as a solid if the result matters.",
                     what(&found.warned, WARN_BELOW)
                 );
                 let at = worst(&own, &found.warned);
@@ -420,6 +414,7 @@ impl Thin<'_> {
                 ));
             }
             out.extend(own.into_iter().map(|x| x.0));
+            drawn_surfaces.extend(self.drawn_surfaces(s));
             let coarse = self.coarse_edges(s, sheets, &at_joints);
             coarse_edges |= coarse.is_some();
             details.extend(coarse.map(|(is, wanted)| {
@@ -518,6 +513,7 @@ impl Thin<'_> {
             slenderness: out,
             notes: details,
             coarse_edges,
+            drawn_surfaces,
         })
     }
 

@@ -380,10 +380,13 @@ pub(crate) fn report(
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
     out.coarse_edges = limits.coarse_edges;
     out.slenderness.clone_from(&limits.slenderness);
+    out.drawn_surfaces.clone_from(&limits.drawn_surfaces);
     out.notes.extend(thin.side_by_side.iter().cloned());
     out.notes.extend(thin.folds_too_near(project));
     out.notes
         .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
+    out.notes
+        .extend(out.drawn_surfaces.iter().map(|d| d.text.clone()));
     out.notes.extend(limits.notes.iter().cloned());
     out.notes
         .extend(out.soft_corners.iter().map(|c| c.text.clone()));

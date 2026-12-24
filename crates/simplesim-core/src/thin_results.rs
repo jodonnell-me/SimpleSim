@@ -79,6 +79,8 @@ pub struct ThinResults {
     pub slenderness: Vec<Slenderness>,
     /// Frames whose corners are softer than calculated.
     pub soft_corners: Vec<SoftCorners>,
+    /// Curved sheets with a pressure on the side that is not the drawn surface.
+    pub drawn_surfaces: Vec<DrawnSurface>,
     /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
     /// are larger than the narrow band in which it bends. A note says where.
     pub coarse_edges: bool,
@@ -634,6 +636,26 @@ impl SoftCorners {
     }
 }
 
+/// A pressure acts on curved sheets of a part, and the drawn surface is not the side that it pushes on. The
+/// force is the pressure times the area of the **drawn** surface (owner decision 2026-12-24).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnSurface {
+    /// The part.
+    pub part: PartId,
+    /// How much more force that is than on the real surface (0.1 = 10 % more, −0.1 = 10 % less). The
+    /// stress of a round sheet is off by about the same share.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+impl DrawnSurface {
+    /// Whether Simple mode shows it too: when the stress is too low by more than [`WORTH_TELLING`].
+    pub fn in_simple_mode(&self) -> bool {
+        self.share < -WORTH_TELLING
+    }
+}
+
 /// What a [`Slenderness`] is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlenderOn {
@@ -667,9 +689,11 @@ impl ThinResults {
         let limits = self.slenderness.iter().filter_map(|s| s.warning.as_deref());
         let stress = self.warnings.iter().filter(|w| w.in_simple_mode());
         let corners = self.soft_corners.iter().filter(|c| c.in_simple_mode());
+        let surfaces = self.drawn_surfaces.iter().filter(|d| d.in_simple_mode());
         limits
             .chain(stress.map(|w| w.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
+            .chain(surfaces.map(|d| d.text.as_str()))
             .collect()
     }
 

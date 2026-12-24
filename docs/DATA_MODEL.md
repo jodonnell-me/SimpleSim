@@ -885,7 +885,11 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     below zero from the bottom (a sheet has one face for both sides). So does the part along the normal of any
     force spread over a face; bearing and remote loads do not. A support on the same face takes its share.
     At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
-    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`).
+    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`). The strain at a
+    node of a sheet is that of its whole stress by Hooke's law, so it includes the stress of the pressure.
+  - *The force of a pressure on a sheet* is the pressure times the area of the drawn surface, also when
+    another side is the pushed one (owner decision 2026-12-24). `drawn_surfaces[]`: for each part where that
+    matters by how much the force is off, and a note.
   - `frames[]`: for each beam the forces and moments at its stations (at least 2, up to 13), their
     extremes with the place, and the highest stress with its place; `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a

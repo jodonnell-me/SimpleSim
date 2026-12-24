@@ -881,11 +881,32 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
    | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
 
-   With pressure outside nothing changes, as the highest stress is at the inside. The tube drawn as the middle of
-   its wall reads too high now: its load is the pressure times the area of the drawn face, which is
-   larger than the inside of the wall (by 11 % at 10). Before, that error and the missing stress nearly
-   cancelled. The owner decided on 2026-12-24 to keep the load on the drawn surface: it is easy to check by
-   hand, and the error is on the safe side.
+   With pressure outside nothing changes, as the highest stress is at the inside.
+
+   *The drawn surface and the pushed side.* The force is the pressure times the area of the **drawn** surface
+   (owner decision 2026-12-24; easy to check by hand). It is exact only where that is the side that the pressure
+   pushes on. Movement; highest stress of closed shapes against Lamé's formulas, in %, and the difference of
+   the force:
+
+   | Shape, drawn at | Pressure | Force at 10 | 5 | 10 | 20 |
+   |---|---|---|---|---|---|
+   | Tube, inside | inside | 0 | −4.2; −3.7 | −2.6; −1.4 | −1.4; −0.5 |
+   | Tube, middle | inside | +11 | +19.7; +14.6 | +8.2; +8.3 | +3.8; +4.4 |
+   | Tube, outside | inside | +22 | +43.6; +33.1 | +19.1; +18.0 | +9.0; +9.4 |
+   | Tube, inside | outside | −18 | −28.5; −32.4 | −15.5; −18.2 | −8.1; −9.7 |
+   | Tube, middle | outside | −9 | −10.7; −15.5 | −6.1; −9.1 | −3.3; −4.9 |
+   | Tube, outside | outside | 0 | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 |
+   | Ball, inside | inside | 0 | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 |
+   | Ball, middle | inside | +23 | +36.4; +20.2 | +14.2; +13.9 | +6.4; +8.3 |
+   | Ball, outside | inside | +49 | +96.4; +52.5 | +38.2; +31.5 | +17.3; +17.6 |
+   | Ball, inside | outside | −33 | −46.2; −53.1 | −26.6; −32.2 | −14.4; −17.9 |
+   | Ball, middle | outside | −17 | −16.0; −26.7 | −9.4; −16.2 | −5.2; −9.0 |
+   | Ball, outside | outside | 0 | +21.0; +5.6 | +9.6; +1.4 | +4.5; +0.3 |
+
+   So the error is on the safe side only for a pressure from inside. A note tells it wherever a pressure acts
+   on a curved sheet and the drawn surface is not the pushed side, with the difference of the force from the
+   local curvature; Simple mode has it too when the force is more than 10 % too low, which is about when the stress
+   is.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
@@ -912,8 +933,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *What it says about the limits 10 and 3.* At 10 a plain sheet or beam is within 2 %, and corners of
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
    to 34 % too much stress. A round tube
-   with pressure inside shows 1.4 % too little stress at 10, 3.7 % at 5 and 7.7 % at 3; the warning gives a number
-   below 5. The width of a long strip does not matter.
+   that is drawn at its inside shows 1.4 % too little stress at 10 under a pressure from inside, 3.7 % at 5 and
+   7.7 % at 3; drawn elsewhere the force is another one (see above). The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut

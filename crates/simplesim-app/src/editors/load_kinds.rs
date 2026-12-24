@@ -18,7 +18,7 @@ use simplesim_core::{
 
 use super::face_group;
 use super::fixture_kinds::{is_round, target_faces, tidy};
-use super::frame_picks::{FramePicks, NOT_WITH_FACES};
+use super::frame_picks::{FramePicks, NOT_WITH_FACES, OnBeams, without_part};
 use super::part_edges;
 use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 
@@ -294,7 +294,12 @@ impl LoadKindEditor {
             }
             target
         } else {
-            let part = part.ok_or_else(|| "Import a part first.".to_owned())?;
+            let takes = if self.choice == LoadKindChoice::Torque {
+                OnBeams::Points
+            } else {
+                OnBeams::Nothing
+            };
+            let part = part.ok_or_else(|| without_part(project, study, takes))?;
             if self.picks_edges() && !self.edges.is_empty() {
                 part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
             } else {

@@ -210,7 +210,7 @@ fn a_2d_study_refuses_shells_and_beams() {
     assert_eq!(*w.app.doc.project(), before);
 }
 
-const SHEETS: &str = "Rectangle(1) = {0,0,0, 120,60};
+pub(crate) const SHEETS: &str = "Rectangle(1) = {0,0,0, 120,60};
 Rectangle(2) = {0,30,0, 120,40};
 Rotate {{1,0,0}, {0,30,0}, Pi/2} {Surface{2};}
 Point(100) = {0,0,80};

@@ -4,7 +4,8 @@ use egui::{Align2, Color32, FontId, Mesh, Pos2, RichText, Sense, Shape, Stroke, 
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::{Command, CrossSectionId, DisplayUnits, Project, Quantity};
 
-use super::{Click, HelpArea, Verdict, header, input_text, picks, value_of};
+use super::number_box::{self, Kept};
+use super::{Click, HelpArea, Verdict, header, picks};
 
 /// The kinds of section, as offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,8 +72,13 @@ impl Kind {
         }
     }
 
-    /// Sizes to start with (mm).
-    fn start(self) -> [f64; 4] {
+    /// Sizes to start with (mm): round ones in the project's units.
+    fn start(self, units: DisplayUnits) -> [f64; 4] {
+        if units == DisplayUnits::Ips {
+            return self
+                .start_inches()
+                .map(|v| units.from_display(Quantity::Length, v));
+        }
         match self {
             Self::RoundBar => [20.0, 0.0, 0.0, 0.0],
             Self::RoundTube => [40.0, 3.0, 0.0, 0.0],
@@ -83,6 +89,19 @@ impl Kind {
             Self::Channel => [100.0, 50.0, 6.0, 8.5],
             Self::Angle => [50.0, 50.0, 5.0, 0.0],
             Self::T => [50.0, 50.0, 6.0, 6.0],
+        }
+    }
+
+    fn start_inches(self) -> [f64; 4] {
+        match self {
+            Self::RoundBar => [0.75, 0.0, 0.0, 0.0],
+            Self::RoundTube | Self::SquareTube => [1.5, 0.12, 0.0, 0.0],
+            Self::Rectangle => [1.25, 0.75, 0.0, 0.0],
+            Self::RectangularTube => [2.5, 1.5, 0.12, 0.0],
+            Self::I => [4.0, 2.25, 0.18, 0.25],
+            Self::Channel => [4.0, 2.0, 0.25, 0.35],
+            Self::Angle => [2.0, 2.0, 0.25, 0.0],
+            Self::T => [2.0, 2.0, 0.25, 0.25],
         }
     }
 
@@ -190,13 +209,14 @@ pub struct CrossSectionEditor {
     pub kind: Kind,
     /// The sizes as typed, in display units.
     pub sizes: [String; 4],
+    /// The kind and sizes the section has now, as put in the boxes.
+    kept: Option<(Kind, [Kept; 4])>,
 }
 
 fn texts(units: DisplayUnits, sizes: [f64; 4]) -> [String; 4] {
     sizes.map(|v| {
         if v > 0.0 {
-            let shown = units.to_display(Quantity::Length, v);
-            input_text((shown * 1e6).round() / 1e6)
+            number_box::length_text(units, v)
         } else {
             String::new()
         }
@@ -211,7 +231,8 @@ impl CrossSectionEditor {
             id: None,
             name: String::new(),
             kind,
-            sizes: texts(project.display_units, kind.start()),
+            sizes: texts(project.display_units, kind.start(project.display_units)),
+            kept: None,
         }
     }
 
@@ -224,6 +245,7 @@ impl CrossSectionEditor {
             name: section.name.clone(),
             kind,
             sizes: texts(project.display_units, sizes),
+            kept: Some((kind, sizes.map(|mm| Kept::new(project.display_units, mm)))),
         })
     }
 
@@ -231,7 +253,7 @@ impl CrossSectionEditor {
     pub fn set_kind(&mut self, units: DisplayUnits, kind: Kind) {
         if kind != self.kind {
             self.kind = kind;
-            self.sizes = texts(units, kind.start());
+            self.sizes = texts(units, kind.start(units));
         }
     }
 
@@ -239,7 +261,10 @@ impl CrossSectionEditor {
     pub fn shape(&self, units: DisplayUnits) -> Result<SectionShape, String> {
         let mut mm = [0.0; 4];
         for (i, label) in self.kind.sizes().iter().enumerate() {
-            let typed = value_of(&self.sizes[i])
+            let kept = (self.kept.as_ref())
+                .filter(|(kind, _)| *kind == self.kind)
+                .map(|(_, sizes)| &sizes[i]);
+            mm[i] = number_box::length_of(units, &self.sizes[i], kept)
                 .filter(|v| *v > 0.0)
                 .ok_or_else(|| {
                     format!(
@@ -248,7 +273,6 @@ impl CrossSectionEditor {
                         units.unit_label(Quantity::Length)
                     )
                 })?;
-            mm[i] = units.from_display(Quantity::Length, typed);
         }
         let shape = self.kind.shape(mm);
         match shape.problem() {
@@ -354,7 +378,7 @@ pub fn draw(
     egui::Grid::new("section_sizes").show(ui, |ui| {
         for (i, label) in editor.kind.sizes().iter().enumerate() {
             ui.label(format!("{label} ({unit})"));
-            ui.add(egui::TextEdit::singleline(&mut editor.sizes[i]).desired_width(70.0));
+            number_box::show(ui, &mut editor.sizes[i], "", 70.0);
             ui.end_row();
         }
     });

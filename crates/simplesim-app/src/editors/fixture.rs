@@ -10,7 +10,7 @@ use simplesim_core::{
     Study, Target,
 };
 
-use super::frame_picks::{FramePicks, NOT_WITH_FACES};
+use super::frame_picks::{FramePicks, NOT_WITH_FACES, OnBeams, without_part};
 use super::{Click, HelpArea, Verdict, fixture_names, header, next_name};
 use super::{face_group, part_edges};
 
@@ -160,7 +160,14 @@ impl FixtureEditor {
             }
             target
         } else {
-            let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+            let takes = if self.picks_edges() {
+                OnBeams::BeamsOrPoints
+            } else {
+                OnBeams::Nothing
+            };
+            let part = self
+                .part
+                .ok_or_else(|| without_part(project, study, takes))?;
             if self.picks_edges() {
                 part_edges::target_of(project, part, &self.faces, self.group, &self.edges)?
             } else {

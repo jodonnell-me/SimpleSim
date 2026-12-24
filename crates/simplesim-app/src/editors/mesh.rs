@@ -836,7 +836,19 @@ pub fn draw(
     let units = project.display_units;
     let u = units.unit_label(Quantity::Length);
     ui.add_space(4.0);
+    // Only what the study has is offered.
+    let solids = study
+        .is_none_or(|s| s.dimension.is_2d() || s.parts().iter().any(|p| !project.is_shell(*p)));
+    let shells = study.is_some_and(|s| crate::thin_scene::has_shell(project, s));
+    if !solids && !shells && study.is_some_and(|s| !s.frames().is_empty()) {
+        ui.label(
+            RichText::new("Beams need no choice of elements: each line is cut into pieces.").weak(),
+        );
+    }
     ui.horizontal(|ui| {
+        if !solids && (shells || study.is_some_and(|s| !s.frames().is_empty())) {
+            return;
+        }
         ui.label("Element:");
         use crate::ui_help::{meta_text, more::ids};
         // The table holds the 3D texts; a 2D study has triangles instead of tetrahedra.
@@ -860,18 +872,22 @@ pub fn draw(
         );
     });
     // Shells have their own choice: they start at high quality, solids at draft.
-    let shells = study.is_some_and(|s| crate::thin_scene::has_shell(project, s));
     if shells {
         ui.horizontal(|ui| {
             ui.label("Shells:");
             ui.radio_value(&mut editor.draft_shells, true, "Draft (fast)");
             ui.radio_value(&mut editor.draft_shells, false, "High quality");
         });
+        let solid_note = if solids {
+            "\"Element\" above is for the solids. "
+        } else {
+            ""
+        };
         ui.label(
-            RichText::new(
-                "\"Element\" above is for the solids. Draft shells have flat elements, which \
-                 are not exact enough for curved sheets.",
-            )
+            RichText::new(format!(
+                "{solid_note}Draft shells have flat elements, which are not exact enough for \
+                 curved sheets."
+            ))
             .weak(),
         );
     }
@@ -985,7 +1001,7 @@ pub fn draw(
             .weak(),
         );
     }
-    if editor.element == ElementOrder::Linear {
+    if solids && editor.element == ElementOrder::Linear || shells && editor.draft_shells {
         ui.add_space(6.0);
         ui.label(
             RichText::new(

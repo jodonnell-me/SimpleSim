@@ -89,9 +89,12 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
     };
     let (study, frames) = (study.id, study.frames().to_vec());
     let project = app.doc.project();
-    // Frames of the project that are not in this study can be added again.
-    let others = project.frames.iter().any(|f| !frames.contains(&f.id));
-    if frames.is_empty() && !others {
+    // Beams of the project that are not in this study can be added again, or deleted.
+    let others: Vec<(FrameId, String)> = (project.frames.iter())
+        .filter(|f| !frames.contains(&f.id))
+        .map(|f| (f.id, f.name.clone()))
+        .collect();
+    if frames.is_empty() && others.is_empty() {
         if project.cross_sections.is_empty() {
             return;
         }
@@ -104,6 +107,9 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
         .show(ui, |ui| {
             for frame in frames {
                 frame_rows(app, ui, study, frame);
+            }
+            for (id, name) in &others {
+                other_row(app, ui, study, *id, name);
             }
         });
     header.header_response.context_menu(|ui| {
@@ -127,6 +133,29 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
         }
     });
     sections(app, ui);
+}
+
+/// Beams that the study does not have: a grey row with a menu.
+fn other_row(app: &mut SimpleSimApp, ui: &mut Ui, study: StudyId, id: FrameId, name: &str) {
+    let text = RichText::new(format!("{name} (not in this study)")).weak();
+    let row = ui
+        .add(egui::Label::new(text).truncate().sense(Sense::click()))
+        .on_hover_text("Right-click to add these beams to the study, or to delete them.");
+    row.context_menu(|ui| {
+        if ui.button("Add to this study").clicked() {
+            ui.close();
+            in_study(app, study, id, true);
+        }
+        if ui.button("Delete").clicked() {
+            ui.close();
+            delete_all(app, id);
+        }
+    });
+}
+
+/// Deletes beams: out of their studies and gone, in one undo step.
+fn delete_all(app: &mut SimpleSimApp, frame: FrameId) {
+    editors::apply_and_report(app, Command::DeleteFrame { frame });
 }
 
 fn in_study(app: &mut SimpleSimApp, study: StudyId, frame: FrameId, on: bool) {
@@ -261,6 +290,10 @@ fn delete_beam(app: &mut SimpleSimApp, frame: FrameId, beam: simplesim_core::Bea
     let Some(b) = f.beam(beam) else {
         return;
     };
+    if f.beams.len() == 1 {
+        delete_all(app, frame);
+        return;
+    }
     let points = [b.a, b.b]
         .into_iter()
         .filter(|p| {
@@ -299,7 +332,7 @@ fn frame_menu(app: &mut SimpleSimApp, ui: &mut Ui, study: StudyId, id: FrameId) 
     }
     if ui.button("Delete").clicked() {
         ui.close();
-        editors::apply_and_report(app, Command::Delete { id: id.0 });
+        delete_all(app, id);
     }
 }
 

@@ -16,6 +16,7 @@ use simplesim_core::{
 
 use super::face_group;
 use super::fixture_kinds::tidy;
+use super::frame_picks::{OnBeams, without_part};
 use super::{Click, HelpArea, Verdict, header, load_names, next_name, value_of};
 
 /// The note under the connection choice.
@@ -138,7 +139,9 @@ impl RemoteEditor {
         if study.dimension.is_2d() {
             return Err("A remote load is for 3D studies only.".into());
         }
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+        let part = self
+            .part
+            .ok_or_else(|| without_part(project, study, OnBeams::Nothing))?;
         let target = face_group::target_of(project, part, &self.faces, self.group)?;
         let name = self.name.trim();
         if name.is_empty() {

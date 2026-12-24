@@ -994,7 +994,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Only the loaded rails | +2.7 % | +7.3 % |
    | With short rails of 350 mm without a load | +1.8 % | +22 % |
 
-   The program says about 8 %, with the short rails too: a member that hands over less than 5 % of the moment at a
+   The program says about 9 %, with the short rails too: a member that hands over less than 5 % of the moment at a
    point does not count there.
 
    *Other joints* have no number. A T of tubes: the lower one 400 mm long and held at both ends, the other one,

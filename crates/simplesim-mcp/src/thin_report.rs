@@ -527,6 +527,10 @@ pub(crate) fn beam_results(state: &dyn Reader, args: &Value) -> ToolResult {
     for w in (results.thin.iter()).flat_map(|t| t.simple_mode_warnings()) {
         let _ = write!(message, " WARNING: {w}");
     }
+    if let Some(note) = results.units_note(u) {
+        let _ = write!(message, " {note}");
+        data["units_note"] = json!(note);
+    }
     Ok((message, data))
 }
 

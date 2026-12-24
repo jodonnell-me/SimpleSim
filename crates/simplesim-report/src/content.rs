@@ -971,6 +971,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             for note in &mesh.notes {
                 blocks.push(Block::Text(note.clone()));
             }
+            if let Some(line) = results.units_note(project.display_units) {
+                blocks.push(Block::Text(line));
+            }
             if let Some(picture) = &input.pictures.mesh {
                 blocks.push(picture_block(
                     picture,

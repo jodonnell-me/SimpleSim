@@ -188,6 +188,11 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
             text: w.to_string(),
         });
     }
+    if !t.simple_mode_warnings().is_empty()
+        && let Some(line) = results.units_note(project.display_units)
+    {
+        blocks.push(Block::Text(line));
+    }
     let fos = results.lowest_factor_of_safety();
     blocks.push(Block::Pairs(vec![
         (

@@ -265,6 +265,10 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
             },
         );
     }
+    // With shells or beams the line goes with their warnings (`results_thin`).
+    if results.thin.is_none() {
+        crate::layout::results_thin::units_line(app, ui);
+    }
     if !a.unreliable.is_empty() {
         group(
             ui,

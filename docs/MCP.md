@@ -191,6 +191,10 @@ found. `replace_frame` does the same for beams from lines.
 `sample_points` and `sample_path` refuse a study of shells and beams only; in a study that also
 has solids they read the solids. For a beam use `beam_results`.
 
+**Units of warnings.** Warnings and notes are sentences written in the units of the run. After a
+change of the display units, `results_summary` and `beam_results` add `units_note`: "Warnings and
+notes are in the units of the run (MPa, mm). Run again to see them in psi, in."
+
 **Signs of the forces inside a beam** (`beam_results`, `results_summary` and the command line
 print the same): the forces are what the part of the beam beyond a cut (towards end b) puts on
 the part before it (towards end a), at the middle of the section's area. The beam's own axes: x

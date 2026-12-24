@@ -615,6 +615,57 @@ fn a_head_that_hangs_over_the_edge_of_a_sheet() {
     );
 }
 
+/// A spring pulls on the picked face evenly. So the stress of a sheet on a spring is that of the same sheet
+/// with that force as a load, everywhere, and nothing of it is marked as not reliable.
+#[test]
+fn a_spring_hides_no_stress() {
+    if !gmsh() {
+        return;
+    }
+    let plate = |with: &dyn Fn(&Model, PartId)| -> Model {
+        let m = Model::new();
+        let p = m.surface(
+            "Plate",
+            &strip(1, [0.0; 3], [200.0, 100.0], &[[100.0, 50.0]]),
+            2.0,
+        );
+        m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0] > 199.9), [1000.0, 0.0, 10.0]);
+        with(&m, p);
+        m.size(10.0);
+        m
+    };
+    let on_spring = plate(&|m, p| {
+        connect(
+            m,
+            ConnectorKind::Spring(Spring {
+                a: m.faces(p, |_| true),
+                b: None,
+                stiffness: 5.0,
+                sideways_stiffness: 0.0,
+                turning_stiffness: 0.0,
+                start_force: 0.0,
+                direction: Some(vec3([0.0, 0.0, 1.0])),
+            }),
+        );
+    });
+    let r = run_apart(&on_spring);
+    let a = assembly(&r);
+    let end = a.connectors[0].ends[0].force;
+    assert!(end[2] < -1.0, "{end:?}");
+    let loaded = plate(&|m, p| {
+        m.force(m.faces(p, |_| true), end);
+    })
+    .run();
+    let top = r.von_mises.iter().copied().fold(0.0, f64::max);
+    for (x, y) in r.von_mises.iter().zip(&loaded.von_mises) {
+        assert!((x - y).abs() < 1e-5 * top, "{x} {y}");
+    }
+    assert!(a.unreliable.is_empty(), "{:?}", a.unreliable);
+    let elsewhere = a.highest_stress_elsewhere.unwrap();
+    assert_eq!(elsewhere.value, top);
+}
+
 /// Two holes on one bolt or pin may be a little off one line. On thin sheets that is a large angle
 /// between their middles, but the bolt stays square to the sheets and carries the same.
 #[test]

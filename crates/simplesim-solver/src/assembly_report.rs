@@ -268,8 +268,14 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
                     sheets_at(mesh, nodes.into_iter()),
                 )
             }
-            _ => (elements_at(mesh, c.nodes()), sheets_at(mesh, c.nodes())),
+            // A spring pulls on the picked face evenly, like a load, and a load marks nothing. In
+            // a sheet the elements below the face are all there is, so marking them would hide the
+            // stress of the whole sheet.
+            _ => (elements_at(mesh, c.nodes()), Vec::new()),
         };
+        if elements.is_empty() && shells.is_empty() {
+            continue;
+        }
         out.push(UnreliableArea {
             cause: AreaCause::Connector(c.connector.id),
             elements,

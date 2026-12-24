@@ -9,7 +9,7 @@ parts can be calculated as shells, and frames as beams, which is much quicker th
 > **Version 0.9.6 (test release).** Please try it and tell us what goes wrong. See
 > [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.
 
-![The Start page with ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m9-start-page.png)
+![The Start page with ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/0.9.6-start-page.png)
 
 ![A stress result on a thick plate, with a colour bar](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m8-stress-y-le10.png)
 

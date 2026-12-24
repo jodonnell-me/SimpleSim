@@ -1178,7 +1178,7 @@ pub(crate) fn list_joints(project: &Project, args: &Value) -> Result<(String, Va
 }
 
 fn frame_schema() -> Value {
-    json!({"description": "The frame of beams: id or name. May be left out when there is one.",
+    json!({"description": "The set of beams (\"frame\"): id or name. May be left out when there is one.",
         "oneOf": [{"type": "integer"}, {"type": "string"}]})
 }
 

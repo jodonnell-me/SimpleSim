@@ -3,7 +3,7 @@
 
 use super::*;
 use simplesim_core::run::OwnReaction;
-use simplesim_core::thin_results::{BeamQuantity, SheetSide};
+use simplesim_core::thin_results::BeamQuantity;
 use std::f64::consts::PI;
 
 const RHO: f64 = 7.85e-9;

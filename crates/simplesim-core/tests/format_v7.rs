@@ -707,6 +707,7 @@ fn design_study_set_up_table_and_undo() {
         min_factor_of_safety: Some(20.0),
         pass: Some(true),
         stress_unreliable: false,
+        note: None,
         inputs_hash: None,
     };
     let o =

@@ -78,7 +78,9 @@
 //!   (`Project::cross_sections`), and for a study its frames (`Assembly::frames`), own
 //!   materials of frames (`MaterialCell::own_frames`), draft shell elements
 //!   (`MeshSettings::draft_shells`), joints of edges and beams with their length and
-//!   distance (`JointFacts`). A v11 file has none; all are left out of the file in that
+//!   distance (`JointFacts`), design studies of a thickness or a size of a cross-section
+//!   (`DesignParameter::Thickness`, `CrossSection`) and the note of their rows
+//!   (`DesignRow::note`). A v11 file has none; all are left out of the file in that
 //!   state, so the fingerprints of a v11 file's studies do not change.
 
 use crate::model::{FORMAT_VERSION, Project, StepFile};

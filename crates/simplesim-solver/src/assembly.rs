@@ -970,6 +970,7 @@ pub(crate) fn solve<'a>(
             }
         },
     )?;
+    sheets.add_pushes(&thin, &u);
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
     let stress: Vec<[f64; 6]> = slot_of
         .iter()

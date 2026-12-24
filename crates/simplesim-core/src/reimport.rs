@@ -640,7 +640,7 @@ pub fn describe_face(project: &Project, f: &Face) -> String {
 }
 
 /// Every face list in the project on `part`, with who owns it, in project order: face
-/// groups, fixtures, loads, mesh controls.
+/// groups, fixtures, loads, mesh controls, design studies of a thickness, joints, connectors.
 pub(crate) fn face_lists(p: &Project, part: PartId) -> Vec<(String, Vec<FaceId>)> {
     let mut out = Vec::new();
     for g in p.face_groups.iter().filter(|g| g.part == part) {
@@ -669,6 +669,10 @@ pub(crate) fn face_lists(p: &Project, part: PartId) -> Vec<(String, Vec<FaceId>)
                 target(format!("A mesh control in '{}'", c.name), t);
             }
         }
+    }
+    for (who, on, faces) in crate::design::thickness_faces(p) {
+        let faces = faces.clone();
+        target(who, &Target::Faces { part: on, faces });
     }
     for s in &p.studies {
         // The faces of automatic joints are found again, not carried over.
@@ -1021,6 +1025,9 @@ pub(crate) fn replace_part_geometry(
                 remap(target);
             }
         }
+    }
+    for faces in crate::design::thickness_faces_mut(p, part) {
+        *faces = m.map_list(faces).0;
     }
     for a in p.studies.iter_mut().map(|s| &mut s.assembly) {
         for j in &mut a.joints {

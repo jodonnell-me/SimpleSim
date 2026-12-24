@@ -2,6 +2,7 @@
 //! ([`simplesim_core::thin_results`]).
 
 use super::frames::{Frame, Rod};
+use super::push::add_across;
 use super::{Groups, Thin};
 use crate::assembly_report::{highest, volume_of};
 use crate::beam::Forces;
@@ -36,6 +37,9 @@ pub(crate) struct Sheets {
     /// For every node of every element the place of its value.
     value_of: Vec<u32>,
     sums: Vec<(SheetValue, f64)>,
+    /// For every value the push on its top and bottom, summed up like the value itself; see
+    /// [`super::push`].
+    pushes: Vec<[f64; 2]>,
     /// Area in the middle and volume of every element.
     sizes: Vec<(f64, f64)>,
     /// For every element the first one of its smooth sheet.
@@ -127,6 +131,7 @@ impl Sheets {
         Self {
             nodes,
             value_of,
+            pushes: vec![[0.0; 2]; sums.len()],
             sums,
             sizes: vec![(0.0, 0.0); count],
             region,
@@ -152,10 +157,23 @@ impl Sheets {
         }
     }
 
+    /// Adds how the loads push on the sides of the sheets; `u`: the movements of all nodes.
+    pub fn add_pushes(&mut self, thin: &Thin, u: &[f64]) {
+        for (e, at) in thin.pushes(u) {
+            for (v, push) in self.value_of[self.nodes * e..]
+                .iter()
+                .zip(&at[..self.nodes])
+            {
+                let to = &mut self.pushes[*v as usize];
+                (0..2).for_each(|side| to[side] += push[side]);
+            }
+        }
+    }
+
     fn values(&self) -> Vec<SheetValue> {
-        let mean = |(v, count): &(SheetValue, f64)| {
+        let mean = |((v, count), push): (&(SheetValue, f64), &[f64; 2])| {
             let c = count.max(1.0);
-            SheetValue {
+            let mut out = SheetValue {
                 top: v.top.map(|x| x / c),
                 middle: v.middle.map(|x| x / c),
                 bottom: v.bottom.map(|x| x / c),
@@ -163,9 +181,14 @@ impl Sheets {
                 moment: v.moment.map(|x| x / c),
                 shear: v.shear.map(|x| x / c),
                 ..*v
-            }
+            };
+            let [top, bottom] = push.map(|x| x / c);
+            add_across(&mut out.top, top, v.normal);
+            add_across(&mut out.middle, 0.5 * (top + bottom), v.normal);
+            add_across(&mut out.bottom, bottom, v.normal);
+            out
         };
-        self.sums.iter().map(mean).collect()
+        self.sums.iter().zip(&self.pushes).map(mean).collect()
     }
 }
 

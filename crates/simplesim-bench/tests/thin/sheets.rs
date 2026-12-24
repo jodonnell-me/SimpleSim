@@ -1,7 +1,6 @@
 //! Shells against plate and shell theory and against solids.
 
 use super::*;
-use simplesim_core::thin_results::{SheetSide, SheetValue};
 use std::f64::consts::PI;
 
 /// A flat plate in the plane z = 0.

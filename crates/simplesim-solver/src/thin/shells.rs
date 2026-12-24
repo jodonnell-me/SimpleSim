@@ -532,13 +532,14 @@ impl<'a> Thin<'a> {
             FaceLoad::Field { .. } => fine.as_slice(),
             _ => tri_rule_degree4(),
         };
+        let per_area = matches!(kind, FaceLoad::Pressure(_) | FaceLoad::Field { .. });
         for (e, side) in on {
             let shell = self.below_face(part, *e)?;
             let own = shell
                 .side_load(*side, rule, |x, normal| traction(kind, whole, x, normal))
                 .map_err(field_loads::named(&load.name))?;
             self.put(f, &self.mesh.shells.nodes_of(*e), &own);
-            pushes.push(self.push(*e, |x, normal| {
+            pushes.push(self.push(*e, per_area, |x, normal| {
                 traction(kind, whole, x, normal).map(|t| dot(t, normal))
             }));
         }

@@ -889,7 +889,7 @@ pub(crate) fn replace_file(
         .clone();
     let Some(source) = &old.source else {
         return Err(rejected(format!(
-            "Beams '{}' were drawn here, so they have no CAD file to replace.",
+            "The set of beams '{}' was drawn here, so it has no CAD file to replace.",
             old.name
         )));
     };

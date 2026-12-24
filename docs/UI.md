@@ -1180,7 +1180,7 @@ section wins.
   and joints on beams name both sides ("Beams 'x' point 2 – Part 'y' face 1").
 - A study without solids offers no solid element choice and no "Draft (Tet4)".
 - Pictures of these screens: `docs/screenshots/0.9.6-*.png`, made with
-  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|design` (add `-dark`) and
+  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|question|design` (add `-dark`) and
   `simplesim --screenshot out.bmp`.
 
 **As built (#372, result screens; details chosen by Claude).**

@@ -705,7 +705,7 @@ fn two_d_studies_refuse_shells_and_beams_both_ways() {
     let e = w.no(World::shell(w.a, vec![measured(TOP, 2.0)], &[]));
     assert_eq!(e, line);
     let frame = w.rack();
-    let beams_line = "Study 'Flat' is 2D, and beams only work in 3D. Use a 3D study for a frame.";
+    let beams_line = "Study 'Flat' is 2D, and beams only work in 3D. Use a 3D study for them.";
     let e = w.no(Command::SetStudyFrames {
         study: flat,
         frames: vec![frame],
@@ -1454,7 +1454,7 @@ fn a_frame_is_drawn_and_changed() {
     assert!(
         w.warnings()
             .iter()
-            .any(|x| x.contains("'Empty' has no beams"))
+            .any(|x| x.contains("'Empty' have no lines"))
     );
 }
 
@@ -1529,7 +1529,7 @@ fn what_is_in_use_cannot_be_deleted() {
     assert_eq!(
         lines,
         [
-            "Fixture 'Foot' is on beams 'Rack', which is not in this study. Add the frame to \
+            "Fixture 'Foot' is on beams 'Rack', which is not in this study. Add the beams to \
              the study, or change, switch off or delete the fixture."
         ]
     );
@@ -1555,6 +1555,54 @@ fn what_is_in_use_cannot_be_deleted() {
     w.ok(Command::Delete { id: frame.0 });
     w.ok(Command::Delete { id: w.tube.0 });
     assert!(w.p().frames.is_empty() && w.p().cross_sections.is_empty());
+}
+
+#[test]
+fn delete_frame_takes_beams_out_of_their_studies_and_names_what_uses_them() {
+    let mut w = world();
+    let frame = w.rack();
+    w.bracket_shell();
+    let delete = Command::DeleteFrame { frame };
+    let load = w.ok(w.load("Push", beams(frame, &[1, 2]), force(-1.0)));
+    assert_eq!(
+        w.no(delete.clone()),
+        "Beams 'Rack' are used by load 'Push'. Remove those uses first."
+    );
+    w.ok(Command::Delete {
+        id: load.created[0],
+    });
+    let joint = w.ok(w.add_joint(points(frame, &[4]), on(w.a, &[TOP]), JointKind::Bonded));
+    let e = w.no(delete.clone());
+    assert!(e.contains("used by joint"), "{e}");
+    w.ok(Command::Delete {
+        id: joint.created[0],
+    });
+    // A joint that a search found goes with the beams.
+    w.ok(w.found(
+        vec![],
+        vec![sheet_joint(points(frame, &[1, 4]), on(w.a, &[TOP]))],
+    ));
+    let before = w.hash();
+    let out = w.ok(delete);
+    assert_eq!(out.description, "Delete beams 'Rack'");
+    assert!(w.p().frames.is_empty() && w.st().frames().is_empty());
+    assert!(w.st().assembly.joints.is_empty());
+    w.s.undo().unwrap();
+    assert_eq!(w.hash(), before);
+}
+
+#[test]
+fn delete_frame_is_refused_while_a_design_study_varies_its_section() {
+    use simplesim_core::cross_section::SectionSize;
+    let mut w = world();
+    let frame = w.rack();
+    let wall = DesignParameter::CrossSection {
+        cross_section: w.tube,
+        size: SectionSize::Wall,
+    };
+    w.sweep(wall, &[1.0, 2.0]);
+    let e = w.no(Command::DeleteFrame { frame });
+    assert!(e.contains("design study 'Sweep'"), "{e}");
 }
 
 #[test]
@@ -1974,7 +2022,7 @@ fn a_study_of_beams_only() {
     assert_eq!(w.st().items(), [StudyItem::Frame(frame)]);
     assert_eq!(
         cells::cell_summary(w.p(), w.study, CellKind::Geometry),
-        "1 frame"
+        "1 set of beams"
     );
     assert!(joints_current(w.p(), w.study));
     w.ok(w.fixture("Loose", points(frame, &[1]), FixtureKind::Fixed));
@@ -2096,7 +2144,7 @@ fn copied_and_linked_studies_take_their_frames_along() {
     assert_eq!(w.p().study(other).unwrap().frames(), [frame]);
     assert_eq!(
         cells::cell_summary(w.p(), other, CellKind::Geometry),
-        "1 part, 1 frame"
+        "1 part, 1 set of beams"
     );
     w.ok(loads);
     // The same part without the frame is other geometry.

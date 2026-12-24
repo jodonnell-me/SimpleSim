@@ -74,10 +74,7 @@ pub fn show(ui: &mut Ui, text: &mut String, hint: &str, min: f32) -> Response {
     };
     let needed = width(text).max(width(hint)).max(min);
     // A given size: a grid or a full row would make the box narrower than its text.
-    let size = vec2(
-        needed + ui.spacing().button_padding.x,
-        ui.spacing().interact_size.y,
-    );
+    let size = vec2(needed + PADDING, ui.spacing().interact_size.y);
     ui.add_sized(
         size,
         TextEdit::singleline(text)

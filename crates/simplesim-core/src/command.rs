@@ -2103,7 +2103,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let cell = s.material_cell;
             if !s.has_frame(*frame) {
                 return Err(CommandError::Rejected(format!(
-                    "Beams '{}' are not in study '{}'.",
+                    "The set of beams '{}' is not in study '{}'.",
                     p.frame_name(*frame),
                     s.name
                 )));

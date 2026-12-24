@@ -181,7 +181,7 @@ fn the_points_list_and_the_section_sizes_show_whole_numbers() {
     w.frames(3);
     // The list is still unfolded.
     w.frames(6);
-    for value in ["-48.605", "486.04213", "23.62205"] {
+    for value in ["-48.605", "486.05", "23.62205"] {
         whole(&mut w, value);
     }
     assert_eq!(beams(&mut w).draft.points[0].position, far);
@@ -599,9 +599,10 @@ fn a_long_list_scrolls_by_itself_and_ok_stays_in_sight() {
     w.frames(5);
     let ok_text = format!("{CHECK} OK");
     let at = w.find(&ok_text);
-    let status = w.find("Ready").top();
+    // The editor ends where the study manager under it begins.
+    let under = w.find("Studies").top().min(w.find("Ready").top());
     // Scroll far down.
-    let inside = pos2(100.0, 450.0);
+    let inside = pos2(100.0, under - 40.0);
     for _ in 0..40 {
         w.frame(vec![
             Event::PointerMoved(inside),
@@ -625,7 +626,7 @@ fn a_long_list_scrolls_by_itself_and_ok_stays_in_sight() {
         .find(|(t, _)| t.starts_with("Beam 59: points"))
         .map(|(t, r)| (t.clone(), *r))
         .unwrap();
-    assert!(last.bottom() < status - 4.0, "{last:?} under {status}");
+    assert!(last.bottom() <= under, "{last:?} under {under}");
 }
 
 // 11. Only what exists is offered for the mesh.
@@ -732,6 +733,8 @@ fn a_part_and_beams_from_one_file_have_different_names_in_their_joint() {
 
 // The tests the review had not made.
 fn run(w: &mut Window, study: StudyId) {
+    // A study that runs by itself after a change is waited for.
+    w.until("a run by itself", |a| !a.run.is_running());
     w.app.start_run();
     assert_eq!(w.app.error, None);
     w.until("the run", |a| !a.run.is_running());

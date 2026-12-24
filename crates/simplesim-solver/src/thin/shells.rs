@@ -24,14 +24,14 @@ use std::collections::{BTreeSet, HashMap};
 
 /// Below this share of the largest eigenvalue two sheets lie so nearly in one plane (20° or
 /// less) that where their middles meet is not looked for: with different thicknesses that is far
-/// away.
-const NEARLY_FLAT: f64 = 0.03;
+/// away. See [`super::wedges`] for what is done there.
+pub(super) const NEARLY_FLAT: f64 = 0.03;
 
 /// Where the middles of the sheets round a node meet: `sheets` has the normal and the way from the
 /// node `x` to the middle along it, of each. The nearest p to x with nᵢ·(p − x) = offsetᵢ, in the
 /// least-squares sense: (Σ nᵢ nᵢᵀ)(p − x) = Σ offsetᵢ nᵢ, without the directions in which the
-/// sheets hardly differ.
-pub(super) fn middle_point(x: Point, sheets: &[(Point, f64)]) -> Point {
+/// sheets hardly differ: those whose eigenvalue is below the share `flat` of the largest.
+pub(super) fn middle_point(x: Point, sheets: &[(Point, f64)], flat: f64) -> Point {
     let (mut a, mut b) = ([[0.0; 3]; 3], [0.0; 3]);
     for (n, offset) in sheets {
         for i in 0..3 {
@@ -42,7 +42,7 @@ pub(super) fn middle_point(x: Point, sheets: &[(Point, f64)]) -> Point {
     let (values, vectors) = jacobi_eigen(a);
     let largest = values.iter().copied().fold(0.0, f64::max);
     let mut p = x;
-    for k in (0..3).filter(|k| values[*k] > NEARLY_FLAT * largest) {
+    for k in (0..3).filter(|k| values[*k] > flat * largest) {
         let v: Point = std::array::from_fn(|i| vectors[i][k]);
         p = add_scaled(p, dot(v, b) / values[k], v);
     }
@@ -101,9 +101,14 @@ impl<'a> Thin<'a> {
             }
         }
         for (&n, sheets) in &round {
-            self.points[n] = middle_point(self.mesh.nodes[n], sheets);
+            self.points[n] = middle_point(self.mesh.nodes[n], sheets, NEARLY_FLAT);
         }
-        self.middles = super::middles::middles(self.mesh, &round);
+        self.wedges = super::wedges::wedges(self, project, &round);
+        for (n, p) in &self.wedges.points {
+            self.points[*n] = *p;
+        }
+        self.middles = super::middles::middles(self.mesh, &round, &self.wedges.points);
+        self.lower_middles();
         for (n, slide) in &self.middles.slides {
             self.points[*n] = add_scaled(self.points[*n], 1.0, *slide);
         }
@@ -139,8 +144,8 @@ impl<'a> Thin<'a> {
         e: usize,
         stiff: bool,
     ) -> Result<Shell, SolveError> {
-        let shape = self.middle_of(e);
-        self.made(part, e, shape, stiff)
+        let thickness = self.thickness_of(e).unwrap_or(0.0);
+        self.made(part, e, self.middle_of(e), thickness, stiff)
     }
 
     /// The same for the loads on its CAD face: it goes on to the edge of the picked face, also where the
@@ -148,7 +153,9 @@ impl<'a> Thin<'a> {
     fn below_face(&self, part: &ShellPart, e: usize) -> Result<Shell, SolveError> {
         let shells = &self.mesh.shells;
         let middles = shells.middle_of(e, &self.mesh.nodes);
-        self.made(part, e, middles.map(|m| (m, shells.normals_of(e))), false)
+        let shape = middles.map(|m| (m, shells.normals_of(e)));
+        let thickness = shells.face_of(e).map_or(0.0, |f| f.thickness);
+        self.made(part, e, shape, thickness, false)
     }
 
     /// Where the middle of an element is at its nodes, and the normals there.
@@ -165,11 +172,11 @@ impl<'a> Thin<'a> {
         part: &ShellPart,
         e: usize,
         shape: Option<(Vec<Point>, Vec<Point>)>,
+        thickness: f64,
         stiff: bool,
     ) -> Result<Shell, SolveError> {
         let shells = &self.mesh.shells;
         let missing = || SolveError::Numerical("a shell element is on no face.".into());
-        let face = shells.face_of(e).ok_or_else(missing)?;
         let (middles, normals) = shape.ok_or_else(missing)?;
         let nodes: Vec<Point> = shells.nodes_of(e).iter().map(|n| self.points[*n]).collect();
         let make = if stiff {
@@ -177,8 +184,7 @@ impl<'a> Thin<'a> {
         } else {
             Shell::for_loads
         };
-        make(&nodes, &middles, &normals, face.thickness, &part.elasticity)
-            .map_err(|why| part.named(why))
+        make(&nodes, &middles, &normals, thickness, &part.elasticity).map_err(|why| part.named(why))
     }
 
     fn shell_part(&self, id: PartId) -> Result<&ShellPart<'a>, SolveError> {

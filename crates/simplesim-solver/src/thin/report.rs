@@ -394,6 +394,7 @@ pub(crate) fn report(
     out.drawn_surfaces.clone_from(&limits.drawn_surfaces);
     out.notes.extend(thin.side_by_side.iter().cloned());
     out.notes.extend(thin.folds_too_near(project));
+    out.notes.extend(thin.unknown_folds(project));
     out.notes
         .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
     out.notes

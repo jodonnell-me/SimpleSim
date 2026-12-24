@@ -47,6 +47,7 @@ mod shells;
 #[cfg(test)]
 mod tests;
 mod touching;
+mod wedges;
 
 use crate::constraints::Constraints;
 use crate::coupling::{RigidCoupling, cross};
@@ -87,6 +88,8 @@ pub(crate) struct Thin<'a> {
     pub points: Vec<Point>,
     /// Where the middles of the sheets are near folds.
     middles: middles::Middles,
+    /// Gentle folds between sheets of different thickness.
+    wedges: wedges::Wedges,
     /// The mesh node of every turning node, in their order behind the nodes of the mesh.
     pub turning: Vec<usize>,
     turn_of: Vec<usize>,
@@ -173,6 +176,7 @@ impl<'a> Thin<'a> {
             mesh,
             points: Vec::new(),
             middles: middles::Middles::default(),
+            wedges: wedges::Wedges::default(),
             turning: Vec::new(),
             turn_of: Vec::new(),
             reach: Vec::new(),

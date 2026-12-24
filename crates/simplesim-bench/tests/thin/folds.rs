@@ -51,6 +51,10 @@ struct Angle {
     held: Held,
     /// From where to where the block goes along x.
     block: [f64; 2],
+    /// The thickness changes in a step at the fold and not where the backs of the legs meet.
+    step: bool,
+    /// Thicknesses for the sheets that are not those of the solid.
+    typed: Option<[f64; 2]>,
 }
 
 const WIDE: f64 = 40.0;
@@ -64,6 +68,8 @@ impl Angle {
             angle: 90.0,
             held,
             block: [-30.0, 70.0],
+            step: false,
+            typed: None,
         }
     }
 
@@ -85,8 +91,28 @@ impl Angle {
         std::array::from_fn(|k| self.upright * u[k] + share * self.t[1] * m[k])
     }
 
-    /// The mean movement of the end of the upright under a force (N), along and across the upright.
+    /// The mean movement of the end of the upright under a force (N), across and along the upright.
     fn moved(&self, made: Made, across: f64, along: f64) -> [f64; 2] {
+        let Some((r, part)) = self.run(made, across, along) else {
+            return [f64::NAN; 2];
+        };
+        let [u, inside] = self.axes();
+        let at_end = |x: Point| x[0] * u[0] + x[2] * u[1] > self.upright - 1e-4;
+        let own = r.mesh.parts.iter().find(|p| p.keys.part == part);
+        let list: Vec<usize> = (own.map_or(0..r.mesh.nodes.len(), |p| p.nodes.clone()))
+            .filter(|n| at_end(r.mesh.nodes[*n]))
+            .collect();
+        let mean = |d: [f64; 2]| {
+            let sum: f64 = (list.iter())
+                .map(|n| r.displacement[*n][0] * d[0] + r.displacement[*n][2] * d[1])
+                .sum();
+            sum / list.len() as f64
+        };
+        [mean(inside), mean(u)]
+    }
+
+    /// The results, and the part. Nothing if the angle does not lie on its block.
+    fn run(&self, made: Made, across: f64, along: f64) -> Option<(RunResults, PartId)> {
         let m = Model::new();
         let point = |i: usize, [x, z]: [f64; 2]| format!("Point({i}) = {{{x},0,{z}}};\n");
         let extrude = |what: &str| format!("Extrude {{0,{WIDE},0}} {{ {what} }}\n");
@@ -108,21 +134,26 @@ impl Angle {
             });
             part
         } else {
-            let corners = [
-                [0.0; 2],
-                [self.foot, 0.0],
-                [self.foot, self.t[0]],
-                self.corner(1.0),
-                self.end(1.0),
-                self.end(0.0),
-            ];
+            let [a, b] = self.t;
+            let mut corners = vec![[0.0; 2], [self.foot, 0.0], [self.foot, a]];
+            if !self.step {
+                corners.push(self.corner(1.0));
+            } else if a > b {
+                // The end of the foot is upright, and the thinner leg begins on it.
+                corners.extend([[0.0, a], [0.0, b / inside[1]]]);
+            } else {
+                // The end of the other leg is square to it, and the foot begins on that.
+                corners.extend([a / inside[1], b].map(|r| inside.map(|v| r * v)));
+            }
+            corners.extend([self.end(1.0), self.end(0.0)]);
             let mut s: String = (corners.iter().enumerate())
                 .map(|(i, c)| point(i + 1, *c))
                 .collect();
-            for i in 1..7 {
-                s += &format!("Line({i}) = {{{i},{}}};\n", i % 6 + 1);
+            let n = corners.len();
+            for i in 1..=n {
+                s += &format!("Line({i}) = {{{i},{}}};\n", i % n + 1);
             }
-            s += "Curve Loop(1) = {1:6}; Plane Surface(1) = {1};\n";
+            s += &format!("Curve Loop(1) = {{1:{n}}}; Plane Surface(1) = {{1}};\n");
             s += &extrude("Surface{1};");
             let part = m.solid("Angle", &s);
             let sign = match made {
@@ -142,9 +173,12 @@ impl Angle {
                 assert_eq!(picked.len(), 2);
                 m.shell_of(part, &picked);
                 // Measured where the angle leaves enough of the other side below the picked one.
-                let foot = m.face_ids(part, |f| f.normal.is_some_and(|n| n.z.abs() > 0.9999));
+                let foot = m.face_ids(part, |f| {
+                    f.normal.is_some_and(|n| n.z.abs() > 0.9999) && f.centroid.x > 1.0
+                });
                 m.sheet(part, |f| {
-                    f.typed = Some(self.t[usize::from(!foot.contains(&f.face))]);
+                    let t = self.typed.unwrap_or(self.t);
+                    f.typed = Some(t[usize::from(!foot.contains(&f.face))]);
                 });
             }
             part
@@ -167,6 +201,7 @@ impl Angle {
             Held::Face => {
                 let foot = m.faces(part, |f| {
                     f.normal.is_some_and(|n| n.z.abs() > 0.999)
+                        && f.centroid.x > 1.0
                         && match made {
                             Solid(_) => f.centroid.z.abs() < 1e-6,
                             _ => f.centroid.z < self.t[0] + 1e-6,
@@ -191,15 +226,15 @@ impl Angle {
                         material: Some(soft),
                     });
                 }
+                m.fix(m.faces(block, |f| f.centroid.z < -19.9), FixtureKind::Fixed);
                 if m.joints().is_empty() {
                     // The search leaves out what is very narrow, and the run says so.
                     let why = m.refused();
                     println!("@@ no joint found, {made:?}, block {:?}: {why}", self.block);
-                    return [f64::NAN; 2];
+                    return None;
                 }
                 all_joints(&m, kind);
                 assert_eq!(m.joints().len(), 1);
-                m.fix(m.faces(block, |f| f.centroid.z < -19.9), FixtureKind::Fixed);
                 if kind == JointKind::Sliding {
                     // Only what the joint leaves free.
                     m.hold(side(&at_foot), [true, true, false]);
@@ -226,17 +261,7 @@ impl Angle {
         });
         let r = m.try_run().unwrap();
         solved(&r);
-        let own = r.mesh.parts.iter().find(|p| p.keys.part == part);
-        let list: Vec<usize> = (own.map_or(0..r.mesh.nodes.len(), |p| p.nodes.clone()))
-            .filter(|n| at_end(r.mesh.nodes[*n]))
-            .collect();
-        let mean = |d: [f64; 2]| {
-            let sum: f64 = (list.iter())
-                .map(|n| r.displacement[*n][0] * d[0] + r.displacement[*n][2] * d[1])
-                .sum();
-            sum / list.len() as f64
-        };
-        [mean(inside), mean(u)]
+        Some((r, part))
     }
 }
 
@@ -348,6 +373,228 @@ fn table_ends() {
 #[ignore = "a table, some minutes"]
 fn table_starts() {
     on_a_part_of(&STARTS);
+}
+
+/// Gentle folds between two thicknesses, from a corner to a flat sheet: (thicknesses, step).
+fn gentle(held: Held, t: [f64; 2], step: bool, angles: &[f64]) {
+    if !gmsh() {
+        return;
+    }
+    for angle in angles {
+        let a = Angle {
+            t,
+            angle: *angle,
+            step,
+            ..Angle::new(40.0, 3.0, held)
+        };
+        let what = format!("{held:?} t {t:?} at {angle}, step {step}");
+        // The force on the end acts in its middle, and there is no other side to pick at a step.
+        let want = a.moved(Solid(1.5), 100.0, 0.0)[0];
+        let made: &[Made] = match step {
+            true => &[Outside(2.5), Outside(8.0)],
+            false => &[Middles(2.5), Outside(2.5), Inside(2.5), Outside(8.0)],
+        };
+        let got: Vec<String> = (made.iter())
+            .map(|m| {
+                let u = a.moved(*m, 100.0, 0.0)[0];
+                format!("{m:?} {:+.1}", 100.0 * (u / want - 1.0))
+            })
+            .collect();
+        println!("@@ {what}: solid {want:.5e}, {} %", got.join(", "));
+    }
+}
+
+const GENTLE: [f64; 9] = [
+    140.0, 150.0, 155.0, 158.0, 160.0, 162.0, 166.0, 170.0, 175.0,
+];
+const STEPS: [f64; 6] = [150.0, 160.0, 165.0, 170.0, 175.0, 180.0];
+
+/// Legs of the same thickness: what the joint holds below the fold goes to nothing.
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_gentle_equal() {
+    let angles = [165.0, 170.0, 172.0, 173.0, 174.0, 175.0, 176.0];
+    gentle(GLUED, [3.0; 2], false, &angles);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_gentle_end() {
+    gentle(Held::End, [6.0, 3.0], false, &GENTLE);
+    gentle(Held::End, [3.0, 6.0], false, &GENTLE);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_gentle_glued_thick_foot() {
+    gentle(GLUED, [6.0, 3.0], false, &GENTLE);
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_gentle_glued_thin_foot() {
+    gentle(GLUED, [3.0, 6.0], false, &GENTLE);
+}
+
+/// Sheets of 6 and 3 mm that meet at a gentle fold. The solid is a wedge there, some thicknesses long, and
+/// so are the sheets.
+#[test]
+fn gentle_folds_between_two_thicknesses() {
+    if !gmsh() {
+        return;
+    }
+    for (t, angle) in [
+        ([6.0, 3.0], 170.0),
+        ([3.0, 6.0], 170.0),
+        ([3.0, 6.0], 160.0),
+    ] {
+        let a = Angle {
+            t,
+            angle,
+            ..Angle::new(40.0, 3.0, Held::End)
+        };
+        let [middles, outside, inside] =
+            off(&format!("{t:?} at {angle}"), &a, 2.5, &[5.0], ACROSS)[0];
+        assert!(middles.abs() < 15.0, "{middles}");
+        assert!(
+            outside.abs() < 3.0 && inside.abs() < 3.0,
+            "{outside} {inside}"
+        );
+    }
+}
+
+/// The same, where the thickness changes in a step at the fold, up to a flat sheet.
+#[test]
+fn a_step_in_thickness() {
+    if !gmsh() {
+        return;
+    }
+    for (t, angle) in [
+        ([6.0, 3.0], 180.0),
+        ([3.0, 6.0], 170.0),
+        ([6.0, 3.0], 150.0),
+    ] {
+        let a = Angle {
+            t,
+            angle,
+            step: true,
+            ..Angle::new(40.0, 3.0, Held::End)
+        };
+        let [want, got] = [Solid(2.5), Outside(5.0)].map(|m| a.moved(m, 100.0, 0.0)[0]);
+        println!(
+            "@@ step {t:?} at {angle}: solid {want:.5e}, {:+.1} %",
+            100.0 * (got / want - 1.0)
+        );
+        near("step", got, want, 5.0);
+    }
+}
+
+/// A gentle fold whose shape the program cannot know has a note; one that the solid shows has none.
+#[test]
+fn folds_of_unknown_shape_are_named() {
+    if !gmsh() {
+        return;
+    }
+    let notes = |a: &Angle, made: Made| {
+        let (r, _) = a.run(made, 100.0, 0.0).unwrap();
+        let notes = r.thin.as_deref().unwrap().notes.clone();
+        (notes.into_iter())
+            .filter(|n| n.contains("gentle fold"))
+            .collect::<Vec<_>>()
+    };
+    let a = Angle {
+        t: [6.0, 3.0],
+        angle: 170.0,
+        ..Angle::new(40.0, 3.0, Held::End)
+    };
+    assert_eq!(notes(&a, Outside(5.0)), Vec::<String>::new());
+    let drawn = notes(&a, Middles(5.0));
+    assert_eq!(drawn.len(), 1);
+    assert!(drawn[0].contains("up to the drawn fold"), "{drawn:?}");
+    // The program is told 6 and 3 mm where the solid has 4 mm.
+    let typed = Angle {
+        typed: Some([6.0, 3.0]),
+        t: [4.0; 2],
+        ..a
+    };
+    let typed = notes(&typed, Outside(5.0));
+    assert_eq!(typed.len(), 1);
+    assert!(typed[0].contains("does not show"), "{typed:?}");
+}
+
+/// The two shapes that are worse than the usual bracket: a foot thicker than its upright, an acute angle.
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_worse() {
+    if !gmsh() {
+        return;
+    }
+    let of = |t: [f64; 2], angle: f64| Angle {
+        t,
+        angle,
+        ..Angle::new(40.0, 3.0, GLUED)
+    };
+    let shapes = [
+        of([4.0, 3.0], 90.0),
+        of([5.0, 3.0], 90.0),
+        of([6.0, 3.0], 90.0),
+        of([8.0, 3.0], 90.0),
+        of([3.0; 2], 80.0),
+        of([3.0; 2], 75.0),
+        of([3.0; 2], 60.0),
+        of([3.0; 2], 45.0),
+        of([3.0; 2], 30.0),
+    ];
+    for a in shapes {
+        let what = format!("Bonded t {:?} at {}", a.t, a.angle);
+        off(&what, &a, 1.5, &[2.5], ACROSS);
+    }
+}
+
+/// What the note at the joint says about a corner.
+#[test]
+fn the_note_at_a_corner() {
+    if !gmsh() {
+        return;
+    }
+    for (t, angle, worse) in [
+        ([3.0; 2], 90.0, false),
+        ([3.0, 5.0], 90.0, false),
+        ([5.0, 3.0], 90.0, true),
+        ([3.0; 2], 60.0, true),
+    ] {
+        let a = Angle {
+            t,
+            angle,
+            ..Angle::new(40.0, 3.0, GLUED)
+        };
+        let (r, _) = a.run(Middles(8.0), 100.0, 0.0).unwrap();
+        let notes = &r.assembly.as_deref().unwrap().notes;
+        let corner: Vec<&String> = (notes.iter())
+            .filter(|n| n.contains("has a corner on this joint"))
+            .collect();
+        assert_eq!(corner.len(), 1, "{notes:?}");
+        let says = |what: &str| corner[0].contains(what);
+        assert_eq!(
+            says("about 10 % too far"),
+            worse,
+            "{t:?} {angle}: {corner:?}"
+        );
+        assert_eq!(
+            says("about 5 % too far"),
+            !worse,
+            "{t:?} {angle}: {corner:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "a table, some minutes"]
+fn table_steps() {
+    for held in [Held::End, GLUED] {
+        gentle(held, [6.0, 3.0], true, &STEPS);
+        gentle(held, [3.0, 6.0], true, &STEPS);
+    }
 }
 
 /// The block ends below the corner, so that nothing but the corner of the angle is on it: that held nothing.

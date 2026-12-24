@@ -34,12 +34,18 @@
 //!   of a tube then stays the same number all round, and gives no error. The place of a point in a
 //!   patch is its direction from the middle in the tangent plane there, at its true distance.
 //!
+//! # Edges
+//! A thin sheet has a layer at its edges that elements larger than the thickness cannot follow, and
+//! that this recovery does not see. [`super::rims`] adds its energy.
+//!
 //! # What is left out
 //! **Beams.** Their elements are exact for the loads between their nodes, but not for everything (a
 //! curved line of straight pieces), so they have no estimate, and are not counted as exact:
 //! [`simplesim_core::error_estimate::ErrorEstimate::beams_left_out`] says so.
 
 use super::Thin;
+use super::middles::Moved;
+use super::rims::{self, AtRim, Rim};
 use crate::coupling::cross;
 use crate::error_estimate::{quadratic_basis, solve_small};
 use crate::shell::Shell;
@@ -51,6 +57,7 @@ use crate::surface::{add_scaled, dot, norm, sub};
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults};
 use simplesim_core::thin_results::ShellResult;
 use simplesim_core::{Project, StudyId};
+use std::collections::BTreeMap;
 
 /// Values at a point: a [`Layer`] at each of the three heights.
 const C: usize = 15;
@@ -73,7 +80,11 @@ struct Own {
 #[derive(Default)]
 pub(crate) struct Stresses {
     elements: Vec<Own>,
+    /// The middles and normals of elements near folds (`middles`).
+    moved: Moved,
     materials: Vec<Compliance>,
+    /// The edges with a thin layer; see `super::rims`.
+    pub rims: Vec<Rim>,
 }
 
 /// The energies of the shell elements, in order (N·mm and mm³).
@@ -82,9 +93,19 @@ pub(crate) struct Energies {
     pub error: Vec<f64>,
     pub energy: Vec<f64>,
     pub volume: Vec<f64>,
+    /// See [`simplesim_core::error_estimate::ErrorEstimate::in_edge_layer`], by the number of the shell element.
+    pub in_edge_layer: BTreeMap<usize, f64>,
 }
 
 impl Stresses {
+    /// None yet, for the shells of a study.
+    pub fn of(thin: &Thin) -> Self {
+        Self {
+            moved: thin.middles.moved.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Takes those of the next element, in the state `movements`. `part`: the place of its part
     /// among the shells.
     pub fn add(&mut self, shell: &Shell, movements: &[f64], part: usize) -> Result<(), SolveError> {
@@ -112,10 +133,10 @@ impl Stresses {
         shells: &[ShellResult],
         control: &RunControl,
     ) -> Result<Energies, SolveError> {
-        let places = Places::of(mesh, shells)?;
+        let places = Places::of(mesh, shells, &self.moved)?;
         let better = self.recover(mesh, &places, control)?;
         let nodes = places.per_element;
-        self.energies(control, |e, l, p| {
+        let mut out = self.energies(control, |e, l, p| {
             let own = &places.of[nodes * e..nodes * (e + 1)];
             let mut out = [0.0; C];
             for (i, h) in shape(nodes, l).into_iter().enumerate().take(nodes) {
@@ -124,7 +145,19 @@ impl Stresses {
                 (0..C).for_each(|k| out[k] += h * there[k]);
             }
             out
-        })
+        })?;
+        let of = |e: usize| {
+            let own = &self.elements[e];
+            let thickness = mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+            AtRim {
+                samples: &own.samples,
+                compliance: &self.materials[own.material],
+                thickness,
+                area: out.volume[e] / thickness,
+            }
+        };
+        out.in_edge_layer = rims::add(&self.rims, nodes == 6, of, &mut out.error);
+        Ok(out)
     }
 
     /// The energies of the difference to `better`, which gives the stresses at a point of an element
@@ -299,7 +332,7 @@ struct Places {
 }
 
 impl Places {
-    fn of(mesh: &FeMesh, shells: &[ShellResult]) -> Result<Self, SolveError> {
+    fn of(mesh: &FeMesh, shells: &[ShellResult], moved: &Moved) -> Result<Self, SolveError> {
         let per_element = if mesh.shells.tri_mid.is_empty() { 3 } else { 6 };
         let wrong = || SolveError::Numerical("the results do not belong to this mesh.".into());
         let mut of = vec![usize::MAX; per_element * mesh.shells.tris.len()];
@@ -314,12 +347,16 @@ impl Places {
                 let place = all.get_mut(*to).ok_or_else(wrong)?;
                 if place.is_none() {
                     let e = s.elements.start + i / per_element;
-                    let middle = mesh.shells.middle_of(e, &mesh.nodes).ok_or_else(wrong)?;
-                    let normal = mesh.shells.normals_of(e)[i % per_element];
-                    *place = Some(Place {
-                        at: middle[i % per_element],
-                        axes: axes_on(normal),
-                    });
+                    let k = i % per_element;
+                    let (at, normal) = match moved.get(&e) {
+                        Some((places, normals)) => (places[k], normals[k]),
+                        None => {
+                            let middle = mesh.shells.middle_of(e, &mesh.nodes);
+                            (middle.ok_or_else(wrong)?[k], mesh.shells.normals_of(e)[k])
+                        }
+                    };
+                    let axes = axes_on(normal);
+                    *place = Some(Place { at, axes });
                 }
             }
         }
@@ -362,8 +399,9 @@ fn seen_from(values: &Values, from: &[Point; 3], to: &[Point; 3]) -> Values {
     let first: Point = std::array::from_fn(|c| cosine * from[0][c] + w[c] + along * axis[c]);
     let (cos, sin) = (dot(first, to[0]), dot(first, to[1]));
     let mut out = [0.0; C];
-    for (to, s) in out.chunks_exact_mut(5).zip(values.chunks_exact(5)) {
-        to.copy_from_slice(&turned(&[s[0], s[1], s[2], s[3], s[4]], cos, sin));
+    let (sets, _) = values.as_chunks::<5>();
+    for (to, s) in out.as_chunks_mut::<5>().0.iter_mut().zip(sets) {
+        *to = turned(s, cos, sin);
     }
     out
 }
@@ -393,7 +431,7 @@ pub fn shell_error_against(
     let mut u: Vec<f64> = results.displacement.concat();
     u.extend(thin.turning.iter().flat_map(|n| rotation[*n]));
     let control = RunControl::new();
-    let mut own = Stresses::default();
+    let mut own = Stresses::of(&thin);
     let mut unused = vec![0.0; u.len()];
     let mut problem = Ok(());
     thin.forces(

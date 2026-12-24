@@ -257,10 +257,15 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
          areas near joint edges and connectors."
             .into(),
     ));
-    if let Some(s) = a.highest_stress_elsewhere {
+    // With shells and beams the parts' own numbers know the peaks between the nodes of beams.
+    let elsewhere = match &results.thin {
+        Some(t) => t.highest_stress_away_from_joints().map(|p| p.value),
+        None => a.highest_stress_elsewhere.map(|at| at.value),
+    };
+    if let Some(s) = elsewhere {
         blocks.push(Block::Text(format!(
             "Highest stress away from joints and connectors: {}.",
-            value(project, Quantity::Stress, s.value)
+            value(project, Quantity::Stress, s)
         )));
     }
     if !a.joints.is_empty() {
@@ -278,6 +283,14 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                     let how = match j.method {
                         JointMethod::SharedMesh => "one shared mesh",
                         JointMethod::Tied => "meshes tied by calculation",
+                    };
+                    // Edges and beams on a sheet have a length, not an area.
+                    let how = match j.length {
+                        Some(l) => format!(
+                            "{how}, joined length {}",
+                            value(project, Quantity::Length, l)
+                        ),
+                        None => how.to_string(),
                     };
                     vec![
                         j.name.clone(),

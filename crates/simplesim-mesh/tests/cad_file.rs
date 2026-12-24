@@ -622,6 +622,97 @@ fn a_solid_with_loose_lines_is_read_and_meshed_as_before() {
     assert!((volume - 6000.0).abs() < 1e-6);
 }
 
+/// Every part of a file as the import window makes them: the bodies, then the surfaces with 2 mm.
+fn parts(script: &str, ext: &str) -> Vec<Part> {
+    let file = format!("file.{ext}");
+    let bytes = cad_of_script(script, ext).unwrap();
+    let cad = read_cad(&file, &bytes).unwrap();
+    let step = StepFile::new(file.clone(), bytes);
+    let mut s = Session::new(Project::new("t"));
+    let ticked: Vec<u32> = cad.bodies.iter().map(|b| b.index).collect();
+    if !ticked.is_empty() {
+        let bodies = new_bodies(&Project::new("t"), &file, &cad.bodies, &ticked);
+        s.apply(Command::AddBodies {
+            bodies,
+            step: step.clone(),
+            studies: vec![],
+        })
+        .unwrap();
+    }
+    if let Some(surfaces) = &cad.surfaces {
+        s.apply(surfaces.add_part("Sheets", step, vec![])).unwrap();
+    }
+    let mut parts = s.project().parts.to_vec();
+    for f in (parts.iter_mut())
+        .filter_map(|p| p.shell.as_mut())
+        .flat_map(|x| &mut x.faces)
+    {
+        f.typed = Some(2.0);
+    }
+    parts
+}
+
+/// Loose lines, also long ones, change nothing about the solids and sheets beside them: not the mesh, and not
+/// what is known of their faces and edges.
+#[test]
+fn loose_lines_change_no_mesh() {
+    if !gmsh() {
+        return;
+    }
+    let plate = "Box(1) = {0,0,0, 60,40,3};";
+    let bodies = "Box(1) = {0,0,0, 10,20,30}; Box(2) = {40,0,0, 15,15,15};";
+    let sheets = "Rectangle(20) = {50,0,0, 100,40}; Rectangle(21) = {50,40,0, 100,25};";
+    let lines = "Point(900) = {0,0,50}; Point(901) = {400,0,90}; Point(902) = {400,300,0};
+Line(900) = {900,901}; Line(901) = {901,902}; Point(903) = {-500,0,0};";
+    let control = run::RunControl::default();
+    for (what, script, ext) in [
+        ("one solid", plate.to_string(), "step"),
+        ("one solid", plate.to_string(), "igs"),
+        ("two solids", bodies.to_string(), "step"),
+        ("sheets", sheets.to_string(), "step"),
+        ("a solid and sheets", format!("{plate}\n{sheets}"), "step"),
+    ] {
+        let alone = parts(&script, ext);
+        let with = parts(&format!("{script}\n{lines}"), ext);
+        assert_eq!(alone.len(), with.len(), "{what} {ext}");
+        for (a, b) in alone.iter().zip(&with) {
+            // (Their fingerprints are rounded by the size of the file, with the lines.)
+            let known = |p: &Part| {
+                let faces = p.faces.iter().map(|f| (f.id, f.kind, f.area, f.centroid));
+                let edges = p.edges.iter().map(|e| (e.id, e.length, e.midpoint));
+                (faces.collect::<Vec<_>>(), edges.collect::<Vec<_>>())
+            };
+            assert_eq!(known(a), known(b), "{what} {ext}");
+            let auto = MeshSettings::default();
+            let [m, n] = [a, b].map(|p| mesh_part(p, &auto, &control).unwrap());
+            println!(
+                "{what} {ext}: {} and {} nodes",
+                m.nodes.len(),
+                n.nodes.len()
+            );
+            assert_eq!(m, n, "{what} {ext}");
+        }
+        // The outside of a solid as a shell.
+        if let ([a], [b], "step") = (alone.as_slice(), with.as_slice(), ext)
+            && a.shell.is_none()
+        {
+            let sheet = |p: &Part| {
+                let up = |f: &&Face| f.normal.is_some_and(|n| n.z > 0.9);
+                let top = p.faces.iter().find(up).unwrap().id;
+                let picked = pick_shell(p, &[top], DisplayUnits::default(), &control).unwrap();
+                let mut p = p.clone();
+                p.shell = Some(Shell {
+                    source: ShellSource::SolidFaces,
+                    faces: picked.faces,
+                    edges: picked.edges,
+                });
+                mesh_shell(&p, &MeshSettings::default(), None, &control).unwrap()
+            };
+            assert_eq!(sheet(a), sheet(b), "{what} as a shell");
+        }
+    }
+}
+
 #[test]
 fn two_surfaces_on_each_other_are_no_solid() {
     if !gmsh() {
@@ -766,6 +857,30 @@ Line(4) = {7,8};",
     );
     assert_eq!((l.beams.len(), l.points.len()), (6, 7));
     accepted(&l, "cross");
+    // A row of three joints at the end of a post, 0.06 apart: the post keeps its end, the near one goes
+    // there, and the far one stays, as no point moves by more than 0.1. In every order of the file.
+    for order in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
+        let [post, near, far] = order;
+        let l = lines(&format!(
+            "Point(1) = {{0,0,0}};
+Point(2) = {{0,0,100}};
+Point(3) = {{0,0,99.94}};
+Point(4) = {{80,0,99.94}};
+Point(5) = {{0,0,99.88}};
+Point(6) = {{-90,0,99.88}};
+Line({post}) = {{1,2}};
+Line({near}) = {{3,4}};
+Line({far}) = {{5,6}};"
+        ));
+        let mut z: Vec<f64> = (l.points.iter())
+            .filter(|p| p.position.x == 0.0)
+            .map(|p| p.position.z)
+            .collect();
+        z.sort_by(f64::total_cmp);
+        assert_eq!(z, [0.0, 99.88, 100.0], "{:?}", l.notes);
+        assert!(l.notes.iter().any(|n| n.contains("up to 0.06 mm apart")));
+        accepted(&l, "row");
+    }
     // A gap of 0.2 in a frame of 5.
     let l = lines(
         "Point(1) = {0,0,0};

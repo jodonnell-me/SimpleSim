@@ -31,6 +31,11 @@ mod tests_components;
 mod tests_section_pins;
 #[cfg(test)]
 mod tests_store;
+#[cfg(test)]
+mod tests_thin;
+pub mod thin_draw;
+mod thin_hot;
+mod thin_view;
 
 use std::sync::Arc;
 
@@ -166,6 +171,8 @@ struct ShownKey {
     criterion: FosCriterion,
     color_map: ColorMap,
     shape: Shape,
+    /// Which side of the sheets is shown.
+    side: thin_draw::SideShown,
     /// For [`Plot::Component`]: the component and the frame of its system, so the plot is
     /// drawn again when the system changes.
     component: Option<(
@@ -197,6 +204,13 @@ pub struct ResultsPanel {
     legend_range: [f64; 2],
     /// How many elements are worse than 10:1, counted once per run.
     poor_elements: Option<usize>,
+    /// Which stress of the sheets is shown: a view choice for this session, like the
+    /// criterion (no command). Only Advanced mode has the list.
+    side: thin_draw::SideShown,
+    /// The window is in Advanced mode.
+    advanced: bool,
+    /// The drawing of shells and beams that is on screen.
+    thin: Option<thin_view::Cache>,
     /// Spin into 3D (axisymmetric results). A view setting for this session, not saved.
     spin: Spin,
     /// Show thickness (plane-stress results). A view setting for this session, not saved.
@@ -243,6 +257,7 @@ struct HotCache {
     criterion: FosCriterion,
     count: usize,
     extreme: simplesim_core::hot_spots::Extreme,
+    side: thin_draw::SideShown,
     rows: Result<Vec<hot_spots::Row>, String>,
 }
 
@@ -349,11 +364,11 @@ impl ResultsPanel {
             self.hot.rows,
             hot_spots::effective_extreme(self.plots.current(), self.hot.chosen),
         );
-        if self
-            .hot_rows
-            .as_ref()
-            .is_some_and(|c| (c.revision, c.plot, c.criterion, c.count, c.extreme) == key)
-        {
+        // Another side of the sheets gives other rows.
+        let side = self.effective_side();
+        if self.hot_rows.as_ref().is_some_and(|c| {
+            (c.revision, c.plot, c.criterion, c.count, c.extreme) == key && c.side == side
+        }) {
             return;
         }
         self.hot_rows = Some(HotCache {
@@ -362,7 +377,13 @@ impl ResultsPanel {
             criterion: key.2,
             count: key.3,
             extreme: key.4,
-            rows: hot_spots::list_for(results, &self.choice, key.1, key.2, key.3, key.4),
+            side,
+            rows: match self.thin_drawn() {
+                Some(d) => {
+                    thin_hot::list(results, &d, key.1, self.component.as_ref(), key.3, key.4)
+                }
+                None => hot_spots::list_for(results, &self.choice, key.1, key.2, key.3, key.4),
+            },
         });
     }
 
@@ -447,7 +468,9 @@ impl ResultsPanel {
             p if p.is_strain() => {
                 self.applies(p) && self.results.as_deref().is_some_and(strain::has_strain)
             }
-            Plot::ErrorEstimate | Plot::Component => self.unavailable_reason(plot).is_none(),
+            Plot::ErrorEstimate | Plot::Component | Plot::MeshQuality => {
+                self.unavailable_reason(plot).is_none() && self.applies(plot)
+            }
             _ => self.applies(plot),
         }
     }
@@ -496,6 +519,12 @@ impl ResultsPanel {
                 .err()
                 .map(|e| e.to_string()),
             (Plot::FactorOfSafety, None) => Some("Run the study first.".into()),
+            (Plot::ErrorEstimate, Some(r)) if beams_only(&r.mesh) => {
+                Some("Beams have no error estimate.".into())
+            }
+            (Plot::MeshQuality, Some(r)) if !has_quality(&r.mesh) => {
+                Some("Mesh quality is worked out for solids only.".into())
+            }
             (Plot::ErrorEstimate, Some(r)) if r.error_estimate.is_none() => {
                 Some(refine::NO_ESTIMATE.into())
             }
@@ -615,10 +644,11 @@ impl ResultsPanel {
 
     /// The title of the colour bar of the shown plot.
     pub fn legend_title(&self) -> String {
-        match (self.plots.current(), &self.component) {
+        let title = match (self.plots.current(), &self.component) {
             (Plot::Component, Some(c)) => c.legend_title(),
             (plot, _) => plots::legend_title(plot, self.criterion),
-        }
+        };
+        self.with_side(title)
     }
 
     /// The name of the shown plot (the component's own name for a component plot).
@@ -640,6 +670,9 @@ impl ResultsPanel {
     /// The values of the shown plot.
     pub fn current_plot_data(&self) -> Option<PlotData> {
         let results = self.results.as_deref()?;
+        if results.thin.is_some() {
+            return self.thin_drawn().map(|d| d.data.clone());
+        }
         let data = plots::plot_data_with(
             results,
             self.plots.current(),
@@ -721,7 +754,8 @@ impl ResultsPanel {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(&results));
         // New results: a running animation stops.
         view.animate = false;
-        self.poor_elements = Some(plots::poor_element_count(&results));
+        self.poor_elements =
+            has_quality(&results.mesh).then(|| plots::poor_element_count(&results));
         self.results = Some(results);
         self.fine = None;
         self.fine_full = None;
@@ -859,6 +893,10 @@ impl ResultsPanel {
         if !self.is_showing() {
             return;
         }
+        if results.thin.is_some() {
+            self.set_thin_probe(node, point, value);
+            return;
+        }
         let Some(data) = plots::plot_data_with(
             results,
             self.plots.current(),
@@ -926,6 +964,7 @@ impl ResultsPanel {
             criterion: self.criterion,
             color_map,
             shape,
+            side: self.effective_side(),
             component: (self.plots.current() == Plot::Component)
                 .then(|| self.component.as_ref().map(|c| (c.rc, c.frame)))
                 .flatten(),
@@ -945,18 +984,34 @@ impl ResultsPanel {
         self.probe = None;
         self.extremes = None;
         self.source = None;
+        self.thin = None;
+        view.plain_faces.clear();
+        if let Some(k) = key {
+            self.build_thin(project, &k, view);
+        }
         let built = match (key, &self.results) {
             (Some(k), Some(r)) => {
                 if self.aimed != Some(k.shape) {
                     plane2d::aim_camera(r, k.shape, view);
                     self.aimed = Some(k.shape);
                 }
-                plots::build_view_with(r, k.plot, k.criterion, k.color_map, self.component.as_ref())
+                if r.thin.is_some() {
+                    // Drawn and placed already, above.
+                    self.thin.as_ref().map(|t| t.drawn.view.clone())
+                } else {
+                    plots::build_view_with(
+                        r,
+                        k.plot,
+                        k.criterion,
+                        k.color_map,
+                        self.component.as_ref(),
+                    )
                     .map(|flat| {
                         let shaped = plane2d::shaped_view(flat, k.shape);
                         self.source = shaped.source;
                         self.placing.arrange(shaped.view)
                     })
+                }
             }
             _ => None,
         };
@@ -965,13 +1020,19 @@ impl ResultsPanel {
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
+            let node_of = self.thin.as_ref().map(|t| Arc::clone(&t.drawn.node_of));
+            let of = |n: usize| {
+                (node_of.as_ref())
+                    .and_then(|m| m.get(n).copied())
+                    .unwrap_or(n)
+            };
             let component = self.component.as_ref().map(|c| c.rc.quantity);
             if let Some(pins) = &mut self.extremes
                 && let Some(r) = self.results.as_deref()
                 && crate::convergence::follows_stress(k.plot, component)
             {
                 let maximum = crate::convergence::unreliable_maximum(r);
-                let corner = crate::convergence::at_sharp_corner(r, pins.min.node);
+                let corner = crate::convergence::at_sharp_corner(r, of(pins.min.node));
                 maxmin::mark_unreliable(pins, k.plot, maximum, corner);
             }
             // Pins in areas the solver marked: joint edges, near bolts and pins.
@@ -980,7 +1041,7 @@ impl ResultsPanel {
                 && crate::convergence::follows_stress(k.plot, component)
             {
                 for pin in [&mut pins.max, &mut pins.min] {
-                    let marked = a.unreliable_nodes.get(pin.node) == Some(&true)
+                    let marked = a.unreliable_nodes.get(of(pin.node)) == Some(&true)
                         && !pin.text.ends_with(crate::convergence::UNRELIABLE_MARK);
                     if marked {
                         pin.text = format!("{} {}", pin.text, crate::convergence::UNRELIABLE_MARK);
@@ -996,6 +1057,16 @@ impl ResultsPanel {
         // place.
         self.hot.pin = None;
     }
+}
+
+/// True for a mesh of frames of beams alone.
+pub(crate) fn beams_only(mesh: &simplesim_core::run::FeMesh) -> bool {
+    mesh.tets.is_empty() && mesh.shells.tris.is_empty() && !mesh.beams.elements.is_empty()
+}
+
+/// Whether the mesh quality is worked out: for solids and 2D shapes, not for sheets or beams.
+pub(crate) fn has_quality(mesh: &simplesim_core::run::FeMesh) -> bool {
+    mesh.is_2d() || !mesh.tets.is_empty() || !mesh.has_shells_or_beams()
 }
 
 /// The shape without what lies on hidden parts.
@@ -1136,7 +1207,10 @@ pub fn draw_overlays(app: &mut SimpleSimApp, ui: &Ui, area: Rect) {
                 let marked = crate::convergence::shown_warning(app).is_some()
                     && (top
                         || app.results.results().is_some_and(|r| {
-                            crate::convergence::at_sharp_corner(r, row.spot.node)
+                            crate::convergence::at_sharp_corner(
+                                r,
+                                app.results.mesh_node(row.spot.node),
+                            )
                         }));
                 hot_spots::draw_pin(&painter, area, &app.view, row, marked, dark);
             }

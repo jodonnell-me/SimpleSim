@@ -34,12 +34,15 @@
 
 pub(crate) mod estimate;
 mod frames;
+mod held;
 mod holes;
 mod joints;
 mod limits;
+mod middles;
 mod push;
 mod relief;
 mod report;
+mod rims;
 mod shells;
 #[cfg(test)]
 mod tests;
@@ -59,6 +62,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
+pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
 pub(crate) use report::{Sheets, away_from_joints, report};
@@ -81,6 +85,8 @@ pub(crate) struct Thin<'a> {
     mesh: &'a FeMesh,
     /// For every node of the mesh its place in the equations: for shells in the middle.
     pub points: Vec<Point>,
+    /// Where the middles of the sheets are near folds.
+    middles: middles::Middles,
     /// The mesh node of every turning node, in their order behind the nodes of the mesh.
     pub turning: Vec<usize>,
     turn_of: Vec<usize>,
@@ -95,7 +101,7 @@ pub(crate) struct Thin<'a> {
     turns_held: Vec<bool>,
     /// Whether a joint holds the turns of a node of a frame.
     turns_tied: Vec<bool>,
-    /// The nodes on edges of sheets with a fixture, and the directions it holds.
+    /// The nodes on edges of sheets that a fixture or joint holds or a force pushes, and the directions.
     edges_held: BTreeMap<usize, Vec<Point>>,
     /// Turns held because nothing resists them, by turning node; see `frames::free_turns`.
     idle: Vec<(usize, Point)>,
@@ -166,6 +172,7 @@ impl<'a> Thin<'a> {
         let mut out = Self {
             mesh,
             points: Vec::new(),
+            middles: middles::Middles::default(),
             turning: Vec::new(),
             turn_of: Vec::new(),
             reach: Vec::new(),
@@ -191,6 +198,7 @@ impl<'a> Thin<'a> {
         out.turns_held = vec![false; n];
         out.turns_tied = vec![false; n];
         out.add_shells(project, study)?;
+        out.edges_held = held::nodes(project, study, mesh);
         out.add_frames(project, study)?;
         let nodes = (mesh.shells.parts.iter().map(|p| p.nodes.clone()))
             .chain(mesh.beams.frames.iter().map(|f| f.nodes.clone()));

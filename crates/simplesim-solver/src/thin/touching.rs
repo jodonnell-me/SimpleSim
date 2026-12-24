@@ -27,7 +27,8 @@ use simplesim_core::assembly::default_gap_limit;
 use simplesim_core::run::{Point, bounds_of};
 use simplesim_core::units::Quantity;
 use simplesim_core::{FaceId, Project};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
 /// What a patch is of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -167,7 +168,7 @@ fn patches(thin: &Thin, of: &[usize]) -> Vec<Patch> {
     let mut out = Vec::new();
     for f in &mesh.shells.faces {
         for e in f.elements.clone() {
-            let Some(at) = mesh.shells.middle_of(e, &mesh.nodes) else {
+            let Some((at, _)) = thin.middle_of(e) else {
                 continue;
             };
             let own = piece(mesh.shells.tris[e][0]);
@@ -330,32 +331,92 @@ fn elements_at_nodes(thin: &Thin) -> HashMap<usize, Vec<usize>> {
     out
 }
 
-/// Whether one element of a sheet leads to another through elements that all are within `far` of it.
-fn leads_to(
-    thin: &Thin,
-    at_node: &HashMap<usize, Vec<usize>>,
-    (from, to): (usize, usize),
-    far: f64,
-) -> bool {
-    let shells = &thin.mesh.shells;
-    let place = |n: usize| thin.points[n];
-    let start = shells.tris[from].map(place);
-    let mut seen = BTreeSet::from([from]);
-    let mut open = vec![from];
-    while let Some(e) = open.pop() {
-        for n in shells.nodes_of(e) {
-            let near = start.iter().any(|x| norm(sub(place(n), *x)) <= far);
-            for f in (at_node.get(&n).into_iter().flatten()).filter(|_| near) {
-                if *f == to {
-                    return true;
+/// The ways from one element of a sheet to the others round it. Each has a reach: how far from the first
+/// element the way goes. They are found from near to far, as far as they are asked for, once for all pairs
+/// with this element: with elements much smaller than the sheet is thick there are hundreds.
+struct Ways {
+    from: usize,
+    start: [Point; 3],
+    /// The smallest reach of a way to each element; `open` has those that were not gone on from.
+    reach: HashMap<usize, f64>,
+    open: BinaryHeap<(Reverse<Far>, usize)>,
+    /// The nodes that the ways have come to.
+    nodes: HashSet<usize>,
+    /// Those that a way leads to, by the answers so far.
+    led: HashSet<usize>,
+}
+
+/// A distance (mm) with an order.
+#[derive(Clone, Copy, PartialEq)]
+struct Far(f64);
+
+impl Eq for Far {}
+impl PartialOrd for Far {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Far {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl Ways {
+    fn from(thin: &Thin, from: usize) -> Self {
+        Self {
+            from,
+            start: thin.mesh.shells.tris[from].map(|n| thin.points[n]),
+            reach: HashMap::from([(from, 0.0)]),
+            open: BinaryHeap::from([(Reverse(Far(0.0)), from)]),
+            nodes: HashSet::new(),
+            led: HashSet::new(),
+        }
+    }
+
+    /// Whether a way leads to an element through elements that all are within `far`. Once it does,
+    /// it always does.
+    fn lead_to(
+        &mut self,
+        thin: &Thin,
+        at_node: &HashMap<usize, Vec<usize>>,
+        to: usize,
+        far: f64,
+    ) -> bool {
+        if self.led.contains(&to) {
+            return true;
+        }
+        while self.reach.get(&to).is_none_or(|r| *r > far)
+            && let Some(&(Reverse(Far(own)), e)) = self.open.peek()
+            && own <= far
+        {
+            self.open.pop();
+            if self.reach.get(&e).is_some_and(|r| *r < own) {
+                continue;
+            }
+            for n in thin.mesh.shells.nodes_of(e) {
+                // The first element that comes to a node has the smallest reach.
+                if !self.nodes.insert(n) {
+                    continue;
                 }
-                if seen.insert(*f) {
-                    open.push(*f);
+                let away = |x: &Point| norm(sub(thin.points[n], *x));
+                let by = self.start.iter().map(away).fold(f64::INFINITY, f64::min);
+                let by = by.max(own);
+                for f in at_node.get(&n).into_iter().flatten() {
+                    let r = self.reach.entry(*f).or_insert(f64::INFINITY);
+                    if by < *r {
+                        *r = by;
+                        self.open.push((Reverse(Far(by)), *f));
+                    }
                 }
             }
         }
+        let leads = self.reach.get(&to).is_some_and(|r| *r <= far);
+        if leads {
+            self.led.insert(to);
+        }
+        leads
     }
-    false
 }
 
 /// All pairs of patches that touch or are close, but for those that `joined` holds together, those of
@@ -371,27 +432,43 @@ fn contacts(
         return Vec::new();
     };
     let limit = default_gap_limit(norm(sub(hi, lo)));
-    // A grid as wide as the average patch, with every patch in all cells it is in.
-    let size = |p: &Patch| {
-        let (a, b) = p.bounds(p.half + p.around + limit);
-        (0..3).map(|k| b[k] - a[k]).fold(0.0, f64::max)
+    // The patches of one element follow each other. Those pairs of elements are looked at first.
+    let groups: Vec<&[Patch]> = all.chunk_by(|p, q| p.what == q.what).collect();
+    let bounds = |g: &[Patch], more: f64| {
+        let each = g.iter().map(|p| p.bounds(p.half + p.around + more));
+        each.fold(
+            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+            |(a, b), (c, d)| {
+                let least = std::array::from_fn(|k| a[k].min(c[k]));
+                (least, std::array::from_fn(|k| b[k].max(d[k])))
+            },
+        )
     };
-    let mean = all.iter().map(size).sum::<f64>() / all.len().max(1) as f64;
+    let own: Vec<(Point, Point)> = groups.iter().map(|g| bounds(g, 0.0)).collect();
+    let apart = |(a, b): &(Point, Point), (c, d): &(Point, Point)| {
+        (0..3).any(|k| c[k] > b[k] + limit || d[k] < a[k] - limit)
+    };
+    // A grid as wide as the average element, with every one in all cells it is in.
+    let size = |(a, b): &(Point, Point)| {
+        (0..3)
+            .map(|k| b[k] - a[k] + 2.0 * limit)
+            .fold(0.0, f64::max)
+    };
+    let mean = own.iter().map(size).sum::<f64>() / own.len().max(1) as f64;
     // Not much smaller than the largest one, which would be in very many cells.
-    let largest = all.iter().map(size).fold(0.0, f64::max);
+    let largest = own.iter().map(size).fold(0.0, f64::max);
     let cell = mean.max(largest / 20.0).max(limit);
     let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
     // By the two elements, as a sheet has several patches per element.
     let mut found: HashMap<[What; 2], Pair> = HashMap::new();
-    let mut known: HashMap<[usize; 2], bool> = HashMap::new();
-    let mut next_to = |e: usize, f: usize, far: f64| {
-        let key = [e.min(f), e.max(f)];
-        *(known.entry(key)).or_insert_with(|| leads_to(thin, at_node, (e, f), far))
-    };
-    for (i, p) in all.iter().enumerate() {
-        let (a, b) = p.bounds(p.half + p.around + limit);
-        let at = |x: Point| x.map(|v| (v / cell).floor() as i64);
-        let (ca, cb) = (at(a), at(b));
+    let mut ways: Option<Ways> = None;
+    // How far a patch reaches from its line or its middle.
+    let deep = |p: &Patch| p.half.max(norm(p.tip));
+    let least_deep = |g: &[Patch]| g.iter().map(deep).fold(f64::INFINITY, f64::min);
+    for (i, group) in groups.iter().enumerate() {
+        let (a, b) = own[i];
+        let at = |x: Point, by: f64| x.map(|v| ((v + by) / cell).floor() as i64);
+        let (ca, cb) = (at(a, -limit), at(b, limit));
         let mut near = Vec::new();
         for x in ca[0]..=cb[0] {
             for y in ca[1]..=cb[1] {
@@ -404,27 +481,47 @@ fn contacts(
         }
         near.sort_unstable();
         near.dedup();
-        for j in near {
-            let q = &all[j];
+        let deep_here = least_deep(group);
+        near.retain(|j| {
+            let (Some(p), Some(q)) = (group.first(), groups[*j].first()) else {
+                return false;
+            };
             let one_sheet = p.piece == q.piece;
             // Beams on beams share a point if they are joined; crossing ones are free to pass.
             // Solids that touch are the matter of the search for joints.
-            let pass = match (p.what, q.what) {
-                (What::Rod(_), What::Rod(_)) | (What::Solid(..), What::Solid(..)) => true,
-                (What::Sheet(e), What::Sheet(f)) => {
-                    e == f
-                        || one_sheet && {
-                            let own = thin.mesh.shells.tris[e];
-                            own.iter().any(|n| thin.mesh.shells.tris[f].contains(n))
-                        }
+            match (p.what, q.what) {
+                (What::Rod(_), What::Rod(_)) | (What::Solid(..), What::Solid(..)) => return false,
+                (What::Sheet(e), What::Sheet(f)) if e == f => return false,
+                (What::Sheet(e), What::Sheet(f)) if one_sheet => {
+                    let own = thin.mesh.shells.tris[e];
+                    if (own.iter()).any(|n| thin.mesh.shells.tris[f].contains(n)) {
+                        return false;
+                    }
                 }
-                _ => false,
-            };
-            if pass {
-                continue;
+                _ => {}
             }
-            let (c, d) = q.bounds(q.half + q.around);
-            if (0..3).any(|k| c[k] > b[k] || d[k] < a[k]) {
+            if apart(&own[i], &own[*j]) {
+                return false;
+            }
+            if let (What::Sheet(e), What::Sheet(f), true) = (p.what, q.what, one_sheet) {
+                // Neighbours, however they stand to each other: most of all in a fine mesh.
+                if ways.as_ref().is_none_or(|w| w.from != e) {
+                    ways = Some(Ways::from(thin, e));
+                }
+                let far = (deep_here + least_deep(groups[*j])) * NEIGHBOURS + limit;
+                let leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
+                return !ways.as_mut().is_some_and(leads);
+            }
+            true
+        });
+        for (p, q) in (near.iter()).flat_map(|j| {
+            group
+                .iter()
+                .flat_map(|p| groups[*j].iter().map(move |q| (p, q)))
+        }) {
+            let one_sheet = p.piece == q.piece;
+            let by = |p: &Patch| p.bounds(p.half + p.around);
+            if apart(&by(p), &by(q)) {
                 continue;
             }
             let key = [p.what.min(q.what), p.what.max(q.what)];
@@ -433,6 +530,22 @@ fn contacts(
                 .is_some_and(|f| f.contact == Contact::Touching)
             {
                 continue;
+            }
+            if let (What::Sheet(e), What::Sheet(f), true) = (p.what, q.what, one_sheet) {
+                // How far round the two may be from each other and still be neighbours.
+                let both = deep(p) + deep(q);
+                // The two sides of a sharp fold lie in each other up to t/(2 tan(α/2)), about t/α, from
+                // it. Below 8° they are two layers that lie on each other.
+                let turn = norm(cross(p.normal(), q.normal()));
+                let fold = if turn > 0.139 { 1.3 / turn } else { 0.0 };
+                let far = both * NEIGHBOURS.max(fold) + limit;
+                if ways.as_ref().is_none_or(|w| w.from != e) {
+                    ways = Some(Ways::from(thin, e));
+                }
+                let leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
+                if ways.as_mut().is_some_and(leads) {
+                    continue;
+                }
             }
             let [x, y] = between(p, q);
             let d = sub(y, x);
@@ -450,18 +563,6 @@ fn contacts(
             } else {
                 continue;
             };
-            if let ([What::Sheet(e), What::Sheet(f)], true) = (key, one_sheet) {
-                // How far round the two may be from each other and still be neighbours.
-                let both = p.half.max(norm(p.tip)) + q.half.max(norm(q.tip));
-                // The two sides of a sharp fold lie in each other up to t/(2 tan(α/2)), about t/α, from
-                // it. Below 8° they are two layers that lie on each other.
-                let turn = norm(cross(p.normal(), q.normal()));
-                let fold = if turn > 0.139 { 1.3 / turn } else { 0.0 };
-                let far = both * NEIGHBOURS.max(fold) + limit;
-                if next_to(e, f, far) {
-                    continue;
-                }
-            }
             if joined.holds(thin, key) {
                 continue;
             }

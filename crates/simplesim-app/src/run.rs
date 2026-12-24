@@ -540,6 +540,13 @@ impl SimpleSimApp {
                         .and_then(|r| r.mesh.nodes.get(node))
                         .copied()
                         .unwrap_or(point);
+                    // While the graphs along beams are open, a click on a beam chooses it.
+                    if self.beam_graphs.open
+                        && let Some(crate::results::thin_draw::DrawnOn::Beam(frame, beam, _)) =
+                            (self.results.thin_drawn()).and_then(|d| d.on.get(node).copied())
+                    {
+                        self.beam_graphs.beam = Some((frame, beam));
+                    }
                     if !crate::diagram::take_pick(self, at) {
                         self.results.set_probe(node, point, value);
                     }
@@ -552,6 +559,8 @@ impl SimpleSimApp {
         let hidden = crate::editors::is_open(self)
             || self.measure.open
             || self.setup.choose_bodies.is_some();
+        let advanced = self.settings.mode == crate::settings::UiMode::Advanced;
+        self.results.set_advanced(advanced);
         self.results
             .sync(self.doc.project(), &mut self.view, color_map, hidden);
         crate::fine::view::after_sync(self);

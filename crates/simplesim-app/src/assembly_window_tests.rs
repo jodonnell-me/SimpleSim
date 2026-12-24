@@ -716,6 +716,7 @@ fn report_text(w: &Window) -> String {
         date: "2026-12-23".into(),
         criterion: Default::default(),
         results_stale: false,
+        advanced: false,
     })
     .unwrap();
     (simplesim_report::layout::layout(&document).iter())

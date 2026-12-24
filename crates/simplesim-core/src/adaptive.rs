@@ -124,6 +124,31 @@ pub struct StudyToMesh<'a> {
     pub beam_elements: BTreeMap<(FrameId, BeamId), usize>,
     /// Where beams end on shells: the mesh is made finer there.
     pub feet: Vec<FootToMesh>,
+    /// Where a fixture or a joint holds shells: the automatic mesh is made finer there if the sheet is
+    /// curved.
+    pub held: Vec<HeldSheet>,
+}
+
+/// An edge or a face of a shell that something holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldSheet {
+    /// The shell.
+    pub part: PartId,
+    /// What is held.
+    pub on: HeldOn,
+    /// The directions in which it is held (unit vectors); empty for all.
+    pub directions: Vec<Vec3>,
+}
+
+/// See [`HeldSheet::on`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeldOn {
+    /// An edge.
+    Edge(PartEdgeId),
+    /// A face: the sheets beside it are held at its border.
+    Face(FaceId),
+    /// A line on a face, where the edge of another sheet is joined to it: places along that edge (mm).
+    Line(FaceId, Vec<Vec3>),
 }
 
 /// The end of a beam on a shell. The joint holds the sheet over the beam's cross-section, so the
@@ -195,6 +220,7 @@ impl<'a> StudyToMesh<'a> {
                 .collect::<Option<_>>()?,
             beam_elements: BTreeMap::new(),
             feet: feet(project, s),
+            held: Vec::new(),
         })
     }
 }

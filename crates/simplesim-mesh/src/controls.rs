@@ -266,6 +266,43 @@ pub(crate) fn old_numbers(e: MeshError, kept: &Kept) -> MeshError {
     }
 }
 
+/// How fast sizes grow away from a fine line on a shell: size per distance, that of the adaptive passes.
+pub(crate) const GROWTH: f64 = 0.3;
+
+/// A field with the size `inner` at some curves, given with their lengths, and sizes that grow from there
+/// to `outer`.
+pub(crate) fn add_growing(
+    s: &mut Session,
+    curves: &[(i32, f64)],
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let far = s.field_add("Distance")?;
+    let tags: Vec<f64> = curves.iter().map(|c| f64::from(c.0)).collect();
+    s.field_set_numbers(far, "CurvesList", &tags)?;
+    // Places closer together than the elements.
+    let longest = curves.iter().map(|c| c.1).fold(0.0, f64::max);
+    let sampling = (3.0 * longest / inner).ceil().clamp(20.0, 20_000.0);
+    s.field_set_number(far, "Sampling", sampling)?;
+    add_threshold(s, far, inner, outer)
+}
+
+/// The sizes of [`add_growing`] by the distance that the field `far` gives.
+pub(crate) fn add_threshold(
+    s: &mut Session,
+    far: i32,
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let f = s.field_add("Threshold")?;
+    s.field_set_number(f, "InField", f64::from(far))?;
+    s.field_set_number(f, "SizeMin", inner)?;
+    s.field_set_number(f, "SizeMax", outer)?;
+    s.field_set_number(f, "DistMin", 0.0)?;
+    s.field_set_number(f, "DistMax", (outer - inner).max(0.0) / GROWTH)?;
+    Ok(f64::from(f))
+}
+
 /// A field with the size `inner` on a surface (`dim` 2) or curve (1) and its border, and `outer`
 /// everywhere else. The mesh grows from there by itself.
 pub(crate) fn add_constant(

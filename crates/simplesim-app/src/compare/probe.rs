@@ -65,6 +65,10 @@ pub fn read_at(
     };
     let to_body = if mesh.is_2d() {
         distance_to_area(mesh, q)
+    } else if mesh.tets.is_empty() {
+        // Shells and beams have no volume to be inside: the nearest drawn node answers,
+        // with its distance when it is far.
+        0.0
     } else {
         distance_to_solid(mesh, q)
     };
@@ -75,7 +79,8 @@ pub fn read_at(
         .nodes
         .iter()
         .enumerate()
-        .filter(|(n, _)| *n < values.len() && own.is_none_or(|p| p.nodes.contains(n)))
+        .filter(|(n, _)| values.get(*n).is_some_and(|v| v.is_finite()))
+        .filter(|(n, _)| own.is_none_or(|p| p.nodes.contains(n)))
         .map(|(n, p)| (n, dist(*p, q)))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {

@@ -158,6 +158,9 @@ pub struct ViewState {
     /// Clicks place points (the Beams editor): they come as [`ViewEvent::PointClick`], and
     /// a part that appears does not turn the view.
     pub point_clicks: bool,
+    /// Faces of the plotted results drawn in grey, as they have no value in this plot (beams
+    /// in a plot per element).
+    pub plain_faces: BTreeSet<FaceId>,
     /// Faces of the plotted results painted in the warning colour (a failed cut check).
     pub marked_faces: BTreeSet<FaceId>,
     /// Faces drawn as selected (a stronger blue). The editors set this.
@@ -278,6 +281,7 @@ impl ViewState {
             },
             context: None,
             point_clicks: false,
+            plain_faces: BTreeSet::new(),
             marked_faces: BTreeSet::new(),
             selected_faces: BTreeSet::new(),
             preview: None,

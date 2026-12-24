@@ -97,8 +97,28 @@ fn color(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
+/// A value marked on a graph: where (x, y) and what to write there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    /// The point, in the graph's units.
+    pub at: [f64; 2],
+    /// The label.
+    pub text: String,
+}
+
 /// Draws the graph `height` points tall, as wide as the space allows.
 pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
+    draw_room(ui, graph, height, &[], 10.0);
+}
+
+/// [`draw`] with points marked and labelled.
+pub fn draw_marked(ui: &mut Ui, graph: &Graph, height: f32, marks: &[Mark]) {
+    // Room for the last number under the axis.
+    draw_room(ui, graph, height, marks, 22.0);
+}
+
+/// The graph with `room` points right of the plot.
+fn draw_room(ui: &mut Ui, graph: &Graph, height: f32, marks: &[Mark], room: f32) {
     let title = ui.strong(&graph.title);
     if let Some(note) = &graph.note {
         title.on_hover_text(note);
@@ -131,7 +151,7 @@ pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
     painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
     let plot = Rect::from_min_max(
         pos2(rect.left() + LEFT, rect.top() + 18.0),
-        pos2(rect.right() - 10.0, rect.bottom() - BOTTOM),
+        pos2(rect.right() - room, rect.bottom() - BOTTOM),
     );
     let Some((xr, yr)) = bounds(&graph.series) else {
         painter.text(
@@ -206,6 +226,26 @@ pub fn draw(ui: &mut Ui, graph: &Graph, height: f32) {
             }
         }
         flush(&mut run);
+    }
+    let mut placed: Vec<Rect> = Vec::new();
+    for mark in marks {
+        let at = to_screen(mark.at);
+        painter.circle_filled(at, 3.5, text);
+        let galley = painter.layout_no_wrap(mark.text.clone(), FontId::proportional(11.0), text);
+        let size = galley.size();
+        // Right of the point, or left of it near the right edge; above it, or below.
+        let x = if at.x + 6.0 + size.x > plot.right() {
+            at.x - 6.0 - size.x
+        } else {
+            at.x + 6.0
+        };
+        let mut label = Rect::from_min_size(pos2(x, at.y - size.y - 2.0), size);
+        if label.top() < rect.top() + 14.0 || placed.iter().any(|r| r.intersects(label)) {
+            label = label.translate(vec2(0.0, size.y + 4.0));
+        }
+        placed.push(label);
+        painter.rect_filled(label, 0.0, ui.visuals().extreme_bg_color);
+        painter.galley(label.min, galley, text);
     }
     painter.text(
         pos2(plot.center().x, rect.bottom() - 1.0),

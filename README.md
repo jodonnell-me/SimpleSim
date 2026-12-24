@@ -3,9 +3,10 @@
 SimpleSim checks how a part, or several parts together, behaves under load. Open a part from a CAD file. Choose a
 material. Hold the part with fixtures, and add loads. Press Run. Then read the stress, the
 movement and the factor of safety. SimpleSim runs on Windows, on your own computer. SimpleSim
-itself does not use the internet. Only the update file does, and only when you run it.
+itself does not use the internet. Only the update file does, and only when you run it. Thin
+parts can be calculated as shells, and frames as beams, which is much quicker than a solid.
 
-> **Version 0.9.5 (test release).** Please try it and tell us what goes wrong. See
+> **Version 0.9.6 (test release).** Please try it and tell us what goes wrong. See
 > [RELEASE-NOTES.md](RELEASE-NOTES.md) for what is new and what is not in it yet.
 
 ![The Start page with ready-to-run examples](https://github.com/jodonnell-me/SimpleSim/raw/main/docs/screenshots/m9-start-page.png)
@@ -115,7 +116,7 @@ or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library
 | Document | What it covers |
 |---|---|
 | [VISION](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/VISION.md) | What SimpleSim is, for whom, and its priorities |
-| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.5 |
+| [ROADMAP](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/ROADMAP.md) | Milestones M0–M9 to version 1.0, and the plan after 0.9.6 |
 | [STATUS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/STATUS.md) | What is done, in progress and next |
 | [DATA_MODEL](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/DATA_MODEL.md) | Projects, studies, parts, materials, fixtures, loads, the `.ssim` file |
 | [UI](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/UI.md) | Window layout, toolbar, keys, panels |

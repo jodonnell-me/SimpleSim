@@ -3,11 +3,39 @@
 All notable user-visible changes. Newest first.
 
 ## v0.9.6 — shells and beams
+- **Shells (#362 to #364, #371).** A thin part can be calculated as a surface with a thickness.
+  Make one from picked faces of a thin solid (the thickness is measured and can be changed), or
+  import a STEP or IGES file with surfaces. Sheets that touch are joined by themselves, and each
+  joint is in the work tree. Shells start at high quality, and the automatic mesh is finer at held
+  edges of curved sheets.
+- **Beams (#361, #365, #371).** Frames of tubes, bars and profiles can be drawn point by point or
+  read from the lines of a CAD file. Sections have typed sizes. A beam end can be a hinge
+  (Advanced mode).
+- **Together (#366, #368).** Beams with shells and shells with solids work in one study, bolts and
+  pins go through holes in shells, and beams with solids are refused.
+- **Pressure on a curved sheet** acts on the area of the face you picked. A tube drawn as the
+  middle of its wall with pressure inside shows a highest stress that is too high (about 8 % at a
+  diameter of 10 times the wall, 4 % at 20).
+- **Limits (#367).** Below about 10 times (size against thickness, or length against section height)
+  a run warns; below about 3 times it stops. Warnings also tell where the stress can be higher than
+  shown (twisted open beam sections held at an end) and where thin-walled frame corners give way.
+- **Adaptive meshing and design studies (#369, #370).** Adaptive meshing refines shells. A design
+  study can vary the thickness of a shell and the sizes of a beam section.
+- **Command line and AI tools (#373).** Both can import surfaces and lines, make shells, draw
+  beams, set sections and read the results; the report shows shells and beams.
 - **Result screens for shells and beams (#372).** Sheets are drawn with their thickness and show
   the higher of both sides; Advanced mode adds a list with the top, the middle and the bottom.
   Beams are drawn with their real cross-section, coloured by the result, also bent. Advanced mode
   adds graphs of pull, shear, bending moment and torque along a beam. The warnings of the run are
   in the Results tab, and the report has pictures, values and (made in Advanced mode) the graphs.
+- **Examples, tours and help (#374).** Two new examples, "Sheet metal bracket" (a shell) and
+  "Small tube frame" (beams), each with a short tour; Help pages on shells, beams, the graphs and
+  the limits; version 0.9.6.
+- **Project files.** File format 12: projects made with 0.9.5 and earlier open as before. Projects
+  saved by 0.9.6 do not open in 0.9.5.
+- **Not in this version.** Beams joined to solids, buckling, the automatic middle surface of a thin
+  solid, standard steel profiles, and iso or clip plots for shells and beams. The extra stress of a
+  twisted open beam section at a held end is only estimated.
 
 ## v0.9.5 — fine models (2026-12-23)
 - **Fine models (#353 to #358).** A fine model is a small area of a part with its own much finer

@@ -1,4 +1,4 @@
-# SimpleSim 0.9.5 (test release)
+# SimpleSim 0.9.6 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -20,6 +20,7 @@ is at the end of these notes.
 - Make your own coordinate systems, for load and fixture directions and for results.
 - Group faces into face groups.
 - Split a face, so that a load or a fixture can act on a part of it.
+- Calculate thin parts as **shells** and long parts as **beams** (3D only).
 - Put several parts in one 3D study. Move and turn them, and give each its own material.
 - Look closer at a hole or corner with a fine model: a small area with a much finer mesh.
 - Join parts where their faces meet, and connect them with bolts, pins, springs and rigid
@@ -83,12 +84,49 @@ is at the end of these notes.
 ### Help and examples
 
 - The **Start page** opens when SimpleSim starts without a file.
-- Ten examples are ready to run. Each one opens as a new copy, with a short guided tour.
+- Twelve examples are ready to run. Each one opens as a new copy, with a short guided tour.
 - The help window has pages for each part of the program, with a search box. Press **?**
   or **F1**.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.6
+
+Shells and beams: a much quicker way to calculate thin parts and frames.
+
+- **Shell.** A thin part (sheet metal, a tank, a thin wall) is calculated as a surface with a
+  thickness. Click **Shell** and pick the faces on one side of the part. SimpleSim measures the
+  thickness; you can type another. A STEP or IGES file with surfaces works too.
+- **Beams.** A frame of tubes, bars or profiles is calculated as lines with a cross-section.
+  Click **Beams**, place points and join them, and type the sizes of the section. A CAD file with
+  lines works too.
+- **Together.** Beams work with shells, and shells with solids. Beams cannot be joined to solids.
+- **Results.** Sheets show the higher of their two sides. Beams are drawn with their real shape.
+  In Advanced mode you also get the top, middle and bottom of a sheet, and graphs of the forces
+  along a beam.
+- **Warnings.** A sheet or beam that is less than 10 times as long as thick gets a warning; below
+  3 times the run stops and tells you to use a solid. Other warnings say where the stress or the
+  movement can be larger than shown.
+- **Two new examples**, "Sheet metal bracket" and "Small tube frame", with tours, and new Help
+  pages on shells, beams, the graphs and the limits.
+- **Command line and AI.** Both can make shells and beams and read their results.
+- **Project files:** projects saved by 0.9.6 use file version 12. 0.9.5 and older projects open as
+  before. 0.9.5 cannot open a project saved by 0.9.6.
+
+### Accuracy in 0.9.6
+
+Studies with solids only give the same results as before. Shells and beams were checked against
+textbook formulas and against solid models (details in `docs/BENCHMARKS.md`):
+
+- **Plates, tanks and a bent bracket** as shells: mostly within 1 % of theory or of the solid
+  model. At the held edge of a thin tube the stress can read about 4 % low.
+- **Joints** of sheets and beams: mostly within 3 to 6 % of solid models, some within 9 %.
+- **Frames of thin-walled tubes** move more than calculated, because their corners give way. On
+  one frame of square tubes it was 15 % more. SimpleSim says so in the results.
+- **Pressure on a curved sheet** acts on the face you picked. A tube drawn as the middle of its
+  wall with pressure inside then shows a stress that is too high: about 8 % at a diameter of 10
+  times the wall, 4 % at 20. Pick the inside face for an exact load.
 
 ## What is new in 0.9.5
 
@@ -348,14 +386,19 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.5 is below. The order can change after your comments.
+The plan after 0.9.6 is below. The order can change after your comments.
 
-- **0.9.6:** shells and beams.
+- **Next:** we ask you what comes next.
 - **Later:** welds, natural vibration modes, buckling, heat (thermal) and thermal stress,
   nonlinear behaviour and contact, and fluid flow (CFD).
 
 ## Known limits
 
+- **Shells and beams:** 3D studies only. Beams cannot be joined to solids. No buckling check: a
+  thin part that is pushed on can fold long before its stress is high. No iso or clip plots. No
+  standard steel profiles, and no middle surface made from a thin solid by itself.
+- **Twisted open beam sections** (I, channel) held at an end: the extra stress there is only
+  estimated, and warned about.
 - **Fine models:** 3D studies with one part and no connectors only. They do not work in 2D
   studies or with assemblies. They do not work with soft springs. The box has its sides along
   X, Y and Z. The fine model uses the same CAD shape as the full study.
@@ -403,6 +446,6 @@ The plan after 0.9.5 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.5.
+4. Write the version: 0.9.6.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

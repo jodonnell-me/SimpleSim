@@ -433,3 +433,53 @@ fn noise_reads_as_zero_and_a_small_value_stays() {
     super::thin_draw::drop_noise(&mut values);
     assert_eq!(&values[..5], &[1.0, 1e-6, -1e-6, 0.0, 0.0]);
 }
+
+/// Every text the Results tab draws in one frame (after a first one that loads the fonts).
+fn tab_texts(app: &mut crate::app::SimpleSimApp) -> String {
+    app.results
+        .sync(app.doc.project(), &mut app.view, ColorMap::Viridis, false);
+    let ctx = egui::Context::default();
+    let mut out = String::new();
+    for pass in 0..2 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::layout::results_tab::show(app, ui);
+        });
+        if pass == 1 {
+            for clipped in &output.shapes {
+                if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+            }
+        }
+        output.textures_delta.clear();
+    }
+    out
+}
+
+/// The line about the units of the warnings shows once after the display units changed, and
+/// not before: for a study with a sheet and a solid too, which has the lines of an assembly.
+#[test]
+fn the_units_line_shows_once_when_the_units_changed_after_the_run() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    const LINE: &str = "Warnings and notes are in the units of the run";
+    let (doc, ..) = block_with_sheet();
+    let results = solve(&doc);
+    assert!(results.thin.is_some() && results.assembly.is_some());
+    let mut app = crate::app::SimpleSimApp::with_settings(Default::default());
+    app.doc = doc;
+    app.results.set_results(results, &mut app.view);
+    let text = tab_texts(&mut app);
+    assert_eq!(text.matches(LINE).count(), 0, "{text}");
+    apply(
+        &mut app.doc,
+        Command::SetDisplayUnits {
+            units: simplesim_core::DisplayUnits::Ips,
+        },
+    );
+    let text = tab_texts(&mut app);
+    assert_eq!(text.matches(LINE).count(), 1, "{text}");
+}

@@ -90,6 +90,8 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                 });
         });
     }
+    // Under the box, not in it: always in sight when it applies.
+    units_line(app, ui);
     if advanced && !thin.notes.is_empty() {
         CollapsingHeader::new(format!("All warnings and notes ({})", thin.notes.len()))
             .id_salt("results_thin_notes")

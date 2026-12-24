@@ -1180,12 +1180,26 @@ section wins.
   and lowest value marked and written under it. A beam is chosen in the list or by clicking it.
   "Go on along the straight line" (on at the start) also takes the beams that go on in a straight
   line where exactly two meet, so that a load there shows as a step.
-- **Warnings:** the warnings for Simple mode are at the top of the Results tab in both modes;
-  Advanced adds "All warnings and notes". Simple mode leaves the other shell and beam notes out of
+- **Warnings:** the plot's name and the line with the highest and lowest value come first.
+  Under them the warnings for Simple mode, in both modes, under a header "N warnings" (open at
+  the start) in a box of about 120 points that scrolls, so that they never push the result or
+  the plot list out of sight. Under the box, when the display units changed after the run, the
+  line that says in which units the warnings are. Advanced adds "All warnings and notes". Simple mode leaves the other shell and beam notes out of
   "Notes about this run" and of the parts' notes.
 - **Report:** set-up and plot pictures draw sheets and beams; a report made in Advanced mode (and
   from the command line or an AI program) has graphs for up to 6 straight rows of beams, those with
-  the highest stress. Plot pictures show the highest of both sides.
+  the highest stress. Plot pictures show the highest of both sides. "Model" says what the study
+  is made of ("3D shells and beams"); a force says "on the point", "shared between the beams"
+  and so on. The CSV export says that sheet stress is the higher of both sides.
+- **Picked points:** a point on a sheet or a beam keeps what was clicked (the side of the
+  sheet, the place on the cross-section). The table shows the clicked place on the surface and
+  reads what the probe reads, also after a new run. Nothing is saved with the project.
+- **Numbers that are only rounding** read 0: below a billionth of the plot's highest value; in
+  the graphs below a millionth of the largest force or moment anywhere in the group of beams.
+- **Section view:** a study with shells or beams adds "Sheets and beams get no cut face, so a
+  solid bar looks hollow."
+- **Compare** shows the same values as the single view. Beams that overlap at a corner are
+  drawn a hair (at most 0.2 %) thinner one than the other, so that the picture does not speckle.
 - Pictures: `docs/screenshots/0.9.6-results-*.png` and `0.9.6-graphs*.png`, made with
   `SIMPLESIM_THIN=results-sheet|results-sheet-side|results-beams|results-beams-advanced|results-shapes|graphs|graphs-cantilever`
   (add `-dark`) and `simplesim --screenshot out.bmp`.

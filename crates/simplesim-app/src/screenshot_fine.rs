@@ -86,7 +86,7 @@ pub fn parse(text: &str) -> Result<(String, UiMode, bool), String> {
 }
 
 /// The window drawn off screen.
-struct Window {
+pub(crate) struct Window {
     ctx: egui::Context,
     app: SimpleSimApp,
     state: egui_wgpu::RenderState,
@@ -149,7 +149,7 @@ fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 }
 
 impl Window {
-    fn new(app: SimpleSimApp) -> Result<Self, String> {
+    pub(crate) fn new(app: SimpleSimApp) -> Result<Self, String> {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::definitions());
         let state = render_state()?;
@@ -165,7 +165,7 @@ impl Window {
         })
     }
 
-    fn step(&mut self, events: Vec<Event>) {
+    pub(crate) fn step(&mut self, events: Vec<Event>) {
         self.frame += 1;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -197,7 +197,7 @@ impl Window {
         }
     }
 
-    fn frames(&mut self, n: usize) {
+    pub(crate) fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.step(Vec::new());
         }
@@ -296,7 +296,7 @@ impl Window {
             .ok_or_else(|| "No hot spots.".into())
     }
 
-    fn picture(mut self) -> Result<Image, String> {
+    pub(crate) fn picture(mut self) -> Result<Image, String> {
         // Long enough for the camera to have glided to its end.
         self.frames(12);
         let mut output = self.last.take().ok_or("Nothing was drawn.")?;

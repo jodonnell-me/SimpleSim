@@ -13,7 +13,7 @@ Each OK is one undo step. Red arrows in the 3D view show the loads.
 ## The kinds
 
 - **Force**: a push or pull. Give it **Normal to face**, or give X, Y and Z parts. You can share the value over the faces (**Total**) or give each face the full value (**Per face**).
-- **Pressure**: a force spread over the faces. A positive pressure pushes into the face. It can be a formula, see [Formulas](formulas).
+- **Pressure**: a force spread over the faces. A positive pressure pushes into the face. It can be a formula, see [Formulas](formulas). Shells: see [Shells](shells).
 - **Force per area** and **Centrifugal load**: see [Formulas](formulas).
 - **Gravity**: the weight of the part. It acts on the whole part. Choose down, up, along X or Y, or opposite to a picked face. The size is a multiple of g. The material needs a density.
 - **Torque**: a twist about an axis. The axis comes from a round face, or from X, Y or Z through a point you type. A tick box reverses it.

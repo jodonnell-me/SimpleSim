@@ -4,7 +4,7 @@ A part can be calculated in three ways. All three use the same materials and giv
 
 - **Solid**: the whole shape is filled with small elements. Use it for chunky parts.
 - **Shell**: a thin part is calculated as a surface with a thickness. Use it for sheet metal, tanks and thin walls.
-- **Beam**: a long part is calculated as a line with a cross-section. Use it for frames made of tubes, bars and profiles.
+- **Beam**: a long part is calculated as a line with a cross-section. Use it for structures made of tubes, bars and profiles.
 
 A sheet or bar that is thin for its size needs a very large solid mesh. A shell or a beam is far quicker and, for thin parts, about as accurate.
 

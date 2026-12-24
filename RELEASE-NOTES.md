@@ -98,7 +98,7 @@ Shells and beams: a much quicker way to calculate thin parts and frames.
 - **Shell.** A thin part (sheet metal, a tank, a thin wall) is calculated as a surface with a
   thickness. Click **Shell** and pick the faces on one side of the part. SimpleSim measures the
   thickness; you can type another. A STEP or IGES file with surfaces works too.
-- **Beams.** A frame of tubes, bars or profiles is calculated as lines with a cross-section.
+- **Beams.** Tubes, bars and profiles are calculated as lines with a cross-section.
   Click **Beams**, place points and join them, and type the sizes of the section. A CAD file with
   lines works too.
 - **Together.** Beams work with shells, and shells with solids. Beams cannot be joined to solids.
@@ -119,14 +119,19 @@ Shells and beams: a much quicker way to calculate thin parts and frames.
 Studies with solids only give the same results as before. Shells and beams were checked against
 textbook formulas and against solid models (details in `docs/BENCHMARKS.md`):
 
-- **Plates, tanks and a bent bracket** as shells: mostly within 1 % of theory or of the solid
-  model. At the held edge of a thin tube the stress can read about 4 % low.
-- **Joints** of sheets and beams: mostly within 3 to 6 % of solid models, some within 9 %.
-- **Frames of thin-walled tubes** move more than calculated, because their corners give way. On
-  one frame of square tubes it was 15 % more. SimpleSim says so in the results.
-- **Pressure on a curved sheet** acts on the face you picked. A tube drawn as the middle of its
-  wall with pressure inside then shows a stress that is too high: about 8 % at a diameter of 10
-  times the wall, 4 % at 20. Pick the inside face for an exact load.
+- **Plates, tanks and a bent bracket** as shells: mostly within 2 % of theory or of the solid
+  model. At the held edge of a tube the stress can read up to about 8 % low.
+- **Folded sheets:** the movement is mostly within 5 % of solid models when the legs are 10 times
+  as long as thick, and about 10 % off for sharp angles or a thick foot with a thin upright.
+- **Joints** of sheets and beams: mostly within 6 % of solid models. A thick bar standing on a
+  thin plate can move 12 % too much. With draft elements a post on a sheet can move up to 14 %
+  too little.
+- **Thin-walled tubes joined as beams** can move much more than calculated, because their walls give
+  way. At a corner of two short, thin-walled tubes the real movement can be twice the calculated
+  one. Where one tube stands on the side of another it can be more than 3 times. SimpleSim warns
+  about such places; it has a number only for some simple corners.
+- **Pressure on a curved sheet** acts on the side of the real sheet that it pushes on, wherever
+  the drawn surface is.
 
 ## What is new in 0.9.5
 
@@ -397,6 +402,12 @@ The plan after 0.9.6 is below. The order can change after your comments.
 - **Shells and beams:** 3D studies only. Beams cannot be joined to solids. No buckling check: a
   thin part that is pushed on can fold long before its stress is high. No iso or clip plots. No
   standard steel profiles, and no middle surface made from a thin solid by itself.
+- **Shells and beams:** no shear and moment diagram (for drawn beams use **Graphs along a
+  beam**). With only shells and beams there are no values at points or along lines. No fine
+  models.
+- **Adaptive meshing** refuses draft shells. Set the shells to High quality.
+- **Some bracket shapes on a solid block** (foot thicker than the upright, or less than 90
+  degrees between the legs) move about 10 % too much. The results have a note.
 - **Twisted open beam sections** (I, channel) held at an end: the extra stress there is only
   estimated, and warned about.
 - **Fine models:** 3D studies with one part and no connectors only. They do not work in 2D

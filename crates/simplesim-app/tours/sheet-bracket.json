@@ -9,7 +9,7 @@
     { "target": "tree.fixtures", "text": "Fixtures. The edges of the two screw holes are held fixed, as if screws hold the flat leg down." },
     { "target": "tree.loads", "text": "Loads. A force of 30 N pushes the top edge of the upright leg sideways." },
     { "target": "action.run", "text": "Run. Click Run. A shell runs far quicker than a fine solid mesh." },
-    { "target": "right-panel", "text": "Results. The colours show the higher stress of the two sides of the sheet. Compare it with the yield strength." },
+    { "target": "right-panel", "text": "Results. The highest stress is at the screw holes. There the sheet is held perfectly rigid, which real screws do not do. In the bend it is about 65 MPa." },
     { "target": null, "text": "Limits. A shell wants a part at least 10 times as long as thick. The Help pages on shells say more." }
   ]
 }

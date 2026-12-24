@@ -143,7 +143,7 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         let at = rows.len().saturating_sub(1);
         rows.insert(at, crate::status::coordinate_systems_row(app.doc.project()));
     }
-    ScrollArea::vertical()
+    let shown = ScrollArea::vertical()
         .id_salt("work_tree_rows")
         .max_height(f32::INFINITY)
         .auto_shrink([false, false])
@@ -165,6 +165,20 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
                 }
             }
         });
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(rows_view_id(), shown.inner_rect));
+}
+
+/// Where the window keeps the part of the screen that shows the tree's rows.
+fn rows_view_id() -> egui::Id {
+    egui::Id::NULL.with("work tree rows view")
+}
+
+/// The part of the screen that showed the tree's rows in the last pass. A row outside it is
+/// scrolled away.
+#[cfg(test)]
+pub(crate) fn rows_view(ctx: &Context) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp(rows_view_id()))
 }
 
 fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {

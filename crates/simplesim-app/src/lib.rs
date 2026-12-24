@@ -57,6 +57,7 @@ pub mod screenshot_profile;
 pub mod screenshot_report;
 pub mod screenshot_results;
 pub mod screenshot_split;
+pub mod screenshot_start;
 pub mod screenshot_studies;
 mod screenshot_thin;
 mod screenshot_thin_results;

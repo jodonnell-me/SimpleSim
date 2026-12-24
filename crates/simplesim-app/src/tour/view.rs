@@ -108,6 +108,11 @@ enum Click {
     Close,
 }
 
+/// The tour and step whose target was last asked into view.
+fn shown_id() -> Id {
+    Id::NULL.with("tour step in view")
+}
+
 fn size_id() -> Id {
     Id::NULL.with("tour box size")
 }
@@ -153,9 +158,20 @@ fn apply(app: &mut SimpleSimApp, click: Option<Click>) {
 /// anchors of this frame are known.
 pub fn frame(app: &mut SimpleSimApp, ctx: &Context) {
     let Some((tour, step_index)) = app.tour.current() else {
+        ui_help::want_in_view(ctx, None);
+        ctx.data_mut(|d| d.remove::<(&'static str, usize)>(shown_id()));
         return;
     };
     let step = &tour.steps[step_index];
+    // On a new step the row that it points at is scrolled into view, once: after that the
+    // user can scroll as they like.
+    let now = (tour.id_static(), step_index);
+    let before = ctx.data(|d| d.get_temp::<(&'static str, usize)>(shown_id()));
+    if before != Some(now) {
+        ctx.data_mut(|d| d.insert_temp(shown_id(), now));
+        ui_help::want_in_view(ctx, step.target);
+        ctx.request_repaint();
+    }
     let last = step_index + 1 == tour.steps.len();
 
     let mut click = None;

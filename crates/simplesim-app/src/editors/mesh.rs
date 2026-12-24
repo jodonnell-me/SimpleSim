@@ -870,7 +870,7 @@ pub fn draw(
         ui.label(
             RichText::new(
                 "\"Element\" above is for the solids. Draft shells have flat elements, which \
-                 are not exact enough for curved sheets.",
+                 are not exact enough for curved sheets. Adaptive meshing needs High quality shells.",
             )
             .weak(),
         );

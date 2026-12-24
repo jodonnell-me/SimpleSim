@@ -1101,6 +1101,36 @@ pub fn register(ctx: &Context, id: UiId, rect: Rect) {
     });
 }
 
+/// The wish of a tour: the button or row `.0` should be scrolled into view, `.1` more times.
+fn wish_id() -> egui::Id {
+    egui::Id::NULL.with("tour wants in view")
+}
+
+/// Asks for `id` to be scrolled into view the next times it is drawn (a row of the work tree
+/// can be below the edge of a small window). `None` takes the wish back. The tours use this.
+pub fn want_in_view(ctx: &Context, id: Option<UiId>) {
+    // More than once: the first passes of a newly opened project still change sizes.
+    ctx.data_mut(|d| d.insert_temp(wish_id(), id.map(|id| (id, 3_u8))));
+}
+
+/// Scrolls `response` into view when it is `id` and a tour asked for it.
+pub fn scroll_if_wanted(ctx: &Context, response: &Response, id: UiId) {
+    let wanted = ctx.data_mut(|d| {
+        let wish = d
+            .get_temp::<Option<(UiId, u8)>>(wish_id())
+            .flatten()
+            .filter(|(wanted, _)| *wanted == id);
+        if let Some((_, left)) = wish {
+            d.insert_temp(wish_id(), (left > 1).then(|| (id, left - 1)));
+        }
+        wish.is_some()
+    });
+    if wanted {
+        response.scroll_to_me(None);
+        ctx.request_repaint();
+    }
+}
+
 /// Where `id` was drawn in the current pass, or `None` when it was not drawn (hidden in
 /// Simple mode, inside a closed menu, on another tab). The tours point at this rectangle.
 pub fn anchor(ctx: &Context, id: UiId) -> Option<Rect> {
@@ -1140,6 +1170,7 @@ pub fn meta(ui: &Ui, response: Response, id: UiId) -> Response {
 /// on the state, such as "Undo: Add force"). [`LEARN_MORE`] is still added.
 pub fn meta_text(ui: &Ui, response: Response, id: UiId, text: Option<&str>) -> Response {
     let ctx = ui.ctx();
+    scroll_if_wanted(ctx, &response, id);
     let hovered = response.contains_pointer();
     let (tooltips_on, bindings) = with_registry(ctx, |r| {
         r.anchors.retain(|(i, _)| *i != id);

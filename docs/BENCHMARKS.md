@@ -701,6 +701,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    resist a turn less than half as well as the section; leaving them out changes posts by up to 0.7 % with
    coarse elements, and by less than 0.1 % with fine ones.
 
+   *Joints of two faces.* Their conditions lie over each other in two directions, so as matrices they make
+   every node a neighbour of about a hundred others. All but a few have an unknown of their own instead
+   (`solve::Opening`), which gives the same equations when it is taken out again. Two plates of 2 mm, the
+   upper one on 60 × 60 % of the lower one of 300 × 200 mm, highest use of memory and time of the whole run:
+
+   | Elements | Nodes | without a joint | before | now |
+   |---|---|---|---|---|
+   | 4 mm | 24 138 | 0.43 GB, 7 s | 2.9 GB, 41 s | 0.9 GB, 14 s |
+   | 2.5 mm | 61 298 | | not enough memory | 2.4 GB, 50 s |
+
+   The largest movement (0.06219946226424 mm) and the highest stress (7.700594451336 MPa) of the first are the
+   same to all 13 digits printed. A model that is too big for the memory is refused with a message before
+   the matrix is made and before it is factorised.
+
    *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
    movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
    therefore holds the base at both sides of the web too, if the web is more than 1.2 times as thick and

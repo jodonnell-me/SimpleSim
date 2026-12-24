@@ -47,8 +47,8 @@ use crate::free_parts::{self, FreePartsUsed};
 use crate::loads::{EdgeMap, tri_nodes};
 use crate::rigid::Movements;
 use crate::solve::{
-    self, Body, LinearSystem, MoreStiffness, SolveError, SolveInput, SolvedFields, TakeMatrix,
-    check_cancel, dot3, set_stage,
+    self, Body, LinearSystem, MoreStiffness, Opening, SolveError, SolveInput, SolvedFields,
+    TakeMatrix, check_cancel, dot3, set_stage,
 };
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
@@ -147,6 +147,15 @@ impl MoreStiffness for Ties<'_> {
             .chain(self.thin.groups())
             .map(|g| g.into_iter().map(|n| self.place[n]).collect())
             .collect()
+    }
+
+    fn openings(&self) -> Vec<Opening<'_>> {
+        let all = self.sheet_ties.iter().flat_map(|j| j.tie.openings());
+        all.map(|mut o| {
+            o.nodes.iter_mut().for_each(|n| *n = self.place[*n]);
+            o
+        })
+        .collect()
     }
 
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
@@ -550,6 +559,10 @@ pub(crate) fn solve<'a>(
         c.nodes.dedup();
     }
     let slave_of = slaves(&couplings, &coupling_names, n_places)?;
+    for j in &mut sheet_joints {
+        let follows = |n: usize| slave_of[place[n]].is_some();
+        j.tie.divide(&part_of, follows);
+    }
 
     // Springs, pins and bolts.
     let mut connected = connectors::build(project, study, &tm, &thin, &part_of)?;

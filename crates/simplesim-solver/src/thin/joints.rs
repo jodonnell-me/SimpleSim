@@ -85,7 +85,7 @@ use super::{AXES, Thin};
 use crate::coupling::cross;
 use crate::loads::{tri_nodes, tri_shape};
 use crate::shell::Motion;
-use crate::solve::{SolveError, TakeMatrix};
+use crate::solve::{Opening, SolveError, TakeMatrix};
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use crate::ties::{Grid, clip};
 use simplesim_core::assembly::{Joint, JointKind};
@@ -137,6 +137,8 @@ struct Hold {
     size: f64,
     /// The middle of the hat's share of the joint.
     at: Point,
+    /// Its conditions have unknowns of their own in the equations, see [`SheetTie::divide`].
+    apart: bool,
 }
 
 /// One joint, ready for the equations.
@@ -160,6 +162,8 @@ pub(crate) struct SheetTie {
     pub reach: f64,
     /// Whether it slides: the first condition of every hat is then the push between the sides.
     sliding: bool,
+    /// Whether it joins faces.
+    on_faces: bool,
     /// Plain-English notes.
     pub notes: Vec<String>,
 }
@@ -220,6 +224,10 @@ const SPAN_ON_FACES: f64 = 2.0;
 /// No condition may have more nodes (with their turning nodes) than this. With the rules above none has
 /// a third of it.
 const MOST_NODES: usize = 1000;
+/// How many hats of a joint of faces stay full matrices, each way (see [`SheetTie::divide`]).
+const KEPT: usize = 3;
+/// Up to this many hats all of them do.
+const LEAST_HATS: usize = 100;
 /// The mean turn below a beam is held by the hats if they have this share of the section's own
 /// resistance against every turn.
 const TURNS_BY_HATS: f64 = 0.5;
@@ -378,6 +386,7 @@ impl Gather {
                 k,
                 size: whole,
                 at: hat.place.map(|v| v / whole),
+                apart: false,
             });
         }
         out
@@ -613,14 +622,71 @@ fn ring(inner: f64, outer: f64, step: f64, out: &mut Vec<([f64; 2], f64)>) {
 }
 
 impl SheetTie {
-    /// The nodes of every matrix that [`SheetTie::matrices`] gives.
-    pub fn groups(&self) -> impl Iterator<Item = Vec<usize>> + '_ {
-        self.holds.iter().map(|h| h.nodes.clone())
+    /// Decides which hats get unknowns of their own ([`Opening`]) instead of a full matrix of the nodes
+    /// below them. Without that a joint of two faces needs about seven times the memory, because the hats
+    /// lie over each other in two directions; along a line they do no harm.
+    ///
+    /// The equations need the rest to be held without those unknowns. So a few hats, spread over
+    /// every two pieces that the joint connects, stay as they were: up to [`KEPT`] each way. `of`: the
+    /// piece of every node of the equations; `follows`: whether a node follows a rigid remote load.
+    pub fn divide(&mut self, of: &[usize], follows: impl Fn(usize) -> bool) {
+        if !self.on_faces || self.holds.len() <= LEAST_HATS {
+            return;
+        }
+        // By the pieces they are on.
+        let mut groups: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        for (i, h) in self.holds.iter().enumerate() {
+            let mut on: Vec<usize> = h.nodes.iter().map(|n| of[*n]).collect();
+            on.sort_unstable();
+            on.dedup();
+            groups.entry(on).or_default().push(i);
+        }
+        for list in groups.into_values() {
+            let places: Vec<Point> = list.iter().map(|i| self.holds[*i].at).collect();
+            let Some((lo, hi)) = simplesim_core::run::bounds_of(&places) else {
+                continue;
+            };
+            // The one nearest to the middle of every cell of the box round them.
+            let mut kept: BTreeMap<[usize; 3], (f64, usize)> = BTreeMap::new();
+            for (i, x) in list.iter().zip(&places) {
+                let mut far = 0.0;
+                let cell = [0, 1, 2].map(|k| {
+                    let share = (x[k] - lo[k]) / (hi[k] - lo[k]).max(1e-9) * KEPT as f64;
+                    let c = (share as usize).min(KEPT - 1);
+                    far += (share - c as f64 - 0.5).powi(2);
+                    c
+                });
+                let best = kept.entry(cell).or_insert((far, *i));
+                if far < best.0 {
+                    *best = (far, *i);
+                }
+            }
+            let kept: BTreeSet<usize> = kept.into_values().map(|x| x.1).collect();
+            for i in list {
+                let h = &mut self.holds[i];
+                h.apart = !kept.contains(&i) && !h.nodes.iter().any(|n| follows(*n));
+            }
+        }
     }
 
-    /// Hands `each` the matrices to add to K.
+    /// The hats with unknowns of their own.
+    pub fn openings(&self) -> impl Iterator<Item = Opening<'_>> {
+        (self.holds.iter().filter(|h| h.apart)).map(|h| Opening {
+            nodes: h.nodes.clone(),
+            rows: &h.rows,
+            k: &h.k,
+            at: h.at,
+        })
+    }
+
+    /// The nodes of every matrix that [`SheetTie::matrices`] gives.
+    pub fn groups(&self) -> impl Iterator<Item = Vec<usize>> + '_ {
+        (self.holds.iter().filter(|h| !h.apart)).map(|h| h.nodes.clone())
+    }
+
+    /// Hands `each` the matrices to add to K, without those of [`SheetTie::openings`].
     pub fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
-        for h in &self.holds {
+        for h in self.holds.iter().filter(|h| !h.apart) {
             let n = 3 * h.nodes.len();
             let mut k = vec![0.0; n * n];
             for (row, stiff) in h.rows.iter().zip(&h.k) {
@@ -1098,6 +1164,7 @@ impl Maker<'_> {
             points: Vec::new(),
             reach: 0.0,
             sliding: false,
+            on_faces: false,
             notes: Vec::new(),
         }
     }
@@ -1574,6 +1641,7 @@ impl Maker<'_> {
         out.holds = gather.holds(|i, whole| if i < held { u / whole } else { turn / whole });
         out.area = middle.size;
         out.sliding = sliding;
+        out.on_faces = true;
         out.centre = middle.at();
         Ok(out)
     }

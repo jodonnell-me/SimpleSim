@@ -839,11 +839,7 @@ fn section_part(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, mode: U
             (turned * 10.0).round() / 10.0 + 0.0
         ));
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut editor.turn)
-                    .hint_text("degrees")
-                    .desired_width(60.0),
-            );
+            number_box::show(ui, &mut editor.turn, "degrees", 60.0);
             if ui.button("Turn").clicked() {
                 editor.turn_typed();
             }

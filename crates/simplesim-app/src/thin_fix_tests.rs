@@ -514,6 +514,8 @@ fn new_project_asks_about_a_drawing_first() {
 #[test]
 fn a_bad_number_is_said_and_nothing_is_placed_or_turned() {
     let mut w = Window::new();
+    // Tall enough for the whole editor, with the study manager under it.
+    w.size = vec2(1500.0, 1400.0);
     w.app.settings.mode = UiMode::Advanced;
     let frame = frame_of_two(&mut w);
     crate::editors::open_beams(&mut w.app, Some(frame));

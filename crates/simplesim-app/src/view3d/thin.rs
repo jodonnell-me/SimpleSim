@@ -120,6 +120,9 @@ fn mitre(faces: &[(Point, f64)]) -> Point {
     })
 }
 
+/// An edge of a face of a sheet: the face and the two CAD vertices.
+type FaceEdge = (FaceId, [u32; 2]);
+
 /// The drawing of a sheet: the shell's faces moved to their top and bottom sides, with the
 /// rims between them. `cad` is the drawing of the CAD faces. A face without a thickness is
 /// drawn flat, where the CAD face is.
@@ -221,7 +224,7 @@ pub fn sheet_display(shell: &Shell, cad: &DisplayMesh) -> DisplayMesh {
     }
     // Where two faces share an edge but their moved edges stay apart (a very sharp fold),
     // a flat strip closes the corner.
-    let mut shared: BTreeMap<(Key, Key), Vec<(FaceId, [u32; 2])>> = BTreeMap::new();
+    let mut shared: BTreeMap<(Key, Key), Vec<FaceEdge>> = BTreeMap::new();
     for ((face, a, b), (count, ends)) in &borders {
         if *count == 1 {
             shared.entry((*a, *b)).or_default().push((*face, *ends));

@@ -309,6 +309,12 @@ fn design_study_settings_of_shells_and_beams_refuse_unread_keys() {
         study(json!({"thickness_of": 1, "face": [1]}), range.clone()),
         &["\"faces\""],
     );
+    refused(
+        &mut s,
+        "add_design_study",
+        study(json!({"thickness_of": 1, "faces": []}), range.clone()),
+        &["\"faces\" is an empty list"],
+    );
     ok(&mut s, "add_design_study", study(good, range));
 }
 

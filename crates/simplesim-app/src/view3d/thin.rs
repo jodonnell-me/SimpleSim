@@ -83,6 +83,46 @@ fn key(p: Point) -> Key {
     p.map(|v| (v * 1e4).round() as i64)
 }
 
+/// A sharper fold than this would reach further than this many thicknesses at its corner;
+/// the corner is then cut off flat.
+const MITRE_LIMIT: f64 = 4.0;
+
+/// How far a corner of the drawing moves when the faces that meet there move `offset` along
+/// their `normal`: to where the moved faces meet, so that a fold has no gap and no overlap.
+/// The smallest move that satisfies them all (least squares where they cannot all be met).
+fn mitre(faces: &[(Point, f64)]) -> Point {
+    // (NᵀN + εI) v = Nᵀd, by Cramer's rule. The small ε picks the smallest move.
+    let mut a = [[0.0; 3]; 3];
+    let mut b = [0.0; 3];
+    for &(n, d) in faces {
+        for i in 0..3 {
+            b[i] += n[i] * d;
+            for j in 0..3 {
+                a[i][j] += n[i] * n[j];
+            }
+        }
+    }
+    for (i, row) in a.iter_mut().enumerate() {
+        row[i] += 1e-9;
+    }
+    let det = |m: &[[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let whole = det(&a);
+    [0, 1, 2].map(|k| {
+        let mut m = a;
+        for i in 0..3 {
+            m[i][k] = b[i];
+        }
+        det(&m) / whole
+    })
+}
+
+/// An edge of a face of a sheet: the face and the two CAD vertices.
+type FaceEdge = (FaceId, [u32; 2]);
+
 /// The drawing of a sheet: the shell's faces moved to their top and bottom sides, with the
 /// rims between them. `cad` is the drawing of the CAD faces. A face without a thickness is
 /// drawn flat, where the CAD face is.
@@ -128,23 +168,83 @@ pub fn sheet_display(shell: &Shell, cad: &DisplayMesh) -> DisplayMesh {
                 .0 += 1;
         }
     }
-    let at = |i: u32, off: f64| {
+    // The faces that meet at each place, each once, with their normals there.
+    let normal = |i: u32| cad.normals.get(i as usize).copied().unwrap_or([0.0; 3]);
+    let mut meeting: BTreeMap<Key, BTreeMap<FaceId, Point>> = BTreeMap::new();
+    for (face, t) in &kept {
+        for &i in t {
+            meeting
+                .entry(key(cad.positions[i as usize]))
+                .or_default()
+                .entry(*face)
+                .or_insert_with(|| normal(i));
+        }
+    }
+    // Where a face's corner goes on its top (`side` 0) or bottom side (1). A fold of the
+    // sheet is closed: the corner goes where the moved faces meet. A very sharp fold keeps
+    // each face's own corner and gets a flat strip between them.
+    let at = |i: u32, face: FaceId, side: usize| {
         let p = cad.positions[i as usize];
-        let n = cad.normals.get(i as usize).copied().unwrap_or([0.0; 3]);
-        add(p, scale(n, off))
+        let off = |f: FaceId| {
+            let (top, bottom) = sides[&f];
+            if side == 0 { top } else { bottom }
+        };
+        let n = normal(i);
+        let own = scale(n, off(face));
+        // Only faces at an angle make a fold; faces that go on flat or smoothly keep their
+        // own corner, so that a step in thickness stays a step.
+        let dot = |a: Point, b: Point| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let others = (meeting.get(&key(p)).into_iter().flatten())
+            .filter(|(f, m)| **f != face && dot(n, **m).abs() < 0.999);
+        let mut moves: Vec<(Point, f64)> = others.map(|(f, m)| (*m, off(*f))).collect();
+        if moves.is_empty() {
+            return add(p, own);
+        }
+        moves.push((n, off(face)));
+        let v = mitre(&moves);
+        let most = moves.iter().map(|m| m.1.abs()).fold(0.0, f64::max);
+        if dot(v, v).sqrt() > MITRE_LIMIT * most {
+            add(p, own)
+        } else {
+            add(p, v)
+        }
     };
     for (face, t) in &kept {
         let (top, bottom) = sides[face];
-        let normal = |i: u32| cad.normals.get(i as usize).copied().unwrap_or([0.0; 3]);
-        smooth_triangle(&mut out, *face, t.map(|i| at(i, top)), t.map(normal));
+        smooth_triangle(&mut out, *face, t.map(|i| at(i, *face, 0)), t.map(normal));
         if top != bottom {
             let back = [t[0], t[2], t[1]];
             smooth_triangle(
                 &mut out,
                 *face,
-                back.map(|i| at(i, bottom)),
+                back.map(|i| at(i, *face, 1)),
                 back.map(|i| scale(normal(i), -1.0)),
             );
+        }
+    }
+    // Where two faces share an edge but their moved edges stay apart (a very sharp fold),
+    // a flat strip closes the corner.
+    let mut shared: BTreeMap<(Key, Key), Vec<FaceEdge>> = BTreeMap::new();
+    for ((face, a, b), (count, ends)) in &borders {
+        if *count == 1 {
+            shared.entry((*a, *b)).or_default().push((*face, *ends));
+        }
+    }
+    for meet in shared.values() {
+        let [(f, ends), (g, other)] = meet.as_slice() else {
+            continue;
+        };
+        // The second face's ends in the order of the first's.
+        let same = key(cad.positions[ends[0] as usize]) == key(cad.positions[other[0] as usize]);
+        let other = if same { *other } else { [other[1], other[0]] };
+        for side in [0, 1] {
+            let [p, q] = ends.map(|i| at(i, *f, side));
+            let [s, r] = other.map(|i| at(i, *g, side));
+            if key(p) == key(s) && key(q) == key(r) {
+                continue;
+            }
+            triangle(&mut out, *f, [p, q, r]);
+            triangle(&mut out, *f, [p, r, s]);
         }
     }
     let mut corners: BTreeSet<Key> = BTreeSet::new();
@@ -153,16 +253,22 @@ pub fn sheet_display(shell: &Shell, cad: &DisplayMesh) -> DisplayMesh {
             continue;
         }
         let (top, bottom) = sides[face];
-        out.edges.push(vec![at(*i, top), at(*j, top)]);
+        let face = *face;
+        out.edges.push(vec![at(*i, face, 0), at(*j, face, 0)]);
         if top == bottom {
             continue;
         }
-        out.edges.push(vec![at(*i, bottom), at(*j, bottom)]);
+        out.edges.push(vec![at(*i, face, 1), at(*j, face, 1)]);
         // A rim only where nothing else of the sheet goes on.
         if used.get(&(*a, *b)) == Some(&1) {
-            let [p, q, r, s] = [at(*i, top), at(*j, top), at(*j, bottom), at(*i, bottom)];
-            triangle(&mut out, *face, [p, s, r]);
-            triangle(&mut out, *face, [p, r, q]);
+            let [p, q, r, s] = [
+                at(*i, face, 0),
+                at(*j, face, 0),
+                at(*j, face, 1),
+                at(*i, face, 1),
+            ];
+            triangle(&mut out, face, [p, s, r]);
+            triangle(&mut out, face, [p, r, q]);
         }
     }
     // Lines across the thickness at the CAD corners.
@@ -182,7 +288,7 @@ pub fn sheet_display(shell: &Shell, cad: &DisplayMesh) -> DisplayMesh {
             if let Some((face, i)) = found {
                 let (top, bottom) = sides[&face];
                 if top != bottom {
-                    out.edges.push(vec![at(i, top), at(i, bottom)]);
+                    out.edges.push(vec![at(i, face, 0), at(i, face, 1)]);
                 }
             }
         }
@@ -471,6 +577,75 @@ mod tests {
         shell.faces[0].position = Some(simplesim_core::SurfacePosition::Top);
         let (lo, hi) = sheet_display(&shell, &cad).bounds().unwrap();
         assert_eq!((lo[2], hi[2]), (-2.0, 0.0), "the surface is the top");
+    }
+
+    /// Two square faces that share the edge along Z: one flat in y = 0, the other turned by
+    /// `angle` degrees about that edge; the material is below both.
+    fn folded(angle: f64) -> (Shell, DisplayMesh) {
+        let (s, c) = angle.to_radians().sin_cos();
+        let mut cad = DisplayMesh::default();
+        let mut square = |face: u32, along: Point, n: Point, flip: bool| {
+            let at = |u: f64, z: f64| add(scale(along, u), [0.0, 0.0, z]);
+            let mut corners = [at(0.0, 0.0), at(10.0, 0.0), at(10.0, 10.0), at(0.0, 10.0)];
+            if flip {
+                corners.reverse();
+            }
+            let first = cad.positions.len() as u32;
+            cad.positions.extend(corners);
+            cad.normals.extend([n; 4]);
+            cad.triangles.push([first, first + 1, first + 2]);
+            cad.triangles.push([first, first + 2, first + 3]);
+            cad.triangle_faces.extend([FaceId(face); 2]);
+        };
+        square(1, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], true);
+        square(2, [c, s, 0.0], [s, -c, 0.0], false);
+        let face = |id: u32| {
+            let mut f = simplesim_core::ShellFace::new(FaceId(id));
+            f.typed = Some(1.0);
+            f
+        };
+        let shell = Shell {
+            source: simplesim_core::ShellSource::SolidFaces,
+            faces: vec![face(1), face(2)],
+            edges: Vec::new(),
+        };
+        (shell, cad)
+    }
+
+    #[test]
+    fn the_drawing_of_a_fold_of_any_angle_has_no_missing_corner() {
+        for angle in [10.0, 30.0, 90.0, 135.0, 179.0, -90.0, -10.0] {
+            let (shell, cad) = folded(angle);
+            let drawn = sheet_display(&shell, &cad);
+            // The two bottom sides meet in one line, or a flat strip joins them: a closed
+            // surface has every edge twice.
+            let mut used: BTreeMap<(Key, Key), usize> = BTreeMap::new();
+            for t in &drawn.triangles {
+                let k = t.map(|i| key(drawn.positions[i as usize]));
+                for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
+                    if a != b {
+                        *used.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+            }
+            // The fold lines of the two sides are inside the surface: no edge near the fold
+            // is open, except across the thickness at its two ends.
+            let open_along_fold = used.iter().any(|((a, b), n)| {
+                *n == 1 && a[2] != b[2] && a[0].abs() <= 40_000 && b[0].abs() <= 40_000
+            });
+            assert!(!open_along_fold, "angle {angle}: {used:?}");
+        }
+        // At a right angle the bottom sides meet in the outer corner of the L.
+        let (shell, cad) = folded(90.0);
+        let drawn = sheet_display(&shell, &cad);
+        assert!(
+            drawn
+                .positions
+                .iter()
+                .any(|p| key(*p) == key([-1.0, -1.0, 0.0])),
+            "{:?}",
+            drawn.positions
+        );
     }
 
     #[test]

@@ -42,7 +42,9 @@ pub fn show(app: &SimpleSimApp, ui: &mut Ui, area: Rect) {
     let step = spacing(span, 10.0) * one;
     let half = ((span * one / 2.0 / step).ceil() * step).max(step);
     let k = editor.plane.fixed();
-    let offset = editor.plane_offset(project);
+    // With no number for the plane there is no grid; the editor says why.
+    let typed = editor.plane_offset(project);
+    let offset = typed.clone().unwrap_or(0.0);
     let (u, v) = ((k + 1) % 3, (k + 2) % 3);
     let mut middle = [0.0; 3];
     for i in [u, v] {
@@ -65,7 +67,7 @@ pub fn show(app: &SimpleSimApp, ui: &mut Ui, area: Rect) {
     let grey = if app.settings.dark { 150 } else { 110 };
     let line = Stroke::new(1.0, Color32::from_gray(grey).gamma_multiply(0.45));
     let n = (half / step).round() as i32;
-    for i in -n..=n {
+    for i in (-n..=n).filter(|_| typed.is_ok()) {
         let t = f64::from(i) * step;
         for (from, to) in [((t, -half), (t, half)), ((-half, t), (half, t))] {
             if let (Some(a), Some(b)) = (at(from.0, from.1), at(to.0, to.1)) {
@@ -91,12 +93,15 @@ pub fn show(app: &SimpleSimApp, ui: &mut Ui, area: Rect) {
         crate::summary::fmt_number(project.display_units.to_display(Quantity::Length, mm))
     };
     let unit = project.display_units.unit_label(Quantity::Length);
-    let where_it_is = format!(
-        "Click to place points at {} = {} {unit} · grid {} {unit}",
-        ["X", "Y", "Z"][k],
-        show(offset),
-        show(step)
-    );
+    let where_it_is = match typed {
+        Ok(_) => format!(
+            "Click to place points at {} = {} {unit} · grid {} {unit}",
+            ["X", "Y", "Z"][k],
+            show(offset),
+            show(step)
+        ),
+        Err(why) => format!("No points by clicking: {why}"),
+    };
     let words = painter.layout_no_wrap(where_it_is, FontId::proportional(14.0), colour);
     let at = Align2::CENTER_BOTTOM
         .anchor_size(pos2(area.center().x, area.bottom() - 10.0), words.size());

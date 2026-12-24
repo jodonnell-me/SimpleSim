@@ -279,9 +279,22 @@ pub fn tree_rows(
                 MeshSize::Auto => "Automatic size".to_owned(),
                 MeshSize::Value { size } => format!("Element size {} mm", fmt_number(size)),
             };
-            let kind = match c.settings.element {
-                ElementOrder::Linear => "draft",
-                ElementOrder::Quadratic => "high quality",
+            // Only what the study has: solids, else the shells' own choice, else beams.
+            let kind = match study {
+                Some(s)
+                    if s.parts().iter().all(|p| project.is_shell(*p))
+                        && !(s.parts().is_empty() && s.frames().is_empty()) =>
+                {
+                    match (s.parts().is_empty(), c.settings.draft_shells) {
+                        (true, _) => "beam elements",
+                        (false, true) => "draft",
+                        (false, false) => "high quality",
+                    }
+                }
+                _ => match c.settings.element {
+                    ElementOrder::Linear => "draft",
+                    ElementOrder::Quadratic => "high quality",
+                },
             };
             format!("{size}, {kind}")
         })

@@ -328,6 +328,10 @@ impl SimpleSimApp {
 
     /// Does `what` now if there are no unsaved changes, otherwise asks first.
     pub(crate) fn request_discard(&mut self, what: Discard) {
+        // A drawing of beams that is not finished is asked about first.
+        if crate::editors::unfinished::hold(self, what) {
+            return;
+        }
         if self.doc.is_modified() {
             self.confirm = Some(what);
         } else {
@@ -419,6 +423,9 @@ impl SimpleSimApp {
 
     /// Undo (Ctrl+Z).
     pub fn undo(&mut self) {
+        if crate::editors::unfinished::undo_redo(self, false) {
+            return;
+        }
         if let Some(desc) = self.doc.undo() {
             self.setup.close_editor();
             self.status_note = format!("Undid: {desc}");
@@ -427,6 +434,9 @@ impl SimpleSimApp {
 
     /// Redo (Ctrl+Y).
     pub fn redo(&mut self) {
+        if crate::editors::unfinished::undo_redo(self, true) {
+            return;
+        }
         if let Some(desc) = self.doc.redo() {
             self.setup.close_editor();
             self.status_note = format!("Redid: {desc}");
@@ -439,7 +449,7 @@ impl SimpleSimApp {
         // A key button of Settings > Keys and mouse waiting for a key takes it first.
         crate::keys::capture::run(self, ctx);
         // While a question or message is on screen, the shortcuts must not act behind it.
-        if self.confirm.is_some() || self.error.is_some() {
+        if self.confirm.is_some() || self.error.is_some() || self.setup.asking.is_some() {
             return;
         }
         self.start_page_keys(ctx);
@@ -453,9 +463,13 @@ impl SimpleSimApp {
     /// Catches the window's close button while there are unsaved changes.
     fn intercept_close(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && self.doc.is_modified() && !self.allow_close {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.confirm = Some(Discard::Close);
+        if close_requested && !self.allow_close {
+            if crate::editors::unfinished::hold(self, Discard::Close) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.doc.is_modified() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.confirm = Some(Discard::Close);
+            }
         }
     }
 
@@ -556,6 +570,7 @@ impl SimpleSimApp {
 
     /// The "Save changes?" question and the error message.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
+        crate::editors::unfinished::dialog(self, ctx);
         if let Some(what) = self.confirm {
             let question = format!("Save changes to \"{}\"?", self.doc.display_name());
             let mut choice = None;

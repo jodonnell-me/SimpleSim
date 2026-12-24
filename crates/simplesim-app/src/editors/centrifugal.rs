@@ -288,9 +288,11 @@ impl CentrifugalEditor {
         if picked > 1 {
             return Err("Pick only one round face or round edge: it gives the axis.".into());
         }
-        let shown = project
-            .part(part)
-            .ok_or_else(|| "Import a part first.".to_owned())?;
+        let shown = project.part(part).ok_or_else(|| {
+            "A face or an edge of a part gives this axis, and there is no part here. Choose X, Y \
+             or Z."
+                .to_owned()
+        })?;
         if let Some(face) = self.faces.iter().next() {
             let f = shown
                 .find_face(*face)

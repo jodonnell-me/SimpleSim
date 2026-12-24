@@ -798,6 +798,13 @@ pub enum Command {
         /// The points.
         points: Vec<BeamPointId>,
     },
+    /// Deletes a frame of beams and takes it out of the studies that have it. Joints that a
+    /// search found on it go too. Refused while a fixture, a load, a joint made by hand or a
+    /// design study uses its beams.
+    DeleteFrame {
+        /// The frame.
+        frame: FrameId,
+    },
     /// Replaces the CAD file of a frame by a changed one (see `crate::beams` for what is
     /// kept; `crate::beams::plan` lists what changes beforehand).
     ReplaceFrameFile {
@@ -1071,7 +1078,7 @@ impl Command {
             Self::AddSurfacePart { name, .. } => format!("Add part '{name}'"),
             Self::SetPartShell { part, .. } => format!("Set the shell of {}", l(part.0)),
             Self::SetPartSolid { part } => format!("Calculate {} as a solid", l(part.0)),
-            Self::AddFrame { name, .. } => format!("Add frame '{name}'"),
+            Self::AddFrame { name, .. } => format!("Add beams '{name}'"),
             Self::AddBeams {
                 frame,
                 points,
@@ -1091,6 +1098,7 @@ impl Command {
                 beams_and_points(beams.len(), 0),
                 l(frame.0)
             ),
+            Self::DeleteFrame { frame } => format!("Delete {}", l(frame.0)),
             Self::DeleteBeams {
                 frame,
                 beams,
@@ -1103,7 +1111,7 @@ impl Command {
             Self::ReplaceFrameFile { frame, .. } => {
                 format!("Replace the CAD file of {}", l(frame.0))
             }
-            Self::SetStudyFrames { study, .. } => format!("Change the frames of {}", l(study.0)),
+            Self::SetStudyFrames { study, .. } => format!("Change the beams of {}", l(study.0)),
             Self::SetFrameMaterial { frame, .. } => {
                 format!("Change the material of {}", l(frame.0))
             }
@@ -1181,7 +1189,7 @@ impl Kind {
             Self::SplitPoint => "split point",
             Self::Joint => "joint",
             Self::Connector => "connector",
-            Self::Frame => "frame",
+            Self::Frame => "beams",
             Self::CrossSection => "cross-section",
             Self::FineModel => "fine model",
         }
@@ -1371,6 +1379,7 @@ pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, C
     let deleted = match cmd {
         Command::DeleteSplitLine { .. } | Command::DeleteSplitPoint { .. } => true,
         Command::Delete { id } => p.fine_model(FineModelId(*id)).is_some(),
+        Command::DeleteFrame { .. } => true,
         _ => false,
     }
     .then(|| cmd.describe_in(p));
@@ -2077,6 +2086,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             beams,
             points,
         } => crate::beams::delete_beams(p, *frame, beams, points, fx)?,
+        Command::DeleteFrame { frame } => crate::beams::delete_frame(p, *frame, fx)?,
         Command::ReplaceFrameFile { frame, file } => {
             fx.notes = crate::beams::replace_file(p, *frame, file, fx)?.lines();
         }
@@ -2093,7 +2103,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let cell = s.material_cell;
             if !s.has_frame(*frame) {
                 return Err(CommandError::Rejected(format!(
-                    "Frame '{}' is not in study '{}'.",
+                    "The set of beams '{}' is not in study '{}'.",
                     p.frame_name(*frame),
                     s.name
                 )));
@@ -2681,7 +2691,7 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     .iter()
                     .any(|b| b.section == Some(CrossSectionId(id)))
             })
-            .map(|f| format!("frame '{}'", f.name))
+            .map(|f| format!("beams '{}'", f.name))
             .chain(design_users(p, |d| {
                 matches!(d.parameter, crate::design::DesignParameter::CrossSection { cross_section, .. }
                     if cross_section.0 == id)
@@ -2812,8 +2822,9 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
             "Remove those uses first."
         };
         return Err(CommandError::InUse(format!(
-            "{} is used by {}. {remedy}",
+            "{} {} used by {}. {remedy}",
             capitalise(&format!("{} '{}'", kind.noun(), name)),
+            if kind == Kind::Frame { "are" } else { "is" },
             join_and(&users)
         )));
     }

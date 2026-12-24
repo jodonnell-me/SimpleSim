@@ -42,19 +42,22 @@ impl ThinCache {
 /// being edited as it is in the editor.
 pub fn frames(app: &SimpleSimApp) -> Vec<BeamFrame> {
     let project = app.doc.project();
-    let Some(study) = app.doc.active_study().filter(|s| !s.dimension.is_2d()) else {
+    let study = app.doc.active_study();
+    if study.is_some_and(|s| s.dimension.is_2d()) {
         return Vec::new();
-    };
+    }
+    // A project without a study can have beams being drawn.
+    let id = study.map(|s| s.id);
     let draft = match &app.setup.editor {
-        Some(Editor::Beams(e)) if e.study == study.id => Some(&e.draft),
+        Some(Editor::Beams(e)) if e.study == id => Some(&e.draft),
         _ => None,
     };
     // While a cross-section is made, the drawing waits behind it.
     let draft = draft.or(match app.setup.suspended.as_deref() {
-        Some(Editor::Beams(e)) if e.study == study.id => Some(&e.draft),
+        Some(Editor::Beams(e)) if e.study == id => Some(&e.draft),
         _ => None,
     });
-    let mut out: Vec<BeamFrame> = (study.frames().iter())
+    let mut out: Vec<BeamFrame> = (study.map(Study::frames).unwrap_or_default().iter())
         .filter_map(|id| project.frame(*id))
         .map(|f| match draft {
             Some(d) if d.id == f.id => d.clone(),
@@ -72,9 +75,12 @@ pub fn frames(app: &SimpleSimApp) -> Vec<BeamFrame> {
 /// True when the study has a shell or beams (also beams being drawn).
 pub fn in_use(app: &SimpleSimApp) -> bool {
     let project = app.doc.project();
-    let Some(study) = app.doc.active_study().filter(|s| !s.dimension.is_2d()) else {
-        return false;
+    let Some(study) = app.doc.active_study() else {
+        return matches!(app.setup.editor, Some(Editor::Beams(_)));
     };
+    if study.dimension.is_2d() {
+        return false;
+    }
     has_shell(project, study)
         || !study.frames().is_empty()
         || matches!(app.setup.editor, Some(Editor::Beams(_)))

@@ -243,6 +243,17 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
             }
             app.setup.choose_bodies = Some(choice);
         }
+        "question" => {
+            // Another editor is chosen while beams are being drawn.
+            editors::open_beams(app, None);
+            if let Some(Editor::Beams(e)) = app.setup.editor.as_mut() {
+                e.place(Vec3::new(0.0, 0.0, 0.0));
+                e.place(Vec3::new(400.0, 0.0, 0.0));
+                e.place(Vec3::new(400.0, 300.0, 0.0));
+            }
+            editors::unfinished::remember(app);
+            let _ = editors::handle_action(app, crate::actions::Action::AddFixed);
+        }
         "beams" | "section" | "load" => {
             app.settings.mode = UiMode::Advanced;
             let section = table(app)?;
@@ -267,7 +278,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         other => {
             return Err(format!(
                 "'{other}' is not understood. Use shell-editor, shell, import, beams, section, \
-                 load, mesh, menu, tree or design (-dark)."
+                 load, mesh, menu, tree, question or design (-dark)."
             ));
         }
     }
@@ -468,6 +479,9 @@ pub(crate) fn run(out: &Path, text: &str) -> Result<(), String> {
         let anchor = area.min + egui::vec2(12.0, 12.0);
         layout::work_tree::overlay(&mut app, &ctx, anchor);
         crate::import_window::show(&mut app, &ctx);
+        if screen == "question" {
+            editors::unfinished::dialog(&mut app, &ctx);
+        }
         if screen == "menu" {
             let part = app.doc.project().parts.first().map(|p| p.id);
             egui::Area::new(egui::Id::unique("face_menu_picture"))

@@ -85,4 +85,6 @@ mod parts_window_tests;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
+mod thin_fix_tests;
+#[cfg(test)]
 mod thin_window_tests;

@@ -100,6 +100,20 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         crate::measure::show(app, ui);
         return;
     }
+    // The beams editor keeps OK and Cancel in sight and scrolls below them, down to the
+    // study manager or the status bar.
+    if matches!(app.setup.editor, Some(editors::Editor::Beams(_))) {
+        let room = (ui.ctx().content_rect().bottom()
+            - app.settings.study_height
+            - STATUS_BAR
+            - ui.cursor().top()
+            - 8.0)
+            .max(120.0);
+        ui.set_min_height(room);
+        ui.set_max_height(room);
+        editors::show(app, ui);
+        return;
+    }
     if editors::is_open(app) {
         // Keep the same height as the tree. A shorter editor would shrink the overlay, and
         // the tree would come back cut short.

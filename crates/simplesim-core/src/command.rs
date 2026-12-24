@@ -300,7 +300,8 @@ pub enum Command {
         /// How the directions are chosen.
         orientation: OrientationSource,
     },
-    /// Replaces the mesh settings in the study's mesh cell.
+    /// Replaces the mesh settings in the study's mesh cell. Adaptive meshing together with draft
+    /// elements for shells is refused ([`crate::adaptive::NO_DRAFT_SHELLS`]).
     SetMeshSettings {
         /// The study.
         study: StudyId,
@@ -504,7 +505,8 @@ pub enum Command {
     },
     /// Turns adaptive meshing of a study on or off, or changes its limits. Turning it on
     /// (from off) also sets high-quality elements, in the same undo step (owner decision
-    /// 2026-12-21); draft elements can be chosen afterwards with `SetMeshSettings`.
+    /// 2026-12-21); draft elements can be chosen afterwards with `SetMeshSettings`, but not for
+    /// shells ([`crate::adaptive::NO_DRAFT_SHELLS`]).
     /// Changing the limits, or turning it off, leaves the element type as it is.
     SetAdaptiveMeshing {
         /// The study.
@@ -1589,6 +1591,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let c = p
                 .mesh_cell_mut(cell)
                 .ok_or_else(|| not_found("mesh cell", cell.0))?;
+            if settings.adaptive.is_some() && settings.draft_shells {
+                return Err(CommandError::Rejected(
+                    crate::adaptive::NO_DRAFT_SHELLS.into(),
+                ));
+            }
             c.settings = settings.clone();
             fx.touched = cell_users(p, CellKind::Mesh, cell.0);
         }

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use simplesim_core::adaptive::{
-    AdaptiveOutcome, AdaptivePass, AdaptiveStop, NoGain, SizeField, StudyMesher,
+    AdaptiveOutcome, AdaptivePass, AdaptiveStop, NO_DRAFT_SHELLS, NoGain, SizeField, StudyMesher,
 };
 use simplesim_core::assembly_results::{AreaCause, UnreliableArea};
 use simplesim_core::error_estimate::{ErrorEstimate, raised_percent};
@@ -95,6 +95,9 @@ fn run_adaptive(
         return Err(RunError::Adaptive(format!(
             "The mesh settings need a change: {problem}."
         )));
+    }
+    if mesh_settings.draft_shells && s.parts().iter().any(|p| project.is_shell(*p)) {
+        return Err(RunError::Adaptive(NO_DRAFT_SHELLS.into()));
     }
     let held = sharp::Held::of(project, s);
     let limit = settings.max_nodes;
@@ -187,9 +190,9 @@ fn run_adaptive(
         ));
         let error = passes.last().map_or(0.0, |p| p.error_percent);
         let reached = error <= settings.target_percent;
-        let room = ROOM * mesh.nodes.len() as f64 <= limit as f64;
-        // Large elements at the edge of a curved sheet can hide an error; the next pass shows it.
-        if reached && !(pass == 1 && hidden.possible && settings.max_passes > 1 && room) {
+        // Large elements at the edge of a curved sheet can hide an error, and only the next pass shows it.
+        // Without one the run ends at its limit and says that the estimate is not certain.
+        if reached && !(pass == 1 && hidden.possible) {
             break AdaptiveStop::TargetReached;
         }
         let target_percent = if reached {
@@ -239,10 +242,7 @@ fn run_adaptive(
                 follows: &follows,
             },
         );
-        let Some(plan) = plan.filter(|p| !reached || p.error_ratio <= NO_BETTER) else {
-            if reached {
-                break AdaptiveStop::TargetReached;
-            }
+        let Some(plan) = plan else {
             break AdaptiveStop::NoImprovement {
                 why: NoGain::NothingLeft,
             };
@@ -291,8 +291,6 @@ fn run_adaptive(
         match next {
             Ok(r) => results = r,
             Err(RunError::Cancelled) => return Err(RunError::Cancelled),
-            // A second look at a mesh that met the target, which has no room.
-            Err(_) if refused.is_some() && reached => break AdaptiveStop::TargetReached,
             Err(_) if refused.is_some() => break AdaptiveStop::NodeLimit,
             Err(e) => {
                 break AdaptiveStop::PassFailed {

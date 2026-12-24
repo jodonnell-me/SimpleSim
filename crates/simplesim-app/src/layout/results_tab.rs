@@ -60,7 +60,10 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     // Re-running the study at high quality does nothing for a fine model's own mesh.
-    let draft = !fine && app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic();
+    // A mesh of beams alone has no draft quality: a beam element is exact.
+    let beams_only = crate::results::beams_only(&results.mesh);
+    let draft =
+        !fine && app.settings.mode == UiMode::Simple && !results.mesh.is_quadratic() && !beams_only;
     let dimension = results.dimension;
     let is_2d = dimension.is_2d();
     let current = app.results.plots().current();
@@ -93,6 +96,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         });
     });
+    crate::layout::results_thin::show(app, ui);
     crate::layout::results_assembly::part_choice(app, ui);
     if let Some(data) = &data {
         ui.label(match app.results.component() {

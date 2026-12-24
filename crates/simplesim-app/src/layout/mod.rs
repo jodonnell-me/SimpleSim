@@ -27,6 +27,7 @@ pub mod results_assembly;
 pub mod results_component;
 pub mod results_extra;
 pub mod results_tab;
+pub mod results_thin;
 pub mod right_panel;
 pub mod section_panel;
 pub mod settings_window;

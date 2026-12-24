@@ -84,6 +84,7 @@ fn a_report_for_the_bracket_is_a_valid_pdf_with_the_expected_pages_and_text() {
         date: "2026-12-20".into(),
         criterion: FosCriterion::default(),
         results_stale: false,
+        advanced: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -163,6 +164,7 @@ fn the_report_without_results_or_pictures_still_has_the_set_up() {
         date: "2026-12-20".into(),
         criterion: FosCriterion::default(),
         results_stale: false,
+        advanced: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -219,6 +221,7 @@ fn a_design_study_table_and_graph_are_in_the_report() {
         date: String::new(),
         criterion: FosCriterion::default(),
         results_stale: false,
+        advanced: false,
     })
     .unwrap();
     let pages = layout(&document);
@@ -258,6 +261,7 @@ fn text_of(
         date: String::new(),
         criterion,
         results_stale: stale,
+        advanced: false,
     })
     .unwrap();
     all_text(&layout(&document))
@@ -423,6 +427,7 @@ fn faces_are_named_with_their_part_when_there_are_several() {
             date: "2026-12-20".into(),
             criterion: FosCriterion::default(),
             results_stale: false,
+            advanced: false,
         })
         .unwrap();
         all_text(&layout(&document))

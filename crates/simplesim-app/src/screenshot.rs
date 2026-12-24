@@ -489,12 +489,21 @@ pub fn legend_for_results(
     if deformed {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(results));
     }
-    plots::plot_data(results, plot, criterion).map(|data| LegendSpec {
+    let mut spec = plots::plot_data(results, plot, criterion).map(|data| LegendSpec {
         plot,
         title: plots::legend_title(plot, criterion),
         range: data.range,
         deform: deformed.then(|| plots::deform_label(view.deform_scale)),
-    })
+    })?;
+    // Shells and beams: the range of what is drawn, and the side of the sheets.
+    if results.thin.is_some() {
+        spec.range = plots::build_view(results, plot, criterion, ColorMap::Viridis)?.range;
+        let sheets = results.thin.as_ref().is_some_and(|t| !t.shells.is_empty());
+        if sheets && crate::results::thin_draw::has_sides(plot) {
+            spec.title = format!("{}, highest of both sides", spec.title);
+        }
+    }
+    Some(spec)
 }
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),

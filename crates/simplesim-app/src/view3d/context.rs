@@ -48,7 +48,16 @@ pub fn grey_vertices(results: &RunResults, scale: Option<f64>) -> Vec<Vertex> {
 /// [`ResultsSurface::vertices`] for `mesh` (a 3D mesh): three per boundary triangle, in the
 /// order of `face_tris`.
 pub fn mark(vertices: &mut [Vertex], mesh: &FeMesh, marked: &BTreeSet<FaceId>) {
-    if marked.is_empty() || mesh.is_2d() {
+    paint(vertices, mesh, marked, [MARK[0], MARK[1], MARK[2], 1.0]);
+}
+
+/// Paints the faces in `plain` grey, as [`mark`] does: they have no value in the plot.
+pub fn grey_out(vertices: &mut [Vertex], mesh: &FeMesh, plain: &BTreeSet<FaceId>) {
+    paint(vertices, mesh, plain, [GREY[0], GREY[1], GREY[2], 1.0]);
+}
+
+fn paint(vertices: &mut [Vertex], mesh: &FeMesh, faces: &BTreeSet<FaceId>, tint: [f32; 4]) {
+    if faces.is_empty() || mesh.is_2d() {
         return;
     }
     let mut at = 0;
@@ -57,9 +66,9 @@ pub fn mark(vertices: &mut [Vertex], mesh: &FeMesh, marked: &BTreeSet<FaceId>) {
             .iter()
             .filter(|t| t.iter().all(|&n| n < mesh.nodes.len()))
             .count();
-        if marked.contains(face) {
+        if faces.contains(face) {
             for v in vertices.iter_mut().skip(at * 3).take(drawn * 3) {
-                v.tint = [MARK[0], MARK[1], MARK[2], 1.0];
+                v.tint = tint;
             }
         }
         at += drawn;

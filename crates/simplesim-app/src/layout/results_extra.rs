@@ -57,11 +57,14 @@ fn notes(app: &SimpleSimApp, ui: &mut Ui) {
     let Some(results) = app.results.results() else {
         return;
     };
-    if results.mesh.notes.is_empty() {
+    let notes: Vec<&String> = (results.mesh.notes.iter())
+        .filter(|n| crate::layout::results_thin::note_shown(app, n))
+        .collect();
+    if notes.is_empty() {
         return;
     }
     folded(ui, "Notes about this run", "results_notes").show(ui, |ui| {
-        for note in &results.mesh.notes {
+        for note in notes {
             ui.label(RichText::new(note).weak());
         }
     });

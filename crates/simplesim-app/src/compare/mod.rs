@@ -219,6 +219,15 @@ pub struct Pane {
 }
 
 impl Pane {
+    /// The mesh the probe reads: the drawn one for shells and beams, whose values are per
+    /// drawn node.
+    fn probed<'a>(&'a self, results: &'a RunResults) -> &'a simplesim_core::run::FeMesh {
+        match &self.built {
+            Some(b) if results.thin.is_some() => &b.mesh,
+            _ => &results.mesh,
+        }
+    }
+
     fn new(study: StudyId) -> Self {
         let mut view = ViewState::new();
         view.show_symbols = false;
@@ -571,6 +580,20 @@ impl CompareState {
             pane.shape = key.as_ref().map_or(Shape::Solid, |k| k.shape);
             if let (Some(r), Some(k)) = (&pane.results, &key) {
                 pane.data = scale::pane_data(r, k.plot, k.criterion);
+                // Shells and beams: the numbers of what is drawn, over its own nodes.
+                if r.thin.is_some() {
+                    pane.data = crate::results::thin_draw::draw(
+                        r,
+                        None,
+                        k.plot,
+                        k.criterion,
+                        settings.color_map,
+                        None,
+                        Default::default(),
+                        &crate::results::thin_draw::Shown::all(),
+                    )
+                    .map(|d| d.data);
+                }
                 pane.max_displacement = scale::max_displacement(r);
                 if let Some(flat) = plots::build_view(r, k.plot, k.criterion, settings.color_map) {
                     let mut shaped = crate::results::plane2d::shaped_view(flat, k.shape);
@@ -779,7 +802,7 @@ impl CompareState {
                 } else {
                     match (&p.results, &p.data) {
                         (Some(r), Some(d)) => {
-                            probe::read_at(&r.mesh, r.dimension, &d.values, point, part)
+                            probe::read_at(p.probed(r), r.dimension, &d.values, point, part)
                         }
                         _ => Reading::Outside,
                     }
@@ -804,7 +827,7 @@ impl CompareState {
             .map(|p| {
                 let reading = match (&p.results, &p.data) {
                     (Some(r), Some(d)) => {
-                        probe::read_at(&r.mesh, r.dimension, &d.values, point, None)
+                        probe::read_at(p.probed(r), r.dimension, &d.values, point, None)
                     }
                     _ => Reading::Outside,
                 };

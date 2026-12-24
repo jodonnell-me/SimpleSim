@@ -204,13 +204,25 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     let units = app.doc.project().display_units;
-    if let Some(at) = a.highest_stress_elsewhere {
-        let part = a
-            .part_of_node(at.node)
-            .map_or_else(String::new, |p| format!(" in '{}'", p.name));
+    // With shells and beams the parts' own numbers know the peaks between the nodes of beams.
+    let elsewhere = match &results.thin {
+        Some(t) => (t.highest_stress_away_from_joints()).map(|p| (p.value, None)),
+        None => (a.highest_stress_elsewhere).map(|at| (at.value, Some(at.node))),
+    };
+    if let Some((value, node)) = elsewhere {
+        let part = node
+            .and_then(|n| a.part_of_node(n))
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                let t = results.thin.as_ref()?;
+                let item = (t.items.iter())
+                    .find(|i| i.highest_stress_elsewhere.map(|p| p.value) == Some(value))?;
+                Some(item.name.clone())
+            })
+            .map_or_else(String::new, |name| format!(" in '{name}'"));
         ui.label(format!(
             "Highest stress away from joints and connectors: {}{part}",
-            units.value_text(Quantity::Stress, at.value)
+            units.value_text(Quantity::Stress, value)
         ));
     }
     let group = |ui: &mut Ui, title: String, add: &mut dyn FnMut(&mut Ui)| {
@@ -265,9 +277,12 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
             },
         );
     }
-    if !a.notes.is_empty() {
-        group(ui, format!("Notes ({})", a.notes.len()), &mut |ui| {
-            for note in &a.notes {
+    let notes: Vec<&String> = (a.notes.iter())
+        .filter(|n| crate::layout::results_thin::note_shown(app, n))
+        .collect();
+    if !notes.is_empty() {
+        group(ui, format!("Notes ({})", notes.len()), &mut |ui| {
+            for note in &notes {
                 ui.label(format!("\u{2022} {note}"));
             }
         });

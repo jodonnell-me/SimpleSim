@@ -499,7 +499,7 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
             let hole = at.grips.hole(project, &c.name, t)?;
             let z = along(hole.middle);
             let point = add_scaled(origin, z, d);
-            let on = at.grips.wall(&hole, &axes)?;
+            let on = at.grips.wall(&hole, point, &axes)?;
             found.push((z, at.hold_sheet(c, (i, t), on, point)?));
             continue;
         }
@@ -635,16 +635,18 @@ fn bolt<'a>(at: &mut Places, c: &'a Connector, b: &Bolt) -> Result<Connected<'a>
     if sheets.iter().any(Option::is_some) {
         let from = sheets[0].as_ref().map_or(head, |s| s.middle);
         let to = sheets[1].as_ref().map_or(end, |s| s.middle);
-        d = unit(sub(to, from))
-            .filter(|_| norm(sub(to, from)) > assembly::GAP_LIMIT_MIN)
+        // Along the hole of a sheet, not from one middle to the other: the holes may be a little off
+        // one line, which on thin sheets would tilt the bolt a lot.
+        let way = sub(to, from);
+        let axis = (sheets.iter().flatten()).find_map(|s| unit(s.axis));
+        let far = axis.map(|a| dot(way, a));
+        (d, _) = (axis.zip(far))
+            .filter(|(_, far)| far.abs() > assembly::GAP_LIMIT_MIN)
+            .map(|(a, far)| (a.map(|v| v * far.signum()), far))
             .ok_or_else(|| refuse(c, "its head and its other end are at the same place"))?;
-        let outside = |at: Point, s: &Option<SheetHole>, sign: f64| {
-            add_scaled(at, s.as_ref().map_or(0.0, |s| 0.5 * sign * s.thickness), d)
-        };
-        (head, end) = (
-            outside(from, &sheets[0], -1.0),
-            outside(to, &sheets[1], 1.0),
-        );
+        let half = |s: &Option<SheetHole>| s.as_ref().map_or(0.0, |s| 0.5 * s.thickness);
+        head = add_scaled(from, -half(&sheets[0]), d);
+        end = add_scaled(from, dot(way, d) + half(&sheets[1]), d);
     }
     let axes = axes_along(d);
     let radius = 0.5 * b.size.head_diameter();
@@ -679,7 +681,9 @@ fn bolt<'a>(at: &mut Places, c: &'a Connector, b: &Bolt) -> Result<Connected<'a>
             check_ring(what, &tris, point, hole);
             return at.hold(c, (i, t), &tris, point, &axes, ring);
         };
-        let found = at.grips.ring(project, t, own, (out, radius), &axes)?;
+        let found = at
+            .grips
+            .ring(project, t, own, (out, radius), point, &axes)?;
         let (on, tris) = found.ok_or_else(|| refuse(c, TOO_THIN))?;
         check_ring(what, &tris, point, hole);
         at.hold_sheet(c, (i, t), Some(on), point)

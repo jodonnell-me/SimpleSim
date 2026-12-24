@@ -615,6 +615,100 @@ fn a_head_that_hangs_over_the_edge_of_a_sheet() {
     );
 }
 
+/// Two holes on one bolt or pin may be a little off one line. On thin sheets that is a large angle
+/// between their middles, but the bolt stays square to the sheets and carries the same.
+#[test]
+fn holes_a_little_off_one_line() {
+    if !gmsh() {
+        return;
+    }
+    for (t, turned) in [(2.0, false), (0.5, false), (0.5, true), (0.1, false)] {
+        let run_with = |off: f64, pinned: bool, force: f64| {
+            let m = Model::new();
+            let around = match turned {
+                true => "\nRotate { {1,0,0}, {0,0,0}, 0.7 } { Surface{:}; }",
+                false => "",
+            };
+            // The same turn for places.
+            let at = |[x, y, z]: Point| match turned {
+                true => {
+                    let (s, c) = 0.7_f64.sin_cos();
+                    [x, c * y - s * z, s * y + c * z]
+                }
+                false => [x, y, z],
+            };
+            let a = strip(1, [-80.0, -20.0, 0.0], [100.0, 40.0], &[[0.0; 2]]) + around;
+            let b = strip(1, [-20.0, -20.0, t], [100.0, 40.0], &[[off, 0.0]]) + around;
+            let (a, b) = (m.surface("A", &a, t), m.surface("B", &b, t));
+            let kind = if force > 0.0 {
+                JointKind::Sliding
+            } else {
+                JointKind::NotJoined
+            };
+            all_joints(&m, kind);
+            let (head, nut) = (
+                ring(&m, b, at([off, 0.0, t]), 4.5),
+                ring(&m, a, [0.0; 3], 4.5),
+            );
+            connect(
+                &m,
+                match pinned {
+                    true => {
+                        let pin = pin(vec![head, nut], steel(&m));
+                        ConnectorKind::Pin(Pin {
+                            hold_turning: true,
+                            ..pin
+                        })
+                    }
+                    false => bolt(steel(&m), head, nut, force),
+                },
+            );
+            m.fix(m.edges(a, |x| x[0] < -79.9), FixtureKind::Fixed);
+            let up = 10.0 * t.powi(3);
+            if force == 0.0 {
+                m.force(m.edges(b, |x| x[0] > 79.9), at([10.0 * up, 0.0, up]));
+            }
+            m.size(5.0);
+            // (Foils move far more than they stretch: the limits of the program, not round-off.)
+            let r = m.try_run().unwrap();
+            solved(&r);
+            if t >= 0.5 {
+                balanced(&r);
+            }
+            r
+        };
+        // Tightening alone gives the typed force. (In foils without a load the balance of forces is only
+        // good to 3e-6, holes on one line or not.)
+        for off in [0.0, 0.002, 0.008].into_iter().filter(|_| t == 2.0) {
+            let r = run_with(off, false, 500.0);
+            let pull = assembly(&r).connectors[0].pull.unwrap();
+            near(
+                &format!("t {t}, {off} off, tightened: pull"),
+                pull,
+                500.0,
+                1e-4,
+            );
+        }
+        for pinned in [false, true] {
+            let straight = run_with(0.0, pinned, 0.0);
+            for off in [0.002, 0.008] {
+                let r = run_with(off, pinned, 0.0);
+                let [c, s] = [&r, &straight].map(|r| &assembly(r).connectors[0]);
+                let what = format!("t {t}, {off} off, pin {pinned}");
+                if !pinned {
+                    let (got, want) = (c.pull.unwrap(), s.pull.unwrap());
+                    near(&format!("{what}: pull"), got, want, 0.5);
+                }
+                let (got, want) = (c.bending().unwrap(), s.bending().unwrap());
+                near(&format!("{what}: bending"), got, want, 0.5);
+                let [c, s] = [&r, &straight]
+                    .map(|r| r.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max));
+                near(&format!("{what}: movement"), c, s, 0.5);
+            }
+        }
+    }
+}
+
 #[test]
 fn what_is_refused() {
     if !gmsh() {

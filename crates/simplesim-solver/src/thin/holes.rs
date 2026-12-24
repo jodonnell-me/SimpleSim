@@ -57,6 +57,8 @@ pub(crate) struct SheetHole {
     /// The place on the axis of the hole in the middle of the sheet.
     pub middle: Point,
     pub thickness: f64,
+    /// Along the hole, square to the sheet, to either side.
+    pub axis: Point,
     /// The elements along it and which of their edges.
     rim: Vec<(usize, usize)>,
 }
@@ -173,12 +175,19 @@ impl<'t> Grips<'t> {
         Ok(SheetHole {
             middle,
             thickness,
+            axis,
             rim,
         })
     }
 
-    /// The wall of a hole, for a pin.
-    pub fn wall(&mut self, hole: &SheetHole, axes: &Axes) -> Result<Option<Patch>, SolveError> {
+    /// The wall of a hole, for a pin; `point`: the place on the line of the pin that the forces and
+    /// moments are about.
+    pub fn wall(
+        &mut self,
+        hole: &SheetHole,
+        point: Point,
+        axes: &Axes,
+    ) -> Result<Option<Patch>, SolveError> {
         const CORNERS: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let mut list = Vec::new();
         for (e, k) in &hole.rim {
@@ -206,10 +215,12 @@ impl<'t> Grips<'t> {
                 }
             }
         }
-        self.patch(&list, hole.middle, axes, Shape::Wall)
+        self.patch(&list, point, axes, Shape::Wall)
     }
 
-    /// The ring under a head or nut with this radius, on the side of the sheet that `out` points to.
+    /// The ring under a head or nut with this radius, on the side of the sheet that `out` points to;
+    /// `point`: the end of the bolt there. Two holes on one bolt may be up to the gap limit off its
+    /// line, so the sheet is looked for square to its own hole and not to the bolt.
     /// Also the corners of the elements there, for [`crate::patches::ring_share`].
     pub fn ring(
         &mut self,
@@ -217,8 +228,13 @@ impl<'t> Grips<'t> {
         t: &Target,
         hole: &SheetHole,
         (out, radius): (Point, f64),
+        point: Point,
         axes: &Axes,
     ) -> Result<Option<RingPlace>, SolveError> {
+        let out = match dot(hole.axis, out) < 0.0 {
+            true => hole.axis.map(|v| -v),
+            false => hole.axis,
+        };
         let top = add_scaled(hole.middle, 0.5 * hole.thickness, out);
         let part = project.target_part(t);
         let (mut list, mut tris) = (Vec::new(), Vec::new());
@@ -245,7 +261,7 @@ impl<'t> Grips<'t> {
                 tris.push(self.thin.mesh.shells.tris[e]);
             }
         }
-        let patch = self.patch(&list, top, axes, Shape::Ring(radius))?;
+        let patch = self.patch(&list, point, axes, Shape::Ring(radius))?;
         Ok(patch.map(|patch| (patch, tris)))
     }
 

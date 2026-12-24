@@ -722,6 +722,96 @@ fn strips_on_each_other() {
     }
 }
 
+/// Two sheets on each other (120 × 40 mm, 2 mm each), both held at one end, and the other end of one of
+/// them **moved** by 1 mm. The joint has more than a thousand conditions, so most of them have unknowns of
+/// their own. The solver used to count the prescribed movement twice there and to say that a right answer was
+/// off by three times the loads.
+///
+/// The references need no formula for the sheets:
+/// * the sum of a run with the movement and one with the force is the run with both;
+/// * the work of the forces of one run along the movements of another one is the same the other way round (E.
+///   Betti; S. P. Timoshenko, J. N. Goodier, *Theory of Elasticity* — to be checked). So the force that holds
+///   the end still under a load, which needs no prescribed movement, tells how far the sheets move under
+///   the load's place when the end moves.
+#[test]
+fn a_moved_end_of_joined_sheets() {
+    if !gmsh() {
+        return;
+    }
+    let (l, b, t) = (120.0, 40.0, 2.0);
+    let push = -10.0;
+    for (kind, on_top) in [
+        (JointKind::Bonded, false),
+        (JointKind::Bonded, true),
+        (JointKind::Sliding, false),
+    ] {
+        let run = |down: f64, push: f64| {
+            let m = Model::new();
+            let sheet = |z: f64| format!("Rectangle(1) = {{0,0,{z}, {l},{b}, 0}};");
+            let low = m.surface("Low", &sheet(0.0), t);
+            let top = m.surface("Top", &sheet(t), t);
+            let j = m.joints()[0].clone();
+            m.ok(Command::UpdateJoint {
+                id: j.id,
+                name: j.name,
+                a: j.a,
+                b: j.b,
+                kind,
+                gap_limit: None,
+            });
+            for p in [low, top] {
+                m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+            }
+            let moved = if on_top { top } else { low };
+            let way = FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(-down),
+                system: None,
+            };
+            let end = m.fix(m.edges(moved, |x| x[0] > l - 0.1), way);
+            m.force(m.faces(low, |_| true), [0.0, 0.0, push]);
+            m.size(4.0);
+            // Checks the residual and the balance of the reactions.
+            let r = m.run();
+            let at_end = r.reactions.iter().find(|x| x.fixture == end).unwrap();
+            let holds = at_end.force[2];
+            (r, low, holds)
+        };
+        // Next to no load: a study without one does not run.
+        let tiny = 1e-9;
+        let (moved, low, _) = run(1.0, -tiny);
+        let (pushed, _, holds) = run(0.0, push);
+        let (both, _, _) = run(1.0, push);
+        let size = both.displacement.iter().map(|u| norm(*u));
+        let size = size.fold(0.0, f64::max);
+        for ((a, b), c) in
+            (moved.displacement.iter().zip(&pushed.displacement)).zip(&both.displacement)
+        {
+            let sum = std::array::from_fn(|k| a[k] + b[k]);
+            same3("the sum", sum, *c, size);
+        }
+        // The mean movement of the face under the load.
+        let faces = &moved.mesh.shells;
+        let part = moved.mesh.parts.iter().find(|p| p.keys.part == low);
+        let own = part.unwrap().nodes.clone();
+        let (mut area, mut sum) = (0.0, 0.0);
+        for (tri, mid) in (faces.tris.iter().zip(&faces.tri_mid)).filter(|t| own.contains(&t.0[0]))
+        {
+            let [p, q, s] = tri.map(|n| moved.mesh.nodes[n]);
+            let (u, v) = (sub(q, p), sub(s, p));
+            let a = 0.5 * (u[0] * v[1] - u[1] * v[0]).abs();
+            area += a;
+            // Exact for the elements with six nodes.
+            sum += a / 3.0 * mid.iter().map(|n| moved.displacement[*n][2]).sum::<f64>();
+        }
+        near("area", area, l * b, 1e-6);
+        // Forces of the first run along the movements of the second: only at places that do not move there.
+        // The other way: the load, and the force that holds the end, along −1.
+        within("work", push * sum / area, holds, push, 1e-3);
+    }
+}
+
 /// A frame of square tubes (320 × 220 mm outside, 20 × 20 × 2 mm) with a sheet of 3 mm on it.
 #[test]
 fn a_frame_with_a_cover() {

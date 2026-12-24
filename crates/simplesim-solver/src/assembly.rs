@@ -871,9 +871,12 @@ pub(crate) fn solve<'a>(
             system.add_nodal(&sys, &merged(&v), &mut out);
             Ok(out)
         };
-        // Prescribed movements are in `rhs` as the forces they need.
+        // Prescribed movements are in `rhs` as the forces they need. `needed` works the openings of the
+        // joints out from the movements, prescribed ones too, so their equations hold by themselves, and what
+        // they have in `rhs` belongs to the nodes.
         let known = system.displacements(&sys, &vec![0.0; x.len()]);
-        let mut wanted = rhs.clone();
+        let whole_rhs = system.without_openings(&rhs);
+        let mut wanted = whole_rhs.clone();
         if known.iter().any(|v| *v != 0.0) {
             let theirs = needed(&to_nodes(&known), &[])?;
             wanted.iter_mut().zip(&theirs).for_each(|(w, t)| *w += t);
@@ -887,7 +890,7 @@ pub(crate) fn solve<'a>(
         let mut d = vec![0.0; x.len()];
         let mut d_places = vec![0.0; u_places.len()];
         let mut rest = rest_of(&u_places, &d_places)?;
-        let whole = size(&rhs);
+        let whole = size(&whole_rhs);
         let mut left = size(&rest);
         for _ in 0..REFINE {
             if left <= ENOUGH * whole || !left.is_finite() {

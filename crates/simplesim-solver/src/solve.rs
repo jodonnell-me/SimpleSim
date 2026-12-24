@@ -1895,6 +1895,32 @@ impl Assembled {
         })
     }
 
+    /// A right-hand side for the equations of the nodes alone, with the openings taken out:
+    ///
+    /// ```text
+    ///   K u + Σ cᵀ k g = f,  k c·u − k g = r   →   (K + Σ k cᵀ c) u = f + Σ cᵀ r
+    /// ```
+    ///
+    /// r is not zero where a movement is prescribed at a node below the condition: with c₀ the part of c
+    /// for the prescribed movements u₀, it is −k c₀·u₀. The sum is what a full matrix of the condition puts
+    /// on the right-hand side. The entries of the openings themselves are 0.
+    pub fn without_openings(&self, rhs: &[f64]) -> Vec<f64> {
+        let mut out = rhs.to_vec();
+        if self.openings.iter().all(|(e, _)| rhs[*e] == 0.0) {
+            return out;
+        }
+        // The column of an opening in K is k cᵀ.
+        let mut g = vec![0.0; rhs.len()];
+        for (e, k) in &self.openings {
+            g[*e] = rhs[*e] / k;
+        }
+        (out.iter_mut().zip(self.k.mul_vec(&g))).for_each(|(o, v)| *o += v);
+        for (e, _) in &self.openings {
+            out[*e] = 0.0;
+        }
+        out
+    }
+
     /// K x. The openings are taken from the movements first, so that what is left over is that of the
     /// equations of the nodes with the full stiffness of the conditions.
     fn product(&self, x: &[f64], rhs: &[f64]) -> Vec<f64> {
@@ -3153,10 +3179,21 @@ mod tests {
             factor.solve(&mut x, 1).expect("solves");
             let residual = system.residual(&x, &system.rhs);
             assert!(residual < 1e-9, "{residual:e}");
-            (system.displacements(&sys, &x), factor.symbolic.len_val())
+            // The right-hand side without the openings, by node.
+            let alone = system.without_openings(&system.rhs);
+            let at = |e: &Option<usize>| e.map_or(0.0, |e| alone[e]);
+            let alone: Vec<f64> = system.eq[..6 * n].iter().map(at).collect();
+            let entries = factor.symbolic.len_val();
+            (system.displacements(&sys, &x), entries, alone)
         };
-        let (full, entries) = run(0);
-        let (apart, fewer) = run(20);
+        let (full, entries, with_full) = run(0);
+        let (apart, fewer, without) = run(20);
+        // The prescribed movements ask for the same forces, whichever way the conditions are written.
+        let largest = with_full.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(largest > 1e3, "the movements matter: {largest}");
+        for (a, b) in with_full.iter().zip(&without) {
+            assert!((a - b).abs() < 1e-12 * largest, "{a} and {b}");
+        }
         let size = full.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         assert!(size > 1.0);
         for (a, b) in full.iter().zip(&apart) {

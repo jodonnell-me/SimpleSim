@@ -734,7 +734,11 @@ pub(crate) fn solve<'a>(
 
     // Sheets that are too thick and beams that are too short.
     let mut sheets = Sheets::new(&thin);
-    let limits = thin.limits(project, &sheets)?;
+    let joined: Vec<(usize, usize)> = (sheet_joints
+        .iter()
+        .flat_map(|j| j.tie.edges.iter().copied()))
+    .collect();
+    let limits = thin.limits(project, &sheets, &joined)?;
 
     // The equations.
     let merged = |v: &[f64]| {

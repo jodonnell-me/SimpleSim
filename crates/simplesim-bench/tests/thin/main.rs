@@ -15,6 +15,7 @@ mod frames;
 mod holes;
 mod joints;
 mod limits;
+mod limits_solids;
 mod loads;
 mod mixed;
 mod pressure;

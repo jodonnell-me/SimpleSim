@@ -29,6 +29,8 @@ const SMOOTH: f64 = 1.0;
 const GOES_ON: f64 = 15.0;
 /// A member whose radius is below this many times the height of its section is strongly curved.
 const STRONGLY_CURVED: f64 = 10.0;
+/// A solid bar less than this many times as wide as thick has no warning about held warping.
+const FLAT: f64 = 3.0;
 /// A stress that adds less than this share to the highest one is not worth a word.
 const NOT_WORTH: f64 = 0.01;
 
@@ -800,6 +802,16 @@ fn held_warping(
         if section.warping_constant == 0.0 {
             continue;
         }
+        // The stress along the beam is highest at the corners, where the twist gives none, and in a solid bar
+        // that is not flat it is gone within a tenth of its thickness: never above the highest stress
+        // shown (docs/BENCHMARKS.md, section 16).
+        if let Some(b) = result.beam(chain[0].0.id)
+            && let simplesim_core::cross_section::SectionShape::Rectangle { height, width } =
+                f.sections[b.section].section.shape
+            && height.max(width) < FLAT * height.min(width)
+        {
+            continue;
+        }
         // The forces at the start and end of every beam, in the direction of the chain.
         let mut torque = 0.0_f64;
         let mut ends: Vec<[Forces; 2]> = Vec::new();
@@ -918,7 +930,7 @@ fn held_warping(
         let text = format!(
             "{beams} of frame '{}' {} twisted, and at {points} the cross-section cannot warp freely. \
              The stress there is about {} more than shown. This is an estimate, and not in the \
-             results: the highest stress shown for {} is {}.{}",
+             results: the highest stress shown for {} is {}, and with it there can be up to {}.{}",
             f.frame.name,
             if ids.len() == 1 { "is" } else { "are" },
             stress(extra),
@@ -928,6 +940,7 @@ fn held_warping(
                 "these beams"
             },
             stress(shown),
+            stress(with_it.max(shown)),
             if rough {
                 " The member is strongly curved, so the estimate is rough: the stress can be higher."
             } else {

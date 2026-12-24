@@ -167,6 +167,8 @@ pub(crate) struct SheetTie {
     /// The area that the pull of a sliding joint is a mean over (mm²): a strip as long as the thinner
     /// sheet is thick, and half as wide.
     spread: f64,
+    /// The edges of sheets that it holds: (element, its edge).
+    pub edges: Vec<(usize, usize)>,
     /// Plain-English notes.
     pub notes: Vec<String>,
 }
@@ -1094,6 +1096,12 @@ impl Thin<'_> {
             units: project.display_units,
         };
         let mut tie = maker.make(&a, &b)?;
+        for side in [&a, &b] {
+            if let Side::Edges(list) = side {
+                tie.edges
+                    .extend(list.iter().filter(|x| tie.shells.contains(&x.0)));
+            }
+        }
         let name = &joint.name;
         tie.notes.insert(
             0,
@@ -1201,6 +1209,7 @@ impl Maker<'_> {
             sliding: false,
             on_faces: false,
             spread: 0.0,
+            edges: Vec::new(),
             notes: Vec::new(),
         }
     }

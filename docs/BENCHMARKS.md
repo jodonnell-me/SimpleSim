@@ -720,6 +720,14 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    elements would be held as a whole and make the base up to 21 % too stiff, so they get the line, with up
    to +11 % (elements of 20 mm) and +8 % (8 mm, 4 on 2) and a note.
 
+   *Where the hats are divided.* An edge whose elements are more than 8 times as long as those of the sheet
+   below gets more hats, 4 elements apart. There the movement steps by 1.6 %: a strip of 120 × 40 × 2 mm on a web
+   of the same thickness, the web with elements of 24 mm, bends by 7.59 µm with elements of 6.5 to 10 mm in the
+   strip, 7.56 with 3.5 (6.9 times as fine), 7.44 with 2.8 (8.6 times) and 7.43 with 1.2 mm; with even meshes it
+   is 7.49 (6 mm) and 7.47 (3 mm). So both forms are within 1.7 % of the settled value, and the divided one is the
+   closer one. The step stays: between the two forms there is none that is half of each, because a joint is so
+   stiff that a hat with a hundredth of its stiffness still holds. An earlier change would only move it.
+
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.
 
@@ -934,8 +942,112 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The solids are settled to 1 %, those with walls of 1 mm to 5 %. A corner gives way like some more length
    of the member: `k` times its height, the same for all lengths. From that the program works out the share
    of the movement that is missing (`thin/limits.rs`), with the softer of the two corners. For seven of
-   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`). Not measured: more than
-   two members, other angles, members of different size, channels, angles and T sections.
+   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`).
+
+   *Only what one member hands to another* bends the walls. Beams that go straight on past others are one
+   member: a cantilever of tube 20 × 1 moves 3.778 mm with one, five or no side arms, and has no note.
+
+   *Other angles.* Two equal tubes of 20 mm, both cut in the plane that halves the angle, 200 mm to the held
+   end and 200 mm to the load. How much more the solid moves than the beams (%), in the plane; out of it.
+   0° goes straight on. Elements of 3.5 or 3 mm; with 2.4 or 2.2 mm the three cases tried change by up to
+   1.4 (90°, wall 1):
+
+   | Tube | 0° | 20° | 45° | 70° | 90° | 110° | 135° |
+   |---|---|---|---|---|---|---|---|
+   | Round, wall 2 | −0.3; −0.3 | +0.5; +0.4 | +3.5; +2.5 | +7.6; +4.3 | +11.1; +4.8 | +12.7; +3.6 | +4.5; −4.1 |
+   | Round, wall 1 | −0.2; −0.2 | +2.6; +2.4 | +12.1; +9.7 | +24.3; +15.9 | +34.4; +18.8 | +41.7; +19.0 | +35.2; +10.7 |
+   | Square, wall 2 | | | +2.7; +4.2 | +4.7; +7.0 | +6.1; +7.5 | +6.1; +5.3 | −1.8; −4.7 |
+   | Square, wall 1 | | | +5.1; +16.1 | +7.5; +27.8 | +9.5; +32.8 | +10.5; +31.7 | +4.0; +17.5 |
+
+   So k goes with the square of the sine of the angle, up to 110°. The program gives a number up to 115° for
+   round and square tubes, and for I sections about a right angle only.
+
+   *Other joints* have no number. A T of tubes: the lower one 400 mm long and held at both ends, the other one,
+   150 mm, on its middle and pushed at its end, along the lower one; across both. How much more the solid
+   moves than the beams (%):
+
+   | On | Lower tube | Along | Across |
+   |---|---|---|---|
+   | Round 20 × 2 | 20 × 2 | +24.5 | +10.2 |
+   | Round 20 × 1 | 20 × 1 | +71 | +34 |
+   | Round 40 × 2 | 40 × 2 | +104 | +49 |
+   | Round 20 × 2 | 40 × 2 | +49 | +144 |
+   | Round 20 × 2 | 60 × 2 | +58 | +223 |
+   | Bar 12 | 40 × 2 | +15 | +65 |
+   | Round 20 × 2 | 40 × 4 | −5 | +13 |
+   | Round 20 × 2 | 40 × 8 or bar 40 | −22, −27 | −18, −23 |
+   | Round 20 × 4 | 20 × 4 | +0.5 | +0.3 |
+   | Square 20 × 2 | 20 × 2 | +17 | +14 |
+   | Square 20 × 2 | 40 × 2 | +274 | +189 |
+   | Square 20 × 2 | 40 × 4 | +30 | +25 |
+
+   (Settled to 1 for the cases with two meshes, wall 1 to 4.) The results name the points of such joints and
+   say that there is no number, if a rough estimate says that they add more than 5 %. The same goes for
+   members that turn back by more than 115°. Not measured, and without any word: channels, angles and T
+   sections.
+
+   *Rows of beams.* Bars with steps, held at one end and pushed at the other, beams against solids:
+
+   | Diameter × length (mm) | Movement |
+   |---|---|
+   | 20 × 200 | +0.7 % |
+   | 20 × 40, 30 × 300, 20 × 40 | −2.3 % |
+   | 20 and 25, six pieces of 50 | −1.5 % |
+   | 20 × 40, 30 × 100, 20 × 40 | −2.4 % |
+   | 20 × 200, 100 × 20, 20 × 200 | −1.0 % |
+   | 60 × 100, 20 × 200 | −5.4 % |
+   | 20 and 40, ten pieces of 20 | −17 % |
+
+   The stress in the middle of the longest piece is that of a beam within 0.3 % (1.4 % in the last). What is
+   missing is that the thicker piece is not stiff right behind a step. Curved bars of 10 mm as rows of
+   straight beams: R 100 over 270° with 16 beams −1.5 %, R 60 over 180° with 8 beams −1.8 %, R 60 over 90°
+   with 4 beams −2.1 %; with four times as many beams all within 1 %. So beams that go on in a line or a
+   smooth curve (up to 30° from one to the next) count as one member with the length of all, whatever their
+   cross-sections. A piece shorter than its own height between others does not (the last row).
+   *Supports do not end a member:* a bar of 20 mm on supports every 40, 60, 100 and 200 mm moves up to 80 % more
+   or 30 % less than the solid on supports 4 mm wide, at long spans as at short ones, because of how the
+   supports hold it.
+
+   *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
+   long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,
+   by the width of a side over its thickness:
+
+   | | 3 | 4 | 5 | 7 | 10 |
+   |---|---|---|---|---|---|
+   | Angle | +11 | +9 | +8 | +6 | +5 |
+   | T | +37 | +27 | +26 | +17 | +12 |
+
+   300 mm long, held at one end and pushed at the other, down; sideways:
+
+   | Profile | Side/thickness | Movement |
+   |---|---|---|
+   | Angle 30 × 30 | 3; 7.5 | +12, +12; +3, +3 |
+   | T 60 × 30 | 3 | +0.1, +0.5 |
+   | Channel 100 × 12, × 20, × 30, 4 mm | 3, 5, 7.5 | +1.1, +3.4; +1.1, +3.3; +1.1, +4.1 |
+   | Plate 100 × 4 with a rib of 20, 40 | 5, 10 | +0.3, +0.6; +0.6, +1.0 |
+   | Square tube 40 × 5 | 8 | +1.9, +1.9 |
+
+   So a sheet with a fold or a joint along it gets the warning below 5 times as **wide** as thick, but never
+   stops the run. Between 5 and 10 a T pushed sideways moves up to 26 % too much without a warning; ribs that carry
+   along their length are within 1 %, and a warning would be wrong for them. These are sheets in the middle of
+   the walls; for sheets from picked faces the fold lies elsewhere, which can change the numbers.
+
+   *Held warping of solid bars.* Bars of 120 mm, held at one end and twisted with 5 N·m: highest von Mises stress
+   (MPa) in solids with elements of 1 mm at the wall, in the middle and at some distances from the wall, and
+   what the held-warping warning gives as the most. Right at the wall it grows with a finer mesh.
+
+   | Section | Middle | 0.5 mm | 1 mm | 2 mm | Warning |
+   |---|---|---|---|---|---|
+   | 12 × 10 | 33.1 | 28.0 | 26.8 | 28.9 | (58.9) |
+   | 20 × 10 | 17.6 | 18.1 | 16.4 | 13.5 | (24.6) |
+   | 25 × 10 | 13.5 | 14.9 | 13.8 | 10.5 | (none) |
+   | 30 × 10 | 10.8 | 13.2 | 12.0 | 9.1 | 15.0 |
+   | 40 × 10 | 7.7 | 10.7 | 9.6 | 7.4 | 11.0 |
+   | 40 × 5 | 28.1 | 40.1 | 38.3 | 31.0 | 44.9 |
+
+   The stress along the beam is highest at the corners, where the twist gives none, and in a solid bar it is
+   gone within a tenth of the height. So a solid bar has the warning only if it is at least 3 times as wide as
+   thick; the numbers in brackets are what it said before.
 
    *Curved sheets at a held edge.* A tube of radius R = 100 mm under pressure with a fixed edge: moment at the
    edge against theory, by the side of the elements over √(R t), 200 mm long:
